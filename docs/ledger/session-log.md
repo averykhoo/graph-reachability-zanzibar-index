@@ -4,12 +4,34 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-11-25a · kind: open
+## 2026-11-25a · kind: close
 
-- **opened:** 2026-11-25T10:47:48+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-11-24b
+- **rows:** ASK-13 (granted); TK-239 (closed, dup of TK-229); TK-252 (closed); TK-303 (closed, 0.1.3
+  released); TK-305 (NEXT); TK-288 (LATER); TK-34 (LATER, rescoped on-push); TK-302 (LATER); TK-132,
+  TK-144, TK-153, TK-155..157, TK-185, TK-308 (salvage comments)
+- **receipts:**
+  - guards: verify.sh ten phases at 6560444: 10 passed (each rc=0, PASSED read); gate_status
+    COVERED; lint clean; later commit 5b72f2f is records only, gate not re-run
+  - read: orient; .scratch/s24b/prioritize/proposal.md; docs/runbooks/release.md
+  - granted: ASK-13
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: set
+- **summary** (the owner digest):
+  - Owner: "yes to all and clean up scratch too" (ASK-13, grant).
+  - Board re-rank applied: NOW TK-146; NEXT TK-309, TK-148, TK-305, TK-308; TK-239 and TK-252 closed
+    (TK-252 verified first-hand); TK-34 rescoped to an on-push perf check; TK-302 stories queued
+    LATER.
+  - Scratch: audited, 7 SALVAGE findings moved into task rows and a dated CORRESPONDENCE.md
+    correction (verified by a second agent), 1274 paths to the Recycle Bin (~91 MB); 5 UNCLEAR kept.
+  - Gate COVERED, pushed 6560444, CI gate+docs green; publish dry run on 6560444 green; v0.1.3
+    tagged and live on PyPI; install trial + installed_smoke.py 108 passed, 0 failed.
+  - TK-43 README notes in the owner voice drafted for approval at .scratch/s25a/tk43-drafts.md (not
+    written into README).
+- **Still owed:**
+  - Owner: pick a TK-43 draft in .scratch/s25a/tk43-drafts.md (gitignored, only copy)
+  - Push the records-only commits 5b72f2f and this close on the owner word
 - **start head:** 0f5507cfdabf58651e02a319aaaab19b833fb20d
-- **granted:** ASK-13
 
 ---
 
