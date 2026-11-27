@@ -92,6 +92,7 @@ the record holds to its kept legacy value.
 record's id and file, in the same order; `id` is then the list folded into ranges (`DEC-n..m, DEC-k`)
 and `path` the first file. Every file in `paths` goes into the commit that carries the line, as
 `path` does.
+`guard` and `text`, only on a `waive` line, name the guard and the exact text it signs off.
 
 | Operation | `op` | `id`, `path` | `fields` |
 |---|---|---|---|
@@ -109,12 +110,13 @@ and `path` the first file. Every file in `paths` goes into the commit that carri
 | banner set | `banner.set` | id = session key, path = `HANDOFF.md` | `["banner"]` |
 | record stamp, record amend | `stamp` (one line per id), `amend` | the record | `["body_sha"]`; `[]` |
 | record correct | `correct` | the record | `["body"]` (the stamp is untouched) |
+| record waive | `waive` | the record | `["body"]` (the stamp is untouched), plus `guard` and `text` |
 | record retire | `retire`: one line for the successor, then one for the story | the record | the successor: `["supersedes"]`; the story: `["story_status", "status", "superseded_by", "body"]` (no `superseded_by` without a successor) |
 | record confirm | `confirm` | the story | `["story_status", "body"]` |
 | decision supersede, decision link | `supersede`, `link`: one line per record changed | the record | the changed keys |
 | decision relink | `relink` | the decision | `["code"]` |
 | decision set | `set` | the decision | the changed keys (no `updated`: decisions do not carry it) |
-| decision accept | `accept`: ONE line for every decision accepted | id = the ids folded into ranges, path = the first file, `ids` and `paths` = every one | `["decision_status"]` |
+| decision accept | `accept`: ONE line for every decision accepted | id = the ids folded into ranges, path = the first file, `ids` and `paths` = every one | `["decision_status", "accepted_by"]`, then `"covered_by"` when it was written |
 | decision import | `import`, one line per record | the record | every frontmatter key |
 | task import | `import`, one line per record, with `as` when it holds a session-keyed value | the record | every frontmatter key |
 | task close of an item with residuals | `register.append`, before the `close` line | the task, path = the register | the new register ids |
@@ -630,7 +632,10 @@ first bullet's check that every record parses.
 - **G-D10**: every append-only record (decision, story) has `body_sha`; its `corrected:` lines
   each match the body; and with them undone, the body hash above matches `body_sha`. *Why:
   owner words are verbatim, so a rewrite must show up, and so must a bracket whose `corrected:`
-  line was dropped.*
+  line was dropped.* Each `waived:` line under `## Amendments` (§ context-engine record waive) is in
+  that shape, waives G-D3, holds a count the body above it has (non-overlapping occurrences of the
+  text), and is logged by a `waive` op line of its session with that guard and text, one line per
+  entry. Any entry failing one of these is red and waives nothing.
 - **G-D11**: every `.md` in a bundle directory (`docs/decisions`, `docs/stories`, `tasks`, and
   each kind's directory), subdirectories included, parses and has frontmatter with a `type`. The exceptions are `log.md` and
   `index.md`, and `index.md` may carry no frontmatter key but `okf_version`. *Why: a typeless file is invisible to
@@ -723,7 +728,16 @@ first bullet's check that every record parses.
   (a bare name anywhere). A bare name not at the repo root that matches two or more files whose
   texts differ, line endings aside, is red (`git diff --no-index --ignore-cr-at-eol` tells),
   unless it is in a `paths` doc whose own directory holds that name. A file deleted but not
-  staged counts as gone.
+  staged counts as gone. In each current record (not `status: deprecated`), outside inline code,
+  fenced code, blockquotes, `*HISTORY —*` lines and a task's `## Log`: every id of a configured
+  series names a record or an alias of one, and every `<id> § <section>` names a section of that
+  record: a `#` heading, a paragraph led at column 0 by a bold span opening with a number
+  (`**5. Title.** ...`), or a top-level ordered item (`5. Title`: a list's first item, or one
+  after a blank line, a heading, another item or an indented line); quoted, its text exactly
+  (markup dropped, case ignored); unquoted, the section it starts with, or its number (`§ 5` for
+  `5. ...`). Nothing indented, and no number or bold span inside a prose line, is a section.
+  A text a valid `waived:` entry of that record names (§ context-engine record waive) is skipped
+  for G-D3 on every line up to the entry's own, and on no line below it.
   *Why: a dead reference sends
   the reader to a file that is not there, and on Windows a link with the wrong case still opens,
   so the mistake goes unseen there.*
@@ -1070,10 +1084,10 @@ affects: <who can be hurt: the building session, the next session, the owner, a 
 - eliminated: <a risk the design cannot produce>
 - reduced: <risk> | rung: <reduce|collective> | control: <the refusal, guard or rule, by name>
 - residual: <risk> | rung: <reduce|collective|individual> | why: <why it was not eliminated> | control: <the guard or rule, by name>
-F: <what will need doing to it later, by whom, how often, and what makes it stale>
-A: <how it is read and fixed without the engine>
+F: <what will need doing to it later (an upgrade, adoption, a migration, a rollback), by whom, how often, and what makes it stale>
+A: <how it stays as simple as possible: the fewest steps, one command, a by-hand path short enough to follow>
 M: <which forms keep it from drifting>
-E: <what it reuses: one name, one format, one runbook section>
+E: <which standard components it reuses: one engine, one record format, one name per operation, one runbook section>
 ```
 
 The checks: no template line left verbatim; an `affects:` line with text; at least one risk
@@ -1307,7 +1321,8 @@ that lacks any (with `--body` or `--body-file`; with neither it refuses too): **
 ...`) or `###` heading each, under `Options`, or, where it has neither, one line led by a bold
 label (`**A:** ...`) each; and a **recommendation with its reasoning**, at least five words,
 or `none` saying which exemption applies (too costly to reach, or it needs human judgement) and
-why. A part is a heading (`##
+why. A NEEDS CONTEXT question (FRAMEWORK §6.5) recommends `none (needs context): <what is missing>`
+and lists no options: the options part is not required of it. A part is a heading (`##
 Options`), a bold label naming one of the parts (`**Options:**`) or, in a body that writes none
 of its parts as a heading or a bold label, a plain one (`Options:`); any other such line is text
 of the part it is in, and only the heading `## Log` ends the body (a `Log:` line is prose). A
@@ -1329,7 +1344,7 @@ The template:
 - A. <option>
 - B. <option>
 
-**Recommendation:** <the option, and why in a line; or "none (too costly): <why>" or "none (needs human judgement): <why>" (FRAMEWORK §5.3)>
+**Recommendation:** <the option, and why in a line; or "none (too costly): <why>" or "none (needs human judgement): <why>", or, for NEEDS CONTEXT, "none (needs context): <what is missing>" with no Options part (FRAMEWORK §5.3, §6.5)>
 
 **Blocks:** <ids or none>
 
@@ -2020,8 +2035,8 @@ keeps its criteria `planned` (FRAMEWORK §3.3).
    § context-engine record amend, once the record exists). Stop too, unless `[guards] off` names
    G-D3, if the text, outside inline code, fenced code, blockquotes and `*HISTORY —*` lines,
    cites an id of a configured series that no record or alias has (other than the id being
-   written, or one this session reserved: § context-engine id reserve), or a `<id> § <heading>`
-   whose target has no such heading: lint G-D3 would fail the stamped text for good. An id of
+   written, or one this session reserved: § context-engine id reserve), or a `<id> § <section>`
+   whose target has no such section (as § lint's G-D3 reads one): lint G-D3 would fail the stamped text for good. An id of
    another repo goes in backticks, with the repo named in the words around it; in an owner's
    quote that is markup, not a change of their words (or quote the words as a blockquote).
 3. Body: the text, verbatim (owner words keep their line breaks), one final newline.
@@ -2081,6 +2096,40 @@ deleted fails too.
 **Why:** a strict body hash would forbid fixing a typo, and a free edit would let anything
 change. An insertion that can always be undone keeps the words as typed readable under the fix
 (FRAMEWORK §6.5); a change of meaning is an amendment, never a correction.
+
+### context-engine record waive
+
+Sign off one exact text that lint G-D3 fails in a stamped decision or story (any append-only
+record), with the reason. It writes no byte above its entry.
+1. Only when G-D3 fails text inside a stamped record (above `## Amendments`, or in an earlier
+   amendment) that cannot be fixed by an edit and is not a real mis-citation that an amendment
+   could correct. A waiver signs a red off; it does not fix it.
+2. The record must be stamped and its hash must match (as `context-engine record amend`). Copy
+   the exact text from the record, one line, **not** from lint's line: lint prints `<id> § <n>`
+   with one space, whatever the record has.
+3. Stop if the text is not in the body, if the guard is not G-D3, if G-D3 is off, or if removing
+   the text from those lines would not clear a G-D3 line (compare lint's G-D3 lines for the
+   record, before and with the waiver), or if the entry's own line (it repeats the text, and
+   carries the reason) would add a red: the reason cites no id that is no record.
+4. Count the text's non-overlapping occurrences in the body (below the frontmatter; the new
+   entry goes at the end, so the whole body is above it).
+5. Append an amendment as in § context-engine record amend, with the text
+   `waived: G-D3 x<count> (+<length of the text in characters>) "<text>" because: <reason>`, one
+   line.
+6. Append the op line (§ What every write does) with `"guard": "G-D3", "text": "<text>"`.
+7. Name it in the close digest (procedures § Clean close, step 2). To withdraw it, delete the
+   entry line (or revert the commit before a push): the text is red again.
+
+Lint then skips the text for G-D3 in that record only, on every line up to the entry's own and on
+none below it: the same text in a later amendment, or in another record, is red. An entry with no
+`waive` op line behind it, or one edited by hand, fails G-D10 and waives nothing. An amendment
+opening with the word `waived:` is read as an entry, just as one opening `corrected: at` is read
+as a correction. Not checked: that a waiver still hides anything (a text's target id may exist now),
+and an edit to the reason.
+
+**Why:** lint checks at rest bodies that may not be edited. Superseding to silence lint, or
+turning G-D3 off, misstates the record. A waiver keeps every citation either resolvable or visibly
+signed off, one text in one record, and never covers text written after it.
 
 ### context-engine record retire
 
@@ -2201,6 +2250,8 @@ operation owns. Values take the kind's declared types, as in § context-engine t
   ids are fixed when the record is created; note a correction with `record amend`);
 - the key is `verified` (the owner endorsed it): an endorsement is the owner's words, so record
   them with `record amend <id> "<the owner's words>"`;
+- the key is `accepted_by` or `covered_by`: § context-engine decision accept writes them when it accepts a
+  decision (who accepted it, and what the acceptance rests on);
 - the key is `reopen_if` and the decision would not be REJECTED after the change, or the change
   moves a decision off REJECTED and keeps its `reopen_if` (unset it in the same call);
 - the new `decision_status` is `SUPERSEDED`: use `decision supersede <id> <new>`;
@@ -2224,34 +2275,50 @@ kept current without touching the words; but the keys other operations own carry
 ### context-engine decision accept
 
 `decision accept <ids>` marks PROVISIONAL decisions reviewed: each becomes `ACCEPTED`. Run it once
-the owner has reviewed the agent's calls named (the close digest flags each one), never before.
+the calls named are reviewed, never before: by the owner (the close digest flags each one), or on the
+arbiter's verdict under FRAMEWORK §6.5's review list.
 `<ids>` are ids, aliases or ranges (`DEC-n..m`, or `DEC-n..DEC-m`: one prefix, low to high, at most 500),
 comma- or space-separated, in any number. `--owners` adds every decision still PROVISIONAL that is
 the owner's own (`actor` is `owner` or `human:<id>`, in any case, and no `ruled_by`): the born-ACCEPTED
 rule of § context-engine record new applied to decisions recorded before it, once, after the
-upgrade that added `ACCEPTED`. Spell out the ranges, then refuse, and write nothing, when:
+upgrade that added `ACCEPTED`. `--covered-by <id>` names the owner record the acceptance rests on: a
+live story, a charter goal, or an owner's own decision that stands, as § context-engine ask decide reads
+its sources. An acceptance the owner gave in chat is first recorded as the owner's words (§ context-engine
+record new, or § context-engine ask answer), then accepted `--covered-by` that decision. `--gap` says no
+record covers the calls, for calls cheap to undo. Spell out the ranges, then refuse, and write nothing, when:
 - no id is given and no `--owners`;
 - the decision kind's `decision_status` enum in `context.toml` has no `ACCEPTED`: add it, as the
   kit's `context.toml.template` has it;
 - an id names no decision (a range must not span a number no decision has), or a record that is
   not a decision;
+- `--covered-by` and `--gap` are both given;
+- `--covered-by` names no record or charter goal, or one that is not the owner's;
+- your actor is not the owner's (`human:<id>`), a decision named is an agent's call (not the owner's
+  own), and neither `--covered-by` nor `--gap` is given;
+- your actor is not the owner's and an agent's call named has `refs` naming an open question: say
+  which; it waits for the owner's answer;
 - a decision named is not PROVISIONAL: say which, with its status (a SUPERSEDED one is history,
   with the decision that replaced it; a BUILT one a task carried out; an ACCEPTED one already
   reviewed);
 - `--owners` alone finds no owner's decision still PROVISIONAL.
 
 Check every decision first; then, on each, replace `decision_status: PROVISIONAL` with
-`decision_status: ACCEPTED` in place. The body and `body_sha` do not change. Log ONE `accept` line
-for all of them, not one per decision: `id` the ids folded into ranges, `path` the first file,
-`ids` and `paths` every id and file in order, `fields` `["decision_status"]`. It is not a milestone:
-the line rides along to the next commit, which carries every file in `paths`.
+`decision_status: ACCEPTED` in place, set `accepted_by: <your actor>` (replacing one already there,
+else as a new key, last), and, when given, `covered_by: <the record's id>` or `covered_by: gap`. The
+body and `body_sha` do not change. Log ONE `accept` line for all of them, not one per decision: `id`
+the ids folded into ranges, `path` the first file, `ids` and `paths` every id and file in order,
+`fields` `["decision_status", "accepted_by"]`, then `"covered_by"` when it was written. It is not a
+milestone: the line rides along to the next commit, which carries every file in `paths`.
 
-**Why:** PROVISIONAL means one thing, an agent's call awaiting the owner's review:
-an owner's own word is born ACCEPTED, so the review queue holds only calls someone
-must still look at. One op for a whole review, in one line, keeps a review of sixty calls from
-being sixty `decision set` lines. `decision set` refuses ACCEPTED so that every acceptance is in
-the op log; lint (G-W4) fails an agent's call that is ACCEPTED with no `accept` line naming it.
-Whether the owner really reviewed the calls is the caller's word: the line records who said so.
+**Why:** PROVISIONAL means one thing, an agent's call awaiting review: an owner's own word is born
+ACCEPTED, so the review queue holds only calls someone must still look at. One op for a whole review,
+in one line, keeps a review of sixty calls from being sixty `decision set` lines. `decision set`
+refuses `ACCEPTED`, `accepted_by` and `covered_by` so that every acceptance is in the op log; lint
+(G-W4) fails an agent's call that is ACCEPTED with no `accept` line naming it, and one without
+`accepted_by` unless the line that accepted it predates the key (its `fields` lack `accepted_by`).
+`accepted_by` keeps an agent's acceptance from reading as the owner's agreement; `covered_by` says
+what it rests on; a call whose question is still open waits for the owner's answer. Whether the calls
+were really reviewed is the caller's word: the line and `accepted_by` record who said so.
 
 ### context-engine decision link
 
@@ -2646,7 +2713,9 @@ engine repo at the pinned ref (or `context_engine/kit/` in the installed package
    settings question and a task prefix not yet chosen), and,
    when you wrote `context.toml` or the kit block, the next steps: fill `docs/charter.md` with the owner, replace the Gate stub's
    placeholder in `CLAUDE.md` with the repo's test command (or, with no stub, check the repo's own
-   Gate ends with `&& context-engine lint`), run lint, commit the kit's files by path, register
+   Gate ends with `&& context-engine lint`), set `[gate] command` in `context.toml` to that command
+   with a code scope (kit README § 5) so the code gate runs only when the code changed, run lint,
+   commit the kit's files by path, register
    the MCP server with `claude mcp add --scope local context-engine -- "<interpreter>" -m
    context_engine.mcp` and ask the owner to restart Claude Code (kit README § 1), then
    `session start`. Never overwrite an existing file, and

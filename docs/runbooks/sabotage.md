@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Sabotage: seeing every new test, guard or refusal fail before believing it"
-source: FRAMEWORK §7.5, P7, P17
+source: FRAMEWORK §7.5, P7, P17, P20
 created: 2026-10-13
 mode: replaced
 liveness: LIVING
@@ -9,10 +9,11 @@ liveness: LIVING
 
 # Sabotage
 
-No guard is believed until it has been seen to fail (FRAMEWORK P7); a repo's contract may ask the
-same of every new test and refusal, and tie a criterion's `tested` status to it. This is the
-procedure. The repo's `CLAUDE.md` names where its scripted probes are kept and, once the
-framework's mutation guard (G-T5) is built and run there, this file is its fallback (P16).
+No check is believed until it has caught a regression, real or injected (FRAMEWORK P20, which
+widens P7's rule for guards to every test, refusal, hook, CI watcher and verifier's claim); a
+repo's contract may tie a criterion's `tested` status to it. This is the procedure. The repo's
+`CLAUDE.md` names where its scripted probes are kept and, once the framework's mutation guard
+(G-T5) is built and run there, this file is its fallback (P16).
 
 ## The procedure
 
@@ -39,7 +40,7 @@ framework's mutation guard (G-T5) is built and run there, this file is its fallb
   or in a copy the job never reads (a tracked runner that edits in memory is the pattern).
 - **A guard must not pass by finding nothing.** Sabotage its input as well as its logic: an empty
   source, a renamed section or a pattern that matches nothing has to turn it red, not green.
-- **A check that cannot be made to fail is a finding:** fix it or remove it, never keep it as
+- **A check that cannot be made to go red is a finding:** fix it or remove it, never keep it as
   assurance.
 - **Prefer a check to a warning** (P17): when a rule can be enforced, write the check, then
   sabotage it.
