@@ -4,9 +4,39 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-11-27a · kind: open
+## 2026-11-27a · kind: close
 
-- **opened:** 2026-11-27T09:37:47+08:00 by claude-code/claude-opus-5-5
+- **rows:** none (context-engine CE-263 step 2: engine re-pin and plugin; no board item here)
+- **receipts:**
+  - guards: verify.sh ten phases on t2c:05f4d9ae6432 (2026-11-27): 10 passed (each rc=0, PASSED
+    read): lean holes=0 audits=745 pinned=745; conf K=5 1246 passed; tests K=4 4003 passed;
+    gate_status COVERED on this tree; context-engine lint clean
+  - read: orient; CLAUDE.md (full); HANDOFF.md; the CE-263 worker brief (kit README § 4 Upgrade, §
+    Claude Code plugin); procedures § Session start, § Clean close
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: set
+- **summary** (the owner digest):
+  - Engine re-pinned 989982a -> f0469ad per kit README § 4 (context_engine.hook, for the
+    context-engine plugin; context-engine CE-263, DEC-360 there): env rebuilt, old env kept at
+    .context-engine/env-989982a (gitignored) (b12659a).
+  - Contract, kit block and context.toml template unchanged; runbooks manual-mode, procedures,
+    sabotage replaced by the new kit copies (none was edited here); lint clean; no G-D3 waiver; no
+    agent decision-accept instruction to amend.
+  - The plugin (local scope) now prints orient and serves the MCP tools; this clone's own orient
+    hook removed from .claude/settings.local.json (permissions untouched, 17 allow entries before
+    and after); no local MCP server was registered.
+  - Probe (claude -p, haiku): exit 0, one orient from the plugin ce-engine, MCP
+    plugin:context-engine:engine only, subagent type context-engine:worker.
+  - Banner cut: the pin line and a plugin line (71a3617), set before the gate so this close does not
+    stale the tiles.
+  - Gate: the ten verify.sh phases PASSED on this tree and gate_status says COVERED; nothing pushed.
+- **Still owed:**
+  - Push master (5b72f2f, 6867df6, 71a3617, b12659a and this close) on the owner word, with a CI
+    watcher
+  - Owner: pick a TK-43 draft in .scratch/s25a/tk43-drafts.md (gitignored, only copy)
+  - Delete .context-engine/env-989982a (the 989982a engine env) once nothing names it
+  - Reinstall the plugin here once context-engine CE-264 agent files are committed: this install
+    copied its uncommitted plugin/agents work in progress
 - **start head:** 6867df6531a653483c24c5d6b720f1d86d0fdff4
 
 ---
