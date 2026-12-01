@@ -10,10 +10,10 @@ conventions in [`docs/README.md`](docs/README.md). The pre-engine note, with its
 **A user-assigned task overrides the ranking.** Do not re-rank at session start: work the task,
 then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
-## Banner (2026-11-27a)
+## Banner (2026-12-01a)
 
-- The record engine is context-engine @ f0469ad (framework 0.6 since 2026-11-16a; re-pinned from 989982a
-  on 2026-11-27a), rebuilt in `.context-engine/env` from CLAUDE.md's install line; it has been live on
+- The record engine is context-engine @ 39edf65 (framework 0.6 since 2026-11-16a; re-pinned from f0469ad
+  on 2026-12-01a), rebuilt in `.context-engine/env` from CLAUDE.md's install line; it has been live on
   `master` since the 2026-11-04a cutover.
 - Since 2026-11-27a the context-engine plugin (local scope) prints orient at session start and serves the
   MCP tools (`plugin:context-engine:engine`); this clone's own orient hook is gone, and no local

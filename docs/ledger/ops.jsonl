@@ -563,3 +563,5 @@
 {"at": "2026-11-27T09:44:03+08:00", "session": "2026-11-27a", "actor": "claude-code/claude-opus-5-5", "op": "banner.set", "id": "2026-11-27a", "path": "HANDOFF.md", "fields": ["banner"], "mechanical": false}
 {"at": "2026-11-27T10:27:07+08:00", "session": "2026-11-27a", "actor": "claude-code/claude-opus-5-5", "op": "session.close", "id": "2026-11-27a", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}
 {"at": "2026-12-01T22:07:15+08:00", "session": "2026-12-01a", "actor": "claude-code/claude-sonnet-5-5", "op": "session.start", "id": "2026-12-01a", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}
+{"at": "2026-12-01T22:07:43+08:00", "session": "2026-12-01a", "actor": "claude-code/claude-sonnet-5-5", "op": "session.close", "id": "2026-12-01a", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}
+{"at": "2026-12-01T22:07:43+08:00", "session": "2026-12-01a", "actor": "claude-code/claude-sonnet-5-5", "op": "banner.set", "id": "2026-12-01a", "path": "HANDOFF.md", "fields": ["banner"], "mechanical": false}

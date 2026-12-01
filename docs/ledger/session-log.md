@@ -4,9 +4,20 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-01a · kind: open
+## 2026-12-01a · kind: close
 
-- **opened:** 2026-12-01T22:07:15+08:00 by claude-code/claude-sonnet-5-5
+- **rows:** none (engine upgrade only)
+- **receipts:**
+  - guards: gate covered: lean PASSED, conf 5/5 and tests 4/4 tiles PASSED (4003 tests collected);
+    lint clean; 10 passed phases
+  - read: CLAUDE.md, kit README section 4
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: set
+- **summary** (the owner digest):
+  - Upgraded the engine pin f0469ad to 39edf65 (365cb79): 3 runbooks, fan-out route caps, CLAUDE.md
+    pin.
+- **Still owed:**
+  - nothing
 - **start head:** 13667c48b062d0a87ce2b5916e3dead90190e570
 
 ---
