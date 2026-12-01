@@ -23,6 +23,9 @@ and cheaper models, for one) are in its `CLAUDE.md`.
   already known is done inline there.
 - **The prompt names** the question, the verdict form (`file::symbol` evidence, never file
   dumps), the one file the agent persists to, and a task agent's lane (`CE_AGENT=<task id>`).
+- **Give an agent a type, not a model:** each type names its own model (FRAMEWORK §6.6), so no
+  agent inherits its caller's; name a model only to leave the type's tier (a planner, a builder
+  on the most tier, an arbiter).
 - **Persist incrementally, one file per agent:** each finding is appended as it lands, not
   buffered to the end, so an agent that dies leaves a partial result; two agents on one file lose
   work. Only an agent that can write files can persist (not `Explore`).
@@ -61,6 +64,14 @@ do it: haiku, or sonnet when it must read the logs.
 
 The steps are FRAMEWORK §6.6's, in its order and with its numbers. Above its size floor, its build
 ladder says who plans, builds, fixes and verifies, on which model tier.
+
+**A planner's open calls.** The plan ends in `## Open calls`: each design call the planner could
+not settle, its options and what each costs; empty when it is sure. When it is not empty, the task
+owner, never the planner, starts one arbiter (§6.6's roster) on `fable` where the owner asked for
+that role, briefed with the plan and those calls alone, its output capped. Its rulings go into the
+plan, each recorded PROVISIONAL with `ruled_by`; a comment on the task logs
+`escalated: planner->fable, <n> calls`; then `plan check`, then the build. Once a task at most; a
+call that is the owner's becomes a question, not a ruling.
 
 | # | Step | How | Why |
 |---|---|---|---|

@@ -4,6 +4,13 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
+## 2026-12-01a · kind: open
+
+- **opened:** 2026-12-01T22:07:15+08:00 by claude-code/claude-sonnet-5-5
+- **start head:** 13667c48b062d0a87ce2b5916e3dead90190e570
+
+---
+
 ## 2026-11-27a · kind: close
 
 - **rows:** none (context-engine CE-263 step 2: engine re-pin and plugin; no board item here)
