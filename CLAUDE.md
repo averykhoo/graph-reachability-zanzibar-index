@@ -153,7 +153,7 @@ does not check the gate: ask `gate_status.py` first.
   with `CE_ACTOR=claude-code/<model-id>` and `CE_SESSION=<key>` set in every command. The env is
   the engine's own, gitignored, never this repo's; on a fresh checkout or worktree rebuild it:
   `conda create -y -p .context-engine/env python=3.12`, then `.context-engine/env/python.exe -m pip
-  install "context-engine @ git+https://github.com/averykhoo/context-engine@39edf652949372078879c87eabf647072e000ac0"`.
+  install "context-engine @ git+https://github.com/averykhoo/context-engine@8e253bb06120afb5b8d4afa6890585955ca3fce4"`.
 - Ids: tasks `TK-n` (the old `TK185` is `TK-185`; the other series took new numbers, each old id
   an alias that `task show` and `why` resolve), owner questions `ASK-n`, decisions `DEC-n`,
   stories `US-n`, goals `G-n`. Never reuse or renumber one; history keeps the old ids.
