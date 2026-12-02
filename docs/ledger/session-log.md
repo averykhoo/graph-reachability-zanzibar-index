@@ -4,9 +4,21 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-02a · kind: open
+## 2026-12-02a · kind: close
 
-- **opened:** 2026-12-02T22:16:05+08:00 by claude-code/claude-sonnet-5-5
+- **rows:** none (engine upgrade only)
+- **receipts:**
+  - guards: 10 passed (verify.sh phases lean, 5 conf-tile, 4 tests-tile; rc=0 each); lint clean
+  - read: CLAUDE.md, orient, kit README § 4, RELEASE-NOTES stamps
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: set
+- **summary** (the owner digest):
+  - Upgraded the engine pin 39edf65 to 8e253bb (7798d0f): OKF v0.3, superseded_by path in decision
+    and story types, DEC-10/11/12 migrated, index.md in 4 bundles, manual-mode runbook, CLAUDE.md
+    pin.
+  - Gate: all 10 verify.sh phases PASSED on this tree; lint clean.
+- **Still owed:**
+  - push (owner's word)
 - **start head:** 1199baa7b46578dba168c6f2149d8452361d8f71
 
 ---
