@@ -4,6 +4,13 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
+## 2026-12-03a · kind: open
+
+- **opened:** 2026-12-03T09:36:26+08:00 by claude-code/claude-opus-5-5
+- **start head:** 30e76c6fb06373b91359f95a2505b108ea7b1a9a
+
+---
+
 ## 2026-12-02a · kind: close
 
 - **rows:** none (engine upgrade only)
