@@ -35,3 +35,5 @@ docs/atlassian-integration-plan-2026-12-03.md (§3 row B, §4 "How equivalence i
 - Never edit a golden/oracle result to make a fixture pass.
 
 ## Log
+
+- 2026-12-03a (claude-code/claude-opus-5-5): Owner 2026-12-03 (DEC-26): Atlassian permissions already exist in tests/fga_schemas/ but are too simplistic (confluence.fga is restriction-free). Extend/replace those fixtures rather than adding parallel ones. Testing a new shape is correctness coverage, not a feature.

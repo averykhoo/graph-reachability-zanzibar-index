@@ -3,11 +3,13 @@ type: Decision
 id: DEC-25
 title: 'Graph index positive recursion: SCC fixpoint cascade with over-delete and re-derive on revoke'
 actor: claude-code/claude-opus-5-5
-decision_status: PROVISIONAL
+decision_status: ACCEPTED
 decided: 2026-12-03
 session: 2026-12-03a
 body_sha: sha256:09a296d5424dccc1dd3c1d1877e8476d56957ba566fb622688e3529c779111e9
 tasks: [TK-312]
+accepted_by: claude-code/claude-opus-5-5
+covered_by: DEC-26
 ---
 
 Design call for TK-312 (positive recursion through derived relations in the graph index), by claude-code/claude-opus-5-5 from the fable plan, docs/atlassian-integration-plan-2026-12-03.md section 4. PROVISIONAL, not an owner decision; it serves DEC-24.

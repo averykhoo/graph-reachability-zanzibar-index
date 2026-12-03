@@ -39,8 +39,10 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   `context-engine task list` and `task show <id>`. [`HANDOFF.md`](HANDOFF.md) is a **one-hop
   note** (the engine's banner, facts, where to go next; capped by `handoff_lint.py::MAX_LINES`
   / `MAX_BYTES`). End with the engine's clean close (procedures § Clean close).
-- **The current goal (user, 2026-09-22c): make the assurance surface honest and legible, not
-  wider**; perf is deprioritized. Why: `docs/architecture/decision-log.md` § "The project goal".
+- **The goal (user, 2026-09-22c; refined by DEC-22, DEC-24/26 2026-12-03): both backends answer
+  identically on any schema an app needs (Jira/Confluence first), with assurance that is honest
+  and legible: tests and benchmarks that say what they cover, before a wider proof. Perf is a
+  bound, not a target.** Why: `docs/architecture/decision-log.md` § "The project goal".
 - **The engine's board is the SOLE authority on open work** since the 2026-11-03 adoption
   (context-engine CE-167). `scripts/task.py` and its tree format are RETIRED: each task.py record
   became an engine record in place, body byte for byte, its old id an alias (map:
