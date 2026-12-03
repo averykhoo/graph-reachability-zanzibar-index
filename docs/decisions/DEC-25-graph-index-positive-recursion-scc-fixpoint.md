@@ -7,6 +7,7 @@ decision_status: PROVISIONAL
 decided: 2026-12-03
 session: 2026-12-03a
 body_sha: sha256:09a296d5424dccc1dd3c1d1877e8476d56957ba566fb622688e3529c779111e9
+tasks: [TK-312]
 ---
 
 Design call for TK-312 (positive recursion through derived relations in the graph index), by claude-code/claude-opus-5-5 from the fable plan, docs/atlassian-integration-plan-2026-12-03.md section 4. PROVISIONAL, not an owner decision; it serves DEC-24.
