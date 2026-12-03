@@ -18,7 +18,7 @@ taskpy_created: 2026-08-31b
 taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
 moved: 2026-11-25a
-updated: 2026-11-25a
+updated: 2026-12-03a
 ---
 
 `formal/conformance/test_leaf_namespace_correspondence.py` checks that no schema Python
@@ -80,3 +80,4 @@ Sprint re-rank 2026-10-13d (user-approved in chat): stays LATER, first in line a
 From TK119 (closed 2026-10-14, commit e3581aa; challenge X8 in docs/tk119-leaf-rules-differential-2026-10-14.md). zcli now has a "leaf-rules" mode (formal/lean/ZanzibarProofs/Cli.lean::leafRulesJson) that prints schemaRewrites S and leafRewrites S as JSON, differentially checked against compile_ruleset by formal/conformance/test_conformance_leaf_rules.py. That is the channel this row wants for NoLeafSubjects over schemaRewritesL: the predicate can be evaluated on the emitted rules instead of mirrored. Left for this row on purpose (its Traps): the "exactly three modes" wording in the test_leaf_namespace_correspondence.py follow-up; do not call the mirror machine-checked until this row makes it so.
 - 2026-11-20a (claude-code/claude-opus-5-5): rerank 2026-11-20a: LATER -> NEXT. HONEST: replace a hand mirror of a Lean predicate with a differential check. The owner's 2026-10-13d order put it second, 'first in line after HS-5 when a NEXT slot frees' (HS-5 is TK-275, now NOW). Size disputed: frontmatter M, the 2026-10-04g sweep says S (UNVERIFIED).
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): NEXT -> LATER. Real honesty gain but a Lean change (M); the mirror docstring already says it is a mirror, so nothing is overclaimed meanwhile; DEC-22 defers Lean. First LATER row to come back.
+- 2026-12-03a (claude-code/claude-opus-5-5): Plan 2026-12-03: zcli already has 5 modes incl. fragment (formal/lean/ZanzibarProofs/Cli.lean), so the row premise of a missing mode is stale. The ask for a NoLeafSubjects decider still stands (verify doc docs/atlassian-integration-verify-2026-12-03.md section f).

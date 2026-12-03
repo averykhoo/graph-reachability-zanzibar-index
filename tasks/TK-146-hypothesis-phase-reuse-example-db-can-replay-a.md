@@ -4,7 +4,7 @@ id: TK-146
 aliases: [TK146]
 title: hypothesis Phase.reuse / example DB can replay a stored failure and fake a sabotage catch
 brief: ci profiles keep Phase.reuse and the .hypothesis DB; a sabotage run can pass on a replay
-pri: NOW
+pri: NEXT
 state: open
 size: S
 deps: []
@@ -16,8 +16,8 @@ source_hash:
 created: 2026-10-14
 taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
-moved: 2026-11-22a
-updated: 2026-11-22a
+moved: 2026-12-03a
+updated: 2026-12-03a
 ---
 
 Residual of TK142 (challenge C3, `docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md`), not closed by the TK142 build (worktree-wf_9a094007-20b-11 @69080d4 changed no hypothesis profile).

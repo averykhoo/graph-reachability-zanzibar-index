@@ -3,13 +3,13 @@ type: Task
 id: TK-305
 title: "TK-185 verifier notes: '...' lookup-filter asymmetry; stale WildcardIndex.check comment; result_keys check-order warning; ensure_schema SchemaMismatch on a bad shape; expand arity message names o_type/o_name"
 brief: small HONEST cleanups; the wildcard.py comment is content-pinned, so move the pin deliberately
-pri: NEXT
+pri: LATER
 state: open
 deps: []
 source: session 2026-11-20a
 created: 2026-11-20
-moved: 2026-11-25a
-updated: 2026-11-25a
+moved: 2026-12-03a
+updated: 2026-12-03a
 ---
 
 TK-185 verifier notes: small HONEST cleanups left by the 0.1.3 batch (independent verifier, SHIP WITH NOTES, 2026-11-20).

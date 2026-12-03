@@ -1,0 +1,36 @@
+---
+type: Task
+id: TK-313
+title: Out-of-fragment schemas warn from w4_fragment_report; opt-in strict raise
+pri: NEXT
+state: open
+deps: []
+source: session 2026-12-03a
+created: 2026-12-03
+moved: 2026-12-03a
+updated: 2026-12-03a
+---
+
+Out-of-fragment schemas warn from w4_fragment_report, plus an opt-in strict raise (size S).
+
+## What
+Today seven of ten W4Fragment fields are silent on construction (only wildcard extensions warn, src/zanzibar/schema/compiler.py::derive_schema_info -> UnprovenExtensionWarning). Make every construction path warn when src/zanzibar/schema/reports.py::w4_fragment_report says in_fragment=False, naming the failing fields; add an opt-in strict mode that raises instead. Narrows nothing.
+
+## Why
+Honesty (the current goal): an app can only make a conscious per-schema choice if the library says so. DEC-24.
+
+## Acceptance
+- Warning on every construction path for an out-of-fragment schema; none for an in-fragment one (positive pins both ways); strict raise tested.
+- Sabotage: silence the warning, watch the pin go red; literal output recorded.
+- Existing tests/test_unproven_extension_warning.py still green; formal/conformance/test_conformance_fragment.py differential pin untouched.
+
+## Deps
+None (disjoint files from B; may run in parallel).
+
+## Read first
+docs/atlassian-integration-plan-2026-12-03.md §3 row C; docs/atlassian-integration-verify-2026-12-03.md.
+
+## Traps
+- Warnings in the validation matrix/hypothesis runs could flood or turn into errors under pytest filterwarnings; check pytest.ini.
+
+## Log
