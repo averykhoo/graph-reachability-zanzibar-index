@@ -164,6 +164,10 @@ does not check the gate: ask `gate_status.py` first.
 - Where this file and the contract differ, this file wins: `claude-fable-5` subagents stay
   allowed for executive decisions (§ Who decides).
 
+**Feedback on `context-engine` goes in [`docs/context-engine-feedback.md`](docs/context-engine-feedback.md).** A session
+that hits friction, a bug, a doc gap or an idea about the engine, its kit or the framework appends an entry there, in
+the format its header gives; owner words go in verbatim, with their date. The engine repo picks entries up later.
+
 ## Running things
 - Conda env named after the folder, `graph-reachability-zanzibar-index`, under
   `C:/Users/user/anaconda3/envs/`. `verify.sh` resolves the interpreter itself (`resolve_py`);

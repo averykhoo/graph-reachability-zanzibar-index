@@ -4,6 +4,13 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
+## 2026-12-03b · kind: open
+
+- **opened:** 2026-12-03T22:01:12+08:00 by claude-code/claude-sonnet-5-5
+- **start head:** 1306b3afc2e2c1d885de4c58402b0cb9f999f623
+
+---
+
 ## 2026-12-03a · kind: close
 
 - **rows:** TK-311 (filed NOW); TK-312, TK-313, TK-314 (filed NEXT); TK-315, TK-316, TK-317, TK-318,
