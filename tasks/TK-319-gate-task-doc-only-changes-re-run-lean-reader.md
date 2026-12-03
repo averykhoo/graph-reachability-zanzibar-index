@@ -1,0 +1,46 @@
+---
+type: Task
+id: TK-319
+title: 'Gate: task/doc-only changes re-run lean + reader tests, not all ten phases'
+brief: 'an excluded path fails open: readers list must be guarded and sabotaged'
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-03a
+created: 2026-12-03
+moved: 2026-12-03a
+updated: 2026-12-03a
+---
+
+Gate: a task/doc-only change re-runs only lean + the tests that read those files, not all ten phases
+
+Owner 2026-12-03 (DEC-27). Today any edit under tasks/ or HANDOFF.md stales every test tile in
+scripts/gate_status.py (CODE_SCOPE_MD_KEEP), and any *.md edit stales lean, so a records-only
+commit or a push after one costs the full ~50 min ten-phase gate. The engine already supports a
+code scope with `readers` (context.toml [gate.scopes.*], `gate run --readers`,
+`gate status --require <scope>+readers`), but this repo has [gate] command = [] and uses
+verify.sh + gate_status.py.
+
+Acceptance:
+- A code scope whose exclusions are exactly the record/doc paths no test reads, and a `readers`
+  list naming every test that reads an excluded path (census: grep tests/ and formal/conformance/
+  for reads of tasks/, HANDOFF.md, docs/, CLAUDE.md, context.toml; cite file::symbol).
+- The census is guarded mechanically (context_engine.scope_guard or a repo test): a test that
+  reads an excluded path but is not in `readers` fails. Sabotage: drop one reader from the list,
+  watch the guard go red; record the literal output.
+- gate_status.py (or the engine's gate) reports a records-only change as covered after lean +
+  readers only; a code change still demands all ten phases. Pin both directions.
+- docs/gate-runbook.md and CLAUDE.md § Gate say which command is the gate for which change.
+- The push rule (every push runs the whole gate) is decided explicitly: either a push whose code
+  scope is unchanged since a green full run counts as gated, or it stays full; record the call.
+
+## Traps
+- An exclusion fails OPEN: a test reading an excluded file that is missing from readers lets a
+  broken record through silently. That is why the guard and its sabotage are acceptance, not polish.
+- tests/test_tasktool.py pins the task corpus; handoff_lint.py reads HANDOFF.md/CLAUDE.md (via lean).
+
+## Read first
+- docs/gate-runbook.md; scripts/gate_status.py::CODE_SCOPE_MD_KEEP; context.toml [gate];
+  docs/runbooks/gate.md (engine gate, readers).
+
+## Log

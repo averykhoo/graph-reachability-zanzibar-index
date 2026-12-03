@@ -4,9 +4,35 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-03a · kind: open
+## 2026-12-03a · kind: close
 
-- **opened:** 2026-12-03T09:36:26+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-311 (filed NOW); TK-312, TK-313, TK-314 (filed NEXT); TK-315, TK-316, TK-317, TK-318,
+  TK-319 (filed LATER); TK-146 (NOW->NEXT); TK-148, TK-305, TK-309 (NEXT->LATER); TK-266
+  (SOMEDAY->LATER); TK-288, TK-262 (commented)
+- **receipts:**
+  - guards: verify.sh 2026-12-03 on 10ae3af tree: lean PASSED; conf-tile 1-5: 250+249+249+249+249
+    passed; tests-tile 1-4: 1001+1001+1001+1000 passed; gate_status COVERED; lint clean; CI 10ae3af
+    gate+docs success
+  - read: orient; CLAUDE.md; contract; procedures.md Clean close; triage/verify/plan docs (via
+    agents)
+  - asked: none raised (no open asks)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+  - pushed: 13667c4: pushed 2026-11-30 while no session was open; found by orient 2026-12-03a, now
+    superseded by the gated push of 10ae3af
+- **summary** (the owner digest):
+  - Triaged a downstream Atlassian-app agent list: audit + independent verify + fable plan in
+    docs/atlassian-integration-{triage,verify,plan}-2026-12-03.md.
+  - Finding: Confluence per-ancestor intersection (positive recursion through and) is served by
+    SetEngine/oracle but refused by the graph index (CyclicDerivedDependency); TK-312 fixes it,
+    design DEC-25 (accepted via DEC-26).
+  - Owner scope DEC-24: library owns arbitrary-schema support, correctness, scalability;
+    migration/Data Center differential/HTTP service are the app repo (DEC-17 stands).
+  - Filed TK-311..TK-319 and re-ranked; CLAUDE.md goal line refined per DEC-24/26; TK-319 (DEC-27)
+    makes records/docs-only changes gate cheaply.
+  - Pushed 13667c4..10ae3af after a full green gate; CI gate + docs runs green.
+- **Still owed:**
+  - push of this close and DEC-27/TK-319 commits (records only; next push gate covers them)
 - **start head:** 30e76c6fb06373b91359f95a2505b108ea7b1a9a
 
 ---
