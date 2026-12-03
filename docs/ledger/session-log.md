@@ -4,9 +4,18 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-03b · kind: open
+## 2026-12-03b · kind: close
 
-- **opened:** 2026-12-03T22:01:12+08:00 by claude-code/claude-sonnet-5-5
+- **rows:** none
+- **receipts:**
+  - guards: not run: docs-only; lint clean
+  - read: CLAUDE.md
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Set up docs/context-engine-feedback.md and its CLAUDE.md paragraph (context-engine US-28)
+- **Still owed:**
+  - nothing
 - **start head:** 1306b3afc2e2c1d885de4c58402b0cb9f999f623
 
 ---
