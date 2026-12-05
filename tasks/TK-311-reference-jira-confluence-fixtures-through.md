@@ -8,7 +8,7 @@ deps: []
 source: session 2026-12-03a
 created: 2026-12-03
 moved: 2026-12-03a
-updated: 2026-12-03a
+updated: 2026-12-05a
 ---
 
 Reference Jira + Confluence fixtures through matrix, lookup oracle and hypothesis (size M).
@@ -37,3 +37,5 @@ docs/atlassian-integration-plan-2026-12-03.md (§3 row B, §4 "How equivalence i
 ## Log
 
 - 2026-12-03a (claude-code/claude-opus-5-5): Owner 2026-12-03 (DEC-26): Atlassian permissions already exist in tests/fga_schemas/ but are too simplistic (confluence.fga is restriction-free). Extend/replace those fixtures rather than adding parallel ones. Testing a new shape is correctness coverage, not a feature.
+- 2026-12-05a (claude-code/claude-opus-5-5): Owner words 2026-12-05 (verbatim, relayed by coordinator): How do you know what the actual confluence permission schema is? How would you know if it's correct? Let's try to get something as close as possible to the real thing -- Coordinator: TK-311 now starts with a cited semantics spec + doc-derived scenario table (docs/tk311-atlassian-semantics-2026-12-05.md) before any fixture is written.
+- 2026-12-05a (claude-code/claude-opus-5-5): 2026-12-05a coordinator, PROVISIONAL calls (agent's, owner may overturn): (1) the real Confluence model REPLACES tests/fga_schemas/confluence.fga in place; until TK-312 the graph-index refusal (CyclicDerivedDependency on page.can_view) is a positive pin in each glob consumer, which TK-312 flips; project/ticket move to tests/fga_schemas/jira.fga with names kept. (2) Restrictions use the marker/`and` form (view_open/edit_open written at page create), per DEC-25; fails closed on create-without-marker only; restricting an existing page must be one atomic app write (doc §5.2). (3) REASONED-backed rows (C3, C24, C25, C41, J7, J19, J25, J33) ship as tests, flagged REASONED; J27 (JRACLOUD-71397 bug behaviour) excluded by default. (4) Cloud-shaped until the owner answers Cloud vs DC (asked 2026-12-05). LANDED (uncommitted->this commit): docs/tk311-atlassian-semantics-2026-12-05.md (44 rules, 83 rows, drafts v2 §5.3/§5.4) + docs/tk311-atlassian-semantics-verify-2026-12-05.md (SOUND-WITH-FIXES, D1-D8 all applied). Evidence: scen.py 41/41+41(1 excluded) 0 mismatches rc=0, 4 sabotages rc=1. NEXT ACTION: build fixtures + doc-derived expected-value tests from §6.3 into tests/ (glob consumers listed in doc), 3-way on jira, oracle+set engine with graph refusal pinned on confluence.

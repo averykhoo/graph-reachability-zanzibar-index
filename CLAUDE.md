@@ -57,7 +57,7 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
     engine's ledger is `docs/ledger/session-log.md`, written by `session close`.
   * ⚠ **A message with backticks inside DOUBLE quotes is command-substituted by the shell**
     — the backticked text vanishes silently. Use single quotes, `--file`, or a heredoc.
-- **SCOUTING IS A DELIVERABLE, NOT A BYPRODUCT** (user instruction 2026-09-13g). Measuring
+- **SCOUTING IS A DELIVERABLE, NOT A BYPRODUCT** (2026-09-13g). Measuring
   the tree (cone counts, call-site censuses, symbol/line maps, go/no-go adjudications) is the
   expensive half of an `L`-sized item; a session that measures and only *acts* makes the
   next session pay for it again. So:
@@ -79,20 +79,18 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   `PASSED` (+ a fuzz sweep for an algorithm change); see "Running things" below and
   [`docs/gate-runbook.md`](docs/gate-runbook.md). `tests/` runs THROUGH `verify.sh`; bare
   `pytest tests/` is fine while iterating, but it is not the gate.
-- **COMMIT whenever the full gate is green and the session did work** (user instruction
-  2026-08-28b; a green tree is the cheapest resume point). When `python
+- **COMMIT whenever the full gate is green and the session did work** (a green tree is the cheapest resume point). When `python
   scripts/gate_status.py` says **COVERED on this tree** and you changed something (docs-only
   edits count; a read-only session does not), commit without waiting to be asked. Push stays
   opt-in. If the gate is NOT fully green, do not commit to make progress look like
   assurance: say what is red and leave it.
   ⚠ Editing `*.md` stales the `lean` verdict, and edits to `tasks/`, `HANDOFF.md` or any
-  other file in `gate_status.py::CODE_SCOPE_MD_KEEP` stale the tiles too (`docs/README.md` §7): write the session records FIRST, then run the gate, then
-  commit, or the commit's own banner is a claim the tree no longer supports.
-- **The standing footguns.** Each has bitten a session in this repo; the write-ups are in
-  [`docs/gate-runbook.md`](docs/gate-runbook.md) and the session log.
+  other file in `gate_status.py::CODE_SCOPE_MD_KEEP` stale the tiles too (`docs/README.md` §7):
+  write the session records FIRST, then gate, then commit.
+- **The standing footguns.** Write-ups: [`docs/gate-runbook.md`](docs/gate-runbook.md) and the session log.
   * ⚠ **An exit status reported by a wrapper can lie.** A pipe through `tail`/`tee` reports
     the PIPE's status, and ANY trailing command after `rc=$?` (a `grep`) sets the status the
-    harness shows (2026-09-16b). Run `cmd > "$(mktemp /tmp/gate-XXXXXX.log)" 2>&1; rc=$?`,
+    harness shows. Run `cmd > "$(mktemp /tmp/gate-XXXXXX.log)" 2>&1; rc=$?`,
     **echo the verdict where you will read it** (`[ $rc -eq 0 ] || echo RED`), and read the
     log's `PASSED` / last line every time. **One phase per command** (a killed loop orphans a
     `pytest` that writes the next phase's log), and **never a fixed log path** (two runs into
@@ -110,14 +108,13 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
     free; lowering a floor must be a deliberate, reviewed edit.
   * ⚠ **On a red gate, snapshot with a TEMP INDEX — never `git stash` or
     `git checkout --`.** `core.autocrlf` rewrites LF → CRLF on the way back out, so the
-    "restored" tree is not the tree you saved and the next diff is noise (trap (ee) in
+    "restored" tree is not the tree you saved (trap (ee) in
     `formal/history/leaf-family-split-scope-2026-08-05.md`).
 - **Shared doc conventions live in [`docs/README.md`](docs/README.md)** — liveness states
   (LIVING / FROZEN / ACTIVE-PLAN) and the frozen banner, the session-ledger entry format,
   citation keys, the priority vocabulary (`NOW`/`NEXT`/`LATER`/`HOLD`/`SOMEDAY`) and its
   budgets, and the one-home-per-statement routing table. Read it before restructuring any doc.
-- **Two record-keeping rules** (repo-wide; the incidents are in the 2026-08-20b session-log
-  entry).
+- **Two record-keeping rules** (repo-wide).
   * ⚠ **`.scratch/` is gitignored — anything recorded ONLY there is already lost.** If a run
     is evidence (a green sabotage included), it goes in a tracked file the same hour.
   * ⚠ **A trap must cite a symbol that EXISTS.** Grep `file::symbol` before writing it down.
@@ -128,13 +125,11 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
 **The rule is the contract's coordinator rule** (`docs/framework/contract.md` § Rules: the
 top-level session coordinates and gives every task, even one, to its own subagent; user,
 2026-11-04, DEC-13). It replaces the session-does-the-work reading of `~/.claude/CLAUDE.md`
-§ Delegation, which still says how to delegate and persist. Provenance kept from before: the
-preference was **stated 2026-08-28**, the `ultracode` / `Workflow` standing approval is
-**2026-09-20d**. Only what is true HERE follows.
+§ Delegation (which still says how to delegate and persist). The `ultracode` / `Workflow`
+standing approval is 2026-09-20d. Only what is true HERE follows.
 
 - **Sizing claims in this repo have come in LOW, repeatedly**, so the `file::symbol` rule is
-  not optional (`P3`'s re-verified "~123 sites / 7 files" was live ~136 / 8 on 2026-08-28).
-  An agent that returns prose has spent the tokens without buying the certainty.
+  not optional. An agent that returns prose has spent the tokens without buying certainty.
 - **`.scratch/` here is governed by § SCOUTING IS A DELIVERABLE above**, which is stricter
   than the machine-wide rule: a TRACKED file, the same hour, in the ACTIVE-PLAN shape,
   labelled first-hand READ / REASONED / UNVERIFIED.
