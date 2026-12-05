@@ -7,6 +7,7 @@ decided: 2026-12-05
 session: 2026-12-05b
 decision_status: ACCEPTED
 body_sha: sha256:9552869fbc92acbc19eca05f0100f1658b863fb2c566cee14e2cf38470faab75
+tasks: [TK-320, TK-311]
 ---
 
 Okay then keep it, maybe call it simplified confluence? Or yeah just rename it, it's so generic that it could be anything. 
