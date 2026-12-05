@@ -26,3 +26,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the TK147 ShapeNoLongerAccepted class was kept by decision (TK-185 plan step 2)
 - **control:** individual: the 0.1.3 CHANGELOG wording that any entry that cannot be a set member is a TypeError
 - **from:** TK-185, session 2026-11-20a
+
+## RISK-4: Jira lookup divergence outside the 13-tuple slice goes unseen
+
+- **affects:** maintainers of lookup surfaces
+- **why not eliminated:** the full Jira world takes over 115 s per lookup run
+- **control:** reduce: whole Jira world runs 4-way on check(); slice runs lookup 3-way
+- **from:** TK-311, session 2026-12-05c
