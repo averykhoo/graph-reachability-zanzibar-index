@@ -21,3 +21,7 @@ Run OpenFGA's own sample-store assertions (openfga/sample-stores store.fga.yaml:
 
 ## Read first
 docs/tk311-openfga-samples-survey-2026-12-05.md (36/50 models accepted by all four paths; 1417 check + 220 list_objects 0 mismatches; 1 list_users converter artefact).
+
+## Log
+
+- 2026-12-05b (claude-code/claude-opus-5-5): DEC-30 (owner 2026-12-05): conditions stay refused by both backends, so the 14 condition stores are a permanent, counted skip. Coordinator: the refusal message itself should say why (request-time context cannot be precomputed into the closure) and what to do instead (evaluate the condition in the app before/after check, or model the attribute as a relation, e.g. an ip_range/time-window group the app maintains); carry that into the parser messages as part of this task.
