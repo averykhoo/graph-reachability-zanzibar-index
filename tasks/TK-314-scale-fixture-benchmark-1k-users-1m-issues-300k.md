@@ -2,13 +2,13 @@
 type: Task
 id: TK-314
 title: 'Scale fixture + benchmark: 1k users, ~1M issues, ~300k restricted pages'
-pri: NEXT
+pri: NOW
 state: open
 deps: [TK-311]
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
-updated: 2026-12-05b
+moved: 2026-12-05c
+updated: 2026-12-05c
 ---
 
 Scale fixture + benchmark: 1k users, nested groups, ~1M issues, ~300k restricted pages (size L).
