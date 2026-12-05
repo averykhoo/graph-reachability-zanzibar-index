@@ -4,10 +4,32 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-05b · kind: open
+## 2026-12-05b · kind: close
 
-- **opened:** 2026-12-05T16:12:17+08:00 by claude-code/claude-opus-5-5
 - **continues:** 2026-12-05a
+- **rows:** TK-311 (commented: DEC-28 rename toy to shape name, DEC-29/30 links); TK-320 (filed
+  LATER: backend acceptance parity, deps TK-312); TK-321 (filed LATER: OpenFGA sample-store
+  assertions as conformance test); TK-322 (filed LATER: generators draw mixed D+C+T unions); TK-314
+  (commented: measure lookups on deep restricted tree)
+- **receipts:**
+  - guards: full gate 10/10 PASSED on t2a:d0a0a6548826 (lean holes=0 audits=745; conf
+    250/249/249/249/249; tests 1001/1001/1001/1000); gate_status COVERED; lint clean
+  - read: docs/runbooks/procedures.md § Clean close
+  - asked: none (ASK-14 already raised 2026-12-05a)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner decisions DEC-28 (keep toy confluence.fga under a shape name), DEC-29 (both backends
+    accept the same schemas: graph catches up, or both refuse no-known-use shapes), DEC-30
+    (conditions refused by both). Census docs/tk311-acceptance-census-2026-12-05.md:
+    graph-refuses/set-accepts D1-D10; no prior acceptance-parity rule existed. OpenFGA sample-stores
+    survey: 36/50 models accepted by all four paths; 1417 check + 220 list_objects assertions, 0
+    mismatches; 14 blocked by conditions; one generator shape gap. Filed TK-320/321/322 at LATER
+    (NOW/NEXT full); suggested TK-321 to NEXT over TK-308 (owner's pick). Full gate COVERED on
+    t2a:d0a0a6548826; committed e3b2822.
+- **Still owed:**
+  - ASK-14 (Cloud vs DC); owner pick on TK-321 -> NEXT; push of 228888f..HEAD needs owner word +
+    gate
 - **start head:** ec9f7fe10a7f3d8547ea0ce397696feb3dc6b0fc
 
 ---

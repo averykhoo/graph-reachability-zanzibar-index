@@ -8,7 +8,7 @@ deps: [TK-311]
 source: session 2026-12-03a
 created: 2026-12-03
 moved: 2026-12-03a
-updated: 2026-12-03a
+updated: 2026-12-05b
 ---
 
 Scale fixture + benchmark: 1k users, nested groups, ~1M issues, ~300k restricted pages (size L).
@@ -33,3 +33,5 @@ docs/atlassian-integration-plan-2026-12-03.md §3 row D, §6; docs/perf-next-rou
 - ~1M rows memory wall (TK-28, TK-159). Keep paranoia=False in benchmarks.
 
 ## Log
+
+- 2026-12-05b (claude-code/claude-opus-5-5): 2026-12-05b coordinator (from owner discussion on whether indexing pays off outside Google-scale global graphs): TK-314 must measure LOOKUPS (list objects a user can see, e.g. search/list views over ~1M issues and ~300k restricted pages) as well as checks, on a DEEP restricted page tree (nested intersecting view restrictions) plus nested directory groups, for both backends. The question it answers: does the set engine hold up at an Atlassian-tenant scale, or is the precomputed closure needed? Owner hypothesis: indexing only wins at global-graph scale (Drive), not for per-tenant multitenant graphs.
