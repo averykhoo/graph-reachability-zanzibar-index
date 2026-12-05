@@ -4,10 +4,31 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-05a · kind: open
+## 2026-12-05a · kind: close
 
-- **opened:** 2026-12-05T14:03:17+08:00 by claude-code/claude-opus-5-5
 - **continues:** 2026-12-03a
+- **rows:** TK-311 (commented: owner words, research+verify landed in 3dd5fbc, provisional calls);
+  ASK-14 (filed LATER, raised)
+- **receipts:**
+  - guards: full gate 10/10 PASSED on t2c:4d215252bb4b (lean holes=0 audits=745; conf
+    250/249/249/249/249; tests 1001/1001/1001/1000); gate_status COVERED; lint clean
+  - read: docs/runbooks/procedures.md § Clean close
+  - asked: ASK-14 raised in chat
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner asked how we know the real Confluence schema and to get as close as possible: researched
+    Atlassian's public docs into docs/tk311-atlassian-semantics-2026-12-05.md (44 cited rules, 83
+    doc-derived scenario rows, draft confluence.fga/jira.fga). Independent verify
+    (docs/tk311-atlassian-semantics-verify-2026-12-05.md): SOUND-WITH-FIXES, D1-D8 applied (J27
+    encodes documented bug JRACLOUD-71397, excluded; scen.py now exits 1 on mismatch). PROVISIONAL
+    calls on TK-311: replace confluence.fga in place with graph refusal pinned until TK-312;
+    marker/and restriction form; REASONED rows ship flagged; Cloud-shaped pending ASK-14. Fixed
+    red-at-HEAD lean: CLAUDE.md 33740 -> 33309 bytes (fb4d2e6 had exceeded MAX_BYTES). Full gate
+    green, gate_status COVERED; committed 3dd5fbc.
+- **Still owed:**
+  - ASK-14 answer (Cloud vs DC); push of 228888f..HEAD needs owner word + gate; TK-311 next action:
+    build fixtures + doc-derived tests
 - **start head:** 195bcdbd16d643e25915f1dde4712b8a4aa5ebc8
 
 ---
