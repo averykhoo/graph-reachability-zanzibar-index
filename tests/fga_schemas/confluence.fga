@@ -3,35 +3,68 @@ model
 
 type user
 
-type organization
-  relations
-    define member: [user, group#member]
-    define admin: [user]
-    define can_create_page: member
-    define can_create_project: member
+type anonymous
 
 type group
   relations
-    define member: [user]
+    define member: [user, group#member]
+
+# The Confluence site. "organization" is kept from the old fixture's name.
+type organization
+  relations
+    define member: [user, group#member]
+    define guest: [user]
+    define can_use: member or guest
+    define anonymous_visitor: [anonymous:*]
+    define can_use_or_anonymous: can_use or anonymous_visitor
+    define admin: [user]
+    define anonymous_enabled: [user:*, anonymous:*]
+    define can_create_page: member
+    define can_create_project: member
 
 type space
   relations
     define organization: [organization]
-    define can_view_pages: member from organization
+    define admin_role: [user, group#member, organization#member]
+    define manager_role: [user, group#member, organization#member]
+    define collaborator_role: [user, group#member, organization#member]
+    define viewer_role: [user, group#member, organization#member]
+    define anonymous_open: [user:*, anonymous:*]
+    define role_view: (admin_role or manager_role or collaborator_role or viewer_role) and can_use from organization
+    define public_view: anonymous_open and anonymous_enabled from organization and can_use_or_anonymous from organization
+    define super_admin: admin from organization
+    define can_view_pages: role_view or public_view or super_admin
+    define can_edit_pages: (admin_role or manager_role or collaborator_role) and can_use from organization
+    define can_manage_restrictions: (admin_role or manager_role) and can_use from organization
 
+# Marker form: view_open / edit_open are written on every page whose view / edit is NOT
+# restricted, and deleted when a restriction is applied (atomically with the list writes).
 type page
   relations
     define space: [space]
+    define parent: [page]
+    define home_space: [space]
     define owner: [user]
-    define can_view: owner or can_view_pages from space
+    define view_open: [user:*, anonymous:*]
+    define edit_open: [user:*, anonymous:*]
+    define restricted_viewer: [user, group#member]
+    define restricted_editor: [user, group#member]
+    define view_listed: restricted_viewer or restricted_editor
+    define view_ok: view_open or view_listed
+    define edit_ok: edit_open or restricted_editor
+    define can_view: ((can_view from parent or can_view_pages from space) and view_ok) or super_admin from home_space
+    define can_edit: can_view and can_edit_pages from home_space and edit_ok
+    define can_manage_restrictions: can_manage_restrictions from home_space
 
-type project
+type blogpost
   relations
-    define organization: [organization]
-    define viewer: member from organization
-
-type ticket
-  relations
-    define project: [project]
-    define owner: [user]
-    define can_view: owner or viewer from project
+    define space: [space]
+    define view_open: [user:*, anonymous:*]
+    define edit_open: [user:*, anonymous:*]
+    define restricted_viewer: [user, group#member]
+    define restricted_editor: [user, group#member]
+    define view_listed: restricted_viewer or restricted_editor
+    define view_ok: view_open or view_listed
+    define edit_ok: edit_open or restricted_editor
+    define can_view: (can_view_pages from space and view_ok) or super_admin from space
+    define can_edit: can_view and can_edit_pages from space and edit_ok

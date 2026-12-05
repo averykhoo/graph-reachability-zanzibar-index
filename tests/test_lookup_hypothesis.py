@@ -34,6 +34,7 @@ from pathlib import Path
 from hypothesis import HealthCheck, Phase, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
+from tests.atlassian_worlds import CONFLUENCE_WORLD
 from tests.test_lookup_oracle import (_Gate, OWC_STAR_TTU_SHAPES,
                                        _owc_star_ttu_pool)
 from tests.test_matrix import _boolean_pool, _demorgan_pool
@@ -65,10 +66,16 @@ def _corpus(name: str):
         return schema, frozenset(), _demorgan_pool(schema)
     if name == 'owc_star_ttu':
         return _load_fga('owc_star_ttu.fga'), OWC_STAR_TTU_SHAPES, _owc_star_ttu_pool()
+    if name == 'atlassian_confluence':
+        # TK-311: the real Confluence model; the graph index REFUSES it (positive pin in
+        # tests/test_tk311_atlassian_fixtures.py), so this corpus runs set-engine + oracle only.
+        return _load_fga('confluence.fga'), frozenset(), list(CONFLUENCE_WORLD)
     raise AssertionError(name)
 
 
-_CORPORA = ['wildcards', 'boolean', 'demorgans_reverse', 'owc_star_ttu']
+_CORPORA = ['wildcards', 'boolean', 'demorgans_reverse', 'owc_star_ttu', 'atlassian_confluence']
+#: Corpora the graph index cannot take today: the gate runs them set-side only. TK-312 empties it.
+_GRAPH_ABSENT_CORPORA = frozenset({'atlassian_confluence'})
 
 
 class LookupSurfaceMachine(RuleBasedStateMachine):
@@ -85,7 +92,9 @@ class LookupSurfaceMachine(RuleBasedStateMachine):
     def setup(self, corpus):
         schema, object_wc, pool = _corpus(corpus)
         self.pool = pool
-        self.gate = _Gate(schema, object_wc, pool)
+        self.gate = _Gate(schema, object_wc, pool,
+                          allow_graph_absent=corpus in _GRAPH_ABSENT_CORPORA)
+        assert (self.gate.graph is None) == (corpus in _GRAPH_ABSENT_CORPORA), corpus
 
     @rule(data=st.data())
     def add(self, data):

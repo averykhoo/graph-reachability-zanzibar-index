@@ -2571,3 +2571,44 @@ def test_bool_star_bridge_generator_four_way_rate():
     assert three_way + skipped >= 5, (
         f'the scope-boundary stratum produced only {three_way + skipped}/{total} '
         f'rejections; the decision-15 / doubly-bridged contract is no longer exercised')
+
+
+# ---------------------------------------------------------------------------
+# TK-311: the reference Atlassian worlds as hypothesis POOLS (random subsets, random order,
+# then removals), every op under the ParityEngine's unanimity + I12 + full-grid oracle parity.
+# Confluence is graph-refused (CyclicDerivedDependency), so it runs 3-way and the positive
+# pin on that is asserted here too; Jira runs 4-way on its slice (the whole world is too slow
+# for per-op full-grid parity: tests/test_tk311_atlassian_fixtures.py::jira_slice's note).
+# Deliberately NOT touching `_SCOPE_REJECTION_FAMILIES`: these schemas are hand-written and
+# their drop reason is asserted EXACTLY, not tolerated through the generated-schema allowlist.
+# The lookup-surface twin of this pool is `tests/test_lookup_hypothesis.py` (`_CORPORA`).
+# ---------------------------------------------------------------------------
+
+def _atlassian_pools():
+    from pathlib import Path
+    from tests.atlassian_worlds import CONFLUENCE_WORLD, jira_slice
+    d = Path(__file__).parent / 'fga_schemas'
+    return {'confluence': ((d / 'confluence.fga').read_text(encoding='utf-8'), CONFLUENCE_WORLD),
+            'jira_slice': ((d / 'jira.fga').read_text(encoding='utf-8'), jira_slice())}
+
+
+_ATLASSIAN_POOLS = _atlassian_pools()
+
+
+@pytest.mark.parametrize('name', sorted(_ATLASSIAN_POOLS))
+@given(data=st.data())
+def test_atlassian_world_pool_parity(name, data):
+    schema, world = _ATLASSIAN_POOLS[name]
+    ops = data.draw(st.lists(st.sampled_from(world), min_size=1, max_size=5, unique=True))
+    pe = ParityEngine(schema, grid_cap=40)
+    try:
+        if name == 'confluence':
+            assert pe.graph is None and pe.graph_drop_reason.startswith('CyclicDerivedDependency')
+        else:
+            assert pe.graph is not None and pe.graph_drop_reason is None
+        for raw in ops:
+            assert pe.add_tuple(*raw), f'world tuple rejected: {raw}'
+        for raw in reversed(ops[: max(1, len(ops) // 2)]):
+            assert pe.remove_tuple(*raw), f'removal rejected: {raw}'
+    finally:
+        pe.close()

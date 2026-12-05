@@ -117,6 +117,7 @@ from formal.conformance.corpus import (
     TTU_USERSET_SCHEMAS,
 )
 from formal.conformance.encode import build_request
+from tests.fga_graph_refused import GRAPH_REFUSED
 from zanzibar.schema import boolean as boolean_mod
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.rules import Filter, RelationalTriplePattern, Rule
@@ -142,6 +143,8 @@ def _collect_sources() -> dict[str, tuple[str, frozenset]]:
         for name, spec in fam.items():
             out[f"{label}:{name}"] = (spec[0], frozenset(spec[2]))
     for f in sorted(glob.glob(str(_REPO_ROOT / "tests" / "fga_schemas" / "*.fga"))):
+        if Path(f).name in GRAPH_REFUSED:       # TK-311: pinned as a refusal, see below
+            continue
         out[f"fga:{Path(f).name}"] = (Path(f).read_text(encoding="utf-8"), frozenset())
     for name, text in LEAF_RULE_WITNESSES.items():
         out[f"WIT:{name}"] = (text, frozenset())
@@ -174,6 +177,19 @@ _DUPLICATE_RULE_WITNESSES = frozenset({"WIT:W7"})
 
 #: `tests/fga_schemas/*.fga` count on 2026-10-14 (15). A `>=`: a deleted fixture is red.
 MIN_FGA_FIXTURES = 15
+
+
+@pytest.mark.parametrize("name", sorted(GRAPH_REFUSED))
+def test_graph_refused_fga_fixtures_are_excluded_by_a_pinned_refusal(name):
+    """TK-311: a fixture the graph index refuses by design has no Python leaf rules to compare
+    with the Lean model, so `_collect_sources` leaves it out. Left out SILENTLY it would be a
+    fixture the sweep never saw; so the refusal itself is the pin (positive, never a skip), and
+    the fixture must still exist."""
+    path = _REPO_ROOT / "tests" / "fga_schemas" / name
+    assert path.exists()
+    assert f"fga:{name}" not in _SOURCES
+    with pytest.raises(GRAPH_REFUSED[name]):
+        parse_openfga_schema(path.read_text(encoding="utf-8"))
 
 
 # ---- the two sides --------------------------------------------------------------------

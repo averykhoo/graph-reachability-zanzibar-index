@@ -134,6 +134,7 @@ from pathlib import Path
 import pytest
 
 from tests import genswarm
+from tests.fga_graph_refused import GRAPH_REFUSED
 from tests.parity import ParityEngine
 
 _FGA_DIR = Path(__file__).parent / 'fga_schemas'
@@ -251,7 +252,8 @@ def _pairs(fs):
 def _corpus():
     """{fixture stem -> features} for every .fga in the corpus."""
     return {p.stem: genswarm.features(p.read_text(encoding='utf-8'))
-            for p in sorted(_FGA_DIR.glob('*.fga'))}
+            for p in sorted(_FGA_DIR.glob('*.fga'))
+            if p.name not in GRAPH_REFUSED}      # TK-311: genswarm scores COMPILED plans
 
 
 #: Fixtures whose features AND pairs are all covered by other fixtures. Being listed
@@ -270,8 +272,19 @@ def _corpus():
 #: `demorgans_law_1` joined 2026-09-26 (TK106): trimmed to its legal `non_labels` core,
 #: it adds no feature or pair of its own. It is kept because it is the only corpus
 #: asserted to reach `test_bulk_build.py`'s edge-free explicit rc=0 node (check (e)).
-KNOWN_SUBSUMED = {'confluence', 'custom_roles', 'demorgans_law_1', 'gdrive', 'github',
-                  'master_store'}
+#:
+#: TK-311 (2026-12-05c, PROVISIONAL, measured first-hand): `confluence` left this list when
+#: the real Confluence model took that name (it is graph-refused, so genswarm cannot score it:
+#: `tests/fga_graph_refused.py`); the old toy lives on as `ttu_chain_three_hop`, still subsumed.
+#: Landing `jira.fga` made BOTH members of the old MASKED_PAIRS group (`demorgans_law_2`,
+#: `star_admitting_intersection`) subsumed by a THIRD fixture (jira): dropping the pair loses
+#: 0 features and 0 pairs now, so it is no longer a masking artifact (the register's own
+#: `test_masked_groups_are_really_masked` said so, red: "demorgans_law_2 is still subsumed with the
+#: rest of [...] dropped"). Both moved here as genuine retirement candidates, per that message.
+#: The deletion guard did not move: `tests/test_star_admitting_intersection.py::
+#: test_corpus_has_a_star_admitting_intersection_with_a_derived_dep` is independent of this register.
+KNOWN_SUBSUMED = {'ttu_chain_three_hop', 'custom_roles', 'demorgans_law_1', 'demorgans_law_2',
+                  'gdrive', 'github', 'master_store', 'star_admitting_intersection'}
 
 #: ★ A DIFFERENT THING FROM `KNOWN_SUBSUMED`, AND THE DISTINCTION IS LOAD-BEARING.
 #: Groups of fixtures that score "subsumed" ONLY because they mask each other -- the
@@ -290,11 +303,12 @@ KNOWN_SUBSUMED = {'confluence', 'custom_roles', 'demorgans_law_1', 'gdrive', 'gi
 #: Each group names the test that makes retirement MECHANICALLY impossible -- a doc
 #: warning is not a guard, and `CLAUDE.md` requires a cited symbol to exist.
 #: `test_masked_groups_cite_a_live_guard` resolves the `file::symbol`.
-MASKED_PAIRS = {
-    frozenset({'demorgans_law_2', 'star_admitting_intersection'}):
-        'tests/test_star_admitting_intersection.py::'
-        'test_corpus_has_a_star_admitting_intersection_with_a_derived_dep',
-}
+#:
+#: EMPTY since TK-311 (2026-12-05c): `jira.fga` covers the one group this held, so it moved to
+#: KNOWN_SUBSUMED (see there). The machinery stays: the next fixture landing that makes two
+#: others cover only each other needs it, and `test_masked_groups_are_really_masked` stays
+#: red-capable for any group parked here.
+MASKED_PAIRS: dict = {}
 _MASKED_MEMBERS = frozenset().union(*MASKED_PAIRS) if MASKED_PAIRS else frozenset()
 #: DECIDED, NOT WIDER (2026-11-21a, DEC-21) -- the fixture-TRIPLE question. Its board
 #: row, TK-255 (alias P11), is retired: no row tracks it, by decision, and this block is
@@ -650,6 +664,8 @@ def test_fga_corpus_feature_coverage_does_not_regress():
     alphabet = set(genswarm.alphabet())
     reached = set()
     for p in sorted(_FGA_DIR.glob('*.fga')):
+        if p.name in GRAPH_REFUSED:      # TK-311: no compiled plans to score
+            continue
         reached |= genswarm.features(p.read_text(encoding='utf-8'))
 
     assert reached <= alphabet, (

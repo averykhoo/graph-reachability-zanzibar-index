@@ -1,0 +1,79 @@
+model
+  schema 1.1
+
+type user
+
+type anonymous
+
+type group
+  relations
+    define member: [user, group#member]
+
+# The Jira site. member = Jira product (application) access.
+type organization
+  relations
+    define member: [user, group#member]
+
+# A permission scheme, shared by every project that uses it (R-J3). Per permission:
+# named holders, the `anyone` holder, and one flag per project role / issue role.
+type permission_scheme
+  relations
+    define browse_grant: [user, group#member, organization#member]
+    define browse_public: [user:*, anonymous:*]
+    define browse_to_administrators: [user:*]
+    define browse_to_developers: [user:*]
+    define browse_to_users: [user:*]
+    define browse_to_lead: [user:*]
+    define browse_to_reporter: [user:*]
+    define browse_to_assignee: [user:*]
+    define edit_grant: [user, group#member, organization#member]
+    define edit_to_developers: [user:*]
+    define edit_to_reporter: [user:*]
+    define edit_to_assignee: [user:*]
+    define create_grant: [user, group#member, organization#member]
+    define create_to_developers: [user:*]
+
+type project
+  relations
+    define organization: [organization]
+    define scheme: [permission_scheme]
+    define lead: [user]
+    define role_administrators: [user, group#member]
+    define role_developers: [user, group#member]
+    define role_users: [user, group#member]
+    define licensed: member from organization
+    define browse_named: browse_grant from scheme or (role_administrators and browse_to_administrators from scheme) or (role_developers and browse_to_developers from scheme) or (role_users and browse_to_users from scheme) or (lead and browse_to_lead from scheme)
+    define viewer: (browse_named and licensed) or browse_public from scheme
+    define browse_to_reporter: browse_to_reporter from scheme
+    define browse_to_assignee: browse_to_assignee from scheme
+    define edit_to_reporter: edit_to_reporter from scheme
+    define edit_to_assignee: edit_to_assignee from scheme
+    define edit_named: edit_grant from scheme or (role_developers and edit_to_developers from scheme)
+    define create_named: create_grant from scheme or (role_developers and create_to_developers from scheme)
+    define can_create: create_named and licensed
+
+# A security level. Level objects belong to a security scheme, which can be shared, so
+# project-role holders are flags read against the ISSUE's project (R-J14).
+type security_level
+  relations
+    define member: [user, group#member, organization#member, user:*, anonymous:*]
+    define to_developers: [user:*]
+    define to_reporter: [user:*]
+    define to_assignee: [user:*]
+
+type ticket
+  relations
+    define project: [project]
+    define parent: [ticket]
+    define reporter: [user]
+    define assignee: [user]
+    define security_level: [security_level]
+    define has_level: [user:*, anonymous:*]
+    define reporter_browse: reporter and browse_to_reporter from project
+    define assignee_browse: assignee and browse_to_assignee from project
+    define browse: viewer from project or ((reporter_browse or assignee_browse) and licensed from project)
+    define level_member: member from security_level or (role_developers from project and to_developers from security_level) or (reporter and to_reporter from security_level) or (assignee and to_assignee from security_level)
+    define level_blocked: has_level but not level_member
+    define can_view: browse but not level_blocked
+    define edit_grantee: (edit_named from project and licensed from project) or (reporter and edit_to_reporter from project) or (assignee and edit_to_assignee from project)
+    define can_edit: can_view and edit_grantee

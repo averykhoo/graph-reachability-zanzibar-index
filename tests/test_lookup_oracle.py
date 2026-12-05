@@ -2442,3 +2442,84 @@ def test_reg13_plain_user_star_sentinel_behavior_unchanged():
                      ('...', 'user', '*', 'public', 'doc', 'd1'), True)
     _reg13_unanimous(REG13_USERSTAR_SCHEMA,
                      ('...', 'user', '*', 'blocked', 'doc', 'd1'), False)
+
+
+# ---------------------------------------------------------------------------
+# TK-311: the reference Confluence / Jira fixtures through the lookup-surface gate
+# (absorbs candidate K: differential lookup / lookup_reverse / expand over IMPORTED tuples, the
+# doc-derived worlds of tests/atlassian_worlds.py, against the independent oracle).
+# ---------------------------------------------------------------------------
+
+def test_lookup_oracle_atlassian_confluence_world(load_fga_schema):
+    """The WHOLE Confluence world (96 tuples; 192 subjects x 174 objects, measured
+    2026-12-05c) on the set engine under both SetOps, then three removals that change the
+    answers (a view-list entry, the parent edge, a marker). The graph index REFUSES this
+    schema (``CyclicDerivedDependency``, the positive pin in
+    tests/test_tk311_atlassian_fixtures.py), so ``allow_graph_absent`` is explicit and the
+    assertion that it IS absent is here: the day TK-312 lifts the refusal this goes red and the
+    flip must turn the gate 4-way. Whole run about 1 s."""
+    from tests.atlassian_worlds import CONFLUENCE_WORLD
+    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD,
+                 allow_graph_absent=True)
+    assert gate.graph is None, 'TK-312 landed: run confluence.fga 4-way (drop allow_graph_absent)'
+    for raw in CONFLUENCE_WORLD:
+        assert gate.apply('add', raw), f'world tuple rejected: {raw}'
+    gate.assert_surfaces(context='confluence world')
+    assert gate.set_checks >= 2                       # both SetOps ran the battery
+    for raw in [('...', 'user', 'alice', 'restricted_viewer', 'page', 'C'),
+                ('...', 'page', 'B', 'parent', 'page', 'C'),
+                ('...', 'user', '*', 'view_open', 'page', 'A')]:
+        assert gate.apply('remove', raw), f'removal rejected: {raw}'
+        gate.assert_surfaces(context=f'after removing {raw}')
+    gate.close()
+
+
+def test_lookup_oracle_atlassian_jira_slice(load_fga_schema):
+    """A SLICE of the Jira world (``jira_slice``: the Browse + security-level core, rows J1 J4
+    J10 J11) on graph + both set engines. The whole world is not run here: with the graph in
+    and paranoia on, ``assert_surfaces`` over the full world did not finish in 115 s (measured
+    2026-12-05c, 223 subjects x 198 objects), against 41 s for the slice (185 x 163). The
+    full world is covered 4-way on ``check`` by tests/test_tk311_atlassian_fixtures.py."""
+    from tests.atlassian_worlds import jira_slice
+    world = jira_slice()
+    gate = _Gate(load_fga_schema('jira.fga'), frozenset(), world)
+    assert gate.graph is not None                     # jira.fga is graph-servable
+    for raw in world:
+        assert gate.apply('add', raw), f'slice tuple rejected: {raw}'
+    gate.assert_surfaces(context='jira slice')
+    gate.close()
+
+
+def test_lookup_oracle_atlassian_confluence_tamper_is_caught(load_fga_schema):
+    """Instrument control for the Confluence world gate above (sabotage procedure: a gate that
+    has only ever passed is unverified): ``expand`` of ``page:A#can_view`` on the first set
+    engine is made to drop its whole ``pos`` set, and ``assert_surfaces`` must go red. Literal
+    observed output (2026-12-05c), the tampered run::
+
+        Failed: lookup/oracle divergence (tampered): set.expand('can_view', 'page', 'A') [py]
+        vs oracle on subject (admin,organization,org1): set=False oracle=True
+
+    The honest control run before it passes; the assertion below is the permanent form."""
+    from tests.atlassian_worlds import CONFLUENCE_WORLD
+    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD,
+                 allow_graph_absent=True)
+    for raw in CONFLUENCE_WORLD:
+        assert gate.apply('add', raw)
+    gate.assert_surfaces(context='honest control')    # the honest world passes first
+    se = gate.sets[0].se
+    real = se.expand
+    target = ('can_view', 'page', 'A')
+    dropped = []
+
+    def tampered(*obj):
+        m = real(*obj)
+        if obj == target and len(set(m.pos)):
+            dropped.append(len(set(m.pos)))
+            return MemberSet(se.ops.freeze(), m.stars, m.neg)
+        return m
+
+    se.expand = tampered
+    with pytest.raises(pytest.fail.Exception):
+        gate.assert_surfaces(context='tampered')
+    assert dropped, 'the tamper never fired: page:A#can_view has no pos members, re-pick'
+    gate.close()

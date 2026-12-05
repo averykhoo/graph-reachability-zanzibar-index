@@ -38,7 +38,7 @@ from tests.wildcard_helpers import make_wildcard_index
 #: bitten by three times. Derived from the SCHEMA, order is no longer load-bearing.
 ALL_FIXTURES = ['boolean_wildcards.fga', 'demorgans_law_1.fga', 'demorgans_law_2.fga',
                 'demorgans_reverse.fga', 'star_admitting_intersection.fga',
-                'confluence.fga', 'custom_roles.fga',
+                'ttu_chain_three_hop.fga', 'custom_roles.fga',
                 'gdrive.fga', 'github.fga', 'master_store.fga', 'wildcards.fga']
 
 

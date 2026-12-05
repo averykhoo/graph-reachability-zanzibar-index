@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from zanzibar.schema import parse_openfga_schema, UnsupportedByGraphIndex
+from tests.fga_graph_refused import GRAPH_REFUSED
 
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots" / "compiled_ruleset"
 FGA_DIR = Path(__file__).parent / "fga_schemas"
@@ -30,7 +31,7 @@ ALL_FIXTURES = sorted(p.name for p in FGA_DIR.glob("*.fga"))
 # reported by pytest as `1 skipped`, rc 0 -- so renaming or moving `fga_schemas/`
 # would silently retire this entire byte-identity gate while the suite stayed
 # green. Raise this number when fixtures are added; never lower it to fix a red.
-MIN_FIXTURES = 15
+MIN_FIXTURES = 17      # TK-311: +confluence.fga (real model, graph-refused) +jira.fga
 assert len(ALL_FIXTURES) >= MIN_FIXTURES, (
     f"only {len(ALL_FIXTURES)} .fga fixtures found in {FGA_DIR} (expected at "
     f"least {MIN_FIXTURES}) -- the compiled-RuleSet snapshot gate would run on "
@@ -64,6 +65,15 @@ def _canonical_ruleset(rs) -> str:
 def test_compiled_ruleset_matches_snapshot(fixture, load_fga_schema):
     schema = load_fga_schema(fixture)
     golden_path = SNAPSHOT_DIR / f"{fixture}.txt"
+
+    if fixture in GRAPH_REFUSED:
+        # TK-311: a fixture the graph index refuses today BY DESIGN has no compiled RuleSet to
+        # freeze. Its refusal is the pin (positive, never a skip or an xfail), and a golden for
+        # it would be a contradiction: a golden on disk is proof the fixture compiled.
+        assert not golden_path.exists(), f"{fixture} is graph-refused but has a golden"
+        with pytest.raises(GRAPH_REFUSED[fixture]):
+            parse_openfga_schema(schema)
+        return
 
     try:
         rs = parse_openfga_schema(schema)

@@ -7,6 +7,11 @@ session 2026-12-05a. All sections filled 2026-12-05.
 
 ## Corrections
 
+### Corrections 2026-12-05c (TK-311 build verify, F2)
+
+- **§4 / the probe line below (`w4 ... twoStrata=False` for the draft confluence):** MEASURED 2026-12-05c by `tests/test_tk311_atlassian_fixtures.py::test_w4_fragment_report_for_both_fixtures`: the shipped confluence v2 PASSES `twoStrata` and fails only `computedOrDirect` and `computedOnlyOperands`. The earlier expectation that it fails twoStrata is superseded.
+- **§6.2 row J13:** the basis cell now reads DOC (after D6), agreeing with the totals line and with `tests/atlassian_worlds.py`. No expected value changed.
+
 ### Corrections 2026-12-05 (verify)
 
 An independent verifier (`docs/tk311-atlassian-semantics-verify-2026-12-05.md`, verdict
@@ -848,7 +853,7 @@ Not tabled (UNVERIFIED, § 7): eve (licensed, no role in P) viewing P1; a guest'
 | J10 | dan can_view I2 | ALLOW | R-J11, R-J12 | Browse + in L1 |
 | J11 | cat can_view I2 | DENY | R-J11 | Browse but not in L1: "won't be able to view those work items, even if they can access the rest of the space" |
 | J12 | rex can_view I2 | ALLOW | R-J14 | Browse via Reporter; L1 holds Reporter |
-| J13 | ann can_view I2 | DENY | R-J12 | in L1 but no Browse (REASONED, Q-J1) |
+| J13 | ann can_view I2 | DENY | R-J12 | in L1 but no Browse (DOC after D6; Q-J1 resolved) |
 | J14 | ben can_view I3 | ALLOW | R-J11, R-J14 | Browse (role) + L2 (group devs) |
 | J15 | cat can_view I3 | DENY | R-J11 | Browse, not in L2 |
 | J16 | ben can_view ST1 | ALLOW | R-J16 (via the app copy) | "Sub-tasks will also inherit the security level of their parent issue." Tests that the COPIED level is enforced on the sub-task; does not test the copy, which is write-side [relabelled 2026-12-05 verify, D4] |

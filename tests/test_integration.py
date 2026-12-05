@@ -7,6 +7,7 @@ from zanzibar.schema import (
     parse_openfga_schema,
     RuleSet,
     UnsupportedByGraphIndex,
+    CyclicDerivedDependency,
 )
 
 
@@ -247,8 +248,11 @@ def test_integration_hierarchy(backend: Backend):
     assert backend.check_reachable(..., 'user', 'eve', 'viewer', 'document', 'main.py') is False
 
 
-def test_integration_confluence(backend: Backend, load_fga_schema):
-    schema = load_fga_schema('confluence.fga')
+def test_integration_ttu_chain_three_hop(backend: Backend, load_fga_schema):
+    # TK-311 / DEC-28: this is the OLD toy `confluence.fga`, kept under a shape-descriptive
+    # name (the only boolean-free page -> space -> organization three-hop TTU chain). The real
+    # Confluence model took the name `confluence.fga`; it is graph-refused, see below.
+    schema = load_fga_schema('ttu_chain_three_hop.fga')
     ruleset = parse_openfga_schema(schema)
 
     t1 = RelationalTriple(Entity('user', 'u1'), 'member', Entity('group', 'g1'), Ellipsis)
@@ -265,6 +269,14 @@ def test_integration_confluence(backend: Backend, load_fga_schema):
 
     assert backend.check_reachable(..., 'user', 'u1', 'can_view_pages', 'space', 's1') is True
     assert backend.check_reachable(..., 'user', 'u1', 'can_view', 'page', 'p1') is True
+
+
+def test_integration_confluence_refused_by_graph(load_fga_schema):
+    # TK-311: the real Confluence model recurses through the derived `page.can_view`; the graph
+    # index refuses it today (positive pin, TK-312 flips it). Its answers are pinned 3-way in
+    # tests/test_tk311_atlassian_fixtures.py.
+    with pytest.raises(CyclicDerivedDependency):
+        parse_openfga_schema(load_fga_schema('confluence.fga'))
 
 
 def test_integration_demorgans_compiles_for_graph(load_fga_schema):

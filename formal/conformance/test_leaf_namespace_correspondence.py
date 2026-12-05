@@ -55,6 +55,7 @@ from types import EllipsisType
 
 import pytest
 
+from tests.fga_graph_refused import GRAPH_REFUSED
 from zanzibar.schema import Rule, parse_openfga_schema
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -109,6 +110,8 @@ def _all_schema_sources() -> list[tuple[str, str, frozenset]]:
                 ow = v[2] if len(v) > 2 and v[2] else frozenset()
                 out.append((f'{dname}:{k}', v[0], frozenset(ow)))
     for f in sorted(glob.glob(str(_REPO_ROOT / 'tests' / 'fga_schemas' / '*.fga'))):
+        if os.path.basename(f) in GRAPH_REFUSED:      # TK-311: refusal pinned in test_conformance_leaf_rules
+            continue
         out.append((f'fga:{os.path.basename(f)}', Path(f).read_text(), frozenset()))
     return out
 
@@ -187,7 +190,10 @@ def test_no_corpus_rule_mints_a_leaf_named_ttu_target():
     The thing that makes it mean anything is
     `test_dsl_refuses_a_ttu_target_in_the_reserved_leaf_namespace`.
 
-    ⚠ SECOND KNOWN LIMITATION, and the reason part 2 exists: this sweep inspects
+    ⚠ SECOND KNOWN LIMITATION, and the reason part 2 exists (CORRECTED 2026-12-05c, TK-311:
+    `jira.fga` now supplies 21 leaf-layer TTU targets, so part 1 DOES inspect the leaf
+    layer; the paragraph is kept as the 2026-08-31 record, and the final assertion below
+    is a floor, not a zero): this sweep inspected
     **zero leaf-layer TTU targets**. Measured 2026-08-31: 86 leaf-layer rules across
     50 schemas, of which 0 is a TTU. So on the `leafRewrites` half -- the half the ★★
     note in `LeafRules.lean` says the quantifier was widened to reach -- part 1 is
@@ -240,13 +246,18 @@ def test_no_corpus_rule_mints_a_leaf_named_ttu_target():
         f'only {leaf_layer_rules_seen} leaf-layer rules seen (floor '
         f'{_MIN_LEAF_LAYER_RULES}, measured 86 on 2026-08-31) -- the corpus stopped '
         f'compiling a leaf layer, so this sweep no longer touches `leafRewrites` at all')
-    # The intermediate that names the vacuity, so the next reader cannot mistake this
-    # test for coverage of the leaf layer. If a corpus ever DOES grow a leaf-layer TTU,
-    # this fires and the fix is to delete this assertion and say so in part 2.
-    assert leaf_layer_ttu_targets == 0, (
-        f'{leaf_layer_ttu_targets} leaf-layer TTU target(s) now exist in the corpus '
-        f'(was 0 on 2026-08-31). Good news -- but this docstring and part 2 both claim '
-        f'the corpus is leaf-layer-vacuous. Update them.')
+    # CORRECTED 2026-12-05c (TK-311), exactly the case the old assertion here anticipated
+    # ("if a corpus ever DOES grow a leaf-layer TTU ... delete this assertion and say so"):
+    # `tests/fga_schemas/jira.fga` (intersections over `from` arms, e.g. `role_x and
+    # browse_to_x from scheme`) brings 21 leaf-layer TTU targets, ALL of them jira's
+    # (measured first-hand 2026-12-05c, per label). The `offenders` check above now therefore
+    # inspects the `leafRewrites` half for real; the old `== 0` is replaced by a floor, so
+    # the half going vacuous again (jira narrowed, or the leaf layer dropping TTU arms) is
+    # red. Part 2's witness stays: it is the one that does not depend on a corpus fixture.
+    assert leaf_layer_ttu_targets >= 1, (
+        'no leaf-layer TTU target is inspected any more (21 on 2026-12-05c, all from '
+        'jira.fga): part 1 is vacuous on the leafRewrites half again -- the exact state '
+        'part 2 was written for')
 
 
 # The LOCAL leaf-layer witness. Deliberately NOT added to

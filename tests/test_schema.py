@@ -1,6 +1,7 @@
 from pathlib import Path
 import pytest
 
+from tests.fga_graph_refused import GRAPH_REFUSED
 from zanzibar.schema import (
     Entity,
     EntityPattern,
@@ -200,6 +201,9 @@ def _is_boolean_fixture(path: Path) -> bool:
 _FGA_DIR = Path(__file__).parent / "fga_schemas"
 FGA_FILES = [f.name for f in _FGA_DIR.glob("*.fga")]
 BOOLEAN_FGA_FILES = {f for f in FGA_FILES if _is_boolean_fixture(_FGA_DIR / f)}
+# TK-311: fixtures the graph index refuses by design (tests/fga_graph_refused.py) are boolean
+# but have no compiled plans; they get the refusal pin below, not the compile leg.
+COMPILING_BOOLEAN_FGA_FILES = BOOLEAN_FGA_FILES - set(GRAPH_REFUSED)
 UNION_FGA_FILES = [f for f in FGA_FILES if f not in BOOLEAN_FGA_FILES]
 
 # Anti-vacuity: both parametrize lists must be non-empty, and the boolean set must
@@ -217,7 +221,7 @@ def test_parse_fga_schemas(load_fga_schema, fga_file):
     assert len(ruleset.rules_and_filters) > 0
 
 
-@pytest.mark.parametrize("fga_file", sorted(BOOLEAN_FGA_FILES))
+@pytest.mark.parametrize("fga_file", sorted(COMPILING_BOOLEAN_FGA_FILES))
 def test_parse_boolean_fga_schemas_compile_for_graph(load_fga_schema, fga_file):
     # The P7 flip (boolean spec §10): boolean schemas compile into derived predicates
     # (leaf routing + executable plans) instead of being refused. The refusal remains
@@ -228,6 +232,19 @@ def test_parse_boolean_fga_schemas_compile_for_graph(load_fga_schema, fga_file):
     assert ruleset.schema_info.derived_families
     with pytest.raises(UnsupportedByGraphIndex):
         parse_openfga_schema(schema, enable_boolean=False)
+
+
+@pytest.mark.parametrize("fga_file", sorted(GRAPH_REFUSED))
+def test_graph_refused_fga_files_are_boolean_and_refused(load_fga_schema, fga_file):
+    """TK-311: a fixture the graph index refuses by design is a boolean fixture (it is in the
+    derived set above, so no boolean assertion silently skips it), it still PARSES for the
+    set engine side (the checked parse is the same call with the graph refusal raised at
+    compile), and the refusal is the registered one -- a POSITIVE pin, never an xfail."""
+    assert fga_file in BOOLEAN_FGA_FILES
+    schema = load_fga_schema(fga_file)
+    parse_schema_ast(schema)                       # the DSL parses; only the graph compile refuses
+    with pytest.raises(GRAPH_REFUSED[fga_file]):
+        parse_openfga_schema(schema)
 
 
 def test_boolean_fga_files_is_derived_not_hardcoded():
