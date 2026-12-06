@@ -75,3 +75,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** no first-hand source / DSL cannot express
 - **control:** individual: listed in the build doc with reasons
 - **from:** TK-323, session 2026-12-05c
+
+## RISK-11: Whether the DB half of the per-module check catches a hard-coded ci profile depends on import order (register_profile inherits settings.default), and deleting load_env_profile() in test_irrelevant_alternatives alone stays green
+
+- **affects:** sabotage runs of the hypothesis modules
+- **why not eliminated:** hypothesis profile registration is process-global; the NO_REUSE half still catches it
+- **control:** individual: individual: subprocess case per module, verifier note in commit a28a396
+- **from:** TK-146, session 2026-12-05c
