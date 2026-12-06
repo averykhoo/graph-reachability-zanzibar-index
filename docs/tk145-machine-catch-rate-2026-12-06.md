@@ -1,5 +1,7 @@
 # TK-145: how often `TestLookupSurfaceMachine` catches a dropped `lookup_reverse` exclusion (2026-12-06)
 
+FROZEN 2026-12-06 (session 2026-12-05c): below, the doc as it stood
+
 **Status: ACTIVE-PLAN** (docs/README.md §3), opened 2026-12-06 (session 2026-12-05c) for `TK-145`; freeze when TK-145 closes. Corrections are appended dated at the top. Provenance labels: **READ** = first-hand, run or read this session in the named file or command; **REASONED** = inference; **UNVERIFIED** = not checked. Numbers are dated 2026-12-06, tree `64748a2` plus the uncommitted TK-145 edit to `tests/test_lookup_hypothesis.py`, conda env `graph-reachability-zanzibar-index`, hypothesis 6.160.0.
 
 ## 1. The question and the ruling

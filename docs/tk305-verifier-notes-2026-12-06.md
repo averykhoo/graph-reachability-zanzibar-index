@@ -1,5 +1,7 @@
 # TK-305 -- TK-185 verifier notes: five small honest cleanups
 
+FROZEN 2026-12-06 (session 2026-12-05c): TK-305, TK-185 closed; below, the plan as it stood
+
 **ACTIVE-PLAN, opened 2026-12-06 -- the body is provenance, not a living status.** Live state is
 the task row (`context-engine task show TK-305`). Corrections append dated at the top; freeze when
 TK-305 closes. Labels: READ = first-hand in this tree, REASONED = inferred, UNVERIFIED = not run.

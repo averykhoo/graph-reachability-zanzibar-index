@@ -1,5 +1,7 @@
 # TK-148: a broad seeded walk that catches a forward `SetEngine.lookup` exclusion drop (F1) (2026-12-06)
 
+FROZEN 2026-12-06 (session 2026-12-05c): below, the doc as it stood
+
 **Status: ACTIVE-PLAN** (docs/README.md §3), opened 2026-12-06 (session 2026-12-05c) for `TK-148`; freeze when TK-148 closes. Corrections are appended dated at the top. Provenance labels: **READ** = first-hand, run this session in the named command; **REASONED** = inference; **UNVERIFIED** = not checked. Numbers are dated 2026-12-06, tree `47781c2` plus the uncommitted TK-148 edits, conda env `graph-reachability-zanzibar-index`.
 
 ## 1. The question
