@@ -101,23 +101,15 @@ when this file was finalized; that experiment is recorded as UNRUN and no claim 
 made about its outcome.
 """
 
-import os
+from hypothesis import assume, given, strategies as st
 
-from hypothesis import HealthCheck, Phase, assume, given, settings, strategies as st
-
+from tests.hypothesis_profiles import load_env_profile
 from tests.oracle import Oracle, OracleTuple
 from tests.test_lookup_hypothesis import _CORPORA, _GRAPH_ABSENT_CORPORA, _corpus
 from tests.test_lookup_oracle import _Gate
 
-# Same profiles as tests/test_hypothesis.py / tests/test_lookup_hypothesis.py
-# (re-registration is idempotent -- last writer wins with identical config -- so this
-# module is order-independent).
-settings.register_profile('ci', max_examples=12, stateful_step_count=8,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow],
-                          phases=(Phase.explicit, Phase.reuse, Phase.generate, Phase.shrink))
-settings.register_profile('deep', max_examples=120, stateful_step_count=25,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow])
-settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'ci'))
+# Same profiles as the other hypothesis modules: one definition, tests/hypothesis_profiles.py.
+load_env_profile()
 
 
 # ---------------------------------------------------------------------------

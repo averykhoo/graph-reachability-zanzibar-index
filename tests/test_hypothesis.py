@@ -20,14 +20,15 @@ a ParityEngine over a GENERATED stratifiable schema; every accepted op already r
 unanimity + I12 + full-grid oracle parity + paranoia + the graph's I9 audit inside
 the engine.
 
-Profiles: 'ci' (fast, default) / 'deep' (HYPOTHESIS_PROFILE=deep for local/nightly).
+Profiles: 'ci' (fast, default) / 'deep' (HYPOTHESIS_PROFILE=deep for local/nightly) /
+'sabotage' (HYPOTHESIS_PROFILE=sabotage: no example database, no replay, for runs under a
+mutant); defined in tests/hypothesis_profiles.py.
 """
 
-import os
 from typing import NamedTuple
 
 import pytest
-from hypothesis import HealthCheck, Phase, assume, given, settings, strategies as st
+from hypothesis import assume, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, rule
 
 from zanzibar.schema import AdmissionRejected
@@ -44,12 +45,9 @@ from zanzibar.setengine import SetEngine
 from tests.parity import ParityEngine, _fresh_session
 from tests.test_processor import build
 
-settings.register_profile('ci', max_examples=12, stateful_step_count=8,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow],
-                          phases=(Phase.explicit, Phase.reuse, Phase.generate, Phase.shrink))
-settings.register_profile('deep', max_examples=120, stateful_step_count=25,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow])
-settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'ci'))
+from tests.hypothesis_profiles import load_env_profile
+
+load_env_profile()
 
 USERS = ['u1', 'u2']
 DOCS = ['d1', 'd2']

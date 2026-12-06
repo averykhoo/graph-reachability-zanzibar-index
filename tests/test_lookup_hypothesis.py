@@ -24,14 +24,14 @@ draws one corpus per example in ``initialize`` and asserts every surface after e
 accepted op via an ``@invariant`` (matching the fixed gate's per-op cadence, which is
 also end-of-sequence coverage since invariants run after the final step).
 
-Profiles: 'ci' (fast, default) / 'deep' (HYPOTHESIS_PROFILE=deep), matching
-tests/test_hypothesis.py.
+Profiles: 'ci' (fast, default) / 'deep' (HYPOTHESIS_PROFILE=deep) / 'sabotage'
+(HYPOTHESIS_PROFILE=sabotage, no example database), all defined in
+tests/hypothesis_profiles.py.
 """
 
-import os
 from pathlib import Path
 
-from hypothesis import HealthCheck, Phase, settings, strategies as st
+from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
 from tests.atlassian_worlds import CONFLUENCE_WORLD
@@ -40,14 +40,10 @@ from tests.test_lookup_oracle import (_Gate, OWC_STAR_TTU_SHAPES,
 from tests.test_matrix import _boolean_pool, _demorgan_pool
 from tests.test_wildcard_property import OBJECT_WC, _candidate_raw_tuples
 
-# Same profiles as tests/test_hypothesis.py (re-registration is idempotent -- last
-# writer wins with identical config -- so this module is order-independent).
-settings.register_profile('ci', max_examples=12, stateful_step_count=8,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow],
-                          phases=(Phase.explicit, Phase.reuse, Phase.generate, Phase.shrink))
-settings.register_profile('deep', max_examples=120, stateful_step_count=25,
-                          deadline=None, suppress_health_check=[HealthCheck.too_slow])
-settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'ci'))
+# Same profiles as tests/test_hypothesis.py (one definition: tests/hypothesis_profiles.py).
+from tests.hypothesis_profiles import load_env_profile
+
+load_env_profile()
 
 
 def _load_fga(filename: str) -> str:

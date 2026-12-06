@@ -61,6 +61,17 @@ you cannot afterwards tell whether it would have.
 If step 3 does not produce red, you have not added a check. You have added a comment
 that costs CI time.
 
+### A hypothesis test under a mutant: use `HYPOTHESIS_PROFILE=sabotage` (2026-12-06, `TK-146`)
+
+The example database under `.hypothesis/` stores failing examples, and the default `ci`
+profile's `Phase.reuse` replays them first, so a property test run against a mutant can go
+red on a stored example from an earlier run and fake a catch. When the sabotaged check is a
+hypothesis test, run it as `HYPOTHESIS_PROFILE=sabotage pytest <file>`: that profile
+(`tests/hypothesis_profiles.py::register_profiles`, loaded by `tests/test_hypothesis.py` and
+`tests/test_lookup_hypothesis.py`) has `database=None` and no `Phase.reuse`, otherwise the
+`ci` settings. `tests/test_tk146_sabotage_profile.py` pins both and demonstrates the replay.
+`HYPOTHESIS_SEED` does nothing (`tests/conftest.py` refuses it); this profile is not a seed.
+
 ### Choosing the sabotage (the step people get wrong)
 
 The sabotage must be the **narrowest plausible weakening**, not an obvious catastrophe.
