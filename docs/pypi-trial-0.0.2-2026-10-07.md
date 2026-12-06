@@ -1,5 +1,7 @@
 # Fresh-user PyPI install trial of zanzibar-index 0.0.2 -- 2026-10-07
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): an install trial is a point-in-time record of one published version; the rows filed from it are closed or live on the board. Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 > **ACTIVE-PLAN** (`docs/README.md` sec 3). The first run of the post-release install check
 > the user asked for on 2026-10-07: an agent installs the PUBLISHED package into a blank
 > conda env and uses it from the PyPI page alone. Corrections go at the top, dated. FROZEN

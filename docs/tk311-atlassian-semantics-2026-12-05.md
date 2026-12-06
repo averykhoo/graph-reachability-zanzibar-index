@@ -1,8 +1,10 @@
 # TK-311: Atlassian Confluence + Jira permission semantics, from the documentation (2026-12-05)
 
-**Status: ACTIVE-PLAN** (docs/README.md §3), opened 2026-12-05 for `TK-311`. The body is
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): TK-311 is closed; the body is as-of 2026-12-05. Corrections are appended dated at the top, never edited into the body.
+
+**Status: FROZEN 2026-12-06 (TK-311 closed)**; it was an ACTIVE-PLAN (docs/README.md §3), opened 2026-12-05 for `TK-311`. The body is
 provenance, not living status; corrections are appended dated at the top of § Corrections;
-freeze when TK-311 closes. Written by a read-only research subagent (claude-opus-5-5) of
+FROZEN 2026-12-06 (TK-311 closed). Written by a read-only research subagent (claude-opus-5-5) of
 session 2026-12-05a. All sections filled 2026-12-05.
 
 ## Corrections

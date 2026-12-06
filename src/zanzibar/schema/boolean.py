@@ -44,8 +44,10 @@ def _assert_ttu_parent_types_cover_admission(compiled, rules_and_filters: list) 
     """
     # What admission ACCEPTS, per (object_type, public relation), from the emitted
     # filters alone. Only bare-entity subjects can be TTU parents -- a userset node is
-    # not a parent -- and only STORAGE leaves hold raw stored tuples (rule-routed leaves
-    # carry computed state, which stored-tuple TTU semantics never count).
+    # not a parent. A tupleset relation is never tainted (TK106/TK107), so its admitting
+    # Filters are plain Filters (the else branch below); the RewriteFilter/``fam.storage``
+    # branch is kept as a guard: a rewrite-fed leaf counts only if it is a STORAGE leaf
+    # (raw stored tuples), never a rule-routed one (computed state).
     admitted: dict[tuple[str | None, str | None], set[str]] = {}
     for rf in rules_and_filters:
         if not isinstance(rf, Filter):
@@ -156,9 +158,14 @@ class PClosureLeaf:
     under the synthetic leaf predicate; evaluated via the wildcard-aware closure check.
 
     ``storage=True`` marks a RewriteFilter-fed leaf (Direct restrictions): its edges
-    ARE the relation's raw stored tuples -- the parent set for TTUs over this derived
-    relation (stored-tuple semantics). Rule-fed (routed) leaves never count as stored
-    tuples, so Direct restrictions are always compiled into their own leaf."""
+    ARE the relation's raw stored tuples. A Direct arm's stored tuples must not mix with
+    computed (rule-routed) state on a DERIVED relation, so Direct restrictions are always
+    compiled into their own leaf. (A ``derived-userset`` node does NOT read this leaf: it
+    gets its OWN storage leaf, ``LeafFamily`` kind ``userset-storage``, read through
+    ``processor.py::_EvalContext.userset_check``. Pre-TK107 this docstring said the leaf was the
+    parent set for a TTU over a derived relation; a tupleset is never tainted now -- TK106
+    made it direct-only, TK107 deleted that code -- so TTU parents are read from the
+    untainted tupleset relation itself.)"""
     predicate: str          # '<relation>.<index>'
     positive: bool
     storage: bool = False
@@ -496,8 +503,9 @@ def _build_plan_tree(key: tuple[str, str], expr: Expr, tainted: frozenset,
     def build(e: Expr, positive: bool):
         if _is_pure(e, object_type, tainted, ast):
             # Direct restrictions get their OWN storage leaf: its edges are exactly
-            # the relation's raw stored tuples (never mixed with rule-routed state),
-            # which TTU-over-this-relation parent enumeration depends on.
+            # the relation's raw stored tuples, never mixed with rule-routed (computed)
+            # state on a derived relation. (Not for TTU parent enumeration: since TK107 a
+            # tupleset is never tainted, so TTU parents come from the tupleset relation.)
             restrictions, others = _split_pure(e)
             nodes: list = []
             if restrictions:

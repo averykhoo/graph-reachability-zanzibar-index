@@ -1,5 +1,7 @@
 # Which LATER row most raises confidence that the Python is correct? (2026-10-03c)
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): the promotion decision it fed was made and recorded on the rows. Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 **ACTIVE-PLAN** (`docs/README.md` sec 3). Corrections are appended **dated at the top** of sec 1.
 Freeze when the promotion decision it feeds is made and recorded on the rows.
 

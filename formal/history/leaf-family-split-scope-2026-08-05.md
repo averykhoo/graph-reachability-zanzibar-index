@@ -1,5 +1,7 @@
 # Leg 7 — the leaf-family split (retire projection P6). SCOPE — ACTIVE-PLAN.
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): leg 7 landed: every row it names (P3=TK-283, P4=TK-249, P5=TK-250, P14=TK-278) is closed. Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 > **ACTIVE-PLAN (declared 2026-08-16).** This document is being executed right now — it is
 > live until its board rows close, then it gets the frozen banner. See
 > [`docs/README.md`](../../docs/README.md) §2 for the liveness states. Corrections are

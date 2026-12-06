@@ -1,7 +1,9 @@
 # TK-311 build: the Confluence + Jira fixtures and what they moved (2026-12-05c)
 
-**Status: ACTIVE-PLAN** (docs/README.md §3), opened 2026-12-05c for `TK-311`; freeze when TK-311
-closes. Written by the build agent of session 2026-12-05c (claude-sonnet-5-5). Corrections are
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): TK-311 is closed; the body is as-of 2026-12-05. Corrections are appended dated at the top, never edited into the body.
+
+**Status: FROZEN 2026-12-06 (TK-311 closed)**; it was an ACTIVE-PLAN (docs/README.md §3), opened 2026-12-05c for `TK-311`; FROZEN 2026-12-06
+(TK-311 closed). Written by the build agent of session 2026-12-05c (claude-sonnet-5-5). Corrections are
 appended dated at the top. Nothing here is committed yet; the board row was not touched (a later
 stage does both). Provenance labels: **READ** = first-hand, run or read this session, in the
 named file or command; **REASONED** = inference; **UNVERIFIED** = not checked.

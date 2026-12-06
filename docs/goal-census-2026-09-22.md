@@ -1,5 +1,7 @@
 # Goal census — what is this project's next GOAL? (2026-09-22c)
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): the direction was chosen (CLAUDE.md "The goal", refined by DEC-8 and the 2026-12-03 decisions). Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 **ACTIVE-PLAN** (`docs/README.md` §3). Corrections append **dated at the top**. Freeze when a
 direction is chosen and its first item closes.
 

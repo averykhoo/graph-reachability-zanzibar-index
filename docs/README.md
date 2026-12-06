@@ -99,24 +99,52 @@ moment its change lands** — part of the landing checklist, exactly like updati
 "nothing in the repo was modified" months after the leg landed is the failure this rule
 prevents.
 
-**⚠ Not yet adjudicated: a set of always-living docs declares no state at all**, in
-violation of the rule at the top of this section. Measured 2026-08-29 by looking for a
-bolded `LIVING` / `FROZEN` / `ACTIVE-PLAN` inside the first 8 lines: `formal/README.md`,
-`formal/CORRESPONDENCE.md`, `formal/ARCHITECTURE.md`, `formal/FINAL_REVIEW.md`,
-`formal/SEMANTICS.md`, `formal/HANDOFF.md`, `docs/gate-runbook.md`, the three specs in
-`docs/specs/`, `docs/perf-round6-audit-2026-08.md`, `docs/perf-next-round.md`,
-`docs/sabotage-procedure.md`, `docs/architecture/correctness.md`,
-`docs/architecture/decision-log.md`, and the two `benchmarks/results/` profiles. **Whether
-these are deliberately exempt is the open question, and the exemption belongs here when it
-is decided** — several are plainly living by any reading, and an exemption stated nowhere
-is indistinguishable from an oversight.
+**The exemption rule (adjudicated 2026-12-06, `TK-307`; PROVISIONAL, agent's call under the
+owner's delegation of doc policy).** The declaration above is required of a doc that is a
+**record of a moment or of an effort**: anything carrying a date or a row id in its file name
+(`<id>-<topic>-<date>.md`, `<name>_<date>.md`, a dated profile or trial), any plan, audit,
+scope or triage doc, and everything under the history dirs. Such a doc says `ACTIVE-PLAN` or
+`FROZEN` in its first lines (`FROZEN` the day its change lands, §3; `ACTIVE-PLAN` only while a
+row it names is open); a dated doc that is a standing baseline, re-measured in place
+(`benchmarks/results/STMT_BASELINE_2026-07-14.md`), declares `LIVING` instead. A doc is **deliberately exempt, and read as LIVING**, when it is a
+standing *reference or contract* with no date or row id in its name and a maintained-in-place
+purpose: the root `README.md`, `CHANGELOG.md`, `HANDOFF.md`; `docs/architecture/`,
+`docs/specs/`, `docs/runbooks/`, `docs/framework/`, `docs/decisions/` (engine records),
+`docs/stories/`, `docs/working/`; `docs/gate-runbook.md`, `docs/sabotage-procedure.md`,
+`docs/subagent-fanout-runbook.md`, `docs/perf-next-round.md`, `docs/invariants.md`,
+`docs/charter.md`, `docs/criteria.md`; the top-level docs of `formal/` (`README.md`,
+`CORRESPONDENCE.md`, `ARCHITECTURE.md`, `SEMANTICS.md`, `FINAL_REVIEW.md`, `HANDOFF.md`,
+`REFERENCES.md`); and `userdocs/`. Where one of these stops being maintained, it is frozen
+with the banner, not left to be inferred. **An exemption is by kind, never by a list of
+names:** a new doc is covered by asking "does its name carry a date or row id, or is it a
+plan/audit/scope doc?" -- if yes it declares; if it is a standing reference it needs not.
+Two corollaries: a dated doc that declares nothing is a defect to fix (give it the banner
+or the declaration, not an exemption), and a standing reference that is plainly historical
+(the dated `benchmarks/results/*` profiles are dated measurements, while `PERF_ANALYSIS.md` and `STMT_BASELINE_2026-07-14.md` declare LIVING; `docs/perf-round6-audit-2026-08.md`
+is a dated worklist whose own banner carries its status) is treated as a dated record.
+**How to re-measure, and why it is not counted here:** a bolded `LIVING` / `FROZEN` /
+`ACTIVE-PLAN` inside the first 8 lines misses the unbolded `FROZEN <date>` line
+`context-engine doc freeze` writes and the `ARCHIVED <date>` form
+(`scripts/handoff_lint.py::_declared_liveness` reads both); the candidate set is every
+tracked `.md` outside `tasks/`, `docs/ledger/` and the history dirs, and the residue to
+inspect is the dated-name docs that declare nothing. Known miss: a `**Status: ACTIVE-PLAN**`
+line is read by neither this method nor `_declared_liveness`, so such docs look undeclared.
 
-⚠ **Do not put a count on it, here or in a title.** The figure has read six, then nine,
-then eleven, then the list above, across four readings on four days — not because docs
+The ACTIVE-PLAN docs named after no row were adjudicated the same day: the plans whose
+rows had all closed or whose decision was made were frozen (`docs/adversarial-audit-2026-09-15.md`,
+`docs/goal-census-2026-09-22.md`, `docs/promote-next-triage-2026-10-03.md`,
+`docs/pypi-readiness-2026-10-07.md`, every `docs/pypi-trial-*.md`, and
+`formal/history/leaf-family-split-scope-2026-08-05.md`). `formal/history/echain-widening-plan-2026-07-28.md`
+stays ACTIVE-PLAN on purpose (its row `P9` = `TK-253` is open), with the reason dated at its
+top. **A plan whose file name names no row names its rows in its declaration; resolve their
+aliases (`context-engine task show <old id>`) before freezing.**
+
+⚠ **Do not put a count of undeclared docs here, or in a title.** The figure has read six, then
+nine, then eleven, then a list, across four readings on four days -- not because docs
 changed but because each reading used a different candidate set and a different test for
-"declares a state". Whoever adjudicates this must **state their method with the answer**,
-as the sentence above does; a bare number is `ZT-P3-5` waiting to happen, and it already
-happened once inside the board row that tracks this very item.
+"declares a state". Whoever re-measures must **state the method with the answer**; a bare
+number is `ZT-P3-5` waiting to happen, and it already happened once inside the board row
+that tracked this very item.
 
 ## 3. The frozen banner
 
@@ -143,8 +171,8 @@ because "there is a lint for it" has been assumed here before it was true):
   aliases resolved) is closed; `context-engine doc freeze <doc>` is the fix it names. Its rule
   and why the engine's own G-D4 cannot hold it here: the comment above
   `handoff_lint.PLAN_DOC_DIRS`.
-* ⚠ **Not enforced: a plan whose file name names no row**, and any doc that declares no
-  state at all. Freeze those at landing by hand; the undeclared ones are `TK-307`'s.
+* ⚠ **Not enforced: a plan whose file name names no row**, and any dated doc that declares no
+  state at all. Freeze those at landing by hand; the exemption rule for the rest is in §2.
 * ⚠ **Not enforceable: a stale DESCRIPTION.** `::check_doc_links` proves a link resolves,
   never that the sentence around it still describes the target. A citation naming a line or
   a section of another doc breaks silently when that doc is rewritten, and no check will

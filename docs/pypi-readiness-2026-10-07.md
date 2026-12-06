@@ -1,5 +1,7 @@
 # PyPI release readiness -- 2026-10-07
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): the release it scouted shipped (0.1.x on PyPI) and the publishing rows are closed. Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 > **ACTIVE-PLAN** (`docs/README.md` sec 3). Scouting for the PyPI-publishing row, done
 > 2026-10-07 at the user's request ("how ready is this library for a release?").
 > Corrections go at the top, dated. FROZEN when the row closes.

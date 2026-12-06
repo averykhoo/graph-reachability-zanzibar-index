@@ -1,5 +1,7 @@
 # Scaling benchmark — superseded
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): an undated, superseded pointer stub: it holds no live measurement and its numbers are not re-measured; the canonical, dated write-up is BASELINE_2026-07-13.md. Corrections are appended dated at the top, never edited into the body.
+
 **The canonical scaling/baseline write-up is now
 [`BASELINE_2026-07-13.md`](BASELINE_2026-07-13.md).** It covers all four shared
 surfaces (write · check · lookup · lookup_reverse) across three schema-complexity

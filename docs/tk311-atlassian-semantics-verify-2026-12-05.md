@@ -1,5 +1,7 @@
 # TK-311 verification: docs/tk311-atlassian-semantics-2026-12-05.md (2026-12-05)
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): a verifier report on a landed doc, as-of 2026-12-05. Corrections are appended dated at the top, never edited into the body.
+
 Independent verifier (claude-opus-5-5), session 2026-12-05a's coordinator's verifier. Did not
 write the doc under review. Labels: READ (first-hand), REASONED, UNVERIFIED.
 

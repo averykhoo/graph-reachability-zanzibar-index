@@ -1,5 +1,7 @@
 # E-chain Direct-arm widening — the landable leg plan (scoped 2026-07-28)
 
+**2026-12-06 (`TK-307`):** kept ACTIVE-PLAN on purpose, not by oversight. Its rows resolve as `P5` = `TK-250` (closed) and `P9` = `TK-253` (open, SOMEDAY, reads §C.5 item 6); freeze it when `TK-253` closes.
+
 > **ACTIVE-PLAN (declared 2026-08-16).** Still being executed: board row `P5` reads §D.3
 > and row `P9` reads §C.5 item 6, so this file stays live until those rows close and then
 > gets the frozen banner (see [`docs/README.md`](../../docs/README.md) §2–§3). The body is

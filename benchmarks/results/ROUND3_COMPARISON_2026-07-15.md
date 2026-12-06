@@ -1,5 +1,7 @@
 # Round-3 perf comparison + graph-at-scale — 2026-07-15
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): a dated measurement record, as-of its date; numbers and status lines below are not re-measured. Corrections are appended dated at the top, never edited into the body.
+
 Re-run of the scaling benchmark after the round-3 optimizations, compared against the
 pre-perf baseline ([`BASELINE_2026-07-13.md`](BASELINE_2026-07-13.md) /
 [`scale_bench.jsonl`](scale_bench.jsonl)), plus the **new graph-at-scale curves** the

@@ -1,5 +1,7 @@
 # Perf round 6 — the 2026-08-15 two-backend audit (CANDIDATE worklist)
 
+ACTIVE-PLAN (declared 2026-12-06, TK-307): the round-6 candidate worklist that `docs/perf-next-round.md` names as the active one; its body is provenance, status lives on the board. Corrections are appended dated at the top; freeze it when the worklist is closed or retired.
+
 > **Status: CANDIDATES. ALL EIGHTEEN are now MEASURED (2026-08-17)** — recommended to
 > land in a stated order, declined on an upper bound, or unreachable by any benchmarked
 > workload. **The split is the verdict tables below, and this banner deliberately states

@@ -1,5 +1,7 @@
 # Adversarial bug audit — 2026-09-15
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): the audit is a one-off record; its findings were filed as board rows (the live state), and every row that names it (e.g. TK-289, TK-69, TK-71, TK-72) is closed. Provenance, not a living document; the status lines below are as-of-then. Corrections are appended dated at the top, never edited into the body.
+
 **ACTIVE-PLAN** (`docs/README.md` §3). Corrections are appended **dated at the top** of the
 corrections section; FROZEN when the last item it tracks closes. This is the tracked home
 for a `claude-fable-5` adversarial audit (user-requested) plus the top-level session's

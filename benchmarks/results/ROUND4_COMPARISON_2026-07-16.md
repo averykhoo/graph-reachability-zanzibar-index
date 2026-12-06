@@ -1,5 +1,7 @@
 # Round-4 perf comparison — 2026-07-16
 
+FROZEN 2026-12-06 (session 2026-12-05c, TK-307): a dated measurement record, as-of its date; numbers and status lines below are not re-measured. Corrections are appended dated at the top, never edited into the body.
+
 Fresh benchmark pass after round 4 landed (R4-BF, N15, N16, M2 + follow-up, N17,
 N10, N18, the index_v4 grab-bag micros, N12; N11 design-skipped). Two harnesses:
 `benchmarks.stmt_bench` (statements-per-op over a real `ConnectedStore`) and

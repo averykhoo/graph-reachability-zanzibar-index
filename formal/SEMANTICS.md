@@ -374,8 +374,15 @@ For each stored tuple `(_, p_type, p_name, tupleset_rel, o_type, o_name∈matchi
 **Stored-parent rule (pin):** TTU parents come only from stored tupleset tuples, so
 a TTU over a relation with no Direct restrictions is *constantly empty*
 (`theory.md` §2.3, `correctness.md` §4, CLAUDE.md gotcha). This is why the graph
-splits storage leaves from rule-routed leaves (`processor.py` `_ts_leaf_predicates`
-filters `spec.storage`).
+splits storage leaves from rule-routed leaves on DERIVED relations: a Direct arm's
+stored tuples get their own storage leaf (`schema/boolean.py::PClosureLeaf` with
+`storage=True`, `::LeafSpec.storage`) and are never mixed with computed state. TTU
+parents are read straight off the (always untainted, direct-only) tupleset relation by
+`processor.py::_EvalContext.ttu_check`, which calls `DeltaProcessor._stored_tupleset_subjects`
+and `_expand_tupleset_parents` directly (inlined by perf R6-10 step A; `DeltaProcessor.tupleset_parents`
+is the non-eval wrapper); the old
+`_ts_leaf_predicates` filter over `spec.storage` was deleted with tainted tuplesets
+(TK107, `docs/tk107-tainted-tupleset-removal-2026-10-05.md`).
 
 ### 5.6 Star × boolean (intensional `'*'` queries) — the pinned table
 
