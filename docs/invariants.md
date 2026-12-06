@@ -89,3 +89,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** widening W4Fragment.ttuStarFree is the parked 4-prime plan
 - **control:** individual: individual: CORRESPONDENCE.md section 7.6 names the gap and the resume point
 - **from:** TK-306, session 2026-12-05c
+
+## RISK-13: handoff_lint does not read the **Status:** ACTIVE-PLAN form, and the SEMANTICS/ARCHITECTURE cites and boolean.py docstrings have no mechanical check
+
+- **affects:** doc liveness and cited call paths
+- **why not eliminated:** prose claims; a parser for every banner form was out of scope
+- **control:** individual: individual: verifier read each cite; known miss written in docs/README.md section 2
+- **from:** TK-307, session 2026-12-05c
