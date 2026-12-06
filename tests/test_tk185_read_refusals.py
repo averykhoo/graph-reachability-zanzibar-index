@@ -43,6 +43,16 @@ Sabotage (2026-11-20, agent D; each restored with the Edit tool and re-run green
      ...``); ``scripts/installed_smoke.py --allow-checkout`` rc=1 ``FAIL  TK185: the
      result-key refusal names the corrected call``, ``106 checks passed, 1 failed``.
   Restored: ``61 passed``; claim_rot ``549/549 bodies match``.
+
+Sabotage record (TK-309, 2026-12-07; this module claims AC-4 of docs/criteria.md). Mutant, in
+process (a pytest plugin, no source file edited): ``store/_store.py``'s own ``refuse_undeclared_object``
+call for ``check`` is a no-op (one call site; the shared functions and SetEngine's calls stay).
+Control (`--hypothesis-seed=0`): `61 passed`. Mutated: `9 failed, 52 passed`, rc 1, `Failed: DID NOT
+RAISE UndeclaredTypeOrRelation` in `test_check_refuses_identically_on_every_surface[object-type]`,
+`[object-relation]`, `[object-leaf]`, `[relationless-object]`, `test_check_messages_name_the_mistake`,
+`test_a_read_and_a_write_with_the_same_mistake_say_the_same_thing`,
+`test_the_short_form_is_refused_with_the_six_part_message` and two
+`test_the_fallback_paths_refuse_before_dispatch[object-relation-...]`.
 """
 from __future__ import annotations
 
@@ -55,6 +65,9 @@ from zanzibar.setengine import SetEngine
 from zanzibar.store import IndexStalled, Store
 
 U = zanzibar.UndeclaredTypeOrRelation
+
+# Criterion AC-4 (docs/criteria.md): the whole module is the identical read refusal.
+pytestmark = pytest.mark.criterion("AC-4")
 
 SCHEMA = '''model
   schema 1.1

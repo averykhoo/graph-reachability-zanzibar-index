@@ -11,6 +11,18 @@ P5 validation matrix (spec §7): the artifact that pins "same semantics".
     graph pointwise across the grid.
 
 Runs under both SetOps implementations, which must be indistinguishable.
+
+Sabotage record (TK-309, 2026-12-07; this module claims AC-1 of docs/criteria.md). Mutant, in
+process (a pytest plugin, no source file edited): the set engine alone parses a copy of the
+schema in which every `but not <computed relation>` subtrahend is an empty union, so no
+exclusion ever excludes; the graph index and the oracle are untouched. Control, same command
+without the plugin: `17 passed`. Mutated, `HYPOTHESIS_PROFILE=sabotage pytest tests/test_matrix.py
+-q --hypothesis-seed=0`: `6 failed, 11 passed`, rc 1, every red a comparison assertion here, e.g.
+`AssertionError: demorgans_law_2.fga py q=('...', 'user', 'a', 'missing_user', 'attr',
+'at1') set=True oracle=False graph=False` / `assert True == False`, failing
+`test_demorgan_oracle_equals_setengine_equals_graph[py|roaring-demorgans_law_2.fga|
+demorgans_reverse.fga|star_admitting_intersection.fga]`. (A first mutant, dropping the star
+restrictions of a Direct subtrahend, stayed green: no fixture here has a starred subtrahend.)
 """
 
 import random
@@ -35,6 +47,9 @@ from tests.test_wildcard_property import (_candidate_raw_tuples, _query_grid,
                                           assert_crossable,
                                           assert_crossable_pool,
                                           assert_remove_path_reached)
+
+# Criterion AC-1 (docs/criteria.md): the whole module is the validation matrix.
+pytestmark = pytest.mark.criterion("AC-1")
 
 
 def _norm(pred: str | EllipsisType) -> str:

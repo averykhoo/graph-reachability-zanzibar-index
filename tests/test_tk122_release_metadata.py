@@ -16,6 +16,13 @@ TK123 item 22 (2026-10-15), after retargeting `_EXPECT` to the `print(...)` form
 
     Q4 flip the README's `print(...)  # True` to `# False`      -> AssertionError: store.check("user:alice", ...) (red)
     Q5 unwrap both print(...) lines back to bare store.check() -> "the quickstart lost its checked expectations" (red)
+
+Sabotage record (TK-309, 2026-12-07; the quickstart test and the publish-smoke test claim AC-5 of
+docs/criteria.md). Mutant: the first `print(store.check("user:alice", "viewer", "doc:d1"))  # True`
+line of PYPI_README.md edited to `# False` (anchored byte replace, anchor count asserted 2 before and
+the first one flipped; restored from a copy, sha256 d12bf93a26a1... checked equal, `git diff` clean).
+Control: `4 passed`. Mutated: `2 failed, 2 passed`, rc 1, the two claiming tests red, `AssertionError:
+store.check("user:alice", "viewer", "doc:d1")`; the changelog and pyproject tests stayed green.
 """
 import os
 import re
@@ -23,6 +30,8 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+import pytest
 
 import zanzibar
 
@@ -52,6 +61,7 @@ def _quickstart() -> str:
     return "\n".join(out) + "\nprint('QUICKSTART-OK')\n"
 
 
+@pytest.mark.criterion("AC-5")
 def test_the_pypi_readme_quickstart_runs_and_its_comments_are_true(tmp_path):
     # Its own process and cwd: the example writes perms.db and touches the global
     # SQLModel metadata, neither of which may leak into the tile.
@@ -83,6 +93,7 @@ def _publish_smoke_script() -> str:
     return "\n".join(lines) + "\n"
 
 
+@pytest.mark.criterion("AC-5")
 def test_the_publish_smoke_step_runs_on_the_current_readme(tmp_path):
     """Run publish.yml's own wheel smoke script against the current PYPI_README.md.
 

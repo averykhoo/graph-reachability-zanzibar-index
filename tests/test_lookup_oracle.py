@@ -144,6 +144,17 @@ strict xfails -- NOT worked around; see the tests for full repros):
 
 A tamper suite proves the gate can fail: corrupted results (leaked id, dropped
 id, cleared exclusions, dropped neg) must each trip the checkers.
+
+Sabotage record (TK-309, 2026-12-07; this module claims AC-2 of docs/criteria.md). Mutant, in
+process (a pytest plugin, no source file edited): `SetEngine.lookup_reverse` returns its result
+with `excluded_node_ids` and `implicit_excluded_keys` emptied (the dropped-exclusions shape).
+Control, same command without the plugin: `55 passed`. Mutated, `HYPOTHESIS_PROFILE=sabotage
+pytest tests/test_lookup_oracle.py -v --hypothesis-seed=0`: `7 failed, 48 passed`, rc 1: the seeded
+deterministic gates `test_lookup_oracle_gate_boolean[4]` (`Failed: lookup/oracle divergence
+(seed=4): set.lookup_reverse('viewer', 'doc', 'd1') [py]: excluded_node_ids set() != expand.neg
+{0}`), `..._gate_demorgans_reverse[12]` and `..._exclusion_witness`, plus `test_lookup_oracle_dense_boolean`,
+`test_lookup_oracle_atlassian_jira_slice` and the two `test_tamper_set_reverse_is_caught`; so the
+gate is not red only through its own tamper instruments.
 """
 
 import os
@@ -172,6 +183,9 @@ from tests.test_hypothesis import (schema_asts, _op_pool, _schema_ast, _RandomCh
 from tests.genswarm import match_rejection
 from tests.test_matrix import _boolean_pool, _demorgan_pool
 from tests.test_wildcard_property import OBJECT_WC, _candidate_raw_tuples
+
+# Criterion AC-2 (docs/criteria.md): the whole module is the lookup-oracle gate.
+pytestmark = pytest.mark.criterion("AC-2")
 
 
 # ---------------------------------------------------------------------------

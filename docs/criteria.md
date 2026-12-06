@@ -17,9 +17,9 @@ framework mints no `-0` id. Claiming tests and the sabotage each needs are TK-30
 
 | Id | Criterion | Story | Status | Claimed by |
 |---|---|---|---|---|
-| AC-1 | check agrees across the oracle, the set engine and the graph index over the full query grid, under both SetOps (the validation matrix, tests/test_matrix.py). | DEC-22 | planned |  |
-| AC-2 | lookup, lookup_reverse and expand agree with brute-force reference lookups built from the oracle's check, on both backends (the lookup-oracle gate, tests/test_lookup_oracle.py). | DEC-22 | planned |  |
+| AC-1 | check agrees across the oracle, the set engine and the graph index over the full query grid, under both SetOps (the validation matrix, tests/test_matrix.py). | DEC-22 | tested | tests/test_matrix.py |
+| AC-2 | lookup, lookup_reverse and expand agree with brute-force reference lookups built from the oracle's check, on both backends (the lookup-oracle gate, tests/test_lookup_oracle.py). | DEC-22 | tested | tests/test_lookup_oracle.py |
 | AC-3 | A schema the graph index cannot represent is refused at parse time with a reason, never answered wrongly. | DEC-22 | planned |  |
-| AC-4 | A read naming an undeclared type or relation raises, identically on both backends. | DEC-22, DEC-16 | planned |  |
-| AC-5 | The PyPI quickstart (PYPI_README.md) runs as published. | DEC-22 | planned |  |
-| AC-6 | Headline: there is no way to put the engines into a state where they disagree with each other or fall out of spec with respect to the proof (for example by breaking an invariant); AC-1..AC-5 are its parts. | DEC-22 | planned |  |
+| AC-4 | A read naming an undeclared type or relation raises, identically on both backends. | DEC-22, DEC-16 | tested | tests/test_tk185_read_refusals.py |
+| AC-5 | The PyPI quickstart (PYPI_README.md) runs as published. | DEC-22 | tested | tests/test_tk122_release_metadata.py |
+| AC-6 | Headline: there is no way to put the engines into a state where they disagree with each other or fall out of spec with respect to the proof (for example by breaking an invariant); AC-1..AC-5 are its parts. | DEC-22 | tested | tests/test_hypothesis.py |

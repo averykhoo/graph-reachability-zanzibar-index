@@ -23,6 +23,18 @@ the engine.
 Profiles: 'ci' (fast, default) / 'deep' (HYPOTHESIS_PROFILE=deep for local/nightly) /
 'sabotage' (HYPOTHESIS_PROFILE=sabotage: no example database, no replay, for runs under a
 mutant); defined in tests/hypothesis_profiles.py.
+
+Sabotage record (TK-309, 2026-12-07; `TestParityMachine` and `TestBoolStarBridgeParityMachine`
+claim AC-6 of docs/criteria.md). Mutant, in process
+(a pytest plugin that recompiles one method; no source file edited, core.py sha256 45ceaf84d116...
+unchanged): `ReachabilityIndex._add_direct_edge_unsafe_impl` no longer debits a node's
+`reference_count` on a removal (`+= count` becomes `+= max(count, 0)`). Control, `HYPOTHESIS_PROFILE=
+sabotage pytest tests/test_hypothesis.py -m criterion -q --hypothesis-seed=0`: `3 passed`. Mutated,
+same command, seeds 0..3 each its own run: seed 0 `1 failed, 2 passed` (TestParityMachine), seeds 1, 2
+and 3 `2 failed, 1 passed` (both machines), every red an InvariantViolation with the I13 label, e.g.
+`I13: reference_count 2 != direct-edge degree 0 on type='doc' store_id='pg' name='d1' implicit=True
+predicate='r0' id=3 wildcard='' reference_count=2`. The deterministic remove_node test stays green
+under this mutant (it removes a subject-only node), so the machines are this mutant's claimers.
 """
 
 from typing import NamedTuple
@@ -1597,7 +1609,8 @@ class ParityMachine(RuleBasedStateMachine):
             self.pe.close()
 
 
-TestParityMachine = ParityMachine.TestCase
+# Criterion AC-6 (docs/criteria.md): every op runs unanimity, I12, full-grid oracle parity, paranoia (the full checker) and the I9 audit.
+TestParityMachine = pytest.mark.criterion("AC-6")(ParityMachine.TestCase)
 
 
 # ---------------------------------------------------------------------------
@@ -2416,7 +2429,7 @@ class BoolStarBridgeParityMachine(RuleBasedStateMachine):
             pe.close()
 
 
-TestBoolStarBridgeParityMachine = BoolStarBridgeParityMachine.TestCase
+TestBoolStarBridgeParityMachine = pytest.mark.criterion("AC-6")(BoolStarBridgeParityMachine.TestCase)
 
 
 # ---------------------------------------------------------------------------
