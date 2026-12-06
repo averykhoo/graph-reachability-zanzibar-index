@@ -1,5 +1,7 @@
 # TK-323 research: Confluence DC + Jira DC permission semantics vs the TK-311 fixtures (2026-12-06)
 
+FROZEN 2026-12-06 (session 2026-12-05c): below, the doc as it stood
+
 **Status: ACTIVE-PLAN** (docs/README.md §3), for `TK-323`; freeze when TK-323 closes. Moved from `.scratch/2026-12-05c/tk323-research/` on 2026-12-06 by the coordinator (session 2026-12-05c), byte for byte below the rule; the raw notes follow as an appendix.
 
 **Provenance: UNVERIFIED as a whole.** Written by a read-only research subagent (claude-sonnet-5-5) from WebSearch/WebFetch; its quotes passed through the WebFetch summariser and were not re-read first-hand. Nothing here goes into a golden, a gate pin or a fixture until TK-323's builder re-fetches the source first-hand (DEC-32: build intended DC behaviour, note deviations with the Jira/Confluence issue link).

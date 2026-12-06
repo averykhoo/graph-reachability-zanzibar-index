@@ -54,3 +54,24 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** owner's AD uses nested groups; large-scale nesting not run
 - **control:** individual: stated in the results doc; TK-323/TK-316 re-measure
 - **from:** TK-314, session 2026-12-05c
+
+## RISK-8: C45 (space anonymous grant opens the space to all logged-in users) is built from current DC docs, but CONFSERVER-28946 was closed as fixed in 7.4.10+
+
+- **affects:** Confluence anonymous/logged-in expectations
+- **why not eliminated:** docs and bug tracker disagree; only the owner's instance settles it
+- **control:** individual: labelled uncertain in the fixture; owner question Q-O8 in the build doc
+- **from:** TK-323, session 2026-12-05c
+
+## RISK-9: Fixtures follow defaults for open owner questions ASK-15 (space archiving only) and ASK-16 (no super-user edit)
+
+- **affects:** Confluence archiving and super-user rows
+- **why not eliminated:** owner unanswered at close
+- **control:** collective: asks stay open; a different answer files a follow-up row
+- **from:** TK-323, session 2026-12-05c
+
+## RISK-10: Several rows rest on reasoning, not a source (C48 Admin not View, J44, sysadmin restriction removal, child/ancestor restriction intersection) and some DC shapes are deferred (J7, project archiving, CONFANCESTORS fail-closed, page archiving)
+
+- **affects:** fidelity of the Atlassian fixtures
+- **why not eliminated:** no first-hand source / DSL cannot express
+- **control:** individual: listed in the build doc with reasons
+- **from:** TK-323, session 2026-12-05c

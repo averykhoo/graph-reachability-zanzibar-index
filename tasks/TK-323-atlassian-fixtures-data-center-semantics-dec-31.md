@@ -3,12 +3,14 @@ type: Task
 id: TK-323
 title: 'Atlassian fixtures: Data Center semantics (DEC-31) replace the Cloud-shaped deltas'
 pri: NOW
-state: open
+state: closed
 deps: [TK-314]
 source: session 2026-12-05c
 created: 2026-12-06
 moved: 2026-12-05c
 updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
 ---
 
 Atlassian fixtures: Data Center semantics (DEC-31) replace the Cloud-shaped deltas (size M).
@@ -40,3 +42,5 @@ docs/tk311-atlassian-semantics-2026-12-05.md; docs/tk311-fixtures-build-2026-12-
   SABOTAGE seen red: S1 C45 site switch -> 4 failed (C45 x3 + parity engine); S2 drop but-not-archived -> J45 x4; verifier S3 super_admin on can_edit -> C35 x3; S4 drop nested group -> C49 x3.
   UNCERTAIN/owner: C45 widening vs CONFSERVER-28946 fix (Q-O8, built True); ASK-15 default space archiving only; ASK-16 default super-user no edit (CONFSERVER-10214); C48, J44 REASONED; Jira project archiving, out-of-scheme level (J7), custom-field holders, CONFANCESTORS, write-admission refusals DEFERRED.
   NEXT: owner answers ASK-15/ASK-16/Q-O8; then close TK-323 (acceptance met pending review).
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: Atlassian fixtures on Data Center semantics landed (9ab3721, pushed); build record docs/tk323-dc-fixtures-build-2026-12-06.md (FROZEN). Owner questions ASK-15/16 and Q-O8 built on their defaults; a different answer is a follow-up row.
+  residual risk: RISK-8, RISK-9, RISK-10

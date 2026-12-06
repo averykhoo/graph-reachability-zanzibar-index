@@ -1,5 +1,7 @@
 # TK-323 build plan: the Atlassian fixtures switch from Cloud-shaped to Data Center semantics (2026-12-06)
 
+FROZEN 2026-12-06 (session 2026-12-05c): below, the doc as it stood
+
 **Correction 2026-12-06 (builder, fix round 1):** the plan is built; see the "Build record" section. Fix round 1 (verifier findings B1, N1-N4, N6) is applied and listed at the end of the build record.
 
 **Status: ACTIVE-PLAN** (docs/README.md §3), for `TK-323`; freeze when TK-323 closes. Written by the
