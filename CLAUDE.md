@@ -148,7 +148,8 @@ does not check the gate: ask `gate_status.py` first.
 ## The record engine (`context-engine`, adopted 2026-11-03)
 - `context-engine` means `.context-engine/env/python.exe -m context_engine` from the repo root,
   with `CE_ACTOR=claude-code/<model-id>` and `CE_SESSION=<key>` set in every command. The env is
-  the engine's own, gitignored, never this repo's; on a fresh checkout or worktree rebuild it:
+  the engine's own, gitignored, never this repo's; rebuild it on a fresh checkout or worktree
+  (the ref is also in `gate.yml`'s `engine-lint`; a test holds them equal):
   `conda create -y -p .context-engine/env python=3.12`, then `.context-engine/env/python.exe -m pip
   install "context-engine @ git+https://github.com/averykhoo/context-engine@8e253bb06120afb5b8d4afa6890585955ca3fce4"`.
 - Ids: tasks `TK-n` (the old `TK185` is `TK-185`; the other series took new numbers, each old id
@@ -193,7 +194,6 @@ the format its header gives; owner words go in verbatim, with their date. The en
   `handoff_lint.py`. **Push only after every phase is green** (+ a fuzz
   sweep for an algorithm change). Each run appends to the gitignored `.gate-runs/ledger.tsv`;
   `python scripts/gate_status.py` reports which phases are green **on the current tree**.
-  Details and sabotage evidence: [`docs/gate-runbook.md`](docs/gate-runbook.md) §4.
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
   per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep: **local before push and/or on push
   (it runs on push, babysat, never scheduled; DEC-22, DEC-23)**. The workflows only provision

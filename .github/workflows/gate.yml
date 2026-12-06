@@ -7,6 +7,7 @@
 #                 Uploads the zcli binary, which every conformance tile needs.
 #   conf-tile:i/5 formal/conformance/ (Lean `sem` x oracle x set engine x graph index).
 #   tests-tile:i/4 tests/ (no Lean).
+#   engine-lint   `context-engine lint` on the records, engine pinned to CLAUDE.md's ref (not a verify.sh phase).
 #
 # Called by publish.yml via `workflow_call` on a release tag, so a release is gated by the
 # same definition. Not covered here: the PostgreSQL leg (opt-in locally, see CLAUDE.md).
@@ -31,6 +32,31 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  engine-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      # The engine lives in its own venv, never this repo's env (contract, Environment). The ref
+      # is the one CLAUDE.md names; tests/test_tk301_engine_ref_pin.py holds the two equal.
+      - name: Install the engine
+        run: |
+          python -m venv "$RUNNER_TEMP/engine-venv"
+          "$RUNNER_TEMP/engine-venv/bin/python" -m pip install "context-engine @ git+https://github.com/averykhoo/context-engine@8e253bb06120afb5b8d4afa6890585955ca3fce4"
+
+      - name: context-engine lint
+        env:
+          CE_ACTOR: ci/github
+          CE_SESSION: ci
+        run: '"$RUNNER_TEMP/engine-venv/bin/python" -m context_engine lint'
+
   lean:
     runs-on: ubuntu-latest
     timeout-minutes: 150
