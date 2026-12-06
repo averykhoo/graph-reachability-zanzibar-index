@@ -1,0 +1,51 @@
+# The perf canary (TK-34): a regression TRIPWIRE on today's graph_time / set_time ratios.
+# It does NOT assert the DEC-22 bar "graph index not much slower than brute force": at this scale
+# that bar reads RED (MEASURED 2026-12-07: graph check ~16x slower, demorgans reverse ~60-90x, build
+# 40-110x). R pins the observed level; an alarm means "slower than today's ratio by a wide margin".
+# Machine-relative ratios per surface, no stored baseline (owner yes ASK-13).
+# It runs ON PUSH to master, watched by the push's CI watcher, and NEVER ON A SCHEDULE (DEC-22,
+# DEC-23). It is its own file, not a gate.yml job and not workflow_call, so a noisy canary cannot
+# block a release through publish.yml. It is not a verify.sh phase either: do not gate on it.
+# Step 2 plants a slowdown and must exit 1 WITH "CANARY RED" in its output (a crash is not an alarm),
+# so CI itself proves the alarm still fires; a canary that cannot fire is the house failure
+# (docs/sabotage-procedure.md). tests/test_tk34_canary_workflow.py pins those properties as text.
+name: canary
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: Canary (ratios must be under R)
+        run: python -W ignore -m benchmarks.canary
+
+      - name: Canary alarm fires on a planted slowdown (passes only on exit 1 AND CANARY RED)
+        run: |
+          rc=0
+          out=$(python -W ignore -m benchmarks.canary --plant-slowdown 10 2>&1) || rc=$?
+          echo "$out"
+          [ "$rc" -eq 1 ] && echo "$out" | grep -q 'CANARY RED'

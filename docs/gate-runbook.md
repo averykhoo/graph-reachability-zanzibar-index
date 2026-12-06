@@ -922,17 +922,20 @@ behavior changes:
 Track these via `pytest --durations=20` across commits and eyeball for a step
 change. **Do not gate on it** — machine variance makes a hard threshold flaky.
 
-**A concrete lightweight proposal** (`benchmarks/canary.py`, if we want it): build
-one fixed store (e.g. `simple` N=8000) and time a fixed op mix (K writes, K
-lookups, K checks), print rates, compare to a recorded baseline with a *generous*
-threshold (e.g. flag only a >2× regression). Runs in seconds; it's a coarse
-"did something get 2× slower" alarm, not a measurement. It sits between "grep the
-test durations" (free, noisy) and "run the full `scale_bench` sweep" (accurate,
-minutes).
+**The canary, built (TK-34, 2026-12-07; owner yes ASK-13, DEC-22).** `benchmarks/canary.py` builds both
+backends on one fixed store, times the same op lists on each and prints graph_time / set_time per
+surface (build, check, lookup, lookup_reverse); rc 1 only if a ratio exceeds its R. A ratio is
+machine-relative, so there is no recorded baseline to regenerate. It runs ON PUSH in
+`.github/workflows/canary.yml` (never scheduled; its own file so it cannot block a release), and a
+second step runs `--plant-slowdown 10` and requires exit 1 AND `CANARY RED` (a crash is not an alarm),
+so CI proves the alarm still fires. It is a regression tripwire pinning TODAY's ratios; it does NOT
+assert the DEC-22 bar "not much slower than brute force", which reads red at this scale (MEASURED
+2026-12-07: graph check ~16x slower, demorgans reverse ~60-90x, build 40-110x). Calibration, limits
+and sabotage: `docs/tk34-canary-2026-12-07.md`.
 
 **Recommendation.** Keep perf out of the pass/fail test gate (flaky). Use
 `scale_bench` for real perf work, `--durations` as an opportunistic spot-check, and
-add `canary.py` only if we want a nightly tripwire. The "rarely-changing subset"
+the push-time `canary.py` is the tripwire (built; NOT a verify.sh phase, do not gate on it). The "rarely-changing subset"
 idea is sound *as a tripwire*, but even the most stable subset is still a proxy for
 correctness-checking time, not for the optimized paths — so treat any signal from
 it as "look closer with `scale_bench`," never as a verdict.

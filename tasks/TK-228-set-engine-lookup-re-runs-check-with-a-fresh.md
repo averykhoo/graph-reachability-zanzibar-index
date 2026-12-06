@@ -17,7 +17,7 @@ created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
 moved: 2026-11-25a
-updated: 2026-11-25a
+updated: 2026-12-05c
 ---
 
 `src/zanzibar/setengine/engine.py::SetEngine.lookup`
@@ -84,3 +84,4 @@ this row's evidence block names two. Not re-verified first-hand.
 Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-11-20a (claude-code/claude-opus-5-5): rerank 2026-11-20a: LATER -> SOMEDAY. Perf work: docs/architecture/decision-log.md, section The project goal, 'Rejected: perf as the goal'; the goal is an honest, legible assurance surface (user 2026-09-22c). When perf reopens, its first move is TK-34.
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): SOMEDAY -> LATER. The only perf row that might breach DEC-22 'not much slower than brute force'; first step (S) is a measurement against brute force, not a fix. A naive shared memo is a correctness bug.
+- 2026-12-05c (claude-code/claude-opus-5-5): FINDING from TK-34 canary (MEASURED 2026-12-07, gdrive/demorgans small scale, paranoia off): graph check ~16x slower than the set engine, demorgans reverse ~60-90x, build 40-110x, lookup ~1x. The DEC-22 absolute bar "not much slower than brute force" reads red at this scale; likely per-query SQLAlchemy overhead (REASONED, not measured). See docs/tk34-canary-2026-12-07.md. Owner call whether the bar is a goal at this scale.

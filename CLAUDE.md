@@ -195,7 +195,8 @@ the format its header gives; owner words go in verbatim, with their date. The en
   sweep for an algorithm change). Each run appends to the gitignored `.gate-runs/ledger.tsv`;
   `python scripts/gate_status.py` reports which phases are green **on the current tree**.
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
-  per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep: **local before push and/or on push
+  per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep
+  (`canary.yml`: on-push tripwire on today's graph/set ratios, not the DEC-22 bar, TK-34): **local before push and/or on push
   (it runs on push, babysat, never scheduled; DEC-22, DEC-23)**. The workflows only provision
   and call `verify.sh`; floors and budgets stay there. CI does NOT replace the local gate
   (CI installs the newest dependency versions, the local env the pinned ones).
