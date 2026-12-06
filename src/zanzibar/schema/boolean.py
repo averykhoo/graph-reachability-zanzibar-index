@@ -161,11 +161,11 @@ class PClosureLeaf:
     ARE the relation's raw stored tuples. A Direct arm's stored tuples must not mix with
     computed (rule-routed) state on a DERIVED relation, so Direct restrictions are always
     compiled into their own leaf. (A ``derived-userset`` node does NOT read this leaf: it
-    gets its OWN storage leaf, ``LeafFamily`` kind ``userset-storage``, read through
-    ``processor.py::_EvalContext.userset_check``. Pre-TK107 this docstring said the leaf was the
-    parent set for a TTU over a derived relation; a tupleset is never tainted now -- TK106
-    made it direct-only, TK107 deleted that code -- so TTU parents are read from the
-    untainted tupleset relation itself.)"""
+    gets its OWN storage leaf, ``LeafFamily`` kind ``userset-storage``. TTU parents are
+    read from the untainted tupleset relation itself, never from this leaf.)"""
+    # Provenance: this docstring once said the leaf was the parent set for a TTU over a
+    # derived relation; a tupleset is never tainted now (TK106 made it direct-only, TK107
+    # deleted that code). The userset leaf is read via processor.py::_EvalContext.userset_check.
     predicate: str          # '<relation>.<index>'
     positive: bool
     storage: bool = False
