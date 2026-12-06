@@ -19,6 +19,10 @@ copied in here).
 
 ## Corrections (dated, newest first)
 
+### Corrections 2026-12-06 (TK-145)
+
+C2's `G1 caught 4/8` was measured with FOUR corpora in `tests/test_lookup_hypothesis.py::_CORPORA`; the 2026-12-05 `atlassian_confluence` corpus (TK-311) made it five. Re-measured 2026-12-06 over seeds 0..15 with `HYPOTHESIS_PROFILE=sabotage`: G1 caught 7/16 and M1 caught 7/16 (same seeds), unmutated 0/16 red. The scripted replay `test_lookup_surface_machine_reaches_the_exclusion_shape` now makes the catch deterministic. Body: `docs/tk145-machine-catch-rate-2026-12-06.md`.
+
 ### Corrections 2026-10-14 (challenge)
 
 By the `challenge-TK142` agent, a skeptic pass over this doc. Probes are in

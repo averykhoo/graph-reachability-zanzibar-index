@@ -82,6 +82,21 @@ class LookupSurfaceMachine(RuleBasedStateMachine):
     The reference-lookup checkers are the SAME verified ones the fixed-fixture gate
     uses -- imported, not reimplemented -- so this only widens the state space; a
     failure here is a genuine surface divergence, never a checker weakness.
+
+    CATCH RATE, MEASURED (TK-145, 2026-12-06; five corpora, ``max_examples=12``,
+    ``stateful_step_count=8``): this machine is a PROBABILISTIC second instrument for a
+    dropped ``lookup_reverse`` exclusion, not the guard. With ``HYPOTHESIS_PROFILE=sabotage``
+    (no example database) and ``--hypothesis-seed=0..15``, in-process pytest-plugin mutants
+    (``src/`` untouched) were caught on 7 of 16 seeds (3, 4, 5, 8, 10, 11, 12) for BOTH G1
+    (graph ``WildcardIndex.lookup_reverse`` loses ``excluded_node_ids``) and M1 (set
+    ``SetEngine.lookup_reverse`` loses them); the unmutated machine passed 16 of 16. Six of
+    the seven catches shrink to ``demorgans_reverse`` and its two adds
+    (``_EXCLUSION_SHAPE``); seed 12 is ``boolean`` (``viewer`` on ``doc:d2``). The old 4/8
+    (2026-10-14) was measured with four corpora. The DETERMINISTIC catch is
+    ``test_lookup_surface_machine_reaches_the_exclusion_shape`` below, plus the scripted pins
+    in ``tests/test_lookup_oracle.py``. Re-measure (and re-date) after any change to
+    ``_CORPORA``, the settings or the pools. Record:
+    ``docs/tk145-machine-catch-rate-2026-12-06.md``.
     """
 
     @initialize(corpus=st.sampled_from(_CORPORA))
@@ -120,6 +135,62 @@ class LookupSurfaceMachine(RuleBasedStateMachine):
 
 
 TestLookupSurfaceMachine = LookupSurfaceMachine.TestCase
+
+
+class _Fixed:
+    """Stub for ``st.data()``: the machine's rules only call ``data.draw(strategy)``."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def draw(self, _strategy):
+        return self.raw
+
+
+#: The two adds the shrunk G1 failure reduces to (TK-145, 2026-12-06): the star closure of
+#: ``attr:at1#_all_docs`` plus one labelled doc makes ``does_not_label`` EXCLUDE ``doc:dc1``.
+_EXCLUSION_SHAPE = [
+    ('...', 'doc', '*', '_all_docs', 'attr', 'at1'),
+    ('...', 'doc', 'dc1', 'labels', 'attr', 'at1'),
+]
+
+
+def test_lookup_surface_machine_reaches_the_exclusion_shape():
+    """TK-145: the machine's own rules and invariant, replayed on the walk that G1 / M1 shrink to.
+
+    ``TestLookupSurfaceMachine`` catches a dropped ``lookup_reverse`` exclusion only
+    probabilistically (see its docstring). This drives the SAME ``setup`` / ``add`` /
+    ``surfaces_match_oracle`` with two fixed raws, so that catch is deterministic. The counter
+    assertion is the tripwire: if the replayed state stops being an exclusion state (pool or
+    corpus drift), this goes red instead of passing vacuously.
+
+    Sabotage (2026-12-06; in-process pytest-plugin mutants, ``src/`` untouched), literal output:
+      * unmutated: ``1 passed``.
+      * G1 (``WildcardIndex.lookup_reverse`` result's ``excluded_node_ids`` cleared): ``Failed:
+        lookup/oracle divergence (hypothesis walk): graph.lookup_reverse('does_not_label',
+        'attr', 'at1') vs oracle on subject (...,doc,dc1): graph=True oracle=False``.
+      * M1 (``SetEngine.lookup_reverse`` result's ``excluded_node_ids`` cleared): ``Failed:
+        lookup/oracle divergence (hypothesis walk): set.lookup_reverse('does_not_label',
+        'attr', 'at1') [py]: excluded_node_ids set() != expand.neg {3}``.
+      * tripwire (second raw dropped from ``_EXCLUSION_SHAPE``): ``AssertionError: the replayed
+        walk no longer reaches an exclusion state (set_reverse_neg_graph_joined=0,
+        graph_reverse_excl=0); a dropped lookup_reverse exclusion would pass this test
+        silently``.
+    """
+    machine = LookupSurfaceMachine()
+    try:
+        machine.setup(corpus='demorgans_reverse')
+        machine.surfaces_match_oracle()
+        for raw in _EXCLUSION_SHAPE:
+            machine.add(data=_Fixed(raw))
+            machine.surfaces_match_oracle()
+        assert machine.gate.set_reverse_neg_graph_joined > 0 and machine.gate.graph_reverse_excl > 0, (
+            'the replayed walk no longer reaches an exclusion state '
+            f'(set_reverse_neg_graph_joined={machine.gate.set_reverse_neg_graph_joined}, '
+            f'graph_reverse_excl={machine.gate.graph_reverse_excl}); a dropped lookup_reverse '
+            'exclusion would pass this test silently')
+    finally:
+        machine.teardown()
 
 
 # ---------------------------------------------------------------------------
