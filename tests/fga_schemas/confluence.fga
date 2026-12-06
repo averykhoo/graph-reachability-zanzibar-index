@@ -1,44 +1,78 @@
 model
   schema 1.1
 
+# Confluence DATA CENTER (DEC-31; DEC-32: intended DC behaviour, deviations noted with the issue key).
+# Rules and sources: docs/tk323-dc-fixtures-build-2026-12-06.md section 2 (rows D1-D15).
+
 type user
 
 type anonymous
 
+# Directory groups (one AD directory with nested groups, owner 2026-12-06).
 type group
   relations
     define member: [user, group#member]
 
 # The Confluence site. "organization" is kept from the old fixture's name.
+# member = global "Can use" (a licensed, logged-in user). DC has no guests (D4).
+# admin = members of the group confluence-administrators: view every page, restricted or not,
+#   but no edit by virtue of the group (D1, D3; CONFSERVER-10214; ASK-16 default). The group NAME
+#   is hardcoded in DC (CONFSERVER-4616, CONFSERVER-9382): the app normally writes only that group here (a direct user tuple stands for a user whose membership the app resolved).
+# sysadmin = System Administrator / Confluence Administrator global permission outside that
+#   group: no content access, may remove page restrictions (D2). The removal arm is ungated by
+#   Can use, like super_admin (REASONED: no source either way).
+# anonymous_enabled = site "Anonymous: Can use". Only the anonymous path reads it (D9); a user:*
+#   tuple here is inert.
 type organization
   relations
     define member: [user, group#member]
-    define guest: [user]
-    define can_use: member or guest
+    define can_use: member
     define anonymous_visitor: [anonymous:*]
-    define can_use_or_anonymous: can_use or anonymous_visitor
-    define admin: [user]
+    define admin: [user, group#member]
+    define sysadmin: [user, group#member]
     define anonymous_enabled: [user:*, anonymous:*]
     define can_create_page: member
     define can_create_project: member
 
+# DC space permissions are raw and additive (D5); Admin is not a View grant (REASONED: no
+# sentence either way). No perm_* admits anonymous: anonymous never holds Admin / Restrict (D11).
+# anonymous_open = the space's anonymous View grant. It also opens the space to EVERY Can-use
+#   user, even with the site switch off (D9; documented in assign-space-permissions). UNCERTAIN:
+#   CONFSERVER-28946 was fixed as a bug in 7.4.10 / 7.12.3 / 7.13.0 while the docs still state it.
+# archived = space archiving (ASK-15 default): no permission reads it; archived content stays
+#   viewable and editable under the space permissions (D13). Page archiving is not modelled:
+#   unsourced on DC (Cloud-only docs; UNCERTAIN, ASK-15 default).
 type space
   relations
     define organization: [organization]
-    define admin_role: [user, group#member, organization#member]
-    define manager_role: [user, group#member, organization#member]
-    define collaborator_role: [user, group#member, organization#member]
-    define viewer_role: [user, group#member, organization#member]
+    define perm_view: [user, group#member, organization#member]
+    define perm_add_page: [user, group#member, organization#member]
+    define perm_add_blog: [user, group#member, organization#member]
+    define perm_add_restrictions: [user, group#member, organization#member]
+    define perm_delete_restrictions: [user, group#member, organization#member]
+    define perm_admin: [user, group#member, organization#member]
     define anonymous_open: [user:*, anonymous:*]
-    define role_view: (admin_role or manager_role or collaborator_role or viewer_role) and can_use from organization
-    define public_view: anonymous_open and anonymous_enabled from organization and can_use_or_anonymous from organization
+    define archived: [user:*]
+    define granted_view: perm_view and can_use from organization
+    define anonymous_view: anonymous_open and anonymous_enabled from organization and anonymous_visitor from organization
+    define logged_in_via_anonymous: anonymous_open and can_use from organization
     define super_admin: admin from organization
-    define can_view_pages: role_view or public_view or super_admin
-    define can_edit_pages: (admin_role or manager_role or collaborator_role) and can_use from organization
-    define can_manage_restrictions: (admin_role or manager_role) and can_use from organization
+    define can_view_pages: granted_view or anonymous_view or logged_in_via_anonymous or super_admin
+    define can_edit_pages: perm_add_page and can_use from organization
+    define can_edit_blogs: perm_add_blog and can_use from organization
+    define can_add_restrictions: (perm_add_restrictions or perm_admin) and can_use from organization
+    define can_delete_restrictions: (perm_delete_restrictions or perm_admin) and can_use from organization
+    define can_remove_any_restrictions: (perm_admin and can_use from organization) or sysadmin from organization
 
 # Marker form: view_open / edit_open are written on every page whose view / edit is NOT
 # restricted, and deleted when a restriction is applied (atomically with the list writes).
+# The DC UI offers none / edit-restricted / view+edit-restricted only: a page with view_open
+# absent and edit_open present is not reachable through the UI (D10; the app refuses it).
+# View restrictions inherit down `parent`, edit restrictions do not. DC evaluates inheritance
+# against its CONFANCESTORS table (CONFSERVER-25189); not modelled (D14). Super-users do not see
+# restricted pages in the page tree (CONFSERVER-23075): a list surface, not modelled (D15).
+# Adding or removing a restriction counts as editing the page; a space admin or a sysadmin may
+# remove restrictions from a page they cannot view (D8).
 type page
   relations
     define space: [space]
@@ -54,8 +88,11 @@ type page
     define edit_ok: edit_open or restricted_editor
     define can_view: ((can_view from parent or can_view_pages from space) and view_ok) or super_admin from home_space
     define can_edit: can_view and can_edit_pages from home_space and edit_ok
-    define can_manage_restrictions: can_manage_restrictions from home_space
+    define can_add_restrictions: can_edit and can_add_restrictions from home_space
+    define can_remove_restrictions: (can_edit and can_delete_restrictions from home_space) or can_remove_any_restrictions from home_space
+    define can_manage_restrictions: can_add_restrictions or can_remove_restrictions
 
+# Blog posts have no parent; editing needs the space's Add blog permission, not Add page (D7).
 type blogpost
   relations
     define space: [space]
@@ -67,4 +104,4 @@ type blogpost
     define view_ok: view_open or view_listed
     define edit_ok: edit_open or restricted_editor
     define can_view: (can_view_pages from space and view_ok) or super_admin from space
-    define can_edit: can_view and can_edit_pages from space and edit_ok
+    define can_edit: can_view and can_edit_blogs from space and edit_ok

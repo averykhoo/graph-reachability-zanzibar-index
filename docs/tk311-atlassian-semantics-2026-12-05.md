@@ -7,6 +7,8 @@ session 2026-12-05a. All sections filled 2026-12-05.
 
 ## Corrections
 
+> **2026-12-06 (TK-323):** the Cloud-shaped rules here are superseded for the fixtures by Data Center semantics; see `docs/tk323-dc-fixtures-build-2026-12-06.md` and `docs/tk323-dc-permission-research-2026-12-06.md`.
+
 ### Corrections 2026-12-05c (TK-311 build verify, F2)
 
 - **§4 / the probe line below (`w4 ... twoStrata=False` for the draft confluence):** MEASURED 2026-12-05c by `tests/test_tk311_atlassian_fixtures.py::test_w4_fragment_report_for_both_fixtures`: the shipped confluence v2 PASSES `twoStrata` and fails only `computedOrDirect` and `computedOnlyOperands`. The earlier expectation that it fails twoStrata is superseded.

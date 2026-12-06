@@ -2451,8 +2451,8 @@ def test_reg13_plain_user_star_sentinel_behavior_unchanged():
 # ---------------------------------------------------------------------------
 
 def test_lookup_oracle_atlassian_confluence_world(load_fga_schema):
-    """The WHOLE Confluence world (96 tuples; 192 subjects x 174 objects, measured
-    2026-12-05c) on the set engine under both SetOps, then three removals that change the
+    """The WHOLE Confluence world (the TK-323 DC world; figures dropped, they
+    went stale when the world grew) on the set engine under both SetOps, then three removals that change the
     answers (a view-list entry, the parent edge, a marker). The graph index REFUSES this
     schema (``CyclicDerivedDependency``, the positive pin in
     tests/test_tk311_atlassian_fixtures.py), so ``allow_graph_absent`` is explicit and the

@@ -15,9 +15,13 @@ expectations, the independent oracle (``tests/oracle.py``), and the set engine u
 an assertion (``test_confluence_graph_refusal_is_a_positive_pin``), never an xfail; TK-312
 flips it into a 4-way run, and that flip is the evidence for TK-312's acceptance.
 
-Rows flagged REASONED in the doc (C3, C24, C25, C41, J7, J19, J25, J33) ship in their own
+Since TK-323 (DEC-31, DEC-32) both fixtures are DATA CENTER; the DC rows and sources are in
+docs/tk323-dc-fixtures-build-2026-12-06.md. Rows flagged REASONED (C3, C24, C25, C41, C48, J7, J19,
+J25, J33, J43, J44) ship in their own
 tests, flagged REASONED in the docstring: the doc derived them by inference, not from a quoted
-sentence. J27 (documented Jira bug JRACLOUD-71397) is excluded by default and is not run.
+sentence. J27 (the project-name leak; the DC KB
+allow-assignees-to-browse-issues-without-exposing-project-info calls it an effect, treated as
+unintended) is excluded by default and is not run.
 
 Sabotage (docs/sabotage-procedure.md), 2026-12-05c. The instrument: ``mismatches`` compares
 rows to an answerer. Dropping the expected grant of C1 (alice can_view A, flipped from True to
@@ -37,7 +41,14 @@ Schema-side sabotage, 2026-12-05c, one edit per run, each restored afterwards::
     confluence.fga  can_view_pages from space  ->  can_view_pages from home_space (in page.can_view)
       6 failed, 117 passed: test_confluence_doc_rows[{oracle,set:py,set:roaring}-{C8,C11}]
     instrument: ``mismatches`` made to ``return []`` (control test)
-      1 failed: test_row_comparison_reports_a_flipped_expectation  (E  assert (0 == 1)) The permanent form of that control is
+      1 failed: test_row_comparison_reports_a_flipped_expectation   (E  assert (0 == 1))
+
+TK-323 sabotage, 2026-12-06: ``logged_in_via_anonymous`` given the site switch back (the Cloud
+shape) -> 4 failed: ``test_confluence_doc_rows[{oracle,set:py,set:roaring}-C45]``
+(``C45 ('...', 'user', 'ola', 'can_view', 'page', 'Q1'): table says True, oracle says False``) and
+``test_confluence_parity_engine_degrades_to_three_way_and_agrees_on_every_row``; jira ``can_edit``
+without ``but not archived`` -> 4 failed ``test_jira_doc_rows[{oracle,set:py,set:roaring,graph}-J45]``.
+The permanent form of that control is
 ``test_row_comparison_reports_a_flipped_expectation``: it flips one expected value in a copy and
 asserts ``mismatches`` names exactly that row, so the comparison cannot degrade into a no-op.
 """
@@ -157,7 +168,7 @@ def test_confluence_doc_rows(confluence, backend, row):
 @pytest.mark.parametrize('row', _split(C_ROWS, True), ids=_ids(_split(C_ROWS, True)))
 @pytest.mark.parametrize('backend', _C_BACKENDS)
 def test_confluence_reasoned_rows(confluence, backend, row):
-    """REASONED rows (C3, C24, C25, C41): the doc inferred these from DOC rules; no sentence
+    """REASONED rows (C3, C24, C25, C41, C48): the doc inferred these from DOC rules; no sentence
     states them. They are kept in (open call 3, coordinator decision 2026-12-05a) and flagged so
     a live-instance differential (doc section 7) can overturn them."""
     assert row.flag == 'REASONED'
@@ -165,9 +176,9 @@ def test_confluence_reasoned_rows(confluence, backend, row):
 
 
 def test_confluence_row_counts():
-    """41 rows, 4 REASONED (doc 6.1), none excluded: a silently shrunk table is a vacuous gate."""
-    assert len(CONFLUENCE_ROWS) == 41 and len(C_ROWS) == 41
-    assert sorted(r.id for r in CONFLUENCE_ROWS if r.flag == 'REASONED') == ['C24', 'C25', 'C3', 'C41']
+    """53 rows (TK-323: 41 - C31/C32 + 14), 5 REASONED, none excluded: a silently shrunk table is a vacuous gate."""
+    assert len(CONFLUENCE_ROWS) == 53 and len(C_ROWS) == 53
+    assert sorted(r.id for r in CONFLUENCE_ROWS if r.flag == 'REASONED') == ['C24', 'C25', 'C3', 'C41', 'C48']
     assert sum(r.expected for r in C_ROWS) > 0 and sum(not r.expected for r in C_ROWS) > 0
 
 
@@ -209,17 +220,17 @@ def test_jira_doc_rows(jira, backend, row):
 @pytest.mark.parametrize('row', _split(J_ROWS, True), ids=_ids(_split(J_ROWS, True)))
 @pytest.mark.parametrize('backend', _J_BACKENDS)
 def test_jira_reasoned_rows(jira, backend, row):
-    """REASONED rows (J7, J19, J25, J33): inferred from DOC rules, not quoted (doc 6.2). Kept
+    """REASONED rows (J7, J19, J25, J33, J43, J44): inferred from DOC rules, not quoted (doc 6.2). Kept
     in and flagged; J27 (bug behaviour) is excluded, see the module docstring."""
     assert row.flag == 'REASONED'
     _check_row(jira, backend, row)
 
 
 def test_jira_row_counts():
-    """42 rows of which J27 is BUG-DEPENDENT and excluded: 41 run, 4 REASONED."""
-    assert len(JIRA_ROWS) == 42 and len(J_ROWS) == 41
+    """45 rows of which J27 is BUG-DEPENDENT and excluded: 44 run, 6 REASONED (TK-323)."""
+    assert len(JIRA_ROWS) == 45 and len(J_ROWS) == 44
     assert [r.id for r in JIRA_ROWS if r.flag == 'BUG'] == ['J27']
-    assert sorted(r.id for r in JIRA_ROWS if r.flag == 'REASONED') == ['J19', 'J25', 'J33', 'J7']
+    assert sorted(r.id for r in JIRA_ROWS if r.flag == 'REASONED') == ['J19', 'J25', 'J33', 'J43', 'J44', 'J7']
 
 
 def test_jira_compiles_for_the_graph_with_a_derived_family():
@@ -256,12 +267,14 @@ def _failing_fields(schema, world):
 def test_w4_fragment_report_for_both_fixtures():
     """RECORDED, not asserted-by-hope (measured 2026-12-05c, schema half plus the store of the
     whole world; the store fields are True for both worlds): neither fixture is in
-    ``W4Fragment``. confluence.fga fails ``computedOrDirect`` and ``computedOnlyOperands`` and
-    PASSES ``twoStrata``; jira.fga additionally fails ``twoStrata``. (The doc's section 4 read
-    the v1 draft as failing ``twoStrata`` for confluence; the v2 draft passes it.) A change to
+    ``W4Fragment``. TK-323 (DC) moved confluence.fga from failing ``computedOrDirect`` +
+    ``computedOnlyOperands`` to ALSO failing ``twoStrata`` (measured 2026-12-06, probe by the
+    planner): ``page.can_add_restrictions`` / ``can_remove_restrictions`` read ``can_edit``, a
+    third stratum above ``can_view``; that arm is the sourced DC rule (page-restrictions-139414:
+    edit access plus Restrict or Admin). jira.fga fails all three, unchanged. A change to
     the proven fragment, or to a fixture, moves these and is a deliberate edit."""
     assert _failing_fields(C_SCHEMA, CONFLUENCE_WORLD) == (
-        False, ['computedOnlyOperands', 'computedOrDirect'])
+        False, ['computedOnlyOperands', 'computedOrDirect', 'twoStrata'])
     assert _failing_fields(J_SCHEMA, JIRA_WORLD) == (
         False, ['computedOnlyOperands', 'computedOrDirect', 'twoStrata'])
     assert _failing_fields(C_SCHEMA, ()) == _failing_fields(C_SCHEMA, CONFLUENCE_WORLD)

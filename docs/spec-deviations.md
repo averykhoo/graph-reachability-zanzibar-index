@@ -29,6 +29,18 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-06 — `TK-323`: Jira DC archived issues are read-only; the `jira.fga` compiled-RuleSet golden regenerated
+
+**Golden change, deliberate.** `tests/fga_schemas/jira.fga` gained `ticket.archived: [user:*,
+anonymous:*]` and `can_edit` became `... but not archived` (build doc JD3: in Jira Data Center an
+archived issue is read-only, https://confluence.atlassian.com/adminjiraserver/archiving-an-issue-968669980.html).
+`tests/snapshots/compiled_ruleset/jira.fga.txt` was regenerated: the old golden file was deleted,
+then `ZANZIBAR_UPDATE_SNAPSHOTS=1 ... -k jira.fga`. The diff (`git diff tests/snapshots/`) is
+exactly 3 ADDED lines and nothing removed: 2 `Filter` lines for `ticket.archived` (subject types
+`user:*` and `anonymous:*`) and 1 `Rule` line `archived -> can_edit.0`. The `can_edit` `but not
+archived` itself is a derived plan, which the golden does not show. Detail:
+[`tk323-dc-fixtures-build-2026-12-06.md`](tk323-dc-fixtures-build-2026-12-06.md).
+
 ## 2026-11-23 — `TK-304`: the list calls no longer return a userset `check` refuses
 
 **What changed.** A TTU `p from ts` whose tupleset allows a type `T` that declares no `p`

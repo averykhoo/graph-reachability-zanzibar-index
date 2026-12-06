@@ -28,8 +28,8 @@ number INTO it over restating it.
 | quantity | value |
 |---|---|
 | `formal/conformance/` collected | **1248** |
-| `tests/` collected | **4329** |
-| whole-repo suite | **5577** |
+| `tests/` collected | **4377** |
+| whole-repo suite | **5625** |
 | differential conformance tests | **1165** across **19** files |
 | gate-tooling conformance tests | **83** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **745** |
@@ -39,7 +39,7 @@ number INTO it over restating it.
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1248 (=150+1098), `MIN_TESTS_ALL`=4329, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1248 (=150+1098), `MIN_TESTS_ALL`=4377, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph

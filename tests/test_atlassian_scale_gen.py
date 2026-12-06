@@ -267,11 +267,11 @@ def test_every_index_field_a_query_class_reads_matches_the_emitted_tuples(depth)
     ad: dict = {}
     op = set()
     for t in tc:
-        if t[4] == 'space' and t[3] == 'collaborator_role':
+        if t[4] == 'space' and t[3] == 'perm_add_page' and t[1] == 'group':
             cg.setdefault(t[5], []).append(t[2])
-        elif t[4] == 'space' and t[3] == 'admin_role':
+        elif t[4] == 'space' and t[3] == 'perm_admin':
             ad.setdefault(t[5], []).append(t[2])
-        elif t[4] == 'space' and t[3] == 'viewer_role':
+        elif t[4] == 'space' and t[3] == 'perm_view' and t[1] == 'organization':
             op.add(t[5])
     assert {k: sorted(v) for k, v in cg.items()} == {f'SP{s}': sorted(g) for s, g in enumerate(ic.space_groups)}
     assert {k: sorted(v) for k, v in ad.items()} == {f'SP{s}': sorted(a) for s, a in enumerate(ic.space_admins)}

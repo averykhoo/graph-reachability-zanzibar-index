@@ -399,7 +399,7 @@ def phase_writes(wr: Writer, w: gen.World, log: Log, wd: Watchdog, reps: int, se
             counts[s] = counts.get(s, 0) + 1
         sp = max(counts, key=counts.get)
         g = ix.space_groups[sp][0]
-        tup = ('member', 'group', g, 'collaborator_role', 'space', f'SP{sp}')
+        tup = ('member', 'group', g, 'perm_view', 'space', f'SP{sp}')
         log.emit('write_target', op='remove_space_role_group', space=f'SP{sp}', pages=counts[sp])
         timed_ops('remove_space_role_group(1 tuple)', lambda i: wr.apply([('remove', tup)]),
                   lambda i: wr.apply([('add', tup)]), min(reps, 20), log, wd)

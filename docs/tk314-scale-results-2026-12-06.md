@@ -1,5 +1,7 @@
 # TK-314 results: Atlassian-tenant scale benchmark, set engine vs graph index (2026-12-06)
 
+**Note 2026-12-06 (TK-323 builder, ruling 5, claude-sonnet-5-5):** every Confluence number in this file was measured on the pre-TK-323 (Cloud-shaped) `confluence.fga` (`admin_role` / `collaborator_role` / `viewer_role`). TK-323 switched the fixtures to Data Center semantics and the generator now emits the DC `perm_*` tuples (`docs/tk323-dc-fixtures-build-2026-12-06.md`); the numbers were NOT re-run and stay as evidence of the pre-TK-323 commit. Jira numbers are unaffected in schema shape except the added `ticket.archived` relation.
+
 FROZEN 2026-12-06 (session 2026-12-05c): below, the doc as it stood
 
 **Status: ACTIVE-PLAN results** (docs/README.md §3), written 2026-12-06 (session 2026-12-05c) for `TK-314`; freeze when TK-314 closes. Plan and probes: `docs/tk314-scale-benchmark-2026-12-06.md`. Provenance: **READ** = measured first-hand by the builder agent (claude-sonnet-5-5) in the run named; **REASONED** = inference from READ numbers; **UNVERIFIED** = not checked. Raw records (one JSON line per phase, so a killed cell keeps what it measured): `benchmarks/results/atlassian_scale_2026-12-06.jsonl` (ladder) and `benchmarks/results/atlassian_scale_controls_2026-12-06.jsonl` (instrument controls). Code: `benchmarks/atlassian_scale_gen.py` (seeded generator, query sets), `benchmarks/atlassian_scale_bench.py` (one cell per process; `--mode controls`), pinned by `tests/test_atlassian_scale_gen.py`.

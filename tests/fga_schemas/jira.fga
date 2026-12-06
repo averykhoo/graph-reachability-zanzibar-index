@@ -1,6 +1,13 @@
 model
   schema 1.1
 
+# Jira DATA CENTER (DEC-31; DEC-32: intended DC behaviour, deviations noted with the issue key).
+# Rules and sources: docs/tk323-dc-fixtures-build-2026-12-06.md section 2 (rows JD1-JD9).
+# Deviations NOT modelled: anonymous + a level granted to Anyone is visible by URL (this CHECK)
+# but absent from Jira search (JRASERVER-38511); nested groups do not aggregate across user
+# directories (JRASERVER-79262; one AD directory assumed); a level outside the project's issue
+# security scheme hides the issue from everyone (KB permission-violation; not expressible here,
+# the app refuses that write); user / group custom-field holders are not modelled.
 type user
 
 type anonymous
@@ -61,6 +68,10 @@ type security_level
     define to_reporter: [user:*]
     define to_assignee: [user:*]
 
+# archived = Jira DC issue archiving: an archived issue is read-only and reachable by direct
+# link (archiving-an-issue). Who may open it by link is UNCERTAIN (community: plain Browse;
+# Browse Archive gates the archive browser, a search surface), so can_view ignores it.
+# Project archiving is not modelled (UNCERTAIN: its doc conflicts with direct-link access).
 type ticket
   relations
     define project: [project]
@@ -69,6 +80,7 @@ type ticket
     define assignee: [user]
     define security_level: [security_level]
     define has_level: [user:*, anonymous:*]
+    define archived: [user:*, anonymous:*]
     define reporter_browse: reporter and browse_to_reporter from project
     define assignee_browse: assignee and browse_to_assignee from project
     define browse: viewer from project or ((reporter_browse or assignee_browse) and licensed from project)
@@ -76,4 +88,4 @@ type ticket
     define level_blocked: has_level but not level_member
     define can_view: browse but not level_blocked
     define edit_grantee: (edit_named from project and licensed from project) or (reporter and edit_to_reporter from project) or (assignee and edit_to_assignee from project)
-    define can_edit: can_view and edit_grantee
+    define can_edit: (can_view and edit_grantee) but not archived

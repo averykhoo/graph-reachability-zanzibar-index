@@ -76,7 +76,7 @@ class Index:
     n_spaces: int = 0
     space_admins: list = None
     space_groups: list = None
-    space_open: list = None           # space -> viewer_role open to org
+    space_open: list = None           # space -> perm_view open to org
 
 
 def _zipf_weights(n: int, s: float) -> list:
@@ -296,13 +296,17 @@ def _confluence(w: World, r: random.Random) -> Iterator[Raw]:
         yield ('...', 'organization', O, 'organization', 'space', S)
         gs = r.sample(tops, min(len(tops), r.randint(1, 3)))
         for g in gs:
-            yield ('member', 'group', g, 'collaborator_role', 'space', S)
+            # DC raw permissions (TK-323, D5/D6): a collaborator group holds View and Add page
+            yield ('member', 'group', g, 'perm_view', 'space', S)
+            yield ('member', 'group', g, 'perm_add_page', 'space', S)
         ads = r.sample(users, r.randint(1, 2))
         for u in ads:
-            yield ('...', 'user', u, 'admin_role', 'space', S)
+            yield ('...', 'user', u, 'perm_view', 'space', S)
+            yield ('...', 'user', u, 'perm_add_page', 'space', S)
+            yield ('...', 'user', u, 'perm_admin', 'space', S)
         op = r.random() < 0.20
         if op:
-            yield ('member', 'organization', O, 'viewer_role', 'space', S)
+            yield ('member', 'organization', O, 'perm_view', 'space', S)
         if r.random() < 0.02:
             yield ('...', 'user', '*', 'anonymous_open', 'space', S)
             yield ('...', 'anonymous', '*', 'anonymous_open', 'space', S)
