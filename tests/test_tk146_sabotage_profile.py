@@ -98,6 +98,17 @@ def test_sabotage_profile_has_no_database_and_no_reuse():
     assert Phase.reuse not in prof.phases
 
 
+def test_ci_profile_prints_reproduce_blob():
+    """The ``ci`` profile keeps ``print_blob=True`` so a randomized CI failure prints a
+    ``@reproduce_failure`` blob (parenting on ``default`` dropped the built-in CI profile's).
+
+    Sabotage (2026-12-06): ``print_blob=True`` removed from the ``ci`` registration -> RED,
+    "AssertionError: assert False is True" (where False = settings(...).print_blob); 1 failed, 7 deselected in 1.43s.
+    Restored: green, see the file run.
+    """
+    assert settings.get_profile('ci').print_blob is True
+
+
 def test_load_env_profile_honours_hypothesis_profile(monkeypatch):
     """HYPOTHESIS_PROFILE selects the profile (hard-coding ci left the rest green).
 

@@ -18,9 +18,11 @@ def register_profiles() -> None:
     # hypothesis auto-loads a built-in 'ci' profile (database=None, derandomize=True) when CI /
     # GITHUB_ACTIONS is set, which silently stripped the example database from our 'ci' profile.
     base = settings.get_profile('default')
+    # print_blob=True: the built-in CI profile had it, and parenting on 'default' dropped it, so a
+    # randomized CI red would no longer print a @reproduce_failure blob.  Keep it on.
     settings.register_profile('ci', parent=base, max_examples=12, stateful_step_count=8,
                               deadline=None, suppress_health_check=[HealthCheck.too_slow],
-                              phases=CI_PHASES)
+                              phases=CI_PHASES, print_blob=True)
     settings.register_profile('deep', parent=base, max_examples=120, stateful_step_count=25,
                               deadline=None, suppress_health_check=[HealthCheck.too_slow])
     settings.register_profile('sabotage', parent=base, max_examples=12, stateful_step_count=8,
