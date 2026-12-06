@@ -696,3 +696,4 @@
 {"at": "2026-12-07T06:17:06+08:00", "session": "2026-12-05c", "actor": "claude-code/claude-sonnet-5-5", "op": "criterion.set", "id": "AC-4", "path": "docs/criteria.md", "fields": ["status", "claimed by"], "mechanical": false}
 {"at": "2026-12-07T06:17:59+08:00", "session": "2026-12-05c", "actor": "claude-code/claude-sonnet-5-5", "op": "criterion.set", "id": "AC-5", "path": "docs/criteria.md", "fields": ["status", "claimed by"], "mechanical": false}
 {"at": "2026-12-07T06:34:04+08:00", "session": "2026-12-05c", "actor": "claude-code/claude-sonnet-5-5", "op": "criterion.set", "id": "AC-6", "path": "docs/criteria.md", "fields": ["status", "claimed by"], "mechanical": false}
+{"at": "2026-12-07T07:02:33+08:00", "session": "2026-12-05c", "actor": "claude-code/claude-opus-5-5", "op": "comment", "id": "TK-309", "path": "tasks/TK-309-claim-ac-0-ac-5-with-criterion-markers-on.md", "fields": ["updated", "body"], "mechanical": false}
