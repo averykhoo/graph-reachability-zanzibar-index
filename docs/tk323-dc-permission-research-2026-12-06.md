@@ -4,6 +4,8 @@
 
 **Provenance: UNVERIFIED as a whole.** Written by a read-only research subagent (claude-sonnet-5-5) from WebSearch/WebFetch; its quotes passed through the WebFetch summariser and were not re-read first-hand. Nothing here goes into a golden, a gate pin or a fixture until TK-323's builder re-fetches the source first-hand (DEC-32: build intended DC behaviour, note deviations with the Jira/Confluence issue link).
 
+**Correction 2026-12-06 (coordinator, from a first-hand re-fetch by a reader agent, claude-sonnet-5-5; quotes are WebFetch tool output, not browser-verified):** every summary-table row was re-fetched; the result is the appendix "First-hand re-fetch" at the end, which supersedes the rows it names. Changes: C2/C35 super-user EDIT is CORRECTED: members of `confluence-administrators` view all pages but "can't edit existing pages" (inspect-permissions, CONFSERVER-10214), so no super-admin arm on edit; C12 is CONFIRMED from the current DC docs (a space anonymous grant opens the space to all logged-in users even on a non-public site; logged-in users never have fewer permissions than anonymous), and CONFSERVER-28946 is CORRECTED (filed and fixed as a bug, yet the docs still state the widening); C21 is CORRECTED (the doc names the Confluence Administrator global permission, not the group); native page archiving on Confluence DC is NOT-FOUND (only space archiving is documented); C6 intersection has no explicit sentence. Owner asked 2026-12-06: space vs page archiving; super-user edit on an unrestricted page.
+
 ---
 
 
@@ -221,3 +223,97 @@ Provenance mix: DOCUMENTED 17, KB 9, BUG-REPORT 10, COMMUNITY 4, INFERRED 3 (a r
 - Attachments: DC KB (confkb/how-to-disable-attachment-downloads-215484007): no native download permission; viewer of page can download. CONFSERVER-19182. Attachments/comments follow page (REASONED + KB).
 - CONFCLOUD-65936: Add page required to edit even when listed in page edit restriction (DC doc: "Add page gives permission to create new pages and edit existing pages ... assuming page is not restricted"). CONFSERVER-55242: adding someone to restrictions who is not in space perms should raise error (they just get nothing).
 - Personal space: Personal Space global perm; key=username; mgmt requires confluence-administrators group; CONFSERVER-36726 no default perms for personal spaces.
+
+## Appendix: First-hand re-fetch (2026-12-06)
+
+Persisted by the coordinator from the reader agent's (claude-sonnet-5-5) hand-back, because a hook refused the
+agent's own Write. Content as the agent reported it; quotes are WebFetch tool output (<=125 chars each), re-fetched
+by the agent, NOT re-read by the coordinator. Provenance in the tracked doc: READ by the re-fetch agent (tool output),
+not browser-verified.
+
+## Confluence DC
+
+| Claim | Verdict | URL | Quote / note |
+|---|---|---|---|
+| C1 only literal group `confluence-administrators` sees restricted pages; Sys Admin / Confluence Admin alone do not | CONFIRMED | support.atlassian.com/confluence/kb/confluence-admin-permission-levels-explained/ | members "can also see the content of all pages and spaces"; row "View restricted pages": Sys Admin and Confluence Admin "Only if in group", Space Admin "No"; "neither standalone permission alone grants this." |
+| C1 group name hardcoded | CONFIRMED | support.atlassian.com/confluence/kb/unable-to-access-any-restricted-pages-as-administrator/ | "confluence-administrators is a super-super user group"; renamed copy "will never actually have all the rights as the confluence-administrators group"; "it must have this exact name." |
+| C1 super-user check hardcoded | CONFIRMED | jira.atlassian.com/browse/CONFSERVER-4616 | "Remove/rework special privileges of confluence-administrators ("superuser") group" (Gathering Interest); "We should remove the isSuperUser() check entirely." |
+| C1 Confluence Admin is not space admin | CONFIRMED | confluence.atlassian.com/doc/space-permissions-overview-139521.html | "Confluence administrators aren't necessarily space administrators." |
+| C2 super-user views restricted pages | CONFIRMED | confluence.atlassian.com/conf715/inspect-permissions-1096097931.html | "Members of this group can view all pages, including restricted pages." |
+| C2 super-user edit | CORRECTED | same | "While they can't edit existing pages, they can add, delete, comment, restore page history, and administer the space." |
+| C2 bug report | CONFIRMED, wording corrected | jira.atlassian.com/browse/CONFSERVER-10214 | "Confluence administrators can't edit pages regardless of the page restrictions" (Closed, Not a bug); members "can view but can't edit all pages". |
+| C3 super-user page tree | CONFIRMED | jira.atlassian.com/browse/CONFSERVER-23075 | Won't Fix; "restricted confluence-adminstrators members are unable to see" page in tree / recently-updated macro. |
+| C4 space admin removes restriction on unviewable page | CONFIRMED | confluence.atlassian.com/doc/permissions-and-restrictions-139557.html | "As a space admin though, they can see a list of restricted pages in the space and remove the restrictions." |
+| C4 System Administrator removes restrictions | CONFIRMED | confluence.atlassian.com/doc/page-restrictions-139414.html | System Administrator holders "can remove restrictions from pages, even if the page restriction prevents them from viewing the page." |
+| C5 adding restrictions = Restrict/Admin + edit | CONFIRMED | page-restrictions-139414 | "You need edit access to the page plus 'Restrict' or 'Admin' permission in the space." |
+| C5 Add/Delete restrictions separate | CONFIRMED | space-permissions-overview-139521 | "Add restrictions gives you permission to apply page-level restrictions..." / "Delete restrictions gives you permission to remove restrictions from any page or blog post." |
+| C5 Restrict needs Add page | CONFIRMED | conf715 inspect-permissions | "To add and delete restrictions this person also needs the Add page permission." "Applying a page restriction is considered editing the page, so both permissions are required." |
+| C6 view restrictions inherited | CONFIRMED | page-restrictions-139414 | "View restrictions are inherited, which means a restriction applied to one page will cascade down to any child pages." |
+| C6 child + ancestor restriction intersect | NOT-FOUND as explicit sentence | support.atlassian.com/confluence/kb/understanding-permission-in-confluence/ | "The "lowest" level wins"; checks in order: global login, space View, no blocking page restriction. Consistent with intersection, not stated. |
+| C7 edit restrictions not inherited | CONFIRMED | page-restrictions-139414 | "Edit restrictions are not inherited, which means pages need to be restricted individually." |
+| C8 edit-listed user sees page + children | CONFIRMED | page-restrictions-139414 | "If you restrict editing to a person or group, they'll be able to see and edit that page, plus see its child pages." |
+| C9 restrictions don't override space permission | CONFIRMED | page-restrictions-139414 | "Restrictions don't override a person's space permission." |
+| C9 edit needs Add page | CONFIRMED (the "not restricted" clause not re-fetched) | space-permissions-overview-139521 | "Add page gives you permission to create new pages and edit existing pages in this space" |
+| C10 UI restriction modes | CONFIRMED for options; no "view restricted, edit open" mode is OPINION-ONLY | page-restrictions-139414 | "limit only who can 'Edit', or who can 'View and / or Edit'". |
+| C11 ancestors table, fail-closed on missing record | CONFIRMED | jira.atlassian.com/browse/CONFSERVER-25189; support.atlassian.com/confluence/kb/inherited-page-restrictions-are-not-respected/ | Fixed 6.5.0; "This change will block users from viewing pages with a missing parent ancestor record"; KB: "rebuild the ancestor relationships", flush the inherited-permissions cache. |
+| C12 space anonymous grant opens space to all logged-in users | CONFIRMED (current DC doc) | confluence.atlassian.com/doc/assign-space-permissions-139460.html | "allowing anonymous access in a space will allow all logged in users to see that space, even if your site is not Public." |
+| C12 second source | CONFIRMED | confluence.atlassian.com/conf100/setting-up-public-access-1627457817.html | global anonymous via "select the Can use checkbox"; "Space administrators must grant anonymous users permissions on a space by space basis."; "Any spaces that grant permissions to anonymous users will still be available to all logged in users." |
+| C12 logged-in >= anonymous | CONFIRMED | conf715 inspect-permissions | "Logged in users can't have fewer permissions than anonymous users." ... "a shortcut way to provide 'everyone' with space permission, without making the site itself public." |
+| C12 CONFSERVER-28946 | CORRECTED | jira.atlassian.com/browse/CONFSERVER-28946 | "Anonymous space permission allows non-permissioned groups to access space"; Closed, Fixed 7.4.10 / 7.12.3 / 7.13.0; workaround "Removing the anonymous flag from the space...". Filed as a bug yet current docs still state the widening. |
+| C13 Space Admin, Restrict, Delete Own never anonymous | CONFIRMED | conf715 inspect-permissions | "some permissions, such as Space Admin, and Restrict are never available to anonymous users." "Delete Own is never available to anonymous users, even when granted." |
+| C13 only View meaningful for anonymous | NOT-FOUND (indirect) | support.atlassian.com/confluence/kb/restrict-permission-available-to-anonymous-users-in-spaces/ | customisation hack, not a rule. |
+| C14 no Guest concept on DC | OPINION-ONLY | - | absence claim, not re-sourced. |
+| C15 additive grants, no roles | CONFIRMED | space-permissions-overview-139521 | "Space permissions are additive." |
+| C15 Admin does not imply View | NOT-FOUND as sentence | space-permissions-overview-139521 | "Admin gives you permission to access all space administration tools"; silent on View. |
+| C16 blogs use Add blog | CONFIRMED | space-permissions-overview-139521 | "Add blog gives you permission to create new blog posts and edit existing blog posts in this space" |
+| C16 blogs have no parent; C17 comments/attachments follow page; C20 personal spaces | NOT RE-FETCHED | - | research's confidence stands. |
+| C18 Can use gate | CONFIRMED | support.atlassian.com/confluence/kb/understanding-permission-in-confluence/ | "Can use" is the global login permission; counts toward licence. |
+| C19 nested groups per directory | CONFIRMED | confluence.atlassian.com/conf102/managing-nested-groups-1875249100.html | "You can enable or disable support for nested groups on each directory individually."; access if in group "or if they belong to any of its sub-groups."; "Enabling nested groups may result in slower user searches." LDAP only named; no depth limit stated. |
+| C21 confluence-administrators manages all spaces / Recover Permissions | CORRECTED | space-permissions-overview-139521 | page names the "Confluence Administrator global permission", not the group; the research's group quote NOT confirmed. |
+| Archived Confluence PAGES on DC | NOT-FOUND | confluence.atlassian.com/doc/archive-pages-1130127476.html -> 404 | only Cloud docs (restrictions still apply to archived content) and a third-party DC add-on (Midori). |
+| Archived Confluence SPACES on DC | CONFIRMED | confluence.atlassian.com/doc/archive-a-space-284368719.html | "Archived spaces are less visible, but still available on your site."; viewable "by following a link or typing in a URL"; "You can edit the content as usual, as determined by the space permissions."; out of search unless "Search archived spaces". Silent on restrictions. |
+
+## Jira DC
+
+| Claim | Verdict | URL | Quote / note |
+|---|---|---|---|
+| J1 issue security within project permissions (AND) | CONFIRMED | support.atlassian.com/jira/kb/jira-permissions-general-overview/ | "allow the visibility of individual issues to be adjusted, within the bounds of the project's permissions." |
+| J1 Browse | CONFIRMED | confluence.atlassian.com/adminjiraserver/managing-project-permissions-938847145.html | Browse Projects: "Permission to browse projects, use the Issue Navigator, and view individual issues" except issue-security-restricted. |
+| J1 level holders | CONFIRMED | confluence.atlassian.com/adminjiraserver/configuring-issue-level-security-938847117.html | users, groups, project roles, Reporter / Project Lead / Current Assignee, Anyone incl. anonymous, user/group picker fields; no default -> "None" (anyone can see). |
+| J1 level unset | CONFIRMED | same | "the project permissions will then be applied." |
+| J2 JRASERVER-38511 check allows, search hides | CONFIRMED | jira.atlassian.com/browse/JRASERVER-38511 | "Anonymous users can't browse the issues when they have Security Level granted to group Anyone"; Unresolved; affects 6.3-7.2.4; direct URL views; workaround "Set the Security Level to none". Filed on Server; DC applicability unverified. |
+| J3 issue-level Browse holders expose project info | CONFIRMED | support.atlassian.com/jira/kb/allow-assignees-to-browse-issues-without-exposing-project-info-in-jira-data-center/ | "allows all users to view project information, such as the project name, project key..."; "granted on the issue level, and not the project level." |
+| J4 Jira admins don't bypass Browse | docs silent (REASONED) | confluence.atlassian.com/adminjiraserver/managing-global-permissions-938847142.html | admins "may have restricted functions depending on their application access." |
+| J5 "Any logged in user" / application access | NOT-FOUND in docs | managing-global-permissions-938847142; managing-project-permissions | only "Anyone on the web"; project "Anyone" = "The Anyone group to allow anonymous access." Stays COMMUNITY. |
+| J6 sub-tasks inherit level | CONFIRMED | configuring-issue-level-security-938847117 | "Sub-tasks will also inherit the security level of their parent issue." |
+| J7 level outside scheme -> unviewable | CONFIRMED | support.atlassian.com/jira/kb/issue-cannot-be-viewed-and-permission-violation-error-is-thrown/ | "referring to the Security Level ID that is not being used in the project"; fix: null SECURITY. |
+| J8 nested groups don't aggregate across directories | CONFIRMED | jira.atlassian.com/browse/JRASERVER-79262 | "evaluates nested group permissions using non-aggregating membership semantics." "This is an intentional design". |
+| J8 Jira DC nested-groups doc | NOT-FOUND | adminjiraserver/managing-nested-groups-938847053.html | URL is an AD-over-SSL page. |
+| J10 archived project viewable by nobody | CONFIRMED | confluence.atlassian.com/adminjiraserver087/archiving-a-project-998872297.html | "The project will be restricted, and can't be viewed by anyone."; out of pickers/search; issues reachable by direct link/mentions; archiving needs Jira (System) Administrator. |
+| J10 archived issues | CONFIRMED | confluence.atlassian.com/adminjiraserver/archiving-an-issue-968669980.html | "read-only and accessible only with a direct link, mentions..."; "To browse archived issues, you must be a Jira administrator or have the Browse Archive permission."; per project "Browse Project Archive"; removed from index/JQL. |
+| J10 direct link with Browse only | OPINION-ONLY (community) | community thread "How does browse archive permission work?" | - |
+| J9 / J11 / J12 | NOT RE-FETCHED (J9 holder types confirmed above) | - | - |
+
+## Fixture-relevant decisions (agent's reading)
+
+1. `organization.admin` super-user = membership of literal group `confluence-administrators`; Sys/Confluence Admin outside it get nothing on content; super-users view all pages and spaces, restricted or not.
+2. Super-user edit: cannot edit existing pages by virtue of the group (inspector text + CONFSERVER-10214). Keep C35; no `super_admin` arm on `can_edit_pages`; cite CONFSERVER-10214. Super-users can add, comment, delete, administer.
+3. View restrictions inherit, edit restrictions do not; edit-listed user views page + children; restrictions never override space View; `view_open` absent + `edit_open` present unreachable via UI.
+4. `can_manage_restrictions` = Add restrictions or Delete restrictions (separate), plus Add page for adding; Space Admin and System Administrator can remove without gaining view.
+5. Three principals: anonymous, logged-in (Can use), group member. Anonymous read needs global Anonymous Can use AND the space anonymous grant; a space anonymous grant opens the space to every Can-use user even when the site is not public and persists after global anonymous is off; drop `anonymous_enabled` from the logged-in path; anonymous can never hold Admin / Restrict / Delete Own (write-admission rule).
+6. No guests (OPINION-ONLY); additive raw space permissions; Admin is not a View grant.
+7. Nested groups per directory, via sub-groups; one AD directory with nesting is fine; Jira does not aggregate across directories (JRASERVER-79262).
+8. Jira: Browse AND level; level holders as above; sub-tasks inherit; out-of-scheme level -> nobody; JRASERVER-38511 is a check-vs-search mismatch, keep J18's check answer, note in the world header.
+9. Jira archiving: archived project viewable by nobody; archived issues by direct link and Browse Archive / Browse Project Archive holders; out of search.
+10. Confluence archived spaces: viewable by link under normal space permissions; out of search unless selected.
+
+## Still uncertain
+
+- Page archiving on Confluence DC unsourced (404; Cloud only). Owner: space archiving or per-page? (asked 2026-12-06)
+- Child-restriction intersection with ancestor: inferred from "lowest wins", no explicit sentence.
+- Super-user edit on an unrestricted page: old sources say no edit at all; owner can check (Q-O3, asked 2026-12-06).
+- Confluence "Can use" for confluence-users, Jira "Any logged in user", Jira application access: not in DC docs (COMMUNITY/REASONED).
+- Jira DC nested-group doc not found.
+- Whether CONFSERVER-28946's fix (7.4.10+) changed behaviour: current doc still states the widening; only a test on the owner's version settles it (Q-O8).
+- C16, C17, C20, J11, J12 not re-fetched.
+- Confluence Admin outside the group: no content access per the KB table; whether they can grant themselves access rests on "Confluence administrators aren't necessarily space administrators."

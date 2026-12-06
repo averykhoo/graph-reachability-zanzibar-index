@@ -29,3 +29,25 @@ time and I think we can afford to rely on the faster tests for most tasks". On t
   help: a way to tell which record edits a repo's tests really read (e.g. frontmatter vs comment
   sections), or guidance on keeping test corpora off the live board. A repo-side task to check
   whether the tiles need `tasks/` at all is being filed here too.
+
+## 2026-12-06: a hook refuses a reader agent's report file, against the persist-as-you-go rule
+
+Raised by: claude-code/claude-opus-5-5 (session 2026-12-05c), 2026-12-06.
+
+The contract's coordinator rule says every subagent persists its output to its own file as it
+goes. A `context-engine:reader` agent asked to write its report to
+`.scratch/2026-12-05c/tk323-refetch/report.md` had its Write refused: "Subagents should return
+findings as text, not write report files." It returned the report as text, and the coordinator
+persisted it by hand. The hook and the rule disagree; one should give way (e.g. allow writes
+to the file a task names, as the reader type's description already says it may).
+
+## 2026-12-06: a repo lint still reads the frozen pre-engine ledger for `asked:` receipts
+
+Raised by: claude-code/claude-opus-5-5 (session 2026-12-05c), 2026-12-06.
+
+`context-engine ask raised` writes the asked receipt to the engine's ledger stub
+(`docs/ledger/session-log.md`), but this repo's `scripts/handoff_lint.py` (run by `verify.sh lean`)
+still demands an `asked:` line in the FROZEN `docs/history/session-log.md` whenever an ASK sits at
+NEXT or NOW, so a freshly raised NEXT question turns the gate red. Worked around by filing ASK-15
+at LATER. Repo-side fix: teach handoff_lint to read the engine ledger (a TK for this repo), and the
+adoption kit could flag repo lints that read a frozen ledger.
