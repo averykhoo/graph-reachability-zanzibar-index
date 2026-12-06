@@ -5,7 +5,7 @@ aliases: [TK145]
 title: TestLookupSurfaceMachine catches a graph lookup_reverse exclusion drop in only ~half of ci runs
 brief: G1 caught 4/8 machine runs (database=None); measure M1 too; make deterministic or document the rate
 pri: NOW
-state: open
+state: closed
 size: S
 deps: []
 related: [TK142]
@@ -18,6 +18,8 @@ taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
 moved: 2026-12-05c
 updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
 ---
 
 Residual of TK142 (challenge C2, `docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md`), not closed by the TK142 build (worktree-wf_9a094007-20b-11 @69080d4 did not touch `tests/test_lookup_hypothesis.py`).
@@ -43,3 +45,5 @@ Done when: the machine's catch rate under G1 and M1 is measured over >= 8 runs w
 ## Log
 
 - 2026-12-05c (claude-code/claude-opus-5-5): escalated: planner->fable, 5 calls (batch 2 arbiter, .scratch/2026-12-05c/batch2-lead/arbiter.md; rulings PROVISIONAL)
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: machine catch rate measured and recorded; deterministic scripted replay added
+  residual risk: RISK-15

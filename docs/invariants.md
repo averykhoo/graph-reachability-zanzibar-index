@@ -103,3 +103,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** differential is only as wide as the corpus
 - **control:** individual: individual: floors n>=50, n_true>=1 with provenance in the test docstring
 - **from:** TK-288, session 2026-12-05c
+
+## RISK-15: the random machine still catches an exclusion drop only ~44% of ci runs; the replay covers the demorgans_reverse shape only
+
+- **affects:** lookup surface assurance
+- **why not eliminated:** replay is one fixed shape, boolean-corpus exclusions rely on the random walk
+- **control:** individual: individual: the replay tripwire plus the 7/16 rate recorded in the machine docstring
+- **from:** TK-145, session 2026-12-05c
