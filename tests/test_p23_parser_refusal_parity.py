@@ -38,6 +38,16 @@ table, with the count of failing tests per row and whether the fuzz was among th
 the map, sec 4. A first sweep found four oracle twins INERT. Each was subsumed by another
 check, and they were deleted (map, sec 4). The fuzz CANNOT see duplicates (a character edit
 cannot copy a line) or `#...`. For those, the named cases below are the only pin.
+
+Sabotage record (TK-309, 2026-12-07; this module claims AC-3 of docs/criteria.md). Mutant, in
+process (a pytest plugin, no source file edited): the production parser's `_validate_declared_name`
+becomes a no-op; the oracle twin is untouched. Control (`--hypothesis-seed=0`): this module is
+green. Mutated, `HYPOTHESIS_PROFILE=sabotage pytest tests/test_p23_parser_refusal_parity.py -q
+--hypothesis-seed=0`: `11 failed, 106 passed`, rc 1, `Failed: DID NOT RAISE ValueError` in
+`test_production_parser_refuses[P23/rel-star]`, `[P23/rel-tab]`, `[P23/type-257-chars]`,
+`[P23/type-bracket]`, `[P23/type-hash]` and others,
+`test_differential_fuzz_parsers_agree_on_accept_and_keys` and
+`test_connected_store_refuses_the_schema_instead_of_the_write`.
 """
 
 from __future__ import annotations
@@ -51,6 +61,9 @@ from sqlmodel import Session, SQLModel, create_engine
 from zanzibar.store import Store
 from tests import oracle as oracle_mod
 from zanzibar.schema import parse_openfga_json, parse_schema_ast
+
+# Criterion AC-3 (docs/criteria.md): both parsers refuse exactly the same schema texts.
+pytestmark = pytest.mark.criterion("AC-3")
 
 _HEAD = ("model\n  schema 1.1\ntype user\ntype group\n  relations\n"
          "    define member: [user]\ntype doc\n  relations\n"

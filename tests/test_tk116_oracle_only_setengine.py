@@ -255,10 +255,20 @@ def test_every_graph_refusal_site_has_a_witness():
         f'removed one needs its entry retired.')
 
 
+@pytest.mark.criterion("AC-3")   # the "never answered wrongly" half: a graph-refused schema is served right
 @pytest.mark.parametrize('seed', [0, 1, 2])
 @pytest.mark.parametrize('w', WITNESSES, ids=_ids)
 def test_set_engine_matches_oracle_with_removes(w, seed):
-    """Scripted family writes (all accepted, then all removed), a seeded walk, a drain."""
+    """Scripted family writes (all accepted, then all removed), a seeded walk, a drain.
+
+    Sabotage record (TK-309, 2026-12-07; claims AC-3 of docs/criteria.md). Mutant, in process (a
+    pytest plugin, no source file edited): the set engine alone parses a schema copy in which
+    every `but not <computed relation>` subtrahend is an empty union. Control (`--hypothesis-seed=0`):
+    this module green. Mutated: the module goes `27 failed, 12 passed`, rc 1, and this test red on
+    the witnesses with a `but not`, e.g. `AssertionError: check parity broken after add ('...',
+    'user', 'n1', 'blocked', 'doc', 'n2'): q=('...', 'user', 'n1', 'viewer', 'doc', 'n2')
+    set:py=True oracle=False`.
+    """
     pe = ParityEngine(w.schema, object_wildcard_shapes=w.owc, seed=seed)
     try:
         assert pe.graph is None and pe.graph_drop_reason, 'the graph joined: not a refusal'

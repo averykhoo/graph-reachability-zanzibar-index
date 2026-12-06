@@ -34,6 +34,15 @@ None of those answers is a model of its schema (map, sec 1). The row named only 
 target form; B and B2 (a userset restriction) were found by this probe.
 
 Sabotage: see the per-test docstrings and the map, sec 4.
+
+Sabotage record (TK-309, 2026-12-07; this module claims AC-3 of docs/criteria.md). Mutant, in
+process (a pytest plugin, no source file edited): the production parser's stratified-negation check
+lets a one-relation self-loop through and refuses every longer cycle; the oracle twin is
+untouched. Control (this module, test_p23_parser_refusal_parity.py and
+test_tk116_oracle_only_setengine.py together, `--hypothesis-seed=0`): `185 passed`. Mutated, same
+command: `5 failed, 180 passed`, rc 1: `test_production_parser_refuses[A/ttu-self]`, `[B2/userset-in-subtract]`,
+`[D/double-negation]`, `[G/intersection-in-subtract]` and
+`test_set_engine_refuses_the_schema_instead_of_answering`.
 """
 
 from __future__ import annotations
@@ -45,6 +54,9 @@ from zanzibar.setengine import SetEngine
 from tests import oracle as oracle_mod
 from tests.parity import ParityEngine
 from zanzibar.schema import parse_openfga_json, parse_schema_ast
+
+# Criterion AC-3 (docs/criteria.md): the whole module is the refusal of a recursive-negation schema.
+pytestmark = pytest.mark.criterion("AC-3")
 
 _DOC = 'model\n  schema 1.1\ntype user\ntype doc\n  relations\n    define parent: [doc]\n'
 _GROUP = 'model\n  schema 1.1\ntype user\ntype group\n  relations\n'
