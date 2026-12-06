@@ -33,3 +33,24 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the full Jira world takes over 115 s per lookup run
 - **control:** reduce: whole Jira world runs 4-way on check(); slice runs lookup 3-way
 - **from:** TK-311, session 2026-12-05c
+
+## RISK-5: Set-engine lookups take ~320 s at f=1.0 (600k pages), even for a zero-visibility user; no remedy chosen
+
+- **affects:** any caller of lookup on a large Confluence space
+- **why not eliminated:** lookup recomputes per candidate (TK-228 lead) and the closure cannot be built at that scale
+- **control:** reduce: measured and written up in docs/tk314-scale-results-2026-12-06.md; TK-228 and TK-318 carry the remedies
+- **from:** TK-314, session 2026-12-05c
+
+## RISK-6: The heavy f=1.0 user (wide visibility) was not measured; only typical and zero-visibility users
+
+- **affects:** readers of the scale numbers
+- **why not eliminated:** run time at that scale
+- **control:** individual: noted as unmeasured in the results doc
+- **from:** TK-314, session 2026-12-05c
+
+## RISK-7: Nested-group cost (3.2-6.8x at depth 3, 14x at depth 6) measured only at small scale
+
+- **affects:** Confluence check latency estimates
+- **why not eliminated:** owner's AD uses nested groups; large-scale nesting not run
+- **control:** individual: stated in the results doc; TK-323/TK-316 re-measure
+- **from:** TK-314, session 2026-12-05c
