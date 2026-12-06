@@ -2,7 +2,7 @@
 type: Task
 id: TK-323
 title: 'Atlassian fixtures: Data Center semantics (DEC-31) replace the Cloud-shaped deltas'
-pri: LATER
+pri: NOW
 state: open
 deps: [TK-314]
 source: session 2026-12-05c
