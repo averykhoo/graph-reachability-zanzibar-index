@@ -79,11 +79,11 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   `PASSED` (+ a fuzz sweep for an algorithm change); see "Running things" below and
   [`docs/gate-runbook.md`](docs/gate-runbook.md). `tests/` runs THROUGH `verify.sh`; bare
   `pytest tests/` is fine while iterating, but it is not the gate.
-- **COMMIT whenever the full gate is green and the session did work** (a green tree is the cheapest resume point). When `python
-  scripts/gate_status.py` says **COVERED on this tree** and you changed something (docs-only
-  edits count; a read-only session does not), commit without waiting to be asked. Push stays
-  opt-in. If the gate is NOT fully green, do not commit to make progress look like
-  assurance: say what is red and leave it.
+- **Fast check per commit, full gate per batch and before every push (DEC-33).** Commit a
+  row locally once the tests of the modules it touches pass (plus `lean` if `*.md`/Lean
+  changed); the message says "fast-checked" and names them. Full phased gate once per batch
+  and before every push; at once for algorithm changes (+ fuzz), locking/PG, `verify.sh`,
+  floors or goldens. A red check is said and left, never committed as assurance.
   ⚠ Editing `*.md` stales the `lean` verdict, and edits to `tasks/`, `HANDOFF.md` or any
   other file in `gate_status.py::CODE_SCOPE_MD_KEEP` stale the tiles too (`docs/README.md` §7):
   write the session records FIRST, then gate, then commit.
