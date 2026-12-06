@@ -5,7 +5,7 @@ aliases: [P21]
 title: a fourth zcli mode so a fragment predicate can be DIFFERENTIALLY checked, not mirrored
 brief: zcli has 3 modes and no channel for a Prop; a 4th makes the mirror a real differential
 pri: LATER
-state: open
+state: closed
 size: M
 deps: []
 related: []
@@ -17,8 +17,10 @@ created: 2026-08-31
 taskpy_created: 2026-08-31b
 taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
-moved: 2026-11-25a
-updated: 2026-12-03a
+moved: 2026-12-05c
+updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
 ---
 
 `formal/conformance/test_leaf_namespace_correspondence.py` checks that no schema Python
@@ -81,3 +83,5 @@ From TK119 (closed 2026-10-14, commit e3581aa; challenge X8 in docs/tk119-leaf-r
 - 2026-11-20a (claude-code/claude-opus-5-5): rerank 2026-11-20a: LATER -> NEXT. HONEST: replace a hand mirror of a Lean predicate with a differential check. The owner's 2026-10-13d order put it second, 'first in line after HS-5 when a NEXT slot frees' (HS-5 is TK-275, now NOW). Size disputed: frontmatter M, the 2026-10-04g sweep says S (UNVERIFIED).
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): NEXT -> LATER. Real honesty gain but a Lean change (M); the mirror docstring already says it is a mirror, so nothing is overclaimed meanwhile; DEC-22 defers Lean. First LATER row to come back.
 - 2026-12-03a (claude-code/claude-opus-5-5): Plan 2026-12-03: zcli already has 5 modes incl. fragment (formal/lean/ZanzibarProofs/Cli.lean), so the row premise of a missing mode is stale. The ask for a NoLeafSubjects decider still stands (verify doc docs/atlassian-integration-verify-2026-12-03.md section f).
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: differential of the Python noLeafSubjects mirror against Lean admission over the corpus (d033b55)
+  residual risk: RISK-14

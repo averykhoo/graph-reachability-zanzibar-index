@@ -96,3 +96,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** prose claims; a parser for every banner form was out of scope
 - **control:** individual: individual: verifier read each cite; known miss written in docs/README.md section 2
 - **from:** TK-307, session 2026-12-05c
+
+## RISK-14: A mirror that is too loose but agrees on the corpus is not caught; a constant-True mirror is caught only by test_the_notleafname_mirror_is_not_constantly_true
+
+- **affects:** noLeafSubjects admission mirror
+- **why not eliminated:** differential is only as wide as the corpus
+- **control:** individual: individual: floors n>=50, n_true>=1 with provenance in the test docstring
+- **from:** TK-288, session 2026-12-05c
