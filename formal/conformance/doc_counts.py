@@ -70,15 +70,19 @@ END = "<!-- END GENERATED COUNTS -->"
 #:
 #: Added 2026-08-31b, both from `P20`, and both are the reason this set exists:
 #: `test_w4fragment_scope_pin.py` compares Lean SOURCE TEXT against a hand-written
-#: table, and `test_leaf_namespace_correspondence.py` is a PYTHON RE-IMPLEMENTATION
-#: of `LeafRules.lean::NoLeafSubjects` (its own docstring says so, and board row
-#: `P21` exists precisely because it is NOT a differential -- zcli has no channel to
-#: evaluate a Prop). Landing them without triaging them here inflated the
-#: "differential conformance tests" figure by 20 -- i.e. the one number in the repo
-#: that quantifies Lean-vs-Python coverage was inflated by the two files the same
-#: session had recorded as not being Lean-vs-Python. Caught by a read-only audit
-#: pass, not by the gate: `--check` compares the block to a REGENERATION of itself,
-#: so a mis-triaged file is self-consistently wrong and stays green.
+#: table, and `test_leaf_namespace_correspondence.py` was then a PYTHON RE-IMPLEMENTATION
+#: of `LeafRules.lean::NoLeafSubjects` (zcli had no channel to evaluate a Prop).
+#: Landing them without triaging them here inflated the "differential conformance
+#: tests" figure by 20. Caught by a read-only audit pass, not by the gate: `--check`
+#: compares the block to a REGENERATION of itself, so a mis-triaged file is
+#: self-consistently wrong and stays green.
+#:
+#: Since TK-288 (2026-12-06) the leaf-namespace file is MIXED: parts 1-3 are still
+#: Python-only observations, parts 4-5 difference the Python mirror against zcli's
+#: `admission.noLeafSubjects`. It STAYS classed as tooling: classification here is per
+#: FILE (`per_file` split on this set), so the whole file is counted conservatively
+#: rather than inflate the differential figure with its Python-only tests; a per-test
+#: split would need a different generator and is out of TK-288's scope.
 TOOLING_FILES = {
     "test_sorry_scan.py",
     "test_runner_retry.py",

@@ -27,19 +27,19 @@ number INTO it over restating it.
 
 | quantity | value |
 |---|---|
-| `formal/conformance/` collected | **1248** |
-| `tests/` collected | **4377** |
-| whole-repo suite | **5625** |
+| `formal/conformance/` collected | **1251** |
+| `tests/` collected | **4384** |
+| whole-repo suite | **5635** |
 | differential conformance tests | **1165** across **19** files |
-| gate-tooling conformance tests | **83** across **4** files |
+| gate-tooling conformance tests | **86** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **745** |
 | audit identity pin (`audited_theorems.txt`) | **745** |
 | headline definition pin | **306** rows (**294** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **857** (**478** Python + **379** Lean) |
+| `CORRESPONDENCE.md` anchors | **868** (**483** Python + **385** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1248 (=150+1098), `MIN_TESTS_ALL`=4377, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1251 (=150+1101), `MIN_TESTS_ALL`=4384, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
@@ -77,10 +77,10 @@ Per conformance file:
 | `test_conformance_nary_strata.py` | 20 | differential |
 | `test_conformance_tk132_leaf_rows.py` | 11 | differential |
 | `test_conformance_enum.py` | 9 | differential |
+| `test_leaf_namespace_correspondence.py` | 8 | tooling |
 | `test_conformance_enum_state.py` | 7 | differential |
 | `test_runner_retry.py` | 7 | tooling |
 | `test_cli_mode.py` | 5 | differential |
-| `test_leaf_namespace_correspondence.py` | 5 | tooling |
 | `test_conformance_direct_arm.py` | 4 | differential |
 | `test_conformance_enum_objstar.py` | 4 | differential |
 | `test_grid_independence.py` | 4 | differential |

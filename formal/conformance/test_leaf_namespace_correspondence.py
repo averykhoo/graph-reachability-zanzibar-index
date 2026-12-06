@@ -17,25 +17,37 @@ It doesn't: `src/zanzibar/schema/parser.py::_validate_ast_references` raises `Va
 than the bare `'...'`, and it applies that to a `TTU` node's ``target_rel``. Until this
 module, that argument existed only as PROSE in the Lean file's ★★ note.
 
-★ WHAT THIS IS NOT — `CORRESPONDENCE.md` §7 discipline
-------------------------------------------------------
-**This module is a PYTHON RE-IMPLEMENTATION of the Lean predicate, not a machine-check
-against Lean.** The `zcli` binary this harness drives exposes exactly three modes
-(`spec` / `graph` / `graph-state`) and has NO channel for evaluating an arbitrary Lean
-`Prop`, so nothing here invokes Lean's `Decidable (NoLeafSubjects S)` instance
-(`LeafRules.lean`, the `instance (S : Schema) : Decidable (NoLeafSubjects S)`). What is
-compared is a hand-written Python mirror (`_not_leaf_name` / `_ttu_targets` below)
-against the compiled `RuleSet`. Making this a true machine-check would require a
-**fourth zcli mode** that takes an encoded `Schema` and prints the decision of
-`NoLeafSubjects` — then this file would diff Lean's verdict against Python's instead of
-recomputing the predicate. Do not describe this module as "machine-checked against
-Lean"; per §7 the residual is: *the mirror could be wrong in the same direction as the
-model and nothing here would notice.* `test_the_notleafname_mirror_is_not_constantly_true`
-is the cheap half of the remedy (a mirror that is constantly `True` is caught); the
-expensive half — an `iff` proof, per `docs/sabotage-procedure.md` "Never hand-write a
-Bool mirror of a `Prop` without PROVING it" — is on the Lean side, not here.
+★ WHAT IS MACHINE-CHECKED AND WHAT IS NOT — `CORRESPONDENCE.md` §7 discipline
+-----------------------------------------------------------------------------
+Since TK-288 (2026-12-06) there IS a Lean channel: `zcli mode="fragment"`
+(`formal/lean/ZanzibarProofs/Cli.lean::fragmentJson`, Python side
+`runner.py::run_fragment`) emits an `admission` object whose `noLeafSubjects` field is
+`GraphIndex/AdmissionDecide.lean::admNoLeafSubjectsB S := decide (NoLeafSubjects S)`,
+i.e. Lean's `Decidable (NoLeafSubjects S)` instance evaluated on the encoded schema.
 
-Three parts, and part 3 is the load-bearing one:
+  * MACHINE-CHECKED (parts 4-5, `test_python_mirror_equals_lean_noleafsubjects_verdict`
+    and its negative-control sibling): over every schema source this module sweeps, the
+    Python mirror's verdict (parser accepts AND `_not_leaf_name` holds on every compiled
+    TTU target) is DIFFERENCED against Lean's `admission.noLeafSubjects` verdict. They
+    must agree on every schema, in both directions, and the corpus must carry at least one
+    schema Lean says `false` for.
+  * NOT machine-checked: that the encoder (`encode.py`, the ORACLE-side parser) hands Lean
+    the same schema the production parser compiled (a divergence there would be a
+    parser-twin bug, pinned by `tests/test_p23_parser_refusal_parity.py`, not here); that
+    the verdict is the right one for schemas outside the corpus (a differential samples,
+    it does not prove: the `iff` is Lean's `admNoLeafSubjectsB` = `decide`, which is the
+    predicate itself, so the residual is only the corpus and the encoding); and parts 1-3
+    below, which remain Python-only observations of the compiled `RuleSet` and the
+    parser's refusal. `test_the_notleafname_mirror_is_not_constantly_true` is the
+    cheap guard on the mirror; the Lean differential is the strong one.
+    The differential also cannot catch a mirror that is too LOOSE (e.g. constantly
+    `True`): the parser refuses every Lean-false schema before the mirror is consulted,
+    so only `test_the_notleafname_mirror_is_not_constantly_true` catches that.
+  * zcli is needed for parts 4-5; without the binary they SKIP (as every zcli-driven test
+    in this directory does), they do not pass.
+
+Five parts; parts 1-3 are Python-only, 3 is their load-bearing one, 4-5 are the Lean
+differential:
 
   1. corpus sweep — no rule the harness ever compiles has a leaf-named TTU target;
   2. a LOCAL leaf-layer witness, because part 1 is VACUOUS on the leaf layer
@@ -43,7 +55,9 @@ Three parts, and part 3 is the load-bearing one:
      "looks done" vacuity the ★★ note in `LeafRules.lean` warns about;
   3. the refusal control. Parts 1 and 2 can only ever pass: the parser rejects every
      violating schema before a `Rule` is emitted, so they RE-OBSERVE an invariant
-     rather than test one. Part 3 pins that the refusal is LIVE.
+     rather than test one. Part 3 pins that the refusal is LIVE;
+  4. the differential against Lean's `noLeafSubjects` verdict over the whole corpus;
+  5. the same differential on schemas the parser REFUSES, where Lean must say `false`.
 """
 
 from __future__ import annotations
@@ -55,6 +69,8 @@ from types import EllipsisType
 
 import pytest
 
+from formal.conformance import runner
+from formal.conformance.encode import build_request
 from tests.fga_graph_refused import GRAPH_REFUSED
 from zanzibar.schema import Rule, parse_openfga_schema
 
@@ -437,3 +453,128 @@ def test_dsl_refuses_a_dotted_DECLARED_relation_name():
     )
     with pytest.raises(ValueError, match='reserved for compiled leaf predicates'):
         parse_openfga_schema(declared_dot)
+
+
+# ---------------------------------------------------------------------------
+# PARTS 4-5 -- the Lean differential (TK-288). The mirror vs `admNoLeafSubjectsB`.
+# ---------------------------------------------------------------------------
+
+#: Lean's verdict key. Looked up with `[]`, never `.get`: a renamed key must be a KeyError.
+_LEAN_KEY = 'noLeafSubjects'
+
+#: ANTI-VACUITY floors (live 2026-12-06: 54 sources, all Lean-true; floor lags).
+#: Provenance of 54: `len(list(_all_schema_sources()))`, run from the repo root as
+#: `PYTHONPATH=.:src python -c "from formal.conformance import test_leaf_namespace_correspondence
+#: as t; print(len(list(t._all_schema_sources())))"` -> 54 (2026-12-06).
+_MIN_SCHEMAS_AT_LEAN = 50
+
+
+def _lean_noleafsubjects(text: str, ow=frozenset()) -> bool:
+    """`admission.noLeafSubjects` from `zcli mode="fragment"`; skips if zcli is unbuilt."""
+    try:
+        runner.zcli_path()
+    except runner.ZcliUnavailable:
+        pytest.skip('zcli not built (run `lake build zcli` in formal/lean)')
+    rep = runner.run_fragment(build_request(text, [], [], ow, mode='fragment'))
+    verdict = rep['admission']['fields'][_LEAN_KEY]
+    assert isinstance(verdict, bool), f'Lean verdict {verdict!r} is not a bool'
+    return verdict
+
+
+def _python_mirror_accepts(text: str, ow=frozenset()) -> bool:
+    """Python's side: the parser accepts AND the mirror holds on every TTU target of
+    every compiled rule. A refusal (`ValueError`) is `False`: such a schema is outside
+    the fragment by construction."""
+    try:
+        rs = parse_openfga_schema(text, object_wildcard_shapes=ow)
+    except ValueError:
+        return False
+    return all(_not_leaf_name(tr)
+               for rf in rs.rules_and_filters
+               if isinstance(rf, Rule)
+               for tr in _ttu_targets(rf))
+
+
+def test_python_mirror_equals_lean_noleafsubjects_verdict():
+    """PART 4 -- DIFFERENCE the Python mirror against Lean's `NoLeafSubjects` decision
+    over every corpus schema. Both directions: Python-accepts must equal the Lean verdict.
+
+    ⚠ Every accepted corpus schema is Lean-true (the parser refuses the rest), so on its
+    own this half is all-true; the other direction is part 5 -- the two together are the
+    differential. The Lean side is genuinely consulted: see
+    part 5 and the sabotage below.
+
+    SABOTAGE-VERIFIED, 2026-12-06. Inverting the mirror (`return not (p == BARE or '.'
+    not in p)`) fails this test with the literal::
+
+        E       AssertionError: the Python mirror and Lean's NoLeafSubjects decision disagree:
+        E         SCHEMAS:deep_grid: python mirror False, Lean noLeafSubjects True
+        E         SCHEMAS:ttu: python mirror False, Lean noLeafSubjects True
+        4 failed, 4 passed in 35.15s
+
+    (the other three reds are parts 1-2 and the mirror control). INSTRUMENT control:
+    renaming `_LEAN_KEY` to `'noLeafSubjectz'` fails parts 4 and 5 with
+    `E       KeyError: 'noLeafSubjectz'` (3 failed, 5 passed), so the Lean verdict is
+    read, not defaulted.
+
+    ⚠ HONEST BLIND SPOT (measured, 2026-12-06): a mirror made constantly `True`
+    (`return True`) is NOT caught by parts 4-5 (`1 failed, 7 passed`; only
+    `test_the_notleafname_mirror_is_not_constantly_true` goes red), because the parser
+    refuses every Lean-false schema before the mirror is consulted. The differential
+    catches a mirror that is too STRICT; the mirror-control test catches one too LOOSE.
+    """
+    n = 0
+    n_true = 0
+    disagreements: list[str] = []
+    for label, text, ow in _all_schema_sources():
+        lean = _lean_noleafsubjects(text, ow)
+        py = _python_mirror_accepts(text, ow)
+        n += 1
+        n_true += lean
+        if py != lean:
+            disagreements.append(f'{label}: python mirror {py}, Lean noLeafSubjects {lean}')
+    assert not disagreements, (
+        'the Python mirror and Lean\'s NoLeafSubjects decision disagree:\n  '
+        + '\n  '.join(disagreements))
+    assert n >= _MIN_SCHEMAS_AT_LEAN, (
+        f'only {n} schemas reached Lean (floor {_MIN_SCHEMAS_AT_LEAN}) -- sweep lost sources')
+    assert n_true >= 1, 'Lean said false for every schema: the verdict channel is dead'
+
+
+#: Schemas the parser REFUSES for a dotted TTU target, in a derived arm and in an
+#: untainted arm (the `leafRewrites` / `schemaRewrites` halves of `schemaRewritesL`).
+#: The first is `graphadmission_scope_probes.py::SCHEMA_PROBES`'s
+#: `noLeafSubjects/dotted-ttu-target-in-derived-arm` text; the second is part 3 (i).
+_DOTTED_TTU_SCHEMAS = {
+    'derived-arm': (
+        'type user\n'
+        'type folder\n'
+        '  define viewer: [user]\n'
+        'type doc\n'
+        '  define banned: [user]\n'
+        '  define parent: [folder]\n'
+        '  define view: (viewer.0 from parent) but not banned\n'),
+    'untainted-arm': (
+        'type user\n'
+        'type folder\n'
+        '  define viewer: [user]\n'
+        'type doc\n'
+        '  define parent: [folder]\n'
+        '  define safe: viewer.0 from parent\n'),
+}
+
+
+@pytest.mark.parametrize('label', sorted(_DOTTED_TTU_SCHEMAS))
+def test_lean_says_false_exactly_where_python_refuses_a_dotted_ttu_target(label):
+    """PART 5 -- the other direction of the differential, and the non-all-true half:
+    Python refuses a dotted TTU target (`_python_mirror_accepts` is False) and Lean's
+    `noLeafSubjects` is False on the same text, in both layers of `schemaRewritesL`.
+    """
+    text = _DOTTED_TTU_SCHEMAS[label]
+    lean = _lean_noleafsubjects(text)
+    py = _python_mirror_accepts(text)
+    assert py is False, f'[{label}] Python accepted a dotted TTU target'
+    assert lean is False, (
+        f'[{label}] Lean says NoLeafSubjects holds on a schema Python refuses -- the '
+        f'fragment premise is then not backed by the refusal')
+    assert py == lean
