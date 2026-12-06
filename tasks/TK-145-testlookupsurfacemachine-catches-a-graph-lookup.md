@@ -4,7 +4,7 @@ id: TK-145
 aliases: [TK145]
 title: TestLookupSurfaceMachine catches a graph lookup_reverse exclusion drop in only ~half of ci runs
 brief: G1 caught 4/8 machine runs (database=None); measure M1 too; make deterministic or document the rate
-pri: LATER
+pri: NOW
 state: open
 size: S
 deps: []
@@ -16,6 +16,8 @@ source_hash:
 created: 2026-10-14
 taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
+moved: 2026-12-05c
+updated: 2026-12-05c
 ---
 
 Residual of TK142 (challenge C2, `docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md`), not closed by the TK142 build (worktree-wf_9a094007-20b-11 @69080d4 did not touch `tests/test_lookup_hypothesis.py`).
