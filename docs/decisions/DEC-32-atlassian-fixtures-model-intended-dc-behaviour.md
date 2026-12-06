@@ -7,6 +7,7 @@ decision_status: ACCEPTED
 decided: 2026-12-06
 session: 2026-12-05c
 body_sha: sha256:2aa5c8f3732bc46fdcf6db40610cfadb22d88811105d79af1b989ffdd3b864a4
+tasks: [TK-323]
 ---
 
 Owner, 2026-12-06, on the TK-323 Data Center research: *"Btw let's build it the way it should be intended to work, not bug for bug, and we can just note the deviations and link to jira issues or something in the comments"*

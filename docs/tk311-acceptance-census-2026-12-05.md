@@ -1,5 +1,7 @@
 # TK-311 acceptance census: what each backend accepts, and the toy Confluence fixture
 
+FROZEN 2026-12-06 (session 2026-12-05c): TK-311 closed; below, the plan as it stood
+
 **ACTIVE-PLAN 2026-12-05** (row `TK-311`; scouting for `DEC-28`). Body is provenance; corrections
 are appended dated at the top, FROZEN when `TK-311` closes (`docs/README.md` §3).
 
