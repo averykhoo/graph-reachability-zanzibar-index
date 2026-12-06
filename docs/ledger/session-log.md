@@ -4,11 +4,46 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-05c · kind: open
+## 2026-12-05c · kind: close
 
-- **opened:** 2026-12-05T22:21:28+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-146 (closed); TK-306 (closed); TK-307 (closed); TK-288 (closed); TK-145 (closed,
+  RISK-15); TK-148 (closed); TK-305 (closed); TK-308 (closed, RISK-16, CI proven c03c0f2); TK-301
+  (open NOW: CI lint green, corrupted-record CI half owed); TK-34 (closed, RISK-18, CI proven);
+  TK-313 (closed, RISK-17); TK-309 (open: AC-1,2,4,5,6 tested; AC-3 waits ASK-17); TK-228
+  (commented: DEC-22 speed bar reads red at small scale); ASK-17 (filed, raised)
+- **receipts:**
+  - guards: gate not run on HEAD 556e13e (gate_status: NOT covered; last COVERED c03c0f2, all 10
+    phases PASSED); lint: clean
+  - read: orient; docs/batch-plan-after-tk323-2026-12-06.md; batch lead plans in
+    .scratch/2026-12-05c/
+  - asked: ASK-17 raised in chat
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner DEC-34 (verbatim): skip the gate when no push is needed; gate and push after large
+    integrations. CLAUDE.md DEC-33 line updated.
+  - Batches 1-4 of docs/batch-plan-after-tk323-2026-12-06.md built: 10 rows closed, TK-301 and
+    TK-309 open. Pushed bf0c050, 7493fa7, c03c0f2, each after a COVERED full gate; CI green on
+    7493fa7 and c03c0f2 (gate, fuzz, canary, docs, engine-lint).
+  - CI red on bf0c050 fixed (5df67af, dea6ee0): hypothesis auto-loaded its derandomized CI profile,
+    so repo profiles lost the example DB and every past fuzz.yml multi-seed sweep repeated one
+    seed's examples; profiles now parent on default.
+  - Fast checks missed two citation slips the gate caught (TK107 docstring, TK305 cites);
+    test_tasktool + no_internal_refs now run on every commit.
+  - Owner stop (verbatim): Don't start any new tasks, token quota has reset, just finish up what you
+    were doing and we can stop at a good junctire. Batch 4 (817f69d..556e13e) is committed locally,
+    not gated, not pushed.
+  - Fable used: TK-145/TK-305 arbiter (5 calls), TK-313/TK-309 arbiter (6 calls); rulings
+    PROVISIONAL on the rows for owner review.
+- **Still owed:**
+  - full phased gate on 556e13e (batch 4: TK-313 +96 tests, floors 4495), then push with a CI
+    watcher on gate, fuzz, canary, docs
+  - ASK-17 (AC-3 wording); TK-301 corrupted-record CI proof needs owner word on a scratch-branch
+    push; TK-228 DEC-22 speed bar at small scale
+  - owner review of PROVISIONAL fable rulings (TK-305 items 1,5; TK-313/309 rulings.md); ASK-15,
+    ASK-16, Q-O8, TK-266, TK-302, TK-321 still open
+  - scripted generator gen_worlds.py exists only in .scratch; batches 5-9 not started
 - **start head:** 2422351595ab352c1de9414a35c8340f5dd79f85
-- **asked:** ASK-15, ASK-16
 
 ---
 
