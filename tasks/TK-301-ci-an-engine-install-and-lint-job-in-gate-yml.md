@@ -3,12 +3,12 @@ type: Task
 id: TK-301
 title: 'CI: an engine-install-and-lint job in gate.yml, pinned to the engine ref'
 brief: Own change, CI config only; pin the same engine ref CLAUDE.md names; sabotage it red first (DEC-14)
-pri: LATER
+pri: NOW
 state: open
 deps: []
 source: session 2026-11-04a
 created: 2026-11-04
-moved: 2026-11-04a
+moved: 2026-12-05c
 updated: 2026-12-05c
 ---
 
