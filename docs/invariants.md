@@ -117,3 +117,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** push not yet allowed
 - **control:** reduce: watcher on pushed SHA must report gate AND fuzz runs
 - **from:** TK-308, session 2026-12-05c
+
+## RISK-17: Strict mode is per process via env var only, no kwarg, and quickstart users now see the warning
+
+- **affects:** library users who want per-store strictness
+- **why not eliminated:** a kwarg touches about eight public signatures and is additive later
+- **control:** reduce: documented in configuration reference and PYPI_README sentence
+- **from:** TK-313, session 2026-12-05c

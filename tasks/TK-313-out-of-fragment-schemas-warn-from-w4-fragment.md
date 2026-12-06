@@ -3,12 +3,14 @@ type: Task
 id: TK-313
 title: Out-of-fragment schemas warn from w4_fragment_report; opt-in strict raise
 pri: NEXT
-state: open
+state: closed
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
+moved: 2026-12-05c
 updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
 ---
 
 Out-of-fragment schemas warn from w4_fragment_report, plus an opt-in strict raise (size S).
@@ -36,3 +38,5 @@ docs/atlassian-integration-plan-2026-12-03.md §3 row C; docs/atlassian-integrat
 ## Log
 
 - 2026-12-05c (claude-code/claude-opus-5-5): escalated: planner->fable, 6 calls. PROVISIONAL rulings (ruled_by fable arbiter, recorded by claude-code/claude-opus-5-5): witness store yes (+converse control); quickstart keeps schema, one prose sentence; strict = env var ZANZIBAR_STRICT_SCOPE only (per process, not per store); strict preempting CyclicDerivedDependency accepted (pin non-strict order); AC-3 reword is an OWNER question, AC-3 NOT set tested meanwhile; one commit per AC. Plan: .scratch/2026-12-05c/batch4-lead/plan.md
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: Out-of-fragment schemas warn on all construction paths; opt-in strict raise (817f69d); verifier PASS .scratch/2026-12-05c/batch4-lead/verdict-313.md
+  residual risk: RISK-17
