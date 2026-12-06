@@ -63,6 +63,11 @@ with Session(engine) as session:
 Each write commits and returns a freshness token. A store's schema is write-once:
 reopening with `Store(session, "my-app")` reads the stored one.
 
+This schema is outside the scope of the formal equivalence proofs (a derived relation with
+a userset arm), so constructing the store emits an `UnprovenExtensionWarning`: the two
+backends are tested to agree on it, not proved to. Set `ZANZIBAR_STRICT_SCOPE=1` to refuse
+such schemas instead.
+
 ## Documentation
 
 The user documentation is at

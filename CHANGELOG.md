@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased]
+
+### Added
+- A schema outside the scope of the formal equivalence proofs now raises
+  `UnprovenExtensionWarning` when it is constructed (`parse_openfga_schema`, `Store`,
+  `SetEngine`): the message names each failing condition, including those a store of the
+  schema could break (for example a stored `[group#member]` userset over a derived
+  relation). Behaviour is unchanged; the warning says that agreement between the two
+  backends there rests on tests, not on a proof.
+- `ZANZIBAR_STRICT_SCOPE=1` refuses such a schema with the new `UnprovenSchemaRefused`
+  (a `ValueError`, exported from `zanzibar`) instead of warning. Unset or `0` keeps the
+  warning. The setting is per process, not per store.
+
 ## [0.1.3] - 2026-11-20
 
 The fixes from the 0.1.2 fresh-user install trial, and one BEHAVIOUR CHANGE: a read that

@@ -1843,7 +1843,8 @@ what it covers and silent on the rest.
   `src/zanzibar/schema/compiler.py::unproven_extensions` lists it as `star tuplesets ...` and
   `src/zanzibar/schema/compiler.py::_warn_unproven_extensions` raises
   `src/zanzibar/schema/compiler.py::UnprovenExtensionWarning` on every construction path
-  (`tests/test_unproven_extension_warning.py`). Kept by user decision 2026-09-26 (`ASK-2`:
+  (`tests/test_unproven_extension_warning.py`; since `TK-313` it also warns for any schema
+  outside `W4Fragment`, `tests/test_out_of_fragment_warning.py`). Kept by user decision 2026-09-26 (`ASK-2`:
   wildcard extensions beyond OpenFGA are kept, unproven).
 * **Why it stays un-widened: PARKED, not refused** (first-hand READ 2026-12-06 of `TK-277`'s
   Log and `docs/p6-step4prime-scout-2026-09-15.md` § "Ordered sub-steps for 4′"). Widening is

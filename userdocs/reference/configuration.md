@@ -1,6 +1,6 @@
 # Configuration
 
-Everything you can set: two environment variables and the arguments of
+Everything you can set: three environment variables and the arguments of
 {py:class}`zanzibar.Store` and {py:meth}`zanzibar.Store.adopt`. The library reads no
 configuration file and no other environment variable.
 
@@ -10,6 +10,7 @@ configuration file and no other environment variable.
 | --- | --- | --- | --- |
 | `ZANZIBAR_PARANOIA` | `off`, `residue`, `full`, `fixpoint`; or `1` / `true` / `yes` / `on` (= `full`) and `0` / `false` / `no` / `off` (= `off`); case-insensitive | `off` | every {py:class}`~zanzibar.Store` when it is created, unless `paranoia=` is passed |
 | `ZANZIBAR_MAX_CLOSURE_FANOUT` | a whole number of index rows; `0` disables the cap | `100000` | the graph index when a {py:class}`~zanzibar.Store` opens it |
+| `ZANZIBAR_STRICT_SCOPE` | `1` refuses a schema outside the formally proved scope; `0` or unset only warns | unset | every schema construction ({py:func}`~zanzibar.parse_openfga_schema`, {py:class}`~zanzibar.Store`, {py:class}`~zanzibar.setengine.SetEngine`) |
 
 An empty value counts as unset. A value that cannot be parsed is a {py:exc}`ValueError`
 when the store is created; it never falls back to the default.
@@ -42,6 +43,14 @@ corruption that is already stored; the message says the transaction is committed
 
 The variable's name is also exported as `zanzibar.store.PARANOIA_ENV_VAR`. To choose and
 roll out a level, see [Turn on runtime checks in production](../how-to/runtime-checks.md).
+
+### `ZANZIBAR_STRICT_SCOPE`
+
+With `1`, a schema that is outside the scope of the formal equivalence proofs raises
+{py:exc}`zanzibar.UnprovenSchemaRefused` (listing every failing condition) instead of
+emitting {py:exc}`zanzibar.UnprovenExtensionWarning`. Any value other than `0`, `1` or
+empty is a {py:exc}`ValueError` when a schema outside that scope is constructed. It is read at every construction and applies to the whole
+process, not to one store.
 
 ### `ZANZIBAR_MAX_CLOSURE_FANOUT`
 

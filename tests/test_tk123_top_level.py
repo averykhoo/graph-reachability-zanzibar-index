@@ -233,6 +233,7 @@ _BUILTIN_BASE = {
     'AdmissionRejected': ValueError, 'IndexResourceLimit': ValueError,
     'ClosureFanoutExceeded': ValueError, 'PathCountExceeded': ValueError,
     'CyclicDerivedDependency': ValueError, 'SchemaMismatch': ValueError,
+    'UnprovenSchemaRefused': ValueError,   # TK-313
     'MissingDeltaProcessor': ValueError, 'PersistedSchemaRefused': ValueError,
     'MalformedTupleString': ValueError,
     'UnsupportedByGraphIndex': ValueError, 'DoublyBridgedShapeError': ValueError,   # TK164

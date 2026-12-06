@@ -23,8 +23,9 @@ from .boolean import compute_taint
 # outside them is accepted and answered, and its correctness rests on the differential net
 # (matrix, oracle, conformance), not on a theorem. This function is the operator-facing
 # twin of the Lean decider `FragmentDecide.lean::w4FragmentB` (proved exact by
-# `w4FragmentB_iff`). It REPORTS scope and changes no behaviour: nothing calls it on a
-# write path, and it never raises on an out-of-fragment input.
+# `w4FragmentB_iff`). It REPORTS scope and decides nothing: schema construction calls it
+# (`compiler.py::_warn_unproven_extensions`, to warn or, under ZANZIBAR_STRICT_SCOPE=1, to
+# refuse), it never raises on an out-of-fragment input and no write path calls it.
 #
 # It is a hand-written MIRROR, and a mirror drifts (`W4Fragment` has been reshaped three
 # times). What stops it from saying "covered" when the proof does not is

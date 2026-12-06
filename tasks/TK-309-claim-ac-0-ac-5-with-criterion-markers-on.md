@@ -9,7 +9,7 @@ deps: []
 source: session 2026-11-24a
 created: 2026-11-24
 moved: 2026-12-03a
-updated: 2026-12-03a
+updated: 2026-12-05c
 ---
 
 Claim the criteria in `docs/criteria.md` (AC-1..AC-6, all `planned`, owner-accepted in DEC-22) with existing tests, and move each row to `tested` only once a claiming test has been seen red with the behaviour broken (FRAMEWORK P7, `docs/sabotage-procedure.md`).
@@ -34,3 +34,4 @@ Done when: every AC-1..AC-6 row is `tested` with a `Claimed by` file, each move 
 ## Log
 
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): stays NEXT, #1; do after TK-146 (hypothesis replay would fake its sabotage catches).
+- 2026-12-05c (claude-code/claude-opus-5-5): escalated: planner->fable, 6 calls. PROVISIONAL rulings (ruled_by fable arbiter, recorded by claude-code/claude-opus-5-5): witness store yes (+converse control); quickstart keeps schema, one prose sentence; strict = env var ZANZIBAR_STRICT_SCOPE only (per process, not per store); strict preempting CyclicDerivedDependency accepted (pin non-strict order); AC-3 reword is an OWNER question, AC-3 NOT set tested meanwhile; one commit per AC. Plan: .scratch/2026-12-05c/batch4-lead/plan.md

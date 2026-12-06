@@ -42,6 +42,7 @@ _LAZY = {
     'MalformedTupleString': 'zanzibar.schema.tuplestr',
     'UndeclaredTypeOrRelation': 'zanzibar.schema.errors',
     'UnprovenExtensionWarning': 'zanzibar.schema.compiler',
+    'UnprovenSchemaRefused': 'zanzibar.schema.errors',
     # the backends
     'UnloggedWriteRefused': 'zanzibar.setengine.engine',
     'StaleLookupIds': 'zanzibar.setengine.engine',
@@ -93,7 +94,7 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
                                         IndexResourceLimit, PathCountExceeded,
                                         PersistedSchemaRefused, SchemaError,
                                         SchemaMismatch, ShapeNoLongerAccepted,
-                                        UndeclaredTypeOrRelation,
+                                        UndeclaredTypeOrRelation, UnprovenSchemaRefused,
                                         UnsupportedByGraphIndex, ZanzibarError)
     from zanzibar.schema.tuplestr import MalformedTupleString
     from zanzibar.setengine.engine import StaleLookupIds, UnloggedWriteRefused

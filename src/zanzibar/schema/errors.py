@@ -363,6 +363,17 @@ class CyclicDerivedDependency(ZanzibarError, ValueError):
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec sec 1.9.
 
 
+class UnprovenSchemaRefused(ZanzibarError, ValueError):
+    """A schema outside the scope of the formal equivalence proofs was refused.
+
+    Raised when the environment variable ``ZANZIBAR_STRICT_SCOPE`` is ``1`` and a schema
+    uses a wildcard extension beyond OpenFGA or fails a condition of the proved scope; the
+    message lists every failing condition. Without the variable (or with ``0``) the same
+    schema is served and ``UnprovenExtensionWarning`` is issued instead. The variable is
+    read at each construction and applies to the whole process. A ``ValueError`` subclass,
+    like every refusal of a schema."""
+
+
 class SchemaMismatch(ZanzibarError, ValueError):
     """An explicit schema disagrees with the store's persisted (immutable) schema.
 

@@ -9,11 +9,12 @@ import os
 from typing import cast
 import warnings
 from .argcheck import require_bool, require_shapes, require_str
-from .errors import DoublyBridgedShapeError, ShapeNoLongerAccepted, UnsupportedByGraphIndex
+from .errors import DoublyBridgedShapeError, ShapeNoLongerAccepted, UnprovenSchemaRefused, UnsupportedByGraphIndex
 from .syntax import Computed, Direct, Exclusion, Expr, Intersection, Restriction, SchemaAST, TTU, Union, _directs_only, _iter_directs, _iter_ttus, declared_relations
 from .rules import Filter, RelationalTriplePattern, Rule, RuleSet, SchemaInfo, _restriction_pattern, _rewrite_rule, norm_pred
 from .parser import _parse_schema_ast_checked
 from .boolean import _member_types, compile_boolean_schema, compute_taint
+from .reports import w4_fragment_report
 
 
 def _reject_non_pair_shapes(object_wildcard_shapes) -> None:
@@ -157,16 +158,23 @@ def derive_schema_info(
 
 
 class UnprovenExtensionWarning(UserWarning):
-    """A schema uses a wildcard extension beyond OpenFGA that the formal proofs do not cover.
+    """A schema uses a wildcard extension beyond OpenFGA, or lies outside the fragment the
+    formal proofs cover.
 
-    The three extensions (wildcard usersets ``[T:*#p]``, star tuplesets, object wildcards)
-    are outside the premise of the formal equivalence proofs, so agreement between the two
-    backends on them rests on the differential tests alone. The warning is raised once per
-    ``Store`` (or ``parse_openfga_schema`` / ``SetEngine`` call) and points at the caller's
-    line. Silence it with
-    ``warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning)``."""
-    # Provenance: excluded by `FullScope.lean::W4Fragment` fields wsBare / bareStar /
-    # ttuStarFree; kept by user decision 2026-09-26 (ASK-2).
+    Two kinds of schema raise it: one using a wildcard extension (wildcard usersets
+    ``[T:*#p]``, star tuplesets, object wildcards), and one that fails a condition of the
+    proved scope (``w4_fragment_report`` names the conditions; the warning lists them, and
+    also those a store of the schema could break). Either way agreement between the two
+    backends rests on the differential tests alone, not on a proof. The warning is raised
+    once per ``Store`` (or ``parse_openfga_schema`` / ``SetEngine`` call) and points at the
+    caller's line. Silence it with
+    ``warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning)``, or
+    set the environment variable ``ZANZIBAR_STRICT_SCOPE=1`` to have such a schema refused
+    with ``UnprovenSchemaRefused`` instead."""
+    # Provenance: extensions excluded by `FullScope.lean::W4Fragment` fields wsBare /
+    # bareStar / ttuStarFree, kept by user decision 2026-09-26 (ASK-2); the other seven
+    # fields of that structure (computedOrDirect, directArmsBare, directArmsConcrete,
+    # computedOnlyOperands, noUnionDirects, twoStrata, term) join them in TK-313.
 
 
 def unproven_extensions(ast: SchemaAST,
@@ -202,18 +210,103 @@ def unproven_extensions(ast: SchemaAST,
 _PACKAGE_DIR_PREFIX = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
 
 
+#: Environment variable that turns the out-of-scope warning into a refusal
+#: (``UnprovenSchemaRefused``). ``1`` refuses, ``0`` or unset warns; read on every
+#: construction, so it applies to the process, not to one store.
+STRICT_SCOPE_ENV = 'ZANZIBAR_STRICT_SCOPE'
+
+# One plain-English line per scope condition; the field names are the public
+# ``W4_FRAGMENT_FIELDS`` / ``W4FragmentReport.failures`` vocabulary.
+_FIELD_GLOSS: dict[str, str] = {
+    'computedOrDirect': 'a derived (and / but not) relation uses a from-clause',
+    'directArmsBare': 'a derived relation lists a userset such as [group#member] as a direct arm',
+    'directArmsConcrete': 'a derived relation lists a wildcard as a direct arm',
+    'computedOnlyOperands': 'a derived relation refers to another derived relation that is not made only of plain references',
+    'noUnionDirects': 'a derived relation has direct arms combined by union',
+    'twoStrata': 'derived relations are stacked more than two levels deep',
+    'wsBare': 'a wildcard userset such as [group:*#member] is declared',
+    'bareStar': 'a wildcard subject could be stored with a subject relation, or an object wildcard written',
+    'ttuStarFree': 'a wildcard subject could be stored on a from-clause tupleset',
+    'term': 'a from-clause target, or a stored userset, names a derived relation',
+}
+
+
+def _strict_scope() -> bool:
+    """Whether ``ZANZIBAR_STRICT_SCOPE`` asks for a refusal instead of a warning.
+
+    Read at every call, never cached. Unset, empty and ``0`` are off, ``1`` is on, and
+    anything else is a ``ValueError`` naming the variable: a typo must not silently leave
+    the guard off."""
+    raw = os.environ.get(STRICT_SCOPE_ENV)
+    if raw is None or raw.strip() in ('', '0'):
+        return False
+    if raw.strip() == '1':
+        return True
+    raise ValueError(f'{STRICT_SCOPE_ENV}={raw!r} is not 0 or 1 (1 refuses a schema '
+                     f'outside the formally proved scope, 0 or unset only warns)')
+
+
+def _witness_store(ast: SchemaAST, object_wildcard_shapes) -> tuple:
+    """The store that makes the store-side scope conditions as hard to meet as the schema
+    allows: one tuple per restriction of every direct arm (a wildcard subject where the
+    restriction is a wildcard, a concrete one otherwise), plus one tuple on a wildcard
+    object for each declared object-wildcard shape.
+
+    A store-side condition is a claim about every tuple, and each tuple's verdict depends
+    only on its shape (wildcard subject or not, subject relation, relation, object type,
+    wildcard object or not). Writes are admitted only through those restrictions and
+    shapes, so this store fails a store-side condition exactly when some admissible store
+    does."""
+    tuples: list[tuple[str, str, str, str, str, str]] = []
+    first_restriction: dict[tuple[str, str], Restriction] = {}
+    for (ot, rel), expr in ast.items():
+        for direct in _iter_directs(expr):
+            for r in direct.restrictions:
+                first_restriction.setdefault((ot, rel), r)
+                tuples.append((r.predicate, r.type, '*' if r.wildcard else 'w', rel, ot, 'o'))
+    for ot, rel in sorted(object_wildcard_shapes):
+        r = first_restriction.get((ot, rel))
+        if r is not None:
+            tuples.append((r.predicate, r.type, 'w', rel, ot, '*'))
+    return tuple(tuples)
+
+
 def _warn_unproven_extensions(ast: SchemaAST, object_wildcard_shapes) -> None:
     found = unproven_extensions(ast, object_wildcard_shapes)
+    schema_fail = w4_fragment_report(ast, ()).failures
+    all_fail = w4_fragment_report(ast, _witness_store(ast, object_wildcard_shapes)).failures
+    store_fail = tuple(f for f in all_fail if f not in schema_fail)
+    if not (found or all_fail):
+        return
+    # Provenance (kept out of the user-facing text, TK123 item 14): the extensions are
+    # outside `FullScope.lean::W4Fragment`; kept by user decision ASK-2 (2026-09-26). The
+    # scope clauses are the `w4_fragment_report` fields (TK-313).
+    parts = []
     if found:
-        # Provenance (kept out of the user-facing text, TK123 item 14): the extensions are
-        # outside `FullScope.lean::W4Fragment`; kept by user decision ASK-2 (2026-09-26).
-        warnings.warn(
-            'UNPROVEN: this schema uses wildcard extensions beyond OpenFGA ('
-            + '; '.join(found) + '). They are not covered by the formal equivalence '
-            'proofs, so agreement between the graph index and the set engine on them '
-            'rests on differential tests only. Silence this with '
-            "warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning).",
-            UnprovenExtensionWarning, skip_file_prefixes=(_PACKAGE_DIR_PREFIX,))
+        parts.append('this schema uses wildcard extensions beyond OpenFGA ('
+                     + '; '.join(found) + ')')
+    if schema_fail:
+        parts.append('this schema is outside the scope of the formal equivalence proofs '
+                     '(fails: ' + '; '.join(f'{f}: {_FIELD_GLOSS[f]}' for f in schema_fail) + ')')
+    if store_fail:
+        parts.append('this schema admits stores outside the scope of the formal equivalence '
+                     'proofs (fails: ' + '; '.join(f'{f}: {_FIELD_GLOSS[f]}' for f in store_fail) + ')')
+    body = ('UNPROVEN: ' + '; and '.join(parts) + '. This is not covered by the formal '
+            'equivalence proofs, so agreement between the graph index and the set engine '
+            'on it rests on differential tests only.')
+    if _strict_scope():
+        # REFUSED SHAPE (TK-313): a schema outside the formally proved scope, only when
+        # ZANZIBAR_STRICT_SCOPE=1.
+        # WHY: the owner of a deployment may require that only proved schemas are served;
+        # the default stays a warning, so nothing that works today stops working.
+        # INSTEAD: none -- unset ZANZIBAR_STRICT_SCOPE to serve it with a warning.
+        raise UnprovenSchemaRefused(
+            body + f' Refused because {STRICT_SCOPE_ENV}=1; unset it to serve this schema '
+            'with a warning instead.')
+    warnings.warn(
+        body + ' Silence this with '
+        "warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning).",
+        UnprovenExtensionWarning, skip_file_prefixes=(_PACKAGE_DIR_PREFIX,))
 
 
 def _restriction_filter(r: Restriction, object_type: str, relation_name: str) -> Filter:

@@ -181,9 +181,13 @@ def differential(label, schema, args, engine_at, Store, SetEngine,
     cands = candidate_tuples()
     # one SQLite file per writer: SQLite serializes writers per file, and these
     # sessions each hold an open write transaction between commits
-    with warnings.catch_warnings():
-        # [user:*] is plain OpenFGA and must NOT warn; turn any warning into an error.
-        warnings.simplefilter('error')
+    from zanzibar import UnprovenExtensionWarning
+    with warnings.catch_warnings(record=True) as caught:
+        # [user:*] is plain OpenFGA and must NOT be flagged as a wildcard extension. A
+        # schema outside the proved scope (these fixtures include some) is allowed to
+        # raise UnprovenExtensionWarning; any OTHER warning, or a wildcard-extension
+        # clause, fails the smoke.
+        warnings.simplefilter('always')
         s_sync = Session(engine_at(f'{label}-sync.db'))
         s_async = Session(engine_at(f'{label}-async.db'))
         s_set = Session(engine_at(f'{label}-set.db'))
@@ -193,6 +197,10 @@ def differential(label, schema, args, engine_at, Store, SetEngine,
             'roaring': SetEngine(s_set, 'diff-set-r', schema, ops=RoaringSets),
             'py': SetEngine(s_set, 'diff-set-p', schema, ops=PySets),
         }
+    for w in caught:
+        ok(issubclass(w.category, UnprovenExtensionWarning)
+           and 'wildcard extensions' not in str(w.message),
+           f'{label}: unexpected warning {w.category.__name__}: {w.message}')
     live: set[tuple] = set()
     last_tok = 0
     checkpoints = {args.ops // 3, 2 * args.ops // 3, args.ops}

@@ -27,6 +27,7 @@ Exception
 │   ├── PersistedSchemaRefused       [ValueError]
 │   ├── CyclicDerivedDependency      [ValueError]
 │   ├── SchemaMismatch               [ValueError]
+│   ├── UnprovenSchemaRefused        [ValueError]
 │   ├── UnsupportedByGraphIndex      [ValueError]
 │   │   └── DoublyBridgedShapeError
 │   ├── MalformedTupleString         [ValueError]
@@ -89,6 +90,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.PersistedSchemaRefused` | a store's *stored* schema uses such a shape, so the store cannot be opened, whichever call opens it. See [Upgrade from 0.0.x to 0.1](../how-to/upgrade-0.1.md). |
 | {py:exc}`~zanzibar.CyclicDerivedDependency` | a relation that uses `and` / `but not` depends on itself through a `from` step or a `[type#relation]` restriction. Raised by {py:func}`~zanzibar.parse_openfga_schema` and by {py:class}`~zanzibar.Store`; a standalone {py:class}`~zanzibar.setengine.SetEngine` accepts the schema. Not a {py:exc}`~zanzibar.SchemaError`. |
 | {py:exc}`~zanzibar.SchemaMismatch` | a store is opened with a schema other than the one it was created with. |
+| {py:exc}`~zanzibar.UnprovenSchemaRefused` | `ZANZIBAR_STRICT_SCOPE=1` is set and a schema is outside the scope of the formal equivalence proofs (or uses a wildcard extension beyond OpenFGA). The message lists every failing condition. Without the variable the same schema only emits {py:exc}`~zanzibar.UnprovenExtensionWarning`. See [Configuration](configuration.md). |
 | {py:exc}`~zanzibar.UnsupportedByGraphIndex` | the graph index cannot represent a schema construct: a wildcard feature (a `[T:*#p]` restriction, a star tupleset or an `object_wildcard_shapes` entry) that reaches a relation using `and` / `but not` (for example `[group:*#member]` where `member` is `[user] but not banned`), or `and` / `but not` when the rule set is compiled with `enable_boolean=False`. Raised by `parse_openfga_schema` and `Store`; a standalone `SetEngine` accepts these schemas. A {py:exc}`ValueError`, not a {py:exc}`~zanzibar.SchemaError`. |
 | {py:exc}`~zanzibar.DoublyBridgedShapeError` | a shape is both a wildcard-userset shape and an object-wildcard shape. Both backends refuse it. |
 | {py:exc}`~zanzibar.MalformedTupleString` | a `"type:name"` / `"type:name#relation"` argument cannot be split into its parts, such as `"alice"`, `"user:a:b"` or `"group:g#b:c"`. Raised on reads and writes alike. |
@@ -114,7 +116,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.TablesNotCreated` | a {py:class}`~zanzibar.Store` opens on a database without the `zanzibar_*` tables. Run `SQLModel.metadata.create_all(engine)` after importing the library. See [Database tables](tables.md). |
 | {py:exc}`~zanzibar.TablesOutdated` | a {py:class}`~zanzibar.Store` opens a SQLite file whose `zanzibar_node` table an older release created. Create the tables in a new database file and write the tuples again. See [Database tables](tables.md) and [Upgrade from 0.0.x to 0.1](../how-to/upgrade-0.1.md). |
 | {py:exc}`~zanzibar.InvariantViolation` | a runtime check finds the stored index corrupt. When the check before the commit fails, the commit does not happen. At the `full` and `fixpoint` levels a second check runs after the commit; when that one fails the write is already stored, the message says so, and the store stays usable. See [Configuration](configuration.md). |
-| {py:exc}`~zanzibar.UnprovenExtensionWarning` | (a warning) a schema uses a wildcard extension beyond OpenFGA. |
+| {py:exc}`~zanzibar.UnprovenExtensionWarning` | (a warning) a schema uses a wildcard extension beyond OpenFGA, or is outside the scope of the formal equivalence proofs. |
 
 Some argument errors are plain builtins and not part of this tree: for example, a bad
 `paranoia` value is a {py:exc}`ValueError`, a compiled rule set passed as `schema=` is a
@@ -262,6 +264,17 @@ print(missing_id)  # -> 'no-such-store'
    The same schema reformatted, with comments, or with its type blocks, ``define`` lines or
    restriction lists reordered is not a mismatch; swapped operands of ``or``, ``and`` or
    ``but not`` are.
+
+.. py:exception:: zanzibar.UnprovenSchemaRefused
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`ValueError`
+
+   A schema outside the scope of the formal equivalence proofs was refused. Raised only
+   when the environment variable ``ZANZIBAR_STRICT_SCOPE`` is ``1``, by
+   :py:func:`zanzibar.parse_openfga_schema`, :py:class:`~zanzibar.Store` and
+   :py:class:`~zanzibar.setengine.SetEngine`; the message lists every failing condition.
+   Unset the variable (or set it to ``0``) to serve the schema with a warning instead.
+   The setting applies to the whole process, not to one store.
 
 .. py:exception:: zanzibar.UnsupportedByGraphIndex
 
@@ -596,9 +609,10 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`UserWarning`
 
-   A schema uses a wildcard extension beyond OpenFGA: a wildcard userset ``[T:*#p]``, a
-   wildcard tupleset, or object wildcards. Agreement between the two backends on these
-   rests on tests alone. Emitted once per :py:class:`~zanzibar.Store` open (or
+   A schema uses a wildcard extension beyond OpenFGA (a wildcard userset ``[T:*#p]``, a
+   wildcard tupleset, or object wildcards), or is outside the scope of the formal
+   equivalence proofs; the message names each failing condition. Agreement between the two
+   backends there rests on tests alone. Emitted once per :py:class:`~zanzibar.Store` open (or
    :py:func:`zanzibar.parse_openfga_schema` / :py:class:`~zanzibar.setengine.SetEngine` call).
    Silence it with
    ``warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning)``.
