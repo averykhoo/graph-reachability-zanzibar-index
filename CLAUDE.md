@@ -196,8 +196,7 @@ the format its header gives; owner words go in verbatim, with their date. The en
   Details and sabotage evidence: [`docs/gate-runbook.md`](docs/gate-runbook.md) §4.
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
   per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep: **local before push and/or on push
-  with a haiku or scripted babysitter, never scheduled** (DEC-22, DEC-23; the workflow still says on
-  demand until TK-308). The workflows only provision
+  (it runs on push, babysat, never scheduled; DEC-22, DEC-23)**. The workflows only provision
   and call `verify.sh`; floors and budgets stay there. CI does NOT replace the local gate
   (CI installs the newest dependency versions, the local env the pinned ones).
   **Releases deploy ONLY from a `v*` tag** via `.github/workflows/publish.yml`; its header is

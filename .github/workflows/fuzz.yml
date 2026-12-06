@@ -1,14 +1,21 @@
-# The multi-seed hypothesis sweep (TK122, 2026-10-07): `docs/gate-runbook.md` sec 3,
-# "Fuzzing before an algorithm change", run in CI. ON DEMAND and BEFORE A RELEASE only --
-# deliberately NOT on a schedule (user decision 2026-10-07: a nightly run nobody reads is
-# not assurance). The per-commit floor is the `ci` hypothesis profile, which already runs
-# inside gate.yml's tests tiles.
+# The multi-seed hypothesis sweep (TK-122): `docs/gate-runbook.md` sec 3, "Fuzzing before an
+# algorithm change", run in CI. It runs ON PUSH to master, watched by the push's CI watcher
+# (a haiku agent or a script, keyed on the pushed SHA), and NEVER ON A SCHEDULE. Owner rule
+# DEC-22 (2026-11-24): fuzz on demand never happened, because nobody watches pipelines, so it
+# runs on push with a babysitter; a scheduled run nobody reads is not assurance. DEC-23
+# (2026-11-24) relaxes it: running the sweep locally before the push is equally acceptable.
+# Do not add a `schedule:` trigger (tests/test_tk308_fuzz_on_push.py pins that). No
+# `concurrency:` group either: cancelling a run would hide its verdict.
 #
 # Seeds go through `--hypothesis-seed=N`. The HYPOTHESIS_SEED environment variable does
 # NOTHING (tests/conftest.py refuses it), and a sweep written with it runs one seed N times.
+# On a push event `inputs.*` are empty, hence the `||` fallbacks below, and the script
+# refuses to run zero seeds (an empty loop would print GREEN having run nothing).
 name: fuzz
 
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
     inputs:
       seeds:
@@ -62,16 +69,19 @@ jobs:
 
       - name: Sweep ${{ matrix.module }}
         env:
-          HYPOTHESIS_PROFILE: ${{ inputs.profile }}
-          SEEDS: ${{ inputs.seeds }}
+          HYPOTHESIS_PROFILE: ${{ inputs.profile || 'ci' }}
+          SEEDS: ${{ inputs.seeds || '7 19 31 53 71 97' }}
           MODULE: ${{ matrix.module }}
         run: |
+          [ -n "$SEEDS" ] || { echo "RED: no seeds to run"; exit 1; }
           failed=""
+          ran=0
           echo "### \`$MODULE\` (profile \`$HYPOTHESIS_PROFILE\`)" >> "$GITHUB_STEP_SUMMARY"
           for s in $SEEDS; do
             log="$(mktemp)"
-            python -m pytest "$MODULE" --hypothesis-seed="$s" -q -p no:cacheprovider > "$log" 2>&1
-            rc=$?
+            rc=0
+            python -m pytest "$MODULE" --hypothesis-seed="$s" -q -p no:cacheprovider > "$log" 2>&1 || rc=$?
+            ran=$((ran + 1))
             tail_line="$(tail -n 1 "$log")"
             echo "seed $s: rc=$rc  $tail_line"
             echo "- seed \`$s\`: rc=$rc -- \`$tail_line\`" >> "$GITHUB_STEP_SUMMARY"
@@ -81,6 +91,10 @@ jobs:
               cat "$log"
             fi
           done
+          if [ "$ran" -eq 0 ]; then
+            echo "RED: zero seeds ran"
+            exit 1
+          fi
           if [ -n "$failed" ]; then
             echo "RED: seeds$failed"
             exit 1

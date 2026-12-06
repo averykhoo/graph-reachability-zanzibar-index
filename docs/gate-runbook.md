@@ -543,6 +543,8 @@ surface, run a deeper campaign. Two cap-safe options:
   and only if it fits the cap; otherwise split by test node. Full-repo deep is a
   nightly/offline job, not a single command.
 
+**In CI (TK-308, DEC-22, DEC-23).** `.github/workflows/fuzz.yml` runs this six-seed sweep (seeds `7 19 31 53 71 97`, `ci` profile, one matrix job per module) on every push to master, and never on a schedule. The push's CI watcher covers the `fuzz` run as well as `gate` (it finds both for the pushed SHA); running the sweep locally before the push is the equally acceptable DEC-23 route. On a push event `inputs.*` are empty, so the workflow falls back to those defaults, and its script is red when zero seeds ran. Seeds really differ in CI only because every profile in `tests/hypothesis_profiles.py` is parented on `default` (pinned by `tests/test_tk308_fuzz_on_push.py`). Details: `docs/tk308-fuzz-on-push-2026-12-07.md`.
+
 > ### ⚠ FOOTGUN — `HYPOTHESIS_SEED` does NOTHING (recorded 2026-07-26)
 >
 > The multi-seed sweep above works **only** via the `--hypothesis-seed=$s` **command-line
