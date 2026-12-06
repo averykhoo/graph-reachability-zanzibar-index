@@ -200,6 +200,9 @@ def ensure_schema(session: Session, store_id: str, schema_text: str,
     schema. The persisted text stays the source of truth and is never rewritten."""
     # Provenance (moved out of the docstring, TK123 item 14): connected-store spec sec 5-S1.
     # Provenance (moved out of the docstring, TK123 item 14): `TK136`.
+    # TK305: the caller's shapes are checked on the existing-row path too (a bad shape is
+    # the caller's typo, never a SchemaMismatch)
+    object_wildcard_shapes = require_shapes('ensure_schema', object_wildcard_shapes)
     row = session.get(SchemaRecord, store_id)
     if row is None:
         return save_schema(session, store_id, schema_text, object_wildcard_shapes)

@@ -1956,7 +1956,12 @@ class SetEngine:
         has its marker's shape, so the filtered result still reads as "keys, plus every
         subject of a marker's shape, minus the excluded keys". The ids are classified
         through this instance's id map, so the same staleness rule as ``result_keys``
-        applies (``StaleLookupIds``); the copy keeps the result's ``id_stamp``."""
+        applies (``StaleLookupIds``); the copy keeps the result's ``id_stamp``.
+
+        ``predicate="..."`` is accepted because this one filter serves both directions;
+        on a ``lookup`` result, whose entries are objects, it matches nothing and the
+        copy is empty. (``Store.lookup(relation="...")`` refuses instead, since there
+        the filter can only be a mistake.)"""
         # Provenance: TK156 (docs/tk156-lookup-filter-2026-10-19.md D1/D2). A post-filter
         # on purpose: ``lookup_reverse`` is a content-pinned anchor, and filtering a
         # computed result changes no modelled algorithm.
@@ -1995,7 +2000,11 @@ class SetEngine:
         exclusions over-grants: under ``define viewer: [user:*] but not banned`` with
         a ``user:*`` grant and ``mallory`` banned, ``lookup_reverse`` is the
         ``('user', '...')`` marker with mallory excluded, and ``result_keys`` alone is
-        ``set()``."""
+        ``set()``.
+
+        A key is ``(type, name, predicate)``, but ``check`` takes
+        ``(subject_predicate, subject_type, subject_name, ...)``: for a key ``(t, n, p)``
+        call ``check(p, t, n, ...)``."""
         require_instance('SetEngine.result_keys', 'res', res, SetLookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): TK139 review,
         # ``docs/tk139-lookup-reverse-exclusions-2026-10-13.md``.

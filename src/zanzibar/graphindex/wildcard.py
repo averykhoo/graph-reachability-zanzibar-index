@@ -866,8 +866,10 @@ class WildcardIndex:
         ``editor`` operand of ``viewer: editor but not banned`` without the
         ``but not`` applied."""
         # Provenance (moved out of the docstring, TK169): the BL-2 leaf-name fence; spec
-        # deviations 2026-08-21b. Matches the set engine and the oracle on undeclared
-        # names; writes are fenced by RuleSet.apply / SetEngine.add_tuple. Internal
+        # deviations 2026-08-21b. Matches the oracle on undeclared
+        # names (False); the set engine and Store refuse them since TK185
+        # (UndeclaredTypeOrRelation), and this index stays lenient (pinned:
+        # tests/test_tk185_read_refusals.py::test_wildcard_index_stays_lenient); writes are fenced by RuleSet.apply / SetEngine.add_tuple. Internal
         # readers that probe leaf names (_EvalContext.leaf_check / leaf_stars) enter via
         # _check_internal below the fence.
         s_type, s_name, o_type, o_name = subject_type, subject_name, object_type, object_name  # TK123 item 7

@@ -363,3 +363,26 @@ def test_tk137_messages_keep_their_version():
     assert (info.value.accepted_through, info.value.refused_since) == ('0.0.4', '0.0.5')
     assert 'saved by zanzibar-index 0.0.4 or earlier' in str(
         PersistedSchemaRefused('x', info.value))
+
+
+#: caller shapes that are not an iterable of (type, relation) pairs, as passed to
+#: ``ensure_schema`` on a store whose row already exists (TK305)
+NOT_PAIRS = {'triple': [['doc', 'viewer', 'x']], 'bare-string': 'doc', 'dict': {'doc': 'viewer'}}
+
+
+@pytest.mark.parametrize('name', sorted(NOT_PAIRS))
+def test_ensure_schema_checks_the_callers_shapes_on_an_existing_row(engine, name):
+    """``ensure_schema`` runs ``require_shapes`` BEFORE it looks at the row, so a caller's
+    malformed shapes raise the same class on an existing store as on a fresh one, never
+    ``SchemaMismatch`` (TK305)."""
+    bad = NOT_PAIRS[name]
+    with Session(engine) as s:
+        with pytest.raises(Exception) as fresh:
+            ensure_schema(s, 'fresh', TEXT, bad)
+    with Session(engine) as s:
+        Store(s, 'ok', schema=TEXT, object_wildcard_shapes=GOOD)
+    with Session(engine) as s:
+        with pytest.raises(Exception) as existing:
+            ensure_schema(s, 'ok', TEXT, bad)
+    assert not isinstance(fresh.value, SchemaMismatch)
+    assert type(existing.value) is type(fresh.value), (name, fresh.value, existing.value)

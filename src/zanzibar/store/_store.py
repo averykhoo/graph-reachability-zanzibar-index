@@ -1191,7 +1191,11 @@ class Store:
 
         Read a result before the next write: ids are database row ids, which are never
         reused; an id whose node a later write removed raises ``StaleLookupIds`` (a
-        ``KeyError``)."""
+        ``KeyError``).
+
+        A key is ``(type, name, predicate)``, but ``check`` takes
+        ``(subject_predicate, subject_type, subject_name, ...)``: for a key ``(t, n, p)``
+        call ``check(p, t, n, ...)``."""
         require_instance('Store.result_keys', 'res', res, LookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         return self._node_keys(res.node_ids, 'node_ids') | set(res.implicit_keys)
 
