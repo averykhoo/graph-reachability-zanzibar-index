@@ -420,7 +420,7 @@ def test_legal_lookups_still_answer(world):
     rev = se.lookup_reverse('viewer', 'doc', '1')
     assert ('user', 'alice', '...') in se.result_keys(se.filter_result(rev, 'user', '...'))
     # ... and on a FORWARD result (objects only) the same filter matches nothing, where
-    # Store.lookup(relation='...') refuses (documented asymmetry, TK305)
+    # Store.lookup(relation='...') refuses (documented asymmetry, TK-305)
     none = se.filter_result(se.lookup('...', 'user', 'alice'), 'doc', '...')
     assert not (none.node_ids or none.markers or none.excluded_node_ids
                 or none.implicit_keys)

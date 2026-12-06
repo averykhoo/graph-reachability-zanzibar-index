@@ -366,7 +366,7 @@ def test_tk137_messages_keep_their_version():
 
 
 #: caller shapes that are not an iterable of (type, relation) pairs, as passed to
-#: ``ensure_schema`` on a store whose row already exists (TK305)
+#: ``ensure_schema`` on a store whose row already exists (TK-305)
 NOT_PAIRS = {'triple': [['doc', 'viewer', 'x']], 'bare-string': 'doc', 'dict': {'doc': 'viewer'}}
 
 
@@ -374,7 +374,7 @@ NOT_PAIRS = {'triple': [['doc', 'viewer', 'x']], 'bare-string': 'doc', 'dict': {
 def test_ensure_schema_checks_the_callers_shapes_on_an_existing_row(engine, name):
     """``ensure_schema`` runs ``require_shapes`` BEFORE it looks at the row, so a caller's
     malformed shapes raise the same class on an existing store as on a fresh one, never
-    ``SchemaMismatch`` (TK305)."""
+    ``SchemaMismatch`` (TK-305)."""
     bad = NOT_PAIRS[name]
     with Session(engine) as s:
         with pytest.raises(Exception) as fresh:
