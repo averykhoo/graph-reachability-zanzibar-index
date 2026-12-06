@@ -4,12 +4,14 @@ id: TK-306
 title: 'CORRESPONDENCE §7: declare the un-widened ttuStarFree a standing model-scope limit (split from TK-277)'
 brief: docs-only HONEST entry; check ~line 1213 first; run verify.sh lean after (anchors)
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-11-20a
 created: 2026-11-20
-moved: 2026-11-20a
-updated: 2026-11-20a
+moved: 2026-12-05c
+updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
 ---
 
 CORRESPONDENCE §7: declare the un-widened ttuStarFree a standing model-scope limit (split from TK-277).
@@ -30,3 +32,6 @@ The owed small HONEST piece of TK-277, split out at the 2026-11-20a re-rank befo
 - TK-277 (its body and Log)
 
 ## Log
+
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: CORRESPONDENCE section 7.6 states the un-widened ttuStarFree as a standing limit; 3 compiler anchors pinned (5bdd6f9)
+  residual risk: RISK-12

@@ -82,3 +82,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** hypothesis profile registration is process-global; the NO_REUSE half still catches it
 - **control:** individual: individual: subprocess case per module, verifier note in commit a28a396
 - **from:** TK-146, session 2026-12-05c
+
+## RISK-12: Graph/set agreement on star-tupleset TTU stores rests on tests, not proof
+
+- **affects:** proof claims about the graph index
+- **why not eliminated:** widening W4Fragment.ttuStarFree is the parked 4-prime plan
+- **control:** individual: individual: CORRESPONDENCE.md section 7.6 names the gap and the resume point
+- **from:** TK-306, session 2026-12-05c
