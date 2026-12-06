@@ -110,3 +110,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** replay is one fixed shape, boolean-corpus exclusions rely on the random walk
 - **control:** individual: individual: the replay tripwire plus the 7/16 rate recorded in the machine docstring
 - **from:** TK-145, session 2026-12-05c
+
+## RISK-16: fuzz run on push unseen in CI
+
+- **affects:** next push
+- **why not eliminated:** push not yet allowed
+- **control:** reduce: watcher on pushed SHA must report gate AND fuzz runs
+- **from:** TK-308, session 2026-12-05c
