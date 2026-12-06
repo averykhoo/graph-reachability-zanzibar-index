@@ -79,11 +79,11 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   `PASSED` (+ a fuzz sweep for an algorithm change); see "Running things" below and
   [`docs/gate-runbook.md`](docs/gate-runbook.md). `tests/` runs THROUGH `verify.sh`; bare
   `pytest tests/` is fine while iterating, but it is not the gate.
-- **Fast check per commit, full gate per batch and before every push (DEC-33).** Commit a
+- **Fast check per commit; full gate before every push (DEC-33, DEC-34).** Commit a
   row locally once the tests of the modules it touches pass (plus `lean` if `*.md`/Lean
-  changed); the message says "fast-checked" and names them. Full phased gate once per batch
-  and before every push; at once for algorithm changes (+ fuzz), locking/PG, `verify.sh`,
-  floors or goldens. A red check is said and left, never committed as assurance.
+  changed); the message says "fast-checked" and names them. No gate owed per batch: gate at
+  an integration after a large change, then push; at once for algorithm changes (+ fuzz),
+  locking/PG, `verify.sh`, floors or goldens. A red check is said and left, never committed as assurance.
   ⚠ Editing `*.md` stales the `lean` verdict, and edits to `tasks/`, `HANDOFF.md` or any
   other file in `gate_status.py::CODE_SCOPE_MD_KEEP` stale the tiles too (`docs/README.md` §7):
   write the session records FIRST, then gate, then commit.

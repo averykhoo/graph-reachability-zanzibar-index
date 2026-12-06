@@ -41,3 +41,5 @@ Done when: the machine's catch rate under G1 and M1 is measured over >= 8 runs w
 - `tests/test_lookup_hypothesis.py` (LookupSurfaceMachine, the ci profile).
 
 ## Log
+
+- 2026-12-05c (claude-code/claude-opus-5-5): escalated: planner->fable, 5 calls (batch 2 arbiter, .scratch/2026-12-05c/batch2-lead/arbiter.md; rulings PROVISIONAL)
