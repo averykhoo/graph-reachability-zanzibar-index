@@ -3,12 +3,12 @@ type: Task
 id: TK-308
 title: 'CI: run fuzz.yml on push with a haiku or scripted babysitter, never scheduled (DEC-22)'
 brief: CI config change of its own; push trigger, no schedule; the watcher covers the fuzz run (DEC-22)
-pri: NEXT
+pri: NOW
 state: open
 deps: []
 source: session 2026-11-24a
 created: 2026-11-24
-moved: 2026-11-24a
+moved: 2026-12-05c
 updated: 2026-12-05c
 ---
 
