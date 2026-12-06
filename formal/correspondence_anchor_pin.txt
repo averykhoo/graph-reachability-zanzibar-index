@@ -442,14 +442,17 @@ src/zanzibar/schema/boolean.py::_plan_leaves	py:function	23d2140675589b71
 src/zanzibar/schema/boolean.py::_stratify	py:function	eccd06ed659a1351
 src/zanzibar/schema/boolean.py::compile_boolean_schema	py:function	761048fe4b635630
 src/zanzibar/schema/boolean.py::compute_taint	py:function	c01980829eb94c8d
+src/zanzibar/schema/compiler.py::UnprovenExtensionWarning	py:class-shell	8e1aceb1407963f7
 src/zanzibar/schema/compiler.py::_emit_expr	py:function	db08e02cdae37f90
 src/zanzibar/schema/compiler.py::_node_removal_fence	py:function	8c24cefe7d661fbb
 src/zanzibar/schema/compiler.py::_reject_doubly_bridged_shapes	py:function	f1cebb71b7ac4183
 src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope	py:function	475b1cf2df6b43dc
 src/zanzibar/schema/compiler.py::_self_seed_table	py:function	1f58c3f12cd36552
 src/zanzibar/schema/compiler.py::_validate_ttu_tuplesets	py:function	879aecdea897ed76
+src/zanzibar/schema/compiler.py::_warn_unproven_extensions	py:function	d6a96522683a8b14
 src/zanzibar/schema/compiler.py::compile_ruleset	py:function	8d92ba943d4a9141
 src/zanzibar/schema/compiler.py::derive_schema_info	py:function	f471bcfc92e5c67a
+src/zanzibar/schema/compiler.py::unproven_extensions	py:function	dce9f3b1d7b60fc0
 src/zanzibar/schema/compiler.py::wildcard_userset_restriction_shapes	py:function	6e05d44c7ea9d53e
 src/zanzibar/schema/errors.py::AdmissionRejected	py:class-shell	33c52efa7008ca0e
 src/zanzibar/schema/errors.py::CyclicDerivedDependency	py:class-shell	aca87cb4394eebcc
