@@ -106,7 +106,7 @@ import os
 from hypothesis import HealthCheck, Phase, assume, given, settings, strategies as st
 
 from tests.oracle import Oracle, OracleTuple
-from tests.test_lookup_hypothesis import _CORPORA, _corpus
+from tests.test_lookup_hypothesis import _CORPORA, _GRAPH_ABSENT_CORPORA, _corpus
 from tests.test_lookup_oracle import _Gate
 
 # Same profiles as tests/test_hypothesis.py / tests/test_lookup_hypothesis.py
@@ -127,8 +127,9 @@ settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'ci'))
 # ---------------------------------------------------------------------------
 
 def _backend_checks(gate):
-    """(name, check_fn) for every backend: the graph index + both set engines."""
-    return ([('graph', gate.graph.widx.check)]
+    """(name, check_fn) for every backend: the graph index (when the schema is one it
+    takes; ``gate.graph is None`` for a graph-refused fixture, TK-311) + both set engines."""
+    return (([('graph', gate.graph.widx.check)] if gate.graph is not None else [])
             + [(side.name, side.se.check) for side in gate.sets])
 
 
@@ -274,6 +275,68 @@ def test_iia_control_no_flip_when_shape_witness_interned():
 
 
 # ---------------------------------------------------------------------------
+# 2b. Graph-refused corpus (TK-311 Confluence): set engines vs oracle, probe sabotaged
+# ---------------------------------------------------------------------------
+
+_CONFLUENCE_EXTRA = ('...', 'user', 'alice', 'member', 'organization', 'org1')
+
+
+def test_iia_graph_refused_confluence_runs_set_side_and_catches_a_flip(monkeypatch):
+    """The Confluence fixture is graph-refused (``CyclicDerivedDependency``; TK-312 lifts
+    it), so IIA runs on the two set engines only -- and the probe must still FIRE there.
+
+    Positive pin: ``gate.graph is None`` and the backends are exactly the two set sides.
+    Honest run: zero violations over a nonzero checked count. Sabotage (kept permanently):
+    one set engine's ``check`` is made to flip every answer once the extra is applied; the
+    probe must then report violations naming that backend. Observed 2026-12-06 with the
+    flip armed: ``violations`` non-empty, every entry from the sabotaged set side.
+
+    Sabotage (2026-12-06, literal): (1) dropping the ``allow_graph_absent`` handling in
+    ``test_iia_hypothesis`` (``graph_absent = False``) -> ``zanzibar.schema.errors.
+    CyclicDerivedDependency: derived relations form a dependency cycle: [('page',
+    'can_view')]`` at ``boolean.py:738``, ``1 failed`` (the original TK-311 red).
+    (2) probe weakened to ``if after != after:`` -> this test fails with
+    ``AssertionError: sabotaged set engine flip was NOT caught``, ``1 failed``.
+    Restored, 4 passed under seeds 1-6.
+    """
+    schema, owc, pool = _corpus('atlassian_confluence')
+    gate = _Gate(schema, owc, pool, allow_graph_absent=True)
+    try:
+        assert gate.graph is None
+        assert [n for n, _ in _backend_checks(gate)] == [s.name for s in gate.sets]
+        accepted, violations, checked = _iia_probe(gate, _CONFLUENCE_EXTRA)
+        assert accepted and checked > 0 and not violations, violations
+
+        armed = {'on': False}
+        gate2 = _Gate(schema, owc, pool, allow_graph_absent=True)
+        try:
+            victim = gate2.sets[0]
+            real = victim.se.check
+
+            def flipping(*q):
+                ans = real(*q)
+                return (not ans) if armed['on'] else ans
+
+            monkeypatch.setattr(victim.se, 'check', flipping)
+            real_apply = gate2.apply
+
+            def arm_after_apply(*a, **k):
+                ok = real_apply(*a, **k)
+                armed['on'] = True
+                return ok
+
+            monkeypatch.setattr(gate2, 'apply', arm_after_apply)
+            accepted, violations, checked = _iia_probe(gate2, _CONFLUENCE_EXTRA)
+            assert accepted and checked > 0
+            assert violations, 'sabotaged set engine flip was NOT caught'
+            assert {v[0] for v in violations} == {victim.name}
+        finally:
+            gate2.close()
+    finally:
+        gate.close()
+
+
+# ---------------------------------------------------------------------------
 # 3. Hypothesis leg: IIA over drawn (corpus, base store, extra tuple)
 # ---------------------------------------------------------------------------
 
@@ -294,7 +357,8 @@ def _iia_cases(draw):
 
 @given(case=_iia_cases())
 def test_iia_hypothesis(case):
-    """IIA over Hypothesis-drawn states of the four fixed-gate corpora.
+    """IIA over Hypothesis-drawn states of the five fixed-gate corpora (graph-refused
+    ones, ``_GRAPH_ABSENT_CORPORA``, run on the set engines only).
 
     Draws a base store and one extra tuple, applies the base through the lockstep
     ``_Gate`` (skipping tuples admission rejects -- a rejection is a correct refusal,
@@ -314,8 +378,14 @@ def test_iia_hypothesis(case):
     """
     corpus, base, extra = case
     schema, owc, pool = _corpus(corpus)
-    gate = _Gate(schema, owc, pool)
+    # TK-311/TK-312: a graph-refused corpus (the Confluence model) runs set engines vs oracle
+    # only, the same mechanism as tests/test_lookup_hypothesis.py::LookupSurfaceMachine.
+    # The refusal is a POSITIVE pin (below), so TK-312 landing makes this red until
+    # ``_GRAPH_ABSENT_CORPORA`` is emptied, and a corpus never silently loses the graph.
+    graph_absent = corpus in _GRAPH_ABSENT_CORPORA
+    gate = _Gate(schema, owc, pool, allow_graph_absent=graph_absent)
     try:
+        assert (gate.graph is None) == graph_absent, corpus
         applied = [raw for raw in base if gate.apply('add', raw)]
         accepted, violations, checked = _iia_probe(gate, extra)
         assume(accepted)        # rejected extra: correct refusal, nothing to claim
