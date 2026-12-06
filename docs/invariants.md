@@ -124,3 +124,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** a kwarg touches about eight public signatures and is additive later
 - **control:** reduce: documented in configuration reference and PYPI_README sentence
 - **from:** TK-313, session 2026-12-05c
+
+## RISK-18: canary R catches only about 3x on one surface; build and gdrive reverse effectively uncovered; set-side timing bimodal
+
+- **affects:** maintainers relying on the canary for perf regressions
+- **why not eliminated:** generous R chosen to avoid noisy reds on shared CI runners
+- **control:** individual: individual: limits stated in docs/tk34-canary-2026-12-07.md; recalibrate from CI ratios when they drift
+- **from:** TK-34, session 2026-12-05c

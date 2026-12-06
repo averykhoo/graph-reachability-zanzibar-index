@@ -41,3 +41,4 @@ Done when: `fuzz.yml` has a `push` trigger and no `schedule`; one push has shown
 - 2026-12-05c (claude-code/claude-opus-5-5): PROVISIONAL coordinator calls: no concurrency cancel on fuzz.yml; only the pytest seeds-differ pin, no extra CI statistics; empty-input fallback (SEEDS/HYPOTHESIS_PROFILE) plus zero-seeds-is-red guard required; CLAUDE.md edit must keep handoff_lint clean.
 - 2026-12-05c (claude-code/claude-opus-5-5): closed: fuzz.yml on push, never scheduled; local proofs done (443020a). CI run on the pushed SHA still owed.
   residual risk: RISK-16
+- 2026-12-05c (claude-code/claude-opus-5-5): CI proof DONE 2026-12-07: pushed c03c0f2, fuzz run 47695584255 SUCCESS on push (about 12 min), 6 seeds 7/19/31/53/71/97 each rc=0 18 passed, GREEN: all seeds; gate 47695584224 SUCCESS. Watcher record .scratch/ci-watch/c03c0f2ae015a208b78c2d531eee31107f4993f5.md.

@@ -5,7 +5,7 @@ aliases: [TK34]
 title: On-push CI check that the graph index is not much slower than brute force (re-scoped from the nightly canary)
 brief: 'owner yes (ASK-13): on-push, never scheduled (DEC-22/23); generous ratio; not a verify.sh phase; sabotage first'
 pri: LATER
-state: open
+state: closed
 size: M
 deps: []
 related: []
@@ -18,6 +18,9 @@ taskpy_created: 2026-08-21b
 taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
 updated: 2026-12-05c
+status: deprecated
+closed: 2026-12-05c
+moved: 2026-12-05c
 ---
 
 `docs/gate-runbook.md:752-762` carries a concrete lightweight proposal: build one fixed store (e.g. `simple` N=8000), time a fixed op mix (K writes, K lookups, K checks), print rates, compare to a recorded baseline with a *generous* threshold (flag only a >2x regression). *"Runs in seconds"*. It sits between grepping test durations (free, noisy) and a full `scale_bench` sweep (accurate, minutes). The decision was left pending and `benchmarks/canary.py` still does not exist.
@@ -52,3 +55,5 @@ No prose was written -- writing it would have been a second home for a rule that
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a: RE-SCOPED on the owner yes (ASK-13). Was: benchmarks/canary.py nightly tripwire against a recorded baseline. Now: an ON-PUSH CI check (never scheduled, DEC-22/DEC-23) that the graph index is not much slower than brute force (DEC-22 bar), e.g. index check/lookup vs the set engine or oracle-style enumeration on one fixed store, with a generous ratio threshold (machine-relative, so no stored baseline to regenerate). The traps still hold: not a verify.sh gate phase (flaky), and sabotage it with a planted slowdown and watch it fire. Kept LATER (proposal said SOMEDAY; NEXT is at its cap of 5). Not implemented this session. Related: TK-228 (the one perf row that might breach the bar).
 - 2026-12-05c (claude-code/claude-opus-5-5): PROVISIONAL coordinator calls: canary lives in its OWN workflow file (.github/workflows/canary.yml, push-triggered), not gate.yml, so a noisy canary cannot block a release via publish.yml; CI proves the alarm with a "! ... --plant-slowdown" step. Ratio R from >=5 local runs, date-recorded; recalibrate after first CI run (OWED).
 - 2026-12-05c (claude-code/claude-opus-5-5): LANDED: benchmarks/canary.py, .github/workflows/canary.yml, tests/test_tk34_canary_workflow.py, docs/tk34-canary-2026-12-07.md. R from 14 dated local runs (2026-12-07): build 300 check 80 lookup 4 reverse 220; planted x2 OK, x10 rc1 CANARY RED. First verifier FAILED (CI import crash would have passed step 2); fixed; re-verify PASS. OWED: first CI run (canary job green, step 2 as expected) and R recalibration from CI ratios. Honest limits in the doc: pins today ratios, does not assert the DEC-22 bar. Row left OPEN for the CI half.
+- 2026-12-05c (claude-code/claude-opus-5-5): closed: on-push canary proven on CI: canary run 47695584216 on c03c0f2 SUCCESS, CANARY OK at x1, planted x10 fired CANARY RED (demorgans reverse 714.94 > R 220, gdrive check 153.98 > R 80); CI ratios match local (check 15.76), no recalibration needed
+  residual risk: RISK-18
