@@ -608,7 +608,9 @@ class _Gate:
         #   graph_reverse_excl           graph lookup_reverse with non-empty excluded_node_ids
         #                                (the subject's own output, so a corroborator only)
         #   set_forward_excl             set-side forward lookup with non-empty
-        #                                excluded_node_ids (counted, not yet asserted anywhere)
+        #                                excluded_node_ids (asserted > 0 per family by
+        #                                tests/test_tk116_oracle_only_setengine.py::
+        #                                test_owc_witness_walk_reaches_forward_exclusions)
         self.set_reverse_neg = 0
         self.set_reverse_neg_graph_joined = 0
         self.graph_reverse_excl = 0

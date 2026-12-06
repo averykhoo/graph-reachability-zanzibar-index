@@ -475,3 +475,43 @@ def test_set_forward_checker_sees_a_tampered_exclusion(tamper):
             _check_set_forward(se, oracle.check, ('...', 'user', 'n1'), gate.objects, res)
     finally:
         gate.close()
+
+
+_FORWARD_EXCL_FAMILIES = ('owc-on-derived', 'owc-expands-onto-leaf')
+_FORWARD_EXCL_SEEDS = (1, 3, 4, 6, 9)
+_FORWARD_EXCL_STEPS = 8
+
+
+@pytest.mark.parametrize('family', _FORWARD_EXCL_FAMILIES)
+def test_owc_witness_walk_reaches_forward_exclusions(family):
+    """TK-148: a seeded set-only walk over an owc witness's whole pool visits states where
+    a forward ``SetEngine.lookup`` marker carries exclusions, and the oracle battery
+    (``_check_set_forward``, S4 exclusion clause) checks every one. The per-family tripwire
+    (``set_forward_excl > 0``) means a pool or walk drift that loses the shape is a red, and
+    a ``lookup`` that drops its exclusions (mutant F1) is a red, in EACH family.
+    Seeds, steps and the reach table: docs/tk148-forward-exclusion-walk-2026-12-06.md.
+
+    Sabotage record: 2026-12-06, F1 = in-process plugin wrapping
+    ``SetEngine.lookup`` (call real, then ``res.excluded_node_ids.clear()``),
+    ``HYPOTHESIS_PROFILE=sabotage --hypothesis-seed=0``: both cases FAILED, rc=1, e.g.
+    ``Failed: lookup/oracle divergence (seed=1): set.lookup('...', 'user', 'n1') [py] vs
+    oracle on viewer doc:n1: set=True oracle=False`` (owc-on-derived) and ``... on view
+    doc:n2: set=True oracle=False`` (owc-expands-onto-leaf). Tripwire alone, no mutant,
+    ``_FORWARD_EXCL_STEPS = 1`` (and again with the blocked/banned tuples dropped from the
+    pool): both FAILED, rc=1, ``AssertionError: TK-148 tripwire (<family>): the walk never
+    reached a forward lookup with exclusions (set_forward_excl=0)``. Control, no mutant:
+    2 passed, rc=0.
+    """
+    from tests.test_lookup_oracle import _run_gate
+    w = next(v for v in WITNESSES if v.family == family)
+    total = 0
+    for seed in _FORWARD_EXCL_SEEDS:
+        gate = _run_gate(w.schema, w.owc, _witness_pool(w), seed, _FORWARD_EXCL_STEPS,
+                         allow_graph_absent=True)
+        assert gate.graph is None
+        total += gate.set_forward_excl
+    assert total > 0, (
+        f'TK-148 tripwire ({family}): the walk never reached a forward lookup with '
+        f'exclusions (set_forward_excl={total}), so a SetEngine.lookup that drops its '
+        f'marker exclusions would stay green here. Do NOT delete this assertion; re-pick '
+        f'seeds/steps (docs/tk148-forward-exclusion-walk-2026-12-06.md).')
