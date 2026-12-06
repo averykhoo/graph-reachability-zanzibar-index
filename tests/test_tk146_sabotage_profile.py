@@ -26,6 +26,15 @@ Sabotage of tests/hypothesis_profiles.py (2026-12-06), literal output, 7 tests:
     "AssertionError: assert 1234567 not in {0, 1107, 3319, 5673, 7111, 390625, ...}"
     (test_sabotage_profile_does_not_replay_stored_failure), plus the five above.
   * Restored (cmp identical): 7 passed in 5.79s.
+CI-env root cause (2026-12-06): with CI / GITHUB_ACTIONS set, hypothesis auto-loads its built-in
+``ci`` profile (database=None, derandomize=True); a ``register_profile`` without ``parent=``
+inherits the profile loaded at that moment, so our ``ci`` lost its database and the replay control
+failed on GitHub Actions ("AssertionError: assert 1234567 in {0, 731, 841, ...}", reproduced locally
+under CI=true GITHUB_ACTIONS=true).  Fix: ``parent=settings.get_profile('default')`` on all three.
+Sabotage under CI=true GITHUB_ACTIONS=true: ``parent=base`` removed -> "1 failed, 6 passed in
+52.12s" (the replay control above); database=None removed + Phase.reuse back in ``sabotage`` ->
+"6 failed, 1 passed in 71.70s" (demo: "assert 1234567 not in {0, 21, 332, 62525, 999999, 1234567,
+...}").  Fixed, same env: 7 passed.
 """
 import os
 import subprocess
