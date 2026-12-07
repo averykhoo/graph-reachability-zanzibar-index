@@ -51,3 +51,36 @@ still demands an `asked:` line in the FROZEN `docs/history/session-log.md` whene
 NEXT or NOW, so a freshly raised NEXT question turns the gate red. Worked around by filing ASK-15
 at LATER. Repo-side fix: teach handoff_lint to read the engine ledger (a TK for this repo), and the
 adoption kit could flag repo lints that read a frozen ledger.
+
+Recurred 2026-12-07 (session 2026-12-07a): ASK-17, raised in chat in 2026-12-05c, sat at NEXT and
+turned `verify.sh lean` red on 062eae8 (`handoff_lint: ... it says asked: none, but ASK-17 sit(s)
+at NEXT or NOW`). Worked around the same way: demoted to LATER (6d6a173) so the push gate could go
+green. The repo-side fix is still owed.
+
+## 2026-12-07: digest text written by `session close` is not checked against the repo's id format
+
+Raised by: owner, 2026-12-07 (session 2026-12-07a, claude-code/claude-opus-5-5 writing it down).
+Recorded as DEC-36.
+
+Owner, verbatim: "we should use lint to catch that earlier in the future". Then: "put this into the
+context engine feedback too with the cited example".
+
+**The cited example.** The 2026-12-05c clean close passed a digest line containing "TK-305 cites" with the hyphen missing (the token `TK` + `305`, run together)
+to `context-engine session close`, which wrote it verbatim into the engine's ledger
+(`docs/ledger/session-log.md`, entry 2026-12-05c, commit f879f63). This repo cites a task as `TK-n`
+(hyphenated); the run-together form is the retired pre-engine form. `context-engine lint` passed the tree. The slip
+surfaced only at the next full gate, about 40 minutes in: `tests-tile:2/4` on 6d6a173 failed
+`tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example` with
+
+    AssertionError: id_prefix 'TK': 1 minted-shape token(s) outside tasks/ resolve to NO task. ...
+    Got [<the run-together token>], first seen at {<token>: '...\docs\ledger\session-log.md'}.
+
+Fixed by hand in 4aadbb5, which cost a third gate run (about 70 minutes) before the push. The same
+slip, in source citations, had already cost a red gate once before (fixed in 7493fa7).
+
+**Suggestion.** The engine knows every id prefix and the shape of a real id. `session close`,
+`task comment` and `context-engine lint` could check free text written into a ledger entry or a
+record for tokens that look like an id but are not one (a retired alias form, a missing hyphen, an
+id that resolves to nothing), and refuse or warn before writing. That moves the check from the end
+of a repo's gate to the moment the text is written. Repo-side, DEC-36 moves the same check into
+`scripts/handoff_lint.py` (fast, run in `lean` and at close).
