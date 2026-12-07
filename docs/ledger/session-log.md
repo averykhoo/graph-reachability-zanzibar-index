@@ -4,10 +4,26 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-07d · kind: open
+## 2026-12-07d · kind: close
 
-- **opened:** 2026-12-07T21:06:44+08:00 by claude-code/claude-opus-5-5
 - **continues:** 2026-12-07c
+- **rows:** none (feedback entry, push)
+- **receipts:**
+  - guards: not run at close: lean runs next on the closed tree (records first, then gate, then
+    push); tiles still covered from b76f5e1 (1124/1124/1124/1123 passed); context-engine lint clean
+  - read: chat context
+  - asked: none raised this session
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner (verbatim): "Also record in context engine feedback that tests on docs probably shouldn't
+    cover the record commits otherwise that breaks the sequencing, and include this specific case as
+    a study". Filed with the 2026-12-07 case study; finding: gate_status keys docs/ledger as
+    lean-only, but test_tasktool reads it.
+  - Owner (verbatim): "Okay do that and push and we should be level with master". Records written
+    first; lean runs next on this closed tree, then the push.
+- **Still owed:**
+  - TK-324 (NOW): fast citation lint + engine-based ask receipts
 - **start head:** fc9bb3b4bad5b9d43e0628d26d86f4d0dacec58f
 
 ---
