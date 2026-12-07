@@ -4,10 +4,34 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-07b · kind: open
+## 2026-12-07b · kind: close
 
-- **opened:** 2026-12-07T13:41:07+08:00 by claude-code/claude-opus-5-5
 - **continues:** 2026-12-07a
+- **rows:** TK-301 (closed, CI half proven on a deleted scratch branch); TK-228 (commented: DEC-37
+  absolute-ms bar); TK-305, TK-309, TK-313 (commented: rulings accepted); TK-324 (promoted NOW)
+- **receipts:**
+  - guards: not run: records and docs only since the COVERED gate on 4aadbb5; fast checks:
+    test_tasktool + test_tk123_no_internal_refs + test_tk301_engine_ref_pin 111 passed, handoff_lint
+    clean, context-engine lint: clean
+  - read: chat context; TK-228, TK-301, TK-305 rows; docs/tk34-canary-2026-12-07.md; batch4
+    rulings.md
+  - asked: none raised this session
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner (verbatim): "okay to all, and we can consider \"not much slower\" in absolute terms, e.g.,
+    some number of milliseconds? scaled to a db query latency?" Recorded as DEC-37: PROVISIONAL
+    rulings accepted; DEC-22 speed bar read in absolute ms vs a DB query.
+  - Owner (verbatim): "yes you can push the broken branch, record the outcome somehow then remove
+    the branch and keep only the record". Done: engine-lint red on G-D10 in CI run 47763867995;
+    branch deleted; TK-301 closed.
+  - TK-324 promoted to NOW (agent call, PROVISIONAL): NEXT held only TK-324 and TK-312, which waits
+    on TK-311.
+- **Still owed:**
+  - TK-228: propose the absolute bar (reference query, multiple), measure on SQLite and PostgreSQL,
+    confirm with the owner
+  - TK-309: claim a compile-time refusal test for AC-3, sabotage it red, verify, set tested, close
+  - push: master is 8 commits ahead of origin (records and docs only); gate before pushing
 - **start head:** 7ba6af58a6cae2658d753ea90ce0d0de773e9d68
 
 ---
