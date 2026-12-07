@@ -727,3 +727,4 @@
 {"at": "2026-12-07T14:41:06+08:00", "session": "2026-12-07b", "actor": "claude-code/claude-opus-5-5", "op": "promote", "id": "TK-324", "path": "tasks/TK-324-handoff-lint-fast-citation-format-check-tk-n.md", "fields": ["pri", "moved", "updated"], "mechanical": false}
 {"at": "2026-12-07T14:41:47+08:00", "session": "2026-12-07b", "actor": "claude-code/claude-opus-5-5", "op": "session.close", "id": "2026-12-07b", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}
 {"at": "2026-12-07T15:05:55+08:00", "session": "2026-12-07c", "actor": "claude-code/claude-opus-5-5", "op": "session.start", "id": "2026-12-07c", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}
+{"at": "2026-12-07T18:56:02+08:00", "session": "2026-12-07c", "actor": "claude-code/claude-opus-5-5", "op": "session.close", "id": "2026-12-07c", "path": "docs/ledger/session-log.md", "fields": ["kind"], "mechanical": false}

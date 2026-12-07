@@ -4,10 +4,28 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-07c · kind: open
+## 2026-12-07c · kind: close
 
-- **opened:** 2026-12-07T15:05:55+08:00 by claude-code/claude-opus-5-5
 - **continues:** 2026-12-07b
+- **rows:** none (gate and push only)
+- **receipts:**
+  - guards: gate on b76f5e1: lean PASSED; conf tiles 251/250/250/250/250 passed; tests tiles
+    1124/1124/1124/1123 passed; gate_status.py VERDICT: the ten-phase gate is COVERED on this tree;
+    context-engine lint: clean; CI: gate, fuzz, canary, docs success
+  - read: chat context
+  - asked: none raised this session
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner (verbatim): "if the push gate is green then push, if not then commit and lmk and we'll
+    just build more stuff". Gate COVERED on b76f5e1, pushed 4aadbb5..b76f5e1; CI green on gate,
+    fuzz, canary, docs.
+  - Owner (verbatim): "laptop was sleeping for a while earlier, you can keep going". The first gate
+    run hung in tests-tile:2/4 across the sleep; the stray pytest was stopped and the last three
+    phases re-run green.
+- **Still owed:**
+  - TK-324 (NOW): fast citation lint + engine-based ask receipts
+  - TK-228: propose and measure the absolute ms bar; TK-309: AC-3 compile-time claim
 - **start head:** 3650b5303eb0cd672840ab50c4a6f5d80c120a70
 
 ---
