@@ -9,7 +9,7 @@ deps: []
 source: session 2026-11-24a
 created: 2026-11-24
 moved: 2026-12-03a
-updated: 2026-12-05c
+updated: 2026-12-07a
 ---
 
 Claim the criteria in `docs/criteria.md` (AC-1..AC-6, all `planned`, owner-accepted in DEC-22) with existing tests, and move each row to `tested` only once a claiming test has been seen red with the behaviour broken (FRAMEWORK P7, `docs/sabotage-procedure.md`).
@@ -36,3 +36,4 @@ Done when: every AC-1..AC-6 row is `tested` with a `Claimed by` file, each move 
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): stays NEXT, #1; do after TK-146 (hypothesis replay would fake its sabotage catches).
 - 2026-12-05c (claude-code/claude-opus-5-5): escalated: planner->fable, 6 calls. PROVISIONAL rulings (ruled_by fable arbiter, recorded by claude-code/claude-opus-5-5): witness store yes (+converse control); quickstart keeps schema, one prose sentence; strict = env var ZANZIBAR_STRICT_SCOPE only (per process, not per store); strict preempting CyclicDerivedDependency accepted (pin non-strict order); AC-3 reword is an OWNER question, AC-3 NOT set tested meanwhile; one commit per AC. Plan: .scratch/2026-12-05c/batch4-lead/plan.md
 - 2026-12-05c (claude-code/claude-opus-5-5): Landed 533ab4f (marker, [guards] tests, AC-1/2/4/5/6 tested after sabotage red) and 0f5221d (AC-3 markers, AC-3 still planned). Verdict .scratch/2026-12-05c/batch4-lead/verdict-309.md. Remaining: AC-3 wording owner question (criteria say refused at parse time; positive derived recursion is refused at compile by the graph and served by the set engine; TK-312/TK-320 move this ground); then set AC-3 tested after its red. Full gate owed. Single next action: raise the AC-3 question to the owner.
+- 2026-12-07a (claude-code/claude-opus-5-5): AC-3 reworded per DEC-35 (owner, ASK-17): "refused when the graph index is built from it, with a reason, never answered wrongly". Status stays planned: claimed so far are parse refusals (tk114, p23) and the set-engine-serves half (tk116); the compile-time half (graph refuses derived recursion with CyclicDerivedDependency) has no criterion("AC-3") claim yet. Single next action: mark a compile-time refusal test for AC-3, sabotage the refusal and see it red, verify independently, then `criterion set AC-3 --status tested` and close TK-309.

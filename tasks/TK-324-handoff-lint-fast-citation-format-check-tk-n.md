@@ -1,0 +1,30 @@
+---
+type: Task
+id: TK-324
+title: 'handoff_lint: fast citation-format check (TK-n resolves) and engine-based ask receipts'
+brief: Describe a bad token, never spell one; keep test_tasktool as backstop; sabotage the lint red first
+pri: NEXT
+state: open
+deps: []
+source: session 2026-12-07a
+created: 2026-12-07
+moved: 2026-12-07a
+updated: 2026-12-07a
+---
+
+Move the citation-format check into a fast lint (DEC-36): every task-id-shaped token outside `tasks/` must be written `TK-n` and resolve to a known task, checked by `scripts/handoff_lint.py` so it runs in `verify.sh lean` (about a minute in), by hand before a commit that writes prose or ledger text, and at the clean close. Today the check lives only in `tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`, which runs in `tests-tile:2/4`; keep it there as the backstop.
+
+Also owed in the same script: `_ASKED_RECEIPT` still reads the FROZEN `docs/history/session-log.md`, so any ask at NEXT/NOW reddens `lean` (ASK-15, ASK-17 were demoted to dodge it). Point it at the engine's ask-raised stamp.
+
+Done when: a planted run-together id in a tracked `.md` turns `handoff_lint` red (sabotage seen, literal output in the docstring/commit), the frozen-ledger receipt check reads the engine's state, `test_tasktool` still passes, gate green.
+
+## Traps
+- A sabotage record must DESCRIBE an unresolvable token, never spell one: a spelled token reddens the pin forever (it happened twice on 2026-12-07a, ledger and DEC-36).
+- The known-id set must include engine ids (`TK-n`) and the legacy task.py ids and aliases; build it from the engine, not filenames.
+
+## Read first
+- `scripts/handoff_lint.py` (`_ASKED_RECEIPT`)
+- `tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`
+- `docs/context-engine-feedback.md` (2026-12-06 frozen-ledger entry; 2026-12-07 id-format entry)
+
+## Log

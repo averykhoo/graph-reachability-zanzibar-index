@@ -84,3 +84,20 @@ record for tokens that look like an id but are not one (a retired alias form, a 
 id that resolves to nothing), and refuse or warn before writing. That moves the check from the end
 of a repo's gate to the moment the text is written. Repo-side, DEC-36 moves the same check into
 `scripts/handoff_lint.py` (fast, run in `lean` and at close).
+
+Recurred the same day, worse (2026-12-07a): writing DEC-36 itself, the agent's context line
+spelled the bad token out again, and `record new` stamped and committed it at once (075b532). The
+test went red on the decision file, and a stamped body cannot lose text: re-filing it as a fresh
+decision was refused by lint G-W7 (an op line may never be deleted, and its record may never go),
+so the only repair was `record correct` inserting `[-]` inside the token (b675806). Two more
+asks follow from this:
+- **Check before stamping, not after.** `record new`, `ask answer`, `task comment` and `session close`
+  write append-only or near-permanent text. An id-shape check (the same one suggested above) belongs
+  in those ops, before the stamp and the auto-commit, since a slip there is permanent.
+- **A documented repair for a stamped slip.** `record correct` can only insert. A bracketed
+  insertion happened to break this token, but a wrong id, a wrong number or a leaked secret cannot
+  be fixed that way. A "strike" correction (the text kept but marked, e.g. `~~TK…~~[TK-…]`, with
+  the scan told to ignore struck text) or an explicit supersede that may also redact would give
+  one.
+Owner, verbatim, on asking how to avoid this: "Btw how can this be avoided next time? Is it a
+context engine thing? Should it be put into feedback".
