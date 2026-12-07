@@ -3,13 +3,13 @@ type: Task
 id: TK-324
 title: 'handoff_lint: fast citation-format check (TK-n resolves) and engine-based ask receipts'
 brief: Describe a bad token, never spell one; keep test_tasktool as backstop; sabotage the lint red first
-pri: NEXT
+pri: NOW
 state: open
 deps: []
 source: session 2026-12-07a
 created: 2026-12-07
-moved: 2026-12-07a
-updated: 2026-12-07a
+moved: 2026-12-07b
+updated: 2026-12-07b
 ---
 
 Move the citation-format check into a fast lint (DEC-36): every task-id-shaped token outside `tasks/` must be written `TK-n` and resolve to a known task, checked by `scripts/handoff_lint.py` so it runs in `verify.sh lean` (about a minute in), by hand before a commit that writes prose or ledger text, and at the clean close. Today the check lives only in `tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`, which runs in `tests-tile:2/4`; keep it there as the backstop.
