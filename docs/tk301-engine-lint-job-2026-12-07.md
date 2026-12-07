@@ -42,3 +42,23 @@ engine installed from the pinned ref into a fresh venv), on a `git clone` of HEA
 - An earlier clone of an uncommitted-promotion HEAD reds with `G-W5 tasks: NOW holds 0`: lint also checks the board.
 - OWED: the CI half (job green on master, red on a corrupted record in CI). Not proven here: Python 3.13 on the runner.
 - Output: .scratch/2026-12-05c/batch3-lead/docker301.out (gitignored); the quoted lines above are the record.
+
+## CI half: proven 2026-12-07 (session 2026-12-07b, first-hand READ)
+
+Owner grant, verbatim: "yes you can push the broken branch, record the outcome somehow then remove
+the branch and keep only the record".
+
+- Green on master: engine-lint SUCCESS on c03c0f2 (gate run 47695584224) and on 4aadbb5 (gate run 47742493274).
+- Red on a corrupted record: commit 5a2facbb3706318b7e545078d3f90f0191e7fe66, parent 4aadbb5 (origin/master),
+  changing one word in DEC-34's stamped body ("skip the gate" -> "skip the tests"; nothing else). Pushed to the
+  scratch branch `scratch/tk301-corrupt-record`; gate.yml dispatched on it by hand (push triggers are master-only):
+  run https://github.com/averykhoo/graph-reachability-zanzibar-index/actions/runs/47763867995, conclusion failure.
+  Jobs: engine-lint failure (step "context-engine lint", exit 1); lean, conf 1-5, tests 1-4 success. The engine-lint
+  log, lines 288-289, verbatim:
+
+      G-D10 docs/decisions/DEC-34-skip-the-gate-when-no-push-is-needed-gate-and.md: body above `## Amendments` changed since it was stamped (with logged corrections undone, it no longer matches the words as typed). Remedy: restore the original text from git (`git log -p` on the file); record a change with `context-engine record amend`, a fix with `context-engine record correct`
+      ##[error]Process completed with exit code 1.
+
+  The red is for the right reason (G-D10, the stamped-body guard), on the Python 3.13 runner.
+- The branch was deleted after the run, as granted; the run and its logs stay on GitHub (retention permitting), and
+  this section is the record. The corrupted commit was never on master.
