@@ -9,7 +9,7 @@ deps: []
 source: session 2026-11-20a
 created: 2026-11-20
 moved: 2026-12-05c
-updated: 2026-12-05c
+updated: 2026-12-07b
 status: deprecated
 closed: 2026-12-05c
 ---
@@ -35,3 +35,4 @@ TK-185 verifier notes: small HONEST cleanups left by the 0.1.3 batch (independen
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): LATER -> NEXT (#3 after TK-309, TK-148). A backend asymmetry ('...' lookup filter) plus a WildcardIndex.check comment claiming parity is AC-4/AC-6 honesty; S.
 - 2026-12-05c (claude-code/claude-opus-5-5): closed: five verifier notes resolved: items 1,5 documented/decided, 2,3 text fixes, 4 fixed with test
   residual risk: none
+- 2026-12-07b (claude-code/claude-opus-5-5): DEC-37 (owner): items 1 (document and pin the lookup-filter asymmetry) and 5 (expand message left as is) are accepted.
