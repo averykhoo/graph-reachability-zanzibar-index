@@ -4,10 +4,35 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-07a · kind: open
+## 2026-12-07a · kind: close
 
-- **opened:** 2026-12-07T09:33:32+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-05c
+- **rows:** ASK-17 (answered DEC-35, closed); DEC-36 (owner, recorded; bracketed correction); TK-309
+  (open: AC-3 reworded, compile-time claim owed); TK-324 (filed NEXT)
+- **receipts:**
+  - guards: gate_status.py on 4aadbb5: VERDICT: the ten-phase gate is COVERED on this tree (10
+    phases PASSED, gate_status rc=0); after it, records only: test_tasktool +
+    test_tk123_no_internal_refs 109 passed, handoff_lint clean, context-engine lint: clean
+  - read: orient (compact hook), TK-309 show, docs/criteria.md, docs/context-engine-feedback.md
+  - asked: ASK-17 raised in chat (answered this session)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner (verbatim): "cpu is free, gate and push if we're not halfway through something". Batch 4
+    gated COVERED on 4aadbb5 and pushed; CI green on gate, fuzz, canary, docs.
+  - Two gate reds on the way: lean (frozen-ledger asked lint vs ASK-17 at NEXT; ASK-17 demoted) and
+    tests-tile:2/4 (run-together task id in the 2026-12-05c ledger entry; fixed 4aadbb5).
+  - ASK-17 answered (DEC-35): AC-3 reworded to "refused when the graph index is built from it". AC-3
+    stays planned until a compile-time refusal test claims it.
+  - DEC-36 (owner): catch citation-format slips with a fast lint, filed as TK-324; the same slip got
+    into DEC-36 itself and was repaired by record correct.
+  - Engine feedback filed: id-shape check before stamping, a repair path for stamped slips,
+    frozen-ledger lint recurrence.
+- **Still owed:**
+  - TK-309: claim a compile-time refusal test for AC-3, sabotage it red, verify, set tested, close
+  - TK-324: fast citation lint + engine-based ask receipts in handoff_lint
+  - owner review of PROVISIONAL rulings (ASK-17 demotion, TK-305/313/309 fable rulings); TK-301,
+    TK-228 owner questions as before; d6d25ba and this close unpushed (records only)
 - **start head:** f879f6347edd38be4332c08ea1891a66bc833099
 
 ---
