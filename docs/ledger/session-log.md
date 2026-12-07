@@ -36,7 +36,7 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
   - CI red on bf0c050 fixed (5df67af, dea6ee0): hypothesis auto-loaded its derandomized CI profile,
     so repo profiles lost the example DB and every past fuzz.yml multi-seed sweep repeated one
     seed's examples; profiles now parent on default.
-  - Fast checks missed two citation slips the gate caught (TK107 docstring, TK305 cites);
+  - Fast checks missed two citation slips the gate caught (TK107 docstring, TK-305 cites);
     test_tasktool + no_internal_refs now run on every commit.
   - Owner stop (verbatim): Don't start any new tasks, token quota has reset, just finish up what you
     were doing and we can stop at a good junctire. Batch 4 (817f69d..556e13e) is committed locally,
