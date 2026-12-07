@@ -101,3 +101,54 @@ asks follow from this:
   one.
 Owner, verbatim, on asking how to avoid this: "Btw how can this be avoided next time? Is it a
 context engine thing? Should it be put into feedback".
+
+## 2026-12-07: record commits and the gate's freshness keys fight over sequencing (case study)
+
+Raised by: owner, 2026-12-07 (session 2026-12-07c, claude-code/claude-opus-5-5 writing it down).
+
+Owner, verbatim, on seeing a record-only commit (the session close) need a re-gate before it could be
+pushed: "Hold on so of the record commit breaks lean but I need to update lean in a record isn't that
+something that will never reconcile". Then: "Also record in context engine feedback that tests on docs
+probably shouldn't cover the record commits otherwise that breaks the sequencing, and include this
+specific case as a study".
+
+**Principle (owner).** Checks that run over docs should not cover the record commits the procedures
+themselves make (session start, comments, close), or the procedures cannot be sequenced: every record
+written after a gate re-opens the gate.
+
+**Case study, 2026-12-07 (first-hand READ).**
+1. Session 2026-12-07a opened with `session start`, which writes the ledger stub, so the stub was committed
+   (062eae8) before gating, to gate exactly the commit to be pushed.
+2. Gate on 062eae8: `lean` red. `scripts/handoff_lint.py` (run inside `lean`) read the frozen pre-engine
+   ledger for an `asked:` receipt for ASK-17 at NEXT; worked around by demoting ASK-17 (6d6a173).
+3. Gate on 6d6a173: `tests-tile:2/4` red, about 40 minutes in. `tests/test_tasktool.py::
+   test_shipped_config_is_measured_not_an_example` scans every tracked `.md` for task-id-shaped tokens, and
+   the previous session's CLOSE entry in `docs/ledger/session-log.md` held a run-together id. A record
+   written by `session close` reddened a pytest tile.
+4. Fixed (4aadbb5), third gate green, pushed. Later records (ASK-17 answer, DEC-36, DEC-37, row comments,
+   two more closes) were fast-checked and committed; gated as b76f5e1 and pushed.
+5. The 2026-12-07c close was then written AFTER that push, as the procedures order it (close last). Pushing
+   it needed `lean` again, because any markdown change moves the tree id `lean` is keyed on
+   (`scripts/gate_status.py`, `t2a`). One more lean run (about 4 minutes) settled it, since gate results
+   live in the untracked `.gate-runs/ledger.tsv`: it does reconcile, but only because nothing records the
+   gate inside the tree.
+
+**What makes it fragile.**
+- The repo's freshness model says engine writes are prose: `scripts/gate_status.py` keys `docs/ledger/` and
+  `context.toml` to `t2a` only, with the comment "No collected test reads either". Step 3 shows a collected
+  test does read them (the token scan walks every `.md`). So a record commit can turn a pytest tile red
+  while `gate_status` still reports the tiles as covered: the freshness key and the check's real inputs
+  disagree.
+- `session close` is both the last step of a session and a commit; a push gated before it is never on
+  exactly HEAD, and a close written before the gate must carry a receipt for a gate that has not run yet
+  (the receipt regex accepts "not run").
+
+**Suggestions.**
+- Engine/framework: say which checks may read records. Record-shape checks belong in `context-engine lint`
+  (fast, and run on every record write); repo tests should not scan the engine's own records, or the repo
+  should key them as code. A record commit should then need lint only, never a test tile.
+- Engine: let `session close` (and `session start`) be gate-neutral by construction, e.g. a documented
+  "records-only" push path that requires lint clean and the code-scoped gate still covered, instead of the
+  full phase set re-keyed on prose.
+- Repo side (this repo): TK-324 moves the token scan into `handoff_lint` (inside `lean`, keyed to `t2a`), so
+  the check's input and its freshness key agree; the remaining tile-side copy is the backstop.
