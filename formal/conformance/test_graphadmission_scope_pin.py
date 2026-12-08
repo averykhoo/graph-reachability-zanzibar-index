@@ -1,5 +1,10 @@
 """**The `GraphAdmission` SCOPE pin -- the other half of the headline premise, classified.**
 
+**UPDATE 2026-12-08 (TK-312): `strat` is MIXED. LOUD 12, MIXED 2, SILENT 0.** Positive
+recursion through derived relations is ADMITTED (least fixpoint), so only a cycle through a
+`but not` subtrahend is refused. The admitted half is shadowed by `computedOrDirect` (TTU
+loop) or `directArmsBare` (userset loop), one probe each in `SHADOWED`.
+
 **UPDATE 2026-09-26 (TK106): `ttuDirect` is LOUD. LOUD 13, MIXED 1, SILENT 0.** The user
 decided boolean tuplesets are refused, as OpenFGA refuses them: a relation used as a TTU
 tupleset must be direct-only, and both parsers refuse anything else at parse time
@@ -74,7 +79,9 @@ Probe output, literal (`graphadmission_scope_probes.py` inputs, 2026-09-24):
 
     wf/dotted-relation-name: RAISED ValueError: relation 'a.b': '.' is reserved for compiled leaf predicates and cannot appear in a declared relation name
     nodup/duplicate-define: RAISED ValueError: duplicate relation definition: doc#viewer
-    strat/derived-cycle: RAISED SchemaError: recursion through negation: relations depend on themselves through a "but not" subtrahend, ...: doc#a -> doc#a (TK-312, 2026-12-08: re-measured; a POSITIVE derived cycle is now ADMITTED)
+    strat/derived-cycle: RAISED SchemaError: recursion through negation: relations depend on themselves through a "but not" subtrahend, ...: doc#a -> doc#a (TK-312, 2026-12-08: re-measured)
+    strat/positive-cycle-ttu: ADMITTED (TK-312, 2026-12-08); w4 failures ('computedOrDirect',)
+    strat/positive-cycle-userset: ADMITTED (TK-312, 2026-12-08); w4 failures ('directArmsBare',)
     ttuDirect/untainted-tupleset-computed: RAISED UnsupportedByGraphIndex: relation doc#view: tupleset 'parent' has computed/rewritten arms; ...
     ttuDirect/derived-tupleset: ADMITTED (strata=2)
     matchDecl/undeclared-computed-ref: ADMITTED (strata=0)
@@ -187,13 +194,20 @@ GRAPHADMISSION_SCOPE: dict[str, dict[str, str]] = {
             "The dependency graph among DERIVED relations is acyclic, so Kahn layering "
             "succeeds (`Spec/Stratify.lean::Stratifiable`)."
         ),
-        "classification": "LOUD",
+        "classification": "MIXED",
+        "shadowed_by": "computedOrDirect|directArmsBare",
         "evidence": "src/zanzibar/schema/parser.py::_validate_stratified_negation",
         "note": (
-            "Since TK-312 (2026-12-08) only a cycle through a `but not` subtrahend is refused "
-            "(positive recursion is solved as a least fixpoint). The parser raises `SchemaError` "
-            "(a `ValueError`); `src/zanzibar/schema/boolean.py::_stratify` raises "
-            "`CyclicDerivedDependency` for a hand-built AST."
+            "LOUD sub-case: since TK-312 (2026-12-08) a cycle through a `but not` subtrahend "
+            "is still refused (the parser raises `SchemaError`, a `ValueError`; "
+            "`src/zanzibar/schema/boolean.py::_stratify` raises `CyclicDerivedDependency` for "
+            "a hand-built AST). SILENT sub-case: a POSITIVE derived cycle is ADMITTED (solved "
+            "as a least fixpoint), which `Spec/Stratify.lean::Stratifiable` does not allow. "
+            "Every such input also fails a `W4Fragment` field: a TTU loop fails "
+            "`computedOrDirect`, a `[T#p]` userset loop fails `directArmsBare` (a loop of "
+            "computed refs alone is refused at parse time, ASK-1), so the joint premise still "
+            "excludes it; hence the pair in `shadowed_by` (REASONED in general, MEASURED on "
+            "one probe each)."
         ),
     },
     "ttuDirect": {
@@ -423,7 +437,8 @@ def test_every_scope_row_is_well_formed(field):
     if cls == "MIXED":
         assert "LOUD" in row.get("note", "") and "SILENT" in row.get("note", ""), (
             f"{field} is MIXED; its note must name the LOUD and the SILENT sub-case")
-        assert row.get("shadowed_by") in _W4_FIELDS, (
+        assert row.get("shadowed_by", "").split("|") and all(
+            f in _W4_FIELDS for f in row.get("shadowed_by", "").split("|")), (
             f"{field} is MIXED but `shadowed_by` ({row.get('shadowed_by')!r}) does not name a "
             f"W4Fragment field. A MIXED row must say what keeps its SILENT half out of the "
             f"joint premise, or that it does not -- in which case it is a headline gap.")
@@ -444,13 +459,14 @@ def test_every_scope_row_is_well_formed(field):
 def test_the_classification_ratio_is_the_finding():
     """LOUD 10 / MIXED 2 / SILENT 2 (2026-09-24), then LOUD 12 / MIXED 2 / SILENT 0 when
     ASK-1 (2026-09-26) made `matchDecl` and `ranked` refusals, then LOUD 13 / MIXED 1 /
-    SILENT 0 when TK106 (2026-09-26) made `ttuDirect` a parse-time refusal. A row that
+    SILENT 0 when TK106 (2026-09-26) made `ttuDirect` a parse-time refusal, then LOUD 12 /
+    MIXED 2 when TK-312 (2026-12-08) admitted positive derived cycles (`strat`). A row that
     changes class has to come here and say so; see the module docstring for what each
     number means."""
     counts = {c: 0 for c in _VALID_CLASSIFICATIONS}
     for row in GRAPHADMISSION_SCOPE.values():
         counts[row["classification"]] += 1
-    assert counts == {"LOUD": 13, "MIXED": 1, "SILENT": 0}, (
+    assert counts == {"LOUD": 12, "MIXED": 2, "SILENT": 0}, (
         f"GraphAdmission classification moved: {counts}. The SILENT rows are the unreported "
         f"part of every headline theorem's premise; a change here changes that sentence.")
 
@@ -552,7 +568,7 @@ def test_mixed_silent_half_is_shadowed_by_w4fragment(label):
     from zanzibar.schema import w4_fragment_report
     field = _field_of(label)
     assert GRAPHADMISSION_SCOPE[field]["classification"] == "MIXED"
-    assert SHADOWED[label] == GRAPHADMISSION_SCOPE[field]["shadowed_by"]
+    assert SHADOWED[label] in GRAPHADMISSION_SCOPE[field]["shadowed_by"].split("|")
     assert _expected(label) == "ADMITTED", f"{label} is not a SILENT-half probe"
     if label in SCHEMA_PROBES:
         report = w4_fragment_report(SCHEMA_PROBES[label][0])

@@ -58,6 +58,26 @@ SCHEMA_PROBES: dict[str, tuple[str, tuple, str]] = {
           define parent: [doc]
           define a: [user] but not a from parent
         """, (), "SchemaError"),
+    # The POSITIVE derived cycles TK-312 (2026-12-08) made ADMITTED (the `strat` row is MIXED
+    # because of them; `Spec/Stratify.lean::Stratifiable` demands acyclic derived deps).
+    # The first is the schema the probe above used to be (here `x` is declared, so it is not
+    # a dangling reference): the `but not` subtracts `x`, not `a`, so the loop is positive.
+    # Each fails a `W4Fragment` field (see SHADOWED): a cycle of derived relations needs a
+    # non-computed edge, since an all-computed cycle is refused at parse time (ASK-1), and
+    # the source of that edge is a derived relation with a from-clause or a userset arm.
+    "strat/positive-cycle-ttu": ("""
+        type user
+        type doc
+          define parent: [doc]
+          define x: [user]
+          define a: ([user] but not x) or a from parent
+        """, (), "ADMITTED"),
+    "strat/positive-cycle-userset": ("""
+        type user
+        type doc
+          define x: [user]
+          define viewer: [user, doc#viewer] but not x
+        """, (), "ADMITTED"),
     # Both `ttuDirect` probes are refused at PARSE time since TK106 (2026-09-26, user
     # decision: refuse boolean tuplesets, as OpenFGA does) by
     # `src/zanzibar/schema/parser.py::_validate_tuplesets_direct`, message "tupleset must be direct".
@@ -250,7 +270,15 @@ STORE_PROBES: dict[str, tuple[str, object, str]] = {
 #: (TK106): `ttuDirect` is LOUD now, the probe is refused at parse time, so there is no
 #: SILENT half left to shadow. (The reasoning still holds of the unchecked schema: a
 #: derived tupleset taints its container, whose `.ttu` leaf `computedOrDirect` bans.)
+#: `strat` (2026-12-09, TK-312): a positive derived cycle fails `computedOrDirect` when the
+#: loop runs through a TTU target and `directArmsBare` when it runs through a `[T#p]`
+#: userset arm; neither field alone covers both, so the row's `shadowed_by` names the pair
+#: (`a|b`) and each probe is checked against the one it fails. MEASURED on the two probes
+#: (`w4_fragment_report`: ttu -> ('computedOrDirect',), userset -> ('directArmsBare',));
+#: REASONED in general (see the comment above `strat/positive-cycle-ttu`).
 SHADOWED: dict[str, str] = {
+    "strat/positive-cycle-ttu": "computedOrDirect",
+    "strat/positive-cycle-userset": "directArmsBare",
     "storeValid.derived/userset-subject-on-derived-direct-arm": "directArmsBare",
     "storeValid.derived/bare-subject-beside-a-userset-restriction": "directArmsBare",
 }

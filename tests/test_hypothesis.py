@@ -911,8 +911,21 @@ def test_tk126_new_detector_control():
     """Instrument control for ``_is_tk126_new``: it flags every schema TK126 newly serves
     (``tests/test_tk126_ttu_target_name_collision.py::SERVED`` minus ``C_cross``) and does
     NOT flag ``C_cross``, which compiled before TK126 too."""
-    from tests.test_tk126_ttu_target_name_collision import SERVED
-    got = {n: _is_tk126_new(parse_schema_ast(s)) for n, s in SERVED.items()}
+    from tests.test_tk126_ttu_target_name_collision import RECURSIVE_SERVED, SERVED
+    # The detector is the PRE-TK126 name test, so it cannot flag a schema served only since
+    # TK-312 (positive recursion through a boolean relation): there the TTU sits INSIDE the
+    # derived relation, not in an untainted one, and no I5 leaf-rule name collision arises.
+    # Those are excluded by DERIVATION (a non-empty compiled ``sccs``), not by a typed list:
+    # the exclusion must equal ``RECURSIVE_SERVED`` exactly, so a new recursive schema or a
+    # mislabelled one turns this red.
+    recursive = {n for n, s in SERVED.items()
+                 if parse_openfga_schema(s).compiled.sccs}
+    assert recursive == set(RECURSIVE_SERVED), recursive
+    got = {n: _is_tk126_new(parse_schema_ast(s)) for n, s in SERVED.items()
+           if n not in recursive}
+    # ...and the detector must say so: pin it False on each recursive schema rather than
+    # dropping them unchecked.
+    assert all(_is_tk126_new(parse_schema_ast(SERVED[n])) is False for n in recursive)
     assert got.pop('C_cross') is False
     assert got and all(got.values()), got
 
