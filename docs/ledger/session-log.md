@@ -4,9 +4,32 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-08a · kind: open
+## 2026-12-08a · kind: close
 
-- **opened:** 2026-12-08T11:01:37+08:00 by claude-code/claude-opus-5-5
+- **rows:** ASK-15 (answered, DEC-39, ruled by claude-code/claude-opus-5-5 on owner delegation);
+  ASK-16 (answered, DEC-38)
+- **receipts:**
+  - guards: not run
+  - read: orient; task list; task show ASK-15, ASK-16, TK-323; engine lint: clean
+  - asked: ASK-15, ASK-16 raised in chat
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+  - pushed: 75009f8: the 2026-12-07d close, pushed on the owner's instruction so origin matches
+    master; lean ran first per the 2026-12-07d close digest (not re-checked here)
+- **summary** (the owner digest):
+  - ASK-16 owner (verbatim): "similarly unsure, but you can just follow the docs" -> DEC-38:
+    confluence-administrators gets no edit right on existing pages, as built in TK-323.
+  - ASK-15 delegated (owner unsure; saw a label + plugin "archived" stamp, not native) -> DEC-39
+    PROVISIONAL, my call: space archiving only; the plugin stamp changes no permissions, so nothing
+    to model. Review and accept when you can.
+  - Owner on the 75009f8 flag (verbatim): "i told a session to push the close so we're up to date
+    with master, i don't really like having a hanging local commit since that means another session
+    on another machine might think something is still ongoing"
+  - Owner chose not to push this session's commits (asked in chat); they stay local.
+- **Still owed:**
+  - push: this session's record commits are local (owner chose not to push now); the next push
+    carries them after lean
+  - DEC-39 is PROVISIONAL: owner review, then decision accept
 - **start head:** 75009f8c31558cc7729e76b6a922a297f4d114f1
 
 ---
