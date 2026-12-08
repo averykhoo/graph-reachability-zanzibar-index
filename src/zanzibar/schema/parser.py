@@ -588,8 +588,8 @@ def _validate_ast_consistency(ast: SchemaAST, declared_types=None) -> None:
       OpenFGA's self-referential boolean flag) makes no such edge and stays legal. A
       DERIVED cycle through a TTU target or a userset restriction is not caught here: if a
       step on it is inside a ``but not`` subtrahend, `_validate_stratified_negation`
-      refuses it at parse (TK114); otherwise `_stratify` refuses it on the graph only
-      (`CyclicDerivedDependency`).
+      refuses it at parse (TK114); otherwise it is POSITIVE recursion, which the graph solves as a least fixpoint
+      (`TK-312`; `_stratify` is the second line behind this check).
 
     Every dangling-reference message contains ``undeclared relation`` and every cycle
     message ``depend on themselves``; `tests/genswarm.py::REJECTION_WITNESSES` matches on
@@ -774,8 +774,9 @@ def _validate_stratified_negation(ast: SchemaAST) -> None:
     restriction ``[T#p]`` / ``[T:*#p]``. An edge is NEGATIVE when its node sits anywhere
     inside the subtract of a ``but not``, at any depth. A schema with a cycle through a
     negative edge is refused. Positive recursion (``viewer: [user] or viewer from parent``,
-    ``member: [user, group#member] but not banned``) stays legal; the graph still refuses
-    a DERIVED one at compile (`_stratify`).
+    ``member: [user, group#member] but not banned``) stays legal, and the graph solves a
+    DERIVED one as a least fixpoint (`TK-312`; `_stratify` refuses a negative one a second
+    time, for a hand-built AST).
 
     Runs after `_validate_ast_consistency` and `_validate_tuplesets_direct`, so every
     reference is declared. Every message contains ``recursion through negation``. The

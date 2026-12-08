@@ -43,16 +43,21 @@ SCHEMA_PROBES: dict[str, tuple[str, tuple, str]] = {
           define viewer: [user]
           define viewer: [user]
         """, (), "SchemaError"),
-    # A derived cycle through a TTU TARGET. Until ASK-1 (2026-09-26) this was the
-    # same-type `a: b but not x`, `b: a but not x`; the parser now refuses that as a
-    # reference cycle before `_stratify` runs, so only a TTU target still reaches it.
+    # A derived cycle THROUGH a `but not` subtrahend, here via a TTU TARGET. Until ASK-1
+    # (2026-09-26) this was the same-type `a: b but not x`, `b: a but not x`. Until TK-312
+    # (2026-12-08) it was `a: ([user] but not x) or a from parent`, a POSITIVE recursion
+    # (the `but not` subtracts `x`, not `a`) that `_stratify` refused as
+    # `CyclicDerivedDependency`; TK-312 solves positive recursion as a least fixpoint, so
+    # that schema is ADMITTED now (`tests/test_tk312_scc_cascade.py`). Only negation INSIDE
+    # the loop is still refused, at PARSE time (`_validate_stratified_negation`, TK114), so
+    # the recorded class is `SchemaError`; `_stratify` refuses it a second time for a
+    # hand-built AST (`CyclicDerivedDependency`, `tests/test_tk312_stratify.py`).
     "strat/derived-cycle": ("""
         type user
         type doc
-          define x: [user]
           define parent: [doc]
-          define a: ([user] but not x) or a from parent
-        """, (), "CyclicDerivedDependency"),
+          define a: [user] but not a from parent
+        """, (), "SchemaError"),
     # Both `ttuDirect` probes are refused at PARSE time since TK106 (2026-09-26, user
     # decision: refuse boolean tuplesets, as OpenFGA does) by
     # `src/zanzibar/schema/parser.py::_validate_tuplesets_direct`, message "tupleset must be direct".

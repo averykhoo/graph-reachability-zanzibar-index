@@ -234,17 +234,22 @@ def test_parse_boolean_fga_schemas_compile_for_graph(load_fga_schema, fga_file):
         parse_openfga_schema(schema, enable_boolean=False)
 
 
-@pytest.mark.parametrize("fga_file", sorted(GRAPH_REFUSED))
-def test_graph_refused_fga_files_are_boolean_and_refused(load_fga_schema, fga_file):
-    """TK-311: a fixture the graph index refuses by design is a boolean fixture (it is in the
-    derived set above, so no boolean assertion silently skips it), it still PARSES for the
-    set engine side (the checked parse is the same call with the graph refusal raised at
-    compile), and the refusal is the registered one -- a POSITIVE pin, never an xfail."""
-    assert fga_file in BOOLEAN_FGA_FILES
-    schema = load_fga_schema(fga_file)
-    parse_schema_ast(schema)                       # the DSL parses; only the graph compile refuses
-    with pytest.raises(GRAPH_REFUSED[fga_file]):
-        parse_openfga_schema(schema)
+def test_graph_refused_fga_files_are_boolean_and_refused(load_fga_schema):
+    """TK-311, reshaped by TK-312: a fixture the graph index refuses by design is a boolean
+    fixture (it is in the derived set above, so no boolean assertion silently skips it), it
+    still PARSES for the set engine side, and the refusal is the registered one -- a POSITIVE
+    pin, never an xfail. The registry is EMPTY since TK-312 lifted the one refusal
+    (``confluence.fga``, positive recursion), and an empty ``parametrize`` would be a skip
+    (the gate takes zero skips), so this is ONE test that loops the registry and pins that
+    the lifted fixture now compiles."""
+    assert GRAPH_REFUSED == {}, 'a new graph-refused fixture needs its own positive pin here'
+    for fga_file, error in GRAPH_REFUSED.items():
+        assert fga_file in BOOLEAN_FGA_FILES
+        schema = load_fga_schema(fga_file)
+        parse_schema_ast(schema)                   # the DSL parses; only the graph compile refuses
+        with pytest.raises(error):
+            parse_openfga_schema(schema)
+    assert 'confluence.fga' in COMPILING_BOOLEAN_FGA_FILES      # the lifted refusal compiles
 
 
 def test_boolean_fga_files_is_derived_not_hardcoded():

@@ -693,7 +693,8 @@ def witness(sw) -> tuple[dict, frozenset]:
     if 'self_ttu' in sw:
         if split:
             # Self-TTU over the untainted r11: `r2` (over the tainted r1) would make
-            # `r2 -> r2` a DERIVED dependency cycle (`derived_star` keeps that refusal).
+            # `r2 -> r2` a positive recursion through a derived relation (legal since TK-312, but not
+            # what this switch is for).
             ast[('doc', 'r11')] = Union((Direct((Restriction('user', '...', False),)),
                                          TTU('r11', 'parent2')))
         else:
@@ -906,19 +907,12 @@ REJECTION_WITNESSES: tuple[Rejection, ...] = (
         frozenset(),
         ValueError,
         DANGLING_REFERENCE),
-    Rejection(
-        # A derived cycle through a TTU TARGET. Until ASK-1 (2026-09-26) this witness was
-        # the same-type computed cycle `a: (...) or b`, `b: [user] and a`; the parser now
-        # refuses that one first ('depend on themselves'), so `_stratify` is reached only
-        # through a TTU target.
-        'cyclic-derived-dependency',
-        _REJ_HEAD + ('type doc\n  relations\n'
-                     '    define blk: [user]\n'
-                     '    define parent: [doc]\n'
-                     '    define a: ([user] but not blk) or a from parent\n'),
-        frozenset(),
-        CyclicDerivedDependency,
-        'dependency cycle'),
+    # TK-312 (2026-12-08): the witness 'cyclic-derived-dependency' (a derived cycle through a
+    # TTU target, `a: ([user] but not blk) or a from parent`) is RETIRED: that is POSITIVE
+    # recursion, which the graph now compiles and solves as a least fixpoint, so it is no longer
+    # a refusal. Recursion through a `but not` subtrahend is refused at PARSE for every
+    # backend (`_validate_stratified_negation`), so no checked schema reaches the stratifier's
+    # own refusal any more.
 )
 
 

@@ -609,8 +609,9 @@ Tainted relations compile ahead-of-time into:
   targeting the leaves;
 * an **executable plan** per relation (closure-composed callables, short-circuiting; the
   star fold is lifted rule-for-rule from the set engine's `MemberSet` algebra);
-* **strata** — a topo order over derived dependencies (recursion through a boolean
-  relation is a compile error).
+* **strata** — a topo order over derived dependencies (a positive recursive group of
+  derived relations is one unit solved as a least fixpoint; recursion through a `but not`
+  subtrahend is a compile error).
 
 The **delta processor** (`src/zanzibar/graphindex/processor.py`) consumes the closure's own transactional
 outbox (`DeltaOutbox`) and maintains, per derived relation: materialised **derived

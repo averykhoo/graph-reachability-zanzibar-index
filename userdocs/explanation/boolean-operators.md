@@ -201,13 +201,13 @@ The operators make writes more expensive, while reads stay bounded:
 
 A check on a derived relation reads one edge probe plus one residue row.
 
-## Why recursion through them is refused
+## Which recursion through them is refused
 
 Recursion is normal in schemas. `define viewer: [user] or viewer from parent` makes a
 document's viewers include the viewers of its folder, its folder's folder, and so on, and
 nested groups (`define member: [user, group#member]`) are the same idea. With `and` and
-`but not` in the loop, there are two cases, and the library refuses both, for different
-reasons.
+`but not` in the loop, there are two cases: recursion through the subtracted side is
+refused, and recursion through the kept side or through `and` is accepted.
 
 ### Recursion through the subtracted side
 
@@ -260,19 +260,16 @@ define parent: [folder]
 define viewer: ([user] or viewer from parent) but not blocked
 ```
 
-This one has a clear meaning: viewers inherit down the folder tree, and at every level
-the blocked users of that folder are removed. The set engine evaluates it. The graph index
-cannot: `viewer` is derived, and a derived relation is computed from layers below it that
-are already final, but this one depends on itself, so it belongs to no layer. Since a
-{py:class}`zanzibar.Store` maintains a graph index, it refuses the schema with
-{py:exc}`zanzibar.CyclicDerivedDependency`. A standalone
-{py:class}`zanzibar.setengine.SetEngine` accepts it. The same holds for recursion through
-either side of an `and`, such as a group whose `member` is
+This one has a clear meaning, and it is accepted: viewers inherit down the folder tree, and
+at every level the blocked users of that folder are removed. The recursion only ever adds
+members, so the answer is the smallest set of viewers that satisfies the definition, on any
+data, including a folder that is its own parent. Both backends compute it: the set engine
+by evaluating it on demand, the graph index by solving each group of mutually recursive
+derived relations as a unit and keeping the result up to date as tuples change. The same
+holds for recursion through either side of an `and`, such as a group whose `member` is
 `[user, group#member] and verified`.
 
 ```python
-from zanzibar import CyclicDerivedDependency
-
 POSITIVE = """
 model
   schema 1.1
@@ -284,20 +281,18 @@ type folder
     define viewer: ([user] or viewer from parent) but not blocked
 """
 
-try:
-    Store(Session(engine), "positive", schema=POSITIVE)
-    refused = False
-except CyclicDerivedDependency:
-    refused = True
-print(refused)  # -> True
+store = Store(Session(engine), "positive", schema=POSITIVE)
+store.add_tuple("user:alice", "viewer", "folder:top")
+store.add_tuple("folder:top", "parent", "folder:mid")
+store.add_tuple("folder:mid", "parent", "folder:leaf")
+print(store.check("user:alice", "viewer", "folder:leaf"))  # -> True
+store.add_tuple("user:alice", "blocked", "folder:mid")
+print(store.check("user:alice", "viewer", "folder:mid"))  # -> False
+print(store.check("user:alice", "viewer", "folder:leaf"))  # -> False
 ```
 
-The usual rewrite recurses on a plain relation and applies the operator once, on top:
-
-```text
-define viewer_base: [user] or viewer_base from parent
-define viewer: viewer_base but not blocked
-```
-
-This is not the same schema; the differences, and the inheriting-block variant, are worked
-through in [Rewrite a refused schema shape](../how-to/rewrite-refused-shape.md#recursion-through-and-or-but-not).
+The block on `folder:mid` also removes access further down, because `leaf` inherits from
+`mid`, and `mid` no longer has it. Putting the recursion in a plain relation and applying the
+operator once on top is a different schema (the block then applies only at the folder you
+ask about); write it only when that is what you mean. See
+[Rewrite a refused schema shape](../how-to/rewrite-refused-shape.md#recursion-through-a-but-not-subtrahend).

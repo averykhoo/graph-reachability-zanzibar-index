@@ -238,16 +238,13 @@ written.
   subtracted instead:
   `define blocked: [user] or blocked from parent` then
   `define viewer: [user] but not blocked`.
-- **No recursion through `and` or `but not` at all**, when the schema is compiled (by a
-  {py:class}`zanzibar.Store` or by {py:func}`zanzibar.parse_openfga_schema`). A relation
-  that reaches itself through a relation using one
-  of these operators, such as
-  `define viewer: ([user] or viewer from parent) but not blocked`, parses but is refused
-  when compiled, with {py:exc}`zanzibar.CyclicDerivedDependency` (a `ValueError`, not a
-  `SchemaError`). The usual rewrite recurses on a plain relation and applies the operator
-  on top: `define viewer_base: [user] or viewer_base from parent` then
-  `define viewer: viewer_base but not blocked`. This is not the same schema: `blocked`
-  then applies only at the object queried, not at every folder above it.
+- **Recursion through the base of `and` or `but not` is accepted.** A relation that reaches
+  itself through a relation using one of these operators, such as
+  `define viewer: ([user] or viewer from parent) but not blocked`, compiles, and the graph
+  index solves it as the smallest set that satisfies the rule. Only recursion through the
+  right-hand side of a `but not` is refused (the previous item).
+  {py:exc}`zanzibar.CyclicDerivedDependency` (a `ValueError`, not a `SchemaError`) is the
+  same refusal raised from a hand-built schema AST, which skips the parser's check.
 
 ```python
 from zanzibar import CyclicDerivedDependency, SchemaError
@@ -263,7 +260,8 @@ print(refusal("type user\ntype doc\n  relations\n    define viewer: [usr]"))  # 
 print(refusal("type user\ntype doc\n  relations\n    define viewer: [user] or editor"))  # -> 'SchemaError'
 print(refusal("type user\ntype doc\n  relations\n    define a: [user]\n    define b: [user]\n    define c: [user]\n    define viewer: a or b and c"))  # -> 'SchemaError'
 print(refusal("type user\ntype doc\n  relations\n    define a: [user]\n    define b: [user]\n    define c: [user]\n    define viewer: (a or b) and c"))  # -> 'accepted'
-print(refusal("type user\ntype folder\n  relations\n    define parent: [folder]\n    define blocked: [user]\n    define viewer: ([user] or viewer from parent) but not blocked"))  # -> 'CyclicDerivedDependency'
+print(refusal("type user\ntype folder\n  relations\n    define parent: [folder]\n    define blocked: [user]\n    define viewer: ([user] or viewer from parent) but not blocked"))  # -> 'accepted'
+print(refusal("type user\ntype folder\n  relations\n    define parent: [folder]\n    define viewer: [user] but not viewer from parent"))  # -> 'SchemaError'
 ```
 
 ## Wildcards

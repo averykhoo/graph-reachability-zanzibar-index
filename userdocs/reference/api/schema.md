@@ -60,7 +60,8 @@ documented here under its top-level name.
    relations, maintained by the graph index's delta processor; with
    ``enable_boolean=False`` the first such operator raises
    :py:exc:`~zanzibar.UnsupportedByGraphIndex` instead. A cycle among derived relations
-   raises :py:exc:`~zanzibar.CyclicDerivedDependency`. ``declared_types`` (the schema's
+   through a ``but not`` subtrahend raises :py:exc:`~zanzibar.CyclicDerivedDependency`; a
+   positive cycle is solved as a least fixpoint. ``declared_types`` (the schema's
    ``type`` lines) changes only the wording of a later admission refusal.
 ```
 

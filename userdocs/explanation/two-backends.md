@@ -286,10 +286,12 @@ A few schemas are evaluated by the set engine but refused by the graph index. A
 {py:class}`zanzibar.Store` needs the graph index, so it refuses them too; a standalone set
 engine accepts them.
 
-- A relation that recurses through `and` or `but not`, such as a group whose `member`
-  relation is `[user, group#member] but not banned`, is refused with
-  {py:exc}`zanzibar.CyclicDerivedDependency`.
-  [How `and` and `but not` work](boolean-operators.md) explains why, and what to write
+- A relation that recurses through the subtracted side of a `but not`, such as a group whose
+  `banned` relation is defined through `member` in
+  `define member: [user, group#member] but not banned`, is refused with
+  {py:exc}`zanzibar.SchemaError` (and {py:exc}`zanzibar.CyclicDerivedDependency` for a
+  hand-built schema AST). Recursion through the kept side or through `and` is accepted by
+  both. [How `and` and `but not` work](boolean-operators.md) explains why, and what to write
   instead.
 - Some combinations of `and` / `but not` with the wildcard extensions, such as a
   `[group:*#member]` restriction where `group#member` itself uses `but not`, are refused

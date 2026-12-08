@@ -308,7 +308,19 @@ KNOWN_SUBSUMED = {'ttu_chain_three_hop', 'custom_roles', 'demorgans_law_1', 'dem
 #: KNOWN_SUBSUMED (see there). The machinery stays: the next fixture landing that makes two
 #: others cover only each other needs it, and `test_masked_groups_are_really_masked` stays
 #: red-capable for any group parked here.
-MASKED_PAIRS: dict = {}
+#:
+#: NON-EMPTY again since TK-312 (2026-12-08): lifting the Confluence refusal put `confluence.fga`
+#: into this census (it was skipped as graph-refused), and `confluence`, `jira`,
+#: `boolean_wildcards` and `demorgans_reverse` then each scored fully covered by the others.
+#: Measured 2026-12-08 (`.scratch/2026-12-08b/probe_sub.py`, RAN): dropping the four TOGETHER
+#: loses 0 features and 16 pairs; every proper subset containing `confluence` also loses pairs
+#: (2 with `boolean_wildcards`, 3 with `demorgans_reverse`, 2 with `jira`, 10 with
+#: `boolean_wildcards` + `jira`, 8 with `demorgans_reverse` + `jira`), and the subsets without it
+#: lose none: `confluence` is the pivot. The guard is the Confluence fixture's own row table.
+MASKED_PAIRS: dict = {
+    frozenset({'boolean_wildcards', 'confluence', 'demorgans_reverse', 'jira'}):
+        'tests/test_tk311_atlassian_fixtures.py::test_confluence_row_counts',
+}
 _MASKED_MEMBERS = frozenset().union(*MASKED_PAIRS) if MASKED_PAIRS else frozenset()
 #: DECIDED, NOT WIDER (2026-11-21a, DEC-21) -- the fixture-TRIPLE question. Its board
 #: row, TK-255 (alias P11), is retired: no row tracks it, by decision, and this block is

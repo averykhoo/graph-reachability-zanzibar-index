@@ -211,7 +211,9 @@ def test_parity_grid_has_no_leaf_targets_when_leaf_families_is_empty(load_fga_sc
     is empty so both BL-2 layers are no-ops and the grid stays byte-identical to
     the pre-extension grid -- no dotted target can appear ('.' is reserved in
     declared relation names, so any dotted relation in a grid IS a leak of the
-    extension's scope)."""
+    extension's scope). (The degrade used to be a positive derived cycle; TK-312,
+    2026-12-08, SERVES that, so the degrading schema is now a wildcard userset over a
+    derived relation, a graph scope refusal.)"""
     untainted = load_fga_schema('wildcards.fga')
     pe = ParityEngine(untainted, object_wildcard_shapes=OBJECT_WC, grid_cap=20)
     try:
@@ -220,20 +222,14 @@ def test_parity_grid_has_no_leaf_targets_when_leaf_families_is_empty(load_fga_sc
     finally:
         pe.close()
 
-    # A derived cycle through a TTU target. Until ASK-1 (2026-09-26) this was the
-    # same-type `a: [user] but not b`, `b: [user] but not a`, now a PARSE refusal on
-    # every backend; only the graph's stratifier refuses this one.
-    cyclic = '''
-        type user
-        type doc
-          relations
-            define blk: [user]
-            define parent: [doc]
-            define a: ([user] but not blk) or a from parent
-    '''
-    pe3 = ParityEngine(cyclic, grid_cap=20)              # graph degrades to 3-way
+    # A graph SCOPE refusal the set engines serve: a wildcard userset `[group:*#active]` over
+    # the derived `group#active`. (Until TK-312 this was a derived cycle through a TTU target,
+    # `a: ([user] but not blk) or a from parent`, which the graph now solves as a fixpoint.)
+    from tests.test_blind_audit_regressions import _CYCLIC_SET_SCHEMA
+    pe3 = ParityEngine(_CYCLIC_SET_SCHEMA, grid_cap=20)  # graph degrades to 3-way
     try:
         assert pe3.graph is None and pe3.leaf_families == frozenset()
+        assert pe3.graph_drop_reason.startswith('UnsupportedByGraphIndex')
         assert all('.' not in q[3] for q in pe3._grid())
     finally:
         pe3.close()

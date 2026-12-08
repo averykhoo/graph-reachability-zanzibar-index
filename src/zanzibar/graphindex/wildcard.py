@@ -165,6 +165,10 @@ class WildcardIndex:
         # ``DeltaProcessor`` built over this facade registers itself; otherwise one is
         # built on first need from ``SchemaInfo.compiled``.
         self._self_read_proc: DeltaProcessor | None = None
+        # TK-312: the reflexive derived reads in flight, so a data cycle through a
+        # positive recursion (page:a parent page:b, page:b parent page:a) re-enters as
+        # False instead of recursing without end (the oracle's lowlink guard in miniature).
+        self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
 
     @property
     def processor_writes(self) -> bool:
@@ -1148,8 +1152,18 @@ class WildcardIndex:
         proc = self._read_processor()
         from .processor import _EvalContext
         plan = proc.compiled.plans[(o_type, relation)]
-        ctx = _EvalContext(proc, o_type, o_name, reflexive=True)
-        return bool(plan.check_fn(ctx, (s_pred, s_type, s_name)))
+        # In-progress guard (TK-312): a positive recursion over a data cycle re-enters
+        # this evaluation for the same question. Path-based, nothing cached: the
+        # re-entrant answer is False, the least-fixpoint reading.
+        guard = (s_pred, s_type, s_name, relation, o_type, o_name)
+        if guard in self._derived_read_active:
+            return False
+        self._derived_read_active.add(guard)
+        try:
+            ctx = _EvalContext(proc, o_type, o_name, reflexive=True)
+            return bool(plan.check_fn(ctx, (s_pred, s_type, s_name)))
+        finally:
+            self._derived_read_active.discard(guard)
 
     def _check_fenced(self, subject_predicate: str | EllipsisType, s_type: str, s_name: str,
                       relation: str, o_type: str, o_name: str, *, reflexive: bool) -> bool:
@@ -1428,13 +1442,21 @@ class WildcardIndex:
         return out
 
     def _derived_reverse_candidates(self, relation: str, o_type: str,
-                                    o_name: str) -> set[tuple[str, str, str]]:
+                                    o_name: str, _seen: set | None = None
+                                    ) -> set[tuple[str, str, str]]:
         """A SUPERSET of the userset subjects whose membership in the derived
         ``(o_type, o_name, relation)`` the self-relation can change (TK144): the target
         itself, plus -- per plan leaf, both polarities -- every userset member of the
         operand under the self-relation (untainted operands exactly, derived ones
-        recursively; strata bound the recursion). A userset whose own node no operand
+        recursively). Strata bound the recursion EXCEPT through a recursive SCC (TK-312),
+        where a data cycle revisits a target: ``_seen`` holds the ``(relation, type, name)``
+        targets already walked in this call tree, and a revisit adds nothing (the walk in
+        progress already collects its candidates). A userset whose own node no operand
         reaches answers exactly as without the self-relation, i.e. as the residue says."""
+        seen = set() if _seen is None else _seen
+        if (relation, o_type, o_name) in seen:
+            return set()
+        seen.add((relation, o_type, o_name))
         proc = self._read_processor()
         plan = proc.compiled.plans[(o_type, relation)]
         tainted = proc.compiled.tainted
@@ -1443,19 +1465,19 @@ class WildcardIndex:
             if spec.kind == 'closure':
                 out |= self._untainted_reverse_userset_keys(spec.predicate, o_type, o_name)
             elif spec.kind == 'derived-computed':
-                out |= self._derived_reverse_candidates(spec.predicate, o_type, o_name)
+                out |= self._derived_reverse_candidates(spec.predicate, o_type, o_name, seen)
             elif spec.kind == 'derived-userset':
                 t, p = node.subject_type, node.subject_predicate
                 for xn in proc.stored_userset_subjects(o_type, o_name, spec.predicate, t, p):
                     out.add((t, xn, p))
-                    out |= self._derived_reverse_candidates(p, t, xn)
+                    out |= self._derived_reverse_candidates(p, t, xn, seen)
             elif spec.kind == 'derived-ttu':
                 target = node.target_rel
                 for (pt, pn) in proc.tupleset_parents(o_type, o_name, node.tupleset_rel,
                                                       node.parent_types):
                     out.add((pt, pn, target))
                     if (pt, target) in tainted:
-                        out |= self._derived_reverse_candidates(target, pt, pn)
+                        out |= self._derived_reverse_candidates(target, pt, pn, seen)
                     elif (pt, target) in self._seed_index:
                         out |= self._untainted_reverse_userset_keys(target, pt, pn)
         return out

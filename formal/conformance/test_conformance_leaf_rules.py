@@ -179,17 +179,22 @@ _DUPLICATE_RULE_WITNESSES = frozenset({"WIT:W7"})
 MIN_FGA_FIXTURES = 15
 
 
-@pytest.mark.parametrize("name", sorted(GRAPH_REFUSED))
-def test_graph_refused_fga_fixtures_are_excluded_by_a_pinned_refusal(name):
-    """TK-311: a fixture the graph index refuses by design has no Python leaf rules to compare
-    with the Lean model, so `_collect_sources` leaves it out. Left out SILENTLY it would be a
-    fixture the sweep never saw; so the refusal itself is the pin (positive, never a skip), and
-    the fixture must still exist."""
-    path = _REPO_ROOT / "tests" / "fga_schemas" / name
-    assert path.exists()
-    assert f"fga:{name}" not in _SOURCES
-    with pytest.raises(GRAPH_REFUSED[name]):
-        parse_openfga_schema(path.read_text(encoding="utf-8"))
+def test_graph_refused_fga_fixtures_are_excluded_by_a_pinned_refusal():
+    """TK-311, reshaped by TK-312: a fixture the graph index refuses by design has no Python
+    leaf rules to compare with the Lean model, so `_collect_sources` leaves it out. Left out
+    SILENTLY it would be a fixture the sweep never saw; so the refusal itself is the pin
+    (positive, never a skip), and the fixture must still exist. The registry is EMPTY since
+    TK-312 (``confluence.fga`` compiles, so the sweep sees it); an empty ``parametrize`` would
+    be a skip, so this loops the registry in one test and pins the lifted fixture as a
+    source."""
+    assert GRAPH_REFUSED == {}, 'a new graph-refused fixture needs its own positive pin here'
+    for name, error in GRAPH_REFUSED.items():
+        path = _REPO_ROOT / "tests" / "fga_schemas" / name
+        assert path.exists()
+        assert f"fga:{name}" not in _SOURCES
+        with pytest.raises(error):
+            parse_openfga_schema(path.read_text(encoding="utf-8"))
+    assert "fga:confluence.fga" in _SOURCES
 
 
 # ---- the two sides --------------------------------------------------------------------
@@ -346,9 +351,25 @@ def test_corpus_families_match_the_fragment_sweep():
 def test_tk126_copies_match_their_source():
     """`corpus.py::TK126_SERVED_SCHEMAS` is a verbatim copy of
     `tests/test_tk126_ttu_target_name_collision.py::SERVED`. Imported lazily, so a break in
-    that module's import chain fails only this test, not this module's collection."""
-    from tests.test_tk126_ttu_target_name_collision import SERVED
-    assert TK126_SERVED_SCHEMAS == SERVED
+    that module's import chain fails only this test, not this module's collection.
+
+    Sabotage (2026-12-08, TK-312, R3R2-1): adding the non-recursive `'B'` to `RECURSIVE_SERVED`
+    -> red: `AssertionError: assert {'B_multi', 'D_self'} == {'B', 'B_multi', 'D_self'}`;
+    dropping `"B"` from `TK126_SERVED_SCHEMAS` -> red: `AssertionError: assert {'C': ...} ==
+    {'B': ...}` (`Left contains 1 more item`). Both restored, green."""
+    from tests.test_tk126_ttu_target_name_collision import RECURSIVE_SERVED, SERVED
+    from zanzibar.schema.compiler import compile_ruleset, derive_schema_info
+    from zanzibar.schema.parser import _parse_schema_ast_unchecked
+    # TK-312: the recursive schemas are served but are not in the Lean leaf-rule corpus
+    # (the model has no fixpoint); the excluded keys must be exactly the recursive ones.
+    recursive = set()
+    for name, text in SERVED.items():
+        ast = _parse_schema_ast_unchecked(text)
+        compiled = compile_ruleset(ast, derive_schema_info(ast)).compiled
+        if compiled is not None and compiled.sccs:
+            recursive.add(name)
+    assert recursive == set(RECURSIVE_SERVED)
+    assert TK126_SERVED_SCHEMAS == {k: v for k, v in SERVED.items() if k not in recursive}
 
 
 def test_emitter_agrees_with_a_proved_theorem():
@@ -483,9 +504,13 @@ def _is_pure_any(monkeypatch) -> None:
 def test_python_side_sabotages_are_caught(monkeypatch):
     """PERMANENT sabotage of the Python side, asserting EXACTLY which sources go red.
 
-    (a) S11 twin: only the merged-leaf witnesses go red; every corpus and fixture source
-        stays green (the corpus is blind to merged leaves, which is why the witnesses
-        exist). Since `TK132` that includes `W3`, whose merged leaf holds the TTU arm.
+    (a) S11 twin: only the merged-leaf witnesses go red, plus (since TK-312, 2026-12-08, when
+        `confluence.fga` stopped being graph-refused and joined the sweep) the one fixture
+        that carries a merged leaf of its own; every other corpus and fixture source stays
+        green (the corpus is blind to merged leaves, which is why the witnesses exist). Since
+        `TK132` that includes `W3`, whose merged leaf holds the TTU arm. Observed 2026-12-08
+        with `fga:confluence.fga` absent from the expected set: `AssertionError:
+        ['WIT:W2', 'WIT:W3', 'WIT:W3b', 'WIT:W6', 'WIT:W7', 'fga:confluence.fga']`.
     (b) rule-only off-by-one: every source with a non-empty Python leaf half goes red, and
         no source with an empty one does.
     (c) `TK132` S4: `_is_pure` on the old NAME test reddens EXACTLY the four former `TK132`
@@ -498,7 +523,8 @@ def test_python_side_sabotages_are_caught(monkeypatch):
     with monkeypatch.context() as m:
         _s11_twin(m)
         red = {k for k, d in _sweep().items() if d}
-    assert red == {"WIT:W2", "WIT:W6", "WIT:W3b", "WIT:W7", "WIT:W3"}, sorted(red)
+    assert red == {"WIT:W2", "WIT:W6", "WIT:W3b", "WIT:W7", "WIT:W3",
+                   "fga:confluence.fga"}, sorted(red)
     with monkeypatch.context() as m:
         _rule_offbyone(m)
         red = {k for k, d in _sweep().items() if d}

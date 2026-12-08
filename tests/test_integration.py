@@ -7,7 +7,6 @@ from zanzibar.schema import (
     parse_openfga_schema,
     RuleSet,
     UnsupportedByGraphIndex,
-    CyclicDerivedDependency,
 )
 
 
@@ -271,12 +270,12 @@ def test_integration_ttu_chain_three_hop(backend: Backend, load_fga_schema):
     assert backend.check_reachable(..., 'user', 'u1', 'can_view', 'page', 'p1') is True
 
 
-def test_integration_confluence_refused_by_graph(load_fga_schema):
-    # TK-311: the real Confluence model recurses through the derived `page.can_view`; the graph
-    # index refuses it today (positive pin, TK-312 flips it). Its answers are pinned 3-way in
-    # tests/test_tk311_atlassian_fixtures.py.
-    with pytest.raises(CyclicDerivedDependency):
-        parse_openfga_schema(load_fga_schema('confluence.fga'))
+def test_integration_confluence_compiles_for_graph(load_fga_schema):
+    # TK-311/TK-312: the real Confluence model recurses through the derived `page.can_view`; the
+    # graph index refused it until TK-312 and now solves it as a recursive SCC (a positive pin,
+    # flipped). Its answers are pinned 4-way in tests/test_tk311_atlassian_fixtures.py.
+    ruleset = parse_openfga_schema(load_fga_schema('confluence.fga'))
+    assert ruleset.compiled is not None and ruleset.compiled.sccs == ((('page', 'can_view'),),)
 
 
 def test_integration_demorgans_compiles_for_graph(load_fga_schema):

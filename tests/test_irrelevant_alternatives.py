@@ -267,17 +267,19 @@ def test_iia_control_no_flip_when_shape_witness_interned():
 
 
 # ---------------------------------------------------------------------------
-# 2b. Graph-refused corpus (TK-311 Confluence): set engines vs oracle, probe sabotaged
+# 2b. Confluence corpus (TK-311; graph-backed since TK-312): probe sabotaged on a set engine
 # ---------------------------------------------------------------------------
 
 _CONFLUENCE_EXTRA = ('...', 'user', 'alice', 'member', 'organization', 'org1')
 
 
-def test_iia_graph_refused_confluence_runs_set_side_and_catches_a_flip(monkeypatch):
-    """The Confluence fixture is graph-refused (``CyclicDerivedDependency``; TK-312 lifts
-    it), so IIA runs on the two set engines only -- and the probe must still FIRE there.
+def test_iia_confluence_runs_four_way_and_catches_a_set_side_flip(monkeypatch):
+    """The Confluence fixture was graph-refused (``CyclicDerivedDependency``) until TK-312, so
+    IIA ran on the two set engines only; the graph now joins, and the probe must still FIRE on
+    a set side.
 
-    Positive pin: ``gate.graph is None`` and the backends are exactly the two set sides.
+    Positive pin: ``gate.graph is not None`` and the backends are the graph plus the two set
+    sides (the former set-side-only form is recorded in the 2026-12-06 sabotage below).
     Honest run: zero violations over a nonzero checked count. Sabotage (kept permanently):
     one set engine's ``check`` is made to flip every answer once the extra is applied; the
     probe must then report violations naming that backend. Observed 2026-12-06 with the
@@ -292,15 +294,15 @@ def test_iia_graph_refused_confluence_runs_set_side_and_catches_a_flip(monkeypat
     Restored, 4 passed under seeds 1-6.
     """
     schema, owc, pool = _corpus('atlassian_confluence')
-    gate = _Gate(schema, owc, pool, allow_graph_absent=True)
+    gate = _Gate(schema, owc, pool)
     try:
-        assert gate.graph is None
-        assert [n for n, _ in _backend_checks(gate)] == [s.name for s in gate.sets]
+        assert gate.graph is not None
+        assert [n for n, _ in _backend_checks(gate)] == ['graph'] + [s.name for s in gate.sets]
         accepted, violations, checked = _iia_probe(gate, _CONFLUENCE_EXTRA)
         assert accepted and checked > 0 and not violations, violations
 
         armed = {'on': False}
-        gate2 = _Gate(schema, owc, pool, allow_graph_absent=True)
+        gate2 = _Gate(schema, owc, pool)
         try:
             victim = gate2.sets[0]
             real = victim.se.check
@@ -349,8 +351,8 @@ def _iia_cases(draw):
 
 @given(case=_iia_cases())
 def test_iia_hypothesis(case):
-    """IIA over Hypothesis-drawn states of the five fixed-gate corpora (graph-refused
-    ones, ``_GRAPH_ABSENT_CORPORA``, run on the set engines only).
+    """IIA over Hypothesis-drawn states of the five fixed-gate corpora (a graph-refused
+    one, were there any in ``_GRAPH_ABSENT_CORPORA``, would run on the set engines only).
 
     Draws a base store and one extra tuple, applies the base through the lockstep
     ``_Gate`` (skipping tuples admission rejects -- a rejection is a correct refusal,
@@ -370,10 +372,10 @@ def test_iia_hypothesis(case):
     """
     corpus, base, extra = case
     schema, owc, pool = _corpus(corpus)
-    # TK-311/TK-312: a graph-refused corpus (the Confluence model) runs set engines vs oracle
-    # only, the same mechanism as tests/test_lookup_hypothesis.py::LookupSurfaceMachine.
-    # The refusal is a POSITIVE pin (below), so TK-312 landing makes this red until
-    # ``_GRAPH_ABSENT_CORPORA`` is emptied, and a corpus never silently loses the graph.
+    # TK-311/TK-312: a graph-refused corpus would run set engines vs oracle only, the same
+    # mechanism as tests/test_lookup_hypothesis.py::LookupSurfaceMachine. ``_GRAPH_ABSENT_CORPORA``
+    # is EMPTY since TK-312 (the Confluence model compiles), and the assertion below keeps a
+    # corpus from silently losing the graph.
     graph_absent = corpus in _GRAPH_ABSENT_CORPORA
     gate = _Gate(schema, owc, pool, allow_graph_absent=graph_absent)
     try:

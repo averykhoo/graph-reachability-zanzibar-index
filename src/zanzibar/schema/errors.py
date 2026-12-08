@@ -355,8 +355,8 @@ class DoublyBridgedShapeError(UnsupportedByGraphIndex):
 
 
 class CyclicDerivedDependency(ZanzibarError, ValueError):
-    """Derived relations form a dependency cycle (recursion through boolean
-    relations is not supported). A ``ValueError`` subclass, but its own type so a
+    """Derived relations form a dependency cycle through ``but not`` (recursion through
+    an exclusion has no single meaning; positive recursion is supported, ``TK-312``). A ``ValueError`` subclass, but its own type so a
     caller can handle exactly this refusal without catching every ``ValueError``."""
     # TK169 (2026-10-28): the in-tree consumers that degrade on it are ParityEngine and
     # the set engine's cycle-parity compile.

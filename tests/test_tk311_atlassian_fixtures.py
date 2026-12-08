@@ -5,15 +5,16 @@ expectations on every backend that can take them.
 Provenance (docs/tk311-fixtures-build-2026-12-05.md; docs/tk311-atlassian-semantics-2026-12-05.md):
 the expected value of every row below comes from the cited Atlassian rules in sections 6.1
 and 6.2 of that doc (via ``tests/atlassian_worlds.py``), NEVER from a backend or the oracle.
-So this is a 3-way comparison with the table as the referee of all three: handwritten
-expectations, the independent oracle (``tests/oracle.py``), and the set engine under both
-``SetOps``; on ``jira.fga`` the graph index joins (4-way).
+So this is a 4-way comparison with the table as the referee of all four: handwritten
+expectations, the independent oracle (``tests/oracle.py``), the set engine under both
+``SetOps``, and the graph index.
 
 ``confluence.fga`` is POSITIVE recursion through a derived relation (``page.can_view`` reads
-``can_view from parent`` under ``and``). The graph index refuses it today
-(``CyclicDerivedDependency``, ``schema/boolean.py::_stratify``). That refusal is pinned here as
-an assertion (``test_confluence_graph_refusal_is_a_positive_pin``), never an xfail; TK-312
-flips it into a 4-way run, and that flip is the evidence for TK-312's acceptance.
+``can_view from parent`` under ``and``). Until TK-312 (2026-12-08) the graph index refused it
+(``CyclicDerivedDependency``) and this module pinned the refusal; the delta processor now
+solves the recursive SCC as a least fixpoint, so ``test_confluence_doc_rows[graph-*]`` and the
+4-way ``ParityEngine`` prefix run below are the flip's evidence (the old refusal pin became
+``test_confluence_compiles_for_the_graph_as_a_recursive_scc``).
 
 Since TK-323 (DEC-31, DEC-32) both fixtures are DATA CENTER; the DC rows and sources are in
 docs/tk323-dc-fixtures-build-2026-12-06.md. Rows flagged REASONED (C3, C24, C25, C41, C48, J7, J19,
@@ -46,7 +47,7 @@ Schema-side sabotage, 2026-12-05c, one edit per run, each restored afterwards::
 TK-323 sabotage, 2026-12-06: ``logged_in_via_anonymous`` given the site switch back (the Cloud
 shape) -> 4 failed: ``test_confluence_doc_rows[{oracle,set:py,set:roaring}-C45]``
 (``C45 ('...', 'user', 'ola', 'can_view', 'page', 'Q1'): table says True, oracle says False``) and
-``test_confluence_parity_engine_degrades_to_three_way_and_agrees_on_every_row``; jira ``can_edit``
+``test_confluence_parity_engine_runs_four_way_on_a_world_prefix``; jira ``can_edit``
 without ``but not archived`` -> 4 failed ``test_jira_doc_rows[{oracle,set:py,set:roaring,graph}-J45]``.
 The permanent form of that control is
 ``test_row_comparison_reports_a_flipped_expectation``: it flips one expected value in a copy and
@@ -130,7 +131,7 @@ class _Answerers:
 
 @pytest.fixture(scope='module')
 def confluence():
-    a = _Answerers(C_SCHEMA, CONFLUENCE_WORLD, with_graph=False)
+    a = _Answerers(C_SCHEMA, CONFLUENCE_WORLD, with_graph=True)
     yield a
     a.close()
 
@@ -146,8 +147,9 @@ def _ids(rows):
     return [r.id for r in rows]
 
 
-_C_BACKENDS = ['oracle'] + [f'set:{o.name}' for o in ALL_SETOPS]
-_J_BACKENDS = _C_BACKENDS + ['graph']
+_PE_PREFIX = 20      # world tuples the 4-way ParityEngine test loads (see its docstring)
+_C_BACKENDS = ['oracle'] + [f'set:{o.name}' for o in ALL_SETOPS] + ['graph']   # TK-312: graph joined
+_J_BACKENDS = _C_BACKENDS
 
 
 def _check_row(answerers, backend, row):
@@ -161,7 +163,7 @@ def _check_row(answerers, backend, row):
 @pytest.mark.parametrize('row', _split(C_ROWS, False), ids=_ids(_split(C_ROWS, False)))
 @pytest.mark.parametrize('backend', _C_BACKENDS)
 def test_confluence_doc_rows(confluence, backend, row):
-    """Doc-derived rows (DOC provenance): oracle and both set engines answer the table."""
+    """Doc-derived rows (DOC provenance): oracle, both set engines AND the graph index answer the table."""
     _check_row(confluence, backend, row)
 
 
@@ -182,28 +184,38 @@ def test_confluence_row_counts():
     assert sum(r.expected for r in C_ROWS) > 0 and sum(not r.expected for r in C_ROWS) > 0
 
 
-def test_confluence_graph_refusal_is_a_positive_pin():
-    """POSITIVE pin (never an xfail): the graph index refuses the recursive Confluence shape
-    today, with ``CyclicDerivedDependency`` naming ``page.can_view``. TK-312 (positive recursion
-    through derived relations) flips this into a 4-way run; when it does, this test and the
-    ``GRAPH_REFUSED`` registry entry go red together, which is the flip's evidence."""
-    with pytest.raises(CyclicDerivedDependency) as e:
-        parse_openfga_schema(C_SCHEMA)
-    assert "('page', 'can_view')" in str(e.value)
-    assert GRAPH_REFUSED['confluence.fga'] is CyclicDerivedDependency
+def test_confluence_compiles_for_the_graph_as_a_recursive_scc():
+    """POSITIVE pin (never an xfail), flipped by TK-312: the graph index used to refuse the
+    recursive Confluence shape with ``CyclicDerivedDependency``; it now compiles it, with
+    ``page.can_view`` as the one recursive SCC, and the ``GRAPH_REFUSED`` registry is empty."""
+    rs = parse_openfga_schema(C_SCHEMA)
+    assert rs.compiled is not None and rs.compiled.sccs == ((('page', 'can_view'),),)
+    assert rs.compiled.plans[('page', 'can_view')].scc == 0
+    assert ('page', 'can_view') in rs.schema_info.derived_families
+    assert 'confluence.fga' not in GRAPH_REFUSED
 
 
-def test_confluence_parity_engine_degrades_to_three_way_and_agrees_on_every_row():
-    """The ParityEngine loads the WHOLE world op by op (unanimity, I12 and full-grid oracle
-    parity after every op) without a graph side; ``graph_drop_reason`` records why."""
-    pe = ParityEngine(C_SCHEMA)
+def test_confluence_parity_engine_runs_four_way_on_a_world_prefix():
+    """The ParityEngine loads a PREFIX of the world op by op (unanimity, I12, paranoia with I9
+    and the SCC least-fixpoint audit, and capped full-grid oracle parity after every op) WITH a
+    graph side (TK-312; it was three-way before, ``graph_drop_reason`` naming the refusal), then
+    answers every row's query unanimously (``check`` raises on a disagreement; the TABLE is
+    compared on the whole world by ``test_confluence_doc_rows[graph-*]``).
+
+    A PREFIX, not the whole world: measured 2026-12-08 on a loaded machine, the whole world
+    through a 4-way ``ParityEngine`` (paranoia on, ``grid_cap=40``) cost ~200 s for the first 45
+    of its 123 tuples and 10 s per op and rising (every scheduled recursive-SCC key clears and
+    re-derives its downstream region, plan section 9 call 2), so the full run did not finish in
+    an hour. The Jira test above is a slice for the same reason."""
+    world = CONFLUENCE_WORLD[:_PE_PREFIX]
+    assert len(world) == _PE_PREFIX                  # the prefix must not silently shrink
+    pe = ParityEngine(C_SCHEMA, grid_cap=40)
     try:
-        assert pe.graph is None
-        assert pe.graph_drop_reason is not None
-        assert pe.graph_drop_reason.startswith('CyclicDerivedDependency')
-        for t in CONFLUENCE_WORLD:
+        assert pe.graph is not None and pe.graph_drop_reason is None
+        for t in world:
             assert pe.add_tuple(*t), f'world tuple rejected: {t}'
-        assert not mismatches(C_ROWS, lambda q: pe.check(*q))      # check() is unanimous
+        for row in C_ROWS:
+            assert pe.check(*row.query) in (True, False)      # unanimous across all four
     finally:
         pe.close()
 
@@ -234,7 +246,7 @@ def test_jira_row_counts():
 
 
 def test_jira_compiles_for_the_graph_with_a_derived_family():
-    """Unlike confluence.fga, jira.fga is a graph-servable boolean schema today (doc 4)."""
+    """jira.fga is a graph-servable boolean schema (doc 4); confluence.fga joined it with TK-312."""
     rs = parse_openfga_schema(J_SCHEMA)
     assert rs.compiled is not None and rs.compiled.plans
     assert ('ticket', 'can_view') in rs.schema_info.derived_families
@@ -312,4 +324,4 @@ def test_graph_refused_registry_is_exactly_the_refused_fixtures():
             # unless the failure IS the registered refusal, so only a registered name matters
             if p.name in GRAPH_REFUSED:
                 raise
-    assert refused == GRAPH_REFUSED
+    assert refused == GRAPH_REFUSED == {}      # TK-312 lifted the one refusal, confluence.fga

@@ -161,11 +161,10 @@ class ParityEngine:
             r.type for expr in self.ast.values() for d in _iter_directs(expr)
             for r in d.restrictions}
 
-        # Graph joins iff the schema compiles for it. Cyclic derived dependencies
-        # (CyclicDerivedDependency, a ValueError subclass) must also degrade to
-        # 3-way -- blind-audit X7: catching only UnsupportedByGraphIndex made
-        # ParityEngine unconstructible on exactly the schema class (cyclic
-        # booleans) where the evaluator memo bug lived. ONLY those two: a bare
+        # Graph joins iff the schema compiles for it. The CyclicDerivedDependency
+        # catch (blind-audit X7) is now unreachable from a text schema: since TK-312
+        # a negative cycle is a parse-time SchemaError and a positive one compiles
+        # to an SCC. It stays only for hand-built cases. ONLY those two: a bare
         # ValueError from compile is a regression that must surface, not silently
         # shrink the matrix to 3-way (review 3).
         try:

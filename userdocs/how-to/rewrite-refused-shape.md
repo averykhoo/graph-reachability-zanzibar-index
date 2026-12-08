@@ -221,17 +221,14 @@ print(refusal(fixed))  # -> None
 Write the reading you mean: `(a or b) but not c`, `a or (b but not c)`,
 `(a or b) and c` or `a or (b and c)`.
 
-## Recursion through `and` or `but not`
+## Recursion through a `but not` subtrahend
 
-A relation that reaches itself through `and` or `but not` cannot be served by the
-[graph index](../explanation/graph-index.md), so {py:class}`zanzibar.Store` refuses it
-with {py:exc}`zanzibar.CyclicDerivedDependency` (why: [how `and` and `but not`
-work](../explanation/boolean-operators.md)). Typical cases are a group with a ban list and
-a folder tree with a block list:
+A relation that reaches itself through the right-hand side of a `but not` has no single
+meaning, so it is refused when the schema is parsed (why: [how `and` and `but not`
+work](../explanation/boolean-operators.md)). Recursion through the kept side of a `but not`,
+or through `and`, such as a folder tree with a block list, is accepted:
 
 ```python
-from zanzibar import CyclicDerivedDependency
-
 err = refusal("""
 type folder
   relations
@@ -239,10 +236,11 @@ type folder
     define blocked: [user]
     define viewer: ([user] or viewer from parent) but not blocked
 """)
-print(isinstance(err, CyclicDerivedDependency))  # -> True
+print(err)  # -> None
 ```
 
-Recurse on a plain relation and apply the operator on top:
+If you meant the block to apply only at the folder you check, recurse on a plain relation
+and apply the operator on top:
 
 ```python
 fixed = """
@@ -256,21 +254,39 @@ type folder
 print(refusal(fixed))  # -> None
 ```
 
-This is **not** the same schema, and no rewrite reproduces the refused form exactly. In
-the refused form a block on a folder stops access inherited *through* that folder, but a
-grant made directly on a folder below it still works. In the rewrite, `blocked` applies
+This is **not** the same schema. In the one-relation form a block on a folder stops access
+inherited *through* that folder, but a grant made directly on a folder below it still works.
+In the rewrite, `blocked` applies
 only at the folder you check, so access inherited from above the block still reaches the
 folders below it.
 
 To make the block reach down the tree, make the block list inherit as well:
-`define blocked: [user] or blocked from parent`. That is stronger than the refused form:
+`define blocked: [user] or blocked from parent`. That is stronger than the one-relation form:
 it denies everything below the blocked folder, grants made lower down included. The full
 example is in [patterns](patterns.md), under "Block lists".
 
 A relation that depends on itself through the right-hand side of `but not` (for example
 `define viewer: [user] but not viewer from parent`) is refused with
-`recursion through negation`: it has no single meaning. The fix is the same shape:
-subtract a separate relation and put the recursion in it.
+`recursion through negation`: it has no single meaning. The fix is to subtract a separate
+relation and put the recursion in it:
+
+```python
+err = refusal("""
+type folder
+  relations
+    define parent: [folder]
+    define viewer: [user] but not viewer from parent
+""")
+print(type(err).__name__)  # -> 'SchemaError'
+fixed = """
+type folder
+  relations
+    define parent: [folder]
+    define blocked: [user] or blocked from parent
+    define viewer: [user] but not blocked
+"""
+print(refusal(fixed))  # -> None
+```
 
 ## Names
 

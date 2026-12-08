@@ -11,7 +11,7 @@ Property layer (stateless):
   * replay: raw writes with no cascade, then ONE cascade over the outbox from zero,
     equals the live per-op-cascaded store;
   * parser round-trip on GENERATED schemas (parse ∘ unparse ∘ parse ≡ parse);
-  * generated cyclic boolean schemas are refused at compile;
+  * a cycle the parser refuses stays refused; positive recursion compiles (TK-312);
   * boundary: self-referential wildcard tuples (rejected shape and the accepted
     object-star self-containment) -- accept/reject parity + I12.
 
@@ -38,6 +38,8 @@ under this mutant (it removes a subject-only node), so the machines are this mut
 """
 
 from typing import NamedTuple
+
+import warnings
 
 import pytest
 from hypothesis import assume, given, strategies as st
@@ -1240,10 +1242,40 @@ def test_permutation_invariance(ast, data):
 # FIXED 2026-07-17 by the state-functional implicit-flag canonicalization (promote-on-record /
 # demote-on-release), so the two builds now converge EXACTLY. Pinned deterministically by
 # ``test_pderived_userset_self_ref_cascade_replay_drift`` below.
+def _replay_stores(schema, accepted):
+    """The two from-zero rebuilds of one accepted op sequence: raw leaf writes with NO
+    cascade, then (a) ONE ``run_cascade(0)`` over the whole outbox, or (b) ``backfill()``
+    (the bootstrap / repair path, TK-312: SCC-aware). Returns ``[(name, session, widx)]``;
+    each store has been audited (I9) before it is returned."""
+    from zanzibar.schema import Entity, RelationalTriple
+    from tests.wildcard_helpers import make_wildcard_index
+    rs = parse_openfga_schema(schema)
+    out = []
+    for name in ('cascade', 'backfill'):
+        session, widx = make_wildcard_index(rs.schema_info, store_id='test')
+        for raw in accepted:
+            sp = Ellipsis if raw[0] == '...' else raw[0]
+            triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
+            for d in rs.apply(triple):
+                widx.add_tuple('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
+                               d.subject.type, d.subject.name,
+                               d.relation, d.object.type, d.object.name)
+        proc = DeltaProcessor(widx, rs.compiled)
+        if name == 'cascade':
+            proc.run_cascade(0)
+        else:
+            proc.backfill()
+        session.commit()
+        proc.audit_fixpoint()
+        out.append((name, session, widx))
+    return out
+
+
 @given(ast=schema_asts(), data=st.data())
 def test_cascade_replay_from_zero(ast, data):
-    """Raw leaf writes with NO cascade, then one cascade over the whole outbox,
-    equals the live store that cascaded after every op (§9 replay)."""
+    """Raw leaf writes with NO cascade, then one cascade over the whole outbox -- or one
+    ``backfill()`` (TK-312) -- equals the live store that cascaded after every op (§9
+    replay)."""
     pool = _op_pool(ast)
     assume(pool)
     ops = data.draw(st.lists(pool_ops(pool), min_size=1, max_size=6, unique=True))
@@ -1258,25 +1290,11 @@ def test_cascade_replay_from_zero(ast, data):
         except AdmissionRejected:
             live_session.rollback()
 
-    from zanzibar.schema import Entity, RelationalTriple
-    rs = parse_openfga_schema(schema)
-    from tests.wildcard_helpers import make_wildcard_index
-    bulk_session, bulk_widx = make_wildcard_index(rs.schema_info, store_id='test')
-    for raw in accepted:
-        sp = Ellipsis if raw[0] == '...' else raw[0]
-        triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
-        for d in rs.apply(triple):
-            bulk_widx.add_tuple('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
-                                d.subject.type, d.subject.name,
-                                d.relation, d.object.type, d.object.name)
-    bulk_proc = DeltaProcessor(bulk_widx, rs.compiled)
-    bulk_proc.run_cascade(0)
-    bulk_session.commit()
-    bulk_proc.audit_fixpoint()
-
-    assert _state(live_session, live_widx) == _state(bulk_session, bulk_widx)
+    live_state = _state(live_session, live_widx)
+    for name, session, widx in _replay_stores(schema, accepted):
+        assert live_state == _state(session, widx), f'{name} replay diverged from the live store'
+        session.close()
     live_session.close()
-    bulk_session.close()
 
 
 # REGRESSION PIN (2026-07-17): the promote-on-record fix (processor _reconcile step 2d +
@@ -1350,15 +1368,18 @@ def test_pderived_userset_self_ref_cascade_replay_drift():
 # Cyclic boolean schemas are refused at compile (§9)
 # ---------------------------------------------------------------------------
 
-_CYCLIC_SCHEMAS = [
-    '''
+#: TK-312 (2026-12-08): recursion through the BASE of a `but not` is positive and now COMPILES
+#: (it was the first entry of the refused list); only a cycle the parser refuses stays here.
+_POSITIVE_RECURSIVE_SCHEMA = '''
 type user
 type doc
   relations
     define parent: [doc]
     define blocked: [user]
     define viewer: ([user] or viewer from parent) but not blocked
-''',
+'''
+
+_CYCLIC_SCHEMAS = [
     '''
 type user
 type doc
@@ -1374,6 +1395,287 @@ type doc
 def test_cyclic_boolean_schema_refused(schema):
     with pytest.raises(ValueError, match='cycle'):
         parse_openfga_schema(schema)
+
+
+def test_positive_recursive_boolean_schema_compiles_since_tk312():
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        rs = parse_openfga_schema(_POSITIVE_RECURSIVE_SCHEMA)
+    assert rs.compiled.sccs == ((('doc', 'viewer'),),)
+
+
+# ---------------------------------------------------------------------------
+# TK-312 step 5: POSITIVE-RECURSIVE schemas, generated and driven (2026-12-08)
+#
+# ``schema_asts`` references only EARLIER relations, so it can never draw a derived relation
+# that depends on itself. Until TK-312 that was the point (the compiler refused the shape and
+# ``_SCOPE_REJECTION_FAMILIES`` carried 'cycle' to excuse the drop); now the graph index
+# solves such a relation as a least fixpoint, so the shape needs its OWN generator, and a
+# graph drop for it is a failure. The family: the Confluence "view from parent" motif,
+#     view: (entry or view from parent [or view from parent2]) and ok       (shape 'and')
+#     view: entry or (view from parent and ok)                              (shape 'inner')
+# optionally a two-relation SCC (``a`` through ``b from parent``, ``b`` through
+# ``a from parent2``), a star-bearing arm (``[user, user:*]`` on entry and / or ok) and a
+# negative edge OUT of the SCC (``final: view but not blocked``, which is legal: the
+# negation sits in a higher stratum, not inside the loop). Subjects are users, objects are
+# docs; every parent tuple, the self-parent and data cycles included, is in the pool.
+# ---------------------------------------------------------------------------
+
+_REC_USERS = ['u1', 'u2']
+_REC_DOCS = ['d1', 'd2', 'd3']
+
+
+class _RecSchema(NamedTuple):
+    text: str
+    rels: tuple          # the derived relations a query may name
+    pool: tuple          # schema-valid raw tuples
+    parents: tuple       # the raw parent / parent2 tuples (data-cycle material)
+    flavour: str         # for failure messages
+
+
+def _rec_schema(shape: str, mutual: bool, second: bool, star_entry: bool, star_ok: bool,
+                negate: bool) -> _RecSchema:
+    second = second or mutual           # the mutual SCC needs its second link
+    ent = '[user, user:*]' if star_entry else '[user]'
+    okr = '[user, user:*]' if star_ok else '[user]'
+    lines = ['type user', 'type doc', '  relations', '    define parent: [doc]']
+    if second:
+        lines.append('    define parent2: [doc]')
+    lines += [f'    define entry: {ent}', f'    define ok: {okr}']
+    if negate:
+        lines.append('    define blocked: [user]')
+    if mutual:
+        body_a = '(entry or b from parent) and ok' if shape == 'and' else 'entry or (b from parent and ok)'
+        body_b = '(entry or a from parent2) and ok' if shape == 'and' else 'entry or (a from parent2 and ok)'
+        lines += [f'    define a: {body_a}', f'    define b: {body_b}']
+        rels = ['a', 'b']
+        top = 'a'
+    else:
+        arms = 'view from parent' + (' or view from parent2' if second else '')
+        body = f'(entry or {arms}) and ok' if shape == 'and' else f'entry or (({arms}) and ok)'
+        lines.append(f'    define view: {body}')
+        rels = ['view']
+        top = 'view'
+    if negate:
+        lines.append(f'    define final: {top} but not blocked')
+        rels.append('final')
+    users = _REC_USERS + ['*']
+    pool, parents = [], []
+    for rel, star in (('entry', star_entry), ('ok', star_ok), ('blocked', False)):
+        if rel == 'blocked' and not negate:
+            continue
+        for u in (users if star else _REC_USERS):
+            for d in _REC_DOCS:
+                pool.append(('...', 'user', u, rel, 'doc', d))
+    for link in (['parent', 'parent2'] if second else ['parent']):
+        for child in _REC_DOCS:
+            for par in _REC_DOCS:
+                t = ('...', 'doc', par, link, 'doc', child)
+                pool.append(t)
+                parents.append(t)
+    flavour = (f'shape={shape} mutual={mutual} second={second} star_entry={star_entry} '
+               f'star_ok={star_ok} negate={negate}')
+    return _RecSchema('\n'.join(lines) + '\n', tuple(rels), tuple(pool), tuple(parents), flavour)
+
+
+@st.composite
+def recursive_schemas(draw) -> _RecSchema:
+    """A positive-recursive boolean schema (see the section header). ``shape`` and the
+    simplest-first booleans lead, so a shrink heads for the plain Confluence motif."""
+    return _rec_schema(
+        shape=draw(st.sampled_from(('and', 'inner'))),
+        mutual=draw(st.booleans()),
+        second=draw(st.booleans()),
+        star_entry=draw(st.booleans()),
+        star_ok=draw(st.booleans()),
+        negate=draw(st.booleans()))
+
+
+def _rec_ops(rs: _RecSchema):
+    """One op from the recursive pool; the parent tuples (self-parent and data cycles) are
+    oversampled the way ``pool_ops`` oversamples self-references."""
+    return st.one_of(st.sampled_from(rs.pool), st.sampled_from(rs.parents))
+
+
+def _rec_grid(rs: _RecSchema):
+    return [('...', 'user', u, rel, 'doc', d)
+            for u in _REC_USERS for rel in rs.rels for d in _REC_DOCS]
+
+
+def test_recursive_schema_family_compiles_four_way():
+    """Every flavour of the generator's family compiles AND keeps the graph index in the
+    matrix (the generator's promise, asserted exhaustively over its finite domain)."""
+    import itertools
+    seen_scc = 0
+    for shape, mutual, second, se, so, neg in itertools.product(
+            ('and', 'inner'), (False, True), (False, True), (False, True), (False, True),
+            (False, True)):
+        rs = _rec_schema(shape, mutual, second, se, so, neg)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            compiled = parse_openfga_schema(rs.text)
+        assert compiled.compiled.sccs, f'{rs.flavour}: no recursive SCC compiled\n{rs.text}'
+        seen_scc += 1
+        pe = ParityEngine(rs.text, grid_cap=20)
+        try:
+            assert pe.graph is not None, f'{rs.flavour}: graph dropped: {pe.graph_drop_reason}'
+        finally:
+            pe.close()
+    assert seen_scc == 64
+
+
+def test_cycle_is_not_a_recorded_scope_rejection():
+    """The instrument pin for TK-312 step 5: a graph drop that names a derived-dependency
+    cycle is NOT one of the recorded scope families any more."""
+    with pytest.raises(AssertionError, match='UNRECOGNISED'):
+        _assert_recorded_scope_rejection(
+            'CyclicDerivedDependency: derived relations form a dependency cycle through '
+            '`but not`: [...]', 'synthetic')
+
+
+def test_sabotage_readding_a_stratify_refusal_fails_the_scope_check(monkeypatch):
+    """TK-312 sabotage 3, hypothesis half. Re-add the removed refusal (``_stratify`` raises
+    ``CyclicDerivedDependency`` for ANY recursive SCC) and a generated positive-recursive
+    schema must make the graph drop, and ``_assert_recorded_scope_rejection`` must go RED
+    on that drop (its message: 'UNRECOGNISED reason'). The control, in the same test, is
+    the honest tree: the same schema keeps the graph side and ``pe.graph_drop_reason`` is
+    ``None``.
+
+    LITERAL OBSERVED OUTPUT (2026-12-08, a pytest plugin patching ``boolean._stratify`` to
+    raise on any recursive SCC, i.e. the old refusal re-added): control (honest tree) 6
+    passed, rc 0; sabotaged ``4 failed, 2 passed``, red:
+    ``test_recursive_schema_family_compiles_four_way``,
+    ``test_recursive_cascade_replay_from_zero_and_backfill``,
+    ``TestRecursiveParityMachine::runTest`` (setup assertion, ``UNRECOGNISED reason``
+    from ``_assert_recorded_scope_rejection``) and
+    ``test_positive_recursive_boolean_schema_compiles_since_tk312``.
+    A ``backfill()`` that skips SCC solving: ``test_cascade_replay_from_zero`` and
+    ``test_recursive_cascade_replay_from_zero_and_backfill`` red (``CascadeNotRun``, 2
+    failed, 4 passed). HONEST LIMIT: ``_clear_derived_key`` made a no-op stayed GREEN at the
+    ``ci`` profile (6 passed; the ``deep`` profile did not finish in 10 min), so the stateful
+    machine does NOT own that sabotage: ``tests/test_tk312_scc_solve.py`` and
+    ``tests/test_tk312_scc_cascade.py::test_data_cycle_world`` do.
+    (``test_tk312_stratify.py`` holds the other half.)"""
+    import zanzibar.schema.boolean as boolean_mod
+    rs = _rec_schema('and', False, False, False, False, False)
+    pe = ParityEngine(rs.text, grid_cap=20)
+    assert pe.graph is not None and pe.graph_drop_reason is None          # control
+    pe.close()
+
+    real = boolean_mod._stratify
+
+    def refusing(plans):
+        strata, sccs = real(plans)
+        if sccs:
+            raise CyclicDerivedDependency(f'derived relations form a dependency cycle: {sccs}')
+        return strata, sccs
+
+    monkeypatch.setattr(boolean_mod, '_stratify', refusing)
+    pe = ParityEngine(rs.text, grid_cap=20)
+    try:
+        assert pe.graph is None and pe.graph_drop_reason, 'the sabotage did not drop the graph'
+        with pytest.raises(AssertionError, match='UNRECOGNISED'):
+            _assert_recorded_scope_rejection(pe.graph_drop_reason, rs.flavour)
+    finally:
+        pe.close()
+
+
+@given(rs=recursive_schemas(), data=st.data())
+def test_recursive_cascade_replay_from_zero_and_backfill(rs, data):
+    """Positive-recursive schemas: the live store (cascade after every op, data cycles and
+    self-parents included) equals both from-zero rebuilds, one ``run_cascade(0)`` over the
+    whole outbox and ``backfill()``, row for row, and each rebuild passes the I9 audit
+    (``audit_fixpoint`` re-solves an SCC from scratch, so a self-supporting cycle fails)."""
+    ops = data.draw(st.lists(_rec_ops(rs), min_size=1, max_size=8, unique=True))
+    session, widx, proc, write = build(rs.text)
+    accepted = []
+    for raw in ops:
+        try:
+            write('add', raw)
+            accepted.append(raw)
+        except AdmissionRejected:
+            session.rollback()
+    state = _state(session, widx)
+    for name, s2, w2 in _replay_stores(rs.text, accepted):
+        assert state == _state(s2, w2), f'{name} replay diverged: {rs.flavour}'
+        s2.close()
+    proc.audit_fixpoint()
+    session.close()
+
+
+class RecursiveParityMachine(RuleBasedStateMachine):
+    """``ParityMachine`` for the positive-recursive family: every accepted op runs 4-way
+    unanimity, I12, full-grid oracle parity, paranoia and the I9 audit (ParityEngine), and
+    the rules walk the shapes the cascade must get right: adding parent tuples (the
+    self-parent and 2- and 3-cycles included), restriction (``ok``) and entry tuples,
+    removing ANY live tuple (an entry inside a data cycle is the over-delete case: nobody
+    may stay a member because the cycle supports itself), and RE-ADDING a removed tuple of
+    each kind. Setup refuses to fuzz 3-way: a graph drop is checked as a recorded scope
+    family and then, because no family covers a recursive schema, fails outright."""
+
+    @initialize(rs=recursive_schemas())
+    def setup(self, rs):
+        self.rs = rs
+        self.grid = _rec_grid(rs)
+        self.pe = ParityEngine(rs.text, grid_cap=150)
+        if self.pe.graph is None:
+            _assert_recorded_scope_rejection(self.pe.graph_drop_reason,
+                                             f'recursive schema\n{rs.text}')
+        assert self.pe.graph is not None, (
+            f'{rs.flavour}: the graph index dropped a positive-recursive schema: '
+            f'{self.pe.graph_drop_reason}')
+        self.live: list = []
+        self.removed: list = []
+
+    def _add(self, raw):
+        if self.pe.add_tuple(*raw):
+            self.live.append(raw)
+            if raw in self.removed:
+                self.removed.remove(raw)
+
+    @rule(data=st.data())
+    def add(self, data):
+        self._add(data.draw(_rec_ops(self.rs)))
+
+    @rule(data=st.data())
+    def add_parent(self, data):
+        self._add(data.draw(st.sampled_from(self.rs.parents)))
+
+    @rule(data=st.data())
+    def add_self_parent(self, data):
+        selfs = [t for t in self.rs.parents if t[2] == t[5]]
+        self._add(data.draw(st.sampled_from(selfs)))
+
+    @rule(data=st.data())
+    def add_restriction_or_entry(self, data):
+        plain = [t for t in self.rs.pool if t not in self.rs.parents]
+        self._add(data.draw(st.sampled_from(plain)))
+
+    @rule(data=st.data())
+    def remove(self, data):
+        if not self.live:
+            return
+        raw = data.draw(st.sampled_from(sorted(set(self.live))))
+        if self.pe.remove_tuple(*raw):
+            self.live.remove(raw)
+            self.removed.append(raw)
+
+    @rule(data=st.data())
+    def readd(self, data):
+        if not self.removed:
+            return
+        self._add(data.draw(st.sampled_from(sorted(set(self.removed)))))
+
+    @rule(data=st.data())
+    def check(self, data):
+        self.pe.check(*data.draw(st.sampled_from(self.grid)))
+
+    def teardown(self):
+        if hasattr(self, 'pe'):
+            self.pe.close()
+
+
+TestRecursiveParityMachine = RecursiveParityMachine.TestCase
 
 
 # ---------------------------------------------------------------------------
@@ -1811,7 +2113,9 @@ _SCOPE_REJECTION_FAMILIES = (
     'wildcard userset restriction',     # [T:*#r] over a derived relation
     'object-wildcard shape',            # decision-15: OWC touching a derived relation
     'tupleset ',                        # tupleset scope (userset / rewritten arms)
-    'cycle',                            # CyclicDerivedDependency
+    # TK-312 (2026-12-08): 'cycle' is GONE. Positive recursion through derived relations
+    # compiles for the graph index, so a graph drop for a cycle is now a regression
+    # (only a cycle through `but not` is refused, and the parser refuses it first).
 )
 
 
@@ -2587,8 +2891,8 @@ def test_bool_star_bridge_generator_four_way_rate():
 # ---------------------------------------------------------------------------
 # TK-311: the reference Atlassian worlds as hypothesis POOLS (random subsets, random order,
 # then removals), every op under the ParityEngine's unanimity + I12 + full-grid oracle parity.
-# Confluence is graph-refused (CyclicDerivedDependency), so it runs 3-way and the positive
-# pin on that is asserted here too; Jira runs 4-way on its slice (the whole world is too slow
+# Both run 4-way since TK-312 (Confluence was graph-refused, CyclicDerivedDependency, and ran
+# 3-way; the graph now solves its recursive page.can_view SCC); Jira runs on its slice (the whole world is too slow
 # for per-op full-grid parity: tests/test_tk311_atlassian_fixtures.py::jira_slice's note).
 # Deliberately NOT touching `_SCOPE_REJECTION_FAMILIES`: these schemas are hand-written and
 # their drop reason is asserted EXACTLY, not tolerated through the generated-schema allowlist.
@@ -2613,10 +2917,7 @@ def test_atlassian_world_pool_parity(name, data):
     ops = data.draw(st.lists(st.sampled_from(world), min_size=1, max_size=5, unique=True))
     pe = ParityEngine(schema, grid_cap=40)
     try:
-        if name == 'confluence':
-            assert pe.graph is None and pe.graph_drop_reason.startswith('CyclicDerivedDependency')
-        else:
-            assert pe.graph is not None and pe.graph_drop_reason is None
+        assert pe.graph is not None and pe.graph_drop_reason is None     # 4-way, both worlds
         for raw in ops:
             assert pe.add_tuple(*raw), f'world tuple rejected: {raw}'
         for raw in reversed(ops[: max(1, len(ops) // 2)]):

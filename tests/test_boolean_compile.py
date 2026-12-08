@@ -210,7 +210,26 @@ def test_pure_fixtures_identical_under_enable_boolean(load_fga_schema, fixture):
 # Compile rejections: cycles, '.'-reservation, decision-15 scope
 # ---------------------------------------------------------------------------
 
-def test_derived_dependency_cycle_is_compile_error():
+def test_derived_dependency_cycle_through_negation_is_compile_error():
+    """A derived cycle through a ``but not`` subtrahend is still refused (TK114: at parse time).
+    Was ``test_derived_dependency_cycle_is_compile_error`` over the POSITIVE recursion
+    ``([user] or viewer from parent) but not blocked``, which TK-312 (2026-12-08) now compiles
+    (see the next test)."""
+    schema = '''
+        type user
+        type doc
+          relations
+            define parent: [doc]
+            define blocked: [user] or viewer from parent
+            define viewer: [user] but not blocked
+    '''
+    with pytest.raises(ValueError, match='recursion through negation'):
+        parse_openfga_schema(schema, enable_boolean=True)
+
+
+def test_positive_derived_recursion_compiles_into_a_scc():
+    """TK-312: ``viewer: ([user] or viewer from parent) but not blocked`` recurses through the
+    BASE of the ``but not``, so it compiles, as one recursive SCC ``{doc#viewer}``."""
     schema = '''
         type user
         type doc
@@ -219,8 +238,8 @@ def test_derived_dependency_cycle_is_compile_error():
             define blocked: [user]
             define viewer: ([user] or viewer from parent) but not blocked
     '''
-    with pytest.raises(ValueError, match='cycle'):
-        parse_openfga_schema(schema, enable_boolean=True)
+    rs = parse_openfga_schema(schema, enable_boolean=True)
+    assert [sorted(c) for c in rs.compiled.sccs] == [[('doc', 'viewer')]]
 
 
 def test_dot_reserved_in_relation_declarations():

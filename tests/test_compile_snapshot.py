@@ -67,9 +67,10 @@ def test_compiled_ruleset_matches_snapshot(fixture, load_fga_schema):
     golden_path = SNAPSHOT_DIR / f"{fixture}.txt"
 
     if fixture in GRAPH_REFUSED:
-        # TK-311: a fixture the graph index refuses today BY DESIGN has no compiled RuleSet to
+        # TK-311: a fixture the graph index refuses BY DESIGN has no compiled RuleSet to
         # freeze. Its refusal is the pin (positive, never a skip or an xfail), and a golden for
-        # it would be a contradiction: a golden on disk is proof the fixture compiled.
+        # it would be a contradiction: a golden on disk is proof the fixture compiled. (The
+        # registry is empty since TK-312; ``confluence.fga`` has its golden.)
         assert not golden_path.exists(), f"{fixture} is graph-refused but has a golden"
         with pytest.raises(GRAPH_REFUSED[fixture]):
             parse_openfga_schema(schema)

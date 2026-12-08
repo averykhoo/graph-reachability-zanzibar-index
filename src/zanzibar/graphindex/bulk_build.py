@@ -148,7 +148,18 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
 
     Identical in effect to routing every snapshot tuple through
     ``WildcardIndex.add_tuple`` (the ``build_index(..., bulk=False)`` reference path),
-    modulo row ids."""
+    modulo row ids.
+
+    Refuses a ruleset with a recursive SCC (TK-312, DEC-25): the bulk backfill reconciles
+    each derived key once per stratum and has no fixpoint solve, so it would build a wrong
+    store silently. ``store.build._materialise`` falls back to the incremental constructor;
+    a direct caller gets this ``ValueError`` instead."""
+    compiled = getattr(ruleset, 'compiled', None)
+    if compiled is not None and compiled.sccs:
+        raise ValueError(
+            'bulk_build: the schema has a recursive derived SCC (TK-312); the bulk constructor '
+            'has no fixpoint solve. Use build_index(..., bulk=False) (build_index falls back '
+            'by itself).')
     store_id = index_store_id
 
     # -- Phase R: route -> direct-multigraph multiplicities m(skey, okey). --------

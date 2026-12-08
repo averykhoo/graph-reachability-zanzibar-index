@@ -244,15 +244,17 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`ValueError`
 
-   A relation that uses ``and`` / ``but not`` depends on itself, through a ``from`` step
-   or a ``[type#relation]`` restriction. The graph index cannot evaluate that recursion,
-   so :py:func:`zanzibar.parse_openfga_schema` and :py:class:`~zanzibar.Store` refuse the
-   schema. A standalone :py:class:`zanzibar.setengine.SetEngine` accepts it. The message
+   A relation depends on itself through the part a ``but not`` subtracts, by a ``from`` step
+   or a ``[type#relation]`` restriction. Negation inside a loop has no single meaning, so
+   the graph index refuses it. Recursion through the kept side of a ``but not`` or through
+   ``and`` is accepted (the graph index solves it as a least fixpoint). The message
    suggests a rewrite.
 
-   Not a subclass of :py:exc:`~zanzibar.SchemaError`. Recursion that the parser itself
-   refuses is a ``SchemaError``: a relation referring to itself through relation names
-   alone, and recursion through the part a ``but not`` subtracts.
+   Not a subclass of :py:exc:`~zanzibar.SchemaError`. :py:func:`zanzibar.parse_openfga_schema`
+   refuses every such recursion itself, as a ``SchemaError``, before the compiler sees it, so
+   this class is raised only for a hand-built schema AST passed straight to the compiler.
+   A ``SchemaError`` is also what a relation referring to itself through relation names
+   alone gets.
 
 .. py:exception:: zanzibar.SchemaMismatch
 

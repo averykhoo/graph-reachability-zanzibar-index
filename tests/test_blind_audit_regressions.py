@@ -82,26 +82,30 @@ def test_oracle_memo_not_poisoned_by_revisit_guard():
     assert q('r2') is False          # a but not up
 
 
-#: `x2` is the graph-refused part: a derived cycle through a TTU target, which only the
-#: graph's stratifier refuses (`CyclicDerivedDependency`). Until ASK-1 (2026-09-26) it
-#: was a same-type `and` cycle (`x2: [user] and y2`, `y2: [user] and x2`), now a PARSE
-#: refusal on every backend. It is NOT incidental to the set-engine test below: while the
-#: graph can compile the schema, the set engine refuses the group-membership cycle the
-#: memo repro needs (MEASURED 2026-09-26: `AdmissionRejected ... would create a cycle in
-#: the userset membership topology` with `x2` removed).
+#: `w` (with `group#active`) is the graph-refused part: a WILDCARD USERSET over a relation
+#: that uses `but not` (`[group:*#active]`, `active: member but not banned`), which the graph's
+#: compiler refuses (`UnsupportedByGraphIndex`, `schema/boolean.py::build`) and the set engine
+#: accepts. Until TK-312 (2026-12-08) the trigger was `x2: ([user] but not blk) or x2 from
+#: parent`, a derived cycle through a TTU target that the graph's stratifier refused
+#: (`CyclicDerivedDependency`); that is positive recursion now and compiles. Before that, until
+#: ASK-1 (2026-09-26) it was a same-type `and` cycle, now a PARSE refusal on every backend. The
+#: trigger is NOT incidental to the set-engine test below: while the graph can compile the
+#: schema, the set engine refuses the group-membership cycle the memo repro needs (MEASURED
+#: 2026-09-26: `AdmissionRejected ... would create a cycle in the userset membership topology`
+#: with the graph-refused relation removed).
 _CYCLIC_SET_SCHEMA = '''
 type user
 type group
   relations
     define member: [user, group#member]
+    define banned: [user]
+    define active: member but not banned
 type doc
   relations
     define reader: [group#member]
     define editor: [group#member]
     define can_view: reader and editor
-    define blk: [user]
-    define parent: [doc]
-    define x2: ([user] but not blk) or x2 from parent
+    define w: [group:*#active]
 '''
 
 _CYCLIC_SET_TUPLES = [
@@ -138,12 +142,13 @@ def test_setengine_memo_not_poisoned_by_revisit_guard(ops):
 
 
 def test_parity_engine_constructible_on_cyclic_boolean_schema():
-    """X7: cyclic derived dependencies raise ValueError (not
-    UnsupportedByGraphIndex) at graph compile; ParityEngine must degrade to
-    3-way instead of failing to construct -- this was exactly the schema class
-    where the memo bug lived, so the matrix was blind to it."""
+    """X7: a graph-refused boolean schema must not stop ParityEngine from constructing: it
+    degrades to 3-way instead -- this was exactly the schema class where the memo bug lived,
+    so the matrix was blind to it. (The refusal is a wildcard userset over a derived
+    relation since TK-312; it was a derived cycle, ``CyclicDerivedDependency``, before.)"""
     pe = ParityEngine(_CYCLIC_SET_SCHEMA, grid_cap=200)
-    assert pe.graph is None          # graph refused (cycle), set engines + oracle live
+    assert pe.graph is None          # graph refused, set engines + oracle live
+    assert pe.graph_drop_reason.startswith('UnsupportedByGraphIndex'), pe.graph_drop_reason
     for raw in _CYCLIC_SET_TUPLES:
         assert pe.add_tuple(*raw) is True    # grid parity asserted per op inside
     assert pe.check('...', 'user', 'alice', 'can_view', 'doc', 'd') is True

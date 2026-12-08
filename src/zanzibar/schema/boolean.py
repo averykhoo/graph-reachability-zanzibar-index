@@ -273,6 +273,12 @@ class Plan:
     stratum: int
     check_fn: Callable
     stars_fn: Callable
+    # TK-312: the subset of ``deps`` read NEGATIVELY (anywhere under a ``PExclusion.subtract``,
+    # any depth, no parity -- the polarity rule of ``parser.py::_validate_stratified_negation``),
+    # and the index into ``CompiledBooleans.sccs`` of the recursive SCC this plan sits in
+    # (None when it is not on a derived-dependency cycle).
+    neg_deps: frozenset = frozenset()
+    scc: int | None = None
 
 
 @dataclass
@@ -298,6 +304,9 @@ class CompiledBooleans:
     # §5.2 does not enumerate this case but correctness requires it -- deviations P4).
     tupleset_feeders: dict[tuple[str, str], list[DependentEdge]]
     strata: list[list[tuple[str, str]]]
+    # TK-312: the recursive SCCs of the derived-dependency graph (size >= 2, or a relation
+    # that depends on itself), each sorted, in strata order. ``Plan.scc`` indexes this.
+    sccs: tuple = ()
 
     @property
     def derived_families(self) -> frozenset[tuple[str, str]]:
@@ -654,14 +663,20 @@ def _compile_stars_fn(node) -> Callable:
 def _plan_deps_and_fanout(key: tuple[str, str], tree, tainted: frozenset, ast: SchemaAST,
                           dependents: dict, target_feeders: dict,
                           tupleset_feeders: dict) -> tuple:
+    """``(deps, neg_deps)``: the tainted keys this plan reads, and those read negatively."""
     object_type, _ = key
     deps: list[tuple[str, str]] = []
+    neg_deps: set[tuple[str, str]] = set()
+    negative = False        # inside a PExclusion.subtract at any depth (no parity)
 
     def dep(k: tuple[str, str]) -> None:
         if k not in deps:
             deps.append(k)
+        if negative:
+            neg_deps.add(k)
 
     def walk(n) -> None:
+        nonlocal negative
         if isinstance(n, PDerivedComputed):
             k = (object_type, n.relation)
             dep(k)
@@ -692,85 +707,30 @@ def _plan_deps_and_fanout(key: tuple[str, str], tree, tainted: frozenset, ast: S
                 walk(c)
         elif isinstance(n, PExclusion):
             walk(n.base)
+            was, negative = negative, True
             walk(n.subtract)
+            negative = was
 
     walk(tree)
-    return tuple(deps)
+    return tuple(deps), frozenset(neg_deps)
 
 
-def _stratify(plans: dict) -> list[list[tuple[str, str]]]:
-    """Topo-order the derived relations by derived-dependency (Kahn). Any SCC through a
-    derived relation is a compile error naming the cycle (boolean spec §1.9)."""
-    indeg = {k: 0 for k in plans}
-    fwd: dict[tuple[str, str], list] = {k: [] for k in plans}
-    for k, plan in plans.items():
-        for d in plan.deps:
-            if d in plans:
-                fwd[d].append(k)
-                indeg[k] += 1
-
-    strata: list[list[tuple[str, str]]] = []
-    frontier = sorted(k for k, d in indeg.items() if d == 0)
-    placed = 0
-    stratum = 0
-    while frontier:
-        strata.append(frontier)
-        for k in frontier:
-            plans[k].stratum = stratum
-        placed += len(frontier)
-        nxt = []
-        for k in frontier:
-            for succ in fwd[k]:
-                indeg[succ] -= 1
-                if indeg[succ] == 0:
-                    nxt.append(succ)
-        frontier = sorted(set(nxt))
-        stratum += 1
-
-    if placed != len(plans):
-        cyclic = _cycle_members({k for k, d in indeg.items() if d > 0}, fwd)
-        # REFUSED SHAPE (boolean spec §1.9): derived relations in a dependency cycle, e.g.
-        # ``define member: [user, group#member] but not banned``. The ASK-1 cycle check
-        # misses it: a userset restriction or TTU target makes no reference edge.
-        # WHY: a derived relation that depends on itself gets no stratum, so the per-stratum
-        # cascade cannot order it. GRAPH-only: the set engine evaluates it as a least
-        # fixpoint. From a checked parse the recursion here is POSITIVE (the example's
-        # ``group#member`` is in the base): recursion through a ``but not`` subtrahend is
-        # refused at parse since TK114 (`_validate_stratified_negation`), so only a
-        # hand-built AST reaches this with one. INSTEAD: recurse on a plain relation, apply
-        # the boolean on top:
-        #     define member_base: [user, group#member_base]
-        #     define member: member_base but not banned
-        # NOT equivalent: ``banned`` is subtracted once, at the queried group, not at every
-        # nesting level. Per-level exclusion has no legal form.
-        raise CyclicDerivedDependency(
-            f"derived relations form a dependency cycle: {cyclic}. The graph index (and so "
-            f"Store) cannot evaluate recursion through a relation that uses `and` / "
-            f"`but not`; SetEngine on its own accepts it. Instead, recurse on a plain "
-            f"relation and apply the operator on top, e.g. `define viewer_base: [user] or "
-            f"viewer_base from parent` and `define viewer: viewer_base but not blocked`. "
-            f"That is NOT the same schema: the exclusion then applies only at the object "
-            f"queried, not at every level of the recursion")
-    return strata
-
-
-def _cycle_members(stuck: set, fwd: dict) -> list[tuple[str, str]]:
-    """The relations ON a dependency cycle, sorted (`TK135`). Kahn leaves every relation
-    downstream of a cycle with a positive in-degree too, and naming those sent a reader
-    looking for recursion in relations that only depend on it. Tarjan's SCCs over the stuck
-    subgraph; a member is in an SCC of two or more, or depends on itself."""
+def _tarjan_sccs(keys: list, succ: dict) -> list[list]:
+    """Tarjan's strongly connected components of ``succ`` (``k -> iterable of keys``) over
+    ``keys`` only, each component sorted, components in the order Tarjan completes them."""
     index: dict = {}
     low: dict = {}
     stack: list = []
     on_stack: set = set()
-    members: set = set()
+    out: list[list] = []
+    keyset = set(keys)
 
     def visit(v):
         index[v] = low[v] = len(index)
         stack.append(v)
         on_stack.add(v)
-        for w in fwd[v]:
-            if w not in stuck:
+        for w in succ[v]:
+            if w not in keyset:
                 continue
             if w not in index:
                 visit(w)
@@ -785,13 +745,80 @@ def _cycle_members(stuck: set, fwd: dict) -> list[tuple[str, str]]:
                 scc.append(w)
                 if w == v:
                     break
-            if len(scc) > 1 or v in fwd[v]:
-                members.update(scc)
+            out.append(sorted(scc))
 
-    for v in sorted(stuck):
+    for v in sorted(keys):
         if v not in index:
             visit(v)
-    return sorted(members)
+    return out
+
+
+def _stratify(plans: dict) -> tuple[list[list[tuple[str, str]]], tuple]:
+    """Stratify the derived relations by derived-dependency: Tarjan's SCCs, then the
+    longest-path level of each SCC in the condensation (an acyclic relation is a singleton
+    SCC, so its stratum is the one Kahn gave it). All members of an SCC share one stratum.
+    Sets ``Plan.stratum`` and ``Plan.scc``; returns ``(strata, sccs)`` where ``sccs`` holds
+    the RECURSIVE components only (two or more members, or a relation that depends on
+    itself), each sorted. An SCC with a negative edge inside it is refused (boolean spec
+    §1.9); a positive SCC is accepted and solved as a least fixpoint by the delta processor
+    (`TK-312`)."""
+    deps_in = {k: [d for d in plan.deps if d in plans] for k, plan in plans.items()}
+    comps = _tarjan_sccs(list(plans), deps_in)       # dependencies complete first
+    comp_of = {k: i for i, c in enumerate(comps) for k in c}
+    level = [0] * len(comps)
+    for i, c in enumerate(comps):                    # Tarjan order is reverse-topological
+        for k in c:
+            for d in deps_in[k]:
+                j = comp_of[d]
+                if j != i:
+                    level[i] = max(level[i], level[j] + 1)
+    nlevels = max(level) + 1 if comps else 0
+    strata: list[list[tuple[str, str]]] = [[] for _ in range(nlevels)]
+    for i, c in enumerate(comps):
+        strata[level[i]].extend(c)
+    for st in strata:
+        st.sort()
+    for i, c in enumerate(comps):
+        for k in c:
+            plans[k].stratum = level[i]
+
+    recursive = sorted((c for c in comps if len(c) > 1 or c[0] in deps_in[c[0]]),
+                       key=lambda c: (level[comp_of[c[0]]], c))
+    for n, c in enumerate(recursive):
+        for k in c:
+            plans[k].scc = n
+
+    def has_negative_edge(c) -> bool:
+        return any(d in c for k in c for d in plans[k].neg_deps)
+
+    refused = [c for c in recursive if has_negative_edge(c)]
+    if refused:
+        cyclic = sorted(k for c in refused for k in c)
+        # REFUSED SHAPE (boolean spec §1.9): recursion through ``but not`` -- derived
+        # relations in a dependency cycle where one edge of the cycle sits inside a
+        # subtrahend, e.g. ``define member: [user, group#member] but not banned`` where
+        # ``banned`` is itself defined through ``member``. The ASK-1 cycle check misses it:
+        # a userset restriction or TTU target makes no reference edge. Recursion through
+        # the BASE of a ``but not`` (or through ``and`` / ``or``) is positive and is legal.
+        # WHY: negation inside a loop has no single meaning: removing a member can add one
+        # and adding one can remove another, so no stratum order and no fixpoint of the loop
+        # is the answer (a standalone set engine settles it by its own evaluation order). A
+        # loop through the right-hand side of a ``but not`` written directly is refused
+        # earlier, when the schema is parsed; a hand-built AST reaches this with one.
+        # INSTEAD: recurse on a plain relation, apply the boolean on top:
+        #     define member_base: [user, group#member_base]
+        #     define member: member_base but not banned
+        # NOT equivalent: ``banned`` is subtracted once, at the queried group, not at every
+        # nesting level. Per-level exclusion has no legal form.
+        raise CyclicDerivedDependency(
+            f"derived relations form a dependency cycle through `but not`: {cyclic}. "
+            f"Neither the graph index (and so Store) nor SetEngine can give a loop through "
+            f"the subtracted side of an exclusion a single meaning. Instead, recurse on a "
+            f"plain relation and apply the operator on top, e.g. `define viewer_base: "
+            f"[user] or viewer_base from parent` and `define viewer: viewer_base but not "
+            f"blocked`. That is NOT the same schema: the exclusion then applies only at the "
+            f"object queried, not at every level of the recursion")
+    return strata, tuple(tuple(c) for c in recursive)
 
 
 def compile_boolean_schema(ast: SchemaAST, schema_info: SchemaInfo,
@@ -799,7 +826,7 @@ def compile_boolean_schema(ast: SchemaAST, schema_info: SchemaInfo,
                            tainted: frozenset) -> tuple[CompiledBooleans, SchemaInfo]:
     """Compile every tainted relation: plans + leaf routing appended to
     ``rules_and_filters``; returns the artifacts and a SchemaInfo enriched with the
-    derived/leaf namespace facts. Derived-dependency cycles raise ``ValueError``.
+    derived/leaf namespace facts. A derived-dependency cycle through ``but not`` raises ``ValueError``.
     The wildcard-object scope restrictions live in
     ``_reject_object_wildcard_scope``, which the caller runs after shape expansion
     (they must see the expanded shape set, not just the declared one)."""
@@ -814,11 +841,12 @@ def compile_boolean_schema(ast: SchemaAST, schema_info: SchemaInfo,
         object_type, relation = key
         tree = _build_plan_tree(key, ast[key], tainted, ast, rules_and_filters)
         leaves, leaf_nodes = _plan_leaves(tree)
-        deps = _plan_deps_and_fanout(key, tree, tainted, ast, dependents, target_feeders,
-                                     tupleset_feeders)
+        deps, neg_deps = _plan_deps_and_fanout(key, tree, tainted, ast, dependents,
+                                               target_feeders, tupleset_feeders)
         plans[key] = Plan(key=key, tree=tree, leaves=leaves, leaf_nodes=leaf_nodes,
                           deps=deps, stratum=0,
-                          check_fn=_compile_check_fn(tree), stars_fn=_compile_stars_fn(tree))
+                          check_fn=_compile_check_fn(tree), stars_fn=_compile_stars_fn(tree),
+                          neg_deps=neg_deps)
         namespace[(object_type, relation)] = DerivedFamily(relation, object_type)
         for spec in leaves:
             if spec.kind in ('closure', 'derived-userset'):
@@ -829,12 +857,12 @@ def compile_boolean_schema(ast: SchemaAST, schema_info: SchemaInfo,
                     kind=('closure' if spec.kind == 'closure' else 'userset-storage'),
                     storage=spec.storage)
 
-    strata = _stratify(plans)
+    strata, sccs = _stratify(plans)
 
     compiled = CompiledBooleans(
         tainted=tainted, namespace=namespace, plans=plans,
         dependents=dependents, target_feeders=target_feeders,
-        tupleset_feeders=tupleset_feeders, strata=strata)
+        tupleset_feeders=tupleset_feeders, strata=strata, sccs=sccs)
 
     # Exclusivity, compile-time third (boolean spec §3.3): no plain-Filter admission
     # and no Rule then-target lands on a derived-public family. Real raises, not

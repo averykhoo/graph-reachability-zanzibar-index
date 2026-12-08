@@ -31,10 +31,11 @@ tupleset's declared restriction types. This module pins the outcome:
    ``build_index(bulk=False)`` and ``rebuild_index``;
 4. ``lookup`` / ``lookup_reverse`` / ``expand`` match the oracle-composed references
    (``tests/test_lookup_oracle.py::_Gate``, graph required);
-5. the two neighbours that ARE still refused (a parent of the boolean relation's own type:
-   ``B_multi``, ``D_self``) are refused as ``CyclicDerivedDependency`` -- a documented,
-   separate scope limit (boolean spec sec 1.9) -- with no internal-object dump in the
-   message, and the set engine serves them ruleset-less;
+5. the two neighbours with a parent of the boolean relation's own type (``B_multi``,
+   ``D_self``: positive recursion through a boolean relation) were refused as
+   ``CyclicDerivedDependency`` until TK-312 (2026-12-08); they are now SERVED like every
+   variant above (the SERVED set carries them through sections 1-4), and what stays refused
+   is recursion through a ``but not`` subtrahend (``CYCLIC``, boolean spec sec 1.9);
 6. R1 of the design doc: after the fix neither guard is reachable from a checked parse, so
    both are pinned on HAND-BUILT inputs that violate I5 on ``(type, relation)``. The
    ``compile_boolean_schema`` guard reads the subject types off the emitted Filters, not
@@ -220,13 +221,28 @@ type doc
     define access: viewer from parent but not banned
 """
 
-SERVED = {'B': B, 'C': C, 'D': D, 'D_nested': D_NESTED, 'B_star': B_STAR,
-          'C_cross': C_CROSS, 'C_team': C_TEAM, 'SlXt': SLXT}
-
-#: Still refused, for a DIFFERENT reason (recursion through a boolean relation).
+#: ``parent: [folder, doc]`` lets the TTU reach the derived ``doc#viewer`` itself: POSITIVE
+#: recursion through a boolean relation. Refused (``CyclicDerivedDependency``) until TK-312
+#: (2026-12-08); now SERVED, the graph solving it as a least fixpoint
+#: (``tests/test_tk312_scc_cascade.py``), so both join the served set below.
 B_MULTI = B.replace('define parent: [folder]', 'define parent: [folder, doc]')
 D_SELF = D.replace('define parent: [folder]', 'define parent: [folder, doc]')
-CYCLIC = {'B_multi': B_MULTI, 'D_self': D_SELF}
+
+SERVED = {'B': B, 'C': C, 'D': D, 'D_nested': D_NESTED, 'B_star': B_STAR,
+          'C_cross': C_CROSS, 'C_team': C_TEAM, 'SlXt': SLXT,
+          'B_multi': B_MULTI, 'D_self': D_SELF}
+
+#: The recursive additions (TK-312): served, but not in the Lean leaf-rule corpus.
+RECURSIVE_SERVED = frozenset({'B_multi', 'D_self'})
+
+#: Still refused: the recursion runs THROUGH the subtrahend of a ``but not`` (negation inside
+#: the loop has no single meaning, TK114). The same shapes with the TTU moved under the
+#: ``but not``.
+B_MULTI_NEG = B_MULTI.replace('define viewer: reader but not banned',
+                              'define viewer: [user] but not reader')
+D_SELF_NEG = D_SELF.replace('define viewer: ([user] or viewer from parent) but not banned',
+                            'define viewer: [user] but not viewer from parent')
+CYCLIC = {'B_multi_neg': B_MULTI_NEG, 'D_self_neg': D_SELF_NEG}
 
 
 def _u(rel, otype, oname, name='a'):
@@ -276,6 +292,23 @@ SCRIPTS = {
                ('add', _u('viewer', 'folder', 'a')), ('add', _u('blocked', 'folder', 'a')),
                ('check', _u('viewer', 'folder', 'a'), False),
                ('check', _u('can_view', 'doc', 'a'), True)],
+    # B_multi / D_self: the same walks as B / D, then a doc -> doc parent (a data chain, and a
+    # self-parent data cycle) so the recursion itself carries the answer.
+    'B_multi': [('add', _u('viewer', 'folder', 'a')), ('add', _p('folder', 'a')),
+                ('check', _u('reader', 'doc', 'a'), True), ('check', _u('viewer', 'doc', 'a'), True),
+                ('add', _p('doc', 'a', oname='b')),
+                ('check', _u('reader', 'doc', 'b'), True), ('check', _u('viewer', 'doc', 'b'), True),
+                ('add', _u('banned', 'doc', 'b')),
+                ('check', _u('viewer', 'doc', 'b'), False), ('check', _u('reader', 'doc', 'b'), True),
+                ('remove', _p('folder', 'a')), ('check', _u('reader', 'doc', 'b'), False)],
+    'D_self': [('add', _u('viewer', 'folder', 'a')), ('add', _p('folder', 'a')),
+               ('check', _u('viewer', 'doc', 'a'), True),
+               ('add', _p('doc', 'a', oname='b')), ('check', _u('viewer', 'doc', 'b'), True),
+               ('add', _p('doc', 'b')), ('check', _u('viewer', 'doc', 'a'), True),
+               ('add', _u('banned', 'doc', 'a')), ('check', _u('viewer', 'doc', 'a'), False),
+               ('check', _u('viewer', 'doc', 'b'), False),
+               ('remove', _u('banned', 'doc', 'a')), ('check', _u('viewer', 'doc', 'b'), True),
+               ('remove', _p('folder', 'a')), ('check', _u('viewer', 'doc', 'b'), False)],
     'SlXt': [('add', _u('viewer', 'folder', 'a')), ('add', _p('folder', 'a')),
              ('check', _u('access', 'doc', 'a'), True),
              ('add', _u('z', 'team', 'a')), ('check', _u('viewer', 'team', 'a'), True),
@@ -427,7 +460,11 @@ def test_connected_store_and_build_paths_match_the_oracle(name):
         asy.catch_up()
         bulk = build_index(s_src, 'b1', bulk=True)
         incr = build_index(s_src, 'b2', bulk=False)
-        assert (bulk.constructor, incr.constructor) == ('bulk', 'incremental')
+        # A recursive schema (TK-312: B_multi, D_self) cannot bulk-build; `build_index`
+        # falls back to the incremental constructor for it, by design.
+        recursive = bool(parse_openfga_schema(schema).compiled.sccs)
+        assert (bulk.constructor, incr.constructor) == (
+            'incremental' if recursive else 'bulk', 'incremental')
         build_index(s_src, 'b3', bulk=True)
         rebuilt = rebuild_index(s_src, 'b3', bulk=False)
         paths = {'live': live.check, 'live.graph': live.widx.check,
@@ -478,23 +515,29 @@ def test_lookup_surfaces_match_the_oracle(name):
 # ---- 5. the neighbours that stay refused, for their own reason -------------------------
 
 @pytest.mark.parametrize('name', sorted(CYCLIC))
-def test_boolean_recursion_neighbours_stay_a_cycle_refusal(name):
-    """``parent: [folder, doc]`` lets the TTU reach the derived ``doc#viewer`` itself: a
-    derived dependency cycle (boolean spec sec 1.9, ``boolean.py::_stratify``), NOT TK126.
-    The refusal is the documented class with a readable message, and the set engine
-    serves the schema ruleset-less (3-way, oracle-checked)."""
-    with pytest.raises(CyclicDerivedDependency) as ei:
+def test_boolean_recursion_through_negation_stays_a_cycle_refusal(name):
+    """The ``parent: [folder, doc]`` neighbours with the recursion moved under a ``but not``:
+    a dependency cycle through a subtrahend (boolean spec sec 1.9, TK114) is still refused,
+    at parse time (``SchemaError``, message ``recursion through negation``) and, for a
+    hand-built AST, by ``boolean.py::_stratify`` as ``CyclicDerivedDependency``. No internal
+    object is dumped in the message. (Was ``test_boolean_recursion_neighbours_stay_a_cycle_refusal``
+    over the POSITIVE ``B_multi`` / ``D_self``, which TK-312 now serves: see ``SERVED``.)
+
+    SABOTAGE (2026-12-08, claude-sonnet-5-5), two pytest plugins, both RED, 2 failed: (a) the
+    parser's ``_validate_stratified_negation`` made a no-op ->
+    ``AssertionError: Regex pattern did not match. Expected regex: 'recursion through negation'
+    Actual message: "derived relations form a dependency cycle through `but not`: ..."``;
+    (b) ``boolean._stratify`` swallowing its ``CyclicDerivedDependency`` ->
+    ``Failed: DID NOT RAISE CyclicDerivedDependency``."""
+    with pytest.raises(ValueError, match='recursion through negation') as ei:
         parse_openfga_schema(CYCLIC[name])
     assert 'RelationalTriplePattern' not in str(ei.value)
     assert 'Rule(' not in str(ei.value)
-    pe = ParityEngine(CYCLIC[name])
-    try:
-        assert pe.graph is None
-        assert all(side.se._ruleset is None for side in pe.set_sides)
-        assert pe.add_tuple(*_u('viewer', 'folder', 'a'))
-        assert pe.add_tuple(*_p('folder', 'a'))
-    finally:
-        pe.close()
+    ast = _parse_schema_ast_unchecked(CYCLIC[name])
+    info = derive_schema_info(ast, frozenset())
+    with pytest.raises(CyclicDerivedDependency) as ei2:
+        compile_ruleset(ast, info)
+    assert 'Rule(' not in str(ei2.value)
 
 
 # ---- 6. R1: the guards still fire on hand-built inputs ---------------------------------

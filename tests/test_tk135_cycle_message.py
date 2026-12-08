@@ -5,9 +5,18 @@ The 0.0.3 install trial (`docs/pypi-trial-0.0.3-2026-10-08.md` probe10) hit
 "boolean spec §1.9", which a PyPI user cannot see, gave no alternative, and listed
 ``('doc', 'secret_viewer'), ('doc', 'viewer')`` beside the real cycle ``('folder', 'viewer')``:
 `boolean.py::_stratify` reported every relation Kahn could not place, and that includes each
-relation DOWNSTREAM of the cycle. `_cycle_members` keeps only the strongly connected part.
+relation DOWNSTREAM of the cycle. The refusal lists only the strongly connected part.
 
-SABOTAGE (2026-10-13, literal output): `_stratify` reverted to
+TK-312 (2026-12-08) changed WHICH cycles are refused: the trial's folder schema recurses
+through the BASE of a ``but not`` (``([user] or viewer from parent) but not blocked``), which is
+POSITIVE recursion, and the graph now solves it as a least fixpoint. Only a cycle through a
+``but not`` SUBTRAHEND is refused, and a checked parse refuses that one first (TK114,
+``_validate_stratified_negation``), so the refusal reaches the stratifier only from a hand-built
+plan: these tests drive ``_stratify`` on hand-built ``Plan`` objects, and pin that the trial's
+schema now compiles.
+
+SABOTAGE (2026-10-13, literal output, against the Kahn `_stratify`; the permanent form is the
+tests below): `_stratify` reverted to
 ``cyclic = sorted(k for k, d in indeg.items() if d > 0)``, file restored and sha256-checked::
 
     FAILED tests/test_tk135_cycle_message.py::test_the_cycle_list_names_only_relations_on_the_cycle
@@ -22,10 +31,12 @@ import re
 import pytest
 
 from zanzibar.schema import CyclicDerivedDependency, parse_openfga_schema
+from zanzibar.schema.boolean import Plan, _stratify
 
 HEAD = 'model\n  schema 1.1\ntype user\n'
 
-#: The trial's shape: folder#viewer recurses through `but not`; doc#viewer only DEPENDS on it.
+#: The trial's shape: folder#viewer recurses through the BASE of `but not` (positive); doc#viewer
+#: only DEPENDS on it. Refused before TK-312, compiles now.
 FOLDER_CYCLE = HEAD + """type folder
   relations
     define parent: [folder]
@@ -38,16 +49,6 @@ type doc
     define viewer: viewer from parent but not banned
 """
 
-#: Two independent cycles plus a relation downstream of both.
-TWO_CYCLES = HEAD + """type folder
-  relations
-    define parent: [folder]
-    define blocked: [user]
-    define viewer: ([user] or viewer from parent) but not blocked
-    define editor: ([user] or editor from parent) but not blocked
-    define both: viewer and editor
-"""
-
 #: The rewrite the message recommends; it must parse in the graph index.
 REWRITE = HEAD + """type folder
   relations
@@ -58,28 +59,50 @@ REWRITE = HEAD + """type folder
 """
 
 
-def _cycle(text):
+def _k(name):
+    return ('folder', name)
+
+
+def _plan(key, deps=(), neg=()):
+    return Plan(key=key, tree=None, leaves=(), leaf_nodes=(), deps=tuple(deps), stratum=-1,
+                check_fn=None, stars_fn=None, neg_deps=frozenset(neg))
+
+
+def _plans(*ps):
+    return {p.key: p for p in ps}
+
+
+#: viewer reads itself through a subtrahend; doc_viewer only DEPENDS on the cycle.
+NEG_SELF = _plans(_plan(_k('viewer'), [_k('viewer')], neg=[_k('viewer')]),
+                  _plan(_k('doc_viewer'), [_k('viewer')]))
+#: two independent negative cycles plus a relation downstream of both.
+TWO_CYCLES = _plans(_plan(_k('viewer'), [_k('viewer')], neg=[_k('viewer')]),
+                    _plan(_k('editor'), [_k('editor')], neg=[_k('editor')]),
+                    _plan(_k('both'), [_k('viewer'), _k('editor')]))
+
+
+def _cycle(plans):
     with pytest.raises(CyclicDerivedDependency) as info:
-        parse_openfga_schema(text)
-    listed = re.search(r'dependency cycle: (\[.*?\])\.', str(info.value))
+        _stratify(plans)
+    listed = re.search(r'through `but not`: (\[.*?\])\.', str(info.value))
     assert listed, str(info.value)
     return ast.literal_eval(listed.group(1)), str(info.value)
 
 
 def test_the_cycle_list_names_only_relations_on_the_cycle():
-    cycle, _ = _cycle(FOLDER_CYCLE)
-    assert cycle == [('folder', 'viewer')]
+    cycle, _ = _cycle(NEG_SELF)
+    assert cycle == [_k('viewer')]
 
 
 def test_two_disjoint_cycles_are_both_named_and_nothing_else():
     cycle, _ = _cycle(TWO_CYCLES)
-    assert cycle == [('folder', 'editor'), ('folder', 'viewer')]
+    assert cycle == [_k('editor'), _k('viewer')]
 
 
 def test_the_message_says_why_and_instead_without_citing_a_repo_spec():
-    _, message = _cycle(FOLDER_CYCLE)
+    _, message = _cycle(NEG_SELF)
     assert 'spec' not in message, message
-    assert 'SetEngine on its own accepts it' in message
+    assert 'through `but not`' in message
     assert 'Instead, recurse on a plain relation' in message
     assert 'NOT the same schema' in message
 
@@ -88,6 +111,12 @@ def test_the_recommended_rewrite_parses():
     assert ('folder', 'viewer') in parse_openfga_schema(REWRITE).compiled.plans
 
 
+def test_the_trials_folder_schema_is_positive_recursion_and_compiles_since_tk312():
+    compiled = parse_openfga_schema(FOLDER_CYCLE).compiled
+    assert compiled.sccs == ((('folder', 'viewer'),),)      # the downstream doc.viewer is not in it
+    assert compiled.plans[('doc', 'viewer')].scc is None
+
+
 def test_still_a_value_error_for_existing_callers():
     with pytest.raises(ValueError, match='dependency cycle'):
-        parse_openfga_schema(FOLDER_CYCLE)
+        _stratify(NEG_SELF)

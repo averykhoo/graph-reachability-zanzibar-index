@@ -63,15 +63,18 @@ def _corpus(name: str):
     if name == 'owc_star_ttu':
         return _load_fga('owc_star_ttu.fga'), OWC_STAR_TTU_SHAPES, _owc_star_ttu_pool()
     if name == 'atlassian_confluence':
-        # TK-311: the real Confluence model; the graph index REFUSES it (positive pin in
-        # tests/test_tk311_atlassian_fixtures.py), so this corpus runs set-engine + oracle only.
+        # TK-311: the real Confluence model; the graph index took no part until TK-312; it
+        # now solves the recursive page.can_view SCC, so this corpus runs 4-way like the rest.
         return _load_fga('confluence.fga'), frozenset(), list(CONFLUENCE_WORLD)
     raise AssertionError(name)
 
 
 _CORPORA = ['wildcards', 'boolean', 'demorgans_reverse', 'owc_star_ttu', 'atlassian_confluence']
-#: Corpora the graph index cannot take today: the gate runs them set-side only. TK-312 empties it.
-_GRAPH_ABSENT_CORPORA = frozenset({'atlassian_confluence'})
+#: Corpora the graph index cannot take: the gate runs them set-side only. EMPTY since TK-312
+#: (2026-12-08): the Confluence corpus compiles, so every corpus runs 4-way; the machine's
+#: ``(gate.graph is None) == (corpus in this set)`` assertion makes a corpus that silently loses
+#: the graph red. The seam stays for the next graph-refused fixture.
+_GRAPH_ABSENT_CORPORA = frozenset()
 
 
 class LookupSurfaceMachine(RuleBasedStateMachine):

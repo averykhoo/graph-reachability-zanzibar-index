@@ -129,9 +129,11 @@ something to handle per request.
 - {py:exc}`zanzibar.SchemaError`: the schema text is refused. The message
   says what is wrong and, for a shape the library does not accept, what to write instead.
   See [Rewrite a refused schema shape](rewrite-refused-shape.md).
-- {py:exc}`zanzibar.CyclicDerivedDependency`: a relation that uses `and` or `but not`
-  depends on itself. It is a `ValueError` but **not** a `SchemaError`, so
-  `except SchemaError` does not catch it. The same is true of
+- {py:exc}`zanzibar.CyclicDerivedDependency`: a relation depends on itself through the side
+  a `but not` subtracts. {py:func}`zanzibar.parse_openfga_schema` refuses that earlier, as a
+  `SchemaError`, so this class appears only when a hand-built schema AST is compiled. It is
+  a `ValueError` but **not** a `SchemaError`, so `except SchemaError` does not catch it. The
+  same is true of
   {py:exc}`zanzibar.UnsupportedByGraphIndex`, raised when a wildcard feature reaches a
   relation that uses `and` or `but not`.
 - {py:exc}`zanzibar.SchemaMismatch`: you opened an existing store with a
@@ -153,33 +155,31 @@ except SchemaMismatch:
 ```
 
 A relation that uses `but not` and recurses through the side it keeps (here
-`group#member`) is refused with `CyclicDerivedDependency`, which an
-`except SchemaError` lets through. Catch it by name, or catch `ZanzibarError`:
+`group#member`) is accepted. One that recurses through the side it subtracts is refused when
+the schema is parsed, with a `SchemaError` whose message says `recursion through negation`:
 
 ```python
-from zanzibar import CyclicDerivedDependency
-
 GROUPS = """
 model
   schema 1.1
 type user
 type group
   relations
-    define banned: [user]
-    define member: [user, group#member] but not banned
+    define parent: [group]
+    define member: [user] but not member from parent
 """
 
 try:
     parse_openfga_schema(GROUPS)
-except (SchemaError, CyclicDerivedDependency) as error:
+except SchemaError as error:
     refusal = error
-print(type(refusal).__name__)  # -> 'CyclicDerivedDependency'
-print(isinstance(refusal, SchemaError))  # -> False
+print(type(refusal).__name__)  # -> 'SchemaError'
+print("recursion through negation" in str(refusal))  # -> True
 print(isinstance(refusal, ZanzibarError))  # -> True
 ```
 
 To fix the schema, see
-[Recursion through `and` or `but not`](rewrite-refused-shape.md#recursion-through-and-or-but-not).
+[Recursion through a `but not` subtrahend](rewrite-refused-shape.md#recursion-through-a-but-not-subtrahend).
 The rest of this kind ({py:exc}`zanzibar.ShapeNoLongerAccepted`,
 {py:exc}`zanzibar.PersistedSchemaRefused`, {py:exc}`zanzibar.DoublyBridgedShapeError`) are
 in the [schema errors reference](../reference/exceptions.md#schema-errors).

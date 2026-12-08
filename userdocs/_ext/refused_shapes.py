@@ -671,21 +671,23 @@ _OTHER_OVERRIDES: dict[str, dict[tuple[str, int], dict]] = {
                         "plain relation."],
         },
         ("_stratify", 0): {
-            "fingerprint": "a71f6f643aaa",
-            "what": ["Relations that use ``and`` or ``but not`` and depend on themselves -- "
-                     "``define member: [user, group#member] but not banned``, where the "
-                     "recursion runs through the type restriction ``group#member``."],
-            "why": ["The graph index evaluates relations that use ``and`` or ``but not`` in "
-                    "dependency order, and a relation that depends on itself has no place in "
-                    "that order. A standalone set engine evaluates the schema. A loop "
-                    "through the right-hand side of a ``but not`` is refused earlier, when "
-                    "the schema is parsed (see \"Operators\" above)."],
+            "fingerprint": "f622d33d0590",
+            "what": ["Relations that use ``and`` or ``but not`` and depend on themselves "
+                     "through the subtracted side of a ``but not`` -- "
+                     "``define member: [user, group#member] but not banned`` where "
+                     "``banned`` is itself defined through ``member``."],
+            "why": ["Negation inside a loop has no single meaning: removing a member can "
+                    "add one and adding one can remove another, so no evaluation order and "
+                    "no fixpoint of the loop is the answer. A loop through the right-hand "
+                    "side of a ``but not`` written directly is refused earlier, when the "
+                    "schema is parsed (see \"Operators\" above). Recursion through the "
+                    "base of a ``but not``, or through ``and`` / ``or``, is not refused."],
             "instead": ["Recurse on a plain relation and apply the operator on top:",
                         ["define member_base: [user, group#member_base]",
                          "define member: member_base but not banned"],
                         "This is not equivalent: ``banned`` is subtracted once, at the "
                         "group queried, not at every level of nesting. Excluding at every "
-                        "level has no form the graph index accepts."],
+                        "level has no legal form."],
         },
     },
     "setengine/engine.py": {

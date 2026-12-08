@@ -292,6 +292,11 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
     """Load the source snapshot into an EMPTY index store; return which constructor
     ran (``BuildReport.constructor``). Shared by ``build_index`` and ``rebuild_index``
     so the two cannot drift on what they admit."""
+    if bulk and ruleset.compiled is not None and ruleset.compiled.sccs:
+        # TK-312 (DEC-25): a recursive SCC needs the fixpoint solve, which the bulk
+        # backfill (one reconcile per key per stratum) does not have. Fall back to the
+        # incremental constructor and SAY so: ``BuildReport.constructor`` stays honest.
+        bulk = False
     if bulk:
         # P13 + R4-BF: construct the final state directly (one in-memory pass + bulk
         # INSERTs) -- including, on a boolean schema, the derived state that the

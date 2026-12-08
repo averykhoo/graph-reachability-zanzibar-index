@@ -265,15 +265,15 @@ writes so that the two backends always accept the same data. If you import tuple
 another system, OpenFGA included, check them for cycles first: one cyclic tuple makes the
 import stop at that write.
 
-## No recursion through `and` or `but not`
+## Recursion through `and` is fine; recursion through `but not` is refused
 
-A relation that reaches itself through an operator, such as
-`define viewer: ([user] or viewer from parent) but not blocked`, is refused by `Store` with
-{py:exc}`zanzibar.CyclicDerivedDependency`. A standalone set engine accepts it, but the
-graph index cannot maintain it, and a `Store` runs both.
+A relation that reaches itself through the BASE of an operator, such as
+`define viewer: ([user] or viewer from parent) but not blocked`, is accepted: it is
+recursion that only adds members, so it has one meaning (the smallest set that satisfies
+the rule), and the graph index and the set engine compute the same answers for it.
 
 ```python
-RECURSES_THROUGH_BUT_NOT = """
+RECURSES_THROUGH_THE_BASE = """
 model
   schema 1.1
 type user
@@ -283,16 +283,34 @@ type folder
     define blocked: [user]
     define viewer: ([user] or viewer from parent) but not blocked
 """
-print(refused(lambda: new_store(RECURSES_THROUGH_BUT_NOT)))   # -> 'CyclicDerivedDependency'
+print(refused(lambda: new_store(RECURSES_THROUGH_THE_BASE)))   # -> 'accepted'
+```
+
+A relation that reaches itself through the right-hand side of a `but not` is refused when
+the schema is parsed, with {py:exc}`zanzibar.SchemaError`. Negation inside a loop has no
+single meaning: on `folder:a` as its own parent, `viewer` would be "not `viewer`".
+
+```python
+RECURSES_THROUGH_THE_SUBTRAHEND = """
+model
+  schema 1.1
+type user
+type folder
+  relations
+    define parent: [folder]
+    define viewer: [user] but not viewer from parent
+"""
+print(refused(lambda: new_store(RECURSES_THROUGH_THE_SUBTRAHEND)))   # -> 'SchemaError'
 ```
 
 The usual rewrite recurses on a plain relation and applies the operator on top
 (`define viewer_base: [user] or viewer_base from parent`, then
 `define viewer: viewer_base but not blocked`). It is not the same schema: `blocked` then
 applies only on the object you ask about, not on every folder above it.
-[How `and` and `but not` work](boolean-operators.md) explains why the index needs this.
-OpenFGA accepts such models today, but has announced that models with recursion through
-`and` or `but not` will stop building.
+[How `and` and `but not` work](boolean-operators.md) explains why recursion through a
+subtrahend has no single meaning. OpenFGA accepts such models today, but has announced
+that models with recursion through `and` or `but not` will stop building; this library
+accepts the positive form and refuses the negative one.
 
 ## Undeclared types and relations are refused; unknown names are not
 
@@ -431,7 +449,8 @@ on both backends at once so that they never disagree.
 | `from` whose tupleset type lacks the target relation | validation error | `check` refused; `lookup_reverse` and `expand` list the userset through self-membership |
 | check with subject `user:*` under `but not` | announced: an error | the wildcard subject's own answer |
 | cyclic tuple data | (not compared) | refused (`AdmissionRejected`) |
-| recursion through `and` / `but not` | accepted (announced: will be refused) | refused by `Store` |
+| recursion through `and` / the kept side of `but not` | accepted (announced: will be refused) | accepted |
+| recursion through the subtracted side of `but not` | accepted (announced: will be refused) | refused when the schema is parsed (`SchemaError`) |
 | check naming an undeclared type or relation | error | error (`UndeclaredTypeOrRelation`) |
 | a few looser spellings (see the schema language reference) | not in the grammar | accepted |
 | a trailing comment on a `model`, `schema` or `relations` line | refused | refused |

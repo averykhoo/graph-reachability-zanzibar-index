@@ -11,21 +11,24 @@ Synchronous v1: ``run_cascade`` is called inside the writing transaction, after 
 raw write's leaf edges + closure maintenance, before commit. ``_lock_store`` already
 serializes the whole cascade; no new locking.
 
-Evaluation context: no recursion anywhere -- closure-leaves are wildcard-aware point
-probes, derived leaves read persisted edge+residue state of strictly earlier strata.
+Evaluation context: closure-leaves are wildcard-aware point probes, derived leaves read
+persisted edge+residue state of strictly earlier strata; a relation in a recursive SCC
+(positive recursion, ``TK-312``) is solved as a least fixpoint instead (``_solve_scc``).
 A processor write that the core rejects as a cycle is a HARD failure
-(``InvariantViolation``), never an op rejection: stratification makes derived cycles
-impossible, so a hit means a corrupted store.
+(``InvariantViolation``), never an op rejection: a derived edge follows a data edge, and
+data cycles (``a`` parent ``b``, ``b`` parent ``a``) never reach the closure as a cycle
+of derived writes, so a hit means a corrupted store.
 """
 # Provenance (moved out of the docstring, TK123 item 14): boolean spec §5; boolean spec §7.
 
 from __future__ import annotations
 
 import json
+from collections import deque
 from contextlib import contextmanager
 from typing import NamedTuple, cast
 
-from sqlmodel import col, select
+from sqlmodel import col, func, select
 
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 
@@ -637,7 +640,8 @@ class DeltaProcessor:
                 self.widx.remove_tuple(sp, st, sn, rel, object_type, obj_name)
         except ValueError as e:
             if 'cycle' in str(e):
-                # Stratification makes derived cycles impossible; hitting the core's
+                # A derived write never closes a closure cycle (recursion lives in the
+                # SCC solve, not in the edges); hitting the core's
                 # cycle rejection here means a corrupted store -- hard failure, never
                 # an op rejection (boolean spec §7).
                 raise InvariantViolation(
@@ -1506,33 +1510,60 @@ class DeltaProcessor:
         frontier_start = txn_start_watermark
         rounds = len(self.compiled.strata)
 
-        for _ in range(rounds):
-            rows = outbox_rows(self.session, self.store_id, frontier_start)
-            frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)
+        # TK-312 park/solve loop (DEC-25; plan section 3.2). A key of a recursive SCC is
+        # PARKED, never reconciled in the wave: a transient over-grant computed from a
+        # stale lower stratum is self-supporting through the cycle and would survive its
+        # own retraction. The lowest-stratum parked SCC is solved once the wave has
+        # drained everything below it, then its own keys are dropped from later waves
+        # (``settled``). With no recursive SCC ``parked`` stays empty, the loop runs
+        # once and this is the unchanged one-pass wave (the Lean-modelled path).
+        parked: dict[int, set[Key]] = {}
+        settled: set[int] = set()
+        while True:
+            for _ in range(rounds):
+                rows = outbox_rows(self.session, self.store_id, frontier_start)
+                frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)
 
-            keys = self._map_deltas_to_keys(rows)
-            bumped, self._bumped = self._bumped, []
-            for (b_type, b_rel, b_name) in bumped:
-                self._fan_out((b_type, b_rel), b_name,
-                              keys, lambda k, keys=keys: keys.__setitem__(k, None))
-            self._tier_schedule(keys)
+                keys = self._map_deltas_to_keys(rows)
+                bumped, self._bumped = self._bumped, []
+                for (b_type, b_rel, b_name) in bumped:
+                    self._fan_out((b_type, b_rel), b_name,
+                                  keys, lambda k, keys=keys: keys.__setitem__(k, None))
+                self._tier_schedule(keys)
 
-            if not keys:
+                self._park_scc_keys(keys, parked, settled)
+
+                if not keys:
+                    break
+
+                # settle lower strata first inside the round (idempotent either way;
+                # ordering just avoids provably-stale recomputes)
+                def stratum_of(key: Key) -> int:
+                    return self.compiled.plans[(key[0], key[1])].stratum
+
+                for key in sorted(keys, key=lambda k: (stratum_of(k), k)):
+                    object_type, rel, obj_name = key
+                    subjects = keys[key]
+                    if subjects is None:
+                        self.reconcile(object_type, rel, obj_name)
+                    else:
+                        for s in sorted(subjects):
+                            self.reconcile_subject(object_type, rel, obj_name, s)
+                self.session.flush()
+
+            if not parked:
                 break
-
-            # settle lower strata first inside the round (idempotent either way;
-            # ordering just avoids provably-stale recomputes)
-            def stratum_of(key: Key) -> int:
-                return self.compiled.plans[(key[0], key[1])].stratum
-
-            for key in sorted(keys, key=lambda k: (stratum_of(k), k)):
-                object_type, rel, obj_name = key
-                subjects = keys[key]
-                if subjects is None:
-                    self.reconcile(object_type, rel, obj_name)
-                else:
-                    for s in sorted(subjects):
-                        self.reconcile_subject(object_type, rel, obj_name, s)
+            sid = self._next_parked_scc(parked)
+            if sid in settled:
+                # unreachable while ``_park_scc_keys`` drops a settled SCC's keys: raise
+                # rather than loop (the solve's own rows would re-park it forever)
+                raise InvariantViolation(
+                    f'cascade solved recursive SCC {sid} twice (its own keys were '
+                    f're-parked after the solve: {sorted(parked[sid])})')
+            self._solve_scc(sid, parked.pop(sid))
+            settled.add(sid)
+            # the solve's outbox rows sit above ``frontier_start``: the next wave maps
+            # them, so dependents OUTSIDE the SCC hear about it
             self.session.flush()
 
         # quiescence (§5.1): stratification guarantees the cascade drains the work it
@@ -1608,6 +1639,21 @@ class DeltaProcessor:
     # The opt-in per-cascade I9 tier (TK82, paranoia level 'fixpoint')
     # ------------------------------------------------------------------ #
 
+    def _park_scc_keys(self, keys: dict, parked: dict, settled: set) -> None:
+        """Move every scheduled key of a recursive SCC out of ``keys``: into ``parked``
+        for its SCC, or (SCC already solved this cascade) dropped. A named method so the
+        permanent sabotage (``tests/test_tk312_scc_cascade.py``) can patch ONE symbol."""
+        for key in [k for k in keys if self.compiled.plans[(k[0], k[1])].scc is not None]:
+            del keys[key]
+            sid = self.compiled.plans[(key[0], key[1])].scc
+            if sid not in settled:
+                parked.setdefault(sid, set()).add(key)
+
+    def _next_parked_scc(self, parked: dict) -> int:
+        """The parked SCC to solve next: the lowest stratum (ties by index)."""
+        return min(parked, key=lambda s: (
+            self.compiled.plans[self.compiled.sccs[s][0]].stratum, s))
+
     def _tier_schedule(self, keys) -> None:
         """Record keys the cascade has just SCHEDULED, for the fixpoint tier.
 
@@ -1670,17 +1716,170 @@ class DeltaProcessor:
                 f'(scheduled union: {list(keys)})')
 
     # ------------------------------------------------------------------ #
+    # Recursive SCCs (TK-312, DEC-25): least-fixpoint solve, over-delete + re-derive
+    # ------------------------------------------------------------------ #
+
+    def _scc_dependents(self, key: Key, sid: int) -> list[Key]:
+        """The keys that read ``key`` and sit in the SAME recursive SCC ``sid``:
+        ``_fan_out``'s invalidations, filtered to the SCC. Sorted (deterministic)."""
+        out: dict[Key, None] = {}
+        self._fan_out((key[0], key[1]), key[2], out,
+                      lambda k: out.__setitem__(k, None))
+        return sorted(k for k in out
+                      if self.compiled.plans[(k[0], k[1])].scc == sid)
+
+    def _scc_live_keys(self, sid: int) -> set[Key]:
+        """Every live key of every member relation of SCC ``sid`` (backfill / audit)."""
+        return {(t, r, n) for (t, r) in self.compiled.sccs[sid]
+                for n in self._live_keys_of(t, r)}
+
+    def _clear_derived_key(self, key: Key) -> bool:
+        """Drop ALL derived state of ``key``: every derived incoming edge, the residue,
+        the recorded-subject nodes the residue anchored, the public node. This is
+        ``_reconcile`` steps (3)-(5) with the target state EMPTY, so the canonical form
+        (an add-then-remove row-multiset round trip) is preserved. Returns True iff
+        anything was dropped."""
+        object_type, rel, obj_name = key
+        with self._residue_cache_scope(), self._stored_cache_scope():
+            obj_node = self._node(rel, object_type, obj_name)
+            if obj_node is None:
+                return False
+            changed = False
+            old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
+            subjects = self._nodes_by_ids(
+                e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))
+            for n in sorted(subjects.values(),
+                            key=lambda n: (n.predicate, n.type, n.name)):
+                self._write_derived((n.predicate, n.type, n.name), object_type, rel,
+                                    obj_name, add=False)
+                changed = True
+            if old_stars or old_neg or old_upos:
+                self._store_residue(object_type, rel, obj_name, frozenset(), set(), set())
+                changed = True
+                for nid in old_neg | old_upos:
+                    self._gc_subject_node(nid)
+            if changed:
+                self._gc_public_node(object_type, rel, obj_name)
+            return changed
+
+    def _scc_requeue(self, adj: dict, key: Key) -> list[Key]:
+        """The region keys to re-derive after ``key`` changed during a solve. A named
+        seam so the one-pass sabotage (``tests/test_tk312_scc_solve.py``) patches ONE
+        symbol; do not inline it."""
+        return adj[key]
+
+    def _solve_scc(self, sid: int, scheduled) -> None:
+        """Solve recursive SCC ``sid`` as a LEAST fixpoint for the ``scheduled`` keys and
+        everything downstream of them inside the SCC (DEC-25; plan section 3.3).
+
+        1. REGION: the closure of ``scheduled`` under same-SCC dependents (a visited set:
+           a data cycle revisits).
+        2. OVER-DELETE: ``_clear_derived_key`` for every region key. Re-deriving from the
+           persisted state instead is unsound on cyclic data: a self-supporting cycle
+           keeps itself alive ("a views because b views because a").
+        3. RE-DERIVE: a worklist of ``reconcile`` over the region; a key that changed
+           re-enqueues its region dependents. Keys outside the region are fixed while it
+           is solved (lower strata and the rest of the SCC are unchanged), so truth only
+           grows from the empty state and the iteration reaches the least fixpoint.
+           A defensive cap raises ``InvariantViolation`` instead of looping.
+        """
+        members = set(self.compiled.sccs[sid])
+        adj: dict[Key, list[Key]] = {}
+        queue = deque(sorted(scheduled))
+        while queue:
+            k = queue.popleft()
+            if k in adj:
+                continue
+            if (k[0], k[1]) not in members:
+                raise InvariantViolation(
+                    f'_solve_scc({sid}): key {k} is not a member of SCC {sorted(members)}')
+            adj[k] = self._scc_dependents(k, sid)
+            queue.extend(d for d in adj[k] if d not in adj)
+        region = sorted(adj)
+
+        for k in region:                                  # over-delete
+            self._clear_derived_key(k)
+
+        node_rows = self.session.exec(
+            select(func.count()).select_from(Node).where(Node.store_id == self.store_id)
+        ).one()
+        cap = (len(region) + 1) * (node_rows + 1)
+        pending = set(region)
+        work = deque(region)
+        steps = 0
+        while work:
+            k = work.popleft()
+            pending.discard(k)
+            steps += 1
+            if steps > cap:
+                raise InvariantViolation(
+                    f'_solve_scc({sid}) did not converge within {cap} reconciles '
+                    f'(region {region})')
+            if self.reconcile(*k):
+                for d in self._scc_requeue(adj, k):
+                    if d not in pending:
+                        pending.add(d)
+                        work.append(d)
+
+    def _scc_snapshot(self, keys) -> dict:
+        """Derived state of ``keys`` by node KEY (never id: ids are recycled): the
+        incoming derived edge subjects and the residue, ids resolved to keys."""
+        snap: dict = {}
+        for key in sorted(keys):
+            object_type, rel, obj_name = key
+            obj_node = self._node(rel, object_type, obj_name)
+            if obj_node is None:
+                continue
+            stars, neg, upos = self._residue_state(object_type, rel, obj_name)
+            nodes = self._nodes_by_ids(
+                [e.subject_id for e in self._direct_incoming(persisted_id(obj_node))]
+                + sorted(neg | upos))
+
+            def keyed(ids):
+                return frozenset((nodes[i].predicate, nodes[i].type, nodes[i].name)
+                                 for i in ids if i in nodes)
+            edges = keyed(e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))
+            state = (edges, frozenset(stars), keyed(neg), keyed(upos))
+            if any(state):
+                snap[key] = state
+        return snap
+
+    def _audit_scc(self, sid: int) -> None:
+        """I9 for a recursive SCC: compare its derived state with a from-scratch solve.
+        Reconciling each key cannot see a self-supporting cycle (it is a reconcile
+        fixpoint), so this comparison is the only detector. Repairs as it detects."""
+        keys = self._scc_live_keys(sid)
+        before = self._scc_snapshot(keys)
+        self._solve_scc(sid, keys)
+        after = self._scc_snapshot(keys)
+        if before != after:
+            diff = sorted(k for k in set(before) | set(after)
+                          if before.get(k) != after.get(k))
+            raise InvariantViolation(
+                f'recursive SCC {sorted(self.compiled.sccs[sid])} is not the least '
+                f'fixpoint -- a from-scratch solve differs at {diff} (a self-supporting '
+                f'cycle is a reconcile-fixpoint that a per-key reconcile cannot see)')
+
+    # ------------------------------------------------------------------ #
     # Backfill / bootstrap (§5.5)
     # ------------------------------------------------------------------ #
 
-    def _live_keys_of(self, object_type: str, rel: str) -> set[str]:
+    def _live_keys_of(self, object_type: str, rel: str,
+                      _seen: frozenset = frozenset()) -> set[str]:
         """Object names with any state under (object_type, rel): positive-leaf family
         nodes (subtrahends never generate candidates, only filter), the public node
         family, plus -- for derived leaves with no storage family of their own --
         the objects discoverable through what they read: tupleset-tuple families for
         TTU leaves, the referenced relation's own live keys for computed references.
         (Live maintenance reaches those objects via dependents-invalidation; backfill
-        must reach them by enumeration.)"""
+        must reach them by enumeration.)
+
+        ``_seen`` is the visited guard (TK-312): the relations whose enumeration is in
+        progress up the ``derived-computed`` recursion. A computed-reference cycle is
+        refused at parse time (ASK-1), so this is defensive; a revisit adds nothing."""
+        if (object_type, rel) in _seen:
+            return set()
+        _seen = _seen | {(object_type, rel)}
         names: set[str] = set()
         plan = self.compiled.plans[(object_type, rel)]
         preds = [rel] + [spec.predicate for spec in plan.leaves
@@ -1698,7 +1897,7 @@ class DeltaProcessor:
                 continue
             if spec.kind == 'derived-computed':
                 # same-object reference: any object live under the referenced relation
-                names |= self._live_keys_of(object_type, spec.predicate)
+                names |= self._live_keys_of(object_type, spec.predicate, _seen)
             elif spec.kind == 'derived-ttu':
                 # objects holding tupleset tuples: the (T, *, tupleset_rel) family
                 node = self._find_leaf_node(spec)
@@ -1718,13 +1917,25 @@ class DeltaProcessor:
         recovery path when ``audit_fixpoint`` finds an inconsistent key."""
         # Provenance (moved out of the docstring, TK123 item 14): the I9 invariant.
         # Provenance (moved out of the docstring, TK123 item 14): §5.5.
+        # TK-312: a relation inside a recursive SCC is not reconciled once per key (one
+        # pass would leave a half-derived cycle); each SCC of the stratum is SOLVED, as a
+        # least fixpoint over every live key of its members. The stratum's plain
+        # relations and its SCCs never depend on each other (one stratum, no edge).
         for stratum in self.compiled.strata:
+            sids: set[int] = set()
             for (object_type, rel) in stratum:
+                scc = self.compiled.plans[(object_type, rel)].scc
+                if scc is not None:
+                    sids.add(scc)
+                    continue
                 names = sorted(self._live_keys_of(object_type, rel))
                 for i in range(0, len(names), chunk_size):
                     for obj_name in names[i:i + chunk_size]:
                         self.reconcile(object_type, rel, obj_name)
                     self.session.flush()
+            for sid in sorted(sids):
+                self._solve_scc(sid, self._scc_live_keys(sid))
+                self.session.flush()
         self._bumped = []
         _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 
@@ -1757,16 +1968,29 @@ class DeltaProcessor:
         that check by construction, and this audit is the only detector for that
         class. On the composed system it is reached via ``Store.proc`` (``None`` when
         the schema has no boolean relation).
+
+        A recursive SCC (TK-312) is audited differently: a self-supporting cycle ("a
+        views because b views because a") IS a reconcile-fixpoint, so reconciling its
+        keys cannot see it. ``_audit_scc`` snapshots the SCC's derived state, re-solves
+        it from scratch and raises when the two differ (the same repairing-mutator
+        contract: the solved state is what remains).
         """
         # Provenance (moved out of the docstring, TK123 item 14): invariant I9.
         # (TK169) The per-cascade check is _check_cascade_fixpoint; _bumped is cleared
         # only on the clean path. No library code calls this; the test suite does.
         # Provenance (moved out of the docstring, TK123 item 14): §5.5; TK85, 2026-10-13.
         for stratum in self.compiled.strata:
+            sids: set[int] = set()
             for (object_type, rel) in stratum:
+                scc = self.compiled.plans[(object_type, rel)].scc
+                if scc is not None:
+                    sids.add(scc)
+                    continue
                 for obj_name in sorted(self._live_keys_of(object_type, rel)):
                     if self.reconcile(object_type, rel, obj_name):
                         raise InvariantViolation(
                             f'I9: reconcile of ({object_type}, {rel}, {obj_name}) was '
                             f'not a fixpoint -- derived state was stale')
+            for sid in sorted(sids):
+                self._audit_scc(sid)
         self._bumped = []

@@ -15,7 +15,9 @@ For every refusal family reachable from a checked parse (``WITNESSES``, one per 
 in ``src/zanzibar/schema/``):
 
 * the graph refuses it with THAT family's message, and no other witness's message matches
-  (so the nine witnesses are nine distinct families, not one family nine times; EIGHT
+  (so the nine witnesses are nine distinct families, not one family nine times; SIX since
+  2026-12-08, when TK-312 retired ``cyclic-derived-dependency`` (positive recursion compiles)
+  and moved its ``_stratify`` raise site to ``UNREACHABLE``; EIGHT
   since 2026-10-08, when TK126 made the name-collision family served and its raise site
   moved to ``UNREACHABLE``; SEVEN since 2026-10-17, when TK147 made both backends refuse
   an object-wildcard shape naming a compiled leaf, so ``owc-names-a-leaf`` moved there too);
@@ -153,22 +155,17 @@ WITNESSES: tuple[Witness, ...] = (
     # refusal. Its raise site stays as a defensive check and moved to `UNREACHABLE`; the
     # schema itself is driven 4-way as `C_team` in
     # `tests/test_tk126_ttu_target_name_collision.py`. Census: 12 sites = 8 + 4.
-    Witness(
-        # `_stratify`: a derived cycle through a TTU target. The parent rows form a DATA
-        # cycle too (n1 -> n2 -> n1).
-        'cyclic-derived-dependency',
-        'type user\ntype doc\n  relations\n'
-        '    define blk: [user]\n    define parent: [doc]\n'
-        '    define a: ([user] but not blk) or a from parent\n',
-        frozenset(), CyclicDerivedDependency,
-        'dependency cycle',
-        (_u('a', 'doc', 'n1'), ('...', 'doc', 'n1', 'parent', 'doc', 'n2'),
-         ('...', 'doc', 'n2', 'parent', 'doc', 'n1'), _u('blk', 'doc', 'n2'))),
 )
 
 #: Refusal raise sites a CHECKED parse cannot reach, with the reason. Each is still a
 #: refusal; it just has no schema text that gets past the parser to it.
 UNREACHABLE: tuple[tuple[str, str], ...] = (
+    ('_stratify: recursion through `but not`',
+     'TK-312 (2026-12-08): positive recursion through a derived relation (the retired witness '
+     '`cyclic-derived-dependency`, `a: ([user] but not blk) or a from parent`) compiles and is '
+     'solved as a least fixpoint, and a loop through a `but not` subtrahend is refused at '
+     'parse (TK114, `_validate_stratified_negation`, both parsers); hand-built AST only, '
+     'pinned by tests/test_tk312_stratify.py'),
     ('_emit_relation: boolean operator',
      'only under compile_ruleset(enable_boolean=False); SetEngine never passes it'),
     ('compile_ruleset: tupleset has computed/rewritten arms',

@@ -184,10 +184,10 @@ store.remove_tuple("user:alice", "blocked", "doc:1")
 print(store.check("user:alice", "viewer", "doc:1"))  # -> True
 ```
 
-Put the `but not` on the relation you check, not on a relation that refers to itself.
-`define member: [user, group#member] but not banned` is refused by
-{py:class}`zanzibar.Store` with {py:exc}`zanzibar.CyclicDerivedDependency`, because
-`member` recurses through itself.
+Put the `but not` on the relation you check, and keep the subtracted relation free of the
+one being defined. `define member: [user, group#member] but not banned` is accepted when
+`banned` does not depend on `member`; a `banned` that does is refused, with
+{py:exc}`zanzibar.SchemaError`, because that is recursion through the subtracted side.
 
 To block at a folder and have the block reach everything inside it, make the block list
 inherit, and subtract it from a relation that inherits separately:
@@ -225,8 +225,10 @@ blocked folder, including a `viewer_base` grant made directly on a folder or doc
 it.
 
 The one-relation form `define viewer: ([user] or viewer from parent) but not blocked` is
-refused; [Rewrite a refused schema shape](rewrite-refused-shape.md#recursion-through-and-or-but-not)
-explains why and how the rewrite differs.
+accepted, and means something different: the block is applied at every folder on the way up,
+so a block stops the access inherited through that folder, while a grant made directly on a
+folder below it still works. [Rewrite a refused schema shape](rewrite-refused-shape.md#recursion-through-a-but-not-subtrahend)
+covers the form that IS refused.
 
 ## Require two relations with `and`
 

@@ -572,16 +572,20 @@ class _Gate:
     """Graph + both set engines in lockstep, with the full lookup-surface-vs-oracle
     assertion battery runnable at any state."""
 
-    def __init__(self, schema, object_wc, pool, *, allow_graph_absent=False):
+    def __init__(self, schema, object_wc, pool, *, allow_graph_absent=False, with_graph=True):
         self.schema = schema
         try:
+            if not with_graph:
+                # TK-312: an explicit cost cut for a world too large to run through the graph's
+                # surface battery (the Confluence world; see its test), NOT a refusal.
+                raise UnsupportedByGraphIndex('graph side switched off by the caller')
             ruleset = parse_openfga_schema(schema, object_wildcard_shapes=object_wc)
             self.graph = _GraphSide(ruleset, paranoia=True)
         except (UnsupportedByGraphIndex, CyclicDerivedDependency):
             # TK116: a graph-refused schema still runs on the set engine, with the oracle
             # as its only cross-check -- so check the SET surfaces rather than skip it.
             # Opt-in: a caller that expects the graph must still see the refusal.
-            if not allow_graph_absent:
+            if not allow_graph_absent and with_graph:
                 raise
             self.graph = None
         self.sets = [_SetSide(schema, object_wc, ops) for ops in ALL_SETOPS]
@@ -2469,15 +2473,16 @@ def test_reg13_plain_user_star_sentinel_behavior_unchanged():
 def test_lookup_oracle_atlassian_confluence_world(load_fga_schema):
     """The WHOLE Confluence world (the TK-323 DC world; figures dropped, they
     went stale when the world grew) on the set engine under both SetOps, then three removals that change the
-    answers (a view-list entry, the parent edge, a marker). The graph index REFUSES this
-    schema (``CyclicDerivedDependency``, the positive pin in
-    tests/test_tk311_atlassian_fixtures.py), so ``allow_graph_absent`` is explicit and the
-    assertion that it IS absent is here: the day TK-312 lifts the refusal this goes red and the
-    flip must turn the gate 4-way. Whole run about 1 s."""
+    answers (a view-list entry, the parent edge, a marker). SET-SIDE ONLY, on purpose: the
+    graph index took no part until TK-312 (``CyclicDerivedDependency``); since 2026-12-08 it
+    compiles this schema (the recursive SCC ``page.can_view``) and is exercised 4-way by
+    ``test_lookup_oracle_atlassian_confluence_world_prefix_four_way`` below, but the whole
+    world through the graph's surface battery is out of reach: measured 2026-12-08, a
+    20-tuple PREFIX costs 76 s (234 subjects x 216 objects, paranoia on) and the whole world
+    did not finish in the 580 s command cap. ``with_graph=False`` is that cost cut."""
     from tests.atlassian_worlds import CONFLUENCE_WORLD
-    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD,
-                 allow_graph_absent=True)
-    assert gate.graph is None, 'TK-312 landed: run confluence.fga 4-way (drop allow_graph_absent)'
+    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD, with_graph=False)
+    assert gate.graph is None
     for raw in CONFLUENCE_WORLD:
         assert gate.apply('add', raw), f'world tuple rejected: {raw}'
     gate.assert_surfaces(context='confluence world')
@@ -2487,6 +2492,24 @@ def test_lookup_oracle_atlassian_confluence_world(load_fga_schema):
                 ('...', 'user', '*', 'view_open', 'page', 'A')]:
         assert gate.apply('remove', raw), f'removal rejected: {raw}'
         gate.assert_surfaces(context=f'after removing {raw}')
+    gate.close()
+
+
+def test_lookup_oracle_atlassian_confluence_world_prefix_four_way(load_fga_schema):
+    """TK-312: the graph index joins the Confluence lookup-surface gate on a PREFIX of the world
+    (the first 20 tuples, ~76 s measured 2026-12-08 on a loaded machine; the whole world does
+    not finish in 580 s): graph + both SetOps against the oracle, paranoia on, one removal of
+    the prefix's last tuple afterwards."""
+    from tests.atlassian_worlds import CONFLUENCE_WORLD
+    world = CONFLUENCE_WORLD[:20]
+    assert len(world) == 20
+    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD)
+    assert gate.graph is not None, 'TK-312: confluence.fga must run 4-way (graph joined)'
+    for raw in world:
+        assert gate.apply('add', raw), f'world tuple rejected: {raw}'
+    gate.assert_surfaces(context='confluence world prefix')
+    assert gate.apply('remove', world[-1])
+    gate.assert_surfaces(context='confluence world prefix minus its last tuple')
     gate.close()
 
 
@@ -2517,8 +2540,7 @@ def test_lookup_oracle_atlassian_confluence_tamper_is_caught(load_fga_schema):
 
     The honest control run before it passes; the assertion below is the permanent form."""
     from tests.atlassian_worlds import CONFLUENCE_WORLD
-    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD,
-                 allow_graph_absent=True)
+    gate = _Gate(load_fga_schema('confluence.fga'), frozenset(), CONFLUENCE_WORLD, with_graph=False)
     for raw in CONFLUENCE_WORLD:
         assert gate.apply('add', raw)
     gate.assert_surfaces(context='honest control')    # the honest world passes first

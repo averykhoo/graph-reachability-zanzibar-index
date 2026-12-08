@@ -122,7 +122,11 @@ def _star_admitting(expr, otype, ast, tainted, seen=()):
 #: under-count). Extending the star column to TTU is a separate piece of work; until then
 #: the fixture is exempt, and `test_census_exemptions_are_still_needed` goes red the day the
 #: census can take it (or the fixture stops needing the exemption), so the list cannot rot.
-CENSUS_EXEMPT = {'jira.fga': _TtuChild}
+#: TK-312 (2026-12-08): ``confluence.fga`` joined it. It was skipped as graph-refused until the
+#: graph learned positive recursion, and it too intersects TTU children (the census raised
+#: ``blogpost: TTU child TTU(target_rel='can_edit_blogs', tupleset_rel='space')`` the first
+#: time it was scored, 2026-12-08).
+CENSUS_EXEMPT = {'jira.fga': _TtuChild, 'confluence.fga': _TtuChild}
 
 
 def intersection_census(*, include_exempt=False):
@@ -500,7 +504,10 @@ def test_the_pair_is_not_dead_weight_in_the_corpus_vocabulary():
     # in the corpus the pair loses 0 features and 0 pairs (so both are KNOWN_SUBSUMED
     # retirement candidates, `MASKED_PAIRS` is empty). The 2026-09-20g claim survives in the
     # form it can still be measured in: drop `jira` WITH the pair and 6 pairs are lost.
-    rest = [k for k in per if k not in group and k != 'jira']
+    # TK-312 (2026-12-08): `confluence.fga` joined the glob (no longer graph-refused) and absorbs
+    # the interaction the same way, so it is dropped WITH `jira` and the pair; the figure is
+    # re-measured below by the assertion's own output, not copied.
+    rest = [k for k in per if k not in group and k not in ('jira', 'confluence')]
     lost = set().union(*(pairs[k] for k in group)) - set().union(*(pairs[k] for k in rest))
     assert len(lost) >= 6, (
         f'dropping {sorted(group)} together now loses only {len(lost)} co-occurring '

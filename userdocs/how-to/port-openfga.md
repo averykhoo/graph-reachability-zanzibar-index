@@ -52,8 +52,7 @@ never changes; to load a different model, see [Change a schema](change-schema.md
 ## 2. Fix what is refused
 
 If the model is refused, the error is a {py:exc}`zanzibar.ZanzibarError` (for an
-OpenFGA model, a {py:exc}`zanzibar.SchemaError` or
-{py:exc}`zanzibar.CyclicDerivedDependency`, both also `ValueError`) whose message names
+OpenFGA model, a {py:exc}`zanzibar.SchemaError`, also a `ValueError`) whose message names
 the relation at fault. [Rewrite a refused schema
 shape](rewrite-refused-shape.md) works through each fix. Check your model against this
 list (a *tupleset* is the relation after `from`, such as `parent` in `viewer from parent`):

@@ -74,7 +74,7 @@ Probe output, literal (`graphadmission_scope_probes.py` inputs, 2026-09-24):
 
     wf/dotted-relation-name: RAISED ValueError: relation 'a.b': '.' is reserved for compiled leaf predicates and cannot appear in a declared relation name
     nodup/duplicate-define: RAISED ValueError: duplicate relation definition: doc#viewer
-    strat/derived-cycle: RAISED CyclicDerivedDependency: derived relations form a dependency cycle (...): [('doc', 'a'), ('doc', 'b')]
+    strat/derived-cycle: RAISED SchemaError: recursion through negation: relations depend on themselves through a "but not" subtrahend, ...: doc#a -> doc#a (TK-312, 2026-12-08: re-measured; a POSITIVE derived cycle is now ADMITTED)
     ttuDirect/untainted-tupleset-computed: RAISED UnsupportedByGraphIndex: relation doc#view: tupleset 'parent' has computed/rewritten arms; ...
     ttuDirect/derived-tupleset: ADMITTED (strata=2)
     matchDecl/undeclared-computed-ref: ADMITTED (strata=0)
@@ -188,8 +188,13 @@ GRAPHADMISSION_SCOPE: dict[str, dict[str, str]] = {
             "succeeds (`Spec/Stratify.lean::Stratifiable`)."
         ),
         "classification": "LOUD",
-        "evidence": "src/zanzibar/schema/boolean.py::_stratify",
-        "note": "Raises `CyclicDerivedDependency`, a `ValueError` subclass.",
+        "evidence": "src/zanzibar/schema/parser.py::_validate_stratified_negation",
+        "note": (
+            "Since TK-312 (2026-12-08) only a cycle through a `but not` subtrahend is refused "
+            "(positive recursion is solved as a least fixpoint). The parser raises `SchemaError` "
+            "(a `ValueError`); `src/zanzibar/schema/boolean.py::_stratify` raises "
+            "`CyclicDerivedDependency` for a hand-built AST."
+        ),
     },
     "ttuDirect": {
         "demands": (

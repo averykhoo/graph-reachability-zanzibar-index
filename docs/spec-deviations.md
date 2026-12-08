@@ -29,6 +29,39 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-08 — `TK-312`: positive recursion through derived relations is accepted (SCC least fixpoint); the Confluence golden is new; `bulk=True` falls back on a recursive schema
+
+**Spec §1.9 amended in place** (a dated sentence inside item 9, original text kept): the boolean spec said any SCC
+through a derived relation is a compile error. Since `TK-312` (`DEC-25`) only a cycle through a negative edge (`but not`
+subtrahend) is refused; a positive SCC is solved as a least fixpoint by
+`src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc`, parked and solved by `::_run_cascade` after its
+lower strata drain. In-fragment schemas run the unchanged one-pass wave. The set engine and the oracle already computed the
+least fixpoint, so this closes a graph-side refusal, not a semantics change. The Lean gap is declared in
+`formal/CORRESPONDENCE.md` §7.1 (2026-12-08 entry); the plan is
+[`tk312-scc-fixpoint-plan-2026-12-08.md`](tk312-scc-fixpoint-plan-2026-12-08.md).
+
+**Golden change, deliberate.** `tests/snapshots/compiled_ruleset/confluence.fga.txt` is a NEW file: Confluence was
+refused by the graph before, so it had no compiled-RuleSet golden. Generated with
+`ZANZIBAR_UPDATE_SNAPSHOTS=1 ... tests/test_compile_snapshot.py`; `git status` showed exactly one new snapshot file and no
+existing golden moved (`Plan.scc` / `CompiledBooleans.sccs` are not serialised).
+
+**Bulk build falls back (open call 1(a) of the plan).** `src/zanzibar/store/build.py::_materialise` takes the incremental
+constructor when `compiled.sccs` is non-empty, even with `bulk=True`: `src/zanzibar/graphindex/bulk_backfill.py::_BulkBackfill.run`
+mirrors one reconcile per key per stratum with no fixpoint and would build a wrong store silently on a recursive schema.
+`BuildReport.constructor` says `'incremental'`, so the label stays honest. Cost: `build_index` is slower on exactly the
+recursive (Confluence-shaped) stores; an in-memory SCC solve for the bulk path is a later row. The write path is also
+O(downstream region) per scheduled SCC key (adds included); TK-316 decides whether a counting refinement is worth it.
+
+**`bulk_build` refuses a recursive schema (verifier fix, 2026-12-08).** `src/zanzibar/graphindex/bulk_build.py::bulk_build` raises
+`ValueError` when `compiled.sccs` is non-empty, so a direct caller (and `_BulkBackfill.run` through it) cannot build a wrong store
+silently; only `_materialise`'s fallback reaches the incremental path. Pinned by
+`tests/test_tk312_scc_cascade.py::test_bulk_build_refuses_a_recursive_schema_called_directly`.
+
+**The read-path guard returns False on a revisit (verifier fix, 2026-12-08).** Boolean spec §5 says the evaluator's revisit guard raises
+and never returns False. That is the write-side `DeltaProcessor` evaluator and still holds. The read path
+`src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval` guards a re-entrant question over a DATA cycle with
+`_derived_read_active` and returns False: the least-fixpoint reading, equal to the set engine's. The spec carries a dated note.
+
 ## 2026-12-06 — `TK-323`: Jira DC archived issues are read-only; the `jira.fga` compiled-RuleSet golden regenerated
 
 **Golden change, deliberate.** `tests/fga_schemas/jira.fga` gained `ticket.archived: [user:*,

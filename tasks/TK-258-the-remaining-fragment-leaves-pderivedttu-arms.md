@@ -16,6 +16,7 @@ source_hash: 0d3f09053315
 created: 2026-08-16
 taskpy_moved: 2026-10-13d
 taskpy_updated: 2026-10-13d
+updated: 2026-12-08b
 ---
 
 the remaining fragment leaves — `PDerivedTTU` arms, and the `twoStrata` cap
@@ -38,3 +39,4 @@ Migrated from the `HANDOFF.md` board by `migrate.py` (SPEC.md section 7). **`cre
 ### 2026-10-13d
 
 Sprint re-rank 2026-10-13d (user-approved in chat): LATER -> SOMEDAY. The row widens the formal surface, against the current goal (user 2026-09-22c: make the assurance surface honest and legible, not wider). Revisit only on a concrete need.
+- 2026-12-08b (claude-code/claude-sonnet-5-5): TK-312 (2026-12-08, step 6): the graph index now accepts positive recursion through derived relations (SCC least fixpoint, DEC-25), so the shipped compiler is looser than Lean Spec/Stratify.lean stratify_* and CascadeStrata.lean runCascade2 has no SCC branch. Nothing proved is false: W4Fragment.twoStrata already excludes the shape. SOMEDAY (XL): model the SCC fixpoint (over-delete the downstream region, re-derive to the least fixpoint, park until lower strata drain) and the audit_fixpoint from-scratch comparison. Declared gap: formal/CORRESPONDENCE.md 7.1 (2026-12-08 entry); plan docs/tk312-scc-fixpoint-plan-2026-12-08.md.

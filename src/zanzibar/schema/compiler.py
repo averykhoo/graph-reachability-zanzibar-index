@@ -477,7 +477,8 @@ def compile_ruleset(ast: SchemaAST, schema_info: SchemaInfo, *,
     compile into derived predicates, described by ``RuleSet.compiled``, and
     ``RuleSet.schema_info`` records which relations are derived.
     ``UnsupportedByGraphIndex`` survives only for the wildcard-object scope rejections;
-    derived-dependency cycles raise ``CyclicDerivedDependency`` (a ``ValueError``).
+    a derived-dependency cycle through ``but not`` raises ``CyclicDerivedDependency`` (a
+    ``ValueError``); positive recursion compiles (``TK-312``).
 
     ``enable_boolean=False`` restores the historical refusal:
     the first boolean operator raises ``UnsupportedByGraphIndex``.

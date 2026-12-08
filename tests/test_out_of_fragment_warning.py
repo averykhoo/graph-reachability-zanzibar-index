@@ -309,12 +309,16 @@ def test_strict_mode_writes_nothing(monkeypatch):
 
 
 def test_strict_preempts_a_derived_cycle_but_not_by_default(monkeypatch):
-    """Pinned order. Non-strict: the warning is raised, then the unchanged
-    ``CyclicDerivedDependency``. Strict: the scope refusal comes first and lists the
-    failing fields."""
+    """Pinned order. Non-strict: the warning is raised and, since TK-312, the schema COMPILES
+    (``DERIVED_CYCLE`` is POSITIVE recursion: ``member`` reads itself through ``group#member``
+    and ``banned`` is subtracted from the base, so the graph solves it as a least fixpoint; it
+    used to raise ``CyclicDerivedDependency`` here). Strict: the scope refusal comes first and
+    lists the failing fields. A recursion through the SUBTRAHEND has no twin here: the parser
+    refuses it (``SchemaError``, ``_validate_stratified_negation``) before any warning, so
+    there is no warn-then-refuse order left to pin."""
     with pytest.warns(UnprovenExtensionWarning):
-        with pytest.raises(CyclicDerivedDependency):
-            parse_openfga_schema(DERIVED_CYCLE)
+        ruleset = parse_openfga_schema(DERIVED_CYCLE)
+    assert ruleset.compiled.sccs == ((('group', 'member'),),)
     monkeypatch.setenv(ENV, '1')
     with pytest.raises(UnprovenSchemaRefused) as ei:
         parse_openfga_schema(DERIVED_CYCLE)
