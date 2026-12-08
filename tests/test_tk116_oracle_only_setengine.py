@@ -56,7 +56,7 @@ from pathlib import Path
 
 import pytest
 
-from zanzibar.schema import (CyclicDerivedDependency, UnsupportedByGraphIndex,
+from zanzibar.schema import (UnsupportedByGraphIndex,
                                parse_openfga_schema, parse_schema_ast)
 from tests.parity import ParityEngine
 from tests.test_hypothesis import _directs

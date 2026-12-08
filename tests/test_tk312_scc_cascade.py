@@ -47,7 +47,6 @@ from __future__ import annotations
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
-import zanzibar.schema.boolean as boolean
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex

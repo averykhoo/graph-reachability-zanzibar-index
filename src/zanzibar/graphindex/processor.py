@@ -1835,7 +1835,7 @@ class DeltaProcessor:
                 [e.subject_id for e in self._direct_incoming(persisted_id(obj_node))]
                 + sorted(neg | upos))
 
-            def keyed(ids):
+            def keyed(ids, nodes=nodes):  # called in this iteration only; bound for B023
                 return frozenset((nodes[i].predicate, nodes[i].type, nodes[i].name)
                                  for i in ids if i in nodes)
             edges = keyed(e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))

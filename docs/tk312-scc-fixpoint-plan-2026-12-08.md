@@ -434,3 +434,19 @@ Question: is EVERY admitted positive derived cycle outside `W4Fragment` through 
 - Not covered: relations on several types with `parent: [folder]`-style cross-type TTU loops beyond the two-type hand probe; REASONED to fall under the same argument.
 
 - Round 6 verification (2026-12-09, RAN): scope pin 71 passed; `tests/test_claim_rot_gate.py` 42 passed; `tests/test_hypothesis.py` 41 passed; `tests/test_tk126_ttu_target_name_collision.py` 58 passed; `claim_rot.py --check` rc 0; `handoff_lint` clean (15 checks). `doc_counts --check` was rc 1 (stale for the two probes added in round 6), so `--generate` ran (MIN_CONF_ALL 1252 -> 1264, MIN_CONF_REST 1102 -> 1114; `formal/FINAL_REVIEW.md`, `formal/verify.sh`), then `--check` rc 0. Sabotage, `strat` put back to LOUD (`.scratch/2026-12-08b/r5/sab.log`): rc 1, `4 failed, 67 passed`, incl. `AssertionError: strat is LOUD but these probes are ADMITTED: ['strat/positive-cycle-ttu', 'strat/positive-cycle-userset']`; file restored, sha256 equal. Full gate not run.
+
+## Fix round 7 (2026-12-09, claude-sonnet-5-5): the red lean step 4h (ruff B023, F401)
+
+Provenance: first-hand READ of the code, then `scripts/lint_gate.py` re-run (clean).
+
+- B023 at `src/zanzibar/graphindex/processor.py::DeltaProcessor._scc_snapshot`: the inner
+  `keyed` closure read the loop variable `nodes`. It is defined and called (three calls)
+  inside the same loop iteration, never stored, returned or deferred, so it was BENIGN (no
+  wrong set was ever used; no failing test is possible). `nodes` is now bound as a default
+  argument so the lint is honest. No `# noqa`.
+- F401: removed the unused `CyclicDerivedDependency` import from
+  `tests/test_tk116_oracle_only_setengine.py` (other mentions are a docstring and a regex
+  string), and the unused `import zanzibar.schema.boolean as boolean` from
+  `tests/test_tk312_scc_cascade.py` and `tests/test_tk312_scc_solve.py` (no `boolean.` use).
+- Re-ran: `scripts/lint_gate.py` exit 0 (ruff + mypy clean); the four named test modules pass.
+  Not committed; `verify.sh` not run.
