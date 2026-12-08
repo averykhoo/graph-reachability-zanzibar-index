@@ -2,13 +2,13 @@
 type: Task
 id: TK-321
 title: 'Conformance test: OpenFGA sample-stores yaml assertions vs oracle, set engine, graph'
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-05b
 created: 2026-12-05
-moved: 2026-12-05b
-updated: 2026-12-05b
+moved: 2026-12-08b
+updated: 2026-12-08b
 ---
 
 Run OpenFGA's own sample-store assertions (openfga/sample-stores store.fga.yaml: check, list_objects, list_users) against the oracle, SetEngine and the graph-served Store as a permanent test: an external expected-value source neither backend's authors wrote.

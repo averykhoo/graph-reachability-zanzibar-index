@@ -4,7 +4,7 @@ id: TK-266
 aliases: [SD-4]
 title: bulk-merge write path
 brief:
-pri: LATER
+pri: SOMEDAY
 state: open
 size: L
 deps: [TK-314]
@@ -16,8 +16,8 @@ source_hash: 051bc26b11fd
 created: 2026-08-16
 taskpy_moved: '2026-08-16'
 taskpy_updated: '2026-08-16'
-moved: 2026-12-03a
-updated: 2026-12-03a
+moved: 2026-12-08b
+updated: 2026-12-08b
 ---
 
 bulk-merge write path

@@ -4,7 +4,7 @@ id: TK-228
 aliases: [R6-1]
 title: set-engine lookup re-runs check with a fresh memo per candidate (91.4% of lookup)
 brief:
-pri: LATER
+pri: NEXT
 state: open
 size: L
 deps: []
@@ -16,8 +16,8 @@ source_hash:
 created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
-moved: 2026-11-25a
-updated: 2026-12-07b
+moved: 2026-12-08b
+updated: 2026-12-08b
 ---
 
 `src/zanzibar/setengine/engine.py::SetEngine.lookup`

@@ -3,13 +3,13 @@ type: Task
 id: TK-309
 title: Claim AC-1..AC-6 with criterion markers on existing tests; tested only after a sabotage seen red
 brief: No row moves to tested without a recorded sabotage seen red (P7); marker adds no tests
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-11-24a
 created: 2026-11-24
-moved: 2026-12-03a
-updated: 2026-12-07b
+moved: 2026-12-08b
+updated: 2026-12-08b
 ---
 
 Claim the criteria in `docs/criteria.md` (AC-1..AC-6, all `planned`, owner-accepted in DEC-22) with existing tests, and move each row to `tested` only once a claiming test has been seen red with the behaviour broken (FRAMEWORK P7, `docs/sabotage-procedure.md`).

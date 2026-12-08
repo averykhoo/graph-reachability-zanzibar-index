@@ -5,7 +5,7 @@ aliases: [SD-1]
 title: lift the two scope rejections
 brief:
 pri: SOMEDAY
-state: open
+state: closed
 size: L
 deps: []
 related: []
@@ -16,6 +16,10 @@ source_hash: cdf1f93357f1
 created: 2026-08-16
 taskpy_moved: 2026-09-27d
 taskpy_updated: 2026-09-27d
+status: deprecated
+closed: 2026-12-08b
+moved: 2026-12-08b
+updated: 2026-12-08b
 ---
 
 lift the two scope rejections
@@ -38,3 +42,4 @@ Migrated from the `HANDOFF.md` board by `migrate.py` (SPEC.md section 7). **`cre
 ### 2026-09-27d
 
 P10 re-run (2026-09-27d): lifting either scope refusal removes that family from TK116's oracle-only witness set; until then TK116 owns set-vs-oracle coverage for it.
+- 2026-12-08b (claude-code/claude-opus-5-5): closed: merged into TK-320 (rerank 2026-12-08b, owner-approved): the same question, settled there under DEC-29
