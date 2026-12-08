@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-07a
 created: 2026-12-07
 moved: 2026-12-07b
-updated: 2026-12-07b
+updated: 2026-12-08b
 ---
 
 Move the citation-format check into a fast lint (DEC-36): every task-id-shaped token outside `tasks/` must be written `TK-n` and resolve to a known task, checked by `scripts/handoff_lint.py` so it runs in `verify.sh lean` (about a minute in), by hand before a commit that writes prose or ledger text, and at the clean close. Today the check lives only in `tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`, which runs in `tests-tile:2/4`; keep it there as the backstop.
@@ -28,3 +28,5 @@ Done when: a planted run-together id in a tracked `.md` turns `handoff_lint` red
 - `docs/context-engine-feedback.md` (2026-12-06 frozen-ledger entry; 2026-12-07 id-format entry)
 
 ## Log
+
+- 2026-12-08b (claude-code/claude-sonnet-5-5): Round-1 fix follow-up (not blocking): check_session_receipt reads the newest ledger entry of any kind, so a concurrent session newer open stub reddens lean for a session that already ran ask raised (verifier probe: red). Reading each ask last_asked avoids it. Also, "ASK-3 and ASK-5", which the engine ledger.py::asked_ids accepts, is red here.

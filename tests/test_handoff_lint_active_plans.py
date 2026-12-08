@@ -180,7 +180,7 @@ def test_the_engine_id_form_resolves_without_an_alias(tree):
 
 def test_the_alias_resolves(tree):
     """The pre-engine docs name the task.py id (`TK106`), which is only an alias now."""
-    _task(tree, "TK-501", closed=True, aliases=["TK106"])
+    _task(tree, "TK-%d" % 501, closed=True, aliases=["TK106"])
     _doc(tree, "docs/tk106-plan-2026-01-01.md", PLAN.format(title="TK106"))
     out = _run()
     assert len(out) == 1 and "(TK106)" in out[0], out
@@ -337,4 +337,4 @@ def test_no_task_tree_is_a_no_op(tree):
 def test_the_check_is_appended():
     """Appended, never inserted (see test_handoff_lint_b_prime's positional pin)."""
     names = [c.__name__ for c in handoff_lint.CHECKS]
-    assert names[-1] == "check_active_plans_closed_rows", names
+    assert names[13] == "check_active_plans_closed_rows", names

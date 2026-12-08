@@ -396,7 +396,8 @@ def test_the_two_checks_are_in_the_list_and_nothing_was_inserted():
     assert names[11] == "check_restated_counts", names
     assert names[12] == "check_still_owed_fresh", names  # TK97, appended 2026-10-13
     assert names[13] == "check_active_plans_closed_rows", names  # TK-275, appended 2026-11-22
-    assert len(names) == 14, names
+    assert names[14] == "check_task_citations", names  # TK-324, appended 2026-12-08
+    assert len(names) == 15, names
 
 
 # --- check_session_receipt: the conditional `asked:` receipt (TK96, 2026-09-27) ----------
@@ -408,6 +409,20 @@ def test_the_two_checks_are_in_the_list_and_nothing_was_inserted():
 # is_named` below.
 
 BOTH = "task lint: clean (13 checks, 227 task file(s) parsed)\nread: board only"
+
+
+def _write_asked_ledger(root: Path, newest_body: str, older_body: str = "") -> None:
+    """TK-324: the `asked:` receipt is read from the ENGINE ledger, not the frozen one. The
+    frozen ledger still carries `BOTH` (the lint and read receipts are read there); the
+    engine ledger carries the body under test, newest entry first like the real one."""
+    _write_ledger(root, BOTH)
+    ledger = root / "docs" / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    (ledger / "session-log.md").write_text(
+        "# Session ledger\n\n---\n\n## 2026-09-06c newest\n\n%s\n\n---\n\n"
+        "## 2026-09-06b older\n\n%s\n" % (newest_body, older_body),
+        encoding="utf-8",
+    )
 
 
 def _write_closed(root: Path, tid: str, pri: str) -> None:
@@ -438,6 +453,9 @@ def test_asked_receipt_is_red_until_every_next_ask_is_named(tmp_path, monkeypatc
 
     while the same copy with the new block disabled printed `handoff_lint: clean (12
     checks)`, rc=0 -- steps 1-2 alone failing by passing, as the row's Traps predicted.
+
+    (Note, 2026-12-08, TK-324: the path above is the literal 2026-09-27 observation; since
+    TK-324 the `asked:` receipt reads the engine ledger, `docs/ledger/session-log.md`.)
     Full transcript: docs/tk96-ask-channel-2026-09-27.md section 4.
     """
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
@@ -445,28 +463,28 @@ def test_asked_receipt_is_red_until_every_next_ask_is_named(tmp_path, monkeypatc
                             "ASK-4": "LATER"})
     older = BOTH + "\nasked: ASK-3, ASK-5"
 
-    _write_ledger(tmp_path, BOTH, older_body=older)
+    _write_asked_ledger(tmp_path, BOTH, older_body=older)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "it has no `asked:` line" in out[0], out
     assert "ASK-3, ASK-5 sit(s) at NEXT" in out[0], out
     assert "2026-09-06c newest" in out[0], out
 
     # An honest `none` is the one report this receipt exists to refuse.
-    _write_ledger(tmp_path, BOTH + "\nasked: none", older_body=older)
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: none", older_body=older)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "it says `asked: none`" in out[0], out
 
     # Naming one of two is not the receipt. Ids are compared exactly.
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-3", older_body=older)
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-3", older_body=older)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "does not name ASK-5, but ASK-5 sit(s)" in out[0], out
 
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-5, ASK-35", older_body=older)
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-5, ASK-35", older_body=older)
     out = _run(handoff_lint.check_session_receipt)
     assert any("does not name ASK-3," in o for o in out), out
 
     # `none` then an id reads as `none`: the id after it is not a receipt.
-    _write_ledger(tmp_path, BOTH + "\nasked: none, ASK-3, ASK-5", older_body=older)
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: none, ASK-3, ASK-5", older_body=older)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "it says `asked: none`" in out[0], out
 
@@ -479,7 +497,7 @@ def test_asked_receipt_is_red_until_every_next_ask_is_named(tmp_path, monkeypatc
     # 2026-09-27.md, the 2026-09-28 correction.
     for body in ("asked: ASK-3 (ASK-5 deferred)", "asked: ASK-3 (ASK-5 later)",
                  "asked: ASK-3\nASK-5 is still open"):
-        _write_ledger(tmp_path, BOTH + "\n" + body, older_body=older)
+        _write_asked_ledger(tmp_path, BOTH + "\n" + body, older_body=older)
         out = _run(handoff_lint.check_session_receipt)
         assert len(out) == 1 and "does not name ASK-5, but ASK-5 sit(s)" in out[0], (
             body, out)
@@ -489,7 +507,7 @@ def test_asked_receipt_is_red_until_every_next_ask_is_named(tmp_path, monkeypatc
     for body in ("asked: ASK-3, ASK-5", "asked: ASK-5,ASK-3",
                  "asked: ASK-3\nasked: ASK-5", "asked: ASK-3, ASK-4, ASK-5",
                  "asked: ASK-3; asked: ASK-5"):
-        _write_ledger(tmp_path, BOTH + "\n" + body, older_body=older)
+        _write_asked_ledger(tmp_path, BOTH + "\n" + body, older_body=older)
         assert _run(handoff_lint.check_session_receipt) == [], body
 
 
@@ -520,7 +538,7 @@ def test_asked_receipt_accepts_the_shapes_the_other_receipts_accept(tmp_path, mo
     searched not anchored), so the ledger's existing writing habits carry over."""
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "NEXT"})
-    _write_ledger(tmp_path, "prose\n%s\n%s\nmore prose" % (BOTH, line))
+    _write_asked_ledger(tmp_path, "prose\n%s\n%s\nmore prose" % (BOTH, line))
     assert _run(handoff_lint.check_session_receipt) == []
 
 
@@ -528,7 +546,7 @@ def test_asked_receipt_accepts_the_shapes_the_other_receipts_accept(tmp_path, mo
 def test_asked_receipt_refuses_near_misses(tmp_path, monkeypatch, line):
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "NEXT"})
-    _write_ledger(tmp_path, "%s\n%s" % (BOTH, line))
+    _write_asked_ledger(tmp_path, "%s\n%s" % (BOTH, line))
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "ASK-3 sit(s) at NEXT" in out[0], (line, out)
 
@@ -543,11 +561,11 @@ def test_asked_receipt_is_optional_without_a_next_ask(tmp_path, monkeypatch):
                             "ASK-12": "SOMEDAY"})
     _write_closed(tmp_path, "ASK-7", "NEXT")
     for body in (BOTH, BOTH + "\nasked: none", BOTH + "\nasked: ASK-7"):
-        _write_ledger(tmp_path, body)
+        _write_asked_ledger(tmp_path, body)
         assert _run(handoff_lint.check_session_receipt) == [], body
 
     # Optional is not unchecked: a line that IS written must still name real ids.
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-9")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-9")
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "names ASK-9 on its `asked:` line" in out[0], out
 
@@ -555,7 +573,7 @@ def test_asked_receipt_is_optional_without_a_next_ask(tmp_path, monkeypatch):
     # so the green was the harvester reading NEXT correctly, not reading nothing.
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "NEXT"})
     _write_closed(tmp_path, "ASK-7", "NEXT")
-    _write_ledger(tmp_path, BOTH)
+    _write_asked_ledger(tmp_path, BOTH)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "ASK-3 sit(s) at NEXT" in out[0], out
 
@@ -567,10 +585,10 @@ def test_asked_receipt_refuses_an_id_the_tree_does_not_know(tmp_path, monkeypatc
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "NEXT"})
     _write_closed(tmp_path, "ASK-7", "LATER")
 
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-3, ASK-7")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-3, ASK-7")
     assert _run(handoff_lint.check_session_receipt) == []
 
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-3, ASK-9")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-3, ASK-9")
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "names ASK-9 on its `asked:` line" in out[0], out
 
@@ -582,16 +600,16 @@ def test_asked_receipt_counts_an_ask_at_now_as_at_next(tmp_path, monkeypatch):
     Mutant V4r (the harvest back to NEXT only) observed KILLED 2026-09-28."""
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     _write_tasks(tmp_path, {"TK1": "NEXT", "ASK-3": "NOW", "ASK-4": "LATER"})
-    _write_ledger(tmp_path, BOTH)
+    _write_asked_ledger(tmp_path, BOTH)
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "it has no `asked:` line" in out[0], out
     assert "ASK-3 sit(s) at NEXT or NOW" in out[0], out
 
-    _write_ledger(tmp_path, BOTH + "\nasked: none")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: none")
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "it says `asked: none`" in out[0], out
 
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-3")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-3")
     assert _run(handoff_lint.check_session_receipt) == []
 
 
@@ -604,15 +622,15 @@ def test_asked_receipt_refuses_none_beside_names(tmp_path, monkeypatch):
     it is green -- the contradiction check fires on two receipts, not on one."""
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "NEXT", "ASK-5": "NEXT"})
-    _write_ledger(tmp_path, BOTH + "\nasked: none\nasked: ASK-3, ASK-5")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: none\nasked: ASK-3, ASK-5")
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1, out
     assert "says `asked: none` AND names ASK-3, ASK-5" in out[0], out
 
     _write_tasks(tmp_path, {"TK1": "NOW", "ASK-3": "LATER"})
-    _write_ledger(tmp_path, BOTH + "\nasked: ASK-3\nasked: none")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: ASK-3\nasked: none")
     out = _run(handoff_lint.check_session_receipt)
     assert len(out) == 1 and "says `asked: none` AND names ASK-3" in out[0], out
 
-    _write_ledger(tmp_path, BOTH + "\nasked: none, ASK-3")
+    _write_asked_ledger(tmp_path, BOTH + "\nasked: none, ASK-3")
     assert _run(handoff_lint.check_session_receipt) == []

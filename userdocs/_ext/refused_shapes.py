@@ -671,7 +671,7 @@ _OTHER_OVERRIDES: dict[str, dict[tuple[str, int], dict]] = {
                         "plain relation."],
         },
         ("_stratify", 0): {
-            "fingerprint": "abc3565d7c4f",
+            "fingerprint": "a71f6f643aaa",
             "what": ["Relations that use ``and`` or ``but not`` and depend on themselves -- "
                      "``define member: [user, group#member] but not banned``, where the "
                      "recursion runs through the type restriction ``group#member``."],

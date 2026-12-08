@@ -367,6 +367,9 @@ MAX_BOLDCAPS = {
 # sorts correctly under PLAIN STRING comparison: the letterless form is a prefix of every
 # lettered same-day form, so "2026-08-16" < "2026-08-16b" < "2026-08-16c". No date parsing.
 ROOT_LEDGER = 'docs/history/session-log.md'
+# The engine's session ledger (written by `context-engine session close` / `ask raised`); the
+# `asked:` receipt is read HERE since TK-324, not from the FROZEN ROOT_LEDGER above.
+ENGINE_LEDGER = 'docs/ledger/session-log.md'
 FORMAL_LEDGER = 'formal/history/PROOF_STATUS.md'
 
 # --- Doc-to-doc links (check_doc_links, added 2026-08-20 with board row ``HS-2``) --------
@@ -1274,7 +1277,8 @@ def check_session_receipt(fail):
     Plus a THIRD, conditional receipt (`TK96`, 2026-09-27): while any open `ASK-*` row
     sits at NEXT (or NOW, 2026-09-28), an `asked: ASK-<n>[, ASK-<m>]` line naming every
     one of them. See the
-    comment above ``_ASKED_RECEIPT`` for why `asked: none` is red there. Pinned, with its
+    comment above ``_ASKED_RECEIPT`` for why `asked: none` is red there. TK-324: that line is read from the
+    ENGINE ledger (``ENGINE_LEDGER``), not the frozen ``ROOT_LEDGER``. Pinned, with its
     sabotage and mutation record, by ``tests/test_handoff_lint_b_prime.py``'s
     ``test_asked_receipt_*`` cases (map: ``docs/tk96-ask-channel-2026-09-27.md``).
     """
@@ -1317,6 +1321,18 @@ def check_session_receipt(fail):
     next_asks = _tree_next_asks()
     if next_asks is None:
         return
+    # TK-324: the `asked:` receipt lives in the ENGINE's ledger (`ask raised` stamps it on
+    # the session's entry there); ROOT_LEDGER is FROZEN at 2026-11-01 and can never gain one.
+    entry = _newest_entry_lines(ENGINE_LEDGER, _ROOT_ENTRY)
+    if not entry:
+        if next_asks:
+            fail('%s: %s, so there is no entry to read the `asked:` receipt from, but %s '
+                 'sit(s) at NEXT or NOW.' % (ENGINE_LEDGER,
+                                             'MISSING' if entry is None else 'no entry found',
+                                             ', '.join(next_asks)))
+        return
+    head = entry[0].strip()
+    norm = [ln.strip().replace('`', '').replace('**', '') for ln in entry]
     named, said_none = set(), False
     for ln in norm:
         for m in _ASKED_RECEIPT.finditer(ln):
@@ -1328,7 +1344,7 @@ def check_session_receipt(fail):
         fail('%s: the newest entry (%s) says `asked: none` AND names %s on an `asked:` '
              'line. A receipt that contradicts itself records neither; keep the line that '
              'is true and delete the other.'
-             % (ROOT_LEDGER, head[:80], ', '.join(sorted(named, key=_ask_order))))
+             % (ENGINE_LEDGER, head[:80], ', '.join(sorted(named, key=_ask_order))))
     missing = [a for a in next_asks if a not in named]
     if missing:
         if named:
@@ -1342,13 +1358,13 @@ def check_session_receipt(fail):
              'them in chat at least once (TK96; tasks/README.md, "The ASK-* series"). Ask, '
              'then write `asked: %s`. To stop the nag, demote the row to LATER instead -- '
              '`none` is not accepted while an ask is at NEXT or NOW.'
-             % (ROOT_LEDGER, head[:80], why, ', '.join(missing), ', '.join(next_asks)))
+             % (ENGINE_LEDGER, head[:80], why, ', '.join(missing), ', '.join(next_asks)))
     unknown = sorted(named - (_tree_ids() or set()), key=_ask_order)
     if unknown:
         fail('%s: the newest entry (%s) names %s on its `asked:` line, which the task tree '
              'does not know (open, closed or retired). A receipt naming a question nobody '
              'filed is a typo or a fiction; fix the id.'
-             % (ROOT_LEDGER, head[:80], ', '.join(unknown)))
+             % (ENGINE_LEDGER, head[:80], ', '.join(unknown)))
 
 
 # --- Restated corpus counts (check_restated_counts, added 2026-09-08, task ``TK58``) -----
@@ -1797,6 +1813,62 @@ def check_still_owed_fresh(fail):
                  % (ROOT_BOARD, n, oldest, floor))
 
 
+# --- Task-id citations (check_task_citations, TK-324, DEC-36) ----------------------------
+# The fast twin of tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example
+# (which stays as the backstop, in tests-tile:2/4): every task-id-shaped token outside
+# ``tasks/`` must resolve to a known id. Two shapes, one prefix:
+#   * the RUN-TOGETHER form (prefix + digits, the retired pre-engine form) is legal only as
+#     an ALIAS of an engine record -- old prose cites the pre-engine ids -- so a run-together
+#     token that is no record's alias is a slip (the 2026-12-05c close wrote one for an id
+#     minted after the cutover, which has no old form);
+#   * the HYPHENATED form (prefix, hyphen, digits) must be a record's id.
+# The known set is ``_tree_ids()``: the engine's own record frontmatter (ids and aliases)
+# plus the retired registry -- never filenames.
+CITATION_PREFIX = 'TK'
+CITATION_SKIP_DIRS = ('.git', '__pycache__', '.gate-runs', '.scratch', '.lake', '.idea',
+                      '.pytest_cache', '.hypothesis', 'tasks', '.context-engine', '.context',
+                      '.mypy_cache', '.ruff_cache', 'build', 'node_modules')
+CITATION_EXTS = ('.py', '.md', '.lean', '.txt')
+MIN_CITATION_FILES = 100   # instrument control: a walk that sees nothing also finds nothing
+_CITATION = re.compile(r'\b%s-?\d+\b' % CITATION_PREFIX)
+
+
+def check_task_citations(fail):
+    """Every ``TK<n>`` / ``TK-<n>`` token outside ``tasks/`` resolves to a known id.
+
+    A violation names the token and the first file it was seen in. Sabotage record
+    (2026-12-08, TK-324): in a copy of the live tree, a tracked ``.md`` under ``docs/``
+    carrying one run-together token (the prefix and five digits, minted by nobody) turned
+    the check red -- the failure named that token and the file; with the file deleted it
+    returned to clean. The token is DESCRIBED here and never spelled: this file is a
+    ``.py`` inside the scan, and a spelled token would redden the check forever.
+    """
+    known = _tree_ids()
+    if known is None:
+        return
+    unresolved, where, scanned = set(), {}, 0
+    for base, dirs, names in os.walk(REPO):
+        dirs[:] = [d for d in dirs if d not in CITATION_SKIP_DIRS]
+        for name in names:
+            if os.path.splitext(name)[1].lower() not in CITATION_EXTS:
+                continue
+            scanned += 1
+            path = os.path.join(base, name)
+            with io.open(path, encoding='utf-8', errors='replace') as fh:
+                for token in _CITATION.findall(fh.read()):
+                    if token not in known:
+                        unresolved.add(token)
+                        where.setdefault(token, os.path.relpath(path, REPO).replace(os.sep, '/'))
+    if scanned < MIN_CITATION_FILES:
+        fail('task citations: the scan saw only %d files (floor %d) -- it went blind.'
+             % (scanned, MIN_CITATION_FILES))
+    for token in sorted(unresolved):
+        fail('task citations: %s (first seen in %s) resolves to no task. Write the id '
+             'as %s-<n> and make it a record `context-engine task list --all` shows (a '
+             'run-together form is only legal as an alias of a record).'
+             % (token, where[token], CITATION_PREFIX))
+
+
 CHECKS = (
     check_ceilings,
     check_priority_capacities,
@@ -1818,6 +1890,8 @@ CHECKS = (
     check_still_owed_fresh,
     # Appended 2026-11-22 (task ``TK-275``).
     check_active_plans_closed_rows,
+    # Appended 2026-12-08 (task ``TK-324``, DEC-36).
+    check_task_citations,
 )
 
 

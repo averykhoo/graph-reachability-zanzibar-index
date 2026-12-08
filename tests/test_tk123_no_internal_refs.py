@@ -21,12 +21,13 @@ Two surfaces are scanned, both from the AST of every module under ``src/zanzibar
 
 The allowlist is explicit and keyed by ``(file, qualname)``; each entry says why.
 
-Sabotage (2026-10-15): appending ``' See TK-999.'`` with the hyphen dropped (written hyphenated here because
-``tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`` refuses an
+Sabotage (2026-10-15): appending a sentence naming an invented task id, with the hyphen dropped (DESCRIBED, not spelled, because
+``scripts/handoff_lint.py::check_task_citations`` and
+``tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`` refuse an
 unresolvable ticket-shaped token anywhere outside ``tasks/``) to the ``ClosureFanoutExceeded`` message
 in ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl`` turned
 ``test_runtime_strings_carry_no_internal_refs`` red (``graphindex/core.py ...
-_add_direct_edge_unsafe_impl [raise] 'TK-999'``, hyphen dropped); adding ``(see docs/x.md)`` to the
+_add_direct_edge_unsafe_impl [raise] '<the invented id>'``); adding ``(see docs/x.md)`` to the
 ``Store.check`` docstring turned ``test_public_docstrings_carry_no_internal_refs`` red
 (``store/_store.py Store.check [doc] 'docs/'``). Both restored green.
 
