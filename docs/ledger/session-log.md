@@ -4,9 +4,40 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-08b · kind: open
+## 2026-12-08b · kind: close
 
-- **opened:** 2026-12-08T13:56:14+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-324 (closed); TK-312 (closed, RISK-19 filed); TK-263 (closed, merged into TK-320);
+  TK-320 (NEXT -> NOW); TK-321, TK-228, TK-309 (LATER -> NEXT); TK-266 (LATER -> SOMEDAY); TK-325
+  (new, LATER); TK-326 (new, LATER); TK-258 (correction comment)
+- **receipts:**
+  - guards: gate: ten-phase gate COVERED on f039484 (lean PASSED; conf tiles 1-5 passed 253 253 253
+    253 252; tests tiles passed 1162 1162 1161 1161); fuzz 6 seeds x 5 modules rc=0; context-engine
+    lint clean
+  - read: orient; task list; task show TK-324, TK-312, TK-311, ASK-15, ASK-16, TK-323;
+    docs/tk314-scale-results-2026-12-06.md; benchmarks/results/fanout_cost_2026-10-14.jsonl
+  - asked: none raised (ASK-15, ASK-16 were answered in 2026-12-08a)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - TK-324 and TK-312 built, independently verified and closed; full ten-phase gate COVERED on
+    f039484 plus fuzz seeds 7 19 31 53 71 97 green on all five modules. Not pushed.
+  - TK-312 review caught and fixed a weakened assurance probe in its own first commit 63be586
+    (positive-cycle probe swapped out so a LOUD scope row passed); restored in 0b361e2, strat row
+    now MIXED; every admitted positive cycle shown out of the Lean fragment (0 counterexamples).
+  - Rerank (owner verbatim: "okay to the prioritization", "okay to 321 before 315"): NEXT = TK-321,
+    TK-228, TK-309; TK-263 merged into TK-320; TK-266 to SOMEDAY. TK-320 promoted to NOW by me after
+    TK-312 closed (PROVISIONAL, easy to undo).
+  - New: TK-325 realistic team-scoped Jira benchmark on SQLite + PostgreSQL (owner sizing verbatim,
+    research doc docs/jira-workload-distributions-2026-12-08.md); TK-326 layered evaluation /
+    stacked-oracle test (owner: "if the proof fails I would be quite suspicious").
+  - Owner: record commits will be pushed by the engine in a later version; local record commits are
+    not an owner rule.
+  - PROVISIONAL calls to review: recursive schemas kept out of the Lean leaf-rule corpus (no SCC
+    model); DEC-39 (ASK-15, space archiving only) from 2026-12-08a.
+- **Still owed:**
+  - push: 12 local commits since 75009f8 await the owner's word; the record commits after f039484
+    touch tasks/ and docs, so re-run lean and gate_status before pushing
+  - owner review: TK-320 promoted to NOW; the Lean-corpus exclusion call; DEC-39
 - **start head:** 49f28aca138561062c968620f9b235e0e33224c3
 
 ---
