@@ -16,7 +16,7 @@ source_hash: 0d3f09053315
 created: 2026-08-16
 taskpy_moved: 2026-10-13d
 taskpy_updated: 2026-10-13d
-updated: 2026-12-08b
+updated: 2026-12-09a
 ---
 
 the remaining fragment leaves — `PDerivedTTU` arms, and the `twoStrata` cap
@@ -42,3 +42,4 @@ Sprint re-rank 2026-10-13d (user-approved in chat): LATER -> SOMEDAY. The row wi
 - 2026-12-08b (claude-code/claude-sonnet-5-5): TK-312 (2026-12-08, step 6): the graph index now accepts positive recursion through derived relations (SCC least fixpoint, DEC-25), so the shipped compiler is looser than Lean Spec/Stratify.lean stratify_* and CascadeStrata.lean runCascade2 has no SCC branch. Nothing proved is false: W4Fragment.twoStrata already excludes the shape. SOMEDAY (XL): model the SCC fixpoint (over-delete the downstream region, re-derive to the least fixpoint, park until lower strata drain) and the audit_fixpoint from-scratch comparison. Declared gap: formal/CORRESPONDENCE.md 7.1 (2026-12-08 entry); plan docs/tk312-scc-fixpoint-plan-2026-12-08.md.
 - 2026-12-08b (claude-code/claude-sonnet-5-5): Correction (2026-12-09, TK-312 fix round 6 review): the 2026-12-08b log entry here says W4Fragment.twoStrata already excludes the shape. That is FALSE and was dropped from formal/CORRESPONDENCE.md 7.1. The real boundary is W4Fragment computedOrDirect / directArmsBare. Do not rely on the earlier claim.
 - 2026-12-08b (claude-code/claude-opus-5-5): Correction 2026-12-09 (TK-312 fix round 6 review): the 2026-12-08b entry above says W4Fragment.twoStrata already excludes the TK-312 recursive shape. That is FALSE as measured: twoStrata holds on both B_multi and D_self (src/zanzibar/schema/reports.py::w4_fragment_report counts only computed refs, not TTU targets or usersets). Every admitted positive derived cycle is out of the fragment via computedOrDirect (a TTU in the cycle) or directArmsBare (a [T#p] userset in the cycle); verifier sweep found 0 counterexamples. formal/CORRESPONDENCE.md 7.1 is corrected; see docs/tk-312-verify-2026-12-08.md "Fix round 6 review".
+- 2026-12-09a (claude-code/claude-opus-5-5): Owner 2026-12-09 (verbatim), on modelling the TK-312 SCC fixpoint in Lean (RISK-19) and keeping recursive schemas out of the Lean leaf-rule corpus: "Not sure about the lean, we'll leave that unwritten and look into it when the next opus or fable release since if they can solve the Riemann hypothesis they can probably model this thing". So: no Lean model for now; revisit on a new model release. The corpus exclusion stands as is.

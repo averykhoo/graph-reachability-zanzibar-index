@@ -8,7 +8,7 @@ deps: [TK-312]
 source: session 2026-12-05b
 created: 2026-12-05
 moved: 2026-12-08b
-updated: 2026-12-08b
+updated: 2026-12-09a
 ---
 
 Backend acceptance parity (DEC-29): the graph index and the set engine accept exactly the same schemas (and the same data, D10).
@@ -27,3 +27,4 @@ Backend acceptance parity (DEC-29): the graph index and the set engine accept ex
 ## Log
 
 - 2026-12-08b (claude-code/claude-opus-5-5): Rerank 2026-12-08b, owner approved the proposal (verbatim: "okay to the prioritization" ... "okay to 321 before 315"). TK-263 (lift the two scope rejections) is merged here: its two rejections are census rows D3-D8 in docs/tk311-acceptance-census-2026-12-05.md (compiler.py::_reject_object_wildcard_scope and the boolean.py wildcard-userset refusal), which this row resolves under DEC-29 (graph learns the shape, or both backends refuse it). Carry TK-263 evidence: formal/FINAL_REVIEW.md section (j), 48 real schemas, 0 rejections.
+- 2026-12-09a (claude-code/claude-opus-5-5): Owner 2026-12-09 (verbatim): "Okay to 320 now, what else is next?" -- TK-320 in NOW confirmed.
