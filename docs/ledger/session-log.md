@@ -4,10 +4,31 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-09a · kind: open
+## 2026-12-09a · kind: close
 
-- **opened:** 2026-12-09T22:13:45+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-08b
+- **rows:** DEC-40 (new, owner words); DEC-39 (accepted); TK-320 (NOW confirmed); TK-258 (owner note
+  on Lean)
+- **receipts:**
+  - guards: not run: owner stopped the pre-push gate (no code change since f039484, whose ten-phase
+    gate and fuzz sweep passed 2026-12-09)
+  - read: orient context from 2026-12-08b; git status; scripts/gate_status.py; docs/gate-runbook.md
+    (stale lock)
+  - asked: none raised
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner (verbatim): "Okay to push / Okay to 320 now, what else is next? / Okay to dec39 / Not sure
+    about the lean, we'll leave that unwritten and look into it when the next opus or fable release
+    ..." -> DEC-40; DEC-39 accepted under it; TK-320 NOW confirmed; Lean model for the SCC fixpoint
+    left unwritten (RISK-19 stays open), noted on TK-258.
+  - Owner then (verbatim): "Okay wait if there are no code changes then stop the gate and nvm the
+    push". Gate run stopped mid-lean; its verify.sh/lake/lean processes stopped and the stale
+    gate.lock removed; nothing from this repo left running.
+  - Not pushed: HEAD carries only record commits since f039484, which passed the full gate and fuzz
+    sweep on 2026-12-09.
+- **Still owed:**
+  - nothing
 - **start head:** 19b38c10c7fd857e8cfaecf679828ecc38182c00
 
 ---
