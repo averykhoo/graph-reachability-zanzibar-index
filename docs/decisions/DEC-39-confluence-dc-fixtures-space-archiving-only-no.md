@@ -5,10 +5,12 @@ title: 'Confluence DC fixtures: space archiving only, no per-page archiving'
 actor: owner asked
 decided: 2026-12-08
 session: 2026-12-08a
-decision_status: PROVISIONAL
+decision_status: ACCEPTED
 answers: ASK-15
 ruled_by: claude-code/claude-opus-5-5
 body_sha: sha256:e7184bf0daa67305d002f0f7732de44a4d7c1b207b54b7ec2eb520920275f0b2
+accepted_by: claude-code/claude-opus-5-5
+covered_by: DEC-40
 ---
 
 Owner, answering ASK-15 by delegating the ruling to claude-code/claude-opus-5-5: *"tbh i'm not sure, i think i've seen pages "archived" but that's with a sort of hashtag and maybe a plugin that stamps "archived" across the page background, it didn't seem like it was native as the implementation was a bit jank. but i'm guessing no harm building it both in? at most the confluence rebuild won't use that permissions? but following the docs is fine too"*
