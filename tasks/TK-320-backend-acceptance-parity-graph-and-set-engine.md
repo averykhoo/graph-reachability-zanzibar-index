@@ -2,7 +2,7 @@
 type: Task
 id: TK-320
 title: 'Backend acceptance parity: graph and set engine accept the same schemas (DEC-29)'
-pri: NEXT
+pri: NOW
 state: open
 deps: [TK-312]
 source: session 2026-12-05b
