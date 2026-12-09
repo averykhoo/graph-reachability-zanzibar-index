@@ -3,12 +3,14 @@ type: Task
 id: TK-312
 title: 'Graph index: positive recursion through derived relations (SCC fixpoint cascade)'
 pri: NEXT
-state: open
+state: closed
 deps: [TK-311]
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
+moved: 2026-12-08b
 updated: 2026-12-08b
+status: deprecated
+closed: 2026-12-08b
 ---
 
 Graph index: positive recursion through derived relations (size L; XL if Lean modelled).
@@ -48,3 +50,5 @@ docs/atlassian-integration-plan-2026-12-03.md §4 (design), §5-6; docs/atlassia
 - 2026-12-08b (claude-code/claude-sonnet-5-5): State 2026-12-09 (fix round 6 review fixes): 63be586 committed, gate RED/UNRUN; tree holds uncommitted fix-round 5/6 changes (CORRESPONDENCE.md, FINAL_REVIEW.md, graphadmission scope probes/pin, correspondence_anchor_pin.txt, verify.sh, tests/test_hypothesis.py). Docs: docs/tk-312-verify-2026-12-08.md (Fix round 5 review), docs/tk312-scc-fixpoint-plan-2026-12-08.md (correction added at top: twoStrata claim false; truth is computedOrDirect/directArmsBare). Review nits fixed: dropped 'again' in test_graphadmission_scope_pin.py docstring, plan-doc correction, TK-258 comment appended. RED/owed: lean stale (md edits), full phased verify.sh not run, context-engine lint not run, fuzz sweep not run. Next action: run bash formal/verify.sh lean first, then conf-tile/tests-tile phases one per command, lint, fuzz; then commit by path.
 - 2026-12-08b (claude-code/claude-sonnet-5-5): LANDED 0b361e2 (positive-cycle probes restored as ADMITTED; strat row MIXED; fast-checked). next: gate stale phases
 - 2026-12-08b (claude-code/claude-sonnet-5-5): LANDED f039484: lint_gate clean (B023 benign, F401 x3 removed), 73 tests fast-checked. Next: full gate (lean 4h onward), then close. Not pushed.
+- 2026-12-08b (claude-code/claude-opus-5-5): closed: positive recursion through derived relations: Tarjan SCC stratify, per-SCC least-fixpoint cascade with over-delete + re-derive, SCC audit vs from-scratch solve (63be586, 0b361e2, f039484); 7 verify rounds; full ten-phase gate COVERED on f039484 + fuzz sweep seeds 7 19 31 53 71 97 all five modules green (2026-12-09, .scratch evidence summarised in docs/tk-312-verify-2026-12-08.md)
+  residual risk: RISK-19

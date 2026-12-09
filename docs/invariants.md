@@ -131,3 +131,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** generous R chosen to avoid noisy reds on shared CI runners
 - **control:** individual: individual: limits stated in docs/tk34-canary-2026-12-07.md; recalibrate from CI ratios when they drift
 - **from:** TK-34, session 2026-12-05c
+
+## RISK-19: The SCC least-fixpoint cascade has no Lean model; correctness of recursive schemas rests on oracle parity, the 4-way matrix, hypothesis fuzzing and audit_fixpoint's from-scratch compare
+
+- **affects:** users of recursive schemas (Confluence view-from-parent)
+- **why not eliminated:** modelling the SCC fixpoint in Lean is the XL leg noted on TK-258
+- **control:** reduce: formal/CORRESPONDENCE.md 7.1 TK-312 entry, GRAPHADMISSION_SCOPE strat row MIXED (shadowed by computedOrDirect|directArmsBare), tests/test_tk312_* modules
+- **from:** TK-312, session 2026-12-08b
