@@ -73,8 +73,9 @@ it drops information:
       graph's G3/G4 exclusion half went just as unexercised, so a graph
       ``lookup_reverse`` that dropped its exclusions was missed by EVERY seeded broad
       gate (the hypothesis LookupSurfaceMachine caught it in about half of ci runs).
-      The set-side drop WAS caught by a broad gate elsewhere, by seed luck:
-      tests/test_tk116_oracle_only_setengine.py::test_generated_refused_schemas_run_the_set_only_lookup_gate.
+      The set-side drop WAS caught by a broad gate elsewhere, by seed luck (a set-only walk
+      over graph-refused generated schemas, retired by TK-320 when the set engine began
+      refusing those schemas too).
       Now caught deterministically on both backends by gate_boolean[4],
       gate_demorgans_reverse[12] and gate_generated_schemas_exclusion_witness, each with
       a ``_Gate`` shape-counter tripwire that goes red if its walk stops reaching an
@@ -177,7 +178,7 @@ from zanzibar.schema import (Direct, TTU, Union, Intersection, Exclusion, Comput
                                DoublyBridgedShapeError,
                                wildcard_userset_restriction_shapes)
 from tests.oracle import Oracle, OracleTuple
-from tests.parity import _GraphSide, _SetSide, GHOST_NAME
+from tests.parity import _GraphSide, _SetSide, GHOST_NAME, _fresh_session
 from tests.test_hypothesis import (schema_asts, _op_pool, _schema_ast, _RandomChoices,
                                    _TUPLESET_KINDS)
 from tests.genswarm import match_rejection
@@ -626,9 +627,9 @@ class _Gate:
         #   graph_reverse_excl           graph lookup_reverse with non-empty excluded_node_ids
         #                                (the subject's own output, so a corroborator only)
         #   set_forward_excl             set-side forward lookup with non-empty
-        #                                excluded_node_ids (asserted > 0 per family by
-        #                                tests/test_tk116_oracle_only_setengine.py::
-        #                                test_owc_witness_walk_reaches_forward_exclusions)
+        #                                excluded_node_ids (was asserted > 0 per refused owc
+        #                                family by the TK116 module until TK-320 retired
+        #                                that walk with the schemas it ran on)
         self.set_reverse_neg = 0
         self.set_reverse_neg_graph_joined = 0
         self.graph_reverse_excl = 0
@@ -897,9 +898,12 @@ def test_lookup_oracle_gate_generated_schemas(ast, data):
             f'UNRECORDED graph scope rejection on a generated schema -- this is either a '
             f'new rejection family that belongs in genswarm.REJECTION_WITNESSES, or a '
             f'genuine compile bug. Do not silence it.\nschema:\n{schema}\nexc: {exc}')
-        # TK116 (2026-10-04): the set engine still runs a graph-refused schema, with the
-        # oracle as its only cross-check, so drive its surfaces instead of returning.
-        gate = _Gate(schema, frozenset(), pool, allow_graph_absent=True)
+        # TK-320 (DEC-29, 2026-12-09): the set engine refuses a graph-refused schema too
+        # (it used to run it with the oracle as its only cross-check, TK116), so there is
+        # no set-only gate to drive: assert the refusal is shared, then skip the draw.
+        with pytest.raises(UnsupportedByGraphIndex):
+            SetEngine(_fresh_session(), 'g', schema)
+        assume(False)
     try:
         gate.assert_surfaces(context='generated: initial')
         for raw in ops:
@@ -1021,9 +1025,8 @@ def _exclusion_witness(schema, pool, objects):
 
 
 # TK142: how many GRAPH-JOINED generated schemas with an exclusion witness the test below
-# must exercise. Seeds 11 and 28 today (2026-10-14); a graph-refused witness (seed 4) is
-# also run when the search meets it, but is not required: the set-only side is covered by
-# tests/test_tk116_oracle_only_setengine.py::test_generated_refused_schemas_run_the_set_only_lookup_gate.
+# must exercise. Seeds 11 and 28 today (2026-10-14); a graph-refused seed (4) is skipped
+# after asserting the set engine refuses it too (TK-320; it ran set-only until 2026-12-09).
 _WITNESS_JOINED_WANT = 2
 
 
@@ -1077,15 +1080,22 @@ def test_lookup_oracle_gate_generated_schemas_exclusion_witness():
             continue
         schema = unparse_schema_ast(ast)
         objects = _object_candidates(parse_schema_ast(schema), _names_by_type(pool))
-        witness = _exclusion_witness(schema, pool, objects)
-        if witness is None:
-            continue
         try:
-            gate = _Gate(schema, frozenset(), pool)
+            parse_openfga_schema(schema)
         except UnsupportedByGraphIndex as exc:
             assert match_rejection(exc) is not None, (
                 f'UNRECORDED graph scope rejection: {exc}\nschema:\n{schema}')
-            gate = _Gate(schema, frozenset(), pool, allow_graph_absent=True)
+            # TK-320 (DEC-29): a refused schema is refused by the set engine too, so no
+            # witness search or set-only run exists for it (it ran set-only until
+            # 2026-12-09, seed 4); record the shared refusal and move on.
+            with pytest.raises(UnsupportedByGraphIndex):
+                SetEngine(_fresh_session(), 'g', schema)
+            refused.append((seed,))
+            continue
+        witness = _exclusion_witness(schema, pool, objects)
+        if witness is None:
+            continue
+        gate = _Gate(schema, frozenset(), pool)
         s, c = witness
         try:
             for op, raw in (('add', s), ('add', c), ('remove', c), ('remove', s)):
@@ -1094,7 +1104,7 @@ def test_lookup_oracle_gate_generated_schemas_exclusion_witness():
         finally:
             gate.close()
         assert not gate.present, f'witness seed={seed}: the store did not drain'
-        (joined if gate.graph else refused).append((seed, s, c))
+        joined.append((seed, s, c))
         neg_joined += gate.set_reverse_neg_graph_joined
         graph_excl += gate.graph_reverse_excl
 
@@ -1904,38 +1914,29 @@ type doc
 '''
 _OWC_BOOL_SHAPES = frozenset({('folder', 'viewer'), ('doc', 'viewer')})
 
-
-def test_reg4a_owc_boolean_intersection_arm():
-    """(4a) owc feeding an intersection ``both = viewer and public``: the star grant
-    lands on viewer's shape, ``public`` is stored at ONE concrete (folder:f1). That
-    concrete must surface via node_ids, and NO ``both`` marker exists (the marker is
-    false: public is not granted at the star object folder:*). Set-engine-only (owc
-    closes onto the derived ``both`` -- a graph refusal)."""
-    tuples = [('...', 'user', 'alice', 'viewer', 'folder', '*'),   # owc grant on viewer
-              ('...', 'user', 'alice', 'public', 'folder', 'f1')]  # public at one concrete
-    _assert_set_forward_vs_oracle(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples)
-    keys, markers, _ = _forward_keys(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples,
-                                     ('...', 'user', 'alice'))
-    assert ('folder', 'f1', 'both') in keys and ('folder', 'both') not in markers
+#: ``_OWC_BOOL_SCHEMA`` without its derived relations (``both``, ``guarded``) and the ``public``
+#: arm they read: the same owc x star-parent x TTU shape, SERVED by every backend. reg5 and reg8
+#: assert on ``viewer`` only, so they lose nothing by it (TK-320: the full schema is refused).
+_OWC_PLAIN_SCHEMA = _OWC_BOOL_SCHEMA.replace('    define public: [user]\n', '').replace(
+    '    define both: viewer and public\n', '').replace(
+    '    define guarded: viewer but not blocked\n', '')
+assert 'both' not in _OWC_PLAIN_SCHEMA and 'guarded' not in _OWC_PLAIN_SCHEMA
 
 
-def test_reg4b_owc_boolean_exclusion_arm():
-    """(4b) owc feeding an exclusion ``guarded = viewer but not blocked`` on doc,
-    reached via the star parent (so viewer -- hence guarded -- is FALSE at the star
-    object doc:*, keeping the guarded marker false per S4). alice is a viewer of
-    every doc via ``folder:* parent`` + owc-on-folder; blocking doc:d1 must keep
-    doc:d1#guarded OUT while doc:d2#guarded surfaces. Set-engine-only."""
-    tuples = [('...', 'user', 'alice', 'viewer', 'folder', '*'),   # owc on folder viewer
-              ('...', 'folder', '*', 'parent', 'doc', 'd1'),       # star parents
-              ('...', 'folder', '*', 'parent', 'doc', 'd2'),
-              ('...', 'user', 'x', 'blocked', 'folder', 'f1'),     # mentions folder:f1 instance
-              ('...', 'user', 'alice', 'blocked', 'doc', 'd1')]    # ban d1
-    _assert_set_forward_vs_oracle(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples)
-    keys, markers, _ = _forward_keys(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples,
-                                     ('...', 'user', 'alice'))
-    assert ('doc', 'd2', 'guarded') in keys                         # unbanned surfaces
-    assert ('doc', 'd1', 'guarded') not in keys                     # banned excluded
-    assert ('doc', 'guarded') not in markers                        # marker stays false
+def test_reg4a_reg4b_owc_boolean_arms_are_refused_by_every_backend():
+    """(4a, 4b) FLIPPED by TK-320 (DEC-29, 2026-12-09). These two were set-engine-only lookup
+    regressions: an object-wildcard grant feeding an intersection arm (``both = viewer and
+    public``) and an exclusion arm (``guarded = viewer but not blocked``), driven on the set
+    engine because the graph refused the schema (owc closing onto a derived relation). Both
+    backends refuse it now (no known use yet), so there is no set-engine run to regress: the
+    pin is the shared refusal, message included. Their tuples are kept, unchanged, as the
+    script a future lift of the family would drive again (``_assert_set_forward_vs_oracle``)."""
+    from tests.test_tk320_acceptance_parity import assert_same_acceptance
+    assert assert_same_acceptance(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES,
+                                  context='reg4a/reg4b') == 'refused'
+    with pytest.raises(UnsupportedByGraphIndex, match='no known use yet'):
+        SetEngine(_fresh_session(), 'w', _OWC_BOOL_SCHEMA,
+                  object_wildcard_shapes=_OWC_BOOL_SHAPES)
 
 
 def test_reg5_triple_combo_star_parent_cross_no_concrete():
@@ -1947,8 +1948,8 @@ def test_reg5_triple_combo_star_parent_cross_no_concrete():
     tuples = [('...', 'user', 'alice', 'viewer', 'folder', '*'),   # owc grant
               ('...', 'folder', '*', 'parent', 'doc', 'd1'),       # star bare parent
               ('...', 'user', 'x', 'blocked', 'folder', 'f1')]     # mention f1 (no viewer intern)
-    _assert_set_forward_vs_oracle(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples)
-    keys, _, interned = _forward_keys(_OWC_BOOL_SCHEMA, _OWC_BOOL_SHAPES, tuples,
+    _assert_set_forward_vs_oracle(_OWC_PLAIN_SCHEMA, _OWC_BOOL_SHAPES, tuples)
+    keys, _, interned = _forward_keys(_OWC_PLAIN_SCHEMA, _OWC_BOOL_SHAPES, tuples,
                                       ('...', 'user', 'alice'))
     assert interned('folder', 'f1', 'viewer') is None              # step-2, not step-1
     assert ('doc', 'd1', 'viewer') in keys
@@ -2013,7 +2014,7 @@ def test_reg8_bridge_tuple_add_remove_roundtrip():
         engine = create_engine('sqlite:///:memory:')
         SQLModel.metadata.create_all(engine)
         with Session(engine) as session:
-            se = SetEngine(session, 'w', _OWC_BOOL_SCHEMA,
+            se = SetEngine(session, 'w', _OWC_PLAIN_SCHEMA,
                            object_wildcard_shapes=_OWC_BOOL_SHAPES, ops=ops)
             for t in add_tuples:
                 se.add_tuple(*t)

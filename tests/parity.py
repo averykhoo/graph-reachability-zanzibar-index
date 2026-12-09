@@ -18,8 +18,9 @@ boolean schema keeps the graph out, pre-P7) and pinned by their own dedicated te
 
 Boolean schemas run 4-way since the P7 matrix flip: the graph joins automatically when
 compile succeeds (its writes run the delta-processor cascade in-transaction, its post-op
-runs the I9 fixpoint audit). Schemas the graph still refuses -- decision-15 scope,
-cyclic derived dependencies -- degrade to 3-way, oracle + both set engines.
+runs the I9 fixpoint audit). A schema the graph refuses -- decision-15 scope, cyclic
+derived dependencies -- is refused by ParityEngine too (TK-320: both backends refuse the
+same schemas; there is no 3-way degrade).
 
 Paranoia mode (spec §8.1) defaults ON: the graph store gets pre/post-commit invariant
 checking (zanzibar.graphindex.invariants.install_paranoia) plus the per-op I12 snapshots here.
@@ -38,8 +39,7 @@ from zanzibar.schema import AdmissionRejected
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.setengine import SetEngine, ALL_SETOPS
 from zanzibar.setengine.models import RelationTuple
-from zanzibar.schema import (CyclicDerivedDependency, Entity, RelationalTriple,
-                               UnsupportedByGraphIndex, parse_openfga_schema,
+from zanzibar.schema import (Entity, RelationalTriple, parse_openfga_schema,
                                parse_schema_ast, _iter_directs)
 from tests.oracle import Oracle, OracleTuple
 from tests.wildcard_helpers import make_wildcard_index, assert_wildcard_invariants
@@ -161,19 +161,14 @@ class ParityEngine:
             r.type for expr in self.ast.values() for d in _iter_directs(expr)
             for r in d.restrictions}
 
-        # Graph joins iff the schema compiles for it. The CyclicDerivedDependency
-        # catch (blind-audit X7) is now unreachable from a text schema: since TK-312
-        # a negative cycle is a parse-time SchemaError and a positive one compiles
-        # to an SCC. It stays only for hand-built cases. ONLY those two: a bare
-        # ValueError from compile is a regression that must surface, not silently
-        # shrink the matrix to 3-way (review 3).
-        try:
-            ruleset = parse_openfga_schema(schema, object_wildcard_shapes=object_wildcard_shapes)
-            self.graph: _GraphSide | None = _GraphSide(ruleset, paranoia=paranoia)
-            self.graph_drop_reason: str | None = None
-        except (UnsupportedByGraphIndex, CyclicDerivedDependency) as e:
-            self.graph = None
-            self.graph_drop_reason = f'{type(e).__name__}: {e}'
+        # Since DEC-29 (TK-320, 2026-12-09) the backends accept the same schemas: a schema the
+        # graph refuses is refused by the set engines too, so the compile below raising IS the
+        # parity engine refusing the schema, and there is no 3-way degrade (the graph is
+        # always present). ``graph_drop_reason`` stays, always None, for the many callers
+        # that assert it.
+        ruleset = parse_openfga_schema(schema, object_wildcard_shapes=object_wildcard_shapes)
+        self.graph: _GraphSide | None = _GraphSide(ruleset, paranoia=paranoia)
+        self.graph_drop_reason: str | None = None
 
         self.set_sides = [_SetSide(schema, object_wildcard_shapes, ops) for ops in ALL_SETOPS]
         self.stateful = ([self.graph] if self.graph else []) + self.set_sides
@@ -183,8 +178,8 @@ class ParityEngine:
         # `SchemaInfo` -- NOT `RuleSet.compiled.leaf_families`, a @property that
         # rebuilds a frozenset per call (and the facade is what every construction
         # route, including a store reopened from an existing DB, actually holds).
-        # Both are empty on the 3-way degrade (graph absent) and on untainted
-        # schemas, so the grid is byte-identical to the pre-BL-2 grid there.
+        # Both are empty on untainted
+        # schemas (the graph is always present now: no 3-way degrade), so the grid is byte-identical to the pre-BL-2 grid there.
         self.leaf_families: frozenset[tuple[str, str]] = (
             self.graph.widx.schema_info.leaf_families if self.graph else frozenset())
         self.derived_families: frozenset[tuple[str, str]] = (

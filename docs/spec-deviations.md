@@ -29,6 +29,27 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-09 — `TK-320` (`DEC-29`): the two backends accept the same schemas; the set engine no longer serves what the graph refuses
+
+**What changed.** `src/zanzibar/setengine/engine.py::SetEngine.__init__` used to catch `UnsupportedByGraphIndex` /
+`CyclicDerivedDependency`, set `_ruleset = None` and run oracle-only (data-cycle rejection off). It now re-raises, so a
+standalone `SetEngine`, `Store` and `parse_openfga_schema` accept or refuse the same text with the same exception and
+message. Census rows D3-D8 (an object-wildcard shape on, expanding onto, upstream of, or on the tupleset of a derived
+relation; a star tupleset over a derived TTU target; a wildcard userset over a derived relation) are BOTH-REFUSED: none
+occurs in the 50 OpenFGA sample stores or the Atlassian fixtures, so under `DEC-29` they are "not supported because no
+known use yet", and every message now says so (`src/zanzibar/schema/errors.py::NO_KNOWN_USE`). D10 (data-cycle admission)
+is gone with the ruleset-less mode. D1 (`enable_boolean=False`) stays, as a caller-chosen restriction that `SetEngine` and
+`Store` cannot reach (decided PROVISIONAL, reasoning in the plan). D2 was `TK-312`. Pins:
+`tests/test_tk320_acceptance_parity.py`, `tests/test_tk116_oracle_only_setengine.py`. Plan and every decision:
+[`tk320-acceptance-parity-2026-12-09.md`](tk320-acceptance-parity-2026-12-09.md).
+
+**Coverage retired, on purpose.** The set engine was differential-tested against the oracle, with removes, on those six
+refused families (`TK116`, `TK142`, `TK148`). With no engine built on those schemas the walks have no subject; the oracle
+still accepts them (it is independent and has no refusal). If a family is ever lifted, its `WITNESSES` entry keeps its
+script for the walk to return.
+
+---
+
 ## 2026-12-08 — `TK-312`: positive recursion through derived relations is accepted (SCC least fixpoint); the Confluence golden is new; `bulk=True` falls back on a recursive schema
 
 **Spec §1.9 amended in place** (a dated sentence inside item 9, original text kept): the boolean spec said any SCC
@@ -2091,6 +2112,12 @@ Facts verified against the repo, with deviations from the spec text noted:
 8. **Derived-dependency cycles raise `ValueError`** (naming the cyclic keys), not
    `UnsupportedByGraphIndex` — §3.4 reserves the latter for decision-15 scope
    rejections. Cyclic boolean schemas stay set-engine-only permanently.
+
+   > **2026-12-08 (`TK-312`, `DEC-25`) and 2026-12-09 (`TK-320`, `DEC-29`), appended; the
+   > sentence above is as of 2026-07-07.** "Stay set-engine-only permanently" no longer holds:
+   > a POSITIVE derived cycle compiles (SCC least fixpoint), and a cycle through `but not` is
+   > refused by the parser (`TK114`) or by `boolean.py::_stratify` on EVERY backend, the
+   > standalone `SetEngine` included. No schema family is set-engine-only any more.
 
 ---
 

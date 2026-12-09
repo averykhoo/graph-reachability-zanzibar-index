@@ -74,7 +74,7 @@ Users write tuples against public relation names only. For derived relations:
 - `dependents: dict[derived_relation → list[(dependent_relation, via, tupleset_rel|None)]]` where `via ∈ {computed, userset, ttu}` — drives invalidation fan-out (§5.2).
 - `strata: list[list[(object_type, relation)]]` in topo order.
 
-`UnsupportedByGraphIndex` survives only for decision-15 rejections; messages name the construct and the hook.
+`UnsupportedByGraphIndex` survives only for decision-15 rejections (and, under `enable_boolean=False`, a boolean operator); messages name the construct and the hook. *(TK-320, `DEC-29`, 2026-12-09: since then the set engine and `Store` refuse the same shapes with the same message, which says they have no known use yet; there is no schema the set engine serves and the graph refuses.)*
 
 ## §4 Data model
 

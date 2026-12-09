@@ -317,14 +317,24 @@ def validate_node_identifiers(predicate, entity_type, entity_name) -> None:
 # silently mis-ingested.
 
 
-class UnsupportedByGraphIndex(ZanzibarError, ValueError):
-    """A schema construct the graph index cannot represent.
+#: Appended to every "no known use yet" scope refusal (``DEC-29``). Both backends refuse these
+#: shapes, so the message says so and says why: nobody has asked for the shape yet, not that it
+#: cannot be done.
+NO_KNOWN_USE = (
+    " Both the graph index and the set engine refuse this shape: it is not supported because "
+    "it has no known use yet (it is not impossible, so ask for it if you need it).")
 
-    Raised by ``compile_ruleset`` naming the offending relation: a wildcard shape outside
-    the graph index's scope, or a boolean operator (``and`` / ``but not``) when the ruleset
-    is compiled with ``enable_boolean=False``. The graph index supports boolean operators
-    by default. The set engine handles every shape this refuses except
-    ``DoublyBridgedShapeError``.
+
+class UnsupportedByGraphIndex(ZanzibarError, ValueError):
+    """A schema construct that is not supported: the wildcard-object scope families
+    (an object-wildcard shape, a star tupleset or a wildcard userset meeting a derived
+    relation) and, only with ``enable_boolean=False``, a boolean operator.
+
+    Raised by ``compile_ruleset`` naming the offending relation. Since ``DEC-29`` both
+    backends accept the same schemas, so ``SetEngine`` and ``Store`` raise it too for the
+    scope families: they are refused because they have no known use yet, not because they
+    are impossible. ``enable_boolean=False`` is a caller-chosen restriction that neither
+    ``SetEngine`` nor ``Store`` can reach. The name is historical.
 
     A ``ValueError`` subclass since 0.1.0, like every other schema refusal, so
     ``except ValueError`` around ``parse_openfga_schema`` / ``Store(...)`` /
@@ -343,12 +353,11 @@ class DoublyBridgedShapeError(UnsupportedByGraphIndex):
     concrete write of that shape (accept/reject + completeness divergences vs the
     set engine, plus an innocent-write lockout).
 
-    A subclass of ``UnsupportedByGraphIndex``, but unlike the other graph-index
-    refusals the set engine refuses this shape too, so it is refused on BOTH backends
-    identically: the state must be unconstructible everywhere."""
+    A subclass of ``UnsupportedByGraphIndex``, refused on BOTH backends identically: the
+    state must be unconstructible everywhere."""
     # TK169 (2026-10-28), moved out of the docstring: these are the F1/F2 divergences;
-    # the set engine re-raises this type where it swallows the other scope rejections
-    # to run ruleset-less (setengine/engine.py::SetEngine.__init__).
+    # the set engine re-raises this type, as it now does every scope rejection (DEC-29;
+    # setengine/engine.py::SetEngine.__init__).
     # Provenance (moved out of the docstring, TK123 item 14): the decision-15 family.
     # Provenance (moved out of the docstring, TK123 item 14): see docs/spec-deviations.md
     # 2026-07-17.
@@ -358,8 +367,8 @@ class CyclicDerivedDependency(ZanzibarError, ValueError):
     """Derived relations form a dependency cycle through ``but not`` (recursion through
     an exclusion has no single meaning; positive recursion is supported, ``TK-312``). A ``ValueError`` subclass, but its own type so a
     caller can handle exactly this refusal without catching every ``ValueError``."""
-    # TK169 (2026-10-28): the in-tree consumers that degrade on it are ParityEngine and
-    # the set engine's cycle-parity compile.
+    # TK-320 (2026-12-09): no in-tree consumer degrades on it any more; the set engine
+    # (`SetEngine.__init__`) and `ParityEngine` re-raise it, as `Store` does.
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec sec 1.9.
 
 

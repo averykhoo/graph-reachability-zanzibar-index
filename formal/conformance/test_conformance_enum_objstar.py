@@ -26,11 +26,13 @@ stores are outside `GRAPH_FRAGMENT` (`corpus.py`: `BareStarStore` requires concr
 stored objects), so the graph is compared Python-to-agreed-answer over the FULL grid,
 `*` objects included, as `tests/test_matrix.py` does. Whether the graph admits a
 shape is PINNED (`graph` in `_SHAPES`, checked against `parse_openfga_schema`), so a
-shape cannot quietly drop to 3-way. `boolean_exclusion` is 3-way on purpose: the
+shape cannot quietly drop to 3-way. `boolean_exclusion` is REFUSED on purpose: the
 graph refuses an object wildcard that expands onto a boolean leaf
-(`src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope`). It is here because a
-`doc:*#banned` write is the revocation-shaped `*` object that `TK116` found a set-
-engine fail-open on.
+(`src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope`). Until TK-320 (DEC-29,
+2026-12-09) the set engine served it 3-way, because `doc:*#banned` is the revocation-shaped `*`
+object that `TK116` found a set-engine fail-open on; both backends refuse it now (no known use
+yet), so its entry pins the shared refusal and enumerates nothing (its pinned sizes are kept as
+the script a future lift would run again).
 
 THE BRANCH RAN, and this is pinned, not asserted by hope. A green differential over
 stores whose `*` tuples changed nothing would prove nothing. For every store the
@@ -92,7 +94,8 @@ _SHAPES: dict[str, Shape] = {
     "union_computed": Shape("union_computed",
                             frozenset({("doc", "editor"), ("doc", "viewer")}),
                             True, 3, 8, 4, 206, 84, 556, 0),
-    # graph-REFUSED (3-way): star grant AND star ban under `but not`
+    # REFUSED by every backend since TK-320 (was graph-refused 3-way): star grant AND star
+    # ban under `but not`
     "boolean_exclusion": Shape("boolean_exclusion",
                                frozenset({("doc", "editor"), ("doc", "banned")}),
                                False, 3, 8, 4, 206, 153, 596, 40),
@@ -144,6 +147,17 @@ def test_object_star_small_scope(name):
         f"[{name}] graph admission changed (pinned graph={shape.graph}): a shape "
         f"that drops to 3-way, or one that newly compiles, is a decision to make "
         f"deliberately, never silently")
+    if not shape.graph:
+        # TK-320 (DEC-29): a shape the graph refuses is refused by the set engine too, so
+        # there is no 3-way run to enumerate; pin the shared refusal instead.
+        from sqlmodel import Session, SQLModel, create_engine
+        from zanzibar.setengine import SetEngine
+        eng = create_engine("sqlite:///:memory:")
+        SQLModel.metadata.create_all(eng)
+        with Session(eng) as session, pytest.raises(UnsupportedByGraphIndex,
+                                                    match="no known use yet"):
+            SetEngine(session, "s", schema_text, object_wildcard_shapes=shape.owc)
+        return
 
     conc = _tuple_space(schema_text)
     star = _star_space(schema_text, shape.owc)

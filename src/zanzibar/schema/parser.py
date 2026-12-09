@@ -210,15 +210,24 @@ def _reject_conditional_restriction(relation: str, bracket: str) -> None:
     for part in bracket.strip()[1:-1].split(','):
         words = part.split()
         # REFUSED SHAPE (TK137 S9): a conditional type restriction, ``[user with in_office]``.
-        # WHY: neither backend evaluates a condition, and dropping one would make the
-        # restriction unconditional -- wider access than the model says (the JSON front end
-        # refuses the same thing, `json_frontend.py::_json_restrictions`).
-        # INSTEAD: none -- conditions are unsupported. Where the condition is a stored fact,
-        # model it as a relation: ``define viewer: [user] but not suspended``.
+        # WHY: a condition is decided from request-time context, which cannot be precomputed
+        # into the closure (the graph index) or the stored tuples (the set engine); neither
+        # backend evaluates one, and dropping it would make the restriction unconditional --
+        # wider access than the model says (the JSON front end refuses the same thing,
+        # `json_frontend.py::_json_restrictions`).
+        # INSTEAD: none -- conditions are unsupported. Evaluate the condition in the app around
+        # `check`, or model the attribute as an app-maintained relation (an ip-range or
+        # time-window group the app adds and removes tuples for), or, for a stored fact,
+        # ``define viewer: [user] but not suspended``.
         if len(words) >= 2 and words[1] == 'with':
             raise SchemaError(
                 f"relation {relation!r}: conditional type restriction {part.strip()!r}: "
-                f"OpenFGA conditions ('with') are not supported")
+                f"OpenFGA conditions ('with') are not supported: request-time context "
+                f"cannot be precomputed into the closure, and dropping the condition would "
+                f"make the grant unconditional. Instead, evaluate the condition in the app "
+                f"around check, or model the attribute as an app-maintained relation (an "
+                f"ip-range or time-window group); a condition that is only a stored fact is "
+                f"also a relation, e.g. 'define viewer: [user] but not suspended'")
 
 
 def _validate_header_line(words: list[str], line: str) -> None:
@@ -273,6 +282,16 @@ _UNSUPPORTED_OPENFGA_HEADS = {
 }
 
 
+#: The WHY and INSTEAD every refusal of an OpenFGA condition carries (`TK-321`): the
+#: `condition` block head here and the model-level ``conditions`` of the JSON front end
+#: (`json_frontend.py::parse_openfga_json`); the ``with`` restriction spells its own.
+CONDITION_WHY_INSTEAD = (
+    "request-time context cannot be precomputed into the closure, and dropping the "
+    "condition would make the grant unconditional. Instead, evaluate the condition in the "
+    "app around check, or model the attribute as an app-maintained relation (an ip-range "
+    "or time-window group)")
+
+
 def _reject_unsupported_openfga_line(head: str, line: str) -> None:
     """Name the OpenFGA feature a ``module`` / ``extend type`` / ``condition`` line uses
     (`TK137` S9, 2026-10-14). These lines were refused before, as ``unrecognized schema
@@ -285,6 +304,10 @@ def _reject_unsupported_openfga_line(head: str, line: str) -> None:
     # INSTEAD: none -- write one self-contained schema 1.1 file (move the ``extend type``
     # relations into the ``type`` block). Model a condition that is a stored fact as a
     # relation: ``define viewer: [user] but not suspended``.
+    if head == 'condition':
+        raise SchemaError(
+            f"{_UNSUPPORTED_OPENFGA_HEADS[head]} are not supported: {line!r}: "
+            f"{CONDITION_WHY_INSTEAD}")
     if head in _UNSUPPORTED_OPENFGA_HEADS:
         raise SchemaError(
             f"{_UNSUPPORTED_OPENFGA_HEADS[head]} are not supported: {line!r}")

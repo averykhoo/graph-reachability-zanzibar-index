@@ -306,9 +306,9 @@ Module map and pointers: `docs/architecture/overview.md`.
   refuse a dangling relation reference (computed ref, TTU tupleset, TTU target, `[T#P]`) and
   any cycle of computed / TTU-tupleset references
   (`src/zanzibar/schema/parser.py::_validate_ast_consistency`, oracle twin
-  `tests/oracle.py::_validate_consistency`). Recursion through stored tuples stays legal. A
-  test that needs "graph refuses, set engine accepts" uses a derived cycle through a TTU
-  TARGET. Non-raising reports, the conformance encoder and grammar tests read
+  `tests/oracle.py::_validate_consistency`). Recursion through stored tuples stays legal.
+  Both backends accept and refuse the same texts (`TK-320`: `tests/test_tk320_acceptance_parity.py`).
+  Non-raising reports, the conformance encoder and grammar tests read
   `_parse_schema_ast_unchecked`. Map: `docs/ask1-schema-self-consistency-2026-09-26.md`.
 - **A `from`-tupleset must be DIRECT-ONLY (user decision 2026-09-26, `TK106`), as in
   OpenFGA.** The relation after `from` may only be Directs or a union of Directs (wildcards

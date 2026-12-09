@@ -88,10 +88,10 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.SchemaError` | the parser refuses a schema text (DSL or OpenFGA JSON): a syntax error, a dangling or cyclic relation reference, or a refused shape. For a refused shape, the message says what to write instead ([Refused schema shapes](refused-shapes.md), [Rewrite a refused schema shape](../how-to/rewrite-refused-shape.md)). |
 | {py:exc}`~zanzibar.ShapeNoLongerAccepted` | a schema you pass uses a shape an older release accepted and this one refuses. `instead` holds the rewrite. See [Rewrite a refused schema shape](../how-to/rewrite-refused-shape.md). |
 | {py:exc}`~zanzibar.PersistedSchemaRefused` | a store's *stored* schema uses such a shape, so the store cannot be opened, whichever call opens it. See [Upgrade from 0.0.x to 0.1](../how-to/upgrade-0.1.md). |
-| {py:exc}`~zanzibar.CyclicDerivedDependency` | a relation that uses `and` / `but not` depends on itself through a `from` step or a `[type#relation]` restriction. Raised by {py:func}`~zanzibar.parse_openfga_schema` and by {py:class}`~zanzibar.Store`; a standalone {py:class}`~zanzibar.setengine.SetEngine` accepts the schema. Not a {py:exc}`~zanzibar.SchemaError`. |
+| {py:exc}`~zanzibar.CyclicDerivedDependency` | a relation that uses `and` / `but not` depends on itself through a `from` step or a `[type#relation]` restriction. Raised by {py:func}`~zanzibar.parse_openfga_schema`, by {py:class}`~zanzibar.Store` and by a standalone {py:class}`~zanzibar.setengine.SetEngine`, which re-raises it. Not a {py:exc}`~zanzibar.SchemaError`. |
 | {py:exc}`~zanzibar.SchemaMismatch` | a store is opened with a schema other than the one it was created with. |
 | {py:exc}`~zanzibar.UnprovenSchemaRefused` | `ZANZIBAR_STRICT_SCOPE=1` is set and a schema is outside the scope of the formal equivalence proofs (or uses a wildcard extension beyond OpenFGA). The message lists every failing condition. Without the variable the same schema only emits {py:exc}`~zanzibar.UnprovenExtensionWarning`. See [Configuration](configuration.md). |
-| {py:exc}`~zanzibar.UnsupportedByGraphIndex` | the graph index cannot represent a schema construct: a wildcard feature (a `[T:*#p]` restriction, a star tupleset or an `object_wildcard_shapes` entry) that reaches a relation using `and` / `but not` (for example `[group:*#member]` where `member` is `[user] but not banned`), or `and` / `but not` when the rule set is compiled with `enable_boolean=False`. Raised by `parse_openfga_schema` and `Store`; a standalone `SetEngine` accepts these schemas. A {py:exc}`ValueError`, not a {py:exc}`~zanzibar.SchemaError`. |
+| {py:exc}`~zanzibar.UnsupportedByGraphIndex` | a schema construct that is not supported (no known use yet, not impossible): a wildcard feature (a `[T:*#p]` restriction, a star tupleset or an `object_wildcard_shapes` entry) that reaches a relation using `and` / `but not` (for example `[group:*#member]` where `member` is `[user] but not banned`), or `and` / `but not` when the rule set is compiled with `enable_boolean=False`. Raised by `parse_openfga_schema`, `Store` and a standalone `SetEngine` alike. A {py:exc}`ValueError`, not a {py:exc}`~zanzibar.SchemaError`. |
 | {py:exc}`~zanzibar.DoublyBridgedShapeError` | a shape is both a wildcard-userset shape and an object-wildcard shape. Both backends refuse it. |
 | {py:exc}`~zanzibar.MalformedTupleString` | a `"type:name"` / `"type:name#relation"` argument cannot be split into its parts, such as `"alice"`, `"user:a:b"` or `"group:g#b:c"`. Raised on reads and writes alike. |
 | {py:exc}`~zanzibar.UndeclaredTypeOrRelation` | a read (`check`, `lookup`, `lookup_reverse`, `expand`, or the set engine's `filter_result`) names a type, a relation or a subject relation the schema does not declare, such as `check("user:alice", "vewer", "doc:1")`. An unknown object or subject name is not refused. Raised since 0.1.3. |
@@ -282,13 +282,14 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`ValueError`
 
-   The graph index cannot represent a schema construct: a wildcard feature (a
+   A schema construct that is not supported, because it has no known use yet (not because it
+   is impossible): a wildcard feature (a
    ``[T:*#p]`` restriction, a star tupleset or an ``object_wildcard_shapes`` entry) that
    reaches a relation using ``and`` / ``but not``, or ``and`` / ``but not`` when the rule
-   set is compiled with ``enable_boolean=False``. Raised by
-   :py:func:`zanzibar.parse_openfga_schema` and :py:class:`zanzibar.Store`. The message
-   names the relation. The set engine handles every
-   shape this refuses except :py:exc:`~zanzibar.DoublyBridgedShapeError`. A
+   set is compiled with ``enable_boolean=False`` (a caller's own restriction, which the
+   set engine and ``Store`` cannot be given). Raised by
+   :py:func:`zanzibar.parse_openfga_schema`, :py:class:`zanzibar.Store` and
+   :py:class:`zanzibar.setengine.SetEngine` alike. The message names the relation. A
    ``ValueError`` since 0.1.0 (before, it had no builtin base), so an ``except
    ValueError`` around schema loading catches it. It is not a
    :py:exc:`~zanzibar.SchemaError`: the text parsed, and the graph compile refused it.

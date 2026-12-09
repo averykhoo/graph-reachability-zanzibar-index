@@ -7,7 +7,7 @@ Part of `zanzibar.schema`.
 from dataclasses import dataclass, replace
 from functools import reduce
 from typing import Callable, cast
-from .errors import CyclicDerivedDependency, UnsupportedByGraphIndex
+from .errors import NO_KNOWN_USE, CyclicDerivedDependency, UnsupportedByGraphIndex
 from .syntax import Computed, Direct, Exclusion, Expr, Intersection, Restriction, SchemaAST, TTU, Union
 from .rules import Filter, RewriteFilter, Rule, SchemaInfo, _restriction_pattern, _rewrite_rule
 
@@ -555,7 +555,7 @@ def _build_plan_tree(key: tuple[str, str], expr: Expr, tainted: frozenset,
                             f"relation {object_type}#{relation}: wildcard userset "
                             f"restriction [{r.type}:*#{r.predicate}] over the derived "
                             f"relation {r.type}#{r.predicate} needs symbolic composition "
-                            f"through residues, which the graph index does not support")
+                            f"through residues, which the graph index does not support" + NO_KNOWN_USE)
                     nodes.append(PDerivedUserset(r.type, r.predicate,
                                                  alloc(None, userset=r, positive=positive),
                                                  positive))

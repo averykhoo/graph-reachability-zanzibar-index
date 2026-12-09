@@ -8,7 +8,7 @@ deps: []
 source: session 2026-12-05b
 created: 2026-12-05
 moved: 2026-12-08b
-updated: 2026-12-08b
+updated: 2026-12-09b
 ---
 
 Run OpenFGA's own sample-store assertions (openfga/sample-stores store.fga.yaml: check, list_objects, list_users) against the oracle, SetEngine and the graph-served Store as a permanent test: an external expected-value source neither backend's authors wrote.
@@ -25,3 +25,4 @@ docs/tk311-openfga-samples-survey-2026-12-05.md (36/50 models accepted by all fo
 ## Log
 
 - 2026-12-05b (claude-code/claude-opus-5-5): DEC-30 (owner 2026-12-05): conditions stay refused by both backends, so the 14 condition stores are a permanent, counted skip. Coordinator: the refusal message itself should say why (request-time context cannot be precomputed into the closure) and what to do instead (evaluate the condition in the app before/after check, or model the attribute as a relation, e.g. an ip_range/time-window group the app maintains); carry that into the parser messages as part of this task.
+- 2026-12-09b (claude-code/claude-sonnet-5-5): Verify-round-3 fixes applied, UNCOMMITTED: src/zanzibar/schema/parser.py (CONDITION_WHY_INSTEAD, condition-head branch, with-message reworded), json_frontend.py, tests/oracle.py, tests/test_tk321_openfga_sample_stores.py (+3 pins), docs/tk321-openfga-conformance-2026-12-09.md. BUILDS: tk321/tk137/refused_shape_comments/p23 modules green, lint_gate and ruff+mypy clean; sabotage (blank suffixes) made 2 new pins red. RED, not mine: handoff_lint (TK-324 freezes), test_userdocs_refused_shapes (sphinx; TK-320/228 fingerprints). Integrator owes MIN_TESTS_ALL / FINAL_REVIEW counts. Next: gate + commit by path (parser.py/oracle.py/json_frontend.py also carry TK-320 edits).

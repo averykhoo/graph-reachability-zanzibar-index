@@ -28,7 +28,7 @@ from sqlmodel import Session, col, select
 from zanzibar.schema import (
     AdmissionRejected,
     CyclicDerivedDependency,
-    DoublyBridgedShapeError,
+    UnsupportedByGraphIndex,
     wildcard_userset_restriction_shapes,
     Entity,
     RelationalTriple,
@@ -39,7 +39,6 @@ from zanzibar.schema import (
     validate_store_id,
     RuleSet,
     validate_write_identifiers,
-    UnsupportedByGraphIndex,
     Direct,
     Computed,
     TTU,
@@ -707,34 +706,28 @@ class SetEngine:
         # Reproduce the graph backend's raw-write edge graph (same RuleSet) and reject
         # exactly the cycles it rejects -- including from-chain cycles. Since the P7
         # matrix flip this covers boolean schemas too (their raw writes route onto
-        # leaf families). Schemas the graph still refuses (decision-15 scope, cyclic
-        # derived dependencies) have no graph partner: data-cycle rejection is off and
-        # the oracle remains the only cross-check. A caller that already compiled the
-        # same schema (Store opens both backends) passes its RuleSet in.
+        # leaf families). Since DEC-29 (TK-320) the two backends accept the same schemas:
+        # a schema the graph compile refuses (a decision-15 scope family, or a loop
+        # through ``but not``) is refused HERE too, so there is no ruleset-less,
+        # oracle-only mode and data-cycle rejection is never off. A caller that already
+        # compiled the same schema (Store opens both backends) passes its RuleSet in.
         if ruleset is not None:
             self._ruleset = ruleset
         else:
             try:
                 self._ruleset = compile_ruleset(self.ast, self.schema_info,
                                                 declared_types=self._declared_types)
-            except DoublyBridgedShapeError:
-                # Doubly-bridged shapes (F1/F2, 2026-07-17) must reject on BOTH
-                # backends identically -- the state is unconstructible everywhere,
-                # not merely graph-incomplete. Unlike the other scope rejections
-                # (below), which the set engine degrades past into an oracle-only
-                # mode, re-raise this one so the set engine refuses too. The
-                # compiler runs _expand_object_wildcard_shapes before it fires, so
-                # this also catches the PROPAGATION-derived intersection (P3) that
-                # this engine's own unexpanded schema_info would miss.
-                # REFUSED SHAPE (decision-15 family, F1/F2): a doubly-bridged shape. WHY:
-                # above.
-                # INSTEAD: see `src/zanzibar/schema/compiler.py::_reject_doubly_bridged_shapes`.
-                raise
             except (UnsupportedByGraphIndex, CyclicDerivedDependency):
-                # Only the graph's documented refusals leave us ruleset-less; any
-                # other ValueError from compile is a regression that must surface
-                # (review 3).
-                self._ruleset = None
+                # REFUSED SHAPE (decision-15 scope families + a loop through ``but not``,
+                # DEC-29 / TK-320): every schema the graph compile refuses. WHY: no known use
+                # yet (not impossible); until TK-320 this engine swallowed the refusal and
+                # ran ruleset-less, which left the oracle as the only cross-check and made
+                # data-cycle admission differ between backends (census D10).
+                # INSTEAD: the rewrite named in each refusal, at its raise site in
+                # `src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope`,
+                # `src/zanzibar/schema/boolean.py::_build_plan_tree` (wildcard userset) and
+                # `src/zanzibar/schema/boolean.py::_stratify`.
+                raise
         if self._ruleset is not None and self._ruleset.schema_info is not None:
             # Adopt the compiled SchemaInfo: its object-wildcard shapes are CLOSED
             # over the rewrite rules (_expand_object_wildcard_shapes), which is what
@@ -776,7 +769,7 @@ class SetEngine:
         # ``WildcardIndex._reject_star_self_edge``); it is deliberately NOT folded into
         # this compile-scoped set, which would over-reject the legal class. ALWAYS
         # EMPTY for any constructible engine -- compile rejects such schemas up front
-        # (DoublyBridgedShapeError, re-raised above), so no SetEngine can be built with a
+        # (DoublyBridgedShapeError, raised by compile_ruleset above), so no SetEngine can be built with a
         # nonempty set. Kept as a defense-in-depth belt: if that compile gate is ever
         # bypassed/regresses, the ghost hop keeps set/graph admission in parity (and
         # _ghost_hop_fired flips so a test can assert it never fires).
@@ -1405,12 +1398,10 @@ class SetEngine:
                 f"Instead, leave this tuple out, or remove the tuple that closes the loop")
 
     def _would_cycle(self, s_pred, s_type, s_name, relation, o_type, pairs) -> bool:
-        # A schema the graph REFUSES (decision-15 scope, cyclic derived dependencies) has
-        # no graph partner, and the oracle evaluates cyclic data rather than rejecting it
-        # -- so data cycles are admitted there. Deliberate (TK116, 2026-10-04): cycle
-        # rejection is the graph's admission constraint, not a semantic rule; pinned by
-        # tests/test_tk116_oracle_only_setengine.py::test_admission_asymmetry_is_deliberate.
-        # (Boolean schemas the graph compiles DO have a partner since P7, and reject.)
+        # Since DEC-29 (TK-320) the constructor refuses every schema the graph refuses, so
+        # ``_ruleset`` is never None here: the data-cycle asymmetry of census D10 (TK116,
+        # 2026-10-04) is gone, pinned by
+        # tests/test_tk116_oracle_only_setengine.py::test_data_cycle_admission_is_at_parity. The guard stays as a belt for a hand-poked engine.
         if self._ruleset is None:
             return False
 

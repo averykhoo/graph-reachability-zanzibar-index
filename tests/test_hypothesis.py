@@ -1584,13 +1584,13 @@ def test_sabotage_readding_a_stratify_refusal_fails_the_scope_check(monkeypatch)
         return strata, sccs
 
     monkeypatch.setattr(boolean_mod, '_stratify', refusing)
-    pe = ParityEngine(rs.text, grid_cap=20)
-    try:
-        assert pe.graph is None and pe.graph_drop_reason, 'the sabotage did not drop the graph'
-        with pytest.raises(AssertionError, match='UNRECOGNISED'):
-            _assert_recorded_scope_rejection(pe.graph_drop_reason, rs.flavour)
-    finally:
-        pe.close()
+    # Since TK-320 (DEC-29) a graph refusal is no longer a 3-way DROP the matrix tolerates:
+    # every backend refuses the schema, so ParityEngine raises it (stronger than the
+    # 'UNRECOGNISED' red this test used to demand, and that red is still pinned below).
+    with pytest.raises(CyclicDerivedDependency) as ei:
+        ParityEngine(rs.text, grid_cap=20)
+    with pytest.raises(AssertionError, match='UNRECOGNISED'):
+        _assert_recorded_scope_rejection(f'{type(ei.value).__name__}: {ei.value}', rs.flavour)
 
 
 @given(rs=recursive_schemas(), data=st.data())
@@ -1886,16 +1886,19 @@ class ParityMachine(RuleBasedStateMachine):
         self.ast = ast
         self.pool = _op_pool(ast)
         self.grid = _grid(ast)
-        self.pe = ParityEngine(unparse_schema_ast(ast), grid_cap=150)
         # A drawn tupleset (item (c)) can cross a star restriction with a derived TTU
-        # target, which is a decision-15 scope rejection -- ParityEngine then sets
-        # graph=None and this machine would fuzz 3-way SILENTLY. Measured 2026-08-10:
-        # 28/200 draws (14 %). The drop is allowed, but only as a recorded scope family,
-        # and `test_schema_asts_four_way_rate` floors how often it may happen.
-        if self.pe.graph is None:
-            _assert_recorded_scope_rejection(
-                self.pe.graph_drop_reason,
-                f'generated schema\n{unparse_schema_ast(ast)}')
+        # target, which is a decision-15 scope rejection. Measured 2026-08-10: 28/200 draws
+        # (14 %). Until TK-320 ParityEngine then set graph=None and this machine fuzzed
+        # 3-way; since DEC-29 every backend refuses the schema, so the example is rejected
+        # (``assume``), but only as a recorded scope family, and
+        # `test_schema_asts_four_way_rate` floors how often it may happen.
+        schema = unparse_schema_ast(ast)
+        try:
+            self.pe = ParityEngine(schema, grid_cap=150)
+        except (UnsupportedByGraphIndex, CyclicDerivedDependency) as e:
+            _assert_recorded_scope_rejection(f'{type(e).__name__}: {e}',
+                                             f'generated schema\n{schema}')
+            assume(False)
         self.live: list = []
 
     @rule(data=st.data())
@@ -2110,8 +2113,9 @@ def star_bridge_configs(draw):
 # ---------------------------------------------------------------------------
 # The graph-drop CONTRACT (2026-08-10).
 #
-# `ParityEngine` degrades to 3-way (oracle + both set engines) whenever the graph index
-# refuses a schema, and it does so SILENTLY -- which is how `BoolStarBridgeParityMachine`
+# (HISTORY, 2026-08-10; since TK-320 / DEC-29 the drop is a REFUSAL, tests/parity.py raises.)
+# `ParityEngine` used to degrade to 3-way (oracle + both set engines) whenever the graph index
+# refused a schema, and it did so SILENTLY -- which is how `BoolStarBridgeParityMachine`
 # ran 269 of 400 boolean draws with no graph index at all and reported green. Every
 # generator in this file now either promises 4-way and asserts it, or declares the draw
 # out-of-fragment and asserts the drop is one of the recorded decision-15 / tupleset-scope
@@ -2153,11 +2157,19 @@ def _assert_doubly_bridged_rejected(schema, owc):
 def _parity_or_skip_doubly_bridged(schema, owc, *, grid_cap=150):
     """Build a ParityEngine for a star-bridge config. If the config is doubly-bridged,
     ParityEngine construction re-raises ``DoublyBridgedShapeError`` (the set side refuses
-    it -- parity.py); assert BOTH backends reject and return None so the machine skips."""
+    it -- parity.py); assert BOTH backends reject and return None so the machine skips.
+    Since TK-320 (DEC-29) every decision-15 scope refusal is the same: ParityEngine raises
+    it (the set engines refuse too), and the config is skipped after asserting the
+    standalone set engine refuses with the same type."""
     try:
         return ParityEngine(schema, object_wildcard_shapes=owc, grid_cap=grid_cap)
     except DoublyBridgedShapeError:
         _assert_doubly_bridged_rejected(schema, owc)
+        return None
+    except (UnsupportedByGraphIndex, CyclicDerivedDependency) as e:
+        _assert_recorded_scope_rejection(f'{type(e).__name__}: {e}', 'star-bridge config')
+        with pytest.raises(type(e)):
+            SetEngine(_fresh_session(), 'w', schema, object_wildcard_shapes=owc)
         return None
 
 
@@ -2406,10 +2418,10 @@ TestStarBridgeParityMachine = StarBridgeParityMachine.TestCase
 #     define A:      [user, T:*#A, T#B]                     # self-ref wildcard userset
 #     define B:      ([user] or A from parent) but not blk # boolean over the bridge target
 # plus a drawn OWC subset that MAY hit the doubly-bridged ``(T, A)`` intersection. A draw
-# that compiles runs a ParityEngine (3-way when a boolean B drops the graph via owc-on-
-# derived, else 4-way); a draw that rejects is asserted consistent per each backend's
-# contract (DoublyBridgedShapeError on BOTH; other scope rejections: graph drops / set
-# degrades -- exactly ParityEngine's own behavior, reused here rather than reinvented).
+# that compiles runs a ParityEngine (4-way; since DEC-29 / TK-320 a boolean B that hits
+# owc-on-derived is refused by every backend, not run 3-way); a draw that rejects is
+# asserted consistent per each backend's contract (DoublyBridgedShapeError on BOTH; other
+# scope rejections: every backend refuses -- ParityEngine's own behavior, reused here).
 # ---------------------------------------------------------------------------
 
 _BOOL_B_OPS = ['but not', 'and', 'or']     # 'or' keeps B pure-union (graph stays 4-way)
@@ -2599,10 +2611,11 @@ def test_bool_star_bridge_deterministic_pin():
     materialize and the whole pool is accepted UNANIMOUSLY. The property is that agreement,
     not the presence of rejections; the ghost hop must never fire.
 
-    ★ CORRECTED 2026-08-10. This pin has ALWAYS run 3-way: with the boolean on the bridge
-    TARGET the graph index refuses the schema outright, `ParityEngine` sets `graph=None`,
-    and "the boolean x star-bridge cross stays closed" was a claim about the oracle and
-    two set engines only. The drop is now ASSERTED and named rather than silent, and
+    ★ CORRECTED 2026-08-10, FLIPPED 2026-12-09 (TK-320). This pin ran 3-way until DEC-29:
+    with the boolean on the bridge TARGET the graph index refuses the schema outright, and
+    "the boolean x star-bridge cross stays closed" was a claim about the oracle and two set
+    engines only. Now every backend refuses it, so the pin is the refusal itself. The drop
+    was ASSERTED and named rather than silent from 2026-08-10, and
     ``test_bool_star_bridge_four_way_deterministic_pin`` below is its 4-way companion --
     the same cross with the boolean placed downstream, where the graph does join. Do not
     delete either: this one pins the SCOPE REJECTION, that one pins the COMPARISON."""
@@ -2610,20 +2623,19 @@ def test_bool_star_bridge_deterministic_pin():
     schema = _bool_star_bridge_schema(T, A, B, blk, 'but not')
     owc = frozenset({(T, 'parent')})
     pool = _bool_star_bridge_pool(T, A, B, blk, owc)
-    pe = _parity_or_skip_doubly_bridged(schema, owc)
-    assert pe is not None, 'the canonical boolean star-bridge config must compile'
-    try:
-        assert pe.graph is None, (
-            'the boolean-on-the-bridge-target config now COMPILES for the graph index -- '
-            'if the decision-15 scope hook was lifted this pin must become 4-way, and '
-            "the generator's `target` placement must move into the in_fragment stratum")
-        _assert_recorded_scope_rejection(pe.graph_drop_reason, 'boolean-on-target pin')
-        decisions = [pe.add_tuple(*t) for t in pool]     # ParityEngine asserts parity per op
-        for side in pe.set_sides:
-            assert side.se._ghost_hop_fired is False
-    finally:
-        pe.close()
-    assert any(decisions), f'pool exercised no accepted ops (0/{len(decisions)})'
+    # TK-320 (DEC-29, 2026-12-09): this config is a decision-15 scope refusal, and since
+    # DEC-29 EVERY backend refuses it. The old body drove it through the set engines and the
+    # oracle only (3-way); that run has no subject left, because no set engine is built on
+    # the schema. The pin is now the refusal, on all three entry points, with the message the
+    # owner asked for (no known use yet); the 4-way comparison is the companion below.
+    assert pool, 'the canonical config has a write pool'
+    with pytest.raises(UnsupportedByGraphIndex, match='no known use yet') as graph_ei:
+        parse_openfga_schema(schema, object_wildcard_shapes=owc)
+    _assert_recorded_scope_rejection(str(graph_ei.value), 'boolean-on-target pin')
+    with pytest.raises(UnsupportedByGraphIndex) as set_ei:
+        SetEngine(_fresh_session(), 'w', schema, object_wildcard_shapes=owc)
+    assert str(set_ei.value) == str(graph_ei.value)
+    assert _parity_or_skip_doubly_bridged(schema, owc) is None
 
 
 def test_bool_star_bridge_four_way_deterministic_pin():

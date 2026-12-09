@@ -191,12 +191,20 @@ def _reject_conditional_restriction(part: str) -> None:
     """Independent twin of `src/zanzibar/schema/parser.py::_reject_conditional_restriction`
     (TK137 S9, 2026-10-14): name the OpenFGA condition instead of the charset."""
     # REFUSED SHAPE (TK137 S9): a conditional restriction entry, `user with in_office`.
-    # WHY: no backend evaluates a condition, and dropping it would make the grant
+    # WHY: a condition is decided from request-time context, which cannot be precomputed
+    # into the closure; no backend evaluates one, and dropping it would make the grant
     # unconditional; production refuses it with this message. INSTEAD: none -- conditions
-    # are unsupported; model a stored fact as a relation, `[user] but not suspended`.
+    # are unsupported; evaluate the condition in the app around check, or model the attribute
+    # as an app-maintained relation (an ip-range or time-window group), or a stored fact,
+    # `[user] but not suspended`.
     if _CONDITIONAL_RE.match(part):
         raise ValueError(f'conditional type restriction {part!r}: OpenFGA conditions '
-                         f"('with') are not supported")
+                         f"('with') are not supported: request-time context cannot be "
+                         f"precomputed into the closure, and dropping the condition would make "
+                         f"the grant unconditional. Instead, evaluate the condition in the app "
+                         f"around check, or model the attribute as an app-maintained relation "
+                         f"(an ip-range or time-window group); a condition that is only a stored fact is "
+                         f"also a relation, e.g. 'define viewer: [user] but not suspended'")
 
 
 def _reject_unparenthesised_but_not(relation: str) -> None:
@@ -437,7 +445,11 @@ def _reject_unsupported_openfga_line(head: str, line: str) -> None:
     # are not implemented; model a condition that is a stored fact as a relation,
     # `define viewer: [user] but not suspended`.
     if head == 'condition':
-        raise ValueError(f'OpenFGA conditions are not supported: {line!r}')
+        raise ValueError(f'OpenFGA conditions are not supported: {line!r}: request-time '
+                         f'context cannot be precomputed into the closure, and dropping the '
+                         f'condition would make the grant unconditional. Instead, evaluate '
+                         f'the condition in the app around check, or model the attribute as '
+                         f'an app-maintained relation (an ip-range or time-window group)')
 
 
 def _validate_restriction_types_declared(ast, declared) -> None:

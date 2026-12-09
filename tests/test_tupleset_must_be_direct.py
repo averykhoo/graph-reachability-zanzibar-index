@@ -44,8 +44,9 @@ from sqlmodel import Session, SQLModel, create_engine
 import tests.oracle as oracle_mod
 import zanzibar.schema as Z
 from zanzibar.setengine import SetEngine
-from tests.oracle import Oracle
-from tests.parity import ParityEngine
+from tests.oracle import Oracle, OracleTuple
+from tests.parity import ParityEngine, _SetSide
+from zanzibar.setengine import ALL_SETOPS
 
 _HEAD = '''model
   schema 1.1
@@ -234,6 +235,29 @@ def _answers(schema, data):
         eng.close()
 
 
+def _old_answers(schema, data):
+    """What every backend that could run the old schema answered: the oracle and both set
+    engines, in unanimity (the graph refused it at compile time; since TK-320 / DEC-29 the
+    set engine refuses it too, so the caller patches that refusal off along with the parse
+    refusal, as the old schema needs, and no ParityEngine, which now needs the graph)."""
+    sides = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS]
+    try:
+        for raw in data:
+            for side in sides:
+                assert side.apply(raw, 'add'), f'refused {raw}'
+        oracle = Oracle(schema, [OracleTuple(*r) for r in data])
+        out = {}
+        for q in _QUERIES:
+            answers = {side.name: side.check(q) for side in sides}
+            answers['oracle'] = oracle.check(*q)
+            assert len(set(answers.values())) == 1, f'check disagreement on {q}: {answers}'
+            out[q] = answers['oracle']
+        return out
+    finally:
+        for side in sides:
+            side.close()
+
+
 def _migrate(data):
     return [(sp, st, sn, 'parent_link' if rel == 'parent' else rel, ot, on)
             for (sp, st, sn, rel, ot, on) in data]
@@ -256,7 +280,19 @@ def test_rewrite_keeps_the_old_answers(pattern, monkeypatch):
         m.setattr(zanzibar.schema.parser, '_validate_tuplesets_direct', lambda ast: None)
         m.setattr(zanzibar.schema.json_frontend, '_validate_tuplesets_direct', lambda ast: None)
         m.setattr(oracle_mod, '_validate_tuplesets_direct', lambda ast: None)
-        old, _old_graph = _answers(old_schema, data)
+        # TK-320 (DEC-29): the set engine's compile refusal of a non-direct tupleset
+        # (`_validate_ttu_tuplesets`, the old graph refusal) is patched off the same way.
+        import zanzibar.setengine.engine as se_mod
+        real_compile = se_mod.compile_ruleset
+
+        def swallowing(*a, **k):
+            try:
+                return real_compile(*a, **k)
+            except Z.UnsupportedByGraphIndex:
+                return None
+
+        m.setattr(se_mod, 'compile_ruleset', swallowing)
+        old = _old_answers(old_schema, data)
     new, new_graph = _answers(new_schema, _migrate(data))
     assert new_graph, 'the rewrite must join the graph index (4-way)'
     assert any(old.values()), 'ANTI-VACUITY: the old schema granted nothing'

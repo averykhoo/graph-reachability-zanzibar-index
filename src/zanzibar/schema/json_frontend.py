@@ -6,7 +6,7 @@ Part of `zanzibar.schema`.
 # by TK120 (2026-10-06).
 from .errors import SchemaError
 from .syntax import Computed, Direct, Exclusion, Expr, Intersection, Restriction, SchemaAST, TTU, Union
-from .parser import _validate_ast_consistency, _validate_ast_references, _validate_declared_name, _validate_restriction_types_declared, _validate_stratified_negation, _validate_tuplesets_direct, parse_schema_ast
+from .parser import CONDITION_WHY_INSTEAD, _validate_ast_consistency, _validate_ast_references, _validate_declared_name, _validate_restriction_types_declared, _validate_stratified_negation, _validate_tuplesets_direct, parse_schema_ast
 from .unparse import unparse_schema_ast
 
 
@@ -55,7 +55,7 @@ def parse_openfga_json(model) -> SchemaAST:
     # INSTEAD: none -- conditions are unsupported. Where the condition is a stored fact,
     # model it as a relation: ``define viewer: [user] but not suspended``.
     if model.get('conditions'):
-        raise SchemaError('OpenFGA conditions are not supported')
+        raise SchemaError(f'OpenFGA conditions are not supported: {CONDITION_WHY_INSTEAD}')
     _validate_json_declares_a_type(model.get('type_definitions'))
     type_definitions = _validate_json_array(model['type_definitions'], 'type_definitions')
 

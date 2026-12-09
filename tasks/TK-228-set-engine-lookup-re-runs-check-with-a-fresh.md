@@ -17,7 +17,7 @@ created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
 moved: 2026-12-08b
-updated: 2026-12-08b
+updated: 2026-12-09b
 ---
 
 `src/zanzibar/setengine/engine.py::SetEngine.lookup`
@@ -87,3 +87,4 @@ Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-12-05c (claude-code/claude-opus-5-5): FINDING from TK-34 canary (MEASURED 2026-12-07, gdrive/demorgans small scale, paranoia off): graph check ~16x slower than the set engine, demorgans reverse ~60-90x, build 40-110x, lookup ~1x. The DEC-22 absolute bar "not much slower than brute force" reads red at this scale; likely per-query SQLAlchemy overhead (REASONED, not measured). See docs/tk34-canary-2026-12-07.md. Owner call whether the bar is a goal at this scale.
 - 2026-12-07b (claude-code/claude-opus-5-5): DEC-37 (owner): read DEC-22 "not much slower" in absolute terms, milliseconds scaled to a DB query latency, not as a graph/set ratio at small scale. Next action: propose the reference (e.g. one primary-key SELECT round trip on the same backend and connection) and the multiple, measure graph check/lookup/build latency against it on SQLite and PostgreSQL, confirm the bar with the owner.
 - 2026-12-08b (claude-code/claude-opus-5-5): Rerank 2026-12-08b: in NEXT as a MEASUREMENT session first (no naive shared memo; the row calls that a correctness bug). Driver: docs/tk314-scale-results-2026-12-06.md section 3.2, set-engine lookups 317-563 s per user at tenant scale; RISK-5 has no remedy chosen.
+- 2026-12-09b (claude-code/claude-sonnet-5-5): TK-228 round-3 fixes applied, doc only, UNCOMMITTED: docs/tk228-lookup-measurement-2026-12-09.md (untracked, with benchmarks/tk228_lookup_measure.py and results/tk228_lookup_2026-12-09_s*.jsonl). Edits: 6.4 item 2 W/checks ranges, 3 item 4c ranges plus explicit statement that the depth guard catches only the all-roots hook (depth2 ghost 0.2087-0.3846 vs true 0.5616-0.746), 6c title/body restated (per-lookup shared memo, taint only if in-stack hit reachable) and criterion (c) requires the hook-independent control. Harness not changed. RED/owed: the hook-independent control (memo-at-return cross-check) is not built. Nothing in src/. Next action: add that control to measure_subject, see it red under depth2, then file TK-228a.

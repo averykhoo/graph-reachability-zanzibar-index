@@ -9,7 +9,8 @@ import os
 from typing import cast
 import warnings
 from .argcheck import require_bool, require_shapes, require_str
-from .errors import DoublyBridgedShapeError, ShapeNoLongerAccepted, UnprovenSchemaRefused, UnsupportedByGraphIndex
+from .errors import (NO_KNOWN_USE, DoublyBridgedShapeError, ShapeNoLongerAccepted,
+                     UnprovenSchemaRefused, UnsupportedByGraphIndex)
 from .syntax import Computed, Direct, Exclusion, Expr, Intersection, Restriction, SchemaAST, TTU, Union, _directs_only, _iter_directs, _iter_ttus, declared_relations
 from .rules import Filter, RelationalTriplePattern, Rule, RuleSet, SchemaInfo, _restriction_pattern, _rewrite_rule, norm_pred
 from .parser import _parse_schema_ast_checked
@@ -802,15 +803,16 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
             # REFUSED SHAPE (decision-15 family): an object-wildcard shape on a derived
             # (boolean-tainted) relation. WHY: symbolic every-object (w_all) state on a
             # derived relation needs a subject-keyed residue the v1 processor lacks. Every
-            # refusal in this function is GRAPH-only: the set engine still runs the schema,
-            # with no graph partner to cross-check it.
+            # refusal in this function is BOTH-backends since DEC-29 (TK-320): the set engine
+            # re-raises it, so no backend serves a schema the other refuses. The shape is
+            # refused because it has no known use yet, not because it is impossible.
             # INSTEAD: none in the graph index -- drop ``(T, r)`` from
             # ``object_wildcard_shapes`` and write concrete objects (covers only the objects
             # written, not every object).
             raise UnsupportedByGraphIndex(
                 f"object-wildcard shape ({t}, {r}) targets a derived (boolean-tainted) "
                 f"relation; symbolic object state on derived relations needs a "
-                f"subject-keyed residue (v1 scope hook)")
+                f"subject-keyed residue (v1 scope hook)" + NO_KNOWN_USE)
         if '.' in r:
             if (t, r) in declared:
                 # REFUSED SHAPE: a declared object-wildcard shape naming a compiled leaf
@@ -818,7 +820,7 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
                 # (boolean spec §3.2) and never a user's to declare. INSTEAD: declare the
                 # public relation (``(doc, viewer)``), subject to the refusal above.
                 raise UnsupportedByGraphIndex(
-                    f"object-wildcard shape ({t}, {r}) names a compiled leaf predicate")
+                    f"object-wildcard shape ({t}, {r}) names a compiled leaf predicate" + NO_KNOWN_USE)
             # REFUSED SHAPE (decision-15 family): an object-wildcard shape that the rewrite
             # rules carry onto a leaf of a derived relation. WHY: the docstring -- the delta
             # processor cannot map w_all deltas onto derived keys. INSTEAD: none -- no
@@ -831,7 +833,7 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
             raise UnsupportedByGraphIndex(
                 f"object-wildcard shape ({t}, {r.rsplit('.', 1)[0]}) expands onto the "
                 f"compiled leaf predicate ({t}, {r}) through the rewrite rules; "
-                f"wildcard-object state cannot feed a derived relation")
+                f"wildcard-object state cannot feed a derived relation" + NO_KNOWN_USE)
 
     for key in sorted(tainted):
         for ttu in _iter_ttus(ast[key]):
@@ -848,7 +850,7 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
                     f"'{ttu.target_rel} from {ttu.tupleset_rel}' in derived relation "
                     f"{key[0]}#{key[1]}; derived-TTU parent enumeration reads stored "
                     f"tupleset tuples directly and cannot see object-wildcard (w_all) "
-                    f"state")
+                    f"state" + NO_KNOWN_USE)
             ts_expr = ast.get(ts_key)
             if ts_expr is None:
                 continue
@@ -864,7 +866,7 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
                             f"object-wildcard shape ({restr.type}, {ttu.target_rel}) "
                             f"is the TTU target of derived relation {key[0]}#{key[1]}; "
                             f"derived evaluation probes the closure directly and "
-                            f"cannot see object-wildcard (w_all) state")
+                            f"cannot see object-wildcard (w_all) state" + NO_KNOWN_USE)
                     if (restr.wildcard and restr.predicate == '...'
                             and (restr.type, ttu.target_rel) in tainted):
                         # REFUSED SHAPE: a star tupleset ``[folder:*]`` whose TTU target is
@@ -880,7 +882,7 @@ def _reject_object_wildcard_scope(ast: SchemaAST, tainted: frozenset,
                             f"wildcard userset shape ({restr.type}, {ttu.target_rel}) "
                             f"over the derived relation {restr.type}#{ttu.target_rel}, "
                             f"which needs symbolic composition through residues, which the "
-                            f"graph index does not support")
+                            f"graph index does not support" + NO_KNOWN_USE)
 
 
 def parse_openfga_schema(

@@ -591,12 +591,13 @@ _OTHER_OVERRIDES: dict[str, dict[tuple[str, int], dict]] = {
                         "``from`` reads."],
         },
         ("_reject_object_wildcard_scope", 0): {
-            "fingerprint": "9c851d2c15f1",
+            "fingerprint": "1e20810a4d0e",
             "what": ["An object-wildcard shape on a relation that uses ``and`` or "
                      "``but not`` -- ``(\"doc\", \"viewer\")`` with "
                      "``define viewer: [user] but not banned``."],
-            "why": ["The graph index cannot keep a grant on every object of a type for a "
-                    "relation that uses ``and`` or ``but not``."],
+            "why": ["No backend keeps a grant on every object of a type for a relation "
+                    "that uses ``and`` or ``but not``: nothing known needs it yet, so the "
+                    "graph index and the set engine both refuse it."],
             "instead": ["None in the graph index. Drop the shape from "
                         "``object_wildcard_shapes`` and grant on concrete objects (this "
                         "covers only the objects written, not every object)."],
@@ -704,14 +705,15 @@ _OTHER_OVERRIDES: dict[str, dict[tuple[str, int], dict]] = {
                         "standalone set engine, use a store id no ``Store`` owns."],
         },
         ("__init__", 0): {
-            "fingerprint": "0c185c85181c",
-            "what": ["A shape wildcarded on both sides, in a standalone set engine -- "
-                     "``[group:*#member]`` while ``(\"group\", \"member\")`` is also an "
-                     "object-wildcard shape."],
+            "fingerprint": "a4a3cddf977e",
+            "what": ["Any schema the graph index refuses, in a standalone set engine -- "
+                     "for example ``[group:*#member]`` over a relation that uses ``but "
+                     "not``, or a shape wildcarded on both sides."],
             "why": ["The same refusal as under \"Shapes the graph index cannot compile\" "
-                    "above. The set engine runs the other shapes listed there, but refuses "
-                    "this one too, so that both backends refuse it alike."],
-            "instead": ["Drop one of the two, as described there."],
+                    "above. Since the two backends accept the same schemas, the set engine "
+                    "refuses each of those shapes too, with the same message: none has a "
+                    "known use yet."],
+            "instead": ["As described there, for the shape in question."],
         },
     },
     "store/_store.py": {
@@ -810,11 +812,11 @@ STAGES: list[tuple[str, str, list, list | None]] = [
      [("schema/compiler.py", "_reject_non_pair_shapes"),
       ("schema/compiler.py", "_validate_object_wildcard_shapes")], None),
     ("Shapes the graph index cannot compile",
-     "The schema is valid, but the graph index cannot serve it. "
-     ":func:`zanzibar.parse_openfga_schema` and :class:`zanzibar.Store` raise these, because "
-     "both build the graph index's rules; a standalone "
-     ":class:`zanzibar.setengine.SetEngine` runs every one of these schemas except a shape "
-     "that is wildcarded on both sides, which both backends refuse. Three entries are "
+     "The schema is valid, but it is not supported: nothing known needs the shape yet, "
+     "so it is refused, not because it is impossible. "
+     ":func:`zanzibar.parse_openfga_schema`, :class:`zanzibar.Store` and a standalone "
+     ":class:`zanzibar.setengine.SetEngine` all refuse these schemas, with the same message, "
+     "because the two backends accept the same schemas. Three entries are "
      "reached only through lower-level calls: ``enable_boolean=False`` passed to "
      ":func:`zanzibar.parse_openfga_schema` or :func:`zanzibar.schema.compile_ruleset`, "
      "and a schema tree built by hand and passed to "

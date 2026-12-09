@@ -1,68 +1,52 @@
-"""TK116 -- the set engine is differential-tested against the oracle, WITH REMOVES, on every
-schema family the graph index refuses.
+"""TK116 / TK-320 -- every schema family the graph index refuses is refused by BOTH backends.
+
+History
+-------
+Until 2026-12-09 (TK-320, ``DEC-29``) this module differential-tested the standalone set
+engine against the oracle, WITH REMOVES, on the schema families the graph index refuses:
+``SetEngine.__init__`` swallowed the refusal and ran ruleset-less (oracle-only). ``DEC-29``
+(owner, 2026-12-05) says both backends accept the same schemas: the graph learns a shape, or
+both refuse it as "no known use yet". For these families (census rows D3-D8 in
+``docs/tk311-acceptance-census-2026-12-05.md``) no use was found in the 50 OpenFGA sample
+stores or the Atlassian fixtures, so both refuse. The set engine therefore no longer serves
+them, and the walks, lookup gates and exclusion pins that drove it on these schemas have no
+subject left; they are retired, with the reasoning in
+``docs/tk320-acceptance-parity-2026-12-09.md``. What stays is the part that was always about
+the REFUSAL, flipped from "graph only" to "every backend".
 
 Property guarded
 ----------------
-When ``parse_openfga_schema`` refuses a schema (``UnsupportedByGraphIndex`` /
-``CyclicDerivedDependency``, the decision-15 scope families), the set engine still accepts
-it and runs WITHOUT a graph partner: ``src/zanzibar/setengine/engine.py::SetEngine.__init__`` leaves
-``_ruleset = None``, which also switches data-cycle rejection off
-(``SetEngine._would_cycle``). On those schemas the oracle is the ONLY cross-check. Before
-this module, the refusals were pinned only by ``pytest.raises`` and every randomized driver
-skipped a refused schema, so no write -- and no remove -- was ever compared on them.
-
-For every refusal family reachable from a checked parse (``WITNESSES``, one per raise site
-in ``src/zanzibar/schema/``):
+For every refusal family reachable from a checked parse (``WITNESSES``, one per raise site in
+``src/zanzibar/schema/``):
 
 * the graph refuses it with THAT family's message, and no other witness's message matches
-  (so the nine witnesses are nine distinct families, not one family nine times; SIX since
-  2026-12-08, when TK-312 retired ``cyclic-derived-dependency`` (positive recursion compiles)
-  and moved its ``_stratify`` raise site to ``UNREACHABLE``; EIGHT
-  since 2026-10-08, when TK126 made the name-collision family served and its raise site
-  moved to ``UNREACHABLE``; SEVEN since 2026-10-17, when TK147 made both backends refuse
-  an object-wildcard shape naming a compiled leaf, so ``owc-names-a-leaf`` moved there too);
-* ``ParityEngine`` degrades to set:py + set:roaring + oracle, both ``_ruleset``s are None;
-* a SCRIPTED walk drives the family's own refused shape (star-object writes, star
-  tuplesets, wildcard usersets over a derived relation, data cycles) -- every scripted add
-  and every scripted remove must be ACCEPTED, then a seeded random walk, then a drain to
-  empty. The full ParityEngine grid (plus the TK117 write-local floor) is compared after
-  every accepted op;
-* the lookup surfaces (``lookup`` / ``lookup_reverse`` / ``expand``) are checked against
-  the oracle on the same schemas, set-only, by ``tests/test_lookup_oracle.py::_Gate``.
+  (so the witnesses are distinct families, not one family six times);
+* the standalone ``SetEngine``, ``Store`` and ``ParityEngine`` refuse it with the same
+  exception type and message, and the message says the shape is not supported because it has
+  no known use yet (``NO_KNOWN_USE``), not that it is impossible
+  (``test_every_backend_refuses_every_witness``);
+* the census ``test_every_graph_refusal_site_has_a_witness`` counts the refusal raise sites in
+  ``src/zanzibar/schema/`` and demands ``len(WITNESSES) + len(UNREACHABLE)``, zero headroom;
+* the data-cycle admission asymmetry (census D10; the old ``test_admission_asymmetry_is_deliberate``)
+  is gone, and ``test_data_cycle_admission_is_at_parity`` pins that: a ``group#member`` data
+  cycle is refused on every backend, and the schema that used to admit it is itself refused.
 
-``test_every_graph_refusal_site_has_a_witness`` is the census: it counts the refusal raise
-sites in ``src/zanzibar/schema/`` and demands ``len(WITNESSES) + len(UNREACHABLE)``, zero
-headroom. A new refusal site is red here until it gets a witness (or a reason it cannot be
-reached from a checked parse).
-
-The admission asymmetry (decided 2026-10-04d, recorded on the TK116 row)
------------------------------------------------------------------------
-The SAME ``group#member`` data cycle is refused when the schema joins the graph and
-accepted when an unrelated relation makes it graph-refused
-(``test_admission_asymmetry_is_deliberate``). KEPT, deliberately: cycle rejection is the
-graph index's admission constraint (a ref-counted closure cannot hold a cycle), not a
-semantic rule -- Zanzibar/OpenFGA accept cyclic tuples, and the oracle evaluates them. With
-no graph partner there is nothing to stay in admission parity with, and refusing would
-need a RuleSet these schemas do not have. ``src/zanzibar/store/schema_io.py::save_schema``
-refuses every graph-refused schema, so only a standalone ``SetEngine`` sees the
-difference. What this module adds is that the accepted cycles are now oracle-checked.
+The suite-wide acceptance-parity test (fixtures, generators, controls) is
+``tests/test_tk320_acceptance_parity.py``.
 """
 from __future__ import annotations
 
-import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from zanzibar.schema import (UnsupportedByGraphIndex,
-                               parse_openfga_schema, parse_schema_ast)
-from tests.parity import ParityEngine
-from tests.test_hypothesis import _directs
-from tests.test_lookup_oracle import _Gate
-
-NAMES = ('n1', 'n2')
+from zanzibar.schema import AdmissionRejected, UnsupportedByGraphIndex, parse_openfga_schema
+from zanzibar.schema.errors import NO_KNOWN_USE
+from zanzibar.setengine import SetEngine
+from zanzibar.store import Store
+from tests.parity import ParityEngine, _fresh_session
 
 
 @dataclass(frozen=True)
@@ -72,7 +56,7 @@ class Witness:
     owc: frozenset
     exc: type
     message: str                    # substring of the graph's refusal message
-    script: tuple                   # raw tuples the family exists for; ALL must be accepted
+    script: tuple                   # raw tuples the family exists for (kept for the day a family is lifted)
 
 
 def _u(rel, otype, oname, name='n1'):
@@ -137,7 +121,7 @@ WITNESSES: tuple[Witness, ...] = (
     Witness(
         # `_build_plan_tree`: a wildcard userset over a derived relation (P10 W2). The
         # last two script rows close a `group#member` DATA CYCLE (n1 -> n2 -> n1), which
-        # only the graph-refused schema admits; see `test_admission_asymmetry_is_deliberate`.
+        # only the graph-refused schema admitted; see `test_data_cycle_admission_is_at_parity`.
         'wildcard-userset-over-derived',
         'type user\ntype group\n  relations\n'
         '    define member: [user, group#member]\n    define blocked: [user]\n'
@@ -204,31 +188,6 @@ def _refusal(w: Witness) -> BaseException:
     return ei.value
 
 
-def _pool(w: Witness, pe: ParityEngine) -> list[tuple]:
-    """Every raw tuple a Direct restriction admits over ``NAMES``, plus a ``*`` OBJECT on
-    every declared relation in the (closed) object-wildcard shapes -- the writes TK101
-    says the generic pools never emit."""
-    ast = parse_schema_ast(w.schema)
-    owc = pe.set_sides[0].se.schema_info.object_wildcard_shapes
-    out = set()
-    for (otype, rel), expr in ast.items():
-        onames = list(NAMES) + (['*'] if (otype, rel) in owc else [])
-        for d in _directs(expr):
-            for r in d.restrictions:
-                for sn in (['*'] if r.wildcard else NAMES):
-                    for on in onames:
-                        out.add((r.predicate, r.type, sn, rel, otype, on))
-    return sorted(out)
-
-
-def _witness_pool(w: Witness) -> list[tuple]:
-    pe = ParityEngine(w.schema, object_wildcard_shapes=w.owc)
-    try:
-        return _pool(w, pe)
-    finally:
-        pe.close()
-
-
 def test_witness_families_are_distinct():
     """Each witness's message names its OWN refusal and no other witness's: one
     family per witness. Without this a witness drifting onto a neighbouring
@@ -252,91 +211,28 @@ def test_every_graph_refusal_site_has_a_witness():
         f'removed one needs its entry retired.')
 
 
-@pytest.mark.criterion("AC-3")   # the "never answered wrongly" half: a graph-refused schema is served right
-@pytest.mark.parametrize('seed', [0, 1, 2])
-@pytest.mark.parametrize('w', WITNESSES, ids=_ids)
-def test_set_engine_matches_oracle_with_removes(w, seed):
-    """Scripted family writes (all accepted, then all removed), a seeded walk, a drain.
+@pytest.mark.criterion("AC-3")
+def test_every_backend_refuses_every_witness():
+    """DEC-29: the standalone ``SetEngine``, ``Store`` and ``ParityEngine`` raise what the graph
+    raises, message included, and the message says "no known use yet" (``NO_KNOWN_USE``).
 
-    Sabotage record (TK-309, 2026-12-07; claims AC-3 of docs/criteria.md). Mutant, in process (a
-    pytest plugin, no source file edited): the set engine alone parses a schema copy in which
-    every `but not <computed relation>` subtrahend is an empty union. Control (`--hypothesis-seed=0`):
-    this module green. Mutated: the module goes `27 failed, 12 passed`, rc 1, and this test red on
-    the witnesses with a `but not`, e.g. `AssertionError: check parity broken after add ('...',
-    'user', 'n1', 'blocked', 'doc', 'n2'): q=('...', 'user', 'n1', 'viewer', 'doc', 'n2')
-    set:py=True oracle=False`.
+    Sabotage record (TK-320, 2026-12-09; claims AC-3 of docs/criteria.md): see
+    ``tests/test_tk320_acceptance_parity.py::test_parity_comparator_sees_a_set_engine_that_swallows``
+    for the permanent instrument control and the literal observed output.
     """
-    pe = ParityEngine(w.schema, object_wildcard_shapes=w.owc, seed=seed)
-    try:
-        assert pe.graph is None and pe.graph_drop_reason, 'the graph joined: not a refusal'
-        assert w.message in pe.graph_drop_reason, pe.graph_drop_reason
-        assert [s.se._ruleset for s in pe.set_sides] == [None, None]
-
-        for raw in w.script:
-            assert pe.add_tuple(*raw), f'{w.family}: scripted add refused: {raw}'
-        for raw in reversed(w.script):
-            assert pe.remove_tuple(*raw), f'{w.family}: scripted remove refused: {raw}'
-        assert not pe.present
-
-        pool, rng = _pool(w, pe), random.Random(seed)
-        adds = removes = 0
-        for _ in range(30):
-            absent = [r for r in pool if r not in pe.present]
-            if absent and (not pe.present or rng.random() < 0.65):
-                adds += pe.add_tuple(*rng.choice(absent))
-            else:
-                removes += pe.remove_tuple(*rng.choice(sorted(pe.present)))
-        for raw in sorted(pe.present):
-            removes += pe.remove_tuple(*raw)
-        assert not pe.present
-        # non-vacuity: a walk that removed nothing is the gap this row was filed for.
-        assert adds > 0 and removes > 0, (adds, removes)
-    finally:
-        pe.close()
-
-
-@pytest.mark.parametrize('w', WITNESSES, ids=_ids)
-def test_lookup_surfaces_match_oracle_without_a_graph(w):
-    """``_Gate`` set-only: lookup / lookup_reverse / expand vs the oracle after every
-    accepted op of the script, its reverse, and a drain."""
-    gate = _Gate(w.schema, w.owc, _witness_pool(w), allow_graph_absent=True)
-    try:
-        assert gate.graph is None
-        gate.assert_surfaces(context=f'{w.family}: initial')
-        for raw in w.script:
-            assert gate.apply('add', raw), raw
-            gate.assert_surfaces(context=f'{w.family}: add {raw}')
-        for raw in reversed(w.script):
-            assert gate.apply('remove', raw), raw
-            gate.assert_surfaces(context=f'{w.family}: remove {raw}')
-        # non-vacuity: both SetOps' batteries ran at every state (initial + 2 per row)
-        assert gate.set_checks == 2 * (1 + 2 * len(w.script)), gate.set_checks
-    finally:
-        gate.close()
-
-
-def test_walk_catches_a_planted_set_engine_lie(monkeypatch):
-    """Instrument control for ``test_set_engine_matches_oracle_with_removes``: with no
-    graph partner, a set-engine lie on the family's own state must still be caught by the
-    ParityEngine's oracle comparison. Both SetOps lie identically, so unanimity between
-    them cannot catch it -- only the oracle can."""
-    from zanzibar.setengine import engine as se_mod
-    real = se_mod.SetEngine.check
-
-    def lying(self, sp, st, sn, rel, ot, on):
-        ans = real(self, sp, st, sn, rel, ot, on)
-        planted = (st, sn, rel, ot, on) == ('user', 'n1', 'viewer', 'doc', 'n2')
-        return (not ans) if planted else ans
-
-    monkeypatch.setattr(se_mod.SetEngine, 'check', lying)
-    pe = ParityEngine(_OWC_ON_DERIVED.schema, object_wildcard_shapes=_OWC_ON_DERIVED.owc)
-    try:
-        assert pe.graph is None
-        with pytest.raises(AssertionError, match='parity'):
-            for raw in _OWC_ON_DERIVED.script:
-                pe.add_tuple(*raw)
-    finally:
-        pe.close()
+    for w in WITNESSES:
+        graph = _refusal(w)
+        assert type(graph) is w.exc and NO_KNOWN_USE in str(graph), (w.family, str(graph))
+        for name, build in (
+                ('SetEngine', lambda w=w: SetEngine(_fresh_session(), 's', w.schema,
+                                                    object_wildcard_shapes=w.owc)),
+                ('Store', lambda w=w: Store(_fresh_session(), 'st', schema=w.schema,
+                                            object_wildcard_shapes=w.owc)),
+                ('ParityEngine', lambda w=w: ParityEngine(w.schema,
+                                                          object_wildcard_shapes=w.owc))):
+            with pytest.raises(w.exc) as ei:
+                build()
+            assert str(ei.value) == str(graph), (w.family, name, str(ei.value))
 
 
 _CYCLE = (('member', 'group', 'n1', 'member', 'group', 'n2'),
@@ -347,10 +243,15 @@ _JOINED_CONTROL = ('type user\ntype group\n  relations\n'
                    '    define reader: [group#member]\n')
 
 
-def test_admission_asymmetry_is_deliberate():
-    """The same ``group#member`` data cycle: refused by EVERY backend when the schema
-    joins the graph, accepted (and oracle-checked) when ``reader``'s wildcard userset
-    over the derived ``ok`` makes it graph-refused. Decision in the module docstring."""
+def test_data_cycle_admission_is_at_parity():
+    """Census D10, flipped by TK-320 (it was ``test_admission_asymmetry_is_deliberate``).
+
+    The same ``group#member`` data cycle used to be refused by EVERY backend when the schema
+    joined the graph and ACCEPTED when ``reader``'s wildcard userset over the derived ``ok``
+    made the schema graph-refused (the standalone set engine ran ruleset-less, data-cycle
+    rejection off). Now the second schema is refused at construction by every backend, so the
+    asymmetry cannot be reached: the cycle is refused wherever a schema is served at all.
+    """
     joined = ParityEngine(_JOINED_CONTROL)
     try:
         assert joined.graph is not None
@@ -358,167 +259,13 @@ def test_admission_asymmetry_is_deliberate():
         assert not joined.add_tuple(*_CYCLE[1])       # unanimous refusal, I12-checked
     finally:
         joined.close()
-    refused = ParityEngine(next(w.schema for w in WITNESSES
-                                if w.family == 'wildcard-userset-over-derived'))
-    try:
-        assert refused.graph is None
-        assert refused.add_tuple(*_CYCLE[0])
-        assert refused.add_tuple(*_CYCLE[1])          # accepted; grid parity vs oracle
-        assert refused.add_tuple(*_u('member', 'group', 'n1'))
-        assert refused.check('...', 'user', 'n1', 'member', 'group', 'n2')
-    finally:
-        refused.close()
-
-
-def test_generated_refused_schemas_run_the_set_only_lookup_gate():
-    """The generated-schema lookup gate used to RETURN on a graph-refused draw; it now runs
-    set-only (``test_lookup_oracle_gate_generated_schemas``). That test is hypothesis-drawn,
-    so this is the deterministic floor: the first refused draws of the join-rate sweep's
-    seeded generator (``random.Random(seed)``, the same body ``schema_asts`` uses) each run
-    a seeded add/remove walk, drained to empty, with the set surfaces checked after every
-    accepted op. Non-vacuity: at least ``want`` refused schemas, and the walk must accept
-    at least one remove on each.
-
-    TK142 (2026-10-14): this walk is the broad gate that DOES catch a set-side
-    ``lookup_reverse`` that drops its exclusions (seed 4 reaches a non-empty
-    ``expand.neg``), but it did so by seed luck with nothing asserting it. The summed
-    ``set_reverse_neg`` counter (``tests/test_lookup_oracle.py::_Gate``) is now a tripwire:
-    measured 10 on 2026-10-14.
-
-    Sabotage, observed 2026-10-14 (docs/sabotage-procedure.md):
-    * M1, ``SetEngine.lookup_reverse`` leaves ``excluded_node_ids`` empty: ``lookup/oracle
-      divergence (seed=4): set.lookup_reverse('r1', 'doc', 'd2') [py]: excluded_node_ids
-      set() != expand.neg {5}``. (A graph-side drop cannot reach this walk: it is
-      set-only by construction.)
-    * Tripwire live, the seed range starting past seed 4 (``range(5, 240)``; the four
-      walks it then picks, seeds 5, 12, 17 and the next refused one, reach no neg state): ``TK142 tripwire: none of the 4 set-only walks
-      reached a state with a non-empty expand.neg, so a set lookup_reverse that drops its
-      exclusions would stay green here. ...``.
-    """
-    from tests.test_hypothesis import _op_pool, _schema_ast, _RandomChoices
-    from tests.test_lookup_oracle import _run_gate
-    from zanzibar.schema import unparse_schema_ast
-    want, ran, set_reverse_neg = 4, 0, 0
-    for seed in range(240):
-        ast = _schema_ast(_RandomChoices(random.Random(seed)))
-        pool = _op_pool(ast)
-        schema = unparse_schema_ast(ast)
-        if not pool:
-            continue
-        try:
-            parse_openfga_schema(schema)
-            continue
-        except UnsupportedByGraphIndex:
-            pass
-        removes = []
-        gate = _run_gate(
-            schema, frozenset(), pool, seed, walk_steps=8, allow_graph_absent=True,
-            on_apply=lambda op, raw, ok, removes=removes: removes.append(ok) if op == 'remove' else None)
-        assert any(removes), f'seed {seed}: the walk accepted no remove'
-        set_reverse_neg += gate.set_reverse_neg
-        ran += 1
-        if ran == want:
-            break
-    assert ran == want, f'only {ran} refused generated schemas found in 240 seeds'
-    assert set_reverse_neg > 0, (
-        f'TK142 tripwire: none of the {ran} set-only walks reached a state with a non-empty '
-        f'expand.neg, so a set lookup_reverse that drops its exclusions would stay green '
-        f'here. Do NOT delete this; pick seeds or walk length that reach the shape '
-        f'(docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md).')
-
-
-_OWC_ON_DERIVED = next(w for w in WITNESSES if w.family == 'owc-on-derived')
-
-
-@pytest.mark.parametrize('k', [0, 1], ids=['py', 'roaring'])
-def test_lookup_marker_carries_its_exclusions(k):
-    """The TK116 finding, pinned exact (docs/tk116-oracle-only-setengine-2026-10-04.md
-    sec 2). Before the fix ``lookup(user:n1)`` returned the marker ``(doc, viewer)`` --
-    "every doc" -- with nothing to say ``doc:n2`` is subtracted: a FAIL-OPEN, while
-    ``check`` said False. Literal pre-fix output:
-    ``SetLookupResult(node_ids={2}, markers={('doc', 'viewer')})``."""
-    pe = ParityEngine(_OWC_ON_DERIVED.schema, object_wildcard_shapes=_OWC_ON_DERIVED.owc)
-    try:
-        assert pe.add_tuple(*_u('viewer', 'doc', '*'))
-        assert pe.add_tuple(*_u('blocked', 'doc', 'n2'))
-        assert pe.add_tuple(*_u('viewer', 'doc', 'n3'))
-        se = pe.set_sides[k].se
-        res = se.lookup('...', 'user', 'n1')
-        assert res.markers == {('doc', 'viewer')}
-        assert se.result_keys(res) == {('doc', 'n3', 'viewer'), ('doc', 'n2', 'blocked')}
-        assert {se.interner.key(i) for i in res.excluded_node_ids} == {('doc', 'n2', 'viewer')}
-        assert not pe.check('...', 'user', 'n1', 'viewer', 'doc', 'n2')
-        # A subject the subtraction does not touch gets the marker with no exceptions.
-        assert pe.add_tuple(*_u('viewer', 'doc', '*', name='n2'))
-        res2 = se.lookup('...', 'user', 'n2')
-        assert res2.markers == {('doc', 'viewer')} and not res2.excluded_node_ids
-    finally:
-        pe.close()
-
-
-@pytest.mark.parametrize('tamper', ['clear', 'spurious'])
-def test_set_forward_checker_sees_a_tampered_exclusion(tamper):
-    """Instrument control for the S4 exclusion clause in
-    ``tests/test_lookup_oracle.py::_check_set_forward``: a cleared exclusion (the pre-fix
-    fail-open) and a spurious one (an oracle-true object dropped) must both go red."""
-    from tests.test_lookup_oracle import _check_set_forward
-    gate = _Gate(_OWC_ON_DERIVED.schema, _OWC_ON_DERIVED.owc, _witness_pool(_OWC_ON_DERIVED),
-                 allow_graph_absent=True)
-    try:
-        for raw in (_u('viewer', 'doc', '*'), _u('blocked', 'doc', 'n2'),
-                    _u('blocked', 'doc', 'n1', name='n2')):
-            assert gate.apply('add', raw)
-        from tests.oracle import Oracle, OracleTuple
-        oracle = Oracle(gate.schema, [OracleTuple(*r) for r in gate.present])
-        se = gate.sets[0].se
-        res = se.lookup('...', 'user', 'n1')
-        assert res.excluded_node_ids                 # the untampered result has one
-        _check_set_forward(se, oracle.check, ('...', 'user', 'n1'), gate.objects, res)
-        if tamper == 'clear':
-            res.excluded_node_ids = set()
-        else:
-            res.excluded_node_ids.add(se.interner.get('doc', 'n1', 'viewer'))
-        with pytest.raises(AssertionError):
-            _check_set_forward(se, oracle.check, ('...', 'user', 'n1'), gate.objects, res)
-    finally:
-        gate.close()
-
-
-_FORWARD_EXCL_FAMILIES = ('owc-on-derived', 'owc-expands-onto-leaf')
-_FORWARD_EXCL_SEEDS = (1, 3, 4, 6, 9)
-_FORWARD_EXCL_STEPS = 8
-
-
-@pytest.mark.parametrize('family', _FORWARD_EXCL_FAMILIES)
-def test_owc_witness_walk_reaches_forward_exclusions(family):
-    """TK-148: a seeded set-only walk over an owc witness's whole pool visits states where
-    a forward ``SetEngine.lookup`` marker carries exclusions, and the oracle battery
-    (``_check_set_forward``, S4 exclusion clause) checks every one. The per-family tripwire
-    (``set_forward_excl > 0``) means a pool or walk drift that loses the shape is a red, and
-    a ``lookup`` that drops its exclusions (mutant F1) is a red, in EACH family.
-    Seeds, steps and the reach table: docs/tk148-forward-exclusion-walk-2026-12-06.md.
-
-    Sabotage record: 2026-12-06, F1 = in-process plugin wrapping
-    ``SetEngine.lookup`` (call real, then ``res.excluded_node_ids.clear()``),
-    ``HYPOTHESIS_PROFILE=sabotage --hypothesis-seed=0``: both cases FAILED, rc=1, e.g.
-    ``Failed: lookup/oracle divergence (seed=1): set.lookup('...', 'user', 'n1') [py] vs
-    oracle on viewer doc:n1: set=True oracle=False`` (owc-on-derived) and ``... on view
-    doc:n2: set=True oracle=False`` (owc-expands-onto-leaf). Tripwire alone, no mutant,
-    ``_FORWARD_EXCL_STEPS = 1`` (and again with the blocked/banned tuples dropped from the
-    pool): both FAILED, rc=1, ``AssertionError: TK-148 tripwire (<family>): the walk never
-    reached a forward lookup with exclusions (set_forward_excl=0)``. Control, no mutant:
-    2 passed, rc=0.
-    """
-    from tests.test_lookup_oracle import _run_gate
-    w = next(v for v in WITNESSES if v.family == family)
-    total = 0
-    for seed in _FORWARD_EXCL_SEEDS:
-        gate = _run_gate(w.schema, w.owc, _witness_pool(w), seed, _FORWARD_EXCL_STEPS,
-                         allow_graph_absent=True)
-        assert gate.graph is None
-        total += gate.set_forward_excl
-    assert total > 0, (
-        f'TK-148 tripwire ({family}): the walk never reached a forward lookup with '
-        f'exclusions (set_forward_excl={total}), so a SetEngine.lookup that drops its '
-        f'marker exclusions would stay green here. Do NOT delete this assertion; re-pick '
-        f'seeds/steps (docs/tk148-forward-exclusion-walk-2026-12-06.md).')
+    w = next(w for w in WITNESSES if w.family == 'wildcard-userset-over-derived')
+    with pytest.raises(UnsupportedByGraphIndex):
+        ParityEngine(w.schema)
+    # A standalone set engine on the first-class legal form refuses the cycle too: its
+    # data-cycle rejection is never off (the ruleset-less mode is gone).
+    se = SetEngine(_fresh_session(), 's', _JOINED_CONTROL)
+    assert se._ruleset is not None
+    se.add_tuple(*_CYCLE[0])
+    with pytest.raises(AdmissionRejected):
+        se.add_tuple(*_CYCLE[1])

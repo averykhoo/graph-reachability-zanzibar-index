@@ -19,7 +19,7 @@ from sqlmodel import select
 
 from zanzibar.graphindex import Edge
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
-from zanzibar.schema import parse_openfga_schema
+from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
 from tests.parity import ParityEngine
 from tests.scenarios import SCENARIOS
 from tests.test_wildcard_property import _candidate_raw_tuples, OBJECT_WC
@@ -206,14 +206,12 @@ def test_parity_grid_covers_every_leaf_family_even_under_a_tiny_cap(load_fga_sch
 
 
 def test_parity_grid_has_no_leaf_targets_when_leaf_families_is_empty(load_fga_schema):
-    """The other half of the scope: on an UNTAINTED schema, and on the 3-way
-    degrade (graph refused, here via a derived-dependency cycle), `leaf_families`
-    is empty so both BL-2 layers are no-ops and the grid stays byte-identical to
-    the pre-extension grid -- no dotted target can appear ('.' is reserved in
-    declared relation names, so any dotted relation in a grid IS a leak of the
-    extension's scope). (The degrade used to be a positive derived cycle; TK-312,
-    2026-12-08, SERVES that, so the degrading schema is now a wildcard userset over a
-    derived relation, a graph scope refusal.)"""
+    """The other half of the scope: on an UNTAINTED schema `leaf_families` is empty so both
+    BL-2 layers are no-ops and the grid stays byte-identical to the pre-extension grid -- no
+    dotted target can appear ('.' is reserved in declared relation names, so any dotted
+    relation in a grid IS a leak of the extension's scope). The second half used to be the
+    3-way degrade (graph refused); since TK-320 (DEC-29, 2026-12-09) no backend serves a
+    graph-refused schema, so it pins that ParityEngine refuses one instead of degrading."""
     untainted = load_fga_schema('wildcards.fga')
     pe = ParityEngine(untainted, object_wildcard_shapes=OBJECT_WC, grid_cap=20)
     try:
@@ -222,17 +220,12 @@ def test_parity_grid_has_no_leaf_targets_when_leaf_families_is_empty(load_fga_sc
     finally:
         pe.close()
 
-    # A graph SCOPE refusal the set engines serve: a wildcard userset `[group:*#active]` over
-    # the derived `group#active`. (Until TK-312 this was a derived cycle through a TTU target,
-    # `a: ([user] but not blk) or a from parent`, which the graph now solves as a fixpoint.)
+    # Since TK-320 (DEC-29) a graph SCOPE refusal (here a wildcard userset `[group:*#active]`
+    # over the derived `group#active`) is refused by every backend, so there is no 3-way
+    # degrade to keep the grid scoped on: the engine refuses the schema outright.
     from tests.test_blind_audit_regressions import _CYCLIC_SET_SCHEMA
-    pe3 = ParityEngine(_CYCLIC_SET_SCHEMA, grid_cap=20)  # graph degrades to 3-way
-    try:
-        assert pe3.graph is None and pe3.leaf_families == frozenset()
-        assert pe3.graph_drop_reason.startswith('UnsupportedByGraphIndex')
-        assert all('.' not in q[3] for q in pe3._grid())
-    finally:
-        pe3.close()
+    with pytest.raises(UnsupportedByGraphIndex):
+        ParityEngine(_CYCLIC_SET_SCHEMA, grid_cap=20)
 
 
 # ---------------------------------------------------------------------------

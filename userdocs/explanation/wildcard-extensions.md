@@ -69,8 +69,8 @@ because `[group:*#member]` does not list `group#member`.
 A wildcard userset that would contain itself is a cycle and is refused like any other:
 with `define member: [user, group:*#member]`, the tuple `group:*#member member group:g`
 would make the members of `g` include the members of every group, `g` among them.
-Over a relation that uses `and` or `but not`, the graph index (and so a `Store`) refuses a
-wildcard userset, while a standalone set engine accepts it; see
+Over a relation that uses `and` or `but not`, both the graph index (and so a `Store`) and a
+standalone set engine refuse a wildcard userset, because nothing known needs it yet; see
 {ref}`Shapes the graph index cannot compile <refused-shapes-the-graph-index-cannot-compile>`.
 
 ## Star tuplesets: `parent: [folder, folder:*]`
@@ -113,7 +113,7 @@ you create the store, with `object_wildcard_shapes`. The same argument exists on
 with the store's schema, so reopening the store does not need them again. A shape must name
 a relation the schema declares; anything else is refused (see
 {ref}`Object-wildcard shapes <refused-object-wildcard-shapes>`), and so is a shape the
-graph index cannot serve, such as one on a relation that uses `but not` (see
+backends cannot serve, such as one on a relation that uses `but not` (see
 {ref}`Shapes the graph index cannot compile <refused-shapes-the-graph-index-cannot-compile>`
 and {ref}`A shape wildcarded on both sides <refused-a-shape-wildcarded-on-both-sides>`).
 
