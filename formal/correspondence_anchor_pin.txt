@@ -430,7 +430,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex.remove_node	py:function	65162
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.remove_tuple	py:function	0004758f6bdcc12b
 src/zanzibar/schema/boolean.py::CompiledBooleans	py:class-shell	3bda74ed71ea9956
 src/zanzibar/schema/boolean.py::Plan	py:class-shell	aab5580e15e26c6a
-src/zanzibar/schema/boolean.py::_build_plan_tree	py:function	738584268fb45058
+src/zanzibar/schema/boolean.py::_build_plan_tree	py:function	b7eadd7120a4d26c
 src/zanzibar/schema/boolean.py::_compile_check_fn	py:function	13cfc32cc747834f
 src/zanzibar/schema/boolean.py::_compile_stars_fn	py:function	bde47590d4afd271
 src/zanzibar/schema/boolean.py::_emit_leaf_expr	py:function	954f57bdcc5a361d
@@ -446,7 +446,7 @@ src/zanzibar/schema/compiler.py::UnprovenExtensionWarning	py:class-shell	8e1aceb
 src/zanzibar/schema/compiler.py::_emit_expr	py:function	db08e02cdae37f90
 src/zanzibar/schema/compiler.py::_node_removal_fence	py:function	8c24cefe7d661fbb
 src/zanzibar/schema/compiler.py::_reject_doubly_bridged_shapes	py:function	f1cebb71b7ac4183
-src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope	py:function	475b1cf2df6b43dc
+src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope	py:function	e6638efd2d7ce19e
 src/zanzibar/schema/compiler.py::_self_seed_table	py:function	1f58c3f12cd36552
 src/zanzibar/schema/compiler.py::_validate_ttu_tuplesets	py:function	879aecdea897ed76
 src/zanzibar/schema/compiler.py::_warn_unproven_extensions	py:function	15e481b0937dbaa5

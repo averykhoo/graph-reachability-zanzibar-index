@@ -1,5 +1,7 @@
 # TK-324: fast citation lint and engine-based ask receipts (2026-12-08)
 
+FROZEN 2026-12-10 (session 2026-12-09b): TK-324 closed; below, the plan as it stood
+
 **ACTIVE-PLAN, opened 2026-12-08.** Row: `context-engine task show TK-324`; decision: DEC-36.
 Labels: READ = first-hand, REASONED = inferred, UNVERIFIED = not run.
 
