@@ -17,7 +17,7 @@ created: 2026-10-14
 taskpy_moved: '2026-10-14'
 taskpy_updated: '2026-10-14'
 moved: 2026-11-25a
-updated: 2026-11-25a
+updated: 2026-12-10a
 ---
 
 ## What
@@ -57,3 +57,4 @@ since Python matches the oracle.
 ## Log
 
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): LATER -> SOMEDAY. Lean-only, fail-closed, Python correct, pinned by test_conformance_tk132_leaf_rows.py; DEC-22.
+- 2026-12-10a (claude-code/claude-sonnet-5-5): Decision 2026-12-10 (claude-code/claude-fable-5-2, PROVISIONAL): NOT now; doable as its own session. Doc: docs/tk149-lean-ttu-in-derived-2026-12-10.md (§9 decision, §9.3 plan). Root cause: ReconcileCorrect.lean::computedRefs is [] on .ttu, so CascadeEnum::hitsLeaf and CascadeStrataEnum::enum2Base never enumerate a pure ttu arm's subjects; enumJob2D.cands omits them (Python is correct and matches the oracle; Lean only errs towards deny). What it takes: size M with real proof work at 4-6 sites (four in audited_closure.txt: mem_enumJob2D_cands, enumJob2D_negCands_subset, w3cJobValid_enumJob2D, w3dJobCoverage_enumJob2D), pins regenerated (headline_definitions, audited_theorems, audited_closure, counts block, CORRESPONDENCE), 3 Lean-mutation sabotages with rebuilds; needs formal/ to itself and a green lean phase first (it is red today for another reason). Plan A (edit enumJob2D in place) vs Plan A' (add enumJob2DT + equality theorem, no proof patches) is settled by the spike. Stop rule: a new hypothesis on an audited_closure name or a moved statement pin means stop and write up. Next action: ~1h spike, no proof edits: standalone candidate def in formal/probes/, #eval on the five TK132 fixtures plus multi-parent/star-parent/tainted-target/two-stratum, compare to Python DeltaProcessor._reconcile, land the table in the doc. Priority stays SOMEDAY; promotion is the owner's call.
