@@ -6,6 +6,8 @@ import ZanzibarProofs.GraphIndex.CascadeStrataEnum
 /-!
 # The 4c-ii shadow-chain adjudication battery (2026-08-20, board row `P3`)
 
+**Why this file is in the gated build (TK-54, 2026-12-10).** Formerly `Scratch4cii.lean`; renamed to say what it is. It is NOT scratch: its ~70 declarations (the proved `Bool` mirrors `derNodeB_correct` / `clsB_correct(_weak)` / `shadowB_correct(_weak)`, the per-witness battery pins, `strong_shadow_false_at_raw` / `_at_mixed`, `mixed_is_strict_superset`) exist nowhere else, they are the regression floor for the `UntaintedShadow` adjudication, and `Leaf.lean` / `LeafRules.lean` / `CascadeStable.lean` cite them. Deleting it would drop those pins unrecorded; it stays additive and zero-cone (no audited-theorem row, no `CORRESPONDENCE.md` anchor). Frozen history keeps the old name.
+
 The `#eval` battery that settles the proof-design adjudication `PROOF_STATUS.md`
 2026-08-16c blocked leg 7 on. It probes proposition (★) — the three clauses that decide
 whether `CascadeStable.lean::UntaintedShadow` can be weakened (Route B) or
@@ -23,7 +25,7 @@ verbatim in the docstrings below and in the `## Observed outputs` block at the e
 -/
 
 namespace Zanzibar
-namespace Scratch4cii
+namespace ShadowBattery
 
 open LeafRuleWitness
 
@@ -308,7 +310,7 @@ theorem bare_publicOfLeaf_none : publicOfLeaf SlV "doc" BARE = none := by decide
 
 /-- The node-level form: a bare subject node is NOT a `leafNodeB` node. Observed `false`.
 
-    ⚠ Cite this as `Scratch4cii.lean::bare_subject_not_leafNode`, never bare: a
+    ⚠ Cite this as `ShadowBattery.lean::bare_subject_not_leafNode`, never bare: a
     SAME-NAMED theorem lives at `Leaf.lean:1180`. -/
 theorem bare_subject_not_leafNode :
     leafNodeB SlV (subjNode ⟨"user", "alice", BARE⟩) = false := by decide
@@ -855,7 +857,7 @@ theorem strong_shadow_false_at_mixed :
   intro h
   exact absurd ((shadowB_correct SlSw (sRf SlSw tMix) (sF SlSw tMix)).mpr h) (by decide)
 
-end Scratch4cii
+end ShadowBattery
 end Zanzibar
 
 /-!

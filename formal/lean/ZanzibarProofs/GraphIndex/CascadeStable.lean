@@ -695,7 +695,7 @@ theorem not_derNode_of_bridgeNode {S : Schema} {k : NodeKey} (hb : BridgeNode S 
     `P` is a parameter rather than a fixed `DerNode` because 4c-ii's Route B widens the
     extras from `DerNode` to `DerNode ∨ LeafNode` (scope doc §11.9, `Leaf.lean::LeafNode`):
     the re-pointed write leg mints leaf-named targets that the unweakened `classify` has
-    no branch for (`Scratch4cii.lean::strong_shadow_false_at_d_own_sigma0`). Every lemma
+    no branch for (`ShadowBattery.lean::strong_shadow_false_at_d_own_sigma0`). Every lemma
     below that only needs "extras are terminal and off the probe target" is proved ONCE,
     here, at generic `P`; widening then instantiates rather than re-proves.
 

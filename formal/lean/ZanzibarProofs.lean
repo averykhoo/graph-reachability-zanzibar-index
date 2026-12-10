@@ -101,5 +101,5 @@ import ZanzibarProofs.GraphIndex.FragmentDecide
 import ZanzibarProofs.GraphIndex.AdmissionDecide
 
 -- Leg 7 4c-ii adjudication battery (2026-08-20): the (★)/(★′) probe pins + controls.
--- Additive and zero-cone; expected to be absorbed or deleted by the 4c-ii commit.
-import ZanzibarProofs.GraphIndex.Scratch4cii
+-- Additive and zero-cone; kept on purpose (TK-54) as the UntaintedShadow regression battery.
+import ZanzibarProofs.GraphIndex.ShadowBattery

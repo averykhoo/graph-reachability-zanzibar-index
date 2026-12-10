@@ -5,7 +5,7 @@ import ZanzibarProofs.GraphIndex.Leaf
 -- the post-flip consumer `CascadeSettle.lean:112`. **Cycle-checked 2026-09-05, by transitive
 -- closure rather than by eye**: `RulesSound`'s import cone is 29 modules and contains
 -- neither `GraphIndex.Leaf` nor `GraphIndex.LeafRules` nor any `Cascade*` module, while
--- `LeafRules` is imported only by `Audit`, `CascadeStable` and `Scratch4cii` — none of which
+-- `LeafRules` is imported only by `Audit`, `CascadeStable` and `ShadowBattery` — none of which
 -- is in that cone. No new module is added, so the job count is unchanged.
 import ZanzibarProofs.GraphIndex.RulesSound
 -- **`P6` step 3b, re-point #2 (2026-09-14).** `GraphState.writeRulesRaw` below folds
@@ -18,7 +18,7 @@ import ZanzibarProofs.GraphIndex.RulesSound
 -- `UsStarWrite`, which is why the edge is new rather than redundant. ⚠ The 2026-09-05 note
 -- above is STALE on one point, corrected here rather than edited there: `LeafRules` is now
 -- imported by FOUR modules, not three — `Cascade` joined `Audit`, `CascadeStable` and
--- `Scratch4cii`. None of the four is in `UsStarWrite`'s cone, so the conclusion is unchanged.
+-- `ShadowBattery`. None of the four is in `UsStarWrite`'s cone, so the conclusion is unchanged.
 import ZanzibarProofs.GraphIndex.UsStarWrite
 
 /-!
@@ -459,7 +459,7 @@ and a `leafRewrites` rule can fire on an untainted relation and mint a leaf-targ
 copy `rewriteClosure` never produces — `lrV_closure_reaches_leaf` /
 `lrV_closure_today_misses_leaf` below are that pair at a store. Until now no proof
 slice OWNED the obligation "every such extra is leaf-targeted"; the post-re-point
-shadow classification (`Scratch4cii.lean`, PROOF_STATUS 2026-08-28d) consumes it in
+shadow classification (`ShadowBattery.lean`, PROOF_STATUS 2026-08-28d) consumes it in
 the shape of `Leaf.lean::LeafNode`. This section proves it against TODAY's tree, so
 the red middle of the 4c-ii re-point consumes a green fact instead of re-deriving it.
 
@@ -1475,7 +1475,7 @@ which this file does not import. The two are definitionally equal, so a consumer
 coercion. **The import would in fact be legal** (cycle check by transitive closure, not by
 eye: `ReconcileCorrect`'s import cone is 35 modules and contains neither `GraphIndex.Leaf` nor
 `GraphIndex.LeafRules` nor any `Cascade*`, while `LeafRules` is imported only by `Audit`,
-`CascadeStable` and `Scratch4cii`, none of which is in that cone); it is simply not needed,
+`CascadeStable` and `ShadowBattery`, none of which is in that cone); it is simply not needed,
 and the unfolded form keeps this change import-free.
 
 ## ★ STEP 1 WAS THE ATTACK, NOT THE PROOF (house rule 2)

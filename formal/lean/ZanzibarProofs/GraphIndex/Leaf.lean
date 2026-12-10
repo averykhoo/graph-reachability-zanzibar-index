@@ -600,7 +600,7 @@ theorem isDerived_of_publicOfLeaf {S : Schema} {ty p R : String}
 
 /-! ## `LeafNode` — Route B's carrier for the shadow's leaf disjunct
 
-The 4c-ii adjudication (`Scratch4cii.lean`, PROOF_STATUS 2026-08-20b/2026-08-28d)
+The 4c-ii adjudication (`ShadowBattery.lean`, PROOF_STATUS 2026-08-20b/2026-08-28d)
 measured that post-re-point the σ-only extras are LEAF-targeted, so
 `CascadeStable.lean::UntaintedShadow.classify` needs a leaf disjunct shaped exactly
 like its `DerNode` one. This is that carrier, plus its PROVED Bool mirror. -/
@@ -611,7 +611,7 @@ like its `DerNode` one. This is that carrier, plus its PROVED Bool mirror. -/
     `publicOfLeaf`, NEVER `isLeafPred`: `isLeafPred_bare` makes the BARE sentinel
     dot-carrying, so an `isLeafPred` carrier would classify every bare-subject node as
     a leaf node and kill the shadow write-leg's subject premise everywhere (the E3
-    trap, `Scratch4cii.lean::bare_publicOfLeaf_none`).
+    trap, `ShadowBattery.lean::bare_publicOfLeaf_none`).
 
     ⚠ The `leafPublic p ≠ ""` conjunct is E3's residual guard and is MANDATORY:
     `leafPublic BARE = ""` and `Core/Schema.lean`'s `relNameOK` does not forbid the
@@ -625,7 +625,7 @@ def LeafNode (S : Schema) (k : NodeKey) : Prop :=
     A wrong mirror silently returns `true` everywhere, so per the house rule the
     instrument is PROVED, not trusted: `leafNodeB_correct` below. (The `variant ==
     .plain` conjunct is forced by `objNode` at a non-`STAR` name, exactly as in
-    `Scratch4cii.lean::derNodeB`.) -/
+    `ShadowBattery.lean::derNodeB`.) -/
 def leafNodeB (S : Schema) (k : NodeKey) : Bool :=
   (publicOfLeaf S k.type k.pred).isSome && leafPublic k.pred != ""
     && k.name != STAR && k.variant == Variant.plain
@@ -648,7 +648,7 @@ theorem leafNodeB_correct (S : Schema) (k : NodeKey) :
 
 Every "a bare subject is not a `LeafNode`" fact in this tree before 2026-08-30d was a
 `by decide` pin at a FIXED schema (`:1180` at `Sw`, `:1229` at `SwEmptyRel`, and the
-same-named twin in `Scratch4cii.lean` at `SlV`). **None of them is usable at a quantified
+same-named twin in `ShadowBattery.lean` at `SlV`). **None of them is usable at a quantified
 `S`**, which is what the 4c-ii consumers need: after the shadow is re-pointed at
 `DerNode ∨ LeafNode`, ~19 goals must refute the new `LeafNode` disjunct for an arbitrary
 schema. These three declarations are that missing general form. -/
@@ -1345,7 +1345,7 @@ theorem smN_models_the_flat_form :
 
 /-! ### `LeafNode` sanity pins — the E3 trap, at this file's own witness
 
-`Scratch4cii.lean:293-297` records these two facts against `LeafRules.lean::SlV`; that
+`ShadowBattery.lean::bare_publicOfLeaf_none` and `::bare_subject_not_leafNode` record these two facts against `LeafRules.lean::SlV`; that
 module imports this one, so here they are restated at `Sw` — the same two shapes
 (bare-subject node, minted storage-leaf node at a derived relation), now stated against
 the real `LeafNode` carrier via its proved decider rather than the Scratch proxy. -/
