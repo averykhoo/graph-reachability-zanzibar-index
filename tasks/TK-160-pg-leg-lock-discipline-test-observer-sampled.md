@@ -4,7 +4,7 @@ id: TK-160
 aliases: [TK160]
 title: 'PG leg: lock-discipline test observer sampled once (non-vacuity guard flaked)'
 brief: 'test_lock_discipline_keeps_log_commits_in_id_order: observer scheduled after writers, 1 sample; make race deterministic'
-pri: LATER
+pri: NEXT
 state: open
 size: S
 deps: []
@@ -17,6 +17,8 @@ created: 2026-10-16
 taskpy_created: 2026-10-16b
 taskpy_moved: 2026-10-16b
 taskpy_updated: 2026-10-16b
+moved: 2026-12-10a
+updated: 2026-12-10a
 ---
 
 ## What

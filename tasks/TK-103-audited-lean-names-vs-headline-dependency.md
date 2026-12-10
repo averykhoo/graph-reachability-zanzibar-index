@@ -4,7 +4,7 @@ id: TK-103
 aliases: [TK103]
 title: 'audited Lean names vs headline dependency closure: which audited theorems does no headline rest on?'
 brief: P14 probe measures headline closures; intersect with audited_theorems.txt so the load-bearing split is stated
-pri: LATER
+pri: NEXT
 state: open
 size: S
 deps: []
@@ -17,6 +17,8 @@ created: 2026-09-23
 taskpy_created: 2026-09-23c
 taskpy_moved: 2026-09-23c
 taskpy_updated: 2026-09-23c
+moved: 2026-12-10a
+updated: 2026-12-10a
 ---
 
 Goal step 3 (`docs/goal-census-2026-09-22.md`): **say which audited Lean names the headline theorems actually rest on.** `formal/audited_theorems.txt` pins every audited name, but nothing in the repo says which of them are in a headline theorem's dependency closure and which only prove the staged W3a/W3d ladder. A reader can't tell "proved and load-bearing for the shipped claim" apart from "proved, historical".

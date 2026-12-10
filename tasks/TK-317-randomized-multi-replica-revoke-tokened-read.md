@@ -2,13 +2,13 @@
 type: Task
 id: TK-317
 title: Randomized multi-replica revoke -> tokened-read test (SQLite + PG leg)
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
-updated: 2026-12-03a
+moved: 2026-12-10a
+updated: 2026-12-10a
 ---
 
 Randomized multi-replica revoke -> tokened-read test, SQLite + PG leg (size M).

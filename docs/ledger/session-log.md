@@ -4,6 +4,13 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
+## 2026-12-10a · kind: open
+
+- **opened:** 2026-12-10T13:26:47+08:00 by claude-code/claude-opus-5-5
+- **start head:** 1d0af31ca7e82ac368a90c3744fa5ccfbe1d5a9e
+
+---
+
 ## 2026-12-09b · kind: close
 
 - **rows:** TK-320 (closed, bfba9aa); TK-321 (closed, c144dbf); TK-309 (closed, 1e9f813; AC-1..AC-6

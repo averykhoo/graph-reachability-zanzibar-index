@@ -17,6 +17,7 @@ created: 2026-09-05
 taskpy_created: 2026-09-05b
 taskpy_moved: 2026-09-06b
 taskpy_updated: 2026-09-06b
+updated: 2026-12-10a
 ---
 
 `formal/lean/ZanzibarProofs/GraphIndex/Scratch4cii.lean` is a TRACKED module INSIDE the gated
@@ -34,3 +35,4 @@ difference. Related: `P3` (closed), `formal/history/PROOF_STATUS.md` `2026-09-05
 source: hand -> board by HAND EDIT 2026-09-06b, the route docs/tasktool-spec.md sec 3.1 prescribes for a wrong source value ('a hand edit plus a Log entry saying so'). Reason: this task was filed by hand AND given a board row in the same session under the dual-update contract, so sync reconciles it against the board (it reported BODY drift '(never reconciled)') while ack REFUSED it as hand-sourced (rc 2, task.py::op_ack:3175) -- a permanent red with no verb to clear it (trial friction A7 item 1). The tool's own remedy (delete the file, new --id --source board) would delete a committed task file, which sec 4 forbids, and would reset created. Body left as-is: it already matches the board cell.
 
 First reconciliation against the board row filed 2026-09-05b: cell and task body agree (Scratch4cii.lean tracked inside the gated package since a55a433; delete or justify; job count and MIN_SCANNED_LEAN_FILES move -- re-measure).
+- 2026-12-10a (claude-code/claude-sonnet-5-5): DECISION (PROVISIONAL, claude-sonnet-5-5): rename + justify, not delete. First-hand READ: of 72 decls in Scratch4cii.lean only 4 names occur elsewhere (bare_publicOfLeaf_none, bare_subject_not_leafNode twins in Leaf.lean; derNodeB mention; strong_shadow_false_at_d_own_sigma0 cite), the rest (derNodeB_correct, clsB/termB/shadowB_correct(_weak), strong_shadow_false_at_raw/_mixed, mixed_is_strict_superset, battery pins) exist nowhere else, so deleting loses the UntaintedShadow regression floor. 0 sorry; no audited_theorems/CORRESPONDENCE/verify.sh reference. DONE (uncommitted): git mv to GraphIndex/ShadowBattery.lean (namespace ShadowBattery, header paragraph justifying its place), live refs retargeted in ZanzibarProofs.lean, Leaf.lean, LeafRules.lean, CascadeStable.lean. Counts re-measured: MIN_SCANNED_LEAN_FILES=64 unchanged (rename), lake 2164 jobs, 0 sorry, audit 745/745, anchors 877/877. verify.sh lean green through 4d3; step 4e FINAL_REVIEW counts pin red from OTHER rows tests (doc 4715/5979 vs tree 4720/5984): regenerate at integration. Next: verifier, then commit.

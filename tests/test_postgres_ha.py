@@ -424,7 +424,12 @@ def test_lock_discipline_keeps_log_commits_in_id_order(tmp_path):
     per-store critical section. A concurrent observer therefore never sees a hole.
 
     This is a proof, not a smoke test: the observer counts its samples and the test
-    fails if it never actually raced (or if any single sample was non-contiguous)."""
+    fails if it never actually raced (or if any single sample was non-contiguous).
+
+    TK-160 sabotage (2026-12-10, PG): observer started late (``time.sleep(1.0)``) AND
+    ``await_sample`` a no-op gave rc=1, ``AssertionError: observer only sampled 0 times``
+    / ``assert 0 >= 5``; late observer with ``await_sample`` intact is green (the writers
+    wait for it). Record: ``docs/tk317-multi-replica-revoke-2026-12-10.md``."""
     engine = _bootstrap(tmp_path, 's')
     stop = threading.Event()
     samples: list = []
@@ -450,11 +455,24 @@ def test_lock_discipline_keeps_log_commits_in_id_order(tmp_path):
     sessions = [Session(engine) for _ in range(3)]
     sources = [TupleSource(s, 's') for s in sessions]
 
+    def await_sample():
+        """Block until the observer has taken a sample it had not taken when we were
+        called (bounded, so a dead observer fails the non-vacuity asserts below rather
+        than hanging). This is what makes the race deterministic (TK-160): the writers
+        cannot outrun the observer, so it samples at least once per commit, by
+        construction, instead of by scheduler luck."""
+        seen = len(samples)
+        end = time.monotonic() + 30
+        while len(samples) <= seen and time.monotonic() < end and obs.is_alive():
+            time.sleep(0.001)
+
     def writer(t):
         try:
+            await_sample()                                  # nobody writes before sample 1
             for i in range(8):
                 sources[t].add('...', 'user', f'w{t}n{i}', 'editor', 'doc', 'd1')
                 sessions[t].commit()
+                await_sample()                              # observe this commit, then go on
         except Exception as e:                              # pragma: no cover
             errors.append(e)
 

@@ -2,13 +2,13 @@
 type: Task
 id: TK-322
 title: 'Hypothesis generators: draw mixed Direct+Computed+TTU unions (shape gap from OpenFGA survey)'
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-05b
 created: 2026-12-05
-moved: 2026-12-05b
-updated: 2026-12-05b
+moved: 2026-12-10a
+updated: 2026-12-10a
 ---
 
 The hypothesis generators (tests/test_hypothesis.py::_sweep_schema_asts, tests/genswarm.py::swarm_schema_asts) never draw a union mixing a Direct arm with a computed arm, or a userset-bearing Direct with a TTU arm. OpenFGA samples use `define editor: [user] or owner or editor from parent` (ecommerce, issue-tracking, superadmin, modeling-guide), which no fixture or draw has.
