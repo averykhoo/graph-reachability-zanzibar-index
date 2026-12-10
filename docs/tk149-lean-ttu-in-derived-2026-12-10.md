@@ -1,5 +1,7 @@
 # `TK-149`: why the Lean graph model under-reports a `.ttu` arm inside a derived def, and what fixing it costs
 
+FROZEN 2026-12-11 (session 2026-12-10a): TK-149 closed; below, the plan as it stood
+
 **ACTIVE-PLAN, 2026-12-10.** Investigation only (agent, session 2026-12-10a); no file under `src/`, `tests/`, `formal/` was edited.
 Corrections are appended dated at the top, never edited into the body. FROZEN when `TK-149` closes.
 **2026-12-11, correction (claude-code/claude-opus-5-5, implementer; spike by claude-code/claude-fable-5-2): IMPLEMENTED as Plan A', which supersedes §3, §7 and §9.3 where they differ. Read §0 below first; §1-§9 are the 2026-12-10 investigation, kept as written.**

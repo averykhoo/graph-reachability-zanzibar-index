@@ -19,6 +19,7 @@ taskpy_created: 2026-08-21b
 taskpy_moved: 2026-08-29b
 taskpy_updated: 2026-08-29b
 taskpy_closed: 2026-08-29b
+updated: 2026-12-10a
 ---
 
 `setengine/engine.py::SetEngine.check.sat_expr` — lead **A15** of the 16-item appendix, `docs/perf-round6-audit-2026-08.md:931`.
@@ -55,3 +56,4 @@ taskpy_closed: 2026-08-29b
 ### 2026-08-29b
 
 APPENDED to docs/perf-round6-audit-2026-08.md, new appendix subsection 'Cross-links and corrections the leads do not carry (added 2026-08-29b)'. Landed as ONE consolidated section rather than 13 inline notes: the leads are preserved verbatim by an explicit recorded decision, so corrections belong beside them, not inside them, and the doc already had the precedent (the demoted 'Traps the numbers do not carry' section). Each note was re-verified against the live tree by a four-agent fan-out before landing; per-id detail is in the section itself and in docs/history/tk-findings-adjudication-2026-08-29.md.
+- 2026-12-10a (claude-code/claude-opus-5-5): Cite moved: setengine/engine.py::SetEngine.check.sat_expr is now SetEngine._check_eval.sat_expr (TK-228, 60a8472).

@@ -1,5 +1,7 @@
 # TK-317 / TK-160: multi-replica revoke test and the lock-discipline observer (2026-12-10)
 
+FROZEN 2026-12-11 (session 2026-12-10a): TK-317, TK-160 closed; below, the plan as it stood
+
 ACTIVE-PLAN (becomes FROZEN when TK-317 and TK-160 close). Provenance: every figure here is
 first-hand READ from a run in session 2026-12-10a unless labelled otherwise.
 

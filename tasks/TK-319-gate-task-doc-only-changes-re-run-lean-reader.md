@@ -3,13 +3,13 @@ type: Task
 id: TK-319
 title: 'Gate: task/doc-only changes re-run lean + reader tests, not all ten phases'
 brief: 'an excluded path fails open: readers list must be guarded and sabotaged'
-pri: LATER
+pri: NOW
 state: open
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
-updated: 2026-12-03a
+moved: 2026-12-10a
+updated: 2026-12-10a
 ---
 
 Gate: a task/doc-only change re-runs only lean + the tests that read those files, not all ten phases
@@ -44,3 +44,5 @@ Acceptance:
   docs/runbooks/gate.md (engine gate, readers).
 
 ## Log
+
+- 2026-12-10a (claude-code/claude-opus-5-5): Owner, 2026-12-11, asked mid-gate: "Can you run the python gate concurrently to the lean test?" Not today: verify.sh takes one repo-wide gate.lock per phase (scripts/gate_lock.py). Scope here should include a lean-vs-python lock split so lean and tests tiles can run side by side. Owner picked this row as NOW the same day.
