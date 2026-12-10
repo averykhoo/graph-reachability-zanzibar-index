@@ -5,7 +5,7 @@ aliases: [TK160]
 title: 'PG leg: lock-discipline test observer sampled once (non-vacuity guard flaked)'
 brief: 'test_lock_discipline_keeps_log_commits_in_id_order: observer scheduled after writers, 1 sample; make race deterministic'
 pri: NEXT
-state: open
+state: closed
 size: S
 deps: []
 related: [TK154]
@@ -19,6 +19,8 @@ taskpy_moved: 2026-10-16b
 taskpy_updated: 2026-10-16b
 moved: 2026-12-10a
 updated: 2026-12-10a
+status: deprecated
+closed: 2026-12-10a
 ---
 
 ## What
@@ -43,3 +45,6 @@ sampled N times. Never relax the `>= 5` floor and never mark it flaky (CLAUDE.md
 a vacuous pass is the house failure mode).
 
 ## Log
+
+- 2026-12-10a (claude-code/claude-opus-5-5): closed: tests/test_postgres_ha.py lock-discipline test now observer-synchronised (no single-sample non-vacuity flake); PG leg 4+19 passed, sabotages red. Commit 43b3cff; gate green 29c9922.
+  residual risk: none
