@@ -2,13 +2,13 @@
 type: Task
 id: TK-315
 title: 'Batch check API: check_many with token semantics, parity-pinned'
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
-updated: 2026-12-03a
+moved: 2026-12-09b
+updated: 2026-12-09b
 ---
 
 Batch check API: check_many with token semantics, parity-pinned (size S-M).

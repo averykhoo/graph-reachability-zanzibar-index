@@ -4,9 +4,36 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-09b · kind: open
+## 2026-12-09b · kind: close
 
-- **opened:** 2026-12-09T22:20:33+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-320 (closed, bfba9aa); TK-321 (closed, c144dbf); TK-309 (closed, 1e9f813; AC-1..AC-6
+  tested); TK-228 (measured b20489a, open, promoted NOW); TK-315 (LATER -> NEXT)
+- **receipts:**
+  - guards: gate 2026-12-10 on 1cac1d2+TK-309 tree (=1e9f813): lean + conf-tile 1-5/5 + tests-tile
+    1-4/4 all PASSED rc=0, gate_status VERDICT COVERED; fuzz 30 passed (seeds 7 19 31 53 71 97 x 5
+    modules, rc=0); context-engine lint: clean
+  - read: orient; task show TK-320/TK-321/TK-228/TK-309; workflow results wf_3e51f129-8b5 and
+    wf_4c4f6288-6dc
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner asked: "Coordinate ultracode or subagents to get all the now and next tasks done". Two
+    workflows (33 agents), every task verified by a separate agent before commit.
+  - Closed: TK-320 (both backends now accept/refuse the same schema texts; D3-D8 both-refuse "no
+    known use yet"), TK-321 (OpenFGA sample-stores conformance test, vendored at 6802b4d), TK-309
+    (AC-3 claimed; AC-1..AC-6 all tested).
+  - TK-228 measured, not fixed: 77-95% of check work inside lookup is repeated; ~0.2 ms per returned
+    id, linear (41 s at 243k ids). Fix design (per-lookup shared memo) in
+    docs/tk228-lookup-measurement-2026-12-09.md 6c; row kept open.
+  - PROVISIONAL for owner review: TK-228 promoted to NOW and TK-315 to NEXT (engine asks the owner
+    to pick NOW); TK-228 kept as the implementation row rather than a new TK-228a; TK-320 D1 keeps
+    enable_boolean=False as a compile option.
+  - Full ten-phase gate + 6-seed fuzz green on HEAD 1cac1d2 + TK-309 files (committed as 1e9f813);
+    MIN_TESTS_ALL raised to the collected count. No processes or gate.lock left. Not pushed.
+- **Still owed:**
+  - Owner: confirm NOW=TK-228 / NEXT=TK-315 (or pick others), and the DEC-37 multiple TK-228
+    proposes (<=1 PK-SELECT per returned id)
+  - Push: 15+ local commits unpushed, only on the owner word
 - **start head:** b5daaf990db7ddb7497198e3a20f1dd0dfb88491
 
 ---

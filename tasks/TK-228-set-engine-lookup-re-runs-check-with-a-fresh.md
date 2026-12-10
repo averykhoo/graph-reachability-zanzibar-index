@@ -4,7 +4,7 @@ id: TK-228
 aliases: [R6-1]
 title: set-engine lookup re-runs check with a fresh memo per candidate (91.4% of lookup)
 brief:
-pri: NEXT
+pri: NOW
 state: open
 size: L
 deps: []
@@ -16,7 +16,7 @@ source_hash:
 created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
-moved: 2026-12-08b
+moved: 2026-12-09b
 updated: 2026-12-09b
 ---
 
