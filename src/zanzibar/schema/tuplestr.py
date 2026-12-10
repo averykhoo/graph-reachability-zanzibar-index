@@ -27,7 +27,7 @@ from .argcheck import require_str
 from .errors import ZanzibarError, validate_write_identifiers
 
 __all__ = ['MalformedTupleString', 'parse_user', 'parse_object',
-           'tuple_args', 'lookup_args', 'lookup_reverse_args', 'shape_filter']
+           'tuple_args', 'check_many_args', 'lookup_args', 'lookup_reverse_args', 'shape_filter']
 
 
 class MalformedTupleString(ZanzibarError, ValueError):
@@ -178,6 +178,23 @@ def tuple_args(method: str, args: tuple, kwargs: dict) -> tuple:
         values = (*parse_user(user), relation, *parse_object(obj))
     require_parts(method, _TUPLE_LONG, values)
     return values
+
+
+def check_many_args(method: str, requests) -> list[tuple]:
+    """``check_many`` requests, each in either ``check`` positional form (a ``(user, relation,
+    object)`` triple or the six parts), as a list of six-part tuples, in order. A request
+    that is not a tuple or list is a ``TypeError`` (a bare string would otherwise be read as
+    its characters); a malformed one raises exactly what ``check`` raises for it."""
+    if isinstance(requests, (str, bytes, dict)) or not hasattr(requests, '__iter__'):
+        raise TypeError(f'{method}() requests must be a sequence of tuples, got '
+                        f'{type(requests).__name__}')
+    out = []
+    for i, req in enumerate(requests):
+        if not isinstance(req, (tuple, list)):
+            raise TypeError(f'{method}() request {i} must be a tuple of 3 or 6 parts, got '
+                            f'{type(req).__name__}')
+        out.append(tuple_args(method, tuple(req), {}))
+    return out
 
 
 def lookup_args(method: str, args: tuple, kwargs: dict) -> tuple:

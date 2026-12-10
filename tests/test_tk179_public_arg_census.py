@@ -67,6 +67,9 @@ BAD = {
     'paranoia': [2.5, _Thing(), ['full']],
     'res': [None, 'x', 5, _Thing()],
     'ruleset': ['x', 5, _Thing()],
+    # TK-315 check_many(requests): not a sequence of tuples, or a request that is not a tuple /
+    # has a non-str part
+    'requests': [None, 5, 'user:a', b'x', {'a': 1}, [None], ['user:a'], [('user:a', None, 'doc:1')]],
 }
 
 SIX = ['...', 'user', 'a', 'viewer', 'doc', '1']
@@ -95,6 +98,13 @@ def _short(owner_fn, method, i, base):
         args[i] = bad
         target = owner_fn(s)
         return lambda: getattr(target, method)(*args)
+    return build
+
+
+def _requests(owner_fn, method):
+    def build(s, bad):
+        target = owner_fn(s)
+        return lambda: getattr(target, method)(bad)
     return build
 
 
@@ -137,6 +147,8 @@ for _m in ('add_tuple', 'remove_tuple', 'check'):
     for _i, _p in enumerate(_TUPLE_LONG):
         _add(f'Store.{_m}', _p, 'str', _six(_store, _m, _i))
 _add('Store.check', 'at_least', 'int?', _kw(_store, 'check', ['user:a', 'viewer', 'doc:1'], 'at_least'))
+_add('Store.check_many', 'requests', 'requests', _requests(_store, 'check_many'))
+_add('Store.check_many', 'at_least', 'int?', _kw(_store, 'check_many', [[('user:a', 'viewer', 'doc:1')]], 'at_least'))
 for _i, _p in enumerate(_LOOKUP_LONG):
     _add('Store.lookup', _p, 'str', _short(_store, 'lookup', _i, SIX[:3]))
 _add('Store.lookup', 'user', 'str', _short(_store, 'lookup', 0, ['user:a']))
@@ -176,6 +188,9 @@ for _m in ('add', 'remove', 'check'):
     for _i, _p in enumerate(_TUPLE_LONG):
         _add(f'TupleSource.{_m}', _p, 'str', _six(_source, _m, _i))
 _add('TupleSource.check', 'at_least', 'int?', _kw(_source, 'check', ['user:a', 'viewer', 'doc:1'], 'at_least'))
+_add('TupleSource.check_many', 'requests', 'requests', _requests(_source, 'check_many'))
+_add('TupleSource.check_many', 'at_least', 'int?', _kw(_source, 'check_many', [[('user:a', 'viewer', 'doc:1')]], 'at_least'))
+_add('SetEngine.check_many', 'requests', 'requests', _requests(_engine, 'check_many'))
 _add('TupleSource.catch_up_evaluator', 'batch', 'int?', _kw(_source, 'catch_up_evaluator', [], 'batch'))
 for _m in ('evaluator_lag', 'pop_pending_rows', 'refresh_evaluator', 'undo_last_admission', 'watermark'):
     CENSUS.setdefault(f'TupleSource.{_m}', {})

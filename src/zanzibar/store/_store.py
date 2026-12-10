@@ -47,7 +47,8 @@ from zanzibar.schema.errors import SchemaError, ZanzibarError, reject_ellipsis_p
 from zanzibar.schema.json_frontend import _reject_duplicate_json_keys, openfga_json_to_dsl
 from zanzibar.schema.readcheck import (lists_subject_shape, refuse_undeclared_filter,
                                       refuse_undeclared_object, refuse_undeclared_subject)
-from zanzibar.schema.tuplestr import lookup_args, lookup_reverse_args, shape_filter, tuple_args
+from zanzibar.schema.tuplestr import (check_many_args, lookup_args, lookup_reverse_args, shape_filter,
+                                     tuple_args)
 
 from zanzibar.setengine.models import RelationTuple
 
@@ -1037,6 +1038,37 @@ class Store:
             self._require_evaluator_at(at_least)
         return self.source.check(subject_predicate, s_type, s_name,
                                  relation, o_type, o_name)
+
+    def check_many(self, requests, *, at_least: int | None = None) -> list[bool]:
+        """Answer many checks under ONE freshness demand: ``check_many(batch, at_least=t)``
+        equals ``[check(*r, at_least=t) for r in batch]``, in order, each request a
+        ``(user, relation, object)`` triple or the six parts of ``check``.
+
+        Every request is parsed and refused (undeclared type or relation) before the token
+        is looked at, then the token is validated and a foreign one raises ``ForeignToken``
+        once, then the freshness ladder runs ONCE for the batch: a fresh index serves every
+        element from the graph; a lagging or stalled one serves every element from the set
+        engine, caught up once, exactly as ``check`` falls back. Nothing is returned for a
+        batch that raises, and an empty batch returns ``[]`` (a bad token still raises)."""
+        qs = check_many_args('check_many', requests)
+        declared = self.source.engine._declared
+        for sp, s_type, s_name, relation, o_type, o_name in qs:
+            reject_ellipsis_predicate(sp, 'check', write=False)
+            refuse_undeclared_subject(declared, 'check', sp, s_type, s_name,
+                                      (relation, o_type, o_name))
+            refuse_undeclared_object(declared, 'check', o_type, relation)
+        validate_token(at_least)
+        refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
+        if not self._fresh_enough(at_least):
+            self.session.refresh(self.cursor)
+        if self._fresh_enough(at_least):
+            return self.widx.check_many(qs)
+        if at_least is None:
+            self.source.catch_up_evaluator()
+        elif self.source.evaluator_watermark < at_least:
+            self.source.catch_up_evaluator()
+            self._require_evaluator_at(at_least)
+        return [self.source.check(*q) for q in qs]
 
     @overload
     def lookup(self, user: str, *, at_least: int | None = None,

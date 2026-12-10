@@ -9,6 +9,13 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 ## [Unreleased]
 
 ### Added
+- `Store.check_many(requests, *, at_least=None)` (also on `TupleSource` and `SetEngine`): many
+  checks in one call, answered in order, equal to `[check(*r, at_least=t) for r in requests]`.
+  Each request is a `(user, relation, object)` triple or the six parts on `Store` and
+  `TupleSource`; `SetEngine.check_many` is six-part only, like `SetEngine.check`. One freshness token
+  covers the batch: it is validated and refused as foreign once (`ForeignToken`), a lagging or
+  stalled index serves the whole batch from the set engine, and a malformed or undeclared
+  request refuses the whole batch before any answer is returned.
 - A schema outside the scope of the formal equivalence proofs now raises
   `UnprovenExtensionWarning` when it is constructed (`parse_openfga_schema`, `Store`,
   `SetEngine`): the message names each failing condition, including those a store of the

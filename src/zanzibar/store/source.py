@@ -52,7 +52,7 @@ from zanzibar.graphindex.core import is_sqlite, take_row_write_lock
 from zanzibar.schema import RuleSet, validate_store_id
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar.schema.errors import reject_ellipsis_predicate
-from zanzibar.schema.tuplestr import tuple_args
+from zanzibar.schema.tuplestr import check_many_args, tuple_args
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
 
@@ -754,6 +754,23 @@ class TupleSource:
                     f'a fresh read transaction, call refresh_evaluator(), and retry.'
                     + token_diagnosis(self.session, self.store_id, at_least))
         return self.engine.check(*q)
+
+    def check_many(self, requests, *, at_least: int | None = None) -> list[bool]:
+        """``[self.check(*r, at_least=at_least) for r in requests]`` with ONE token and one
+        catch-up for the whole batch: a malformed request raises before any is answered, the
+        token is validated and refused as foreign once, the evaluator is caught up once."""
+        qs = check_many_args('check_many', requests)
+        validate_token(at_least)
+        refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
+        if at_least is not None and self.evaluator_watermark < at_least:
+            self.catch_up_evaluator()
+            if self.evaluator_watermark < at_least:
+                raise StaleRead(
+                    f'token {at_least} is not visible in this session snapshot '
+                    f'(set engine at log id {self.evaluator_watermark}); rollback to start '
+                    f'a fresh read transaction, call refresh_evaluator(), and retry.'
+                    + token_diagnosis(self.session, self.store_id, at_least))
+        return [self.engine.check(*q) for q in qs]
 
     def catch_up_evaluator(self, batch: int | None = None) -> int:
         """Tail committed log rows past the set engine's watermark into the in-memory

@@ -289,6 +289,8 @@ needed. A write returns its log id; a read passes it back as `at_least=` to dema
   ≥ token; otherwise it falls back to the set engine, which catches up on demand by
   tailing the committed log delta (O(delta)), or raises `StaleRead` if the session
   snapshot itself predates the write.
+* `Store.check_many(requests, at_least=token)` answers a batch under that one token (same
+  fallback and `ForeignToken` refusal as `check`, once per batch; all-or-nothing).
 * **Multi-instance (HA):** several instances share a store, each set engine
   in-memory and synced from the log; every instance's state is the fold of an exact
   log *prefix* (instances differ only in recency), so tokens give read-your-writes

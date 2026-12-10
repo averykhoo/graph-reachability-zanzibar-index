@@ -216,6 +216,18 @@ class ParityEngine:
         assert len(set(answers.values())) == 1, f'check disagreement on {q}: {answers}'
         return answers['oracle']
 
+    def check_many(self, requests) -> list[bool]:
+        """TK-315: every backend's ``check_many`` must equal its own N single checks AND the
+        unanimous ``check`` answers, in order (the order is the thing a batch can get wrong).
+        ``requests`` are six-part tuples; the batch with an undeclared read is not
+        supported here (``check`` covers that refusal)."""
+        reqs = [tuple(q) for q in requests]
+        expected = [self.check(*q) for q in reqs]
+        for b in self.stateful:
+            got = (b.widx if b is self.graph else b.se).check_many(reqs)
+            assert got == expected, f'check_many disagreement on {b.name}: {got} != {expected}'
+        return expected
+
     def lookup(self, *args):
         """Served by the richest live backend; cross-backend lookup parity is pinned by
         dedicated tests (the oracle cannot do lookups -- deviations log #3)."""

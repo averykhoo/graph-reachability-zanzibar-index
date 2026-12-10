@@ -882,6 +882,11 @@ class WildcardIndex:
         return self._check_internal(subject_predicate, s_type, s_name,
                                     relation, o_type, o_name)
 
+    def check_many(self, requests) -> list[bool]:
+        """``[self.check(*r) for r in requests]`` over six-part requests; lenient, as
+        ``check`` is (no refusal of an undeclared name)."""
+        return [self.check(*q) for q in requests]
+
     def _check_internal(self, subject_predicate: str | EllipsisType, s_type: str, s_name: str,
                         relation: str, o_type: str, o_name: str,
                         reflexive: bool = True) -> bool:

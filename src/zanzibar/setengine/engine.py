@@ -1547,6 +1547,22 @@ class SetEngine:
         s_pred = _norm_pred(subject_predicate)
         return self._check_eval(None, s_pred, s_type, s_name, relation, o_type, o_name)
 
+    def check_many(self, requests) -> list[bool]:
+        """``[self.check(*r) for r in requests]``: one answer per request, in order, each
+        request the six parts of ``check`` (``SetEngine`` is long-form only, so a
+        ``(user, relation, object)`` triple raises ``check``'s own ``TypeError``). Every
+        request is shape-checked before any is answered; an undeclared type or relation
+        refuses as in ``check``."""
+        if isinstance(requests, (str, bytes, dict)) or not hasattr(requests, '__iter__'):
+            raise TypeError(f'check_many() requests must be a sequence of tuples, got '
+                            f'{type(requests).__name__}')
+        qs = list(requests)
+        for i, q in enumerate(qs):
+            if not isinstance(q, (tuple, list)):
+                raise TypeError(f'check_many() request {i} must be a tuple of 6 parts, got '
+                                f'{type(q).__name__}')
+        return [self.check(*q) for q in qs]
+
     def _lookup_check(self, shared: '_LookupShared', s_pred, s_type: str, s_name: str,
                       relation: str, o_type: str, o_name: str) -> bool:
         """``check`` for ``lookup``'s own calls (TK-228): same answer, but the memo and the
