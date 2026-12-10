@@ -336,6 +336,40 @@ def _self_ref_motif(ch, names: list[str], leaf):
     return m, a, b
 
 
+# --- TK322: the mixed unions the OpenFGA sample stores use ------------------------- #
+# `define editor: [user] or owner or editor from parent` (ecommerce, issue-tracking,
+# superadmin, modeling-guide) is ONE union carrying a Direct arm, a computed arm and a TTU
+# arm; the Drive/GitHub idiom adds a userset to the Direct (`[user, group#member]`).
+# Before TK322 neither generator drew any union mixing a Direct with a computed arm, or a
+# userset-bearing Direct with a TTU arm (`docs/tk322-mixed-unions-2026-12-10.md`, 0 draws in
+# 20000). A FLAT n-ary union is drawn here: the binary `Union((a, b))` above reaches at most
+# two arms and a userset only as its own arm. `MIXED_UNIONS = False` removes the arm (the
+# sabotage knob `scripts/tk322_mixed_union_census.py --sabotage` flips).
+MIXED_UNIONS = True
+_MIXED_ARM_SETS = (('D', 'C'), ('Du', 'T'), ('D', 'C', 'T'), ('Du', 'C', 'T'), ('Du', 'C'))
+
+
+def _mixed_union(ch, earlier: list[str]):
+    """A flat ``Union`` over a Direct (``Du``: with a ``doc#r_k`` userset restriction
+    merged in, ``[user, doc#r_k]``), a ``Computed`` and/or a ``TTU``, every reference to a
+    name in ``earlier`` (so the draw stays stratifiable)."""
+    arms = ch.one(_MIXED_ARM_SETS)
+    out = []
+    for arm in arms:
+        if arm in ('D', 'Du'):
+            rs = tuple(ch.one(_BASE_DIRECTS))
+            if arm == 'Du' and ch.intrange(0, 3) == 0:
+                rs = ()                    # `[doc#r_k]` alone: the D{s} signature
+            if arm == 'Du':
+                rs += (Restriction('doc', ch.one(earlier), False),)
+            out.append(Direct(rs))
+        elif arm == 'C':
+            out.append(Computed(ch.one(earlier)))
+        else:
+            out.append(TTU(ch.one(earlier), 'parent'))
+    return Union(tuple(out))
+
+
 def _schema_ast(ch, allow_usersets: bool = True, tupleset_kind: str | None = None,
                 self_ref_motif: bool | None = False):
     """The generator BODY, written against the ``_Choices`` interface (see there for why).
@@ -373,9 +407,14 @@ def _schema_ast(ch, allow_usersets: bool = True, tupleset_kind: str | None = Non
                 leaves.append(Direct((Restriction('doc', uref, False),)))
         if depth >= 2:
             return ch.one(leaves)
-        kind = ch.one(['leaf', 'leaf', 'union', 'intersection', 'exclusion'])
+        kinds = ['leaf', 'leaf', 'union', 'intersection', 'exclusion']
+        if MIXED_UNIONS and i > 0:
+            kinds.append('mixed')
+        kind = ch.one(kinds)
         if kind == 'leaf':
             return ch.one(leaves)
+        if kind == 'mixed':
+            return _mixed_union(ch, names[:i])
         a, b = expr(i, depth + 1), expr(i, depth + 1)
         if kind == 'union':
             return Union((a, b))
@@ -2949,3 +2988,29 @@ def test_atlassian_world_pool_parity(name, data):
             assert pe.remove_tuple(*raw), f'removal rejected: {raw}'
     finally:
         pe.close()
+
+
+def test_schema_asts_draws_the_tk322_mixed_unions():
+    """TK322: the sweep draws a flat union mixing a Direct with a computed arm and/or a
+    TTU arm (the OpenFGA `[user] or owner or editor from parent` idiom), including the
+    userset-bearing Direct. The signatures come from ``scripts/tk322_mixed_union_census.py``
+    (single source: the census and this pin read one function).
+
+    SABOTAGE (observed 2026-12-10): ``MIXED_UNIONS = False`` (the literal pre-TK322 draw)
+    -> the census prints 0 for all seven signatures on both generators and this test fails
+    with ``AssertionError: 180 draws never drew ['U(C,D{u},T)', 'U(C,D{s,u},T)', 'U(C,D{s,u,w},T)', 'U(C,D{s,u})', 'U(C,D{s},T)', 'U(D{s,u},T)', 'U(C,D{s,u,w})']`` (see
+    ``docs/tk322-mixed-unions-2026-12-10.md`` for the literal output)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    from tk322_mixed_union_census import TARGETS, signature
+    seen = {}
+    total = 0
+    for ast in _sweep_schema_asts():
+        total += 1
+        for e in ast.values():
+            sig = signature(e)
+            if sig:
+                seen[sig] = seen.get(sig, 0) + 1
+    missing = [t for t in TARGETS if t not in seen]
+    assert not missing, f'{total} draws never drew {missing}'

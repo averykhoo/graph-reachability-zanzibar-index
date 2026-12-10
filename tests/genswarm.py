@@ -424,6 +424,10 @@ _BASE_DIRECTS_WC = (Restriction('user', '...', False), Restriction('user', '...'
 _BASE_DIRECTS_STAR = (Restriction('user', '...', True),)
 
 
+# TK322: the sabotage knob for the mixed-union arm (see tests/test_hypothesis.py::MIXED_UNIONS).
+MIXED_UNIONS = True
+
+
 @st.composite
 def swarm_schema_asts(draw, sw=None):
     """Relations on ``doc`` in topo order, with ``parent`` (the TTU tupleset) inserted at
@@ -478,9 +482,29 @@ def swarm_schema_asts(draw, sw=None):
         # there is a parse refusal, which `witness` still proves live.
         kinds = (['leaf', 'union'] if tupleset
                  else ['leaf', 'leaf', 'union', 'intersection', 'exclusion'])
+        # TK322: a flat Direct + Computed (+ TTU) union, the OpenFGA `[user] or owner or
+        # editor from parent` idiom; gated on the arms' own switches.
+        if (MIXED_UNIONS and not tupleset and i > 0
+                and 'body_computed' in sw and 'body_ttu' in sw):
+            kinds += ['mixed', 'mixed']
         kind = draw(st.sampled_from(kinds))
         if kind == 'leaf':
             return draw(leaf)
+        if kind == 'mixed':
+            has_t = draw(st.booleans())
+            has_u = 'body_userset' in sw and draw(st.booleans())
+            has_c = (not has_t) or draw(st.booleans())
+            rs = tuple(draw(st.sampled_from([_BASE_DIRECTS_PLAIN, _BASE_DIRECTS_WC])))
+            if has_u and draw(st.integers(min_value=0, max_value=3)) == 0:
+                rs = ()                    # `[doc#r]` alone: the D{s} signature
+            if has_u:
+                rs += (Restriction('doc', draw(st.sampled_from(names[:i])), False),)
+            arms = [Direct(rs)]
+            if has_c:
+                arms.append(Computed(draw(st.sampled_from(names[:i]))))
+            if has_t:
+                arms.append(TTU(draw(st.sampled_from(names[:i])), 'parent'))
+            return Union(tuple(arms))
         a, b = expr(i, depth + 1, tupleset=tupleset), expr(i, depth + 1, tupleset=tupleset)
         if kind == 'union':
             return Union((a, b))
