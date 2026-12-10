@@ -152,7 +152,7 @@ Design: `docs/decisions/DEC-16-tk-185-step-4-reads-refuse-an-undeclared-type.md`
 
 **What changed.** The rule the `## 2026-10-14 — TK138` entry describes is now applied in all
 four corners in one change set: the oracle (`tests/oracle.py::Oracle.check.sat`, one
-disjunct), the set engine (`src/zanzibar/setengine/engine.py::SetEngine.check.sat`, its
+disjunct), the set engine (`src/zanzibar/setengine/engine.py::SetEngine._check_eval.sat`, its
 twin), the graph index, and the Lean models. For a concrete userset subject `s = T:o#r_s`
 at a declared node `(T', o', r)`: `member(s) = (s == T':o'#r) or eval(rewrite(r), s)`, the
 self term outside the rewrite. `tests/test_tk138_userset_self_relation.py` now pins
@@ -1238,7 +1238,7 @@ divergences) found **exactly these two causes**, so the family is closed at two.
 The `n.wildcard == ''` clause was **not** deleted — the entry below records both dead ends,
 and both were re-confirmed before starting. The star parent is now *represented*, mirroring
 the semantics the oracle (`tests/oracle.py::Oracle.check.ttu_leaf`, the `pn == '*'` arm) and
-the set engine (`src/zanzibar/setengine/engine.py::SetEngine.check.ttu_leaf` /
+the set engine (`src/zanzibar/setengine/engine.py::SetEngine._check_eval.ttu_leaf` /
 `::SetEngine.expand.ttu_expand`) already implement and have always
 agreed on. A stored `T:*` tupleset tuple contributes **two things, not one**:
 

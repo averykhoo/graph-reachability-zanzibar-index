@@ -252,7 +252,7 @@ parser and the ORACLE would become the only reader of its own parse.
 | `Spec/Semantics.lean::evalE`/`::sem` (fuel `fuelBound`, multiplicative) | the oracle's recursive evaluation | `tests/oracle.py::Oracle.check.sat` / `::Oracle.check.sat_expr`. ⚠ **TK144 (2026-10-17):** `sat` now ORs OpenFGA's self disjunct ahead of `sat_expr`, so the oracle realises `semR` (the `Spec/SelfRelation.lean` row below), not `sem`. `sat_expr` is still `evalE`, and on a bare or star subject the oracle still answers `sem` (`Spec/SelfRelation.lean::semR_eq_sem_of_not_userset`) |
 | `Spec/WellDef.lean::sem_fuel_stable` (T0a), `Spec/Stratify.lean::stratify_*` (T0b) | fuel-independence; stratification = no derived cycle | `src/zanzibar/schema/boolean.py::compile_boolean_schema` → `::_stratify`, raising `src/zanzibar/schema/errors.py::CyclicDerivedDependency` (a `ValueError` subclass). **Since `TK-312` (2026-12-08) the shipped `_stratify` accepts a positive recursive SCC and refuses only recursion through `but not`, so `stratify_*` describes a stricter compiler than the code on recursive schemas; the shape is outside `W4Fragment` and the gap is declared in §7.1 (the 2026-12-08 entry)** |
 | `Spec/Confine.lean::StoreDeclared` | the **type-restriction clause** of write admission, carried as a PREMISE (not an algorithm twin) | `src/zanzibar/setengine/engine.py::SetEngine._validate` step (2) |
-| **`Spec/SelfRelation.lean::semR`** / `::stepR` / `::semAuxR` / `::selfHit` (TK144, 2026-10-17) | **THE SPEC since TK144**: `step` plus OpenFGA's implicit userset self-relation, the disjunct OUTSIDE the rewrite (D2: the disjunct form) | `tests/oracle.py::Oracle.check.sat` (the disjunct `subject[2] != '...' and subject[1] != '*' and subject == key`); its set-engine twin `src/zanzibar/setengine/engine.py::SetEngine.check.sat` |
+| **`Spec/SelfRelation.lean::semR`** / `::stepR` / `::semAuxR` / `::selfHit` (TK144, 2026-10-17) | **THE SPEC since TK144**: `step` plus OpenFGA's implicit userset self-relation, the disjunct OUTSIDE the rewrite (D2: the disjunct form) | `tests/oracle.py::Oracle.check.sat` (the disjunct `subject[2] != '...' and subject[1] != '*' and subject == key`); its set-engine twin `src/zanzibar/setengine/engine.py::SetEngine._check_eval.sat` |
 | `Spec/SelfRelation.lean::semR_fuel_stable` (T0a for `semR`), `::semR_eq_sem_of_not_userset` (B1) | fuel-independence of the spec (C7 settled: the same `fuelBound`); on a bare or star subject `semR = sem` | the stratification refusal of the `sem_fuel_stable` row; B1 is the guard `subject[2] != '...' and subject[1] != '*'` |
 
 **Since TK144 (2026-10-17) `sem` is the NON-reflexive base, not the spec.** No Python
@@ -291,10 +291,10 @@ asserted an algorithm-twin relationship that **does not hold**:
   recursion** — agreement with the memoized engine is asserted by conformance,
   not by matching control flow"*. **The Lean file declared this; this table did
   not.**
-* Python's `SetEngine.check` is a **short-circuiting boolean DFS** with a
-  Tarjan-lowlink memo (`src/zanzibar/setengine/engine.py::SetEngine.check.sat`,
-  `::SetEngine.check.sat_expr`, `::SetEngine.check.direct_leaf`,
-  `::SetEngine.check.member_via_usersets`, `::SetEngine.check.ttu_leaf`). It
+* Python's `SetEngine.check` (its evaluator, since TK-228, is `src/zanzibar/setengine/engine.py::SetEngine._check_eval`, which `check` calls with no shared memo) is a **short-circuiting boolean DFS** with a
+  Tarjan-lowlink memo (`src/zanzibar/setengine/engine.py::SetEngine._check_eval.sat`,
+  `::SetEngine._check_eval.sat_expr`, `::SetEngine._check_eval.direct_leaf`,
+  `::SetEngine._check_eval.member_via_usersets`, `::SetEngine._check_eval.ttu_leaf`). It
   never materializes a `MemberSet` at all.
 * The Python function that *is* the shape twin of the Lean definition is
   **`SetEngine.expand`** — same set-at-a-time algebra, same `union`/`intersect`/
@@ -2118,6 +2118,35 @@ no-Lean-impact change, not perf only.)*
   walk seed skipped uninterned userset subjects whose reachability is a
   from-chain star identity. Both are candidate-generation completeness fixes on
   an unmodeled surface.
+* **TK-228 (2026-12-10) - set-engine forward `lookup` shares one memo across its checks
+  (`src/zanzibar/setengine/engine.py::SetEngine.lookup`, `::SetEngine._lookup`,
+  `::SetEngine._lookup_check`, `::SetEngine._check_eval`).** Same disposition as N17: forward
+  `lookup` is unmodeled (no Lean definition describes its candidate generation), and the change is
+  confined to it. Before, every confirming `check` of a lookup (the marker loop, the exclusion
+  probe, the implicit-key checks, the walk's per-candidate check) built a fresh `memo` and
+  `inst_memo`; now they share one `_LookupShared` per `lookup` call, so a sub-chain a candidate
+  reaches is evaluated once. The answers `check` gives are unchanged, so no Lean definition moves:
+  `SetEngineModel.check` is still answer-for-answer with `SetEngine.check`, whose evaluator closures
+  moved from `SetEngine.check.*` to `SetEngine._check_eval.*` (the anchors above were renamed with
+  them; the public `check` passes no shared object and keeps its fresh memo per call).
+  **What keeps it sound** is the promotion rule, the part of this that is NOT a Lean fact: a frame
+  is promoted to the shared memo only when nothing in its whole subtree was an in-stack hit or a
+  hit in the call-local memo (a `taint` counter in `::SetEngine._check_eval`, fresh per check).
+  The naive shared memo promotes every frame the lowlink guard memoizes, including the root of its
+  own cycle, whose answer is relative to THAT root; the audit's counterexample (R6-1,
+  `x: [user] but not y`, `y: [user] but not x`) then answers `check(u, y, d)` True where a fresh
+  check says False. Both parsers refuse that shape (ASK-1) and recursion through `but not`
+  (`src/zanzibar/schema/parser.py::_validate_stratified_negation`), so every ADMITTED cycle is
+  positive; positive stored TTU parent cycles ARE admitted (boolean schemas) and DO fire the
+  rule (`unpromoted > 0`, pinned by
+  `tests/test_tk228_lookup_shared_memo.py::test_admitted_ttu_cycle_fires_the_rule`), but in a
+  positive cycle the cycle-broken answer equals the fresh one, so the rule does not change an
+  answer today: it is a fail-closed belt for a reachable negative cycle, pinned on a
+  hand-poked cyclic AST by `::test_cyclic_ast_stays_call_local` and, for the call-local-hit
+  half, by `::test_call_local_hit_blocks_promotion`, with
+  `::test_shared_lookup_equals_fresh_sweep` showing walk == per-candidate sweep on the fixed
+  (cycle-free) corpora. Plan, measurement
+  and result: `docs/tk228-lookup-measurement-2026-12-09.md`.
 * **P12a/P12b — composition write-path round-trip elision
   (`src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store`, `src/zanzibar/store/`,
   2026-07-14).** Both below the model's abstraction; no Lean def describes them.

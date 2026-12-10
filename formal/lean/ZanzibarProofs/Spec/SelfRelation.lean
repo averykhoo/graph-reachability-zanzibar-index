@@ -41,7 +41,7 @@ def selfHit (subject : SubjectRef) (otype oname rel : String) : Bool :=
 
 /-- `step` with OpenFGA's self-relation: at a DECLARED node the concrete userset subject
     equal to the node is a member, outside the rewrite (`tests/oracle.py::Oracle.check.sat`,
-    `src/zanzibar/setengine/engine.py::SetEngine.check.sat`). An undeclared relation is
+    `src/zanzibar/setengine/engine.py::SetEngine._check_eval.sat`). An undeclared relation is
     `false`, exactly as in `step`. -/
 def stepR (S : Schema) (subject : SubjectRef) (T : Store) (q : Query)
     (rec : Rec) (otype oname rel : String) : Bool :=

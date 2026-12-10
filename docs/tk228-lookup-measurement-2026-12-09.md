@@ -1,11 +1,19 @@
 # TK-228: set-engine `lookup` redundant check work, measurement plan (2026-12-09)
 
 Status: ACTIVE-PLAN (docs/README.md §3). MEASURED 2026-12-10 (session 2026-12-09b, section 6): the result is in 6.4 and 6b,
-the follow-up row is proposed in 6c. (Prep text below this line, left as written: the smoke numbers it mentions were superseded by section 6.) Nothing in `src/` was changed.
+the follow-up row is proposed in 6c. (Prep text below this line, left as written: the smoke numbers it mentions were superseded by section 6.) Nothing in `src/` was changed. BUILT 2026-12-10: see section 8 (the per-lookup shared memo is in src/, uncommitted).
 
 Provenance labels: READ = a file or output read first-hand this session; REASONED = my inference; UNVERIFIED =
 carried from a source I did not re-check; SMOKE = produced by the harness on a tiny world under load, proves the
 harness runs and nothing else.
+
+## Fix round 1 (2026-12-10, session 2026-12-10a; answering the independent verifier of the TK-228 build, `.scratch/2026-12-10a/tk-228-verify-1.md`)
+
+CORRECTION to every earlier line of this doc (sections 3, 5, 6b, 8.1, 8.3) and to the build's code comments that say no in-stack hit is reachable on an admitted schema and store, that the promotion rule never fires there, or that `unpromoted` is always zero: that is FALSE. READ (verifier probe `.scratch/2026-12-10a/tk228v/ttu_probe4.py`, re-pinned by `tests/test_tk228_lookup_shared_memo.py::test_admitted_ttu_cycle_fires_the_rule`): a stored TTU parent cycle on a boolean schema is admitted and `lookup` then reports `unpromoted > 0`. What is true: ASK-1 refuses reference cycles in the SCHEMA, and recursion through `but not` is refused at parse (`src/zanzibar/schema/parser.py::_validate_stratified_negation`, 'recursion through negation'), so every ADMITTED cycle is positive. In a positive cycle the cycle-broken answer equals the fresh one, so even the naive shared memo gave 0 mismatches in the verifier's fuzz (48,960 comparisons, 3 boolean schemas with stored TTU cycles, both `SetOps`, 40 seeds, random key orders; `.scratch/2026-12-10a/tk228v/fuzz_cycles.py`, READ by the verifier). So the rule is a fail-closed belt that keeps the memo sound should a negative cycle ever become reachable; it is not what keeps today's answers right. Section 8 carries the corrected statements in place.
+
+Other fixes this round: `test_shared_memo_is_per_lookup` made real (it was vacuous); a test for the call-local-memo-hit half of the rule (`::test_call_local_hit_blocks_promotion`); the renamed closures' stale anchors (`SetEngine.check.sat` / `.ttu_leaf`) retargeted to `SetEngine._check_eval.*` in `docs/spec-deviations.md` (two lines), `formal/lean/ZanzibarProofs/SetEngine/SelfRelation.lean` and `formal/lean/ZanzibarProofs/Spec/SelfRelation.lean` (comments only); the dead `s_pred` in `SetEngine.lookup` removed.
+
+Fix round 2 (2026-12-10): the plan-section mentions of `SetEngine.check.sat` below (about lines 151, 162, 328) are pre-build text; the live anchor is `SetEngine._check_eval.sat`. The long lookup-reaching modules were run in round 2 (results in section 8, last bullet).
 
 ## Round 4 fixes (2026-12-10, session 2026-12-09b; answering `docs/tk-228-verify-2026-12-09.md` round 3)
 
@@ -350,3 +358,69 @@ three-relation pin. (8) 6c carries a "Still owed (DEC-37)" paragraph. Nothing in
 (2) The cycle-taint design is restated after ASK-1: both parsers refuse the audit's pair and `_validate_stratified_negation` refuses it through stored tuples, TK-320 (DEC-29) removes the ruleset-less engine; TK-228a step 1 establishes whether any in-stack hit is reachable,
 else the design is a shared memo plus a fail-closed assertion; round 1's `P: x` pin withdrawn (section 3 limit 1, section 5, 6b items 1, 2 and 5, 6c (a)-(b)). (3) Harness depth guard `W > checks` added and seen to fail under `rootonly` (section 3 item 4c); item 4b updated with the `U=51 < 680` result. (4) 6.4 item 3 range qualified.
 Nothing in `src/`, the jsonl results, floors or goldens changed.
+
+## 8. BUILD (2026-12-10, session 2026-12-10a): the per-lookup shared memo landed in `src/`, UNCOMMITTED pending a verifier
+
+Provenance: READ = a command output or file read first-hand this session; REASONED = my inference; UNVERIFIED = not checked.
+The measurements below were taken on a LOADED machine (other agents were running pytest, gates and audio jobs the whole time; the DEC-37 yardstick
+read 365-632 us in these runs against 67-88 us in section 6.1), so read absolute seconds as inflated and read only the paired ratios.
+
+### 8.1 Step 1 (does the taint machinery earn its keep?) - answer (corrected in fix round 1): the rule fires on admitted TTU cycles but never changes an answer there; it stays as a fail-closed belt
+
+- READ: `src/zanzibar/setengine/engine.py::SetEngine._lookup` run with a `_LookupShared` (`benchmarks/tk228_lookup_measure.py` pass `s`) on the three recorded worlds (Jira open f=0.01, Confluence f=0.01, Jira d=3; none has a cycle), 15 subjects:
+  `shared_unpromoted` = 0 on every subject, and `shared_promoted` = `shared_memo_keys` = U of section 6.2 (s3: 41839, 89966, 92388, 99732, 107104; s5: 43379, 44307, 45018, 44720, 47281;
+  s7: 39044, 100923, 103910, 100894, 102747). That is the measured U of the hook pass, reproduced by an independent mechanism: every key evaluated is promoted, none is held call-local, i.e. no in-stack hit and no call-local memo hit occurred on these cycle-free worlds
+  (`benchmarks/results/tk228_lookup_2026-12-10_after_s{3,5,7}.jsonl`).
+- READ: `tests/test_tk228_lookup_shared_memo.py::test_shared_lookup_equals_fresh_sweep`, 16 parametrizations (four corpora x both `SetOps` x two seeds, 25 random add/remove steps each, every subject candidate each step): `shared.unpromoted == 0` after every lookup and walk == `_lookup_sweep` (whose checks use the public `check`, a fresh memo each). These corpora have no stored cycle.
+- READ (verifier probe, re-pinned by `::test_admitted_ttu_cycle_fires_the_rule`, both `SetOps`): an ADMITTED stored TTU parent cycle (`folder b parent a`, `a parent b`, `w parent a`, `u viewer w`; boolean schema) gives `promoted 9 unpromoted 2`; every shared answer equals a fresh `check` in three key orders and the lookup equals the sweep.
+- REASONED, corrected: the earlier text here said the cycles that make the rule fire are refused at admission, so it is dead code. Only the NEGATIVE ones are (ASK-1 for schema reference cycles, `_validate_stratified_negation` for recursion through `but not`); positive stored TTU cycles are admitted and fire the rule. There the naive memo is harmless too (verifier fuzz, fix round 1 above), so the rule does not change an answer today. I kept it, as a single integer `taint` in `SetEngine._check_eval`, rather than deleting it or asserting: it is 6 lines, costs one integer add per in-stack or call-local hit, and a future relaxation of the refusals (a reachable negative cycle) then degrades to the old per-check memo for the affected frames instead of returning a root-relative answer. Hot-path cost of the extra checks: inside the lookup times below (not separately measured, REASONED negligible against the 3x gain).
+- The verifier's descendant-rooted-cycle gap (section 5): the counter is not reset when a frame exits, it is compared across the frame's whole subtree (`taint == taint_in`), so a cycle rooted at a descendant also keeps the ancestors call-local. READ since fix round 1: `::test_call_local_hit_blocks_promotion` and `::test_admitted_ttu_cycle_fires_the_rule` drive cycles rooted below the checked key (`r` over `a`<->`b`), and `::test_cyclic_ast_stays_call_local` the audit's pair.
+
+### 8.2 What changed (READ, `git diff src/zanzibar/setengine/engine.py`)
+
+`SetEngine.check` keeps its validation and calls `SetEngine._check_eval(None, ...)`, which holds the unchanged closures (`sat`, `sat_expr`, `direct_leaf`, `member_via_usersets`, `ttu_leaf`, moved from `SetEngine.check.*` to `SetEngine._check_eval.*`; the anchors in
+`formal/CORRESPONDENCE.md` were renamed and `formal/correspondence_anchor_pin.txt` regenerated after re-reading rows 278 and 280). `lookup` validates the subject once and calls `SetEngine._lookup(..., _LookupShared())`; every confirming check inside it goes through
+`SetEngine._lookup_check(shared, ...)`, which keeps the per-call `refuse_undeclared_object` and shares `shared.memo` and `shared.inst_memo`. The promotion rule is `taint == taint_in` at a frame that the lowlink guard would memoize. The public `check` and `expand` are unchanged.
+`lookup` no longer calls `self.check`, so the harness's `t1` and `c` passes (which patch `SetEngine.check`) measure nothing on this engine: they are the pre-TK-228 instruments, kept for the baseline, and `lookup_check_sites()` returns `{}` now.
+
+### 8.3 Equivalence evidence (READ, exit codes from files under `.scratch/2026-12-10a/`)
+
+- `tests/test_tk228_lookup_shared_memo.py`: 21 passed after fix round 1 (18 before). Sabotage (naive shared memo: `if shared is not None and taint == taint_in:` -> `if shared is not None:`): `test_cyclic_ast_stays_call_local` RED with `AssertionError: ('y', {'x': False, 'y': True}, {'x': False, 'y': False})`, `1 failed, 17 passed`, the audit's counterexample reproduced; restored, `18 passed`. The differential test stays green under that sabotage by design (its corpora have no cycle), so the cyclic test guards the rule on the hand-built AST. Fix round 1 sabotages, one at a time on `SetEngine._check_eval.sat`, each restored (engine.py sha256 equal before and after, `.scratch/2026-12-10a/tk228_fix1_sab.log`, `tk228_fix1_sab2.log`): (a) drop the `taint += 1` on a call-local memo hit: `::test_call_local_hit_blocks_promotion` RED, `AssertionError: {('folder', 'c', 'viewer'): False}`, 1 failed 19 passed (the verifier found this half UNGUARDED; it is guarded now, by memo contents and counters, because answers cannot show it: every admitted cycle is positive); (b) drop the in-stack `taint += 1`: `::test_cyclic_ast_stays_call_local` RED with the audit's `('y', {'x': False, 'y': True}, {'x': False, 'y': False})`, and `::test_admitted_ttu_cycle_fires_the_rule` RED, `the admitted TTU cycle did not reach an in-stack hit` (2 failed, both `SetOps`); (c) `lookup` reusing one `_LookupShared` kept on the engine: `::test_shared_memo_is_per_lookup` RED, `assert 1 not in {1}`, 1 failed 20 passed.
+- Per-file runs of every test module that reaches `SetEngine.lookup` (list in `.scratch/2026-12-10a/lookupfiles.txt`; status in `.scratch/2026-12-10a/tests.status`): the builder's recorded run (`.scratch/2026-12-10a/tests.status`, one line per module, each rc=0, e.g. `tests/test_lookup_oracle.py rc=0 55 passed`, `tests/test_hypothesis.py rc=0 42 passed`, `tests/test_lookup_hypothesis.py rc=0 18 passed`, `tests/test_tk126_ttu_target_name_collision.py rc=0 58 passed`) is READ by the verifier only for two modules; the rest is UNVERIFIED by a second agent until the integration gate (8.6) runs.
+
+### 8.4 Before/after (READ, `benchmarks/results/tk228_lookup_2026-12-10_*.jsonl`; `--passes t0` (+ `s`), `--reps 3`, medians, one subject per label)
+
+PAIRED, Jira open f=0.01 (s3 world), the old engine run from a copy of HEAD's `src/` (`PYTHONPATH=.scratch/2026-12-10a/src_before`) alternating with the new one, two rounds, same load conditions to the extent a shared laptop allows:
+
+| subject | before r1 | after r1 | before r2 | after r2 | speed-up r1 / r2 |
+|---|---|---|---|---|---|
+| ghost (813 raw ids) | 4.24 s | 2.38 s | 4.89 s | 2.28 s | 1.8x / 2.1x |
+| groupless (22117) | 15.39 | 6.38 | 20.46 | 4.87 | 2.4x / 4.2x |
+| typical (24121) | 17.24 | 7.38 | 22.09 | 5.74 | 2.3x / 3.8x |
+| nested (30998) | 19.46 | 6.44 | 22.22 | 5.73 | 3.0x / 3.9x |
+| heavy (38090) | 22.93 | 6.76 | 22.30 | 5.96 | 3.4x / 3.7x |
+
+So about 2.3-4.2x on non-ghost Jira subjects (2x on the ghost): the section 6b evaluation-weighted estimate for this world was 3.2-4.5x (0.69-0.78 saving), so the result lands at or just below its low end, which is what the 6b "realistic expectation of about half the estimate's gain" (UNVERIFIED then) did not forecast; read it as consistent with the estimate. The spread between rounds (2.4x vs 4.2x on groupless) is load noise, not a property of the change.
+
+UNPAIRED (before and after in two different load periods, so INDICATIVE ONLY; the before runs were the slower, loaded ones), `after` is `--passes t0,s`:
+
+| world | before T0 (s) | after T0 (s) |
+|---|---|---|
+| s5 Confluence f=0.01, five subjects | 28.7-33.0 | 2.46-2.92 |
+| s7 Jira d=3 f=0.01, four non-ghost subjects | 74-99 | 4.36-4.49 |
+
+These ratios (about 11-13x and 17-22x) are larger than the paired Jira ones and larger than section 6b's estimate (7-8x and 9-12x); the load difference between the two periods inflates them. Against the quiet section 6 timings of 2026-12-10 (Confluence 5.1-6.5 s, d=3 12-13 s) the after runs are 2.0-2.5x and 2.7-2.9x. REASONED: the true speed-up on a quiet machine is somewhere between those two readings; UNVERIFIED until a quiet re-run.
+
+### 8.5 DEC-37 yardstick (the owner has NOT ruled on the multiple; nothing here claims it accepted)
+
+Per raw id, after the change: 0.16-0.31 ms (Jira f=0.01 non-ghost, paired runs, loaded; 0.135-0.163 ms on Confluence and d=3 in the unpaired after runs). Against the quiet yardstick of section 6.1 (about 75 us per primary-key SELECT) that is about 2.1-4.1 yardstick queries per returned id on Jira and 1.8-2.2 on Confluence and d=3; against the loaded same-run yardsticks
+(365-564 us) it is 0.2-0.5, which is not a fair reading (the yardstick inflated with the load, the set engine's in-memory lookup less so). The proposed bar of <=1 yardstick query per id is therefore NOT met by this change on the quiet yardstick (it would be on the loaded one by accident), and a ghost still costs 2.8-2.9 ms per raw id (about 37-39 yardsticks).
+The cost stays linear in result size; a paged lookup (an owner API decision) is the only thing that bounds it.
+
+### 8.6 Still owed / next
+
+- The full gate (`lean` among the phases: CORRESPONDENCE.md and the anchor pin changed) is the integration agent's, not run here. `python formal/conformance/anchor_check.py` (rc=0, 885 anchors resolved) and `formal/conformance/claim_rot.py --check` (rc=0 after `--generate`) were run here.
+- A quiet re-run of s3/s5/s7 with `--reps 3` would settle the unpaired ratios.
+- Owner question, unchanged: the DEC-37 multiple.
+
+- **Fix round 2 long-module run (2026-12-10, first-hand READ, `.scratch/2026-12-10a/f2/summary.txt`, one module per command, rc without a pipe).** With the TK-228 shared memo in `SetEngine._check_eval.sat` / `SetEngine.lookup`, all rc=0: `tests/test_tk155_store_expand.py` 14 passed; `tests/test_lookup_hypothesis.py` 18 passed (18m34s); `tests/test_tk156_lookup_filter.py` 10 passed; `tests/test_parity_engine.py` 19 passed; `tests/test_tk126_ttu_target_name_collision.py` 58 passed; `tests/test_matrix.py` 17 passed; `tests/test_lookup_oracle.py` 55 passed; `tests/test_hypothesis.py` 42 passed (carries TK-322's edits too). Not the full `verify.sh` gate; the integration agent owns that.

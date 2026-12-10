@@ -171,6 +171,19 @@ def measure_subject(be, label: str, user: str, passes: str, log: Log, obj: str, 
         rec['markers'] = len(res.markers)
         rec['lookup_over_ref'] = round(rec['t0_lookup_s'] / ref_p50_s) if ref_p50_s else None
         rec['ms_per_result'] = round(rec['t0_lookup_s'] * 1000 / max(1, rec['raw_size']), 4)
+    # S (TK-228 build, 2026-12-10): step 1 and the memo's own counters. Runs ``SetEngine._lookup`` with a
+    # ``_LookupShared`` and reads what it promoted (clean frames) and what it kept call-local
+    # (``unpromoted``: a frame whose subtree met an in-stack hit or a call-local memo hit). ``unpromoted`` == 0
+    # on a world means no in-stack or call-local hit happened there (these three worlds have no cycle), so the
+    # taint rule did not fire. It DOES fire on an admitted stored TTU parent cycle (tests/test_tk228_lookup_shared_memo.py).
+    if 's' in passes:
+        from zanzibar.setengine.engine import _LookupShared
+        gc.collect()
+        shared = _LookupShared()
+        t0 = time.perf_counter()
+        be._lookup('...', 'user', user, shared)
+        rec.update(s_lookup_s=round(time.perf_counter() - t0, 4), shared_promoted=shared.promoted,
+                   shared_unpromoted=shared.unpromoted, shared_memo_keys=len(shared.memo))
     # T1: timing wrapper
     if 't1' in passes:
         runs = []
@@ -245,7 +258,7 @@ def main() -> int:
     p.add_argument('--group-depth', type=int, default=0, dest='group_depth')
     p.add_argument('--seed', type=int, default=20261206)
     p.add_argument('--users', type=int, default=1000)
-    p.add_argument('--passes', default='t0,t1,c', help='comma list of t0,t1,c (c is the slow hook pass)')
+    p.add_argument('--passes', default='t0,t1,c', help='comma list of t0,t1,c,s (c is the slow hook pass; s is the TK-228 shared-memo counters, needs the post-TK-228 engine)')
     p.add_argument('--c-passes-per-label', type=int, default=1, dest='c_per_label',
                    help='run the slow hook pass for the first N subjects of each label only')
     p.add_argument('--per-label', type=int, default=0, dest='per_label',

@@ -360,6 +360,33 @@ def _drive(gen):
         value = None
 
 
+class _LookupShared:
+    """TK-228: the memo ONE ``lookup`` shares across all its checks (never across lookups: the
+    interner is stable only within one read, N7, and the subject is fixed per lookup).
+
+    ``memo`` holds only CLEAN ``sat`` answers: a frame is promoted here only when its whole
+    subtree saw no in-stack hit and no call-local memo hit, so the value is root-independent
+    (the audit's refuted naive shared memo promoted root-of-cycle entries, which are the
+    cycle-broken answer relative to THEIR root; docs/perf-round6-audit-2026-08.md R6-1).
+    ``unpromoted`` counts frames the lowlink guard memoized call-locally instead. It is NOT zero
+    on every admitted state: a stored TTU parent cycle (folder b parent a, a parent b, w parent a)
+    is admitted, reaches an in-stack hit, and gives ``unpromoted > 0``
+    (``tests/test_tk228_lookup_shared_memo.py::test_admitted_ttu_cycle_fires_the_rule``). The
+    rule is a fail-closed belt there, not what keeps answers right: recursion through
+    ``but not`` is refused at parse (``_validate_stratified_negation``), so every admitted cycle
+    is positive, and a cycle-broken answer in a positive cycle equals the fresh one (a 48,960-
+    comparison fuzz found 0 mismatches even with the naive memo; docs/tk228-lookup-measurement-
+    2026-12-09.md 8.1). The rule matters only if a negative cycle ever becomes reachable (the
+    hand-built cyclic AST test). ``promoted`` counts promotions."""
+    __slots__ = ('memo', 'inst_memo', 'promoted', 'unpromoted')
+
+    def __init__(self) -> None:
+        self.memo: dict[tuple[str, str, str], bool] = {}
+        self.inst_memo: dict[str, set[str]] = {}
+        self.promoted = 0
+        self.unpromoted = 0
+
+
 @dataclass(eq=True)
 class SetLookupResult:
     """What ``SetEngine.lookup`` / ``lookup_reverse`` return: concrete result ids plus
@@ -1518,10 +1545,27 @@ class SetEngine:
                                   s_type, s_name, (relation, o_type, o_name))
         refuse_undeclared_object(self._declared, 'check', o_type, relation)
         s_pred = _norm_pred(subject_predicate)
+        return self._check_eval(None, s_pred, s_type, s_name, relation, o_type, o_name)
+
+    def _lookup_check(self, shared: '_LookupShared', s_pred, s_type: str, s_name: str,
+                      relation: str, o_type: str, o_name: str) -> bool:
+        """``check`` for ``lookup``'s own calls (TK-228): same answer, but the memo and the
+        instance cache are the lookup's ``shared`` object. The subject was validated once by
+        ``lookup``; the object refusal stays per call, as ``check`` has it."""
+        refuse_undeclared_object(self._declared, 'check', o_type, relation)
+        return self._check_eval(shared, s_pred, s_type, s_name, relation, o_type, o_name)
+
+    def _check_eval(self, shared: '_LookupShared | None', s_pred, s_type: str, s_name: str,
+                    relation: str, o_type: str, o_name: str) -> bool:
         subject = (s_type, s_name, s_pred)
         memo: dict[tuple[str, str, str], bool] = {}
-        inst_memo: dict[str, set[str]] = {}             # N7: per-eval _instances_of_type cache
+        inst_memo: dict[str, set[str]] = {} if shared is None else shared.inst_memo   # N7
         stack: dict[tuple[str, str, str], int] = {}     # key -> stack depth
+        # TK-228: shared mode only. ``taint`` counts events that make a frame's answer
+        # root-relative: an in-stack hit, or a hit in the call-local memo (which holds only
+        # frames that were NOT promoted). A frame is promoted to ``shared.memo`` iff ``taint``
+        # did not move across its subtree, so a cycle rooted at a DESCENDANT also blocks it.
+        taint = 0
         # Lowlink memo guard (see tests/oracle.py sat, kept in lockstep): a frame
         # whose subtree consulted an in-progress key computed only a provisional
         # answer -- memoizing it would poison non-short-circuiting boolean consumers
@@ -1536,17 +1580,30 @@ class SetEngine:
         # RecursionError.
 
         def sat(ot: str, on: str, rel: str) -> Generator[Any, Any, bool]:
+            nonlocal taint
             key = (ot, on, rel)
+            if shared is not None:
+                cached = shared.memo.get(key)
+                if cached is not None:
+                    return cached
             cached = memo.get(key)
             if cached is not None:
+                if shared is not None:
+                    taint += 1
                 return cached
             if key in stack:
                 low[0] = min(low[0], stack[key])
+                taint += 1
                 return False
             expr = self.ast.get((ot, rel))
             if expr is None:
-                memo[key] = False
+                if shared is not None:
+                    shared.memo[key] = False
+                    shared.promoted += 1
+                else:
+                    memo[key] = False
                 return False
+            taint_in = taint
             depth = len(stack)
             stack[key] = depth
             outer_low, low[0] = low[0], _INF
@@ -1560,7 +1617,13 @@ class SetEngine:
             my_low = low[0]
             del stack[key]
             if my_low >= depth:
-                memo[key] = result
+                if shared is not None and taint == taint_in:
+                    shared.memo[key] = result               # TK-228: clean, root-independent
+                    shared.promoted += 1
+                else:
+                    memo[key] = result
+                    if shared is not None:
+                        shared.unpromoted += 1
                 low[0] = outer_low
             else:
                 low[0] = min(outer_low, my_low)
@@ -2200,10 +2263,16 @@ class SetEngine:
         reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
         refuse_undeclared_subject(self._declared, 'lookup', subject_predicate,  # TK185
                                   subject_type, subject_name)
+        # TK-228: one memo for this lookup's checks (clean frames only, ``_LookupShared``).
+        return self._lookup(subject_predicate, subject_type, subject_name, _LookupShared())
+
+    def _lookup(self, subject_predicate, subject_type: str, subject_name: str,
+                shared: '_LookupShared') -> SetLookupResult:
+        s_type, s_name = subject_type, subject_name
         s_pred = _norm_pred(subject_predicate)
         result = SetLookupResult(id_stamp=self._id_stamp())
         for (t, rel) in self.ast:                          # declared (type, relation)
-            if self.check(s_pred, s_type, s_name, rel, t, '*'):
+            if self._lookup_check(shared, s_pred, s_type, s_name, rel, t, '*'):
                 result.markers.add((t, rel))
                 # TK116: a marker says "every t object", but under `but not` / `and` the
                 # star-object answer can hold while a concrete object is refuted -- a
@@ -2212,7 +2281,7 @@ class SetEngine:
                 # whole candidate set (stars are never in ``ids_of_shape``); an
                 # uninterned object answers as the star does.
                 for oid in self.interner.ids_of_shape.get((t, rel), ()):
-                    if not self.check(s_pred, s_type, s_name, rel, t,
+                    if not self._lookup_check(shared, s_pred, s_type, s_name, rel, t,
                                       self.interner.key(oid)[1]):
                         result.excluded_node_ids.add(oid)
         # Seed from the subject's memberships, addressed by SHAPE via
@@ -2241,7 +2310,7 @@ class SetEngine:
                 if t != s_type:
                     continue
                 rid = self.interner.get(s_type, s_name, rel)
-                if self.check(s_pred, s_type, s_name, rel, s_type, s_name):
+                if self._lookup_check(shared, s_pred, s_type, s_name, rel, s_type, s_name):
                     if rid is not None:
                         result.node_ids.add(rid)
                     else:
@@ -2291,7 +2360,7 @@ class SetEngine:
                                         queue.append(rid)
             if p == '...':
                 continue                    # entity node: not a relation result
-            if not self.check(s_pred, s_type, s_name, p, t, n):
+            if not self._lookup_check(shared, s_pred, s_type, s_name, p, t, n):
                 continue                    # over-approximate candidate refuted (boolean, etc.)
             if n != '*':
                 result.node_ids.add(oid)    # concrete result; star objects carried by markers

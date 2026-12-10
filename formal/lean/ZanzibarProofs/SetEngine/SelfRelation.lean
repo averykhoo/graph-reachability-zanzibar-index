@@ -4,7 +4,7 @@ import ZanzibarProofs.Spec.SelfRelation
 /-!
 # T1 for the spec `semR` — the set-engine model with the self-relation (TK144)
 
-`src/zanzibar/setengine/engine.py::SetEngine.check.sat` applies OpenFGA's implicit userset
+`src/zanzibar/setengine/engine.py::SetEngine._check_eval.sat` applies OpenFGA's implicit userset
 self-relation since TK144 (the oracle's disjunct, statement for statement). The model twin
 is `expandStepR`: at a DECLARED node `(otype, oname, rel)` with a concrete name and a
 non-`BARE` relation, the expansion is the rewrite's `MemberSet` UNIONED with the node's
