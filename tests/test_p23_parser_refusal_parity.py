@@ -39,7 +39,7 @@ the map, sec 4. A first sweep found four oracle twins INERT. Each was subsumed b
 check, and they were deleted (map, sec 4). The fuzz CANNOT see duplicates (a character edit
 cannot copy a line) or `#...`. For those, the named cases below are the only pin.
 
-Sabotage record (TK-309, 2026-12-07; this module claims AC-3 of docs/criteria.md). Mutant, in
+Sabotage record (TK-309, 2026-12-07; this module carried an AC-3 marker until TK-309 removed it: a parse-time refusal is not the build-time refusal AC-3 states, DEC-35). Mutant, in
 process (a pytest plugin, no source file edited): the production parser's `_validate_declared_name`
 becomes a no-op; the oracle twin is untouched. Control (`--hypothesis-seed=0`): this module is
 green. Mutated, `HYPOTHESIS_PROFILE=sabotage pytest tests/test_p23_parser_refusal_parity.py -q
@@ -61,9 +61,6 @@ from sqlmodel import Session, SQLModel, create_engine
 from zanzibar.store import Store
 from tests import oracle as oracle_mod
 from zanzibar.schema import parse_openfga_json, parse_schema_ast
-
-# Criterion AC-3 (docs/criteria.md): both parsers refuse exactly the same schema texts.
-pytestmark = pytest.mark.criterion("AC-3")
 
 _HEAD = ("model\n  schema 1.1\ntype user\ntype group\n  relations\n"
          "    define member: [user]\ntype doc\n  relations\n"

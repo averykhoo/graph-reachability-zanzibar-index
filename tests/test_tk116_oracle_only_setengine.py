@@ -188,6 +188,7 @@ def _refusal(w: Witness) -> BaseException:
     return ei.value
 
 
+@pytest.mark.criterion("AC-3")
 def test_witness_families_are_distinct():
     """Each witness's message names its OWN refusal and no other witness's: one
     family per witness. Without this a witness drifting onto a neighbouring
@@ -219,6 +220,12 @@ def test_every_backend_refuses_every_witness():
     Sabotage record (TK-320, 2026-12-09; claims AC-3 of docs/criteria.md): see
     ``tests/test_tk320_acceptance_parity.py::test_parity_comparator_sees_a_set_engine_that_swallows``
     for the permanent instrument control and the literal observed output.
+
+    AC-3 sabotage (TK-309, 2026-12-10, in-process mutant of ``compiler._reject_object_wildcard_scope``
+    via ``-p`` plugin, no source edit; ``docs/tk309-ac3-claim-2026-12-09.md``): (a) silent no-op,
+    ``tests/test_tk320_acceptance_parity.py::test_every_refusal_witness_is_refused_by_all[owc-on-derived]``
+    FAILED ``- refused / + accepted``; (b) refusal with an empty reason, the same test FAILED
+    ``assert 'no known use yet' in ''``. Unmutated: 6 passed.
     """
     for w in WITNESSES:
         graph = _refusal(w)

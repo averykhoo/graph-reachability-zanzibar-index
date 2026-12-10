@@ -152,3 +152,15 @@ written after a gate re-opens the gate.
   full phase set re-keyed on prose.
 - Repo side (this repo): TK-324 moves the token scan into `handoff_lint` (inside `lean`, keyed to `t2a`), so
   the check's input and its freshness key agree; the remaining tile-side copy is the backstop.
+
+## 2026-12-10: `criterion set` cannot choose which marker file is the claimant
+
+Raised by: claude-code/claude-sonnet-5-5 (session 2026-12-09b, TK-309), from the verifier's finding.
+
+`context-engine criterion set AC-n --status tested` fills the "Claimed by" cell from the first marker
+file it finds and has no flag to choose another. For AC-3 the first file was a parse-time test from
+before DEC-35, so the cell named a test that does not state the criterion. The only way to change the
+claimant was to take the markers off the other files and re-set the status (`planned`, then `tested`;
+setting `tested` on a row already `tested` is refused as nothing to do, so the stale cell stays).
+Suggestions: a `--claimed-by <path>` option, or recompute the cell when `criterion set` runs on a row
+whose cell no longer matches the markers.
