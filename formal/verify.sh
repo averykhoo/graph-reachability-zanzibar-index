@@ -1121,6 +1121,17 @@ run_lean() {
   echo "  definition pin rows: $PINNED_DEFS (floor $MIN_PINNED_DEFS)"
   gate_fact "defs=$PINNED_DEFS"
 
+  # 4a2. CLOSURE-SPLIT pin (TK-103, 2026-12-10). WHICH audited names the HEADLINE theorems
+  # rest on (union dependency closure, formal/probes/tk103_audited_vs_headline_2026-12-10.lean)
+  # versus audited-but-not-load-bearing. A pinned name leaving the closure, or a new audited
+  # name entering it, FAILS until formal/audited_closure.txt is regenerated deliberately.
+  # SABOTAGED 2026-12-10: pin line deleted -> "entered the headline closure"; a root dropped
+  # from the probe -> "left the headline closure"; negative control made a root -> CONTROL FAIL.
+  # The probe roots are also pinned EQUAL to HEADLINE_AUDITS (added name in one list only -> FAIL).
+  # Map: docs/tk103-audited-vs-headline-closure-2026-12-10.md.
+  echo "--- [4a2/7] audited-vs-headline CLOSURE split pin (formal/audited_closure.txt) ---"
+  "$PY" "$REPO_ROOT/formal/conformance/closure_split_pin.py"     || { echo "FAIL: audited-vs-headline closure split pin (see above)"; exit 1; }
+
   # -------------------------------------------------------------------------- #
   # 4d. CORRESPONDENCE.md anchor pin. The model<->code map had NO drift detector:
   # it was rebuilt onto ~349 file::symbol anchors on 2026-07-26, hand-verified
