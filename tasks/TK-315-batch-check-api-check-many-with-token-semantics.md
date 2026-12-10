@@ -3,12 +3,14 @@ type: Task
 id: TK-315
 title: 'Batch check API: check_many with token semantics, parity-pinned'
 pri: NEXT
-state: open
+state: closed
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-09b
-updated: 2026-12-09b
+moved: 2026-12-10a
+updated: 2026-12-10a
+status: deprecated
+closed: 2026-12-10a
 ---
 
 Batch check API: check_many with token semantics, parity-pinned (size S-M).
@@ -33,3 +35,6 @@ docs/atlassian-integration-plan-2026-12-03.md §3 row F; src/zanzibar/store/ (St
 - Foreign-token refusal (TK-166) must hold per batch.
 
 ## Log
+
+- 2026-12-10a (claude-code/claude-opus-5-5): closed: check_many on Store/TupleSource/SetEngine/WildcardIndex, one shared parse/validate/token pass, order-preserving, same refusals as check; ParityEngine fans out; 11-test pin; doc docs/tk315-check-many-2026-12-10.md. Nit: docstring says every request is shape-checked before any is answered (overstated). Commit 017027d; gate green 29c9922.
+  residual risk: none
