@@ -44,6 +44,7 @@ import ZanzibarProofs.GraphIndex.CascadeStrataEnum
 import ZanzibarProofs.GraphIndex.CascadeStrataAssemble
 import ZanzibarProofs.GraphIndex.Correct
 import ZanzibarProofs.GraphIndex.SelfWitness
+import ZanzibarProofs.GraphIndex.TtuDriver
 
 /-!
 # Axiom audit (plan C4)
@@ -2349,5 +2350,29 @@ namespace Zanzibar
 #print axioms SelfWitness.driver_flip
 #print axioms SelfWitness.correct_applies
 #print axioms SelfWitness.vx_flip
+
+/-! ## TK-149 -- the TTU-widened operational driver (`GraphIndex/TtuDriver.lean`): candidate and
+    scheduling sources for a `.ttu` arm inside a derived def, the driver equalities to the proved
+    chain on `ComputedOrDirect` schemas, and the three capstones `Cli.lean` now relies on -/
+#print axioms exprTtus_nil_of_computedOrDirect
+#print axioms ttuCands_nil_of_computedOrDirect
+#print axioms ttuCands_name_ne_star
+#print axioms enumJob2DT_eq_enumJob2D
+#print axioms ttuKeysOf_nil
+#print axioms affectedKeysT_eq_affectedKeys
+#print axioms enumJob2DT_negCands_subset
+#print axioms w3cJobValid_enumJob2DT
+#print axioms cascadeKeysAboveT_eq
+#print axioms enumJobs2AtT_eq_enumJobs2At
+#print axioms enumJobs2R1T_eq
+#print axioms enumJobs2R2T_eq
+#print axioms runCascade2T_eq
+#print axioms cascadeLegT_eq
+#print axioms graphRunAuxT_eq
+#print axioms graphRunOpsAuxT_eq
+#print axioms drainedBT_eq
+#print axioms graphRunT_check_eq_semR
+#print axioms graphRunOpsT_check_eq_semR
+#print axioms graphModeAnswersRT_eq_semR
 
 end Zanzibar

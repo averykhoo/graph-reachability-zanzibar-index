@@ -359,6 +359,16 @@ HEADLINE = [
     "Zanzibar.SelfWitness.driver_flip",
     "Zanzibar.SelfWitness.correct_applies",
     "Zanzibar.SelfWitness.vx_flip",
+    # `TK-149` (2026-12-11) -- `Cli.lean`'s graph modes now run the TTU-widened driver
+    # (`GraphIndex/TtuDriver.lean::graphRunT` / `::graphRunOpsT` / `::drainedBT`). These
+    # capstones NAME the functions the CLI calls, for the reason `graphModeAnswers_eq_sem`
+    # is pinned above: without them the T-driver's bodies sit outside the definition pin.
+    # Deliberately NOT added to `verify.sh::HEADLINE_AUDITS` (PROVISIONAL, spike
+    # claude-code/claude-fable-5-2): that list is the TK-103 closure probe's root set,
+    # and leaving it alone keeps `audited_closure.txt` byte-identical.
+    "Zanzibar.graphRunT_check_eq_semR",
+    "Zanzibar.graphModeAnswersRT_eq_semR",
+    "Zanzibar.graphRunOpsT_check_eq_semR",
 ]
 
 DECL_RE = re.compile(

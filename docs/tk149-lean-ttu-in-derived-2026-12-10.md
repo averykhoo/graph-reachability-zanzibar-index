@@ -2,6 +2,169 @@
 
 **ACTIVE-PLAN, 2026-12-10.** Investigation only (agent, session 2026-12-10a); no file under `src/`, `tests/`, `formal/` was edited.
 Corrections are appended dated at the top, never edited into the body. FROZEN when `TK-149` closes.
+**2026-12-11, correction (claude-code/claude-opus-5-5, implementer; spike by claude-code/claude-fable-5-2): IMPLEMENTED as Plan A', which supersedes §3, §7 and §9.3 where they differ. Read §0 below first; §1-§9 are the 2026-12-10 investigation, kept as written.**
+
+## 0. What landed, and the spike evidence it rests on (2026-12-11)
+
+Labels as in the body: **READ** (`file::symbol` read first-hand), **PROBE** (compiled or run first-hand, by
+the agent named), **REASONED**, **UNVERIFIED**. The spike's scratch files were under
+`.scratch/2026-12-10a/tk149-spike/` (gitignored); everything that matters from them is copied here.
+
+### 0.1 Verdict and design (spike PROBE 2026-12-10 23:02-23:40; implementer READ)
+
+- **Plan A', not Plan A.** A parallel "T" driver, `formal/lean/ZanzibarProofs/GraphIndex/TtuDriver.lean`
+  (21 defs, 20 theorems, no `sorry`), proved EQUAL to the existing driver on every schema whose derived
+  defs are `ComputedOrDirect` (`GraphIndex/TtuDriver.lean::graphRunAuxT_eq`, `::graphRunOpsAuxT_eq`,
+  `::drainedBT_eq`; the only premise is the schema-level `W4Fragment.computedOrDirect`, no induction over
+  reached states). `Cli.lean`'s `graph` and `graph-state` modes call `graphRunT` / `graphRunOpsT` /
+  `drainedBT` (6 sites). NO existing Lean definition, statement or proof changed: `Cascade.lean`,
+  `CascadeStrataEnum.lean`, `Exec.lean` are untouched. Plan A (edit `enumJob2D` in place) is rejected
+  because `CascadeStrataAssemble.lean::enumJobs2At` is hard-wired into `Exec.lean::cascadeLeg`, and the
+  fix also needs `Cascade.lean::affectedKeys` (pinned in `headline_definitions.txt`, `mem_affectedKeys`
+  in `audited_closure.txt`), whose own docstring warns a third append component would perturb every
+  `List.mem_append_left/right` shape in the tree (spike READ).
+- **§1's root cause is HALF the defect (spike PROBE).** Besides the missing candidate source there is a
+  missing SCHEDULING channel. §1's sentence "`Cascade.lean::affectedKeys` already schedules the key from
+  the LEAF delta" holds only when the tuple that lands last is the parent (tupleset) tuple. When the
+  GRANT lands after the parent, the delta's node is the target node (`folder:f1#viewer`), the leaf node
+  is only in its reach cone, and `affectedKeys`' own-key branch reads `d.node` alone (READ). A
+  candidates-only fix (spike v1) left `SlXt`, `SlXtR`, `probe1_order2`, `two_stratum` wrong and, worse,
+  left a STALE public edge after a grant was removed (`remove_grant`): fail-open on remove streams.
+  The two halves land together or not at all.
+- **§3's candidate source (a) is not the twin (spike PROBE + READ).** Two leaf kinds, as Python has them:
+  * pure TTU member (Python plan kind `closure`): `GraphIndex/TtuDriver.lean::ttuLeafConcretes`, the
+    plain star-free nodes reaching the def's TTU-bearing closure leaf node, decoded with `nodeSubj`; twin of
+    `src/zanzibar/graphindex/processor.py::DeltaProcessor._leaf_concretes` kind `closure`. It yields the
+    grantee AND the from-chain userset node `folder:f1#viewer`, hence the public edge and both `upos` rows.
+  * TTU target derived on the parent type (Python kind `derived-ttu`, no leaf index; two of the five
+    TK132 fixtures, `StD` among them): `GraphIndex/TtuDriver.lean::derivedTtuCands`, for every stored
+    concrete parent: the nodes reaching the parent's target node, the parent's residue row
+    (`_derived_leaf_neg_ids` / `_ttu_target_upos_nodes`) and the from-chain subject `(pt, pn, tr)`
+    (`_from_chain_keys`). Star-filtered at the end, so star-freeness is unconditional
+    (`::ttuCands_name_ne_star`).
+  * Scheduling, `GraphIndex/TtuDriver.lean::ttuKeysOf` appended by `::affectedKeysT`: (a) a TTU-bearing
+    closure leaf node in the delta's cone -> its key (Python: the `LeafFamily` own-key arm of
+    `::DeltaProcessor._map_deltas_to_keys` on per-closure-pair outbox rows); (b) the tupleset node of a
+    non-pure member (`tupleset_feeders`); (c) the target node of a non-pure member -> every object whose
+    tupleset node is reached from it (`target_feeders`, `::DeltaProcessor._fan_out` via `'ttu'`).
+- **No audited or headline statement moved (implementer PROBE 2026-12-11, `git diff --numstat` after
+  `bash formal/regen_audit_pin.sh` and `statement_pin.py --generate`):** `audited_theorems.txt` 20 added,
+  0 removed; `headline_statements.txt` 3 added (the three T capstones, appended to
+  `formal/conformance/statement_pin.py::HEADLINE`), 0 removed; `headline_definitions.txt` 23 added (the 21
+  T defs, the `TtuDriver.lean` ambient context, and the existing `Leaf.lean` def `leafNode`, newly
+  reached), 0 removed; `audited_closure.txt` unchanged. `verify.sh::HEADLINE_AUDITS` is untouched: the
+  capstones are statement-pinned but kept out of the TK-103 closure roots (PROVISIONAL, spike actor
+  claude-code/claude-fable-5-2, carried by the implementer).
+
+### 0.2 State probe: Python vs zcli before the fix vs the T-driver (spike PROBE 2026-12-10)
+
+Edge SET and residue rows (P4 empty rows dropped), `extractor.lean_graph_state`'s projection. "v1" =
+candidates only, "v2" = the landed design.
+
+| fixture | shape | zcli before | v1 | v2 (landed) |
+|---|---|---|---|---|
+| `SlXt`, `SlXtR` (TK132) | pure TTU arm, parent tuples before the grant | DIFF (edge + 2 upos rows) | DIFF (edge missing) | EQUAL |
+| `StD` (TK132) | TTU target DERIVED on the parent type | DIFF | DIFF | EQUAL |
+| `D`, `D_nested` (TK132) | pure TTU arm, grant first | DIFF | EQUAL | EQUAL |
+| `probe1_full` (§1 probe 1) | `viewer from parent but not banned` | DIFF | EQUAL | EQUAL |
+| `probe1_order2` | same, parent tuple first | DIFF | DIFF | EQUAL |
+| `attribution` (§1 probe 2) | `(viewer from parent or member) but not banned` | DIFF | EQUAL | EQUAL |
+| `multi_parent` | two parents, one banned grantee | DIFF | EQUAL | EQUAL |
+| `userset_member` | target `[user, group#member]` | DIFF | EQUAL | EQUAL |
+| `star_viewer` | target `[user, user:*]`, star grant | DIFF | EQUAL | EQUAL |
+| `inter_ttu` | `viewer from parent and member` | EQUAL | EQUAL | EQUAL |
+| `neg_ttu` | `member but not viewer from parent` | EQUAL | EQUAL | EQUAL |
+| `tainted_target`, `tainted_order2` | target `e but not b` | DIFF | DIFF | EQUAL |
+| `two_stratum` | `open: access but not locked` over the TTU def | DIFF | DIFF | EQUAL |
+| `remove_grant` (op stream) | add, add, add, remove a grant | not run | STALE edge kept | EQUAL |
+| `remove_parent`, `remove_ban`, `tainted_remove` (op streams) | removes | not run | not compared | EQUAL |
+| `parent_upos`, `parent_upos_order2` | derived target with a stored `group#member` grant | DIFF | n/a | EQUAL |
+| `parent_neg`, `parent_neg_order2` | derived target, `user:*` grant, `bob` in `b` | DIFF (`bob` missing from `neg`) | n/a | EQUAL |
+| `two_ttu_same_tupleset` | `(viewer from parent or viewer from parent) but not banned` | DIFF | n/a | EQUAL |
+| `mixed_inter_direct` | `[user] and viewer from parent` | EQUAL | n/a | EQUAL |
+| `three_strata` | target `e but not b`, `e: e0 but not b0` | DIFF | n/a | EQUAL (rc 0, drained) |
+| `parent_upos_remove`, `parent_neg_remove` (op streams) | remove the member / the `b` tuple | not run | n/a | EQUAL |
+| `star_parent` | `parent: [folder, folder:*]`, star parent tuple | DIFF | DIFF | DIFF: public edge right; one only-Lean bridge edge `folder:f1#viewer -> folder:*#viewer(any)`, the same row zcli showed before (outside `TtuStarFree`, not this row's defect) |
+| `tainted_userset` | bad fixture: recursion through a stored userset (SCC class) | DIFF | DIFF | DIFF; a different class, not counted, not tracked |
+
+Edge MULTIPLICITY still differs on most of these (Lean 2-4, Python 1): the recorded stacking of
+`reconcileKeyDR` (`formal/CORRESPONDENCE.md` §7.2 item 6), inherited by the T candidates, not new.
+
+### 0.3 Mutation sweep over the spike driver (spike PROBE 2026-12-10 23:20-23:32)
+
+One sub-source disabled per mutant, probe re-run; the two baseline-red fixtures left out.
+
+| mutant | disables | turns red |
+|---|---|---|
+| M1 | from-chain subject in `derivedTtuCands` | `StD`, `tainted_target`, `tainted_order2`, `tainted_remove` |
+| M2 | parent `residueNamed` in `derivedTtuCands` | first fixture set: nothing (SURVIVED); extras: `parent_upos`, `parent_upos_order2`, `parent_neg`, `parent_neg_order2`, `parent_upos_remove`. On `parent_neg` the mutant drops `bob` from `neg`: a star-covered ALLOW for an excluded user. This source is the fail-open guard. |
+| M3 | target feeder, `ttuKeysOf` (c) | `StD`, `tainted_remove` |
+| M4 | tupleset feeder, `ttuKeysOf` (b) | first set: nothing (SURVIVED); extras: `parent_upos`, `three_strata` |
+| M5 | leaf-cone own key, `ttuKeysOf` (a) | `SlXt`, `SlXtR`, `probe1_order2`, `two_stratum`, `remove_grant` |
+| M6 | nodes reaching the parent's target node | `StD`, `tainted_target` |
+| M7 | the `wAllNode` disjunct of `hitsTtuLeaf` | nothing; the disjunct was DROPPED from the landed def (Python's `_incoming_concretes` reads the leaf node alone and a derived key has no object wildcard; REASONED) |
+
+Lesson kept in the tracked module: the first fixture set missed two of the six sources; `parent_upos`,
+`parent_neg` and `three_strata` are what kill M2 and M4.
+
+### 0.4 What the implementer ran (PROBE 2026-12-11, claude-code/claude-opus-5-5)
+
+- Build: `lake build ZanzibarProofs.GraphIndex.TtuDriver` rc 0 (`Built ZanzibarProofs.GraphIndex.TtuDriver
+  (41s)`; every upstream module Replayed), `lake build zcli` rc 0 (`Build completed successfully (2166 jobs)`).
+- The old pin went red as built to, before any test was touched:
+  `pytest formal/conformance/test_conformance_tk132_leaf_rows.py -q` -> `5 failed, 6 passed`; each
+  `test_residual_public_diff_is_exactly_the_c4_rows[D|D_nested|SlXt|SlXtR|StD]` failed with
+  `AssertionError: assert [] == [(('user', 'a...<rel>', ''))]` / `Right contains one more item:
+  (('user', 'alice', '...', ''), ('doc', 'd1', '<rel>', ''))`; `test_leaf_rows_equal` x5 and the S4
+  sabotage stayed green.
+- Pin swapped to `formal/conformance/test_conformance_tk132_leaf_rows.py::test_public_rows_and_residues_equal`
+  (spike §10.4 text); new module `formal/conformance/test_conformance_tk149_ttu_derived.py` (24 cases + a
+  `star_parent` positive pin + a Python-side `_from_chain_keys` sabotage), unchanged from the spike draft.
+  Both modules: `38 passed`, first run.
+- Results of the other zcli-driving conformance modules, the gate phases and the Lean mutants against the
+  real zcli: §0.5.
+
+### 0.5 Gate, fallout and Lean mutants (2026-12-11)
+
+- **Fallout (trap T6), PROBE:** the nine other zcli-driving conformance modules (`test_cli_mode`,
+  `test_conformance_bulk_state`, `_enum`, `_enum_state`, `_fragment`, `_graph`, `_nary_strata`,
+  `_remove_graph`, `_state`) on the rebuilt zcli: `670 passed in 487.44s`. NOTHING else moved, as
+  expected: every graph-mode corpus there is in `GRAPH_FRAGMENT`, where the driver equality is a theorem.
+- **Counts:** `doc_counts --generate` ratcheted `MIN_CONF_REST` 1114 -> 1141 and `MIN_CONF_ALL` 1264 -> 1291
+  (+27 = the new module); `tests/` untouched.
+- **Lean mutants against the REAL zcli, PROBE** (`TtuDriver.lean` edited, zcli rebuilt rc 0, the tk149 +
+  tk132 modules run, file restored byte-identical and rebuilt; restored run `38 passed` each time).
+  Literal results:
+
+  | mutant | what it removes | result |
+  |---|---|---|
+  | M2 | parent `residueNamed` in `derivedTtuCands` | `6 failed, 32 passed` (`parent_neg`, `parent_neg_order2`, `parent_upos`, `parent_upos_order2`, `parent_upos_remove`, + the sabotage test's baseline) |
+  | M1 | from-chain subject in `derivedTtuCands` | `12 failed, 26 passed` (all ten derived-target cases, + sabotage test, + TK132 `StD`) |
+  | M5 | leaf-cone own key, `ttuKeysOf` (a) | `9 failed, 29 passed` (`parent_upos`, `probe1_order2`, `three_strata`, `two_stratum`, `two_ttu_same_tupleset`, `remove_grant`, + sabotage test, + TK132 `SlXt`, `SlXtR`) |
+  | MS | the whole scheduling channel (compiled `affectedKeysT` = `affectedKeys`) | `16 failed, 22 passed` (12 `test_state_equal` cases, + sabotage test, + TK132 `SlXt`, `SlXtR`, `StD`) |
+  | MC | candidates back to the computedRefs-only enumeration (compiled `enumJob2DT` = `enumJob2D`) | `28 failed, 10 passed` (21 of 24 cases, all but `inter_ttu`, `neg_ttu`, `mixed_inter_direct`; the `star_parent` pin; all five TK132 cases) |
+
+  MS and MC as plain source edits do NOT build (the proofs restate the def bodies: `rewrite failed` at
+  `affectedKeysT_eq_affectedKeys`, type mismatches in `enumJob2DT_negCands_subset` and `w3cJobValid_enumJob2DT`), so they were applied at
+  runtime only with `@[implemented_by]`. M1's red set on the real zcli is wider than the spike's (the
+  `parent_*` and `three_strata` cases also need the from-chain subject). The per-mutant red sets are
+  also in the test module's docstring.
+- **Gate:** run after this record was written (records first, then gate); results in the commit message.
+
+### 0.6 Still open (UNVERIFIED unless said)
+
+- Three or more cascade rounds (`runCascade2T` is two rounds, like `runCascade2`): `three_strata` is green
+  at rc 0, deeper chains are not probed.
+- Star tupleset parents (`ttuParents` skips them; `star_parent` positively pinned), object wildcards,
+  wildcard usersets on a TTU target, mixed parent types with one derived and one underived target.
+- Python's subject-GC residue rescan (`_map_deltas_to_keys` part (A)) has no twin; the six remove streams
+  are green without it.
+- REASONED: `negCands` takes positive-leaf concretes too (as `enum2BaseD` already does), while Python
+  feeds `neg` from negative-polarity leaves only; a subject that is only a positive-leaf concrete cannot be
+  star-covered-and-false without also being a negative-leaf concrete or a lower-stratum `neg` member.
+- DW-1 (no rc for "outside the proved fragment") stays open: off the fragment the T-driver is tested on
+  29 shapes, not proved.
+
 **2026-12-10, correction (claude-code/claude-fable-5-2):** §3 steps 1 and 2 are wrong in two places (`cands` does not read `enum2BaseD`; four patch sites carry no `ComputedOrDirect` hypothesis). Read §9 (Decision: not now, and what it takes) before §3.
 
 Provenance labels: **READ** = cited `file::symbol` read first-hand 2026-12-10; **PROBE** = run first-hand

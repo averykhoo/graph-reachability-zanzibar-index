@@ -217,6 +217,7 @@ admTtuNotLeafB_iff
 admWfB_iff
 admitted_edge_complete
 admitted_edge_source_char
+affectedKeysT_eq_affectedKeys
 all_stable
 atomLeaves
 backend_equivalence
@@ -233,8 +234,10 @@ backend_equivalence_w3d2
 bareStarStoreB_iff
 bridgedInConcrete_elim
 cascade2_drains
+cascadeKeysAboveT_eq
 cascadeKeys_nil_of_quiescent
 cascadeKeys_writeLeg_mono
+cascadeLegT_eq
 cascade_converges_direct
 cascade_drains
 checkFnR_eq_checkFn
@@ -286,6 +289,7 @@ directLeaf_elim_bs
 directLeaf_elim_us
 directLeaf_grant_usStar
 directLeaf_star_of_noConc
+drainedBT_eq
 drainedB_iff
 drained_of_untainted
 edgeHyg1_applyLoggedR
@@ -293,9 +297,14 @@ edgeHyg1_reconcileJobsLR
 edgeHyg1_runCascade2
 ensureBridges_plainCount
 ensureInBridges_edges_mem
+enumJob2DT_eq_enumJob2D
+enumJob2DT_negCands_subset
 enumJob2D_eq_enumJob2
 enumJob2D_negCands_subset
 enumJob2_negCands_subset
+enumJobs2AtT_eq_enumJobs2At
+enumJobs2R1T_eq
+enumJobs2R2T_eq
 evalE_computedOnly
 evalE_congr
 evalE_mono
@@ -315,6 +324,7 @@ exists_admitted_restrict
 exprArms_directsOnly
 exprDirectsAll_computedOnly
 exprDirects_ne_nil_of_directsOnly
+exprTtus_nil_of_computedOrDirect
 foldAdmitsB_iff
 foldAdmits_of_acyclic
 foldl_writeDirectRaw_eq
@@ -329,6 +339,7 @@ fragWsBareB_iff
 grantReach_of_trail
 graphAdmissionB_iff
 graphAdmissionFailures_nil_iff
+graphModeAnswersRT_eq_semR
 graphModeAnswersR_eq_semR
 graphModeAnswers_eq_sem
 graphRec_base_eq
@@ -342,11 +353,15 @@ graphRec_reduce_base
 graphRec_reduce_base_adm
 graphRec_reduce_base_adm_bs
 graphRec_star_declared
+graphRunAuxT_eq
+graphRunOpsAuxT_eq
+graphRunOpsT_check_eq_semR
 graphRunOps_check_eq_sem
 graphRunOps_check_eq_semR
 graphRunOps_directArm_backend_equivalence
 graphRunOps_reached
 graphRunOps_store
+graphRunT_check_eq_semR
 graphRun_check_eq_sem
 graphRun_check_eq_semR
 graphRun_reached
@@ -605,6 +620,7 @@ rkF_mono
 round1_emission_dirties
 round2_key_reads_derived
 rulesAdmitted_edge_endpoints_bs
+runCascade2T_eq
 runCascade2_no_abort
 runCascade_no_abort
 rwKey_rank_lt
@@ -686,6 +702,9 @@ structInv_writeWild
 taintedKeys_untainted
 throughShapes
 trail_compress
+ttuCands_name_ne_star
+ttuCands_nil_of_computedOrDirect
+ttuKeysOf_nil
 ttuLeaf_elim
 ttuParentTypes
 ttuStarFreeB_iff
@@ -716,6 +735,7 @@ w3cComplete_derived_edge
 w3cJobValid_enumJob
 w3cJobValid_enumJob2
 w3cJobValid_enumJob2D
+w3cJobValid_enumJob2DT
 w3c_row_char
 w3c_row_char_d
 w3d2_leg_context

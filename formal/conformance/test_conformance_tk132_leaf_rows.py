@@ -24,15 +24,21 @@ BEFORE / AFTER (first-hand, 2026-10-14). Before `TK132` the leaf rows differed o
 (P2). On the `TK132` tree the leaf rows are EQUAL on all five (4 leaf edges each side,
 multiplicities equal) -- that is `test_leaf_rows_equal`.
 
-THE RESIDUAL IS A KNOWN, SEPARATE DIVERGENCE, POSITIVELY PINNED (never xfailed):
-`TK149` (the 2026-08-14 class, `formal/CORRESPONDENCE.md` §0). The model under-reports a
-`.ttu` arm inside a derived def: on every fixture here Python has one more PUBLIC edge
-(`alice -> doc:d1#<rel>`) and two more residue rows (`doc:d1#<rel>`, `doc:d2#<rel>`, each
-`upos = {folder:f1#viewer}`). Python matches the oracle on all five (scout P2/P6), and the
-case is fail-closed and outside `W4Fragment`. `test_residual_public_diff_is_exactly_the_c4_rows`
-pins those rows EXACTLY, so fixing `TK149` (or widening the gap) turns it red and forces a
-re-adjudication. After `TK132`, `SlXt`'s residual equals `SlXtR`'s, which is the scout's
-acceptance criterion (doc §2.2).
+THE OLD RESIDUAL, NOW FIXED (history). Until 2026-12-11 the model under-reported a `.ttu`
+arm inside a derived def (`TK-149`, the 2026-08-14 class, `formal/CORRESPONDENCE.md` §0): on
+every fixture here Python had one more PUBLIC edge (`alice -> doc:d1#<rel>`) and two more
+residue rows (`doc:d1#<rel>`, `doc:d2#<rel>`, each `upos = {folder:f1#viewer}`), and the
+positive pin `test_residual_public_diff_is_exactly_the_c4_rows` asserted exactly those rows.
+`TK-149` made `zcli` run the TTU-widened driver
+(`formal/lean/ZanzibarProofs/GraphIndex/TtuDriver.lean`), and the old pin went red as it was
+built to. Observed 2026-12-11 (first run against the rebuilt zcli, literal): `5 failed, 6
+passed`; each of `test_residual_public_diff_is_exactly_the_c4_rows[D|D_nested|SlXt|SlXtR|StD]`
+failed with `AssertionError: assert [] == [(('user', 'a...<rel>', ''))]` / `Right contains one
+more item: (('user', 'alice', '...', ''), ('doc', 'd1', '<rel>', ''))`, while
+`test_leaf_rows_equal` and the S4 sabotage stayed green. It is replaced by the agreement pin
+`test_public_rows_and_residues_equal`, which keeps the old literal rows, now asserted on both
+sides. The wider fixture set and the Lean-mutant sabotage record are in
+`test_conformance_tk149_ttu_derived.py`.
 
 SABOTAGE (S4, permanent): `test_python_name_test_sabotage_reddens_exactly_the_tk132_shapes`
 puts `_is_pure`'s TTU arm back on the NAME test. Python then allocates like the OLD model,
@@ -142,23 +148,20 @@ def test_leaf_rows_equal(name):
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_residual_public_diff_is_exactly_the_c4_rows(name):
-    """POSITIVE pin of `TK149` (the 2026-08-14 `.ttu`-in-derived-def under-report): outside
-    the leaf rows, the two states differ by EXACTLY one Python-only public edge and two
-    Python-only residue rows, literal per fixture. Red if `TK149` is fixed or widens."""
+def test_public_rows_and_residues_equal(name):
+    """`TK-149` fixed (2026-12-11): outside the leaf rows the two states are EQUAL (edge set
+    and residue rows), and the rows the old pin asserted as Python-only -- the public edge
+    `alice -> doc:d1#<rel>` and the two `upos = {folder:f1#viewer}` rows -- are now asserted
+    on BOTH sides (non-vacuous). Edge MULTIPLICITY is not compared: the model stacks derived
+    edges (`CORRESPONDENCE.md` §7.2 item 6)."""
     _require_zcli()
     lean, py = _states(name)
     rel = CASES[name][2]
-    only_lean = sorted(e for e in lean["edges"] - py["edges"] if not _is_leaf_edge(e))
-    only_py = sorted(e for e in py["edges"] - lean["edges"] if not _is_leaf_edge(e))
-    assert only_lean == []
-    assert only_py == [(('user', 'alice', '...', ''), ('doc', 'd1', rel, ''))]
+    assert (('user', 'alice', '...', ''), ('doc', 'd1', rel, '')) in py["edges"]     # non-vacuous
+    assert sorted(e for e in lean["edges"] ^ py["edges"] if not _is_leaf_edge(e)) == []
+    assert lean["residues"] == py["residues"]
     upos = (frozenset(), frozenset(), frozenset({('folder', 'f1', 'viewer')}))
-    assert set(lean["residues"]) - set(py["residues"]) == set()
-    assert {k: py["residues"][k] for k in set(py["residues"]) - set(lean["residues"])} == {
-        ('doc', 'd1', rel): upos, ('doc', 'd2', rel): upos}
-    for k in set(lean["residues"]) & set(py["residues"]):
-        assert lean["residues"][k] == py["residues"][k], k
+    assert py["residues"][('doc', 'd1', rel)] == upos and py["residues"][('doc', 'd2', rel)] == upos
 
 
 def _is_pure_name_test(monkeypatch) -> None:

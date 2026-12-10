@@ -4,6 +4,7 @@ import ZanzibarProofs.GraphIndex.FragmentDecide
 import ZanzibarProofs.GraphIndex.AdmissionDecide
 import ZanzibarProofs.GraphIndex.LeafRules
 import ZanzibarProofs.GraphIndex.SelfRead
+import ZanzibarProofs.GraphIndex.TtuDriver
 import Lean.Data.Json
 
 /-!
@@ -404,6 +405,16 @@ def main (args : List String) : IO UInt32 := do
           -- (`graphRunOps`); without it, the add-only `graphRun` over `"tuples"`
           -- (byte-identical to before).
           --
+          -- TK-149 (2026-12-11): the driver called here is the TTU-widened T-driver
+          -- (`GraphIndex/TtuDriver.lean::graphRunT` / `::graphRunOpsT` / `::drainedBT`),
+          -- which adds the `.ttu`-in-derived-def candidate and scheduling sources the
+          -- proved chain lacks. It is EQUAL to `graphRun` / `graphRunOps` / `drainedB`
+          -- on every `ComputedOrDirect` schema (`::graphRunAuxT_eq`,
+          -- `::graphRunOpsAuxT_eq`, `::drainedBT_eq`), and the capstones covering what is
+          -- printed are `TtuDriver.lean::graphRunT_check_eq_semR` /
+          -- `::graphRunOpsT_check_eq_semR` / `::graphModeAnswersRT_eq_semR`, under the
+          -- SAME premises as the TK144 theorems above.
+          --
           -- ⚠ The read is `SelfRead.lean::graphModeAnswersR` (TK144; before it,
           -- `Exec.lean::graphModeAnswers`), whose body is the PUBLIC reflexive
           -- `GraphModel.checkPublicR` — NOT an unfenced read (2026-08-28c). This
@@ -420,15 +431,15 @@ def main (args : List String) : IO UInt32 := do
           | .error e => IO.eprintln s!"ops decode error: {e}"; pure 1
           | .ok opsOpt =>
             let run := match opsOpt with
-              | some ops => graphRunOps S ops
-              | none => graphRun S T
+              | some ops => graphRunOpsT S ops
+              | none => graphRunT S T
             match run with
             | none =>
               IO.eprintln "graph mode: an op failed its runtime gate \
                 (write admission / remove guard — outside the operational chain)"
               pure 2
             | some (σ, _) =>
-              if drainedB S σ then
+              if drainedBT S σ then
                 printAnswers (graphModeAnswersR σ qs)
               else do
                 IO.eprintln "graph mode: final state not drained \
@@ -443,15 +454,15 @@ def main (args : List String) : IO UInt32 := do
           | .error e => IO.eprintln s!"ops decode error: {e}"; pure 1
           | .ok opsOpt =>
             let run := match opsOpt with
-              | some ops => graphRunOps S ops
-              | none => graphRun S T
+              | some ops => graphRunOpsT S ops
+              | none => graphRunT S T
             match run with
             | none =>
               IO.eprintln "graph-state mode: an op failed its runtime gate \
                 (write admission / remove guard — outside the operational chain)"
               pure 2
             | some (σ, Tc) =>
-              if drainedB S σ then do
+              if drainedBT S σ then do
                 IO.println (stateJson S σ Tc).compress
                 pure 0
               else do

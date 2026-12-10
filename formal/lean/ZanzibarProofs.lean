@@ -84,6 +84,7 @@ import ZanzibarProofs.GraphIndex.Exec
 -- TK144: the reflexive graph read, its headline theorems and witnesses
 import ZanzibarProofs.GraphIndex.SelfBridge
 import ZanzibarProofs.GraphIndex.SelfRead
+import ZanzibarProofs.GraphIndex.TtuDriver
 import ZanzibarProofs.GraphIndex.SelfWitness
 
 -- P4 (2026-10-03): the leaf-probe <-> directLeaf bridge as a general theorem
