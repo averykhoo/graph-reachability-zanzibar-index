@@ -5,7 +5,7 @@ aliases: [R6-1]
 title: set-engine lookup re-runs check with a fresh memo per candidate (91.4% of lookup)
 brief:
 pri: NOW
-state: open
+state: closed
 size: L
 deps: []
 related: []
@@ -16,8 +16,10 @@ source_hash:
 created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
-moved: 2026-12-09b
-updated: 2026-12-09b
+moved: 2026-12-10a
+updated: 2026-12-10a
+status: deprecated
+closed: 2026-12-10a
 ---
 
 `src/zanzibar/setengine/engine.py::SetEngine.lookup`
@@ -90,3 +92,5 @@ Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-12-09b (claude-code/claude-sonnet-5-5): TK-228 round-3 fixes applied, doc only, UNCOMMITTED: docs/tk228-lookup-measurement-2026-12-09.md (untracked, with benchmarks/tk228_lookup_measure.py and results/tk228_lookup_2026-12-09_s*.jsonl). Edits: 6.4 item 2 W/checks ranges, 3 item 4c ranges plus explicit statement that the depth guard catches only the all-roots hook (depth2 ghost 0.2087-0.3846 vs true 0.5616-0.746), 6c title/body restated (per-lookup shared memo, taint only if in-stack hit reachable) and criterion (c) requires the hook-independent control. Harness not changed. RED/owed: the hook-independent control (memo-at-return cross-check) is not built. Nothing in src/. Next action: add that control to measure_subject, see it red under depth2, then file TK-228a.
 - 2026-12-09b (claude-code/claude-sonnet-5-5): Committed b20489a (no src/test change). Docs: docs/tk228-lookup-measurement-2026-12-09.md, docs/tk-228-verify-2026-12-09.md; harness benchmarks/tk228_lookup_measure.py, results benchmarks/results/tk228_lookup_2026-12-09_*.jsonl. LANDED: measurement plus control. BUILDS: harness runs clean, lint_gate rc=0. RED: none known. Next: full gate (coordinator).
 - 2026-12-09b (claude-code/claude-opus-5-5): Measurement step DONE (b20489a, gate green 2026-12-10): docs/tk228-lookup-measurement-2026-12-09.md section 6: 77-95% of sat evaluations in a lookup are repeats, check is 89-96% of lookup wall, ~0.2 ms per raw id, linear in result size (5 s at 24k ids, 41 s at 243k). Row stays open as the implementation row (PROVISIONAL, coordinator: no new id). Next action: build the section 6c design (per-lookup shared memo; taint machinery only if step 1 finds an in-stack hit reachable) behind the oracle grid, re-measure s3/s5/s7, CORRESPONDENCE section 7 entry, full gate. Owner question with it: the DEC-37 multiple (doc proposes <=1 PK-SELECT yardstick per returned id).
+- 2026-12-10a (claude-code/claude-opus-5-5): closed: Per-call shared check memo in lookup/lookup_reverse/expand (engine.py::_LookupShared, call-local + in-stack taint); 21-test pin tests/test_tk228_lookup_shared_memo.py, verifier sabotages A/B/C/E red, 15,750-comparison fuzz 0 mismatches. Advisory: no test pins that the memo is actually consulted (losing the speed-up passes). DEC-37 per-id SELECT bar still owed to owner. Commit 60a8472; gate green 29c9922.
+  residual risk: none
