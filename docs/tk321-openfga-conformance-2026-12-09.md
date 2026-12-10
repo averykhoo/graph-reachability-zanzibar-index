@@ -1,5 +1,7 @@
 # TK-321: OpenFGA sample-store assertions as a permanent conformance test
 
+FROZEN 2026-12-10 (session 2026-12-10a): TK-321 closed; below, the plan as it stood
+
 **ACTIVE-PLAN 2026-12-09** (row `TK-321`; session 2026-12-09b). Corrections are appended dated at the
 top; FROZEN when `TK-321` closes (`docs/README.md` §3). Labels: **READ** (first-hand, this agent),
 **RAN** (executed, output quoted), **REASONED**, **UNVERIFIED**.

@@ -424,7 +424,7 @@ _BASE_DIRECTS_WC = (Restriction('user', '...', False), Restriction('user', '...'
 _BASE_DIRECTS_STAR = (Restriction('user', '...', True),)
 
 
-# TK322: the sabotage knob for the mixed-union arm (see tests/test_hypothesis.py::MIXED_UNIONS).
+# TK-322: the sabotage knob for the mixed-union arm (see tests/test_hypothesis.py::MIXED_UNIONS).
 MIXED_UNIONS = True
 
 
@@ -482,7 +482,7 @@ def swarm_schema_asts(draw, sw=None):
         # there is a parse refusal, which `witness` still proves live.
         kinds = (['leaf', 'union'] if tupleset
                  else ['leaf', 'leaf', 'union', 'intersection', 'exclusion'])
-        # TK322: a flat Direct + Computed (+ TTU) union, the OpenFGA `[user] or owner or
+        # TK-322: a flat Direct + Computed (+ TTU) union, the OpenFGA `[user] or owner or
         # editor from parent` idiom; gated on the arms' own switches.
         if (MIXED_UNIONS and not tupleset and i > 0
                 and 'body_computed' in sw and 'body_ttu' in sw):

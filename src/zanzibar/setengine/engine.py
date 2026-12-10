@@ -2275,7 +2275,7 @@ class SetEngine:
         #    entering ``node_ids`` or propagating, and ``n == '*'`` nodes never enter
         #    ``node_ids`` (markers carry them).
         # Provenance (moved out of the docstring, TK123 item 14): §6.4.
-        s_type, s_name = subject_type, subject_name  # TK123 item 7
+        s_type, s_name = subject_type, subject_name  # TK123 item 7  # noqa: F841
         reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
         refuse_undeclared_subject(self._declared, 'lookup', subject_predicate,  # TK185
                                   subject_type, subject_name)

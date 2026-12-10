@@ -1,4 +1,4 @@
-"""TK322 census: how often do the schema generators draw each mixed-union signature?
+"""TK-322 census: how often do the schema generators draw each mixed-union signature?
 
 Signatures are over the parsed-AST expression tree (my own taxonomy, as in
 ``docs/tk311-openfga-samples-survey-2026-12-05.md`` section 1): a union is FLATTENED, the
@@ -62,7 +62,7 @@ def census_sweep(n: int):
     from tests import test_hypothesis as th
     c = collections.Counter()
     for ast in th._sweep_schema_asts(n=n, seeds=(7, 19, 31)):
-        for (t, r), e in ast.items():
+        for (_t, _r), e in ast.items():
             s = signature(e)
             if s:
                 c[s] += 1

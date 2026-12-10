@@ -336,11 +336,11 @@ def _self_ref_motif(ch, names: list[str], leaf):
     return m, a, b
 
 
-# --- TK322: the mixed unions the OpenFGA sample stores use ------------------------- #
+# --- TK-322: the mixed unions the OpenFGA sample stores use ------------------------- #
 # `define editor: [user] or owner or editor from parent` (ecommerce, issue-tracking,
 # superadmin, modeling-guide) is ONE union carrying a Direct arm, a computed arm and a TTU
 # arm; the Drive/GitHub idiom adds a userset to the Direct (`[user, group#member]`).
-# Before TK322 neither generator drew any union mixing a Direct with a computed arm, or a
+# Before TK-322 neither generator drew any union mixing a Direct with a computed arm, or a
 # userset-bearing Direct with a TTU arm (`docs/tk322-mixed-unions-2026-12-10.md`, 0 draws in
 # 20000). A FLAT n-ary union is drawn here: the binary `Union((a, b))` above reaches at most
 # two arms and a userset only as its own arm. `MIXED_UNIONS = False` removes the arm (the
@@ -2991,12 +2991,12 @@ def test_atlassian_world_pool_parity(name, data):
 
 
 def test_schema_asts_draws_the_tk322_mixed_unions():
-    """TK322: the sweep draws a flat union mixing a Direct with a computed arm and/or a
+    """TK-322: the sweep draws a flat union mixing a Direct with a computed arm and/or a
     TTU arm (the OpenFGA `[user] or owner or editor from parent` idiom), including the
     userset-bearing Direct. The signatures come from ``scripts/tk322_mixed_union_census.py``
     (single source: the census and this pin read one function).
 
-    SABOTAGE (observed 2026-12-10): ``MIXED_UNIONS = False`` (the literal pre-TK322 draw)
+    SABOTAGE (observed 2026-12-10): ``MIXED_UNIONS = False`` (the literal pre-TK-322 draw)
     -> the census prints 0 for all seven signatures on both generators and this test fails
     with ``AssertionError: 180 draws never drew ['U(C,D{u},T)', 'U(C,D{s,u},T)', 'U(C,D{s,u,w},T)', 'U(C,D{s,u})', 'U(C,D{s},T)', 'U(D{s,u},T)', 'U(C,D{s,u,w})']`` (see
     ``docs/tk322-mixed-unions-2026-12-10.md`` for the literal output)."""

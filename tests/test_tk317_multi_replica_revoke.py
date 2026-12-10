@@ -171,7 +171,7 @@ def test_multi_replica_revoke_then_tokened_read_never_stale(tmp_path, seed, lag)
                 for sn in [f'u{t}' for t in range(THREADS)] + ['ghost']
                 for rel in ('viewer', 'editor', 'blocked')]
         token = max(e[4] for e in log)
-        for src, sess in list(zip(rsrc, rsess)) + list(zip(wsrc, wsess)):
+        for src, sess in list(zip(rsrc, rsess, strict=True)) + list(zip(wsrc, wsess, strict=True)):
             sess.rollback()
             for q in grid:
                 assert src.check(*q, at_least=token) == oracle.check(*q), (q, present)

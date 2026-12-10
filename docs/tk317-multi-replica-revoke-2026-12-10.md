@@ -70,7 +70,7 @@ above). An intermediate variant that caught up at random points failed first on 
 - Test hygiene (fix round 2): the sessions are now closed in a `try/finally`, so a genuine failure
   on PG no longer leaves transactions open and sets off a `QueryCanceled` on the next test's
   `DROP SCHEMA public CASCADE`.
-- PostgreSQL, superseded (first version, 2 tests, no lag leg) (`scripts/pg_local.sh start`, `ZANZIBAR_TEST_DSN`, `ZANZIBAR_PG_REQUIRED=1`):
+- PostgreSQL, superseded (first version, no lag leg) (`scripts/pg_local.sh start`, `ZANZIBAR_TEST_DSN`, `ZANZIBAR_PG_REQUIRED=1`):
   local cluster on port 55432 (`bash scripts/pg_local.sh start`, 2026-12-10): `pytest tests/test_tk317_multi_replica_revoke.py -q` rc=0, `2 passed in 16.18s`; the whole `tests/test_postgres_ha.py` rc=0, `19 passed in 32.30s`. Cluster stopped afterwards (`pg_local.sh stop` rc=0, 0 postgres processes).
 
 ## TK-160: lock-discipline observer made deterministic

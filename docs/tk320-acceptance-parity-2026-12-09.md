@@ -1,5 +1,7 @@
 # TK-320: backend acceptance parity (DEC-29), every census row resolved
 
+FROZEN 2026-12-10 (session 2026-12-10a): TK-320 closed; below, the plan as it stood
+
 **ACTIVE-PLAN 2026-12-09** (row `TK-320`; builds `DEC-29`, closes the census of
 [`tk311-acceptance-census-2026-12-05.md`](tk311-acceptance-census-2026-12-05.md)). Body is provenance; corrections
 are appended dated at the top, FROZEN when `TK-320` closes (`docs/README.md` §3).
