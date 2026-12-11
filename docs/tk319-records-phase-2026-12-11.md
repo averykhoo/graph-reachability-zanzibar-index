@@ -1,5 +1,7 @@
 # TK-319 / TK-329: the records phase, the lean key and the lock split (2026-12-11)
 
+FROZEN 2026-12-11 (session 2026-12-11a): TK-319, TK-329 closed; below, the plan as it stood
+
 **ACTIVE-PLAN** (becomes FROZEN when TK-319 closes). Built by a builder agent of session
 2026-12-11a (claude-code/claude-opus-5-5). Plan and evidence base:
 [`tk328-records-vs-gate-2026-12-11.md`](tk328-records-vs-gate-2026-12-11.md) (FROZEN), option C.
