@@ -4,12 +4,14 @@ id: TK-319
 title: 'Gate: task/doc-only changes re-run lean + reader tests, not all ten phases'
 brief: 'an excluded path fails open: readers list must be guarded and sabotaged'
 pri: NOW
-state: open
+state: closed
 deps: []
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-10a
+moved: 2026-12-11a
 updated: 2026-12-11a
+status: deprecated
+closed: 2026-12-11a
 ---
 
 Gate: a task/doc-only change re-runs only lean + the tests that read those files, not all ten phases
@@ -48,3 +50,5 @@ Acceptance:
 - 2026-12-10a (claude-code/claude-opus-5-5): Owner, 2026-12-11, asked mid-gate: "Can you run the python gate concurrently to the lean test?" Not today: verify.sh takes one repo-wide gate.lock per phase (scripts/gate_lock.py). Scope here should include a lean-vs-python lock split so lean and tests tiles can run side by side. Owner picked this row as NOW the same day.
 - 2026-12-11a (claude-code/claude-opus-5-5): Merged scope from TK-328 (PROVISIONAL, coordinator call 2026-12-11): plan in docs/tk328-records-vs-gate-2026-12-11.md option C -- split lean into lean (proof steps, narrower key: t2a minus docs/ledger, context.toml, *.md except formal/CORRESPONDENCE.md) and a ~1-min records phase (handoff_lint 4f, doc_counts --check 4e, live reader tests, context-engine lint); drop tasks/ and HANDOFF.md from CODE_SCOPE_MD_KEEP. Lock split: tests tiles may run beside lean, conf tiles must not (zcli rebuild race, gate_lock.py docstring). Open calls 2-4 in that doc.
 - 2026-12-11a (claude-code/claude-opus-5-5): Owner, 2026-12-11, verbatim: "We may as well do 319, it is helpful". Scope = the merged TK-328 plan (option C). TK-329 (gate fail-open, same files) goes to the same builder.
+- 2026-12-11a (claude-code/claude-opus-5-5): closed: Built in 844afee: records phase + t2p lean key + class locks with heartbeat + read-scope guard; record-only writes now stale only records (~2 min); tests tiles run beside lean/conf. Verified (FAIL->PASS->PASS). Gate COVERED, wall 7247 s two-lane. Map docs/tk319-records-phase-2026-12-11.md. Follow-up TK-330.
+  residual risk: RISK-20

@@ -138,3 +138,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** modelling the SCC fixpoint in Lean is the XL leg noted on TK-258
 - **control:** reduce: formal/CORRESPONDENCE.md 7.1 TK-312 entry, GRAPHADMISSION_SCOPE strat row MIXED (shadowed by computedOrDirect|directArmsBare), tests/test_tk312_* modules
 - **from:** TK-312, session 2026-12-08b
+
+## RISK-20: Read-scope guard misses reads by child processes, shutil.copy2 on Windows and stat/exists, and a nested pytest.ini would skip it
+
+- **affects:** gate users trusting tile freshness
+- **why not eliminated:** an audit hook sees only in-process open/listdir events
+- **control:** reduce: guard docstring NOT SEEN list, TK-330, review of new test files
+- **from:** TK-319, session 2026-12-11a
