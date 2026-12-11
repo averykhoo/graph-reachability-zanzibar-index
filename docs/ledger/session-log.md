@@ -4,12 +4,41 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-11a · kind: open
+## 2026-12-11a · kind: close
 
-- **opened:** 2026-12-11T12:16:03+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-10a
-- **start head:** c0d55558500cb572e6aba1ee15e07c5cadea8f0e
 - **tasks:** TK-327, TK-328, TK-319
+- **rows:** TK-327 (closed, 027188b); TK-328 (closed, 3219e5d, plan merged into TK-319); TK-319
+  (closed, 844afee, RISK-20); TK-329 (closed, 844afee); TK-330 (filed, NOW by owner pick)
+- **receipts:**
+  - guards: lean PASSED (381 s); conf-tile 1-5/5 PASSED (259+258x4); tests-tile 1-4/4 PASSED
+    (1209+1208x3 = 4833 passed); records PASSED (4 passed, engine_lint=ran); gate_status: COVERED on
+    f62023e; context-engine lint: clean
+  - read: orient, TK-327/328/319/329 rows, verify.sh, gate_lock.py, gate_status.py, docs/tk328 +
+    tk319 docs
+  - asked: none raised in chat
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+  - pushed: c0d5555: session 2026-12-10a work, pushed on the owner word after lean re-run; full gate
+    ran first; CI green on all four runs
+- **summary** (the owner digest):
+  - Owner asked: close the minor gaps (TK-327), deconflict engine records from lean + feedback note
+    (TK-328), then do TK-319; TK-329 rode along (same files). All verified by a separate agent
+    before commit.
+  - TK-319 built: records phase (t2a) so a record write stales ~2 min not lean; lean keyed on proof
+    scope t2p; three class locks with heartbeat so tests tiles run beside lean/conf; read-scope
+    guard on tests.
+  - Gate COVERED on f62023e: lean, both tile sets (4833 tests), records re-run PASSED; lint clean.
+    Two-lane gate measured 7247 s total.
+  - PROVISIONAL: engine-lint absent counts as NOT covered; three exclusive locks not reader-writer;
+    benchmarks/ back in t2c; tk301 test as a records reader; TK-328 merged into TK-319.
+  - Filed TK-330 (nested pytest.ini could bypass root conftest), NOW by owner pick. NEXT is empty:
+    rerank due.
+- **Still owed:**
+  - Push: 9 local commits (+ this close), on the owner word
+  - TK-228 DEC-37 bar (<=1 PK-SELECT per returned id) for owner review
+  - Owner: whether to file a gate-profiling row; rerank NEXT
+- **start head:** c0d55558500cb572e6aba1ee15e07c5cadea8f0e
 
 ---
 
