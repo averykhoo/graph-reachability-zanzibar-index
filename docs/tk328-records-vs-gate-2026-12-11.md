@@ -1,5 +1,7 @@
 # TK-328: engine record writes vs the gate's freshness keys (2026-12-11)
 
+FROZEN 2026-12-11 (session 2026-12-11a): TK-328 closed (TK-319, which carries out its plan, is still open); below, the plan as it stood
+
 **ACTIVE-PLAN** (becomes FROZEN when TK-328 closes, or when TK-319 absorbs it and closes).
 Written by a reading agent of session 2026-12-11a (claude-code/claude-opus-5-5), read-only on
 code. Every claim is labelled **READ** (first-hand, this session, from the file or a command
