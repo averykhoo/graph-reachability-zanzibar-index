@@ -121,7 +121,7 @@ LEDGER_NAME = "ledger.tsv"
 # report as the default expectation -- but coverage is NOT judged against this
 # list, because K is a free parameter (a throttled box runs conf-tile:1/8 .. 8/8
 # and that is just as complete). See `coverage`.
-RECOMMENDED = ["lean"] + [f"conf-tile:{i}/5" for i in range(1, 6)] + [
+RECOMMENDED = ["lean", "records"] + [f"conf-tile:{i}/5" for i in range(1, 6)] + [
     f"tests-tile:{i}/4" for i in range(1, 5)
 ]
 
@@ -184,13 +184,23 @@ TREE_ID_ALGO = "t2"
 # named, and the default for an unrecognised phase is `all`.
 SCOPE_ALL = "all"
 SCOPE_CODE = "code"
+# TK-319 (2026-12-11, plan docs/tk328-records-vs-gate-2026-12-11.md option C): `lean` keeps
+# only the proof steps (1-3, 4a-4d3, 4h) and is keyed on this narrower scope; the record
+# readers it used to carry (4e doc_counts, 4f handoff_lint) moved to the `records` phase,
+# which keeps the ALL scope. See `_in_scope` and LEAN_SCOPE_MD_KEEP.
+SCOPE_PROOF = "proof"
 
 # Tag baked into the id string, so a code-scoped id is structurally incapable of
 # matching an all-scoped one (`t2a:...` vs `t2c:...`). Same versioning discipline as
-# the t1 -> t2 bump: make a stale match impossible rather than unlikely.
-SCOPE_TAGS = {SCOPE_ALL: "a", SCOPE_CODE: "c"}
+# the t1 -> t2 bump: make a stale match impossible rather than unlikely. `t2p:` is new
+# with TK-319, so every `lean` row earned before it (keyed `t2a:`) can never match.
+SCOPE_TAGS = {SCOPE_ALL: "a", SCOPE_CODE: "c", SCOPE_PROOF: "p"}
 
 _TILE_PHASE_RE = re.compile(r"^(conf|tests)-tile:\d+/\d+$")
+
+# The phase that runs every check reading the records (TK-319): 4e, 4f, the reader tests
+# (RECORDS_READERS) and, where the engine env exists, `context-engine lint`. ALL scope.
+RECORDS_PHASE = "records"
 
 
 def phase_scope(phase: str) -> str:
@@ -199,9 +209,14 @@ def phase_scope(phase: str) -> str:
     Defaults to `all` for ANYTHING unrecognised. That direction is deliberate: an
     unknown phase over-invalidates (safe, wasteful) rather than under-invalidates
     (fast, wrong). A new phase must opt IN to a narrow scope, in this file, with
-    the verification above redone for it.
+    the verification above redone for it. `records` is ALL on purpose (it reads every
+    record); `lean` is PROOF (TK-319).
     """
-    return SCOPE_CODE if _TILE_PHASE_RE.match(phase or "") else SCOPE_ALL
+    if _TILE_PHASE_RE.match(phase or ""):
+        return SCOPE_CODE
+    if phase == "lean":
+        return SCOPE_PROOF
+    return SCOPE_ALL
 
 
 # `tasks/` is markdown that collected tests genuinely READ, so it is NOT excludable.
@@ -238,8 +253,41 @@ def phase_scope(phase: str) -> str:
 # lenient" claim, so a README-only edit can redden a tests tile. Found by
 # tests/test_gate_status.py's literal survey, red on arrival as designed:
 # "tests/test_tk185_docs.py reads README.md, which t2c does not cover".
-CODE_SCOPE_MD_KEEP = (b"tasks/", b"HANDOFF.md", b"PYPI_README.md", b"CHANGELOG.md",
+#
+# `tasks/` and `HANDOFF.md` LEFT the list on 2026-12-11 (TK-319). The reason they joined is
+# gone: since f337a6b (CE-167) `tests/test_tasktool.py::live_copy` builds its tree from git
+# objects at `LEGACY_CORPUS_REV` (`_legacy_corpus`: ls-tree + cat-file), never the working
+# tree (READ first-hand 2026-12-11). The tests that still read them live are named in
+# RECORDS_READERS and run by the `records` phase, which is keyed on ALL; the read-scope guard
+# (`scripts/read_scope_guard.py`, wired from the root conftest.py) fails any OTHER test that
+# opens or lists a path this scope leaves out, so the census can no longer go stale silently.
+CODE_SCOPE_MD_KEEP = (b"PYPI_README.md", b"CHANGELOG.md",
                       b"formal/CORRESPONDENCE.md", b"userdocs/", b"README.md")
+
+# The tests that read a path the code scope (`t2c`) leaves out, by pytest node id (parameters
+# left off) or by module path. The tiles keep running them, but a tile verdict is keyed on
+# `t2c`, so it goes stale-green when only the excluded path moves; the `records` phase
+# (keyed on ALL) re-runs exactly these, so such an edit re-runs them before COVERED.
+# `verify.sh records` takes the list from `--records-readers`; a stale entry (no such test)
+# makes that pytest run exit nonzero ("not found"), so the list cannot rot silently.
+# The census that produced it: docs/tk319-records-phase-2026-12-11.md.
+RECORDS_READERS = (
+    # check_task_citations' walk over every .md (docs/, docs/ledger/, HANDOFF, CLAUDE) + tasks/ ids
+    "tests/test_handoff_lint_citations.py::test_the_live_tree_is_clean",
+    # its own copy of the same walk (\bTK\d+\b tokens vs the legacy ids) + tasks/config.json
+    "tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example",
+    # CLAUDE.md's engine ref vs gate.yml's (TK-329: CLAUDE.md is outside t2c)
+    "tests/test_tk301_engine_ref_pin.py",
+)
+
+# The `.md` files the `lean` phase's steps provably read (TK-319). Census, 2026-12-11, an
+# audit hook over each pure-Python lean step (docs/tk319-records-phase-2026-12-11.md):
+# anchor_check.py and claim_rot.py --check open formal/CORRESPONDENCE.md and no other .md;
+# statement_pin.py and sorry_scan.py open none; closure_split_pin.py and lint_gate.py name
+# none (READ); lake/ruff/mypy read no markdown (ruff's default include is .py/.pyi/.ipynb,
+# REASONED). Pinned by tests/test_gate_status.py::test_every_md_a_lean_step_reads_is_in_the_lean_scope.
+# Exact names, not prefixes.
+LEAN_SCOPE_MD_KEEP = (b"formal/CORRESPONDENCE.md",)
 
 # The record engine's own files (context-engine, adopted 2026-11-03, context-engine CE-167):
 # `context.toml` is its config and `docs/ledger/` holds its session ledger and op log, which
@@ -257,8 +305,16 @@ def _in_scope(rel: bytes, scope: str) -> bool:
     if scope == SCOPE_ALL:
         return True
     p = rel.replace(b"\\", b"/")
-    if p.startswith(b"benchmarks/"):
-        return False
+    if scope == SCOPE_PROOF:
+        # `benchmarks/` stays IN: step 4h's ruff lints it.
+        if p in ENGINE_PROSE_FILES or p.startswith(ENGINE_PROSE_DIRS):
+            return False
+        return not p.endswith(b".md") or p in LEAN_SCOPE_MD_KEEP
+    # `benchmarks/` came BACK into the code scope on 2026-12-11 (TK-319). The read-scope guard's
+    # first run flagged it: tests/test_atlassian_scale_gen.py imports
+    # benchmarks/atlassian_scale_gen.py and benchmarks/_harness.py (since TK-314), so a
+    # benchmarks edit could redden a tests tile at a COVERED status. The 2026-08-17 survey
+    # ("nothing under tests/ imports benchmarks") had gone stale, exactly as warned above.
     if p in ENGINE_PROSE_FILES or p.startswith(ENGINE_PROSE_DIRS):
         return False
     if p.endswith(b".md") and not p.startswith(CODE_SCOPE_MD_KEEP):
@@ -442,7 +498,7 @@ def green_phases(rows: list[dict], here: str) -> set[str]:
     and was then re-run RED on this same tree has a FAILED last row for the pair,
     so it is not green.
     """
-    ids = here if isinstance(here, dict) else {SCOPE_ALL: here, SCOPE_CODE: here}
+    ids = here if isinstance(here, dict) else {s: here for s in SCOPE_TAGS}
     last_by_pair: dict[tuple[str, str], dict] = {}
     for r in rows:                       # appended in order; last wins per pair
         last_by_pair[(r["phase"], r["tree"])] = r
@@ -472,7 +528,22 @@ def _age(when: datetime | None) -> str:
     return f"{int(secs)}s ago"
 
 
-def coverage(green: set[str]) -> tuple[bool, list[str]]:
+def engine_lint_skipped(rows: list[dict], here) -> bool:
+    """Did the last `records` row on this tree's all-scope id skip `context-engine lint`?
+
+    `verify.sh records` runs the engine's lint only where the engine's own env exists, and
+    records `engine_lint=absent` otherwise (step R4). Such a row is PASSED but did not run
+    the engine lint on this tree, which `coverage` must not count (TK-319, 2026-12-11).
+    """
+    ids = here if isinstance(here, dict) else {s: here for s in SCOPE_TAGS}
+    last = None
+    for r in rows:
+        if r["phase"] == RECORDS_PHASE and r["tree"] == ids.get(phase_scope(RECORDS_PHASE)):
+            last = r
+    return last is not None and "engine_lint=absent" in last["facts"].split()
+
+
+def coverage(green: set[str], engine_lint_absent: bool = False) -> tuple[bool, list[str]]:
     """Is the gate covered on this tree by the set of PASSED phase names?
 
     A phase list covers a suite when SOME single K has all K of its tiles green.
@@ -482,11 +553,21 @@ def coverage(green: set[str]) -> tuple[bool, list[str]]:
     conf-tile:2/8 provably leaves holes -- so a mix is refused, not summed.
     """
     notes, ok = [], True
-    if "lean" in green:
-        notes.append("lean: PASSED")
-    else:
-        notes.append("lean: missing")
-        ok = False
+    # TK-319: `records` carries the record readers `lean` used to (4e, 4f, the reader tests),
+    # so the gate is not covered without it.
+    # PROVISIONAL (builder, 2026-12-11; docs/tk319-records-phase-2026-12-11.md § 4): a records
+    # row that skipped the engine lint (no engine env here) does NOT cover the tree. Build the
+    # env (CLAUDE.md § The record engine) and re-run records; CI's engine-lint job is not read
+    # by this tool, so it cannot stand in here.
+    for single in ("lean", RECORDS_PHASE):
+        if single == RECORDS_PHASE and single in green and engine_lint_absent:
+            notes.append(f"{single}: PASSED (engine lint NOT run: no engine env; not covered)")
+            ok = False
+        elif single in green:
+            notes.append(f"{single}: PASSED")
+        else:
+            notes.append(f"{single}: missing")
+            ok = False
     seen: dict[str, dict[int, set[int]]] = {"conf": {}, "tests": {}}
     for phase in green:
         m = TILE_RE.match(phase)
@@ -522,8 +603,11 @@ def report(require_green: bool) -> int:
     rows = read_ledger(d / LEDGER_NAME)
 
     print(f"tree:   {ids[SCOPE_ALL]}   ({head_description()})")
-    print(f"        {ids[SCOPE_CODE]}   (code scope: excludes benchmarks/ and *.md outside tasks/; "
-          f"used by the pytest tiles)")
+    print(f"        {ids[SCOPE_PROOF]}   (proof scope: excludes docs/ledger/, context.toml and "
+          f"*.md but CORRESPONDENCE.md; used by lean)")
+    print(f"        {ids[SCOPE_CODE]}   (code scope: excludes docs/ledger/, "
+          f"context.toml and *.md but CODE_SCOPE_MD_KEEP; used by the pytest tiles)")
+    print(f"        (all scope, the first id: used by {RECORDS_PHASE} and anything unrecognised)")
     print(f"ledger: {d / LEDGER_NAME}  ({len(rows)} row(s))")
 
     if here_err is not None:
@@ -600,9 +684,9 @@ def report(require_green: bool) -> int:
         for name in orphans[-10:]:
             print(f"  {name}")
 
-    ok, notes = coverage(green_here)
+    ok, notes = coverage(green_here, engine_lint_skipped(rows, ids))
     print("\non the current tree: " + "; ".join(notes))
-    print("VERDICT: the ten-phase gate is " + ("COVERED" if ok else "NOT covered")
+    print("VERDICT: the gate (lean, records and both tile sets) is " + ("COVERED" if ok else "NOT covered")
           + " on this tree." + ("" if ok else "  (a covered tree still needs a fuzz"
                                               " sweep for an algorithm change)"))
     return 0 if ok or not require_green else 1
@@ -619,7 +703,12 @@ def main(argv: list[str] | None = None) -> int:
                          "(unrecognised phases get the widest scope, never a narrow one)")
     ap.add_argument("--require-green", action="store_true",
                     help="exit 1 unless every phase is PASSED on the current tree")
+    ap.add_argument("--records-readers", action="store_true",
+                    help="print RECORDS_READERS, one per line (verify.sh records runs them)")
     args = ap.parse_args(argv)
+    if args.records_readers:
+        print("\n".join(RECORDS_READERS))
+        return 0
     if args.tree_id:
         try:
             print(tree_id(scope=phase_scope(args.phase) if args.phase else SCOPE_ALL))

@@ -507,7 +507,7 @@ def test_coverage_still_refuses_tiles_at_mixed_K() -> None:
                                   "tests-tile:1/1"})
     assert not ok
 
-    ok, notes = gate_status.coverage({"lean", "conf-tile:1/1", "tests-tile:1/1"})
+    ok, notes = gate_status.coverage({"lean", "records", "conf-tile:1/1", "tests-tile:1/1"})
     assert ok, notes
 
 
@@ -573,15 +573,20 @@ def test_python_edit_does_move_the_code_scoped_id(repo: Path) -> None:
     assert _code_id(repo) != before
 
 
-def test_benchmarks_edit_does_not_move_the_code_scoped_id(repo: Path) -> None:
-    """benchmarks/ is leaf tooling: nothing under tests/ or formal/conformance/
-    imports it (verified 2026-08-17; the dependency runs the other way)."""
+def test_benchmarks_edit_moves_the_code_scoped_id(repo: Path) -> None:
+    """benchmarks/ was excluded on 2026-08-17 as leaf tooling nothing under tests/ imported.
+    FLIPPED 2026-12-11 (TK-319): the read-scope guard's first run failed collection of
+    tests/test_atlassian_scale_gen.py with "list benchmarks/ (holds an excluded file)" -- it
+    imports benchmarks/atlassian_scale_gen.py and benchmarks/_harness.py (TK-314). So a
+    benchmarks edit must move `t2c`. SABOTAGE 2026-12-11 (restored): the benchmarks/
+    exclusion put back in `_in_scope` -> AssertionError: assert 't2c:68bffe60e873' !=
+    't2c:68bffe60e873'."""
     (repo / "benchmarks").mkdir()
     (repo / "benchmarks" / "bench.py").write_bytes(b"x = 1\n")
     before_all, before_code = _id(repo), _code_id(repo)
     (repo / "benchmarks" / "bench.py").write_bytes(b"x = 2\n")
     assert _id(repo) != before_all
-    assert _code_id(repo) == before_code
+    assert _code_id(repo) != before_code
 
 
 def test_non_python_test_inputs_stay_in_the_code_scope(repo: Path) -> None:
@@ -611,7 +616,8 @@ def test_scope_tags_make_the_two_ids_structurally_distinct(repo: Path) -> None:
 def test_unknown_phase_gets_the_widest_scope(repo: Path) -> None:
     """A new or mistyped phase must OVER-invalidate (safe, wasteful), never
     under-invalidate (fast, wrong)."""
-    assert gate_status.phase_scope("lean") == gate_status.SCOPE_ALL
+    assert gate_status.phase_scope("lean") == gate_status.SCOPE_PROOF   # TK-319
+    assert gate_status.phase_scope("records") == gate_status.SCOPE_ALL
     assert gate_status.phase_scope("conf-tile:1/5") == gate_status.SCOPE_CODE
     assert gate_status.phase_scope("tests-tile:3/4") == gate_status.SCOPE_CODE
     assert gate_status.phase_scope("some-new-phase") == gate_status.SCOPE_ALL
@@ -641,13 +647,15 @@ def test_green_phases_matches_each_row_against_its_own_scope(repo: Path) -> None
     against the ALL id. Mixing them up green-lights nothing -- it silently makes
     every tile row stale, which is how this would fail quietly."""
     all_id, code_id = _id(repo), _code_id(repo)
+    proof_id = gate_status.tree_id(repo, scope=gate_status.SCOPE_PROOF)   # lean, since TK-319
     rows = [
-        {"phase": "lean", "tree": all_id, "status": "PASSED"},
+        {"phase": "lean", "tree": proof_id, "status": "PASSED"},
         {"phase": "conf-tile:1/5", "tree": code_id, "status": "PASSED"},
         {"phase": "tests-tile:1/4", "tree": all_id, "status": "PASSED"},
     ]
     green = gate_status.green_phases(
-        rows, {gate_status.SCOPE_ALL: all_id, gate_status.SCOPE_CODE: code_id})
+        rows, {gate_status.SCOPE_ALL: all_id, gate_status.SCOPE_CODE: code_id,
+               gate_status.SCOPE_PROOF: proof_id})
     assert "lean" in green
     assert "conf-tile:1/5" in green
     # recorded under the wrong scope -> must NOT count
@@ -679,9 +687,11 @@ def test_green_phases_matches_each_row_against_its_own_scope(repo: Path) -> None
 # SABOTAGE 2026-11-20: drop b"README.md" from CODE_SCOPE_MD_KEEP -> `2 failed, 27 passed`:
 #   "README.md is read by a collected test; t2c must move" (the pair test) and
 #   "tests/test_tk185_docs.py reads README.md, which t2c does not cover" (the survey).
-_KEPT_MD = ("tasks/T1-x.md", "HANDOFF.md", "PYPI_README.md", "CHANGELOG.md",
-            "formal/CORRESPONDENCE.md", "README.md")
-_EXCLUDED_MD = ("docs/notes.md", "formal/HANDOFF.md", "CLAUDE.md", "docs/README.md")
+# TK-319 (2026-12-11): `tasks/` and `HANDOFF.md` moved from KEPT to EXCLUDED: their live
+# readers run in the `records` phase (RECORDS_READERS), keyed on every file.
+_KEPT_MD = ("PYPI_README.md", "CHANGELOG.md", "formal/CORRESPONDENCE.md", "README.md")
+_EXCLUDED_MD = ("docs/notes.md", "formal/HANDOFF.md", "CLAUDE.md", "docs/README.md",
+                "tasks/T1-x.md", "HANDOFF.md")
 
 
 def test_markdown_a_collected_test_reads_moves_the_code_scoped_id(repo: Path) -> None:
@@ -698,35 +708,75 @@ def test_markdown_a_collected_test_reads_moves_the_code_scoped_id(repo: Path) ->
         assert _code_id(repo) == before, f"{rel} is read by no collected test"
 
 
-_ROOT_PATH = re.compile(r'\b(?:ROOT|REPO_ROOT|REPO)((?:\s*/\s*"[^"]+")+)')
+# TK-329 (2026-12-11): the survey read only DOUBLE-quoted segments, so
+# tests/test_tk301_engine_ref_pin.py's single-quoted CLAUDE.md read (outside t2c) passed it.
+# Now: either quote, `/` or `os.path.join(ROOT, ...)`, and comment lines are skipped.
+_SEG = r"""(?:"[^"\n]+"|'[^'\n]+')"""
+_ROOT_PATH = re.compile(
+    r"\b(?:ROOT|REPO_ROOT|REPO|LIVE_TREE)((?:\s*/\s*" + _SEG + r")+)"
+    r"|os\.path\.join\(\s*(?:ROOT|REPO_ROOT|REPO|LIVE_TREE)((?:\s*,\s*" + _SEG + r")+)")
+
+
+def _root_relative_reads(text: str) -> list[str]:
+    """Every literal root-relative path in `text`, comment lines skipped."""
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    out = []
+    for m in _ROOT_PATH.finditer(code):
+        segs = re.findall(r"""["']([^"'\n]+)["']""", m.group(1) or m.group(2))
+        out.append("/".join(segs))
+    return out
+
+
+def _reader_modules() -> set[str]:
+    return {r.split("::", 1)[0] for r in gate_status.RECORDS_READERS}
 
 
 def test_every_md_a_test_module_names_from_the_repo_root_is_in_the_code_scope() -> None:
-    """Literal survey: `<ROOT> / "a" / "b.md"` in any collected test module must resolve
-    to a path `t2c` covers. Its LIMIT, stated so nobody over-trusts it: an INDIRECT read
-    -- a module constant like `claim_rot.DOC` read by tests/test_claim_rot_gate.py -- is
-    invisible to it; that one was found by following the import, and is pinned by the
-    pair test above instead.
+    """Literal survey: `<ROOT> / "a" / "b.md"` (either quote, or `os.path.join`) in any
+    collected test module must resolve to a path `t2c` covers, OR the module must be a
+    records reader (scripts/gate_status.py::RECORDS_READERS, re-run by the `records` phase on
+    every file). Its LIMIT, stated so nobody over-trusts it: an INDIRECT read -- a module
+    constant like `claim_rot.DOC` read by tests/test_claim_rot_gate.py -- is invisible to it;
+    the runtime half is scripts/read_scope_guard.py (tests/test_read_scope_guard.py).
 
     Observed red with b"PYPI_README.md" dropped from CODE_SCOPE_MD_KEEP (2026-10-07d)::
 
         AssertionError: tests/test_tk122_release_metadata.py reads PYPI_README.md, which
         t2c does not cover ...
+
+    TK-329, observed 2026-12-11 with the widened regex and tk301 NOT yet a reader (red before
+    the scope fix; the old double-quote-only regex was green on the same tree)::
+
+        AssertionError: tests/test_tk301_engine_ref_pin.py reads CLAUDE.md, which t2c does
+        not cover and no RECORDS_READERS entry names ...
     """
     mods = sorted(REPO_ROOT.glob("tests/test_*.py")) + sorted(
         REPO_ROOT.glob("formal/conformance/test_*.py"))
+    readers = _reader_modules()
     seen = 0
     for mod in mods:
-        for m in _ROOT_PATH.finditer(mod.read_text(encoding="utf-8")):
-            rel = "/".join(re.findall(r'"([^"]+)"', m.group(1)))
+        name = mod.relative_to(REPO_ROOT).as_posix()
+        for rel in _root_relative_reads(mod.read_text(encoding="utf-8")):
             if not rel.endswith(".md"):
                 continue
             seen += 1
-            assert gate_status._in_scope(rel.encode(), gate_status.SCOPE_CODE), (
-                f"{mod.relative_to(REPO_ROOT).as_posix()} reads {rel}, which t2c does not "
-                f"cover: add it to scripts/gate_status.py::CODE_SCOPE_MD_KEEP (and re-do "
-                f"the survey there), or stop reading the live file")
-    assert seen >= 2, f"the survey found only {seen} root-relative .md read(s); it went blind"
+            assert gate_status._in_scope(rel.encode(), gate_status.SCOPE_CODE) or name in readers, (
+                f"{name} reads {rel}, which t2c does not cover and no RECORDS_READERS entry "
+                f"names: add the test to scripts/gate_status.py::RECORDS_READERS (the records "
+                f"phase re-runs it on every file), or add the path to CODE_SCOPE_MD_KEEP (and "
+                f"re-do the survey there), or stop reading the live file")
+    assert seen >= 3, f"the survey found only {seen} root-relative .md read(s); it went blind"
+
+
+def test_the_survey_regex_reads_both_quote_styles_and_os_path_join() -> None:
+    """The instrument control for the survey above (TK-329): each spelling resolves."""
+    # Split as "RO" "OT" so this module's own survey does not read these sample lines.
+    got = _root_relative_reads(
+        "A = RO" "OT / 'CLAUDE.md'\n"
+        'B = REPO_RO' 'OT / "docs" / "x.md"\n'
+        "C = os.path.join(REPO_RO" "OT, 'tasks', 'TK-1.md')\n"
+        "# D = RO" "OT / 'comment.md'\n")
+    assert got == ["CLAUDE.md", "docs/x.md", "tasks/TK-1.md"], got
 
 
 # --------------------------------------------------------------------------- #
@@ -755,3 +805,224 @@ def test_engine_named_files_elsewhere_stay_in_the_code_scope(repo: Path) -> None
         before = _code_id(repo)
         (repo / rel).write_bytes(b"x = 2\n")
         assert _code_id(repo) != before, f"{rel} must stay inside the code scope"
+
+
+# --------------------------------------------------------------------------- #
+# TK-319 (2026-12-11): the lean/records split. `lean` keeps the proof steps and is keyed on
+# the PROOF scope (`t2p`: all minus docs/ledger/, context.toml and every *.md but
+# LEAN_SCOPE_MD_KEEP); `records` runs every record reader and is keyed on ALL. Plan:
+# docs/tk328-records-vs-gate-2026-12-11.md option C; build: docs/tk319-records-phase-2026-12-11.md.
+# --------------------------------------------------------------------------- #
+def _proof_id(repo: Path) -> str:
+    return gate_status.tree_id(repo, scope=gate_status.SCOPE_PROOF)
+
+
+def test_each_phase_is_keyed_on_its_own_scope() -> None:
+    ps = gate_status.phase_scope
+    assert ps("lean") == gate_status.SCOPE_PROOF
+    assert ps("records") == gate_status.SCOPE_ALL
+    assert ps("conf-tile:1/5") == ps("tests-tile:4/4") == gate_status.SCOPE_CODE
+    assert ps("all") == ps("lean2") == ps("") == gate_status.SCOPE_ALL   # unknown -> widest
+    assert gate_status.SCOPE_TAGS[gate_status.SCOPE_PROOF] == "p"
+    assert len(set(gate_status.SCOPE_TAGS.values())) == len(gate_status.SCOPE_TAGS)
+
+
+def test_record_writes_move_records_but_not_lean(repo: Path) -> None:
+    """A close, a task write, a HANDOFF write-back or a doc freeze moves the records key
+    (ALL) and neither the lean key (PROOF) nor, since TK-319, the tiles' key (CODE)."""
+    files = ("docs/ledger/session-log.md", "docs/ledger/ops.jsonl", "context.toml",
+             "tasks/TK-1.md", "HANDOFF.md", "CLAUDE.md", "docs/tk1-plan.md")
+    for rel in files:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(b"first\n")
+    for rel in files:
+        a, p, c = _id(repo), _proof_id(repo), _code_id(repo)
+        (repo / rel).write_bytes((repo / rel).read_bytes() + b"edited\n")
+        assert _id(repo) != a, f"{rel}: the records (all) key must move"
+        assert _proof_id(repo) == p, f"{rel}: no lean step reads it; t2p must not move"
+        assert _code_id(repo) == c, f"{rel}: no non-reader test reads it; t2c must not move"
+
+
+def test_a_correspondence_edit_moves_the_lean_key(repo: Path) -> None:
+    """The control for the exclusion above, and plan §4 sabotage 4: steps 4d/4d2/4d3 read
+    formal/CORRESPONDENCE.md, so an edit to it MUST move `t2p`. So must code, a pin, a Lean
+    file and benchmarks/ (4h's ruff lints it)."""
+    files = ("formal/CORRESPONDENCE.md", "src/m.py", "formal/audited_theorems.txt",
+             "formal/lean/X.lean", "benchmarks/b.py", "pyproject.toml")
+    for rel in files:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(b"first\n")
+    for rel in files:
+        p = _proof_id(repo)
+        (repo / rel).write_bytes((repo / rel).read_bytes() + b"edited\n")
+        assert _proof_id(repo) != p, f"{rel} is read by a lean step; t2p must move"
+
+
+def test_the_gate_is_not_covered_without_records() -> None:
+    tiles = {"conf-tile:1/1", "tests-tile:1/1"}
+    ok, notes = gate_status.coverage({"lean"} | tiles)
+    assert not ok and "records: missing" in notes, notes
+    ok, notes = gate_status.coverage({"records"} | tiles)
+    assert not ok and "lean: missing" in notes, notes
+    assert gate_status.coverage({"lean", "records"} | tiles)[0]
+
+
+def test_a_records_row_without_engine_lint_does_not_cover() -> None:
+    """A4 (TK-319 verifier, 2026-12-11). `verify.sh records` skips `context-engine lint` where
+    the engine env is absent and records `engine_lint=absent`; that row is PASSED but did not
+    run the engine lint, so it must not reach COVERED (PROVISIONAL call, doc § 4).
+
+    SABOTAGE 2026-12-11 (restored, sha256-checked): `engine_lint_skipped` made to return
+    False -> 1 failed: `assert gate_status.engine_lint_skipped(rows, ids)` (assert False)."""
+    tiles = {"conf-tile:1/1", "tests-tile:1/1"}
+    ok, notes = gate_status.coverage({"lean", "records"} | tiles, engine_lint_absent=True)
+    assert not ok, notes
+    assert "records: PASSED (engine lint NOT run: no engine env; not covered)" in notes, notes
+    ids = {s: f"t2{t}:x" for s, t in gate_status.SCOPE_TAGS.items()}
+    here = ids[gate_status.SCOPE_ALL]
+    ran = {"phase": "records", "tree": here, "status": "PASSED", "facts": "rc=0 engine_lint=ran"}
+    absent = dict(ran, facts="rc=0 readers=4 engine_lint=absent")
+    rows = [ran, absent]
+    assert gate_status.engine_lint_skipped(rows, ids)            # the LAST row decides
+    assert not gate_status.engine_lint_skipped([absent, ran], ids)
+    elsewhere = dict(absent, tree="t2a:other")
+    assert not gate_status.engine_lint_skipped([ran, elsewhere], ids)
+
+
+@pytest.mark.parametrize("lint,verdict", [("absent", "NOT covered"), ("ran", "COVERED")])
+def test_report_applies_the_engine_lint_rule(tmp_path, monkeypatch, capsys, lint, verdict):
+    """The A4 rule end to end through `report()` (round 3, the re-verifier's R2-A3): a ledger
+    whose only gap is a `records` row with `engine_lint=absent` must print NOT covered and
+    exit 1 under --require-green; the same ledger with `engine_lint=ran` is COVERED.
+
+    SABOTAGE 2026-12-11 (round 3, the re-verifier's M4, green before this test; restored,
+    sha256-checked): `report()` calling `coverage(green_here)` without the flag -> 1 failed:
+    [absent-NOT covered], `AssertionError: assert 'VERDICT: the gate (lean, records and both
+    tile sets) is NOT covered' in ...` (it printed COVERED)."""
+    ids = {s: f"t2{t}:feedc0de" for s, t in gate_status.SCOPE_TAGS.items()}
+    monkeypatch.setattr(gate_status, "tree_id", lambda repo=None, scope="all": ids[scope])
+    monkeypatch.setattr(gate_status, "head_description", lambda repo=None: "test")
+    monkeypatch.setenv("ZANZIBAR_GATE_RUNS_DIR", str(tmp_path))
+    rows = [("lean", ids[gate_status.SCOPE_PROOF], "rc=0"),
+            ("records", ids[gate_status.SCOPE_ALL], f"rc=0 readers=4 engine_lint={lint}"),
+            ("conf-tile:1/1", ids[gate_status.SCOPE_CODE], "rc=0"),
+            ("tests-tile:1/1", ids[gate_status.SCOPE_CODE], "rc=0")]
+    (tmp_path / gate_status.LEDGER_NAME).write_text("".join(
+        f"2026-12-11T00:00:00+0800\t1\t{ph}\tPASSED\t{tree}\t{facts}\t{ph}.log\n"
+        for ph, tree, facts in rows), encoding="utf-8")
+    rc = gate_status.report(require_green=True)
+    out = capsys.readouterr().out
+    assert f"VERDICT: the gate (lean, records and both tile sets) is {verdict}" in out, out
+    assert rc == (1 if lint == "absent" else 0), out
+    assert ("engine lint NOT run" in out) == (lint == "absent"), out
+
+
+def test_a_lean_row_earned_on_the_all_key_no_longer_matches(repo: Path) -> None:
+    """Every pre-TK-319 `lean` row is `t2a:`-keyed; the reader must not credit it now."""
+    ids = {s: gate_status.tree_id(repo, scope=s) for s in gate_status.SCOPE_TAGS}
+    rows = [{"phase": "lean", "tree": ids[gate_status.SCOPE_ALL], "status": "PASSED"},
+            {"phase": "records", "tree": ids[gate_status.SCOPE_ALL], "status": "PASSED"}]
+    assert gate_status.green_phases(rows, ids) == {"records"}
+    rows.append({"phase": "lean", "tree": ids[gate_status.SCOPE_PROOF], "status": "PASSED"})
+    assert gate_status.green_phases(rows, ids) == {"records", "lean"}
+
+
+def _shell_function(src: str, name: str) -> str:
+    start = src.index(f"\n{name}() {{\n")
+    return src[start:src.index("\n}\n", start)]
+
+
+def _code_lines(body: str) -> str:
+    return "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+
+
+def test_records_phase_runs_every_record_reader() -> None:
+    """Plan §4 sabotage 6: the checks that read records (4e doc_counts, 4f handoff_lint, the
+    reader tests) are in `run_records`, and NOT in `run_lean` -- a record reader left in
+    lean would be keyed on t2p, blind to the very records it reads.
+
+    SABOTAGE 2026-12-11 (each restored, sha256-checked), literal output:
+      * the handoff_lint call in run_records replaced by `true` -> 1 failed:
+        AssertionError: run_records no longer runs '"$REPO_ROOT/scripts/handoff_lint.py"'
+      * a handoff_lint call put back into run_lean -> 1 failed:
+        AssertionError: run_lean runs '"$REPO_ROOT/scripts/handoff_lint.py"', keyed on t2p
+        which hides records
+    """
+    src = (REPO_ROOT / "formal" / "verify.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+    records = _code_lines(_shell_function(src, "run_records"))
+    lean = _code_lines(_shell_function(src, "run_lean"))
+    for needle in ('"$REPO_ROOT/scripts/handoff_lint.py"', "formal.conformance.doc_counts --check",
+                   "--records-readers", "-m context_engine lint"):
+        assert needle in records, f"run_records no longer runs {needle!r}"
+        assert needle not in lean, f"run_lean runs {needle!r}, keyed on t2p which hides records"
+    dispatch = src[src.index('preflight_py\ncase "$PHASE" in'):]
+    assert "  records)    run_records ;;" in dispatch
+    assert "run_lean\n              run_records" in dispatch, "`all` must run records too"
+
+
+def _lean_step_scripts(src: str) -> list[str]:
+    body = _code_lines(_shell_function(src, "run_lean"))
+    return sorted(set(re.findall(r"(?:formal/conformance|scripts)/[A-Za-z_]+\.py", body)))
+
+
+def test_every_md_a_lean_step_reads_is_in_the_lean_scope() -> None:
+    """Plan §4 sabotage 5: an `.md` a lean step reads but `t2p` leaves out would be a fail-open
+    (edit it, lean stays green-cached, the step would have gone red). Three halves:
+
+    1. DYNAMIC: anchor_check.py and claim_rot.py --check (the steps that read markdown) are
+       run under an audit hook; every `.md` they open must be in the PROOF scope.
+    2. STATIC: every `.md` named root-relative in a script run_lean calls, or on a non-comment
+       line of run_lean itself, must be in the PROOF scope.
+    3. NON-VACUITY: the dynamic half saw formal/CORRESPONDENCE.md, and the static half found
+       the scripts (a survey over nothing is green).
+
+    statement_pin.py (~3 min) and sorry_scan.py are not re-run here: the 2026-12-11 census
+    (docs/tk319-records-phase-2026-12-11.md) saw them open no `.md` at all.
+
+    SABOTAGE 2026-12-11 (restored, sha256-checked): LEAN_SCOPE_MD_KEEP = () -> 2 failed:
+        AssertionError: a lean step reads formal/CORRESPONDENCE.md, which the lean key (t2p)
+        leaves out: add it to scripts/gate_status.py::LEAN_SCOPE_MD_KEEP
+      and test_a_correspondence_edit_moves_the_lean_key:
+        AssertionError: formal/CORRESPONDENCE.md is read by a lean step; t2p must move
+    """
+    src = (REPO_ROOT / "formal" / "verify.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+    scripts = _lean_step_scripts(src)
+    assert {"formal/conformance/anchor_check.py", "formal/conformance/claim_rot.py",
+            "scripts/lint_gate.py"} <= set(scripts), scripts
+    probe = (
+        "import os, runpy, sys\n"
+        "root = os.path.normcase(os.getcwd()) + os.sep\n"
+        "seen = set()\n"
+        "def hook(ev, a):\n"
+        "    if ev == 'open' and isinstance(a[0], (str, bytes, os.PathLike)):\n"
+        "        p = os.path.normcase(os.path.abspath(os.fsdecode(a[0])))\n"
+        "        if p.startswith(root) and p.endswith('.md'):\n"
+        "            seen.add(p[len(root):].replace(os.sep, '/'))\n"
+        "sys.addaudithook(hook)\n"
+        "sys.argv = sys.argv[1:]\n"
+        "try:\n"
+        "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "sys.stdout.flush()\n"
+        "print('MDREAD', '|'.join(sorted(seen)))\n")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO_ROOT), str(REPO_ROOT / "src")]))
+    real = {r.decode().lower(): r.decode() for r in gate_status._tree_files(REPO_ROOT)
+            if r.endswith(b".md")}
+    opened: set[str] = set()
+    for argv in (["formal/conformance/anchor_check.py"], ["formal/conformance/claim_rot.py", "--check"]):
+        out = subprocess.run([PY, "-c", probe, *argv], cwd=REPO_ROOT, env=env, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=600)
+        line = [ln for ln in out.stdout.splitlines() if ln.startswith("MDREAD")]
+        assert line, (argv, out.returncode, out.stdout[-2000:], out.stderr[-2000:])
+        opened |= {real.get(x, x) for x in line[-1].split(" ", 1)[1].split("|") if x}
+    assert "formal/CORRESPONDENCE.md" in opened, opened          # non-vacuity
+    named = set()
+    for script in scripts:
+        named |= {r for r in _root_relative_reads((REPO_ROOT / script).read_text(encoding="utf-8"))
+                  if r.endswith(".md")}
+    named |= set(re.findall(r"[\w.-]+(?:/[\w.-]+)+\.md\b", _code_lines(_shell_function(src, "run_lean"))))
+    for rel in sorted(opened | named):
+        assert gate_status._in_scope(rel.encode(), gate_status.SCOPE_PROOF), (
+            f"a lean step reads {rel}, which the lean key (t2p) leaves out: add it to "
+            f"scripts/gate_status.py::LEAN_SCOPE_MD_KEEP")

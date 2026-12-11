@@ -80,13 +80,13 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   [`docs/gate-runbook.md`](docs/gate-runbook.md). `tests/` runs THROUGH `verify.sh`; bare
   `pytest tests/` is fine while iterating, but it is not the gate.
 - **Fast check per commit; full gate before every push (DEC-33, DEC-34).** Commit a
-  row locally once the tests of the modules it touches pass (plus `lean` if `*.md`/Lean
-  changed); the message says "fast-checked" and names them. No gate owed per batch: gate at
+  row locally once the tests of the modules it touches pass (plus `records` if `*.md`,
+  `lean` if Lean changed); the message says "fast-checked" and names them. No gate owed per batch: gate at
   an integration after a large change, then push; at once for algorithm changes (+ fuzz),
   locking/PG, `verify.sh`, floors or goldens. A red check is said and left, never committed as assurance.
-  ⚠ Editing `*.md` stales the `lean` verdict, and edits to `tasks/`, `HANDOFF.md` or any
-  other file in `gate_status.py::CODE_SCOPE_MD_KEEP` stale the tiles too (`docs/README.md` §7):
-  write the session records FIRST, then gate, then commit.
+  ⚠ Any record or `*.md` edit stales `records` (~2 min, TK-319); `lean` and the tiles move
+  only when a file they read does (`gate_status.py::_in_scope`). Write the session records
+  FIRST, then gate, then commit.
 - **The standing footguns.** Write-ups: [`docs/gate-runbook.md`](docs/gate-runbook.md) and the session log.
   * ⚠ **An exit status reported by a wrapper can lie.** A pipe through `tail`/`tee` reports
     the PIPE's status, and ANY trailing command after `rc=$?` (a `grep`) sets the status the
@@ -140,8 +140,8 @@ standing approval is 2026-09-20d. Only what is true HERE follows.
   level up.
 
 ## Gate
-`bash formal/verify.sh <phase>` for each phase, one per command (§ Running things), then
-`context-engine lint`, from the repo root. `python scripts/gate_status.py` says which phases are
+`bash formal/verify.sh <phase>` for each phase (§ Running things), from the repo root;
+`records` runs `context-engine lint` where the engine env exists. `python scripts/gate_status.py` says which phases are
 green on this tree. The engine's own `[gate]` is off (`context.toml`), so `context-engine commit`
 does not check the gate: ask `gate_status.py` first.
 
@@ -155,8 +155,7 @@ does not check the gate: ask `gate_status.py` first.
 - Ids: tasks `TK-n` (the old `TK185` is `TK-185`; the other series took new numbers, each old id
   an alias that `task show` and `why` resolve), owner questions `ASK-n`, decisions `DEC-n`,
   stories `US-n`, goals `G-n`. Never reuse or renumber one; history keeps the old ids.
-- `context.toml` and `docs/ledger/` are prose to `scripts/gate_status.py` (they move `t2a`, not
-  `t2c`); an engine write to `tasks/` or `HANDOFF.md` still stales the tiles.
+- An engine write moves only `t2a` in `scripts/gate_status.py`: it costs `records` alone (TK-319).
 - Where this file and the contract differ, this file wins: `claude-fable-5` subagents stay
   allowed for executive decisions (§ Who decides).
 
@@ -185,13 +184,14 @@ the format its header gives; owner words go in verbatim, with their date. The en
   `python -m formal.conformance.doc_counts --generate`). Re-measure with
   `pytest <dir> -q --collect-only` before quoting one anywhere.
 - **The gate = `bash formal/verify.sh <phase>`**, because the one-shot blows the harness's
-  ~10-min command cap: `lean` → `conf-tile:1/5`…`conf-tile:5/5` → `tests-tile:1/4`…`4/4`.
+  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/4`…`4/4`; a
+  tests tile may run beside `lean` or a conf tile (lock classes in `verify.sh`).
   The tiles are a structural partition (collected fresh, index mod K), so a new test file
   needs no list update. Every phase asserts a count floor, a nonzero pass count, the pytest
   exit code, and zero `skipped`/`xpassed`/`deselected`; `xfailed` is zero for conformance and
   budgeted for `tests/` (`MAX_TESTS_XFAILED`). `lean` also pins the audited theorem NAMES,
-  the headline theorem STATEMENTS, every `CORRESPONDENCE.md` anchor, and runs
-  `handoff_lint.py`. **Push only after every phase is green** (+ a fuzz
+  the headline theorem STATEMENTS, every `CORRESPONDENCE.md` anchor; `records` runs the
+  record readers (`handoff_lint.py`, the counts pin, reader tests, engine lint). **Push only after every phase is green** (+ a fuzz
   sweep for an algorithm change). Each run appends to the gitignored `.gate-runs/ledger.tsv`;
   `python scripts/gate_status.py` reports which phases are green **on the current tree**.
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job

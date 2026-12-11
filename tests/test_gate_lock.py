@@ -81,8 +81,8 @@ def release(lock, owner):
 def age_the_lock(lock: Path, seconds: float) -> None:
     """Backdate a held lock by rewriting its `started` field AND its mtime.
 
-    Both, because `_read_holder` reads `started` and falls back to mtime -- ageing only
-    one of them would leave a test that passes for the wrong reason.
+    Both, because `_read_holder` takes the NEWER of `started` and the mtime (the heartbeat,
+    TK-319) -- ageing only one of them would leave a lock that is still fresh.
     """
     body = lock.read_text(encoding="utf-8")
     out = []
@@ -214,16 +214,20 @@ def test_a_lock_just_under_the_threshold_is_NOT_stolen(tmp_path):
     assert "STALE LOCK STOLEN" not in done.stdout
 
 
-def test_the_staleness_threshold_is_longer_than_the_longest_legitimate_run(tmp_path):
-    """Provenance floor (durability rank 3). The one-shot `all` phase measures ~18-20 min
-    and the harness command cap is 600 s, so a threshold at or below ~20 min would steal
-    the lock out from under a live run."""
+def test_the_staleness_threshold_is_many_heartbeats_long(tmp_path):
+    """Provenance floor (durability rank 3). Since TK-319 (2026-12-11) the age judged is the
+    heartbeat's, not the run's (live tiles ran 3046-5120 s that day, past the old 3600 s
+    run-age threshold), so the floor is a number of MISSED BEATS: at least 10, so scheduling
+    slack on a loaded box can never look like death. verify.sh's default interval must be
+    the module's HEARTBEAT_S, or the two numbers drift apart silently."""
     sys.path.insert(0, str(REPO / "scripts"))
     try:
         import gate_lock
     finally:
         sys.path.pop(0)
-    assert gate_lock.DEFAULT_STALE_AFTER_S >= 3600
+    assert gate_lock.DEFAULT_STALE_AFTER_S >= 10 * gate_lock.HEARTBEAT_S
+    src = VERIFY_SH.read_text(encoding="utf-8")
+    assert f'GATE_HEARTBEAT_S="${{ZANZIBAR_GATE_HEARTBEAT_S:-{gate_lock.HEARTBEAT_S}}}"' in src
 
 
 # --------------------------------------------------------------------------- #
@@ -270,7 +274,7 @@ def test_verify_sh_acquires_the_lock_before_doing_any_phase_work():
     src = VERIFY_SH.read_text(encoding="utf-8")
     assert "scripts/gate_lock.py" in src, "verify.sh no longer calls the lock at all"
     assert "gate_lock.py\" acquire" in src or "gate_lock.py' acquire" in src
-    acq = src.index("acquire \"$GATE_LOCK_FILE\"")
+    acq = src.index('acquire "$(gate_lock_file "$_cls")"')   # one per class (TK-319)
     # It must be taken BEFORE the phase dispatch, or a colliding run does its work and
     # only then discovers it was not allowed to.
     dispatch = src.index('case "$PHASE" in\n  lean)')
@@ -288,15 +292,20 @@ def test_verify_sh_releases_the_lock_from_its_exit_trap():
 
 
 def test_verify_sh_only_releases_a_lock_it_actually_holds():
-    """`GATE_LOCK_HELD` is what stops a REFUSED run from releasing the incumbent's lock
-    on its way out -- the same defect as the foreign-release test above, one layer up."""
-    src = VERIFY_SH.read_text(encoding="utf-8")
-    assert 'GATE_LOCK_HELD=0' in src
-    assert '[ "$GATE_LOCK_HELD" = "1" ]' in src
+    """`GATE_LOCKS_HELD` is what stops a REFUSED run from releasing the incumbent's lock
+    on its way out -- the same defect as the foreign-release test above, one layer up.
+    Since TK-319 (2026-12-11) a run may hold several class locks, so it is a LIST of the
+    classes this run acquired, appended only after a successful acquire, and the trap
+    releases exactly those (a run refused on its 2nd class releases its 1st)."""
+    src = VERIFY_SH.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert 'GATE_LOCKS_HELD=""' in src
     trap_at = src.index("gate_on_exit() {")
-    guard = src.index('[ "$GATE_LOCK_HELD" = "1" ]')
-    rel = src.index("release \"$GATE_LOCK_FILE\"")
-    assert trap_at < guard < rel
+    loop = src.index('for _cls in $GATE_LOCKS_HELD; do', trap_at)
+    rel = src.index('gate_lock.py" release "$_lf"', loop)
+    assert trap_at < loop < rel
+    acq = src.index('acquire "$(gate_lock_file "$_cls")"')
+    held = src.index('GATE_LOCKS_HELD="${GATE_LOCKS_HELD:+$GATE_LOCKS_HELD }$_cls"', acq)
+    assert src.index("exit 1", acq) < held, "a class is recorded as held before its acquire succeeded"
 
 
 def test_the_lock_lives_beside_the_run_ledger_and_is_therefore_gitignored():
@@ -304,7 +313,7 @@ def test_the_lock_lives_beside_the_run_ledger_and_is_therefore_gitignored():
     tracked lock file would sit inside its own hash). A lock written anywhere tracked
     would move `t2c` on every run and stale every tile."""
     src = VERIFY_SH.read_text(encoding="utf-8")
-    assert 'GATE_LOCK_FILE="$GATE_RUNS_DIR/gate.lock"' in src
+    assert """gate_lock_file() { printf '%s/gate-%s.lock' "$GATE_RUNS_DIR" "$1"; }""" in src
     ignored = (REPO / ".gitignore").read_text(encoding="utf-8")
     assert ".gate-runs/" in ignored
 
@@ -346,6 +355,7 @@ def test_the_mutation_sweep_table_is_recorded():
       5  release: unlink without the owner check    -> release_by_a_different_owner...
       6  release: report an absent lock as an error -> releasing_a_lock_that_is_already_gone...
       7  DEFAULT_STALE_AFTER_S = 60                 -> the_staleness_threshold_is_longer...
+                                                       (since TK-319: ..._is_many_heartbeats_long)
       8  _read_holder: unparsable body -> absent    -> a_corrupt_and_old_lock_is_recoverable...
       9  refusal message drops the incumbent phase  -> the_refusal_names_the_incumbent...
      10  steal by unlink instead of atomic rename   -> INERT at sweep time; now
@@ -369,3 +379,306 @@ def test_the_mutation_sweep_table_is_recorded():
     Mutation 3 is the one to keep in mind: dropping ``O_EXCL`` leaves a tool that behaves
     normally in every single-run test and fails only under the race it exists to prevent.
     """
+
+
+# --------------------------------------------------------------------------- #
+# 6. The lock SPLIT (TK-319, 2026-12-11) -- end to end against the real verify.sh
+# --------------------------------------------------------------------------- #
+# Owner, 2026-12-11: "Can you run the python gate concurrently to the lean test?". The
+# lock is now one file per CLASS: `lake` (lean + every conf phase: lean's step 3 rebuilds
+# zcli, the conf tiles spawn it -- the 0xC0000142 race in scripts/gate_lock.py's
+# docstring), `tests` (the tests tiles: no zcli, no .lake), `records`; `all` takes all three.
+# These run the real verify.sh against a lock a fake incumbent holds (a fresh lock file in a
+# temporary ZANZIBAR_GATE_RUNS_DIR, so the real ledger is untouched). An ALLOWED run is
+# stopped right after the lock by a ZANZIBAR_PY wrapper that fails the preflight's
+# dependency import, so the test proves "got past the lock" without running a phase.
+# SABOTAGE 2026-12-11 (each restored, sha256-checked), literal output:
+#   tests tiles put back in the lake class -> 2 failed, 7 passed:
+#     FAILED ...[lake-lean-tests-tile:1/4-False]  (assert 'REFUSED' not in "...ake' lock.")
+#     FAILED ...[tests-tests-tile:2/4-tests-tile:1/4-True]
+#       (assert 'REFUSED: another gate run holds the lock' in "...")
+#   conf tiles moved to the tests class    -> 3 failed, 6 passed:
+#     FAILED ...[lake-lean-conf-tile:1/5-True], ...[lake-conf-tile:2/5-conf-tile:1/5-True]
+#       (assert 'REFUSED: another gate run holds the lock' in "...")
+#     FAILED ...[tests-tests-tile:2/4-conf-tile:1/5-False]  (assert 'REFUSED' not in "...sts' lock.")
+#   (TK-319 verifier A1) `all` taking "lake tests" (records dropped) -> 1 failed, 10 passed:
+#     FAILED ...[records-records-all-True]: `all` got both locks and reached the fake preflight
+#       (assert 'REFUSED: another gate run holds the lock' in "... FAKEPY: preflight stopped ...")
+#   `all` taking "tests records" (lake dropped) -> 1 failed, 10 passed:
+#     FAILED ...[lake-lean-all-True], the same assertion (all's lean could race a conf tile).
+import shutil  # noqa: E402
+
+import pytest  # noqa: E402
+
+BASH = shutil.which("bash")
+
+
+def _verify_with_held_lock(tmp_path: Path, held_class: str, held_phase: str, phase: str,
+                           extra_env: dict | None = None):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / f"gate-{held_class}.lock").write_text(
+        f"owner=incumbent\nphase={held_phase}\npid=1\nstarted={time.time():.3f}\nstamp=now\n",
+        encoding="utf-8")
+    fake = tmp_path / "fakepy.sh"
+    real = Path(sys.executable).as_posix()
+    fake.write_bytes((
+        "#!/bin/bash\n"
+        'case "$*" in *"import pytest, sqlmodel, hypothesis"*) '
+        'echo "FAKEPY: preflight stopped after the lock"; exit 1 ;; esac\n'
+        f'exec "{real}" "$@"\n').encode())
+    env = dict(os.environ, ZANZIBAR_GATE_RUNS_DIR=runs.as_posix(), ZANZIBAR_PY=fake.as_posix())
+    env.pop("ZANZIBAR_GATE_LOG_CHILD", None)
+    env.pop("ZANZIBAR_GATE_RUN_LOG", None)
+    env.pop("ZANZIBAR_SCOPE_GUARD", None)
+    env.pop("PYTEST_ADDOPTS", None)
+    env.update(extra_env or {})
+    out = subprocess.run([BASH, str(VERIFY_SH), phase], cwd=REPO, env=env, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=300)
+    rows = [ln for ln in (runs / "ledger.tsv").read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#")]
+    left = sorted(p.name for p in runs.glob("gate-*.lock"))
+    return out, rows, left
+
+
+_MATRIX = [
+    # (incumbent class, incumbent phase, new phase, refused?)
+    ("lake", "lean", "conf-tile:1/5", True),
+    ("lake", "lean", "lean", True),
+    ("lake", "conf-tile:2/5", "conf-tile:1/5", True),
+    ("lake", "lean", "tests-tile:1/4", False),
+    ("lake", "lean", "records", False),
+    ("tests", "tests-tile:2/4", "tests-tile:1/4", True),
+    ("tests", "tests-tile:2/4", "conf-tile:1/5", False),
+    ("tests", "tests-tile:2/4", "all", True),
+    ("records", "records", "records", True),
+    # `all` takes every class (TK-319 verifier A1, 2026-12-11): it must be refused by each.
+    ("lake", "lean", "all", True),
+    ("records", "records", "all", True),
+]
+
+
+@pytest.mark.parametrize("held_class,held_phase,phase,refused", _MATRIX)
+def test_the_lock_matrix_end_to_end(tmp_path, held_class, held_phase, phase, refused):
+    assert BASH, "bash is required: verify.sh is a bash script (Git Bash on Windows)"
+    out, rows, left = _verify_with_held_lock(tmp_path, held_class, held_phase, phase)
+    text = out.stdout + out.stderr
+    assert out.returncode != 0, text[-3000:]       # refused, or stopped by the fake preflight
+    assert len(rows) == 1, rows
+    if refused:
+        assert "REFUSED: another gate run holds the lock" in text, text[-3000:]
+        assert f"refused=lock-held:{held_class}" in rows[0], rows[0]
+        assert "FAKEPY" not in text
+    else:
+        assert "REFUSED" not in text, text[-3000:]
+        assert "FAKEPY: preflight stopped after the lock" in text, text[-3000:]
+        assert "refused=" not in rows[0], rows[0]
+    # The incumbent's lock is never released by the newcomer, and the newcomer leaves none.
+    assert left == [f"gate-{held_class}.lock"], left
+
+
+# --------------------------------------------------------------------------- #
+# 7. The HEARTBEAT (TK-319 verifier B1, 2026-12-11)
+# --------------------------------------------------------------------------- #
+# Live tiles ran 3046-5120 s on 2026-12-11, past the old 3600 s run-age threshold, so a
+# same-class phase started an hour into a live run would have stolen its lock. Staleness is
+# now the age of the lock's last heartbeat (scripts/gate_heartbeat.sh re-stamps the mtime).
+# Two properties, each seen red (SABOTAGE lines below):
+#   * a LIVE run's lock is never stolen, however old its `started`;
+#   * a DEAD run's lock still clears: the heartbeat exits on its own once the owner's pid is
+#     gone, and the lock then ages out.
+HEARTBEAT_SH = REPO / "scripts" / "gate_heartbeat.sh"
+# The stand-in owner: a background `sleep` whose MSYS pid the heartbeat watches and whose
+# Windows pid the test kills HARD (`exec sleep` would not do: MSYS exec keeps the pid on a
+# new Windows process, so killing the Popen'd bash.exe leaves the pid alive). The wrapper
+# bash's `wait` returns once the sleep is gone; its finally-kill below covers a red run.
+_OWNER_SH = 'sleep 120 & echo "$! $(cat /proc/$!/winpid)"; wait'
+
+
+def _stop(hb, owner, owner_winpid) -> None:
+    """Leave no process behind, red run or green: the sleep by its Windows pid, then the
+    wrapper bash and the heartbeat."""
+    if owner_winpid:
+        subprocess.run(["taskkill", "/F", "/PID", owner_winpid], capture_output=True)
+    for p in (hb, owner):
+        if p is not None and p.poll() is None:
+            p.kill()
+            p.wait(timeout=20)
+    if owner.stdout:
+        owner.stdout.close()
+
+
+def test_a_live_lock_older_than_the_old_threshold_is_refused(tmp_path):
+    """`started` 7200 s ago (twice the old 3600 s default) but a fresh heartbeat: refused.
+
+    SABOTAGE 2026-12-11 (restored, sha256-checked): `_read_holder` judging by `started`
+    only (the pre-heartbeat rule) -> this test and the end-to-end one below failed:
+    `assert 0 == 3` (the live lock was STOLEN)."""
+    lock = tmp_path / "gate.lock"
+    assert acquire(lock, "owner-A", phase="tests-tile:1/4").returncode == 0
+    age_the_lock(lock, 7200)
+    now = time.time()
+    os.utime(lock, (now, now))                     # what one heartbeat does
+    done = acquire(lock, "owner-B", phase="tests-tile:2/4")
+    assert done.returncode == REFUSED, done.stdout
+    assert "STALE LOCK STOLEN" not in done.stdout
+    assert "owner=owner-A" in lock.read_text(encoding="utf-8")
+
+
+def test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner(tmp_path):
+    """End to end on the real scripts/gate_heartbeat.sh (Git Bash on Windows, MSYS pids).
+
+    The owner is a background `sleep` (see `_OWNER_SH`). It holds TWO locks (as `all` holds
+    three), both 7200 s old; with the owner alive the heartbeat must re-stamp EACH of them and
+    a newcomer is REFUSED on each. The owner is then killed HARD (no trap can run); the
+    heartbeat must exit by itself, and the lock, aged again, must be stolen by the next run.
+
+    SABOTAGE 2026-12-11 (restored, sha256-checked): both `kill -0 "$owner_pid" ... || exit 0`
+    lines in gate_heartbeat.sh replaced by `:` -> 1 failed:
+    `subprocess.TimeoutExpired: Command '[...gate_heartbeat.sh', ...]' timed out after 20
+    seconds` (the heartbeat outlived its dead owner; the test's finally killed it).
+    SABOTAGE 2026-12-11 (round 3, the re-verifier's M2, which was green before the second
+    lock): `break` after the first lock's `touch -c` (only the first held lock beats) ->
+    1 failed: `AssertionError: lock 2 of 2 was not re-stamped`."""
+    assert BASH, "bash is required"
+    lock = tmp_path / "gate.lock"
+    lock2 = tmp_path / "gate-2.lock"
+    for lk in (lock, lock2):
+        assert acquire(lk, "owner-A", phase="all").returncode == 0
+        age_the_lock(lk, 7200)
+    owner = subprocess.Popen([BASH, "-c", _OWNER_SH], stdout=subprocess.PIPE, text=True)
+    hb, owner_winpid = None, None
+    try:
+        owner_pid, owner_winpid = owner.stdout.readline().split()
+        assert owner_pid.isdigit() and owner_winpid.isdigit(), (owner_pid, owner_winpid)
+        hb = subprocess.Popen([BASH, str(HEARTBEAT_SH), owner_pid, "owner-A", "1",
+                               lock.as_posix(), lock2.as_posix()],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 20
+        while (max(time.time() - os.path.getmtime(lk) for lk in (lock, lock2)) > 60
+               and time.time() < deadline):
+            time.sleep(0.2)
+        for n, lk in enumerate((lock, lock2), 1):
+            assert time.time() - os.path.getmtime(lk) < 60, f"lock {n} of 2 was not re-stamped"
+            live = acquire(lk, "owner-B", phase="tests-tile:2/4")
+            assert live.returncode == REFUSED, live.stdout   # alive and beating: never stolen
+        assert hb.poll() is None, "the heartbeat exited while its owner was alive"
+        subprocess.run(["taskkill", "/F", "/PID", owner_winpid], capture_output=True)  # hard
+        owner.wait(timeout=20)
+        assert hb.wait(timeout=20) == 0                  # it noticed, and left by itself
+        age_the_lock(lock, 7200)
+        time.sleep(2)
+        assert time.time() - os.path.getmtime(lock) > 3600, "a beat landed after the exit"
+        dead = acquire(lock, "owner-B", phase="tests-tile:2/4")
+        assert dead.returncode == 0, dead.stderr         # a dead run's lock clears
+        assert "STALE LOCK STOLEN" in dead.stdout
+    finally:
+        _stop(hb, owner, owner_winpid)
+
+
+def test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own(tmp_path):
+    """Released (or stolen) means not ours: the heartbeat exits even with its owner alive,
+    and `touch -c` never re-creates a released lock."""
+    assert BASH, "bash is required"
+    lock = tmp_path / "gate.lock"
+    assert acquire(lock, "owner-A").returncode == 0
+    owner = subprocess.Popen([BASH, "-c", _OWNER_SH], stdout=subprocess.PIPE, text=True)
+    hb, owner_winpid = None, None
+    try:
+        owner_pid, owner_winpid = owner.stdout.readline().split()
+        hb = subprocess.Popen([BASH, str(HEARTBEAT_SH), owner_pid, "owner-A", "1",
+                               lock.as_posix()],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.5)
+        assert release(lock, "owner-A").returncode == 0
+        assert hb.wait(timeout=20) == 0
+        assert not lock.exists(), "a beat re-created a released lock"
+    finally:
+        _stop(hb, owner, owner_winpid)
+
+
+def test_verify_sh_starts_the_heartbeat_after_the_locks_and_the_trap_stops_it():
+    """Wiring: started only once every class is held (so it beats exactly the held locks),
+    in the background with its output discarded (it must not hold the caller's pipe), and
+    killed in the EXIT trap BEFORE the release loop."""
+    src = VERIFY_SH.read_text(encoding="utf-8").replace("\r\n", "\n")
+    acq_loop_end = src.index('GATE_LOCKS_HELD="${GATE_LOCKS_HELD:+$GATE_LOCKS_HELD }$_cls"\ndone\n')
+    start = src.index('scripts/gate_heartbeat.sh" "$$" "$GATE_LOCK_OWNER" "$GATE_HEARTBEAT_S"')
+    assert acq_loop_end < start
+    assert '"${_hb_files[@]}" </dev/null >/dev/null 2>&1 &\nGATE_HEARTBEAT_PID=$!' in src
+    trap_at = src.index("gate_on_exit() {")
+    kill = src.index('kill "$GATE_HEARTBEAT_PID"', trap_at)
+    rel = src.index('for _cls in $GATE_LOCKS_HELD; do', trap_at)
+    assert trap_at < kill < rel
+
+
+# --------------------------------------------------------------------------- #
+# 8. verify.sh refuses to run with the read-scope guard disarmed (TK-319 verifier A3)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("extra_env,needle", [
+    ({"ZANZIBAR_SCOPE_GUARD": "off"}, "FAIL: the read-scope guard is disarmed"),
+    ({"ZANZIBAR_SCOPE_GUARD": " False "}, "FAIL: the read-scope guard is disarmed"),
+    ({"PYTEST_ADDOPTS": "-p no:scripts.read_scope_guard"}, "FAIL: PYTEST_ADDOPTS is set"),
+    ({"PYTEST_ADDOPTS": "--noconftest"}, "FAIL: PYTEST_ADDOPTS is set"),
+    ({"PYTEST_ADDOPTS": "--confcutdir=tests"}, "FAIL: PYTEST_ADDOPTS is set"),
+    ({"PYTEST_ADDOPTS": "-q"}, "FAIL: PYTEST_ADDOPTS is set"),
+])
+def test_verify_sh_refuses_a_disarmed_guard(tmp_path, extra_env, needle):
+    """The guard's off switch is a sabotage switch, not a gate setting. The run is refused
+    in the preflight, before the dependency check (so the fake interpreter's stop line never
+    prints), and the row records no `guard=on`. The control is the matrix above: with the
+    guard armed every allowed run reaches the fake preflight. ANY non-empty PYTEST_ADDOPTS
+    is refused (round 3, the re-verifier's R2-A2): `--noconftest` and `--confcutdir=tests`
+    each unload the guard without naming it, and nothing in the repo sets PYTEST_ADDOPTS.
+
+    SABOTAGE 2026-12-11 (restored, sha256-checked), literal output:
+      * the guard `case` blocks deleted from preflight_py (round 2) -> 3 failed:
+        `assert 'FAIL: ZANZIBAR_SCOPE_GUARD=off disarms' in '... FAKEPY: preflight stopped
+        after the lock ...'` (and likewise for the other two);
+      * (round 3) the PYTEST_ADDOPTS refusal narrowed back to `*read_scope_guard*` ->
+        3 failed: [extra_env3-...], [extra_env4-...], [extra_env5-...], each
+        `assert 'FAIL: PYTEST_ADDOPTS is set' in "... FAKEPY: preflight stopped ..."`."""
+    assert BASH, "bash is required"
+    out, rows, left = _verify_with_held_lock(tmp_path, "records", "records", "lean", extra_env)
+    text = out.stdout + out.stderr
+    assert out.returncode != 0
+    assert needle in text, text[-3000:]
+    assert "FAKEPY" not in text, text[-3000:]
+    assert len(rows) == 1 and "guard=on" not in rows[0], rows
+
+
+@pytest.mark.parametrize("value", ["off", "no", "0", "on", ""])
+def test_verify_sh_and_the_guard_agree_on_the_off_switch(tmp_path, value):
+    """verify.sh asks the guard's own `_armed()`, so the two cannot drift (the re-verifier's
+    M3: the guard gaining an off-word verify.sh did not know stayed green while verify.sh
+    kept its own copy of the list). For each value, verify.sh refuses iff `_armed()` says
+    disarmed; "no" is deliberately a word the guard does NOT accept today.
+
+    SABOTAGE 2026-12-11 (round 3, restored, sha256-checked): M3 (`"no"` added to `_armed`'s
+    off-words) together with verify.sh judging by its own copy of the old list (the round-2
+    shape) -> 1 failed: [no], `AssertionError: verify.sh and _armed() disagree on
+    ZANZIBAR_SCOPE_GUARD='no': guard armed=False, verify.sh refused=False`. M3 alone, on the
+    shipped code: green (verify.sh follows the guard, which is the property)."""
+    assert BASH, "bash is required"
+    env = dict(os.environ, ZANZIBAR_SCOPE_GUARD=value)
+    probe = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from scripts.read_scope_guard import _armed; sys.exit(0 if _armed() else 3)"],
+        cwd=REPO, env=env, capture_output=True, text=True)
+    assert probe.returncode in (0, 3), probe.stderr
+    armed = probe.returncode == 0
+    out, rows, _ = _verify_with_held_lock(tmp_path, "records", "records", "lean",
+                                          {"ZANZIBAR_SCOPE_GUARD": value})
+    text = out.stdout + out.stderr
+    refused = "FAIL: the read-scope guard is disarmed" in text
+    assert refused == (not armed), (
+        f"verify.sh and _armed() disagree on ZANZIBAR_SCOPE_GUARD={value!r}: guard "
+        f"armed={armed}, verify.sh refused={refused}\n{text[-2000:]}")
+    assert ("FAKEPY: preflight stopped after the lock" in text) == armed, text[-2000:]
+
+
+def test_an_armed_run_records_the_guard_fact(tmp_path):
+    """The ledger says the guard was armed (`guard=on`), so a row can be audited later."""
+    assert BASH, "bash is required"
+    out, rows, _ = _verify_with_held_lock(tmp_path, "records", "records", "lean")
+    assert len(rows) == 1 and "guard=on" in rows[0].split("\t")[5].split(), rows

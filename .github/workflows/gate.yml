@@ -3,8 +3,11 @@
 # this file only provisions a machine and calls it, so the floors, the skip/xfail budget and
 # every pin stay defined in exactly one place.
 #
-#   lean          Lean build + soundness scans + zcli + axiom audit + doc/anchor pins.
-#                 Uploads the zcli binary, which every conformance tile needs.
+#   lean          Lean build + soundness scans + zcli + axiom audit + anchor pins.
+#                 Uploads the zcli binary, which every conformance tile needs. Then, in
+#                 the same job, the records phase (TK-319): doc_counts --check, handoff_lint,
+#                 the reader tests. It skips context-engine lint here (no engine env) and
+#                 says so; the engine-lint job below runs it.
 #   conf-tile:i/5 formal/conformance/ (Lean `sem` x oracle x set engine x graph index).
 #   tests-tile:i/4 tests/ (no Lean).
 #   engine-lint   `context-engine lint` on the records, engine pinned to CLAUDE.md's ref (not a verify.sh phase).
@@ -105,6 +108,12 @@ jobs:
           path: formal/lean/.lake/build/bin/zcli
           if-no-files-found: error
           retention-days: 3
+
+      # TK-319: the record readers left `lean` for their own phase. Same job (no extra
+      # provisioning), after the zcli upload so a red records cannot starve the conf tiles;
+      # the engine lint half runs in the engine-lint job.
+      - name: verify.sh records
+        run: bash formal/verify.sh records
 
       - name: Upload gate logs
         if: always()

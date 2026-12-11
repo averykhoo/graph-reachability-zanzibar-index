@@ -69,11 +69,26 @@ an MSYS pid (`verify.sh` runs under Git Bash) and means nothing to a Windows
 Python. So the file records ``started`` and a lock older than ``--stale-after``
 (default ``DEFAULT_STALE_AFTER_S``) is stolen, LOUDLY.
 
-The default has provenance: the longest legitimate run is the one-shot ``all``
-phase at ~18-20 min (`formal/verify.sh` header, measured 2026-07-26), and the
-harness command cap is 600 s, so 3600 s is more than 3x the longest run anything
-here can legitimately hold it for. A stolen lock always prints; a silent steal
-would be this repo's house failure mode wearing a different hat.
+THE AGE IS THE HEARTBEAT'S AGE (TK-319, 2026-12-11), not the run's. A run's age stopped
+being a safe proxy for death once the lock split let phases overlap: the 2026-12-11
+ledger rows for LIVE, PASSED runs include tests-tile:4/4 at 5120 s, 3/4 at 4690 s, 2/4
+at 3902 s and conf-tile:3/5 at 3046 s, all near or past the old 3600 s default, so a
+same-class phase started an hour into a live tile would have STOLEN its lock (and in the
+lake class reopened the zcli 0xC0000142 race above). Now `verify.sh` starts
+`scripts/gate_heartbeat.sh` once it holds its locks: every ``HEARTBEAT_S`` it re-stamps
+the mtime of each lock it still owns, and it exits by itself when the owning shell's
+pid is gone, when the lock is released, or when the lock is no longer its own. The
+age judged here is ``now - max(started, mtime)``: a live run, however long, is never
+older than one heartbeat interval plus scheduling slack, and a killed run's lock ages
+out ``DEFAULT_STALE_AFTER_S`` after its last beat.
+
+The default has provenance: ``HEARTBEAT_S`` is 60 s and the threshold is 30 missed beats
+(1800 s). A stall that long in a bash loop doing a `kill -0`, a `grep` and a `touch` is
+not plausible on a live box (the box measured above, with other repos' gates on it,
+still finished every phase); a suspended laptop is the one case, and its first beat
+after resume can come up to one full interval (HEARTBEAT_S) late, far inside the
+threshold. A stolen lock always prints; a silent steal would be this
+repo's house failure mode wearing a different hat.
 
 STEALING IS ATOMIC-ISH, VIA RENAME, not unlink-then-create. Two processes that
 both judge a lock stale would otherwise both unlink, and the loser's unlink could
@@ -97,8 +112,9 @@ import os
 import sys
 import time
 
-# See the module docstring: 3x the longest legitimate run (`all`, ~18-20 min).
-DEFAULT_STALE_AFTER_S = 3600
+# See the module docstring: 30 missed heartbeats. `verify.sh` beats every HEARTBEAT_S.
+HEARTBEAT_S = 60
+DEFAULT_STALE_AFTER_S = 1800
 
 # Exit codes. Nonzero is the whole contract -- `verify.sh` branches on "did this
 # succeed", not on which nonzero -- but a distinct code lets a test assert that a
@@ -121,10 +137,10 @@ def _fields(text):
 def _read_holder(path):
     """(fields, age_seconds) for the lock at `path`, or None if it is gone.
 
-    The age falls back to the file's mtime when `started` is missing or garbled,
-    so a CORRUPT lock is still recoverable by age instead of jamming the gate
-    forever -- and a corrupt lock that is FRESH is still refused, which is the
-    fail-closed direction.
+    The age is the time since the NEWER of `started` and the file's mtime, which the
+    owner's heartbeat re-stamps (module docstring). Either alone still works: a
+    CORRUPT lock (no `started`) is recoverable by its mtime instead of jamming the gate
+    forever, and a corrupt lock that is FRESH is still refused, the fail-closed direction.
     """
     try:
         with open(path, 'r', encoding='utf-8', errors='replace') as fh:
@@ -134,15 +150,17 @@ def _read_holder(path):
     except OSError:
         text = ''
     fields = _fields(text)
-    now = time.time()
+    stamps = []
     try:
-        age = now - float(fields['started'])
+        stamps.append(float(fields['started']))
     except (KeyError, ValueError):
-        try:
-            age = now - os.path.getmtime(path)
-        except OSError:
+        pass
+    try:
+        stamps.append(os.path.getmtime(path))   # re-stamped by the owner's heartbeat
+    except OSError:
+        if not stamps:
             return None
-    return fields, max(age, 0.0)
+    return fields, max(time.time() - max(stamps), 0.0)
 
 
 def _body(owner, phase):
@@ -178,12 +196,12 @@ def _refuse(path, fields, age, phase):
         "         ending '60 failed' on 2026-09-10 (see scripts/gate_lock.py).\n"
         "\n"
         "         wanted phase: %s\n"
-        "         held by phase: %s (pid %s, started %s, %d s ago)\n"
+        "         held by phase: %s (pid %s, started %s, last beat %d s ago)\n"
         "         lock file:     %s\n"
         "\n"
         "         Wait for that run to finish, then re-run this phase. If you are\n"
         "         certain no gate run is alive, delete the lock file above; a lock\n"
-        "         older than %d s is stolen automatically.\n"
+        "         with no heartbeat for %d s is stolen automatically.\n"
         % (phase, fields.get('phase', '?'), fields.get('pid', '?'),
            fields.get('stamp', '?'), int(age), path, DEFAULT_STALE_AFTER_S))
 
@@ -233,7 +251,7 @@ def acquire(path, phase, owner, stale_after):
     except OSError:
         pass
     print('STALE LOCK STOLEN: %s was held by phase %s (pid %s) since %s, %d s ago,\n'
-          '    which is older than the %d s staleness threshold -- assuming that run\n'
+          '    no heartbeat for longer than the %d s threshold -- assuming that run\n'
           '    died without releasing it. If it is in fact alive, STOP: you now have\n'
           '    two gate runs and neither log can be trusted.'
           % (path, fields.get('phase', '?'), fields.get('pid', '?'),

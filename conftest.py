@@ -37,3 +37,9 @@ def _require_this_checkouts_library() -> None:
 
 
 _require_this_checkouts_library()
+
+# TK-319 (2026-12-11): the read-scope guard. A test that opens or lists a path the pytest
+# tiles' key (`t2c`) leaves out FAILS unless scripts/gate_status.py::RECORDS_READERS names it
+# (the `records` phase re-runs those on every file). Why, and what it cannot see: the module
+# docstring of scripts/read_scope_guard.py; pinned by tests/test_read_scope_guard.py.
+pytest_plugins = ['scripts.read_scope_guard']

@@ -96,7 +96,11 @@
 
 set -uo pipefail
 
-USAGE="usage: verify.sh [all|lean|conf-tile:I/K|tests-tile:I/K|conf-heavy|conf-rest]
+USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|conf-heavy|conf-rest]
+       records         the record readers (TK-319): doc_counts --check (4e), handoff_lint
+                       (4f), the reader tests gate_status.py --records-readers names, and
+                       context-engine lint where the engine env exists. ~1-2 min; keyed on
+                       EVERY file, so a records-only edit costs this phase, not lean.
        conf-tile:I/K   1 <= I <= K; the K tiles partition formal/conformance/
                        (recommended: conf-tile:1/5 .. conf-tile:5/5; K is free --
                         raise it when a tile approaches the ~600 s command cap)
@@ -109,7 +113,7 @@ USAGE="usage: verify.sh [all|lean|conf-tile:I/K|tests-tile:I/K|conf-heavy|conf-r
 PHASE="${1:-all}"
 TILE_I=""; TILE_K=""; SUITE_KIND="conf"
 case "$PHASE" in
-  all|lean|conf-heavy|conf-rest) ;;
+  all|lean|records|conf-heavy|conf-rest) ;;
   conf-tile:*/*|tests-tile:*/*)
     case "$PHASE" in tests-tile:*) SUITE_KIND="tests" ;; esac
     _spec="${PHASE#*-tile:}"
@@ -241,9 +245,29 @@ fi
 # `set -u` is on and gate_on_exit runs on EVERY exit path, including the ones
 # above the point where the lock is actually taken.
 # ---------------------------------------------------------------------------- #
-GATE_LOCK_FILE="$GATE_RUNS_DIR/gate.lock"
+#
+# THE LOCK SPLIT (TK-319, 2026-12-11; owner: "Can you run the python gate concurrently to the
+# lean test?"). One lock per CLASS of phase, not one for the whole gate:
+#   lake    -- lean and every conf phase. lean's step 3 rebuilds zcli and the conf tiles spawn
+#              it; two of those at once was the 2026-09-10 0xC0000142 race above.
+#   tests   -- the tests tiles. tests/ never spawns zcli and never touches formal/lean/.lake
+#              (READ 2026-12-11), so ONE tests tile may run beside lean or a conf tile.
+#   records -- the records phase (read-only on the tree; its pytest runs share nothing).
+#   `all` takes all three. Same-class phases still refuse each other.
+# What the overlap shares, checked first-hand 2026-12-11 (docs/tk319-records-phase-2026-12-11.md):
+# ledger.tsv appends (3 writers x 5000 `printf >>` rows: 15000/15000 intact), .hypothesis
+# (mkstemp + rename, OSError swallowed), .pytest_cache (NOT atomic: every gate pytest now runs
+# with `-p no:cacheprovider`, so the gate writes no cache at all), the run log and tile
+# argument files (named per phase).
+case "$PHASE" in
+  tests-tile:*) GATE_LOCK_CLASSES="tests" ;;
+  records)      GATE_LOCK_CLASSES="records" ;;
+  all)          GATE_LOCK_CLASSES="lake tests records" ;;
+  *)            GATE_LOCK_CLASSES="lake" ;;    # lean, conf-tile:*, conf-heavy, conf-rest
+esac
+gate_lock_file() { printf '%s/gate-%s.lock' "$GATE_RUNS_DIR" "$1"; }
 GATE_LOCK_OWNER="$$-$(date +%s)-${RANDOM:-0}"
-GATE_LOCK_HELD=0                        # set to 1 only by a successful acquire
+GATE_LOCKS_HELD=""                      # the classes acquired so far, released by the trap
 
 # The tree the run STARTED against, so a green row can be matched to the working
 # copy it certifies. Delegated to scripts/gate_status.py --tree-id so the writer
@@ -311,13 +335,23 @@ gate_on_exit() {
   # to release is reported and never changes the verdict -- a leaked lock makes
   # the NEXT run refuse, which is the safe direction, and gate_lock.py steals it
   # by age anyway.
-  if [ "$GATE_LOCK_HELD" = "1" ]; then
-    "$PY" "$REPO_ROOT/scripts/gate_lock.py" release "$GATE_LOCK_FILE" \
-      --owner "$GATE_LOCK_OWNER" >/dev/null || \
-      echo "WARN: could not release $GATE_LOCK_FILE -- the next run will refuse until" \
-           "it is removed or ages out" >&2
-    GATE_LOCK_HELD=0
+  # Only the classes THIS run acquired: a run refused on its second class must release its
+  # first, and must never release the incumbent's.
+  local _cls _lf
+  # The heartbeat first (scripts/gate_heartbeat.sh), so no beat lands after the release. It
+  # would exit by itself anyway once the locks are gone or this shell is.
+  if [ -n "${GATE_HEARTBEAT_PID:-}" ]; then
+    kill "$GATE_HEARTBEAT_PID" 2>/dev/null
+    GATE_HEARTBEAT_PID=""
   fi
+  for _cls in $GATE_LOCKS_HELD; do
+    _lf="$(gate_lock_file "$_cls")"
+    "$PY" "$REPO_ROOT/scripts/gate_lock.py" release "$_lf" \
+      --owner "$GATE_LOCK_OWNER" >/dev/null || \
+      echo "WARN: could not release $_lf -- the next run will refuse until" \
+           "it is removed or ages out" >&2
+  done
+  GATE_LOCKS_HELD=""
   if [ "$status" = "INCONSISTENT" ]; then
     # NOT a logging concern. The script reached `exit 0` without printing its
     # final banner, i.e. it reported success without running to the end of the
@@ -396,13 +430,29 @@ GATE_TREE="$(gate_tree_id)"
 # certifies nothing. A refusal is deliberately a FAILED row rather than a silent
 # no-op: "this run did not certify anything" is exactly what the ledger should say
 # about it, and gate_status.py already treats a non-PASSED row as no coverage.
-if ! "$PY" "$REPO_ROOT/scripts/gate_lock.py" acquire "$GATE_LOCK_FILE" \
-       --phase "$PHASE" --owner "$GATE_LOCK_OWNER"; then
-  gate_fact "refused=lock-held"
-  echo "FAIL: refusing to start '$PHASE' while another gate run holds the lock."
-  exit 1
-fi
-GATE_LOCK_HELD=1
+# One class at a time, in the fixed order above, so two multi-class runs cannot deadlock.
+for _cls in $GATE_LOCK_CLASSES; do
+  if ! "$PY" "$REPO_ROOT/scripts/gate_lock.py" acquire "$(gate_lock_file "$_cls")" \
+         --phase "$PHASE" --owner "$GATE_LOCK_OWNER"; then
+    gate_fact "refused=lock-held:$_cls"
+    echo "FAIL: refusing to start '$PHASE' while another gate run holds the '$_cls' lock."
+    exit 1
+  fi
+  GATE_LOCKS_HELD="${GATE_LOCKS_HELD:+$GATE_LOCKS_HELD }$_cls"
+done
+# The HEARTBEAT (TK-319, 2026-12-11): staleness is judged by the age of the lock's last beat,
+# not of the run, because live tiles ran past 3600 s once phases could overlap (the 2026-12-11
+# ledger: tests-tile:4/4 5120 s; scripts/gate_lock.py's docstring). It re-stamps every lock
+# this run holds each GATE_HEARTBEAT_S, and exits by itself when this shell's pid is gone
+# (verify.sh killed hard) or the locks are no longer ours; the EXIT trap also kills it. Its
+# output goes nowhere, so it never holds the caller's pipe open. The default equals
+# scripts/gate_lock.py::HEARTBEAT_S (pinned by tests/test_gate_lock.py).
+GATE_HEARTBEAT_S="${ZANZIBAR_GATE_HEARTBEAT_S:-60}"
+_hb_files=()
+for _cls in $GATE_LOCKS_HELD; do _hb_files+=("$(gate_lock_file "$_cls")"); done
+"$BASH" "$REPO_ROOT/scripts/gate_heartbeat.sh" "$$" "$GATE_LOCK_OWNER" "$GATE_HEARTBEAT_S" \
+  "${_hb_files[@]}" </dev/null >/dev/null 2>&1 &
+GATE_HEARTBEAT_PID=$!
 
 # ---------------------------------------------------------------------------- #
 # The hard-coded assurance floors.
@@ -698,7 +748,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=4785
+MIN_TESTS_ALL=4833
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -888,6 +938,34 @@ preflight_py() {
     || { echo "FAIL: Python interpreter not runnable: $PY"; \
          echo "      override with ZANZIBAR_PY=/path/to/env/python.exe (conda env '$ENV_NAME')"; \
          exit 1; }
+  # TK-319: the read-scope guard (scripts/read_scope_guard.py) is what keeps the tiles' key
+  # (t2c) honest about the files it leaves out. Disarming it is its sabotage switch, never a
+  # gate setting, so a gate run refuses every way of turning it off:
+  #  * PYTEST_ADDOPTS, any non-empty value: `--noconftest`, `--confcutdir=tests` or
+  #    `-p no:...` would each unload it, and nothing in this repo sets PYTEST_ADDOPTS (the
+  #    gate passes its pytest flags itself);
+  #  * the guard's own env switch, judged by the guard's OWN `_armed()`, so this check cannot
+  #    drift from the words the guard accepts.
+  if [ -n "$(printf '%s' "${PYTEST_ADDOPTS:-}" | tr -d '[:space:]')" ]; then
+    echo "FAIL: PYTEST_ADDOPTS is set ('${PYTEST_ADDOPTS}'). A gate run passes its own pytest"
+    echo "      flags, and --noconftest / --confcutdir / -p no:... would disarm the read-scope"
+    echo "      guard. Unset PYTEST_ADDOPTS and re-run."
+    exit 1
+  fi
+  local _guard_rc=0
+  ( cd "$REPO_ROOT" && "$PY" -c "import sys; from scripts.read_scope_guard import _armed; sys.exit(0 if _armed() else 3)" ) \
+    || _guard_rc=$?
+  if [ "$_guard_rc" = 3 ]; then
+    echo "FAIL: the read-scope guard is disarmed (ZANZIBAR_SCOPE_GUARD='${ZANZIBAR_SCOPE_GUARD:-}',"
+    echo "      judged by scripts/read_scope_guard.py::_armed). A gate run must run with it"
+    echo "      armed. Unset ZANZIBAR_SCOPE_GUARD and re-run."
+    exit 1
+  elif [ "$_guard_rc" != 0 ]; then
+    echo "FAIL: could not ask scripts/read_scope_guard.py whether the guard is armed (rc=$_guard_rc)"
+    exit 1
+  fi
+  gate_fact "guard=on"
+  echo "  read-scope guard: armed"
   "$PY" -c "import pytest, sqlmodel, hypothesis" >/dev/null 2>&1 \
     || { echo "FAIL: resolved interpreter is missing declared deps: $PY"; \
          "$PY" -c "import pytest, sqlmodel, hypothesis" 2>&1 | tail -2; \
@@ -1168,43 +1246,11 @@ run_lean() {
   "$PY" "$REPO_ROOT/formal/conformance/claim_rot.py" --check \
     || { echo "FAIL: CORRESPONDENCE.md claim-rot gate (see above)"; exit 1; }
 
-  # -------------------------------------------------------------------------- #
-  # 4e. FINAL_REVIEW.md COUNTS pin. `ZT-P3-5` found every number in every claim
-  # doc stale with NOTHING enforcing any of them. It was hand-fixed 2026-07-26,
-  # hand-fixed again 2026-07-28 (`7fce0f1`), and was stale AGAIN on 2026-07-29 --
-  # including FINAL_REVIEW's own header stating two different values for the same
-  # quantity, the exact defect its text diagnoses. Three hand-fixes of one defect
-  # is this repo's signal to build a refusal instead. The governing doc's counts
-  # are now GENERATED and checked here. ~30 s, so it rides the `lean` phase with
-  # the other pins. COST BREAKDOWN (measured 2026-08-05, warm, this machine):
-  # ~24-28 s of that is 17 pytest --collect-only SUBPROCESSES (Windows spawn
-  # overhead, not collection work), plus ~5 s for the state-gate projection ledger
-  # (23 corpora driven through the real graph index). This comment said "~4 s"
-  # until 2026-08-05; it was never re-measured after the per-file table landed,
-  # which is the same hand-maintained-number defect the step itself exists to fix
-  # -- noted here rather than quietly corrected.
-  # Scope, stated honestly: this pins ONE block in ONE file. Prose counts
-  # elsewhere are still hand-maintained -- but there is now an authoritative
-  # machine-checked place to check them against, and extending the block is one
-  # row in doc_counts.py::measure.
-  # -------------------------------------------------------------------------- #
-  echo "--- [4e/7] FINAL_REVIEW.md counts pin ---"
-  ( cd "$REPO_ROOT" && "$PY" -m formal.conformance.doc_counts --check ) \
-    || { echo "FAIL: FINAL_REVIEW.md counts pin (see above)"; exit 1; }
-
-  # -------------------------------------------------------------------------- #
-  # 4f. THE HANDOFF LINT. The board files carry capacities that are prose until
-  # something checks them: exactly one NOW row, the NEXT cap (tasks/config.json), a trap
-  # budget, line ceilings, a liveness declaration on every history file, and the
-  # bold-caps ratchets. It rides the `lean` phase for the same reason 4d/4e do --
-  # pure Python, no Lean toolchain, well under a second -- and NOT as an eleventh
-  # phase, which would have meant propagating a new phase count through CLAUDE.md,
-  # the gate runbook and both boards for a check with no toolchain of its own.
-  # CONSEQUENCE, the same one 4e already has: a HANDOFF-only edit now needs `lean`
-  # green before push. See docs/gate-runbook.md.
-  # -------------------------------------------------------------------------- #
-  echo "--- [4f/7] handoff board lint (scripts/handoff_lint.py) ---"
-  ( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/handoff_lint.py" )     || { echo "FAIL: handoff board lint (see above)"; exit 1; }
+  # 4e (FINAL_REVIEW.md counts pin) and 4f (handoff board lint) MOVED to the `records` phase
+  # on 2026-12-11 (TK-319): they are the only lean steps that read records, so keeping them
+  # here keyed lean on every file and made each close, task write or doc freeze cost a Lean
+  # rebuild. Their history comments travel with them, in run_records below.
+  echo "--- [4e/7] + [4f/7] MOVED to the records phase (TK-319): bash formal/verify.sh records ---"
 
   # -------------------------------------------------------------------------- #
   # 4g. THE TASK TREE LINT. Since the 2026-09-06 cutover the tree under tasks/ is
@@ -1227,7 +1273,8 @@ run_lean() {
   # sub-second -- and NOT as an eleventh phase, which would mean propagating a new
   # phase count through CLAUDE.md and the gate runbook for a check with no
   # toolchain of its own. Same consequence as 4e/4f, now extended: a tasks/-only
-  # edit needs `lean` green before push.
+  # edit needs `lean` green before push. (History: the step is retired, below, and since
+  # TK-319 the record checks run in the `records` phase, the eleventh after all.)
   #
   # Deliberately NOT restated here: how many checks the tool runs. task.py's
   # LINT_CHECKS is the home for that number (check 13 was retired at the cutover
@@ -1266,8 +1313,9 @@ run_lean() {
   # RETIRED 2026-11-03 (context-engine CE-167). The record engine owns tasks/ since its adoption:
   # its records are not task.py's format, and task.py refuses a tree with the engine's config
   # beside it (scripts/task.py::refuse_engine_tree). The tree's lint is now `context-engine lint`
-  # (schema, ids, aliases, the NOW/NEXT caps, deps), the gate's last step (CLAUDE.md § Gate); it
-  # is not run here because CI does not install the engine. The step keeps its number so the
+  # (schema, ids, aliases, the NOW/NEXT caps, deps), the gate's last step (CLAUDE.md § Gate). Since
+  # TK-319 the `records` phase runs it (R4) where the engine env exists; CI runs it as gate.yml's
+  # `engine-lint` job, since CI does not install the engine. The step keeps its number so the
   # records above still read; task.py's own tests still run in the tiles.
   echo "--- [4g/7] task tree lint: RETIRED 2026-11-03 (the record engine's lint, CLAUDE.md § Gate) ---"
 
@@ -1284,6 +1332,89 @@ run_lean() {
 }
 
 # ---------------------------------------------------------------------------- #
+# The records phase (TK-319, 2026-12-11; plan docs/tk328-records-vs-gate-2026-12-11.md,
+# option C; build record docs/tk319-records-phase-2026-12-11.md). Every gate check that
+# READS a record -- a board file, the session ledgers, a doc -- lives here and nowhere else
+# in the proof chain, and the phase is keyed on EVERY file (scripts/gate_status.py, `records`
+# -> the all scope). So a close, a task write or a doc freeze after a green gate costs this
+# ~1-2 min phase instead of lean's Lean rebuild, and no record edit can reach a COVERED
+# verdict without every reader having run on it. Pinned by tests/test_gate_status.py
+# (::test_records_phase_runs_every_record_reader).
+# ---------------------------------------------------------------------------- #
+run_records() {
+  # -------------------------------------------------------------------------- #
+  # 4e. FINAL_REVIEW.md COUNTS pin. `ZT-P3-5` found every number in every claim
+  # doc stale with NOTHING enforcing any of them. It was hand-fixed 2026-07-26,
+  # hand-fixed again 2026-07-28 (`7fce0f1`), and was stale AGAIN on 2026-07-29 --
+  # including FINAL_REVIEW's own header stating two different values for the same
+  # quantity, the exact defect its text diagnoses. Three hand-fixes of one defect
+  # is this repo's signal to build a refusal instead. The governing doc's counts
+  # are now GENERATED and checked here. ~30 s, so it rode the `lean` phase until TK-319 with
+  # the other pins. COST BREAKDOWN (measured 2026-08-05, warm, this machine):
+  # ~24-28 s of that is 17 pytest --collect-only SUBPROCESSES (Windows spawn
+  # overhead, not collection work), plus ~5 s for the state-gate projection ledger
+  # (23 corpora driven through the real graph index). This comment said "~4 s"
+  # until 2026-08-05; it was never re-measured after the per-file table landed,
+  # which is the same hand-maintained-number defect the step itself exists to fix
+  # -- noted here rather than quietly corrected.
+  # Scope, stated honestly: this pins ONE block in ONE file. Prose counts
+  # elsewhere are still hand-maintained -- but there is now an authoritative
+  # machine-checked place to check them against, and extending the block is one
+  # row in doc_counts.py::measure.
+  # -------------------------------------------------------------------------- #
+  echo "--- [4e/7] FINAL_REVIEW.md counts pin ---"
+  ( cd "$REPO_ROOT" && "$PY" -m formal.conformance.doc_counts --check ) \
+    || { echo "FAIL: FINAL_REVIEW.md counts pin (see above)"; exit 1; }
+
+  # -------------------------------------------------------------------------- #
+  # 4f. THE HANDOFF LINT. The board files carry capacities that are prose until
+  # something checks them: exactly one NOW row, the NEXT cap (tasks/config.json), a trap
+  # budget, line ceilings, a liveness declaration on every history file, and the
+  # bold-caps ratchets. It rode the `lean` phase until TK-319 (2026-12-11), keyed on every
+  # file, so a HANDOFF-only edit needed a Lean rebuild. Now it runs here, in `records`, the
+  # gate's eleventh phase, keyed on the all scope: a HANDOFF-only (or tasks/-only, or any
+  # record) edit needs `records` green before push, and nothing else. See
+  # docs/gate-runbook.md § Push gate.
+  # -------------------------------------------------------------------------- #
+  echo "--- [4f/7] handoff board lint (scripts/handoff_lint.py) ---"
+  ( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/handoff_lint.py" )     || { echo "FAIL: handoff board lint (see above)"; exit 1; }
+
+  # R3. The reader tests: every test that reads a path the tiles' key (t2c) leaves out. They
+  # also run in the tiles, but a tile verdict is keyed on t2c, so it cannot see such an edit;
+  # here they run on the all-scope key. The list's one home is RECORDS_READERS; a stale entry
+  # makes pytest exit nonzero ("not found"). Every selected node must pass (floor = count).
+  local READERS=() READER_N
+  mapfile -t READERS < <( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/gate_status.py" --records-readers | tr -d '\r' )
+  READER_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${READERS[@]}" -q --collect-only 2>&1 | grep -cE '^[^[:space:]]+\.py::' || true )
+  echo "--- [R3] record-reader tests: ${#READERS[@]} entr(y/ies), $READER_N node id(s) ---"
+  [ "${#READERS[@]}" -gt 0 ] && [ "$READER_N" -ge "${#READERS[@]}" ] \
+    || { echo "FAIL: RECORDS_READERS gave ${#READERS[@]} entr(y/ies) collecting $READER_N test(s)"; exit 1; }
+  gate_fact "readers=$READER_N"
+  SUITE_KIND=records run_conf "$READER_N" "RECORDS_READERS ($READER_N node ids)" "${READERS[@]}"
+
+  # R4. context-engine lint, where the engine's own env exists (it is never installed into
+  # this repo's env, and CI has none: CI runs it as gate.yml's `engine-lint` job instead).
+  # Said out loud either way, so a records PASSED is never read as "engine lint ran".
+  local CE_PY=""
+  for cand in "$REPO_ROOT/.context-engine/env/python.exe" "$REPO_ROOT/.context-engine/env/bin/python"; do
+    [ -x "$cand" ] && CE_PY="$cand" && break
+  done
+  if [ -n "$CE_PY" ]; then
+    echo "--- [R4] context-engine lint ($CE_PY) ---"
+    ( cd "$REPO_ROOT" && CE_ACTOR="${CE_ACTOR:-gate/verify.sh}" CE_SESSION="${CE_SESSION:-gate}" \
+        "$CE_PY" -m context_engine lint ) \
+      || { echo "FAIL: context-engine lint (see above)"; exit 1; }
+    gate_fact "engine_lint=ran"
+  else
+    echo "--- [R4] context-engine lint: NOT RUN HERE -- no engine env at .context-engine/env"
+    echo "         (CI runs it in .github/workflows/gate.yml's engine-lint job; locally, build"
+    echo "          the env per CLAUDE.md § The record engine and re-run this phase) ---"
+    gate_fact "engine_lint=absent"
+  fi
+  echo "=== records phase PASSED (readers=$READER_N) ==="
+}
+
+# ---------------------------------------------------------------------------- #
 # Conformance gate: step 5.
 #   run_conf <min_passed> <label> <pytest target...>
 # ---------------------------------------------------------------------------- #
@@ -1291,6 +1422,7 @@ run_conf() {
   local min_passed="$1" label="$2"; shift 2
   case "${SUITE_KIND:-conf}" in
     tests) echo "=== [5/5] Python backend suite (matrix / parity / lookup oracle / hypothesis) ===" ;;
+    records) echo "=== [R3] the record-reader tests (scripts/gate_status.py::RECORDS_READERS) ===" ;;
     *)     echo "=== [5/5] Python conformance (sem vs oracle vs set engine vs graph model) ===" ;;
   esac
   echo "  target: $label   (minimum passed: $min_passed)"
@@ -1313,7 +1445,7 @@ run_conf() {
   fi
   # Capture pytest output, echo it through, then gate on the summary line.
   local CONF_OUT CONF_RC CONF_SUMMARY CONF_PASSED CONF_ACCOUNTED word n
-  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest "$@" -q 2>&1 )
+  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "$@" -q 2>&1 )
   CONF_RC=$?
   echo "$CONF_OUT"
   [ "$CONF_RC" = "0" ] || { echo "FAIL: ${SUITE_KIND:-conf} (pytest rc=$CONF_RC)"; exit 1; }
@@ -1412,7 +1544,7 @@ run_conf_tile() {
   local dir="${3:-$CONF_DIR}" floor="${4:-$MIN_CONF_ALL}"
   local COL_OUT COL_RC nodes total expected tilen
   echo "=== [5/5] ${SUITE_KIND:-conf} tile $i/$k of $dir ==="
-  COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest "$dir" -q --collect-only 2>&1 )
+  COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "$dir" -q --collect-only 2>&1 )
   COL_RC=$?
   [ "$COL_RC" = "0" ] \
     || { echo "FAIL: pytest --collect-only failed (rc=$COL_RC) on $dir"; \
@@ -1463,12 +1595,14 @@ run_conf_tile() {
 preflight_py
 case "$PHASE" in
   lean)       run_lean ;;
+  records)    run_records ;;
   conf-heavy) run_conf "$MIN_CONF_HEAVY" "$HEAVY_CONF" "$HEAVY_CONF" ;;
   conf-rest)  run_conf "$MIN_CONF_REST" "$CONF_DIR minus $HEAVY_CONF" \
                 "$CONF_DIR" --ignore="$HEAVY_CONF" ;;
   conf-tile:*)  run_conf_tile "$TILE_I" "$TILE_K" "$CONF_DIR" "$MIN_CONF_ALL" ;;
   tests-tile:*) run_conf_tile "$TILE_I" "$TILE_K" "$TESTS_DIR" "$MIN_TESTS_ALL" ;;
   all)        run_lean
+              run_records
               SUITE_KIND=tests run_conf "$MIN_TESTS_ALL" "$TESTS_DIR" "$TESTS_DIR"
               run_conf "$MIN_CONF_ALL" "$CONF_DIR" "$CONF_DIR" ;;
 esac

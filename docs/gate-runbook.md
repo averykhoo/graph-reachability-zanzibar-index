@@ -22,6 +22,23 @@ cold Lean build.
 
 ## The recipe (run sequentially — never two heavy jobs at once)
 
+> **Since 2026-12-11 (TK-319) the gate is eleven phases, and two of them may overlap.**
+> `lean` keeps the proof steps (1-3, 4a-4d3, 4h) and is keyed on the PROOF scope `t2p:`
+> (everything minus `docs/ledger/`, `context.toml` and every `*.md` but
+> `formal/CORRESPONDENCE.md`). The new **`records`** phase (`bash formal/verify.sh records`,
+> ~1-2 min) runs every check that reads a record: 4e `doc_counts --check`, 4f
+> `handoff_lint.py`, the reader tests (`scripts/gate_status.py::RECORDS_READERS`) and, where
+> `.context-engine/env` exists, `context-engine lint` (CI: the `engine-lint` job; the phase
+> says which). It is keyed on EVERYTHING (`t2a:`), so a close, a task write, a HANDOFF
+> write-back or a doc freeze after a green gate costs `records` alone. `gate_status.py`'s
+> COVERED needs `lean`, `records` and both tile sets.
+> **Locks are per class** (`formal/verify.sh`, `GATE_LOCK_CLASSES`): `lake` (lean and every
+> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles), `records`. So
+> ONE tests tile may run beside `lean` or a conf tile, in its own command; same-class phases
+> still refuse each other. The rule below about CPU contention still holds for measurements.
+> Why, the census, the sabotage and the measured saving:
+> [`tk319-records-phase-2026-12-11.md`](tk319-records-phase-2026-12-11.md).
+
 CPU-contention between concurrent heavy jobs has corrupted measurements before
 (benchmarks) and just wastes wall-clock (tests). Do these **one at a time**.
 
@@ -778,9 +795,21 @@ non-collision, and `coverage`'s unchanged mixed-K refusal). That the red is
 the four defects" from "this file no longer imports".
 
 ### Push gate
-Push only after ALL of: the ten `verify.sh` phases — `lean` → `conf-tile:1/5` →
-`2/5` → `3/5` → `4/5` → `5/5` → `tests-tile:1/4` → `2/4` → `3/4` → `4/4` — each
-green; and — for an algorithm change — a fuzz sweep (step 3) green.
+Push only after ALL of: the eleven `verify.sh` phases — `lean`, `records`, `conf-tile:1/5` →
+`2/5` → `3/5` → `4/5` → `5/5`, `tests-tile:1/4` → `2/4` → `3/4` → `4/4` — each
+green on its own key (`python scripts/gate_status.py` says COVERED); and — for an
+algorithm change — a fuzz sweep (step 3) green.
+
+**Which phases a change re-runs (TK-319, 2026-12-11).** A records-only change (`tasks/`,
+`HANDOFF.md`, `docs/ledger/`, `context.toml`, any `*.md` but the kept ones) moves only `t2a`,
+so `records` is the one phase left to run; a code change moves `t2c` and `t2p` too and re-runs
+everything; a `formal/CORRESPONDENCE.md` edit moves `t2p` (lean) and `t2c`. The push rule is
+unchanged in substance (PROVISIONAL call, TK-319): a push is gated when every phase is green on
+its own key for the tree pushed, which with `records` on `t2a` means every reader ran on the
+exact content pushed.
+
+⚠ The paragraph below predates TK-319: read "`lean`" in it as "`records`" for the record
+writes (the session log, the banner, the board), and as "`lean`" only for `CORRESPONDENCE.md`.
 
 ⚠ **ORDER THE SESSION SO THE PHASES RUN LAST, AND RUN `lean` LAST OF ALL.** The
 verdicts are tree-addressed against **two different scopes** (§4): the nine pytest

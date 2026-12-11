@@ -95,7 +95,9 @@ def _collect(path: str) -> int:
     """Number of tests pytest collects under `path` (no execution)."""
     env = {k: v for k, v in os.environ.items() if k not in _GATE_ADDITIVE_ENV}
     out = subprocess.run(
-        [sys.executable, "-m", "pytest", path, "-q", "--collect-only"],
+        # -p no:cacheprovider: `records` may run beside the tiles, and pytest's cache writes
+        # are not atomic (TK-319, docs/tk319-records-phase-2026-12-11.md § 3).
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", path, "-q", "--collect-only"],
         cwd=REPO, capture_output=True, text=True, env=env)
     m = re.search(r"(\d+) tests? collected", out.stdout)
     if not m:
