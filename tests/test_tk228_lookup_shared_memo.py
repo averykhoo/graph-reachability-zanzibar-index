@@ -227,3 +227,82 @@ type f
         session.commit()
         after = se.lookup('...', 'user', 'u')
         assert se.interner.get('f', 'f1', 'viewer') not in after.node_ids
+
+
+_MEMO_USE_SCHEMA = """type user
+type group
+  relations
+    define member: [user]
+type doc
+  relations
+    define viewer: [group#member]
+"""
+
+
+def _count_leaf_evals(se):
+    """Wrap ``se._restrictions_of`` (called once per Direct-leaf evaluation in ``_check_eval``,
+    and never on a memo hit) and return the counter cell. A refactor that keeps a Direct leaf
+    behind the memo keeps this meaningful; only RELATIVE counts are asserted below."""
+    calls = [0]
+    orig = se._restrictions_of
+
+    def counting(direct):
+        calls[0] += 1
+        return orig(direct)
+    se._restrictions_of = counting
+    return calls
+
+
+def test_shared_memo_is_actually_consulted():
+    """TK-327 (verifier sabotage D of TK-228): the answers-only tests above stay green if
+    ``_check_eval.sat`` never reads ``shared.memo``, which would silently lose the speed-up.
+    This pins the speed-up through evaluation work, not exact counts: (a) a second
+    ``_lookup_check`` of the same key through the same ``_LookupShared`` evaluates no new frame
+    (zero extra Direct-leaf evaluations) and leaves ``shared.memo`` non-empty; (b) N docs that all
+    share the ``group:g#member`` subterm cost strictly fewer evaluations through one shared memo
+    than N fresh public ``check`` calls, and the answers are equal.
+
+    Sabotage, 2026-12-11 (literal ``pytest -q -k consulted`` output; engine.py restored
+    byte-identical, sha256 dfc63573...354ead before and after):
+      D, ``cached = shared.memo.get(key)`` -> ``cached = None`` in ``SetEngine._check_eval.sat``
+        (never read the shared memo): RED, ``AssertionError: a repeated key through one shared
+        memo evaluated new frames`` / ``assert 4 == 2``, ``1 failed, 21 deselected``. The 21
+        other tests of this module stayed green under D, which is why this one exists;
+      E, ``shared.memo[key] = result`` -> ``pass`` (never write the shared memo): RED,
+        ``AssertionError: a clean frame was not promoted to the shared memo`` / ``assert {}``,
+        ``1 failed, 21 deselected``;
+      F, clear ``shared.memo`` at ``_check_eval`` entry: RED, ``assert 4 == 2``, ``1 failed, 21 passed``;
+      G, store under a per-call key ``(key, id(stack))``: RED, ``assert 4 == 2``, ``1 failed, 21 passed``;
+      H, promote the root key only: RED, ``assert 12 < 12``, ``1 failed, 21 passed``
+        (F-H are the verifier's, .scratch/2026-12-11a/tk327-verify.md).
+    The sabotage ran on HEAD's engine.py (sha dfc63573...) before TK-327's docstring-only edit of it.
+    Part (b) is not reached under D or E (part (a) fails first); it guards the N-doc sharing."""
+    engine = create_engine('sqlite:///:memory:')
+    SQLModel.metadata.create_all(engine)
+    n = 6
+    with Session(engine) as session:
+        se = SetEngine(session, 'm', _MEMO_USE_SCHEMA)
+        se.add_tuple('...', 'user', 'u', 'member', 'group', 'g')
+        for i in range(n):
+            se.add_tuple('member', 'group', 'g', 'viewer', 'doc', f'd{i}')
+        session.commit()
+        calls = _count_leaf_evals(se)
+        args = ('...', 'user', 'u')
+
+        shared = _LookupShared()
+        assert se._lookup_check(shared, *args, 'viewer', 'doc', 'd0') is True
+        assert shared.memo, 'a clean frame was not promoted to the shared memo'
+        before = calls[0]
+        assert before > 0, 'instrument saw no evaluation: the counter is not wired'
+        assert se._lookup_check(shared, *args, 'viewer', 'doc', 'd0') is True
+        assert calls[0] == before, 'a repeated key through one shared memo evaluated new frames'
+
+        calls[0] = 0
+        sh = _LookupShared()
+        shared_answers = [se._lookup_check(sh, *args, 'viewer', 'doc', f'd{i}') for i in range(n)]
+        shared_cost = calls[0]
+        calls[0] = 0
+        fresh_answers = [se.check(*args, 'viewer', 'doc', f'd{i}') for i in range(n)]
+        fresh_cost = calls[0]
+        assert shared_answers == fresh_answers == [True] * n
+        assert shared_cost < fresh_cost, (shared_cost, fresh_cost)

@@ -15,7 +15,8 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   `TupleSource`; `SetEngine.check_many` is six-part only, like `SetEngine.check`. One freshness token
   covers the batch: it is validated and refused as foreign once (`ForeignToken`), a lagging or
   stalled index serves the whole batch from the set engine, and a malformed or undeclared
-  request refuses the whole batch before any answer is returned.
+  request refuses the whole batch and no answer is returned (`Store` refuses before evaluating any
+  element; `TupleSource` and `SetEngine` may evaluate earlier elements first, with no side effect).
 - A schema outside the scope of the formal equivalence proofs now raises
   `UnprovenExtensionWarning` when it is constructed (`parse_openfga_schema`, `Store`,
   `SetEngine`): the message names each failing condition, including those a store of the

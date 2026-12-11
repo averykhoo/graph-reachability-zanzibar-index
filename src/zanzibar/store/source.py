@@ -757,8 +757,12 @@ class TupleSource:
 
     def check_many(self, requests, *, at_least: int | None = None) -> list[bool]:
         """``[self.check(*r, at_least=at_least) for r in requests]`` with ONE token and one
-        catch-up for the whole batch: a malformed request raises before any is answered, the
-        token is validated and refused as foreign once, the evaluator is caught up once."""
+        catch-up for the whole batch: every request is parsed (shape, arity, part types) before any is
+        answered, so a malformed one raises first; an undeclared type or relation, and an
+        ``Ellipsis`` subject predicate (``reject_ellipsis_predicate``), are refused per element
+        by ``check`` as that request is reached, after the token step (a read has no side
+        effect, and nothing is returned). The token is validated and refused as foreign once,
+        the evaluator is caught up once."""
         qs = check_many_args('check_many', requests)
         validate_token(at_least)
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166

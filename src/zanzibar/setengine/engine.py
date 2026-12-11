@@ -1550,9 +1550,13 @@ class SetEngine:
     def check_many(self, requests) -> list[bool]:
         """``[self.check(*r) for r in requests]``: one answer per request, in order, each
         request the six parts of ``check`` (``SetEngine`` is long-form only, so a
-        ``(user, relation, object)`` triple raises ``check``'s own ``TypeError``). Every
-        request is shape-checked before any is answered; an undeclared type or relation
-        refuses as in ``check``."""
+        ``(user, relation, object)`` triple raises ``check``'s own ``TypeError``). Only the
+        batch (a sequence) and each request's container type (tuple or list) are checked
+        before any is answered; each request's arity, part types and undeclared type or
+        relation are checked by ``check`` as that request is reached, so a bad later request
+        raises after earlier ones were evaluated (nothing is returned, and a read has no
+        side effect). ``Store.check_many`` and ``TupleSource.check_many`` do parse every
+        request first."""
         if isinstance(requests, (str, bytes, dict)) or not hasattr(requests, '__iter__'):
             raise TypeError(f'check_many() requests must be a sequence of tuples, got '
                             f'{type(requests).__name__}')
