@@ -4,9 +4,39 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-10a · kind: open
+## 2026-12-10a · kind: close
 
-- **opened:** 2026-12-10T13:26:47+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-228 (closed, 60a8472); TK-315 (closed, 017027d); TK-160 (closed, 43b3cff); TK-317
+  (closed, 43b3cff); TK-322 (closed, 5b6c777); TK-103 (closed, ff18f19); TK-54 (closed, 10136c7);
+  TK-149 (closed, dffda8c); TK-319 (LATER -> NOW, owner pick); TK-31 (comment)
+- **receipts:**
+  - guards: verify.sh 10/10 PASSED on fb4732d: lean (holes=0, audits=765, pinned=765); conf-tiles
+    1291 passed (259+258x4); tests-tiles 4784 passed (1196x4; tests-tile:4/4 first run 10 failed on
+    child-process 0xC0000142 under load, solo re-run 1196 passed); gate_status: COVERED;
+    context-engine lint: clean
+  - read: orient; board NOW/NEXT rows; .scratch/2026-12-10a/tk149-spike/SPIKE.md; agent reports
+    under .scratch/2026-12-10a/
+  - asked: none raised as ASK; NOW pick asked in chat, answered TK-319
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner asked: ultracode TK-228, 315, 160, 317, 322, 103, 54; investigate TK-149 and fix if
+    doable. All eight closed, each verified by a separate agent before commit.
+  - TK-149 fixed: fable spiked it (GO, M), opus built it: TtuDriver.lean T-driver, proved equal to
+    the old driver on the fragment; ttu-inside-and/but-not is conformance-tested (27 tests), not
+    proved. 7 Lean mutants red.
+  - Full gate green on fb4732d (gate_status COVERED); six-seed fuzz green at 29c9922. Nothing
+    pushed: HEAD is ~45 commits ahead of origin.
+  - PROVISIONAL: TK-54 renamed (ShadowBattery.lean) not deleted; TK-103 split pinned at verify.sh
+    step 4a2; TK-149 capstones statement-pinned but not in HEADLINE_AUDITS.
+  - Advisories: TK-228 no test pins the shared memo is actually consulted; TK-315 check_many
+    docstring overstates up-front shape-checking.
+  - Owner asked to run python tiles concurrent with lean: not possible under the single gate.lock;
+    folded into TK-319, now NOW.
+- **Still owed:**
+  - Push: ~45 local commits, on the owner's word
+  - TK-228 DEC-37 bar (<=1 PK-SELECT per returned id) for owner review
+  - Owner: whether to file a gate-profiling row (where tile time goes, paranoia share) beside TK-319
 - **start head:** 1d0af31ca7e82ac368a90c3744fa5ccfbe1d5a9e
 
 ---
