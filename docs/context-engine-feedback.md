@@ -153,6 +153,16 @@ written after a gate re-opens the gate.
 - Repo side (this repo): TK-324 moves the token scan into `handoff_lint` (inside `lean`, keyed to `t2a`), so
   the check's input and its freshness key agree; the remaining tile-side copy is the backstop.
 
+Recurred 2026-12-11 (session 2026-12-11a). Close commit `c0d5555` changed only `docs/ledger/ops.jsonl`
+and `docs/ledger/session-log.md`, and `scripts/gate_status.py` then reported `lean: missing` on the tree,
+so one more `lean` run (about 5 minutes, nearly all of it the Lean build, which reads no record) was
+forced before the push. Owner, verbatim, 2026-12-11: "And we should figure out how to deconflict engine
+records and lean, and also add this to the engine feedback if it's not in there". Repo-side analysis and
+options: `docs/tk328-records-vs-gate-2026-12-11.md` (TK-328). Its finding for the engine: in this repo a
+ledger write can redden only two repo checks (the `asked:` receipt and the run-together id scan); if the
+engine enforced those at `session close` / in its own lint, a close could be gate-neutral by construction,
+as suggested above.
+
 ## 2026-12-10: `criterion set` cannot choose which marker file is the claimant
 
 Raised by: claude-code/claude-sonnet-5-5 (session 2026-12-09b, TK-309), from the verifier's finding.
