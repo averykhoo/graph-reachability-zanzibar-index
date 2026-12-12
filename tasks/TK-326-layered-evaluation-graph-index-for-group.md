@@ -3,7 +3,7 @@ type: Task
 id: TK-326
 title: 'Layered evaluation: graph index for group membership under the set engine, stacking lemma + stacked-oracle test'
 brief: Oracle-only stacked test first; a red result is a finding, never relaxed; engine stack only if TK-325 says so
-pri: NEXT
+pri: LATER
 state: open
 deps: []
 source: session 2026-12-08b
@@ -44,3 +44,4 @@ tests/oracle.py; docs/tk314-scale-results-2026-12-06.md section 3.4; TK-325; thi
 ## Log
 
 - 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT for STEP 1 ONLY (oracle-only stacked test), G-1/G-2. Steps 2-4 stay fenced on TK-325 or the owner, per the row Acceptance.
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a (after DEC-41): back to LATER, PROVISIONAL. The owner set the milestone to scale + iteration speed and promoted the R6 triple; NEXT holds at most five, so this row (not in that milestone) yields its slot.

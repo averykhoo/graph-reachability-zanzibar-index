@@ -2,7 +2,7 @@
 type: Task
 id: TK-318
 title: lookup_bitmap over caller-supplied stable id map + pg_roaringbitmap round-trip
-pri: NEXT
+pri: LATER
 state: open
 deps: [TK-315]
 source: session 2026-12-03a
@@ -35,3 +35,4 @@ docs/atlassian-integration-plan-2026-12-03.md §3 row G+H+I; src/zanzibar/seteng
 ## Log
 
 - 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT. G-3 (DEC-24 batching), parity-pinned with sabotage; dep TK-315 closed.
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a (after DEC-41): back to LATER, PROVISIONAL. The owner set the milestone to scale + iteration speed and promoted the R6 triple; NEXT holds at most five, so this row (not in that milestone) yields its slot.
