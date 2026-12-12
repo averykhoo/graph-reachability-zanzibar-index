@@ -32,3 +32,9 @@ Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bi
   Btw how big is a roaring bitmap? Would it be cheaper to build a bloom or xor filter the use that for fast filtering, then filter it one more time with checks at the end?"
 
   Reading (agent's, PROVISIONAL): the roaring bitmap per subject (any entity, not only users) is a REQUIRED output form (search filtering, pushing into a SQL query), so TK-332 delivers lookup_bitmap (TK-318's surface) on the new engine. Constant time was not stated as required; the bar stays DEC-42's 0.5 s, so pins are built only if the stage-0 probe shows on-demand bitmaps miss it.
+
+- **2026-12-12e (claude-code/claude-opus-5-5):** Owner, 2026-12-12, verbatim (proposing an alternative):
+
+  "Yeah I mean like just use the graph engine as is and build an xor filter on demand and cache in the db, invalidate cache directly instead of using a dirty bit on any update to the entity which will touch that row anyway so it's not a lot more logic"
+
+  Status: an idea under discussion, not yet a decision; the agent's assessment is in the 2026-12-12e chat and on TK-332's log.
