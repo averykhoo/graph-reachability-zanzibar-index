@@ -5,7 +5,7 @@ aliases: [TK39]
 title: cross-namespace relations support (README open question, no design)
 brief:
 pri: SOMEDAY
-state: open
+state: closed
 size: L
 deps: []
 related: []
@@ -17,6 +17,10 @@ created: 2026-08-21
 taskpy_created: 2026-08-21b
 taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
+status: deprecated
+closed: 2026-12-12a
+moved: 2026-12-12a
+updated: 2026-12-12a
 ---
 
 `README.md:399` — *"cross-namespace relations?"* — in the author's open-question list. Today a relation resolves within its declaring namespace; supporting relations that cross namespaces is an unscoped feature question with no design, no tests and no consumer.
@@ -48,3 +52,5 @@ The first pass put it at :405, a free-floating paragraph before the mermaid fenc
 Two other draft defects were dropped rather than written: a self-contradicting "lands in four places at once" followed by a five-item list (the source row deliberately carries no count), and a verbatim restatement of `SchemaRecord is write-once` that already has a home in this same file.
 
 Not superseded: `namespace` appears in README only at :399 and inside the mermaid diagram, so the question is schema-shaped and is not answered by existing type-crossing usersets.
+- 2026-12-12a (claude-code/claude-opus-5-5): closed: Retired by the owner in the 2026-12-12a rerank (DEC-41: "TK-39"). No design and no consumer; reopen if an app needs cross-namespace relations.
+  residual risk: none
