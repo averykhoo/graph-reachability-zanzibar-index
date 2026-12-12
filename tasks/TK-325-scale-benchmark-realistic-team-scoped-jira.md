@@ -3,13 +3,13 @@ type: Task
 id: TK-325
 title: 'Scale benchmark: realistic team-scoped Jira tenant profile, SQLite and PostgreSQL'
 brief: Measure, do not tune; parameters cited to owner words or public data; assert the PG dialect
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-08b
 created: 2026-12-08
-moved: 2026-12-08b
-updated: 2026-12-08b
+moved: 2026-12-12a
+updated: 2026-12-12a
 ---
 
 Scale benchmark: a realistic team-scoped Jira tenant profile (owner sizing + public data), graph and set engine on SQLite and PostgreSQL (size M).
@@ -39,3 +39,4 @@ docs/tk314-scale-results-2026-12-06.md; the TK-314 harness (find it from that do
 ## Log
 
 - 2026-12-08b (claude-code/claude-opus-5-5): Owner words 2026-12-08 (verbatim), on the IT helpdesk outlier: "Yes true I think tickets are only shared to the helpdesk team and the submitter plus a few manually chosen people each time, the highest I've seen is 10-15 per issue when it involved a whole team's request and they were all added to watch it". Model the helpdesk project as service-desk shaped: agents (the helpdesk team) see all its issues; each issue adds its reporter plus 0-15 named participants (typical few, max 10-15).
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT first. Answers the open perf-bound question (DEC-22/DEC-37, G-3); TK-326 steps 2-4 wait on its numbers.

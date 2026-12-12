@@ -3,13 +3,13 @@ type: Task
 id: TK-326
 title: 'Layered evaluation: graph index for group membership under the set engine, stacking lemma + stacked-oracle test'
 brief: Oracle-only stacked test first; a red result is a finding, never relaxed; engine stack only if TK-325 says so
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-08b
 created: 2026-12-08
-moved: 2026-12-08b
-updated: 2026-12-08b
+moved: 2026-12-12a
+updated: 2026-12-12a
 ---
 
 Layered (stratified) evaluation: the graph index for the group-membership layer under the set engine, equivalence by a stacking lemma (size L; the oracle step alone is S-M).
@@ -42,3 +42,5 @@ Two reasons. (a) A possible route past the graph index's users x issues closure 
 tests/oracle.py; docs/tk314-scale-results-2026-12-06.md section 3.4; TK-325; this session's chat summary is in the 2026-12-08b ledger entry.
 
 ## Log
+
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT for STEP 1 ONLY (oracle-only stacked test), G-1/G-2. Steps 2-4 stay fenced on TK-325 or the owner, per the row Acceptance.

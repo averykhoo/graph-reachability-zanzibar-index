@@ -2,13 +2,13 @@
 type: Task
 id: TK-318
 title: lookup_bitmap over caller-supplied stable id map + pg_roaringbitmap round-trip
-pri: LATER
+pri: NEXT
 state: open
 deps: [TK-315]
 source: session 2026-12-03a
 created: 2026-12-03
-moved: 2026-12-03a
-updated: 2026-12-03a
+moved: 2026-12-12a
+updated: 2026-12-12a
 ---
 
 lookup_bitmap over a caller-supplied stable id map + pg_roaringbitmap round-trip (size M).
@@ -33,3 +33,5 @@ docs/atlassian-integration-plan-2026-12-03.md §3 row G+H+I; src/zanzibar/seteng
 - Never isinstance-check the underlying set type (SetOps seam).
 
 ## Log
+
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT. G-3 (DEC-24 batching), parity-pinned with sabotage; dep TK-315 closed.

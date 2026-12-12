@@ -67,4 +67,4 @@ These are constraints and things this repo is not, rather than hard bans.
 
 ## Next milestone
 
-Last rerank: 2026-11-20a
+Last rerank: 2026-12-12a
