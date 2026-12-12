@@ -4,10 +4,23 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-12e · kind: open
+## 2026-12-12e · kind: close
 
-- **opened:** 2026-12-12T23:52:33+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-12d
+- **rows:** DEC-43 (amended: owner alternative, graph + cached filter); TK-332 (comment)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: DEC-43; graphindex/outbox.py; tk314 scale results
+  - asked: none
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner proposed graph index as is plus a cached per-subject filter invalidated on update;
+    assessed in chat (cheap logic via the outbox, roaring over XOR, but the graph's tenant-scale
+    build wall remains).
+  - Records only; lint clean.
+- **Still owed:**
+  - Owner: graph+cache stepping stone vs TK-332 probe first; TK-332 tier; push on the owner word
 - **start head:** 05427ba092d436d8e65d96c0492ee7653eea16fe
 
 ---
