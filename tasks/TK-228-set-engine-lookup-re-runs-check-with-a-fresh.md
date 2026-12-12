@@ -17,7 +17,7 @@ created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
 moved: 2026-12-10a
-updated: 2026-12-10a
+updated: 2026-12-12b
 status: deprecated
 closed: 2026-12-10a
 ---
@@ -94,3 +94,4 @@ Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-12-09b (claude-code/claude-opus-5-5): Measurement step DONE (b20489a, gate green 2026-12-10): docs/tk228-lookup-measurement-2026-12-09.md section 6: 77-95% of sat evaluations in a lookup are repeats, check is 89-96% of lookup wall, ~0.2 ms per raw id, linear in result size (5 s at 24k ids, 41 s at 243k). Row stays open as the implementation row (PROVISIONAL, coordinator: no new id). Next action: build the section 6c design (per-lookup shared memo; taint machinery only if step 1 finds an in-stack hit reachable) behind the oracle grid, re-measure s3/s5/s7, CORRESPONDENCE section 7 entry, full gate. Owner question with it: the DEC-37 multiple (doc proposes <=1 PK-SELECT yardstick per returned id).
 - 2026-12-10a (claude-code/claude-opus-5-5): closed: Per-call shared check memo in lookup/lookup_reverse/expand (engine.py::_LookupShared, call-local + in-stack taint); 21-test pin tests/test_tk228_lookup_shared_memo.py, verifier sabotages A/B/C/E red, 15,750-comparison fuzz 0 mismatches. Advisory: no test pins that the memo is actually consulted (losing the speed-up passes). DEC-37 per-id SELECT bar still owed to owner. Commit 60a8472; gate green 29c9922.
   residual risk: none
+- 2026-12-12b (claude-code/claude-opus-5-5): Owed DEC-37 bar now set by the owner: DEC-42 (0.5 s target per lookup, >1 s slow, ~1 s fine for 100-1,000 results). Superseeds the <=1 PK-SELECT per id proposal. Post-memo lookup numbers not yet re-measured: TK-325.

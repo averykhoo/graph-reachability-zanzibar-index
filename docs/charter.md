@@ -68,7 +68,7 @@ These are constraints and things this repo is not, rather than hard bans.
 ## Next milestone
 
 Scale and iteration speed (owner, DEC-41, 2026-12-12). Exit criteria:
-- TK-325: the team-scoped Jira tenant scale benchmark runs on SQLite and PostgreSQL, and its result is judged against the DEC-37 bar (at most one PK-SELECT per returned id).
+- TK-325: the team-scoped Jira tenant scale benchmark runs on SQLite and PostgreSQL, and its lookups are judged against the DEC-42 bar (0.5 s target per lookup, over 1 s slow, about 1 s fine for 100-1,000 results; larger answers need paging).
 - TK-331: where the gate time goes is measured and recorded, and gate tiers are in place; a lighter tier never reports the full gate COVERED, and no floor is lowered.
 - TK-233, TK-234, TK-238: each closed or re-ranked against a measurement on today's tree.
 
