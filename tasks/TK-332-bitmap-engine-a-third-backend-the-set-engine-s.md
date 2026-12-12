@@ -5,11 +5,11 @@ title: "Bitmap engine: a third backend, the set engine's semantics materialized 
 brief: Oracle-equal to both backends; DEC-42 lookup bar; design (fable) and measure before building
 pri: LATER
 state: open
-deps: []
+deps: [TK-333]
 source: session 2026-12-12c
 created: 2026-12-12
 moved: 2026-12-12c
-updated: 2026-12-12e
+updated: 2026-12-13a
 ---
 
 Bitmap engine: a third backend, the set engine's semantics materialized as roaring bitmaps on disk

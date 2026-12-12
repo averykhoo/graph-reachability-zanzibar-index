@@ -38,3 +38,9 @@ Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bi
   "Yeah I mean like just use the graph engine as is and build an xor filter on demand and cache in the db, invalidate cache directly instead of using a dirty bit on any update to the entity which will touch that row anyway so it's not a lot more logic"
 
   Status: an idea under discussion, not yet a decision; the agent's assessment is in the 2026-12-12e chat and on TK-332's log.
+
+- **2026-12-13a (claude-code/claude-opus-5-5):** Owner, 2026-12-13, verbatim, choosing between the two ways forward offered in chat (1: graph index plus a cached roaring bitmap per subject; 2: TK-332's stage-0 probe first):
+
+  "Okay we can try this cheap option to support the bitmaps in the graph engine, and yes let's do option 2 first. But I still do want to try out the roaring bitmaps based engine, so building and benchmarking that should be one or two tasks on the board"
+
+  Reading (agent's, PROVISIONAL): the stage-0 probe goes first (NEXT); the graph-index roaring cache is filed and follows it; the bitmap engine is built and benchmarked whatever the probe says (the probe informs the design, it is no longer a kill gate for building). Board: TK-333 probe, TK-332 build, TK-334 benchmark, TK-335 graph cache.
