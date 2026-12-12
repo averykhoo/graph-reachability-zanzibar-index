@@ -22,3 +22,13 @@ And yeah what would it take to support the full list of features with the new bi
 For this to be equivalent to the graph engine, we would need to store the entity's id, parents, and materialized ancestors, children, and materialized descendants. So any update starts getting pretty insane, but in theory it should be about no worse off than the graph engine? We might need to steal ideas from there to make this work, can you ask fable to think about it"
 
 Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bitmap engine (the set engine's semantics, persisted and maintained incrementally), held equal to the set engine and graph index by the oracle; the design is to be thought through by a fable agent first (owner asked), borrowing graph-index ideas where they help. Driven by the DEC-42 lookup bar.
+
+## Amendments
+
+- **2026-12-12d (claude-code/claude-opus-5-5):** Owner, 2026-12-12, verbatim, answering the design's open call (is a constant-time per-user bitmap a requirement or a means):
+
+  "Iirc plain lookups aren't under 0.5s? But I also do want to get a users (or an entity's) roaring bitmap, since that's what I would need for filtering lists eg search, or for stuffing into a query so I can pull only rows a user is allowed to see
+
+  Btw how big is a roaring bitmap? Would it be cheaper to build a bloom or xor filter the use that for fast filtering, then filter it one more time with checks at the end?"
+
+  Reading (agent's, PROVISIONAL): the roaring bitmap per subject (any entity, not only users) is a REQUIRED output form (search filtering, pushing into a SQL query), so TK-332 delivers lookup_bitmap (TK-318's surface) on the new engine. Constant time was not stated as required; the bar stays DEC-42's 0.5 s, so pins are built only if the stage-0 probe shows on-demand bitmaps miss it.
