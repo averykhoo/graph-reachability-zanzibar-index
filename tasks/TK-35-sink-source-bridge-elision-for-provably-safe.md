@@ -17,6 +17,7 @@ created: 2026-08-21
 taskpy_created: 2026-08-21b
 taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
+updated: 2026-12-12a
 ---
 
 `bridged_out_shapes` returns every declared object-wildcard shape, with the comment *"(Sink-shape elision is a future optimization; be conservative now.)"* — in the spec at `docs/specs/wildcard-materialization-spec.md:100` and mirrored in the code at `src/zanzibar/schema/`. A shape that can never be a bridge source (or sink) does not need its bridges materialized. Deliberately unbuilt, and it has never carried an id.
@@ -48,3 +49,4 @@ The adjudication named `docs/specs/wildcard-materialization-spec.md` sec 2.3 as 
 The drafted prose had two factual errors, both caught adversarially and both fixed before writing. (1) It said the BL-1 leak "changed a `lookup` answer rather than merely costing an edge" -- `docs/spec-deviations.md:275` records **Severity: STATE-ONLY** and :279 "Not an authorization fail-open". (2) It claimed lifecycle, not creation, is where this design's bugs land -- refuted by the `## 2026-08-09` entry, whose root cause (:721) is `_ensure_bridges` never interning a crossing middle, i.e. the creation side.
 
 Verified first-hand: spec `:104` carries the unqualified "harmless" sentence, and `src/zanzibar/schema/` mirrors it verbatim -- both now covered by the entry.
+- 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: KEPT at SOMEDAY. Fable feasibility check (owner, DEC-41): FEASIBLE to do correctly (sink condition is the dual of the bare-shape rule, schema-static), size L with a Lean re-proof of the ensureBridges family (7 audited theorems), but zero measured benefit today (no app/bench uses object wildcards). Trigger to promote: an app schema uses object wildcards at scale and a tracked benchmark shows the K x N closure rows. Body: docs/tk35-bridge-elision-feasibility-2026-12-12.md
