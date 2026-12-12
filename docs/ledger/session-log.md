@@ -4,10 +4,34 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-12a · kind: open
+## 2026-12-12a · kind: close
 
-- **opened:** 2026-12-12T11:22:56+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-11a
+- **rows:** TK-325 (NEXT); TK-331 (filed, NEXT); TK-233, TK-234, TK-238 (SOMEDAY->NEXT, owner);
+  TK-318, TK-326 (NEXT then LATER, PROVISIONAL); TK-39 (retired, owner); TK-35 (kept SOMEDAY, fable
+  feasible); DEC-41 (owner words)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: orient; task list; procedures.md § Rerank; rerank proposal + verify reports in
+    .scratch/2026-12-12a
+  - asked: none (owner questions asked through AskUserQuestion, answers recorded as DEC-41)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner asked: list open items and rerank. Ranking agent proposed, a second agent verified
+    (PASS-WITH-FIXES, fixes taken).
+  - DEC-41 (owner): retire TK-39; fable on TK-35 (FEASIBLE, size L with Lean re-proof, no measured
+    benefit: kept SOMEDAY with a trigger); promote TK-233/234/238; milestone = scale + iteration
+    speed.
+  - Charter milestone written with exit criteria (TK-325, TK-331, R6 triple). New TK-331: profile
+    the gate, then gate tiers and cadence.
+  - NEXT = TK-325, TK-331, TK-233, TK-234, TK-238. PROVISIONAL: TK-318 and TK-326 back to LATER to
+    fit the 5-slot cap.
+  - Records only; lint clean; code gate not run (no code changed).
+- **Still owed:**
+  - Push: local commits ahead of origin (gate COVERED on f62023e; records re-run owed for the
+    records-only commits since), on the owner word
+  - TK-228 DEC-37 bar for owner review; review PROVISIONAL TK-318/TK-326 demotion
 - **start head:** 31ec3aeab9cf7063f88394d72845496e32b54b3b
 
 ---
