@@ -4,10 +4,26 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-12b · kind: open
+## 2026-12-12b · kind: close
 
-- **opened:** 2026-12-12T22:19:16+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-12a
+- **rows:** DEC-42 (owner words: lookup speed bar); TK-325 (comment: measure against DEC-42); TK-228
+  (comment: DEC-37 bar now set)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: TK-228 row; docs/tk228-lookup-measurement-2026-12-09.md Q2; DEC-37
+  - asked: none
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner asked what TK-228 is; then set the lookup bar (DEC-42): 0.5 s target per lookup, over 1 s
+    slow, about 1 s fine for 100-1,000 results.
+  - PROVISIONAL reading on DEC-42: wall-clock per lookup replaces the <=1 PK-SELECT per id proposal;
+    tenant-size answers (24k-243k ids) need paging, an owner API call once TK-325 has numbers.
+  - Charter milestone and TK-325 now cite DEC-42. Records only; lint clean.
+- **Still owed:**
+  - Push: local commits ahead of origin, on the owner word (records re-run owed first)
+  - Owner: confirm the DEC-42 reading; paging question when TK-325 reports
 - **start head:** eaf41cf250549769eeec3819b185074bb4f3422e
 
 ---
