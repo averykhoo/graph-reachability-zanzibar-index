@@ -4,10 +4,25 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-13a · kind: open
+## 2026-12-13a · kind: close
 
-- **opened:** 2026-12-13T07:55:01+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-12e
+- **rows:** DEC-43 (amended: owner choice); TK-333 (filed, NEXT, owner pick); TK-332 (deps TK-333);
+  TK-334 (filed LATER); TK-335 (filed LATER); TK-325 (NEXT->LATER, owner pick)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: DEC-43; TK-332 design doc
+  - asked: none (board slot asked through AskUserQuestion)
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner: probe first, then try the graph-engine roaring cache; build and benchmark the bitmap
+    engine regardless (DEC-43 amendment).
+  - Board: TK-333 probe in NEXT (TK-325 to LATER, owner pick); TK-332 build after it, TK-334
+    benchmark after the build, TK-335 graph cache after the probe.
+  - Records only; lint clean.
+- **Still owed:**
+  - Push: local commits ahead of origin, on the owner word (records re-run owed first)
 - **start head:** d0a5f23920a80b36c02740aa278c6b3eee14d682
 
 ---
