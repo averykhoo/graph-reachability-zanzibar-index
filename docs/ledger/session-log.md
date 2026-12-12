@@ -4,10 +4,22 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-12d · kind: open
+## 2026-12-12d · kind: close
 
-- **opened:** 2026-12-12T23:20:30+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-12c
+- **rows:** DEC-43 (amended, owner words: bitmap output required); TK-332 (comment)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: DEC-43; TK-332 design doc
+  - asked: none
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner: a roaring bitmap per entity is a required output (search filtering, SQL); recorded on
+    DEC-43, TK-332 delivers lookup_bitmap. Bloom/xor filters answered in chat: not recommended.
+  - Records only; lint clean.
+- **Still owed:**
+  - TK-332 tier (NEXT is full); push of local commits on the owner word
 - **start head:** 5e9249ae44038e567037c05f224b2a936edc1cec
 
 ---
