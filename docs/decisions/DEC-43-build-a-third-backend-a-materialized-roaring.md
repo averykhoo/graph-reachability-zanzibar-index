@@ -1,0 +1,24 @@
+---
+type: Decision
+id: DEC-43
+title: 'Build a third backend: a materialized roaring-bitmap engine (set engine on disk), fable to design it first'
+actor: owner
+decided: 2026-12-12
+session: 2026-12-12c
+decision_status: ACCEPTED
+body_sha: sha256:d888c91fc7908a21dc49beead63e7515d8c94e62bbf695b60022c1f5a89d7181
+---
+
+Owner, 2026-12-12, verbatim (the bitmap-engine discussion in chat, session 2026-12-12c):
+
+"Okay what if we did the same thing as we do now, but we store the user layer as roaring bitmaps and everything as as usual? Maybe one layer up also has to be roaring? Or how would it work, do I need everything to be roaring bitmaps, and basically run the set engine in the db and precache everything? Because I feel like the equivalence proof might work about the same, just that the roaring bitmap doesn't store counts so we can't use it as a core thing in the graph index, so we would need one more row per user that just keeps their permissions, otherwise any change would be a full cascade and recompute just to get the new bitmap? Unless of course every single entity has their own bitmap and every update cascades downwards, I guess that's not too much worse than what we do now in the graph index, but it would make removals tricky since I would need a recompute from the nodes parents downwards"
+
+"Schemas are arbitrary and users and groups may not exist so I would not do it as written but I get the idea, leaf node type plus one level up? But what if we used graph and just materialized bitmaps? Would that be easier? Slower? 
+
+And yeah what would it take to support the full list of features with the new bitmap thing? I suppose we have one row in the db per entity, every entity has an id and all direct parents as a bitmap? Tbh this sounds like basically the set engine but on disk and materialized"
+
+"New task to build the new engine and test it out, a whole new way to do it is not bad, helps with correctness too
+
+For this to be equivalent to the graph engine, we would need to store the entity's id, parents, and materialized ancestors, children, and materialized descendants. So any update starts getting pretty insane, but in theory it should be about no worse off than the graph engine? We might need to steal ideas from there to make this work, can you ask fable to think about it"
+
+Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bitmap engine (the set engine's semantics, persisted and maintained incrementally), held equal to the set engine and graph index by the oracle; the design is to be thought through by a fable agent first (owner asked), borrowing graph-index ideas where they help. Driven by the DEC-42 lookup bar.
