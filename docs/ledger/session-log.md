@@ -4,10 +4,30 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-12c · kind: open
+## 2026-12-12c · kind: close
 
-- **opened:** 2026-12-12T22:32:52+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-12b
+- **rows:** DEC-42 (amended, owner words); DEC-43 (owner words: build a bitmap engine); TK-332
+  (filed LATER, fable design landed e6a748e)
+- **receipts:**
+  - guards: not run (records only); lint: clean
+  - read: DEC-42; docs/tk314-scale-results-2026-12-06.md; TK-318; fable design report
+  - asked: none
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner tightened the lookup bar (DEC-42 amendment): under 0.5 s at every size, 1 s tolerable only
+    for 1,000+ results with paging.
+  - Owner asked for a third backend, a materialized roaring-bitmap engine (DEC-43); filed TK-332 at
+    LATER (NEXT full).
+  - Fable design (docs/tk332-bitmap-engine-design-2026-12-12.md, unmeasured): a transposed set
+    engine on disk, tuples as roaring adjacency, set-at-a-time lookup, optional pins; stage 0 probe
+    has a kill bar.
+  - Records only; lint clean.
+- **Still owed:**
+  - Owner: is a constant-time per-user bitmap a requirement or a means (TK-332 open call); TK-332
+    tier
+  - Push: local commits ahead of origin, on the owner word (records re-run owed first)
 - **start head:** 5499c149197514812283553408d8a1481ad6b817
 
 ---
