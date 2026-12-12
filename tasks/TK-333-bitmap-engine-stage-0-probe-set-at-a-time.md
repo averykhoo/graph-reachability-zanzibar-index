@@ -3,7 +3,7 @@ type: Task
 id: TK-333
 title: 'Bitmap engine stage 0: probe set-at-a-time lookup at tenant scale (TK-332 design)'
 brief: Benchmark-only; results doc tracked same hour; judged against DEC-42
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-13a
@@ -24,3 +24,5 @@ Owner (DEC-43 amendment 2026-12-13): "yes let's do option 2 first". The probe fr
 - docs/tk332-bitmap-engine-design-2026-12-12.md (stage 0, kill measurement); docs/tk314-scale-results-2026-12-06.md
 
 ## Log
+
+- 2026-12-13a (claude-code/claude-opus-5-5): Owner 2026-12-13 (DEC-43 amendment): option 2 first; NEXT in place of TK-325 (owner pick).
