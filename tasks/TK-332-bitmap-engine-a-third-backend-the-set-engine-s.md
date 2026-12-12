@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-12c
 created: 2026-12-12
 moved: 2026-12-12c
-updated: 2026-12-12d
+updated: 2026-12-12e
 ---
 
 Bitmap engine: a third backend, the set engine's semantics materialized as roaring bitmaps on disk
@@ -33,3 +33,4 @@ Step 1 (in flight 2026-12-12c): a fable design pass, docs/tk332-bitmap-engine-de
 
 - 2026-12-12c (claude-code/claude-opus-5-5): Design step 1 LANDED (fable, owner-asked): docs/tk332-bitmap-engine-design-2026-12-12.md (ACTIVE-PLAN, all costs REASONED/UNVERIFIED). Chosen: a transposed set engine on disk (L0 = tuples as two roaring adjacency rows over never-recycled per-type ordinals; subject-bound set-at-a-time lookup; optional per-relation pins maintained by re-evaluation). Not the full-closure framing as foundation (booleans would need residue again; every write pays for every relation). Correction: group-in-group data cycles are refused at admission (SetEngine::_would_cycle, cited tests exist). Next action: stage 0, a benchmark-only probe; KILL if Confluence f=1.0 typical-user can_view lookup > 0.5 s AND pinning makes a 31,997-page subtree restrict rewrite > ~20,000 containers. Owner call: is a constant-time per-user bitmap a requirement or a means?
 - 2026-12-12d (claude-code/claude-opus-5-5): DEC-43 amended (owner, 2026-12-12d): a roaring bitmap per subject/entity is a REQUIRED output (search filtering, pushing into SQL); constant time not stated, bar stays DEC-42. Bloom/xor filters considered in chat and not recommended (cannot enumerate, page, intersect or go into SQL; build cost is the same membership computation).
+- 2026-12-12e (claude-code/claude-opus-5-5): Owner alternative (DEC-43 amendment 2026-12-12e): graph index as is + per-subject filter built on demand, cached in the DB, invalidated directly on update. Assessment in chat: the cache+invalidate logic is small on the graph (every closure flip already writes an outbox row naming the pair, graphindex/outbox.py), and a roaring cache beats an XOR one (same build cost, enumerable, SQL-pushable); but it inherits the graph build/write wall at tenant scale (docs/tk314-scale-results-2026-12-06.md: ~1-2k of 1M issues with 1,000 users). Usable as a stepping stone where the graph builds; it is TK-332 stage 5 (pins) on the graph backend.
