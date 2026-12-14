@@ -4,9 +4,26 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-14a · kind: open
+## 2026-12-14a · kind: close
 
-- **opened:** 2026-12-14T09:15:28+08:00 by claude-code/claude-opus-5-5
+- **rows:** TK-336 (filed LATER: CI gate red at a7b4542)
+- **receipts:**
+  - guards: code gate not run this session (records only after it); records phase PASSED
+    (readers=4); gate_status COVERED on a7b4542; lint clean; CI gate.yml RED (tests (1): 5 failed,
+    1204 passed)
+  - read: orient; procedures.md Push and CI, Clean close
+  - asked: none raised
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner said push: records phase re-run green, gate covered on a7b4542, pushed c0d5555..a7b4542
+    (33 commits).
+  - CI RED: gate.yml run 49191420303 failed on all four tests tiles in tests/test_gate_lock.py (lock
+    tests refused by a held tests lock, tree=unknown); fuzz, canary, docs green.
+  - Red since 844afee (TK-319/TK-329 class locks), first pushed now; c0d5555 was green. Filed TK-336
+    at LATER (NEXT full); owner to say whether it jumps to NOW.
+- **Still owed:**
+  - Fix CI red on master (TK-336); pick its tier
 - **start head:** abf7b3084104e8866d24ea198fad5f9a262c60fa
 
 ---
