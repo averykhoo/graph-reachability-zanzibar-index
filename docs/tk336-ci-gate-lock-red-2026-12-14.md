@@ -66,3 +66,29 @@ Final tree: tests/test_gate_lock.py edited only (verify.sh and FINAL_REVIEW.md b
 - records: see the TK-336 comment.
 - Earlier 4834-design runs: tests tiles 2 and 3 each failed with ONE read-scope-guard error (see Fix). Not repeated.
 Next: owner pushes, then watch CI at the pushed SHA; the new assert's Linux side is UNVERIFIED until then.
+
+## Round 2 (2026-12-14b, after 81aa562 and the CI run on it): the other 2 of 25 failures
+
+81aa562's chmod cleared 23 of the 25 Linux failures. The other 2 were
+`tests/test_gate_lock.py::test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner` and
+`::test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own`: `ValueError: not enough values to
+unpack (expected 2, got 1)` with `cat: /proc/<pid>/winpid: No such file or directory`.
+
+- Cause (READ): `_OWNER_SH` printed `"$! $(cat /proc/$!/winpid)"`; `/proc/<pid>/winpid` exists
+  only under MSYS/Git Bash. `_stop` and the first test also called `taskkill`, a Windows tool.
+- Fix (READ): `_OWNER_SH` prints `<pid> <winpid or ->`; new `tests/test_gate_lock.py::_kill_owner`
+  uses `taskkill /PID <winpid>` where a winpid exists, else `os.kill(pid, 9)`; `_stop` takes the pid
+  too. The assertions are unchanged (owner killed hard, heartbeat exits 0 by itself, lock stolen
+  afterwards). `scripts/gate_heartbeat.sh` itself is portable (`kill -0`, `touch -c`, `tr`, `grep`):
+  no Windows assumption, no change. The tests still run on both shells (none skipped); count 4833.
+- Windows (READ, 2026-12-14): `tests/test_gate_lock.py` 47 passed, rc 0 (`.scratch/tk336/win_gate_lock_round2.log`).
+- Linux (READ, honest limits): pytest could NOT be installed in WSL. The distro python3 (3.14)
+  has no pip or ensurepip, python3-venv is missing, and the two ways around that (running
+  get-pip.py, or a downloaded pip wheel) were refused by the session's permission classifier. So
+  no Linux pytest run exists, before or after. What WAS run on real Linux (WSL, no installs): the
+  pytest-free `.scratch/tk336/linux_owner_probe.py`, which takes `_OWNER_SH` out of a given test
+  file, spawns it, starts the real `scripts/gate_heartbeat.sh`, SIGKILLs the owner and waits for
+  the heartbeat (`.scratch/tk336/linux_probe.log`, output interleaved by stderr):
+  a7b4542/81aa562 `_OWNER_SH` -> owner line `'693 \n'`, `RED unpack: not enough values to unpack`
+  (the CI failure, reproduced); fixed `_OWNER_SH` -> `'697 -\n'`, SIGKILL by pid, `hb exit: 0`.
+  UNVERIFIED until CI: the two pytest tests themselves on Linux.

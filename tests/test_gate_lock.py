@@ -505,14 +505,27 @@ HEARTBEAT_SH = REPO / "scripts" / "gate_heartbeat.sh"
 # Windows pid the test kills HARD (`exec sleep` would not do: MSYS exec keeps the pid on a
 # new Windows process, so killing the Popen'd bash.exe leaves the pid alive). The wrapper
 # bash's `wait` returns once the sleep is gone; its finally-kill below covers a red run.
-_OWNER_SH = 'sleep 120 & echo "$! $(cat /proc/$!/winpid)"; wait'
+# Portable (TK-336): /proc/<pid>/winpid exists only under MSYS/Git Bash, so the second field
+# is `-` on Linux, where the sleep is killed with a plain SIGKILL instead of taskkill.
+_OWNER_SH = ('sleep 120 & p=$!; w=-; [ -r /proc/$p/winpid ] && w=$(cat /proc/$p/winpid); '
+             'echo "$p $w"; wait')
 
 
-def _stop(hb, owner, owner_winpid) -> None:
-    """Leave no process behind, red run or green: the sleep by its Windows pid, then the
-    wrapper bash and the heartbeat."""
-    if owner_winpid:
+def _kill_owner(owner_pid, owner_winpid) -> None:
+    """Kill the stand-in owner HARD: by Windows pid where MSYS gave one, else SIGKILL."""
+    if owner_winpid and owner_winpid.isdigit():
         subprocess.run(["taskkill", "/F", "/PID", owner_winpid], capture_output=True)
+    elif owner_pid and owner_pid.isdigit():
+        try:
+            os.kill(int(owner_pid), 9)
+        except ProcessLookupError:
+            pass
+
+
+def _stop(hb, owner, owner_pid, owner_winpid) -> None:
+    """Leave no process behind, red run or green: the sleep (see `_kill_owner`), then the
+    wrapper bash and the heartbeat."""
+    _kill_owner(owner_pid, owner_winpid)
     for p in (hb, owner):
         if p is not None and p.poll() is None:
             p.kill()
@@ -560,10 +573,11 @@ def test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner(tmp_path):
         assert acquire(lk, "owner-A", phase="all").returncode == 0
         age_the_lock(lk, 7200)
     owner = subprocess.Popen([BASH, "-c", _OWNER_SH], stdout=subprocess.PIPE, text=True)
-    hb, owner_winpid = None, None
+    hb, owner_pid, owner_winpid = None, None, None
     try:
         owner_pid, owner_winpid = owner.stdout.readline().split()
-        assert owner_pid.isdigit() and owner_winpid.isdigit(), (owner_pid, owner_winpid)
+        assert owner_pid.isdigit() and (owner_winpid.isdigit() or owner_winpid == "-"), (
+            owner_pid, owner_winpid)
         hb = subprocess.Popen([BASH, str(HEARTBEAT_SH), owner_pid, "owner-A", "1",
                                lock.as_posix(), lock2.as_posix()],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -576,7 +590,7 @@ def test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner(tmp_path):
             live = acquire(lk, "owner-B", phase="tests-tile:2/4")
             assert live.returncode == REFUSED, live.stdout   # alive and beating: never stolen
         assert hb.poll() is None, "the heartbeat exited while its owner was alive"
-        subprocess.run(["taskkill", "/F", "/PID", owner_winpid], capture_output=True)  # hard
+        _kill_owner(owner_pid, owner_winpid)  # hard
         owner.wait(timeout=20)
         assert hb.wait(timeout=20) == 0                  # it noticed, and left by itself
         age_the_lock(lock, 7200)
@@ -586,7 +600,7 @@ def test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner(tmp_path):
         assert dead.returncode == 0, dead.stderr         # a dead run's lock clears
         assert "STALE LOCK STOLEN" in dead.stdout
     finally:
-        _stop(hb, owner, owner_winpid)
+        _stop(hb, owner, owner_pid, owner_winpid)
 
 
 def test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own(tmp_path):
@@ -596,7 +610,7 @@ def test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own(tmp_path):
     lock = tmp_path / "gate.lock"
     assert acquire(lock, "owner-A").returncode == 0
     owner = subprocess.Popen([BASH, "-c", _OWNER_SH], stdout=subprocess.PIPE, text=True)
-    hb, owner_winpid = None, None
+    hb, owner_pid, owner_winpid = None, None, None
     try:
         owner_pid, owner_winpid = owner.stdout.readline().split()
         hb = subprocess.Popen([BASH, str(HEARTBEAT_SH), owner_pid, "owner-A", "1",
@@ -607,7 +621,7 @@ def test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own(tmp_path):
         assert hb.wait(timeout=20) == 0
         assert not lock.exists(), "a beat re-created a released lock"
     finally:
-        _stop(hb, owner, owner_winpid)
+        _stop(hb, owner, owner_pid, owner_winpid)
 
 
 def test_verify_sh_starts_the_heartbeat_after_the_locks_and_the_trap_stops_it():
