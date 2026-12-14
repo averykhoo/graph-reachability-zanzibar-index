@@ -413,13 +413,7 @@ import pytest  # noqa: E402
 BASH = shutil.which("bash")
 
 
-def _verify_with_held_lock(tmp_path: Path, held_class: str, held_phase: str, phase: str,
-                           extra_env: dict | None = None):
-    runs = tmp_path / "runs"
-    runs.mkdir()
-    (runs / f"gate-{held_class}.lock").write_text(
-        f"owner=incumbent\nphase={held_phase}\npid=1\nstarted={time.time():.3f}\nstamp=now\n",
-        encoding="utf-8")
+def _make_fake_py(tmp_path: Path) -> Path:
     fake = tmp_path / "fakepy.sh"
     real = Path(sys.executable).as_posix()
     fake.write_bytes((
@@ -427,6 +421,25 @@ def _verify_with_held_lock(tmp_path: Path, held_class: str, held_phase: str, pha
         'case "$*" in *"import pytest, sqlmodel, hypothesis"*) '
         'echo "FAKEPY: preflight stopped after the lock"; exit 1 ;; esac\n'
         f'exec "{real}" "$@"\n').encode())
+    # The exec bit (TK-336): write_bytes makes 0644, which Windows ignores and Linux does not.
+    # Without it verify.sh cannot run $PY on CI ("Permission denied", tree=unknown), and the
+    # failed lock acquire reads as "another gate run holds the lock".
+    fake.chmod(0o755)
+    # TK-336: assert it, so a regression says why. SABOTAGE 2026-12-14: with the chmod deleted
+    # this assert is false on Linux (WSL repro `.scratch/tk336/sab.py`: rc 126, Permission denied,
+    # no FAKEPY) and cannot fire on Windows, which has no exec bits.
+    assert os.access(fake, os.X_OK), 'the fake ZANZIBAR_PY must be executable (TK-336)'
+    return fake
+
+
+def _verify_with_held_lock(tmp_path: Path, held_class: str, held_phase: str, phase: str,
+                           extra_env: dict | None = None):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / f"gate-{held_class}.lock").write_text(
+        f"owner=incumbent\nphase={held_phase}\npid=1\nstarted={time.time():.3f}\nstamp=now\n",
+        encoding="utf-8")
+    fake = _make_fake_py(tmp_path)
     env = dict(os.environ, ZANZIBAR_GATE_RUNS_DIR=runs.as_posix(), ZANZIBAR_PY=fake.as_posix())
     env.pop("ZANZIBAR_GATE_LOG_CHILD", None)
     env.pop("ZANZIBAR_GATE_RUN_LOG", None)
