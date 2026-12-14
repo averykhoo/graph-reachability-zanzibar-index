@@ -2,7 +2,7 @@
 type: Task
 id: TK-330
 title: 'Gate: a nested pytest.ini (tests/ or formal/conformance/) would move rootdir and silently skip the root conftest (read-scope guard + TK120 check); pass -c/--rootdir in verify.sh'
-pri: LATER
+pri: NOW
 state: open
 deps: []
 source: session 2026-12-11a

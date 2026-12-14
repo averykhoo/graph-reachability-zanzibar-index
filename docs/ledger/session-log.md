@@ -4,10 +4,34 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-14b · kind: open
+## 2026-12-14b · kind: close
 
-- **opened:** 2026-12-14T10:38:35+08:00 by claude-code/claude-opus-5-5
 - **follows:** 2026-12-14a
+- **rows:** TK-336 closed (CI green on ef03b0d); TK-330 NOW->LATER->NOW (made room, restored);
+  TK-337 filed LATER (read-scope-guard tile-shift failure); TK-338 filed LATER (misleading gate-lock
+  refusal message)
+- **receipts:**
+  - guards: full verify.sh gate COVERED on ef03b0d per gate_status.py (lean, records, conf-tile
+    1-5/5, tests-tile 1-4/4 PASSED; tests-tile 3/4 red once on spawn failures 3221225794 under load,
+    lone re-run PASSED); tests/test_gate_lock.py 47 passed (Windows); CI gate 49318849148, docs
+    49318849193, fuzz 49318849260, canary 49318849540 success
+  - read: docs/runbooks/procedures.md (clean close)
+  - asked: none raised
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-02a
+- **summary** (the owner digest):
+  - Owner: "get the ci green again, what happened to make it go red?" Cause: 844afee (first pushed
+    at a7b4542) added tests/test_gate_lock.py tests that only failed on Linux: a fake ZANZIBAR_PY
+    written without the exec bit (23 failures, misreported by verify.sh as "another gate run holds
+    the lock", tree=unknown) and MSYS-only /proc/<pid>/winpid + taskkill in two heartbeat tests (2
+    failures). Fixes 81aa562 (chmod) + ef03b0d (portable owner kill); a verifier caught the 2
+    heartbeat failures the first round missed. Pushed a7b4542..ef03b0d on the owner request; CI
+    gate/docs/fuzz/canary all success. Linux pytest never ran locally (WSL has no pip; installs
+    refused); Linux evidence was pytest-free probes, then CI. Filed TK-337 (latent read-scope-guard
+    failure when the tile partition shifts) and TK-338 (verify.sh misreports any lock-acquire
+    failure) at LATER.
+- **Still owed:**
+  - TK-337, TK-338 at LATER; session close commit not pushed
 - **start head:** 452f9f9b67565744334668bcdaae4e40af2fc747
 
 ---
