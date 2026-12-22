@@ -18,6 +18,25 @@ THE GUARDS (each sabotaged, observed 2026-12-22, literal output in the commit me
   * test_every_gate_pytest_names_the_root_config   -- PYTEST_CFG removed from a call -> red
   * test_the_root_conftest_is_loaded_in_this_run   -- runtime tripwire for any bypass
   * test_dash_c_is_what_restores_the_root_conftest -- instrument: pins the pytest behaviour
+
+OBSERVED RED (all 2026-12-22; each weakening applied alone, then restored):
+  * planted tests/tox.ini, run with -c pytest.ini:
+    AssertionError: nested pytest config(s) ['tests/tox.ini']: they would become pytest's
+    inifile ...                                  (test_no_nested_pytest_config_in_the_tree)
+  * PYTEST_CFG stripped from the READERS call in verify.sh:
+    AssertionError: verify.sh pytest call(s) without PYTEST_CFG (-c root pytest.ini):
+    ['READER_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${READERS[@]}" -q
+    --collect-only ...']
+  * PYTEST_CFG stripped from the run_conf_tile collect call (COL_OUT):
+    AssertionError: verify.sh pytest call(s) without PYTEST_CFG (-c root pytest.ini):
+    ['COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "$dir" -q
+    --collect-only 2>&1 )']
+  * "-c", str(REPO / "pytest.ini") removed from doc_counts._collect:
+    AssertionError: doc_counts._collect must pass -c root pytest.ini
+  * planted tests/pytest.ini, bare run (no -c):
+    AssertionError: the repo-root conftest.py was not loaded in this run ...
+    assert False where False = hasplugin('scripts.read_scope_guard')
+    (test_the_root_conftest_is_loaded_in_this_run)
 """
 from __future__ import annotations
 
