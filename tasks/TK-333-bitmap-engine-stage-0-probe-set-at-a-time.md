@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-13a
-updated: 2026-12-13a
+updated: 2026-12-22a
 ---
 
 Bitmap engine stage 0: benchmark-only probe of set-at-a-time subject-bound lookup at tenant scale
@@ -26,3 +26,4 @@ Owner (DEC-43 amendment 2026-12-13): "yes let's do option 2 first". The probe fr
 ## Log
 
 - 2026-12-13a (claude-code/claude-opus-5-5): Owner 2026-12-13 (DEC-43 amendment): option 2 first; NEXT in place of TK-325 (owner pick).
+- 2026-12-22a (claude-code/claude-opus-5-6): Probe benchmarks/bitmap_lookup_probe.py is built on branch tk332-bitmap-engine (uncommitted, f=0.001 only, nothing timed). An independent check passed its answers (c1/c2 full-set equality, own mutations red) but found that design section 9 kill rule cannot fire: at 1,000 users the container and pin-size limits pass whatever is measured. Corrected before the full-scale run; provisional replacement (agent call): a routine write, re-evaluation included, stays under 5 s. DEC-43 has the engine built whatever the probe says, so the rule informs pins, not go/no-go.
