@@ -44,3 +44,9 @@ Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bi
   "Okay we can try this cheap option to support the bitmaps in the graph engine, and yes let's do option 2 first. But I still do want to try out the roaring bitmaps based engine, so building and benchmarking that should be one or two tasks on the board"
 
   Reading (agent's, PROVISIONAL): the stage-0 probe goes first (NEXT); the graph-index roaring cache is filed and follows it; the bitmap engine is built and benchmarked whatever the probe says (the probe informs the design, it is no longer a kill gate for building). Board: TK-333 probe, TK-332 build, TK-334 benchmark, TK-335 graph cache.
+
+- **2026-12-22a (claude-code/claude-opus-5-6):** Owner, 2026-12-22, verbatim (in chat, session 2026-12-22a, while TK-330 and the R6 triple plan were running):
+
+  "While you're at it go try and see how a roaring based engine would work, go coordinate ultracode and see what you can get done"
+
+  Reading (agent's, PROVISIONAL): TK-332 is worked now, alongside the NOW/NEXT rows, through a multi-agent workflow. "Try and see" is read as an exploratory build: a working prototype checked against the oracle and first measurements, committed locally if it is sound, not a release or a finished third backend.
