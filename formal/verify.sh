@@ -139,6 +139,12 @@ export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/src"
 LEAN_DIR="$REPO_ROOT/formal/lean"
 CONF_DIR="formal/conformance/"          # relative to REPO_ROOT (pytest is run there)
 TESTS_DIR="tests/"                      # the backend suite -- see MIN_TESTS_ALL
+# TK-330: EVERY gate pytest names the repo-root config. Without it a nested pytest.ini /
+# pyproject.toml / tox.ini / setup.cfg under tests/ or formal/conformance/ becomes the
+# inifile, and pytest then never loads the repo-root conftest.py (the TK-319 read-scope
+# guard, the TK120 import check). Measured: `--rootdir` alone does NOT help; `-c` does
+# (docs/gate-runbook.md "Nested pytest config"; pinned by tests/test_tk330_nested_pytest_config.py).
+PYTEST_CFG=(-c "$REPO_ROOT/pytest.ini")
 export PATH="$HOME/.elan/bin:$PATH"
 
 # ---------------------------------------------------------------------------- #
@@ -748,7 +754,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=4833
+MIN_TESTS_ALL=4837
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -1385,7 +1391,7 @@ run_records() {
   # makes pytest exit nonzero ("not found"). Every selected node must pass (floor = count).
   local READERS=() READER_N
   mapfile -t READERS < <( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/gate_status.py" --records-readers | tr -d '\r' )
-  READER_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${READERS[@]}" -q --collect-only 2>&1 | grep -cE '^[^[:space:]]+\.py::' || true )
+  READER_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "${READERS[@]}" -q --collect-only 2>&1 | grep -cE '^[^[:space:]]+\.py::' || true )
   echo "--- [R3] record-reader tests: ${#READERS[@]} entr(y/ies), $READER_N node id(s) ---"
   [ "${#READERS[@]}" -gt 0 ] && [ "$READER_N" -ge "${#READERS[@]}" ] \
     || { echo "FAIL: RECORDS_READERS gave ${#READERS[@]} entr(y/ies) collecting $READER_N test(s)"; exit 1; }
@@ -1445,7 +1451,7 @@ run_conf() {
   fi
   # Capture pytest output, echo it through, then gate on the summary line.
   local CONF_OUT CONF_RC CONF_SUMMARY CONF_PASSED CONF_ACCOUNTED word n
-  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "$@" -q 2>&1 )
+  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "$@" -q 2>&1 )
   CONF_RC=$?
   echo "$CONF_OUT"
   [ "$CONF_RC" = "0" ] || { echo "FAIL: ${SUITE_KIND:-conf} (pytest rc=$CONF_RC)"; exit 1; }
@@ -1544,7 +1550,7 @@ run_conf_tile() {
   local dir="${3:-$CONF_DIR}" floor="${4:-$MIN_CONF_ALL}"
   local COL_OUT COL_RC nodes total expected tilen
   echo "=== [5/5] ${SUITE_KIND:-conf} tile $i/$k of $dir ==="
-  COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "$dir" -q --collect-only 2>&1 )
+  COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "$dir" -q --collect-only 2>&1 )
   COL_RC=$?
   [ "$COL_RC" = "0" ] \
     || { echo "FAIL: pytest --collect-only failed (rc=$COL_RC) on $dir"; \

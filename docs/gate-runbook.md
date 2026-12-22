@@ -888,6 +888,8 @@ and the throttle comes and goes mid-gate). What breaks and what to do:
 
 ## Gotchas (hit 2026-07-14/15)
 
+- **Nested pytest config (TK-330, 2026-12-22).** A `pytest.ini` / `pyproject.toml` / `tox.ini` / `setup.cfg` under `tests/` or `formal/conformance/` would become the inifile and pytest would never load the repo-root `conftest.py` (TK120 import check, read-scope guard). Measured: `--rootdir .` alone does NOT restore it, `-c pytest.ini` does. Every gate pytest passes `-c` (`verify.sh::PYTEST_CFG`, `doc_counts.py::_collect`); `tests/test_tk330_nested_pytest_config.py` refuses a nested config, a call without it, and a run without the root conftest. Your own bare `pytest` should add `-c pytest.ini` if you ever plant one.
+
 - `tee` masks pytest's exit code → capture `$?`. (Since 2026-08-16 `verify.sh`
   itself pipes its whole run through `tee` for the run log — it takes
   `${PIPESTATUS[0]}`, so **callers still get the phase's real exit code**. That is
