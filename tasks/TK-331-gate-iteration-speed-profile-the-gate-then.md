@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-12a
 created: 2026-12-12
 moved: 2026-12-12a
-updated: 2026-12-12a
+updated: 2026-12-22a
 ---
 
 Gate iteration speed: tiers of gates and how often each runs
@@ -26,3 +26,5 @@ The full gate took 7247 s on 2026-12-11a (two-lane, after TK-319). Scope: (1) me
 - docs/gate-runbook.md; formal/verify.sh; scripts/gate_status.py; docs/tk319-records-phase-2026-12-11.md
 
 ## Log
+
+- 2026-12-22a (claude-code/claude-opus-5-6): Plan landed 2026-12-23: docs/tk331-gate-tiers-plan-2026-12-23.md (ACTIVE-PLAN, nothing built). Tests tiles set the length; the suite slowed after 2026-12-07 (which tests: UNVERIFIED). Recommended: a fast tier for code commits, full gate unchanged before a push, false reds fixed first (TK-337). Next action: land TK-337/338, then record per-test durations in every gate run so the integration gate is also the profile.
