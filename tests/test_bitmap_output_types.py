@@ -231,7 +231,7 @@ def test_join_works_with_a_backends_own_tables(conn):
     from zanzibar.bitmapengine.models import BmEntity, BmStore
     BmStore.metadata.create_all(conn, tables=[BmStore.__table__, BmEntity.__table__])
     conn.execute(insert(BmStore), {'store_id': 'b', 'format_version': 1, 'encoding': 'x',
-                                   'epoch': 0, 'watermark': 0, 'generation': 3, 'fingerprint': ''})
+                                   'stamp': 1, 'watermark': 0, 'generation': 3, 'fingerprint': ''})
     conn.execute(insert(BmEntity), [{'store_id': 'b', 'type': 'ticket', 'name': n, 'ordinal': o,
                                      'mentions': 1, 'nonce': 1} for n, o in (('T-1', 0), ('T-2', 1))])
     source = LibraryIds(conn, IdMapTable(BmEntity.__table__, BmStore.__table__), store_id='b',

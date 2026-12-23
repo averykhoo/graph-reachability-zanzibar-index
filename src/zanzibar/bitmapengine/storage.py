@@ -1,5 +1,5 @@
 """
-The bitmap engine's storage layer (TK-332, design stage 1): ``BitmapStore``.
+The bitmap engine's storage layer (TK-332, design stage 1): ``BitmapView``.
 
 It owns the ``zanzibar_bm_*`` tables of one store and nothing else: per-type never-reused
 entity ordinals with mention counts, the two L0 adjacency tables (subject to objects and
@@ -16,41 +16,65 @@ Honest limits of this layer (see the package docstring for the API):
   rows whose bytes changed. Segments keep a bit flip from rewriting a large blob; they do
   not keep it from READING one. A 300k-object marker family costs one read of its blob per
   write (design 4.2 expected this; it is measured nowhere yet).
-* No lock row, no isolation handling, no epoch-validated reads: one writer per store is
-  the caller's job in this round.
+* No lock row, no isolation handling, no snapshot of its own: one writer per store is
+  the caller's job in this round. The reads take any session: inside
+  ``zanzibar.store.source.snapshot_read`` all their statements see one database state.
+* A write or a rebuild that an interrupt cuts off is never committed half done: the session
+  refuses the commit until it is rolled back.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import secrets
 from collections import defaultdict
-from collections.abc import Iterable
-from typing import Any, NamedTuple, cast
+from collections.abc import Callable, Iterable
+from typing import Any, NamedTuple, TypeVar, cast
 
-from sqlalchemy import and_, delete, func, insert, select, update
+from sqlalchemy import and_, delete, func, insert, inspect, null, select, text, update
 from sqlmodel import Session, col
 from sqlmodel import select as sm_select
 
+from zanzibar._interrupt import run_marked
+from zanzibar.graphindex.core import is_sqlite
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
-from .models import STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
+from .models import MAX_ORDINAL, STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
 
-FORMAT_VERSION = 1
+# 2: random stamp and generation, 64-bit ordinals (1 had a write counter and 32-bit ones).
+FORMAT_VERSION = 2
 ENCODING = 'roaring-portable'
 
 # A bitmap whose whole serialization is at most this many bytes lives in ONE row; a larger
 # one is split into one row per roaring container (design 4.2: about 8 KB).
 SEGMENT_THRESHOLD = 8192
 
-# Roaring is uint32. The very top value is never allocated, so ``next_ordinal`` is a uint32
-# even for a full type (the evaluator borrows it for a subject that has no entity row).
-MAX_ORDINAL = 0xFFFFFFFE
-
 _FINGERPRINT_MOD = 1 << 256
+
+_REMEDY = ('Rebuild it; nothing is lost, the view is derived from the stored tuples: drop the four '
+           'zanzibar_bm_* tables, create them again (SQLModel.metadata.create_all) and open the '
+           'store')
 
 _IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
 _INSERT_CHUNK = 5000
+_ANALYZE_MIN = 1000                 # entity rows of a rebuild from which their statistics matter
+
+F = TypeVar('F', bound=Callable[..., Any])
+
+
+def marked(fn: F) -> F:
+    """Decorator for a method that writes in the caller's transaction (``self.session``): an
+    interrupt inside it makes the caller's commit refuse, so half a write is never stored."""
+    @functools.wraps(fn)
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return run_marked(self.session, fn.__qualname__, fn, (self, *args), kwargs)
+    return cast(F, wrapper)
+
+
+def _token() -> int:
+    """A random 63-bit number (what a signed 64-bit column holds)."""
+    return secrets.randbits(63)
 
 
 def _table(model) -> Any:
@@ -77,6 +101,23 @@ class Row(NamedTuple):
     A key with no stored row reads as an empty bitmap and ``star=False``."""
     bitmap: Any
     star: bool
+
+
+class Header(NamedTuple):
+    """The ``BmStore`` row, from one statement. See the model for what each field promises.
+    ``log_head`` is the caller's ``log_head`` expression as evaluated in that statement."""
+    stamp: int
+    generation: int
+    watermark: int
+    fingerprint: str
+    stalled_after: int | None
+    stall_error: str | None
+    log_head: int | None
+
+    @property
+    def stalled(self) -> bool:
+        """The log row after ``watermark`` could not be applied, and nothing was since."""
+        return self.stalled_after is not None and self.stalled_after == self.watermark
 
 
 class _Family:
@@ -148,7 +189,7 @@ def _layout(ops: SetOps, values: list[int], star: bool, threshold: int) -> Store
             for seg, (flag, vals) in _plan(values, star, threshold).items()}
 
 
-class BitmapStore:
+class BitmapView:
     """The L0 view of one store. ``session`` is the caller's, ``ops`` the ``SetOps`` used
     for every bitmap; ``segment_threshold`` is the whole-versus-segments cut in bytes
     (a test hook: the default is the design's)."""
@@ -161,28 +202,55 @@ class BitmapStore:
         self.segment_threshold = segment_threshold
 
     # ------------------------------------------------------------------ #
-    # Open, epoch
+    # Open, header
     # ------------------------------------------------------------------ #
 
+    @marked
     def open(self) -> bool:
         """Make the view usable: REBUILD it from ``RelationTuple`` if the store has no
-        ``zanzibar_bm_store`` row, or one of a different format or encoding, or one whose
-        fingerprint is not that of the stored tuples (they were changed by something that
-        does not maintain this view). Returns True when it rebuilt. Reads every tuple of the
-        store. A matching fingerprint says the view was built from these tuples, not that
-        its bitmaps are intact: ``check_invariants`` audits those."""
+        ``zanzibar_bm_store`` row, or one whose fingerprint is not that of the stored tuples
+        (they were changed by something that does not maintain this view). Returns True when it
+        rebuilt. Raises ``RuntimeError`` for a view of another format or encoding, and changes
+        nothing. Reads every tuple of the store. A matching fingerprint says the view was built
+        from these tuples, not that its bitmaps are intact: ``check_invariants`` audits those."""
         # Pending tuples of a Session(autoflush=False) are part of the truth it compares with.
         # BitmapEngine has flushed by now; a caller of this class alone has not.
         self.session.flush()
         t = _table(BmStore)
         row = self.session.execute(
-            select(t.c.format_version, t.c.encoding, t.c.fingerprint)
+            select(t.c.format_version, t.c.encoding)      # an old table has these two
             .where(t.c.store_id == self.store_id)).first()
-        if (row is None or row.format_version != FORMAT_VERSION or row.encoding != ENCODING
-                or row.fingerprint != self._truth_fingerprint()):
+        if row is not None:
+            self._require_format(row.format_version, row.encoding)
+        if row is None or self.fingerprint() != self._truth_fingerprint():
             self.rebuild()
             return True
         return False
+
+    def _require_format(self, version: int, encoding: str) -> None:
+        if (version, encoding) != (FORMAT_VERSION, ENCODING):
+            raise RuntimeError(
+                f'store {self.store_id!r} has a bitmap view of format {version} ({encoding}); '
+                f'this version reads format {FORMAT_VERSION} ({ENCODING}) only. {_REMEDY}')
+
+    def header(self, log_head: Any = None) -> Header | None:
+        """Everything a read must know about the view's state, in ONE statement, or None when
+        there is no view (see ``fingerprint``). As the first statement of a snapshot read it
+        describes the very state the rest of the read sees.
+
+        ``log_head`` is an optional scalar SELECT, for the newest id of whatever log feeds the
+        view: read in the same statement, it can be compared with ``watermark``. Raises
+        ``RuntimeError`` for a view of another format or encoding."""
+        t = _table(BmStore)
+        head = null() if log_head is None else log_head
+        row = self.session.execute(select(
+            t.c.format_version, t.c.encoding, t.c.stamp, t.c.generation, t.c.watermark,
+            t.c.fingerprint, t.c.stalled_after, t.c.stall_error, head.label('log_head'))
+            .where(t.c.store_id == self.store_id)).first()
+        if row is None:
+            return None
+        self._require_format(row.format_version, row.encoding)
+        return Header(*row[2:])
 
     def fingerprint(self) -> str | None:
         """Which set of tuples the view holds, or None when there is no view: it was never
@@ -199,26 +267,24 @@ class BitmapStore:
                    t.c.object_type, t.c.object_name).where(t.c.store_id == self.store_id))
         return _hex(sum(tuple_digest(*r) for r in rows))
 
-    def epoch(self) -> int | None:
-        """The store's write epoch, or None when the view was never opened."""
-        t = _table(BmStore)
-        return self.session.execute(
-            select(t.c.epoch).where(t.c.store_id == self.store_id)).scalar()
+    def stamp(self) -> int | None:
+        """The random number of the view's present state, or None when there is no view."""
+        header = self.header()
+        return None if header is None else header.stamp
 
     def generation(self) -> int | None:
-        """How many times the ordinals were (re)allocated: bumped by ``rebuild()`` only."""
-        t = _table(BmStore)
-        return self.session.execute(
-            select(t.c.generation).where(t.c.store_id == self.store_id)).scalar()
+        """The random number of the present ordinal allocation: new with every ``rebuild()``."""
+        header = self.header()
+        return None if header is None else header.generation
 
     def _advance(self, digest: int) -> None:
-        """Record one applied write: epoch + 1, and the fingerprint moved by ``digest``."""
+        """Record one applied write: a new stamp, and the fingerprint moved by ``digest``."""
         t = _table(BmStore)
         old = self.fingerprint()
         if old is None:
             raise RuntimeError(f'store {self.store_id!r} has no bitmap view: open() it first')
         self.session.execute(update(t).where(t.c.store_id == self.store_id)
-                             .values(epoch=t.c.epoch + 1,
+                             .values(stamp=_token(),
                                      fingerprint=_hex(int(old, 16) + digest)))
 
     # ------------------------------------------------------------------ #
@@ -315,7 +381,7 @@ class BitmapStore:
         new = self.next_ordinal(entity_type)
         self.session.execute(insert(t).values(store_id=self.store_id, type=entity_type,
                                               name=name, ordinal=new, mentions=1,
-                                              nonce=secrets.randbits(63)))
+                                              nonce=_token()))
         return new
 
     def _release(self, entity_type: str, name: str) -> None:
@@ -474,10 +540,11 @@ class BitmapStore:
             t.c.subject_type == s_type, t.c.subject_name == s_name, t.c.relation == relation,
             t.c.object_type == o_type, t.c.object_name == o_name)).first() is not None
 
+    @marked
     def apply_add(self, s_pred: str, s_type: str, s_name: str, relation: str,
                   o_type: str, o_name: str) -> bool:
         """Add one raw tuple to L0. True if applied; False, with NOTHING changed (no
-        count, no row, no epoch), when it is already there. ``s_pred`` is ``'...'`` for a
+        count, no row, no new stamp), when it is already there. ``s_pred`` is ``'...'`` for a
         bare entity. No admission, no ``RelationTuple`` write."""
         ends = {(t, n): self.ordinal(t, n) for t, n in ((s_type, s_name), (o_type, o_name))}
         if None not in ends.values():
@@ -496,6 +563,7 @@ class BitmapStore:
         self._advance(tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name))
         return True
 
+    @marked
     def apply_remove(self, s_pred: str, s_type: str, s_name: str, relation: str,
                      o_type: str, o_name: str) -> bool:
         """Remove one raw tuple from L0. True if applied; False, with nothing changed,
@@ -531,15 +599,18 @@ class BitmapStore:
     # Rebuild
     # ------------------------------------------------------------------ #
 
+    @marked
     def rebuild(self) -> None:
         """Drop every ``zanzibar_bm_*`` row of the store and rebuild it from
         ``RelationTuple`` in one pass: ordinals are allocated per type in first-mention
         order over ``RelationTuple.id`` (subject before object within a tuple, the order an
         incremental add acquires them), so ordinals are COMPACT, and a group is built in
-        memory and written once. Bumps the epoch."""
+        memory and written once. The view gets a new stamp and a new generation, and any
+        format or encoding is replaced by this version's. Refuses, with ``RuntimeError``,
+        tables that an older version created (``create_all`` does not change a table)."""
         self.session.flush()            # the tuples of a Session(autoflush=False) too
         sid = self.store_id
-        old_epoch = self.epoch()
+        self._require_tables()
         for model in (BmSubj, BmObj, BmEntity):
             self.session.execute(delete(_table(model)).where(_table(model).c.store_id == sid))
         tuples = self.session.exec(
@@ -587,7 +658,7 @@ class BitmapStore:
             else:
                 go[0].add(s_ord)
 
-        nonce = secrets.randbits(63)
+        nonce = _token()
         entity_rows = [dict(store_id=sid, type=t, name=n, ordinal=o, mentions=mentions[(t, n)],
                             nonce=nonce)
                        for t, by_name in ords.items() for n, o in by_name.items()]
@@ -604,14 +675,25 @@ class BitmapStore:
         self._bulk(SUBJ.table, rows_by_table[SUBJ.label])
         self._bulk(OBJ.table, rows_by_table[OBJ.label])
         t = _table(BmStore)
-        if old_epoch is None:
-            self.session.execute(insert(t).values(
-                store_id=sid, format_version=FORMAT_VERSION, encoding=ENCODING, epoch=1,
-                watermark=0, generation=1, fingerprint=_hex(total)))
-        else:
-            self.session.execute(update(t).where(t.c.store_id == sid).values(
-                format_version=FORMAT_VERSION, encoding=ENCODING, epoch=t.c.epoch + 1,
-                generation=t.c.generation + 1, fingerprint=_hex(total)))
+        state: dict[str, Any] = dict(
+            format_version=FORMAT_VERSION, encoding=ENCODING, stamp=_token(),
+            generation=_token(), fingerprint=_hex(total), stalled_after=None, stall_error=None)
+        # Updated in place, not deleted: a row lock that somebody waits for must survive.
+        changed = self.session.execute(update(t).where(t.c.store_id == sid).values(**state))
+        if cast(Any, changed).rowcount == 0:
+            self.session.execute(insert(t).values(store_id=sid, watermark=0, **state))
+        if len(entity_rows) >= _ANALYZE_MIN and not is_sqlite(self.session):
+            # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed".
+            self.session.execute(text(f'ANALYZE {_table(BmEntity).name}'))
+
+    def _require_tables(self) -> None:
+        """Refuse tables of format 1, before anything is deleted from them."""
+        name = _table(BmStore).name
+        found = inspect(self.session.connection())
+        if (found.has_table(name)
+                and 'stamp' not in {c['name'] for c in found.get_columns(name)}):
+            raise RuntimeError(f'the zanzibar_bm_* tables of this database were created for an '
+                               f'older format than {FORMAT_VERSION}. {_REMEDY}')
 
     def _bulk(self, table, rows: list[dict]) -> None:
         for i in range(0, len(rows), _INSERT_CHUNK):
