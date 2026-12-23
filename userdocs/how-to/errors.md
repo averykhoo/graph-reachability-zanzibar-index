@@ -318,6 +318,10 @@ Ctrl-C, `SystemExit`, a cancelled `asyncio` task and a timeout raised by a signa
   index classes yourself, make new ones after an interrupt.
 - If the interrupt came out of your own `session.commit()`, the write may or may not be stored. Call
   `session.rollback()`, then `refresh_evaluator()` or `rebuild()`, and look.
+- On SQLite, do not catch the interrupt inside a `with session.begin_nested():` block that is the first
+  thing in the transaction: leaving the block stores the half-done write, and `rollback()` does not take it
+  back, so a user you were blocking can stay allowed. Let the interrupt leave the block, and nothing is
+  stored. If it has happened, call `rebuild_index`.
 
 ## Recover when an unfinished row of yours fails in a zanzibar call
 

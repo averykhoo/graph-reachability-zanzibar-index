@@ -105,7 +105,7 @@ open transaction, and what happened next decides what is wrong now:
   the index, as above. Your own
   `session.commit()` counts as such a call. After a `TupleSource` write the rebuild is the only
   repair: the tuple is stored but missing from the log that feeds the index, so writing it again
-  changes nothing.
+  changes nothing. The same goes for an interrupted `TupleSource.remove`.
 - **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
   the same object. The index is right, but the **tuple was never stored**. Write it again, as above.
 - **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
@@ -128,8 +128,8 @@ open transaction, and what happened next decides what is wrong now:
 - Recursion through `and`, and through the kept side of `but not`, is accepted, so
   `define member: [user, group#member] but not banned` now loads in a `Store`.
 - `check_many` answers many checks in one call, on a `Store`, a `TupleSource` and a set engine.
-- An interrupted write is rolled back before the interrupt reaches you, and never committed half
-  done. If you own the transaction (a `TupleSource`, a set engine or the graph index classes), your
+- An interrupted write is rolled back before the interrupt reaches you, and no longer committed half
+  done (one exception on SQLite, with a savepoint, is in the page linked here). If you own the transaction (a `TupleSource`, a set engine or the graph index classes), your
   commit raises {py:exc}`zanzibar.InterruptedWrite` until you call `session.rollback()`; see
   [Handle errors](../how-to/errors.md#an-interrupted-write).
 - A rolled-back write no longer stays in the memory of a set engine, a `TupleSource` or a `Store`. If that ever fails, the engine

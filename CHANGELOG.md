@@ -112,7 +112,7 @@ open transaction, and what happened next decides what is wrong now:
   The **index can be wrong**, and can allow someone who is blocked, although the retry looked
   successful and `lag()` is 0. Rebuild the index, as in 1. After a `TupleSource` write this is the
   only repair: the tuple is stored but missing from the log that feeds the index, so writing it
-  again changes nothing.
+  again changes nothing. The same goes for an interrupted `TupleSource.remove`.
 - **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
   the same object. The index is right, but the **tuple was never stored**. Write it again, as in 2.
 - **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
@@ -121,7 +121,8 @@ open transaction, and what happened next decides what is wrong now:
   that was right.
 
 ### Fixed
-- **An interrupted call is never committed half done** (Upgrading, 3). An interrupt still reaches
+- **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
+  SQLite, below. An interrupt still reaches
   you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,
   `build_index` and `rebuild_index`. If the interrupt came after the commit had landed, the write is
   stored, and the `Store` knows it. If the rollback is interrupted too, or a failed write could not
@@ -135,6 +136,11 @@ open transaction, and what happened next decides what is wrong now:
     the `Session` is not seen.
   - On SQLite, after an interrupt in the middle of a statement, another connection can see "database is
     locked" until Python has freed that statement. The next write on the same `Store` frees it.
+  - The exception, on SQLite with your own transaction: a `with session.begin_nested():` block that is the first thing in
+    the transaction, and an interrupt that you catch *inside* the block. Leaving the block already
+    stores the half, before `session.commit()` raises `InterruptedWrite`, and `rollback()` does not take
+    it back, so a user you were blocking can stay allowed. Let the interrupt leave the block and nothing is stored. If it
+    has happened, rebuild the index.
 - **The graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
   autoflush off, writes could also fail with an `IntegrityError` and lookups with `StaleLookupIds`.
   Every call that writes, builds or verifies now runs with autoflush on and then puts your setting back.
