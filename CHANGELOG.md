@@ -43,7 +43,11 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   so **an index written on such a session must be rebuilt**: `rebuild_index(session, store_id)`. The
   set engine and the stored tuples were always right. Now every call that writes,
   builds or verifies runs with autoflush on and puts your setting back, and `check`
-  and the lookups still do not flush your own pending rows. Sessions with autoflush on (the
+  and the lookups still do not flush your own pending rows. The covered calls do, as they always did
+  with autoflush on: on an `autoflush=False` session, opening a `TupleSource`, `open_set_engine` or a
+  `SetEngine` on an existing store, `refresh_evaluator()`, and a `TupleSource.add` (refused and duplicate ones
+  included) now send your pending rows, so a half-built row raises its `IntegrityError` there. Finish and
+  flush such a row before the call, or add it to the session after. Sessions with autoflush on (the
   default) were not affected, and send the same statements as before.
 - Rolling back a write made through a `SetEngine` or a `TupleSource` now takes it out of the engine's
   memory too, for a full rollback, a savepoint rollback and a closed session. Before, the engine kept

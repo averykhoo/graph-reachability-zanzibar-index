@@ -26,6 +26,8 @@ module run whole on SQLite (S17, S24: 62 passed unmutated; the others: 61, befor
   S4 / S5 nothing flushed when the call returns / raises -> ``1 failed``: ``assert None`` (a
       row without its id) / ``assert (not IdentitySet([Node(...)]))``.
   S6  an error of that late flush not caught -> ``1 failed``: ``UNIQUE constraint failed``.
+  S25 / S26 staged updates (``dirty``) / deletes not counted as pending -> ``1 failed`` each:
+      ``assert [0] == [7]`` / ``assert [0] == []`` (66 passed unmutated).
   S7  flushed whatever is pending -> ``2 failed``: ``assert not True``.
   S22 rows pending before the call not told apart -> ``1 failed``: ``assert Node(...) in
       IdentitySet([])``.
@@ -55,6 +57,7 @@ import sys
 import pytest
 from sqlalchemy import Column, Integer, String, event
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.sql.util import find_tables
@@ -487,6 +490,60 @@ def test_the_decorator_flushes_our_rows_and_only_for_them(engine, session):
     assert not hasattr(e.value, '__notes__')
     assert row in session.new
     session.expunge(row)
+
+
+@pytest.mark.parametrize('how', ['dirty', 'deleted'])
+def test_a_staged_update_or_delete_is_flushed_too(session, how):
+    """``session.new`` is not the only place a staged row can be. Asked below the ORM, which
+    would answer from the identity map."""
+    session.add(IndexStore(id='x'))
+    session.flush()
+    session.add(row := Node(store_id='x', predicate='m', type='g', name='a'))
+    session.flush()
+
+    @own_autoflush()
+    def stage(session):
+        if how == 'dirty':
+            row.reference_count = 7
+        else:
+            session.delete(row)
+
+    stage(session)
+    stored = session.connection().exec_driver_sql(
+        'SELECT reference_count FROM zanzibar_node').scalars().all()
+    assert stored == ([7] if how == 'dirty' else [])
+
+
+@pytest.mark.parametrize('autoflush', [False, True])
+def test_a_covered_call_flushes_the_callers_rows(engine, autoflush):
+    """DECLARED, not wished for: a decorated call that queries sends the caller's own pending
+    rows, under either setting, so a half-built one raises there. Only the reads do not
+    (``test_reads_do_not_flush_the_callers_rows``). A finished row is simply sent."""
+    AppBase.metadata.create_all(engine)
+    with Session(engine) as s:
+        st = Store(s, 'x', schema=SMALL)
+        st.add_tuple('user:a', 'v', 'doc:d')
+        info = st.widx.schema_info
+    with Session(engine, autoflush=autoflush) as s:
+        src = TupleSource(s, 'x')
+        calls = {
+            'TupleSource': lambda: TupleSource(s, 'x'),
+            'open_graph_index': lambda: open_graph_index(s, 'x'),
+            'open_set_engine': lambda: open_set_engine(s, 'x'),
+            'refresh_evaluator': src.refresh_evaluator,
+            'a duplicate add': lambda: src.add('user:a', 'v', 'doc:d'),
+            'a refused add': lambda: src.add('user:a', 'nosuch', 'doc:d'),
+            'check_invariants': lambda: check_invariants(s, 'x', info)}
+        for name, call in calls.items():
+            s.add(AppRow())
+            with pytest.raises(IntegrityError, match='tk342_app_row'):
+                call()
+                pytest.fail(name)
+            assert s.autoflush is autoflush
+            s.rollback()
+        s.add(row := AppRow(needed='finished'))
+        TupleSource(s, 'x')
+        assert row.id is not None and row not in s.new
 
 
 def test_the_decorator_when_the_call_raises(session):

@@ -8,6 +8,10 @@ computed, and committed, from out-of-date state: wrong denies and stale ALLOWs.
 verifies or prunes. Nothing the package staged is left pending when such a call returns, so
 the pure reads (``check``, ``lookup``) need no decorator, and never flush a caller's own
 half-built rows on a session that asked for no autoflush.
+
+A decorated call that queries does flush the caller's pending rows, as on any session with
+autoflush on: opening a ``TupleSource`` or an engine over a half-built row raises that row's
+error. Flush or finish the row first.
 """
 # TK-342; census and decision: docs/tk342-autoflush-2026-12-23.md. The guard against an entry
 # point that forgets the decorator: tests/test_tk342_autoflush_off.py.
