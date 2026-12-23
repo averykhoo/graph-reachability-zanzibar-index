@@ -35,7 +35,7 @@ number INTO it over restating it.
 | audited theorems (`#print axioms` in `Audit.lean`) | **765** |
 | audit identity pin (`audited_theorems.txt`) | **765** |
 | headline definition pin | **329** rows (**316** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **940** (**519** Python + **421** Lean) |
+| `CORRESPONDENCE.md` anchors | **941** (**520** Python + **421** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
