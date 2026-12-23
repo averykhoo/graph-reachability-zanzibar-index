@@ -228,7 +228,13 @@ def test_every_schema_backed_check_invariants_call_passes_schema_info():
                 return
             if isinstance(node, ast.Call):
                 name = getattr(node.func, 'id', None) or getattr(node.func, 'attr', None)
-                if name == 'check_invariants':
+                # `x.check_invariants()` with NO argument is another function: the bitmap
+                # engine's own method, which holds its schema. The graph checker cannot be
+                # called that way (`session` and `store_id` are required), so nothing it
+                # serves is let through (2026-12-23, branch gate on b7f49fa).
+                own_method = (isinstance(node.func, ast.Attribute)
+                              and not node.args and not node.keywords)
+                if name == 'check_invariants' and not own_method:
                     total += 1
                     has = (len(node.args) >= 3
                            or any(k.arg == 'schema_info' for k in node.keywords))
