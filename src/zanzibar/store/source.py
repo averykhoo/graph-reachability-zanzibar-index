@@ -365,7 +365,7 @@ def _require_clean_session(session: Session, surface: str) -> None:
 class TupleSource:
     """Source-of-truth writes for one tuple store (the Zanzibar half)."""
 
-    @own_autoflush()
+    @own_autoflush(stages=False)
     def __init__(self, session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS,
                  ruleset=None):
         # The isolation gate belongs HERE, not only in Store (added
@@ -848,11 +848,17 @@ class TupleSource:
             if not rows:
                 return total
             for row in rows:
-                self.engine.apply_logged(
-                    row.op, row.subject_predicate, row.subject_type,
-                    row.subject_name, row.relation, row.object_type, row.object_name)
                 assert row.id is not None
-                self.evaluator_watermark = row.id
+                try:
+                    self.engine.apply_logged(
+                        row.op, row.subject_predicate, row.subject_type,
+                        row.subject_name, row.relation, row.object_type, row.object_name)
+                    self.evaluator_watermark = row.id
+                except Exception:
+                    raise
+                except BaseException:       # is the row in or not? (TK-347)
+                    self.engine._changing = True
+                    raise
             total += len(rows)
 
     def evaluator_lag(self) -> int:
@@ -867,7 +873,7 @@ class TupleSource:
             .where(col(TupleLog.id) > self.evaluator_watermark)
         ).one()
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def undo_last_admission(self) -> None:
         """Make sure the write the most recent ``add`` / ``remove`` admitted is out of the
         in-memory set engine, after the caller has ROLLED BACK that write.
@@ -883,7 +889,7 @@ class TupleSource:
         if not undone:
             self.refresh_evaluator()
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def refresh_evaluator(self) -> None:
         """Rebuild the in-memory set engine from the current RelationTuple snapshot and
         RESET its watermark to it. Not needed after rolling back your own write, and
@@ -897,7 +903,13 @@ class TupleSource:
         # replays it into ``apply_logged``'s strict guard and bricks the instance. Live
         # on PostgreSQL READ COMMITTED, and this method sits on ``Store._write``'s error
         # path, so any failed write could enter it.
-        self.evaluator_watermark = self._consistent_rebuild(self.engine.rebuild)
+        try:
+            self.evaluator_watermark = self._consistent_rebuild(self.engine.rebuild)
+        except Exception:
+            raise
+        except BaseException:               # rebuilt, but the watermark is the old one (TK-347)
+            self.engine._changing = True
+            raise
 
     def watermark(self) -> int:
         """The newest freshness token in this store's tuple log (0 for an empty log),

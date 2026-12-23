@@ -8,7 +8,7 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [0.1.4] - 2026-12-23
 
-**Security: fixes two bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
+**Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
 first: for some stores, installing 0.1.4 is not enough.
 
 This release also refuses, on a standalone `SetEngine`, a few schemas it used to accept, and
@@ -16,9 +16,9 @@ warns about more schemas. Both are under "Changed".
 
 ### Upgrading
 
-There are two groups of users with something to repair. If you are in neither, you only need to
-upgrade. Both bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x releases
-were not run: treat them as affected.
+There are three groups of users with something to repair. If you are in none, you only need to
+upgrade. All three bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x
+releases were not run: treat them as affected.
 
 **1. An index was written or built through a session with autoflush off.** That is
 `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
@@ -72,14 +72,15 @@ the tuple back. You must write it again. This happened to:
 
 - a `TupleSource` or a `SetEngine`, after any rollback of a write it had made, unless you rebuilt
   it before the retry (`refresh_evaluator()` or `rebuild()`);
-- a `Store`, in two cases only that we know of. Either its write ended in `KeyboardInterrupt`,
-  `SystemExit` or another exception that is not an `Exception` (Ctrl-C, a worker's shutdown or
-  timeout), and you then rolled the session back. Or its write lost the database connection while
-  the database could not be reached again at once, as in a restart or a failover: the traceback then
-  shows two `OperationalError`s, the second "During handling of the above exception".
-
-A `Store` stored the retry correctly, on 0.1.3, after an ordinary failed commit or statement, a
-dropped connection to a database that was still up, and a refused write.
+- a `Store`. The rule: **a write that raised anything but a refusal** (`AdmissionRejected`, or an
+  `IndexResourceLimit` such as `ClosureFanoutExceeded`), **or whose transaction was rolled back
+  afterwards, and that you then retried on the same `Store`, may be missing.** Most of these retries
+  were stored. The ones we ran that were not: the write was cut off by an interrupt (see 3) and you
+  rolled the session back; the write failed and the `Store` could not get a working connection at
+  once to recover (a restart, a failover, or a connection pool that was exhausted at that moment); and a
+  session bound to a `Connection` whose outer transaction was rolled back after the write returned.
+  Do not rely on that list being complete. A `Store` you opened again, or called `refresh()` on
+  successfully, before the retry is not affected.
 
 What to do:
 
@@ -99,7 +100,37 @@ What to do:
   test fixtures do). If you roll *that* back after the write committed, the object is not told: open
   a new one, or call `store.refresh()`.
 
+**3. A `Store` write, a `catch_up()` worker, or a build was interrupted.** That is, it ended in
+`KeyboardInterrupt` (Ctrl-C), `SystemExit`, `asyncio.CancelledError`, or an exception that a signal
+handler or a worker's timeout raised and that is not an `Exception`. The half-done call stayed in the session's
+open transaction, and what happened next decides what is wrong now:
+
+- **You did not roll back, and the same session was used again.** The next call that committed (a
+  retry, another write, the next `catch_up()`) stored the half with it. The **index can be wrong**, and
+  can allow someone who is blocked, although the retry looked successful and `lag()` is 0. Rebuild
+  the index, as in 1.
+- **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
+  the same `Store`. The index is right, but the **tuple was never stored**. Write it again, as in 2.
+- **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
+  Nothing is wrong; the interrupted write was not made.
+- **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
+  that was right.
+
 ### Fixed
+- **An interrupted call is never committed half done** (Upgrading, 3). An interrupt still reaches
+  you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,
+  `build_index` and `rebuild_index`. If the interrupt came after the commit had landed, the write is
+  stored, and the `Store` knows it. If the rollback is interrupted too, or a failed write could not
+  recover because the database was down, the next call on that `Store` finishes it first. An
+  uninterrupted write sends the same statements as before.
+  - A `TupleSource`, a `SetEngine`, the graph index classes, `DeltaProcessor` and `advance_index`
+    leave the transaction to you. After an interrupt inside one, `session.commit()` and every further
+    write there raise the new `InterruptedWrite` until you call `session.rollback()`. After that a
+    `SetEngine` or `TupleSource` that was cut off in the middle of a change of its memory raises
+    `SetEngineStateLost` until you rebuild it. A commit that you send on the `Connection` instead of
+    the `Session` is not seen.
+  - On SQLite, after an interrupt in the middle of a statement, another connection can see "database is
+    locked" until Python has freed that statement. The next write on the same `Store` frees it.
 - **The graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
   autoflush off, writes could also fail with an `IntegrityError` and lookups with `StaleLookupIds`.
   Every call that writes, builds or verifies now runs with autoflush on and then puts your setting back.
@@ -114,7 +145,7 @@ What to do:
     send your pending rows.
 - **A rolled-back write leaves the memory of a `SetEngine`, a `TupleSource` or a `Store` too**
   (Upgrading, 2), for a full rollback, a savepoint rollback and a closed session, so the retry is
-  stored. A `Store` was affected only by a write cut off as described there.
+  stored. When a `Store` was affected is described there.
   `refresh_evaluator()` is no longer needed after a rollback. If taking a write out of memory ever
   fails, the engine refuses every read and write with the new `SetEngineStateLost` until it is
   rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).

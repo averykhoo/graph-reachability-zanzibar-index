@@ -268,7 +268,7 @@ def _same_schema(store_id: str, stored_text: str, schema_text: str) -> bool:
     return _schema_difference(store_id, stored_text, schema_text) is None
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def open_set_engine(session: Session, store_id: str, *,
                     ops: SetOps = DEFAULT_SETOPS,
                     ruleset: RuleSet | None = None) -> SetEngine:

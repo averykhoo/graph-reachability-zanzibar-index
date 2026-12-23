@@ -7,8 +7,8 @@ Read it before you upgrade: any 0.x release may change the API, including a patc
 
 ## 0.1.4 (2026-12-23)
 
-**Security: this release fixes two bugs that could answer ALLOW to a user who is blocked.**
-For some stores, installing it is not enough. Both bugs were confirmed in every
+**Security: this release fixes three bugs that could answer ALLOW to a user who is blocked.**
+For some stores, installing it is not enough. All three were confirmed in every
 release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as affected.
 
 (upgrade-0-1-4)=
@@ -69,14 +69,15 @@ the tuple back. You must write it again. This happened to:
 
 - a `TupleSource` or a `SetEngine`, after any rollback of a write it had made, unless you rebuilt
   it before the retry (`refresh_evaluator()` or `rebuild()`);
-- a `Store`, in two cases only that we know of. Either its write ended in `KeyboardInterrupt`,
-  `SystemExit` or another exception that is not an `Exception` (Ctrl-C, a worker's shutdown or
-  timeout), and you then rolled the session back. Or its write lost the database connection while
-  the database could not be reached again at once, as in a restart or a failover: the traceback then
-  shows two `OperationalError`s, the second "During handling of the above exception".
-
-A `Store` stored the retry correctly, on 0.1.3, after an ordinary failed commit or statement, a
-dropped connection to a database that was still up, and a refused write.
+- a `Store`. The rule: **a write that raised anything but a refusal** ({py:exc}`zanzibar.AdmissionRejected`, or an
+  {py:exc}`zanzibar.IndexResourceLimit`), **or whose transaction was rolled back
+  afterwards, and that you then retried on the same `Store`, may be missing.** Most of these retries
+  were stored. The ones we ran that were not: the write was cut off by an interrupt (see below) and you
+  rolled the session back; the write failed and the `Store` could not get a working connection at
+  once to recover (a restart, a failover, or a connection pool that was exhausted at that moment); and a
+  session bound to a `Connection` whose outer transaction was rolled back after the write returned.
+  Do not rely on that list being complete. A `Store` you opened again, or called `refresh()` on
+  successfully, before the retry is not affected.
 
 What to do:
 
@@ -90,6 +91,22 @@ What to do:
   session bound to a `Connection` whose transaction you began yourself (`Session(connection)`, as
   test fixtures do). If you roll *that* back after the write committed, the object is not told: open
   a new one, or call `store.refresh()`.
+
+**A `Store` write, a `catch_up()` worker, or a build was interrupted.** That is, it ended in
+`KeyboardInterrupt` (Ctrl-C), `SystemExit`, `asyncio.CancelledError`, or an exception that a signal
+handler or a worker's timeout raised and that is not an `Exception`. The half-done call stayed in the session's
+open transaction, and what happened next decides what is wrong now:
+
+- **You did not roll back, and the same session was used again.** The next call that committed (a
+  retry, another write, the next `catch_up()`) stored the half with it. The **index can be wrong**, and
+  can allow someone who is blocked, although the retry looked successful and `lag()` is 0. Rebuild
+  the index, as above.
+- **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
+  the same `Store`. The index is right, but the **tuple was never stored**. Write it again, as above.
+- **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
+  Nothing is wrong; the interrupted write was not made.
+- **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
+  that was right.
 
 ### What else changed
 
@@ -106,6 +123,10 @@ What to do:
 - Recursion through `and`, and through the kept side of `but not`, is accepted, so
   `define member: [user, group#member] but not banned` now loads in a `Store`.
 - `check_many` answers many checks in one call, on a `Store`, a `TupleSource` and a set engine.
+- An interrupted write is rolled back before the interrupt reaches you, and never committed half
+  done. If you own the transaction (a `TupleSource`, a set engine or the graph index classes), your
+  commit raises {py:exc}`zanzibar.InterruptedWrite` until you call `session.rollback()`; see
+  [Handle errors](../how-to/errors.md#an-interrupted-write).
 - A rolled-back write no longer stays in the memory of a set engine, a `TupleSource` or a `Store`. If that ever fails, the engine
   refuses with {py:exc}`zanzibar.SetEngineStateLost` until it is rebuilt.
 - A `TupleSource` refuses a connection in autocommit mode with

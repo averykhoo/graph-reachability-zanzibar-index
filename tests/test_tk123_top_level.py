@@ -245,6 +245,7 @@ _BUILTIN_BASE = {
     'StaleLookupIds': KeyError, 'TablesOutdated': RuntimeError,   # TK154
     'CascadeNotRun': RuntimeError,   # TK3
     'SetEngineStateLost': RuntimeError,   # TK-341
+    'InterruptedWrite': RuntimeError,     # TK-347
     'ForeignToken': RuntimeError,    # TK166 (a StaleRead)
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
 }
