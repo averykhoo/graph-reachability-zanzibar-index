@@ -15,7 +15,7 @@ configuration file and no other environment variable.
 An empty value counts as unset. A value that cannot be parsed is a {py:exc}`ValueError`
 when the store is created; it never falls back to the default.
 
-Both are read when the store is created, so set them before that. Changing one later does
+All are read when the store is created, so set them before that. Changing one later does
 not change a store that is already open.
 
 ### `ZANZIBAR_PARANOIA`

@@ -65,7 +65,7 @@ list (a *tupleset* is the relation after `from`, such as `parent` in `viewer fro
 | a `from` tupleset restricted to a userset, `[folder#member]` | refused, as in OpenFGA | `[folder]`, plus `define parent_member: member from parent` if the userset was meant |
 | a reference to an undeclared type or relation, or a loop of references | refused, as in OpenFGA | declare it or fix the spelling; delete one direction of a loop |
 | `a or b but not c` with no parentheses | refused, as in OpenFGA's grammar | `(a or b) but not c` |
-| a relation that recurses through `and` or `but not`, such as `define member: [user, group#member] but not banned` | refused | recurse on a plain relation and apply the operator on top; this changes the meaning, see the rewrite guide |
+| a relation that recurses through the *subtracted* side of a `but not`, such as `define viewer: [user] but not viewer from parent` | refused (recursion through the kept side, such as `define member: [user, group#member] but not banned`, is accepted) | subtract a separate relation, and put the recursion in that one; see the rewrite guide |
 | a declared name with characters outside `[A-Za-z0-9_./@+=-]`, or a `.` in a relation name | refused | rename it, for example `can_view` |
 
 Everything else in schema 1.1 carries over: direct restrictions, usersets
@@ -122,7 +122,7 @@ Three kinds of tuple OpenFGA accepts do not load here:
   one. Your import code must leave such tuples out (the loop above does), or turn the
   condition into tuples of its own as described above. Writing one without its
   condition would grant unconditionally.
-- **Cycles in the data** are refused. A tuple that would put a group inside itself, directly or
+- **Cycles in the data** are refused on a plain relation (one without `and` / `but not`). A tuple that would put a group inside itself, directly or
   through other groups, or make a folder its own ancestor, is refused with
   {py:exc}`zanzibar.AdmissionRejected`. OpenFGA accepts these, so check imported data
   for cycles and decide which link to drop.

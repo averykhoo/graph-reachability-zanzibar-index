@@ -17,7 +17,9 @@ and adds three more:
 They let you say "every X" in one tuple. A schema that uses any of them emits
 {py:class}`zanzibar.UnprovenExtensionWarning`. This page explains what each one means, why
 the warning exists, and when you might keep it, silence it or make it an error. A plain
-`[user:*]` is standard and never warns.
+`[user:*]` is standard and is not an extension. The same warning is also given for some schemas
+that use no wildcard at all, because the proofs do not cover them either; see
+[How correctness is checked](assurance.md).
 
 The examples share one in-memory database. They silence the warning while setting up (see
 [Keeping it, silencing it, or making it an error](#keeping-it-silencing-it-or-making-it-an-error)):
@@ -179,11 +181,12 @@ the tests alone. The warning tells you so, at the point where you choose to rely
 it. It is not a sign that something is broken, and it
 does not change any answer.
 
-It is raised each time a schema using an extension is loaded: on every `Store` open
+It is raised each time such a schema is loaded: on every `Store` open
 (creating the store and reopening it), on each {py:func}`zanzibar.parse_openfga_schema`
 call, and when a set engine is constructed. The warning points at your own line of code,
 not at a line inside the library, and its message names the extensions it found, for
-example `wildcard usersets [group:*#member]`.
+example `wildcard usersets [group:*#member]`, and any other condition of the proofs the schema
+fails.
 
 ## Keeping it, silencing it, or making it an error
 

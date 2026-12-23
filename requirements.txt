@@ -7,6 +7,9 @@ hypothesis
 sphinx>=8,<9
 myst-parser>=4,<5
 furo
+# The build backend: tests/test_tk344_release_contents.py builds the wheel and the sdist.
+# Same range as pyproject.toml's `[build-system]`.
+setuptools>=77
 # The linter and type checker the gate runs (verify.sh lean, step 4h; TK182). Same EXACT pins
 # as pyproject.toml's `lint` extra -- scripts/lint_gate.py refuses any other version.
 ruff==0.17.3

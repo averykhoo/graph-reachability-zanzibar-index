@@ -205,8 +205,8 @@ print(sorted(s.expand("x", "doc:1").keys))                      # -> [('doc', '1
 `team` has no `viewer` relation, so `team:1#viewer` can have no members, and neither
 `lookup_reverse` nor `expand` lists it. OpenFGA rejects the check with a validation error
 (`relation 'team#viewer' not found`), and this library refuses it with
-{py:exc}`zanzibar.UndeclaredTypeOrRelation`. In 0.1.3 and earlier the two list calls did return
-`('team', '1', 'viewer')`, a key `check` would not take back (TK-304). OpenFGA has also announced that models whose
+{py:exc}`zanzibar.UndeclaredTypeOrRelation`. In 0.1.2 and earlier the two list calls did return
+`('team', '1', 'viewer')`, a key `check` now refuses. OpenFGA has also announced that models whose
 tupleset types lack the target relation will stop building at all, with no date set as of
 October 2026.
 
@@ -256,6 +256,11 @@ type group
 s.add_tuple("group:a#member", "member", "group:b")
 print(refused(lambda: s.add_tuple("group:b#member", "member", "group:a")))   # -> 'AdmissionRejected'
 ```
+
+The one exception is a cycle that runs only through a relation built with `and` or `but not`,
+such as nested groups under `define member: [user, group#member] but not banned`. Both backends
+accept it and give it one meaning (see
+[below](#recursion-through-and-is-fine-recursion-through-but-not-is-refused)).
 
 **Why.** The graph index stores, for every pair it connects, how many paths join them, so
 that removing one tuple undoes exactly what it added (see

@@ -187,12 +187,16 @@ read them that way. In particular:
     wildcard tuplesets (`parent: [folder:*]`) and object wildcards. A schema that uses one
     emits {py:class}`zanzibar.UnprovenExtensionWarning` for this reason (see
     [Wildcard extensions beyond OpenFGA](wildcard-extensions.md)). A plain public grant,
-    `[user:*]`, is not one of these extensions and does not warn;
+    `[user:*]`, is not one of these extensions;
   - boolean relations stacked more than two layers deep, where a relation built with `and`
     or `but not` depends on another such relation, which depends on a third;
   - a boolean relation whose operands use a `from` or a userset restriction such as
     `[group#member]` directly. Operands that name other relations, and direct grants such
     as `[user]`, are covered.
+
+  A schema that falls under any of these emits the same warning when it is loaded, and the
+  message says which condition it fails. Set `ZANZIBAR_STRICT_SCOPE=1` to refuse such a schema
+  instead; see [Configuration](../reference/configuration.md).
 - **The graph index's proof also covers only some queries.** It covers a `check` whose
   object is a concrete object such as `doc:1`, and whose subject is a concrete subject or
   a plain public subject (`user:*`). A `check` whose object is a wildcard (`doc:*`), or
@@ -208,9 +212,8 @@ read them that way. In particular:
   plans the Python compiles from it are pinned by snapshot tests, not proved.
 - **Storage, transactions and concurrency are not modelled at all**: SQL rows, the
   in-memory bitmaps, locks, several instances sharing one store, background catch-up and
-  freshness tokens. These are covered by tests, which run on SQLite. The
-  PostgreSQL concurrency tests run only when a developer points them at a PostgreSQL
-  server; they are not part of the continuous-integration run or of every test run.
+  freshness tokens. These are covered by tests, which run on SQLite. The tests that need a
+  server, the concurrency tests among them, also run on PostgreSQL in continuous integration.
 - **The proof checker and its mathematics library are trusted**, as with any proof.
 
 ## How the checks themselves are checked

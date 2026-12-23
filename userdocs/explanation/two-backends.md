@@ -280,11 +280,10 @@ are about the models, not the Python itself, and for the graph index they cover 
 documented part of the schema language rather than all of it.
 [How correctness is checked](assurance.md) says exactly what is and is not covered.
 
-## Where they differ on purpose
+## What both refuse, and where they differ
 
-A few schemas are evaluated by the set engine but refused by the graph index. A
-{py:class}`zanzibar.Store` needs the graph index, so it refuses them too; a standalone set
-engine accepts them.
+They do not differ in which schemas they accept. A schema the graph index cannot keep
+correct is refused by a standalone set engine too, with the same exception:
 
 - A relation that recurses through the subtracted side of a `but not`, such as a group whose
   `banned` relation is defined through `member` in
@@ -298,7 +297,9 @@ engine accepts them.
   with {py:exc}`zanzibar.UnsupportedByGraphIndex`. See
   [Wildcard extensions beyond OpenFGA](wildcard-extensions.md).
 
-The two also return lookup results in different id spaces, because one names database rows
+Up to 0.1.3 a standalone set engine accepted the second kind.
+
+The two do return lookup results in different id spaces, because one names database rows
 and the other names in-memory handles. A {py:class}`zanzibar.Store` translates for you;
 [Use the backends directly](../how-to/backends-direct.md) covers reading a standalone
 engine's results.

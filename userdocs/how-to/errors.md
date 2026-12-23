@@ -283,7 +283,8 @@ except ForeignToken as error:
   the write it reports on is already stored; see
   [When a check fails](runtime-checks.md#when-a-check-fails).
 - {py:class}`zanzibar.UnprovenExtensionWarning`, a warning, not an exception. It is
-  emitted for a schema that uses a wildcard feature beyond OpenFGA's; see
+  emitted for a schema that uses a wildcard feature beyond OpenFGA's or is outside the scope
+  of the formal proofs in another way; see
   [the section below](#silence-the-wildcard-extension-warning-or-make-it-an-error).
 - A misspelt `ZANZIBAR_PARANOIA` or `ZANZIBAR_MAX_CLOSURE_FANOUT`, or an invalid
   `paranoia=` argument, raises a plain `ValueError` when the store opens.
@@ -324,7 +325,10 @@ help here: zanzibar turns autoflush on for the call, because it must read its ow
 ## Silence the wildcard-extension warning, or make it an error
 
 A schema that uses a wildcard feature beyond OpenFGA's (for example `[group:*#member]`)
-emits {py:class}`zanzibar.UnprovenExtensionWarning` when a store opens. It is a
+emits {py:class}`zanzibar.UnprovenExtensionWarning` when a store opens. So does any other schema
+outside the scope of the formal proofs, for example
+`define viewer: [user, group#member] but not banned`; the message says which condition it fails.
+It is a
 `UserWarning`, so you control it with the standard {py:mod}`warnings` module, by its class.
 [Wildcard extensions beyond OpenFGA](../explanation/wildcard-extensions.md) explains when
 each choice makes sense.
