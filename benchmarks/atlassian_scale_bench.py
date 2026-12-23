@@ -200,12 +200,14 @@ class Target:
         return eng
 
     def size_mb(self, eng) -> float:
+        """On-disk size of the cell's store: heap, TOAST and indexes, each counted ONCE. On PostgreSQL
+        ``pg_total_relation_size`` of a table already includes its indexes, so only tables are summed."""
         if self.kind == 'sqlite':
             return round(self.path.stat().st_size / 1048576, 1) if self.path.exists() else 0.0
         with eng.connect() as c:
             n = c.execute(text('select coalesce(sum(pg_total_relation_size(c.oid)), 0) from pg_class c '
                                'join pg_namespace n on n.oid = c.relnamespace '
-                               "where n.nspname = :s and c.relkind in ('r', 'i')"), dict(s=self.schema_name)).scalar_one()
+                               "where n.nspname = :s and c.relkind = 'r'"), dict(s=self.schema_name)).scalar_one()
         return round(float(n) / 1048576, 1)      # a PG sum is a Decimal: float() keeps db_mb a JSON number
 
     def cleanup(self) -> None:
@@ -980,7 +982,7 @@ def run_team_controls(a) -> int:
                 wrong[c] = wrong.get(c, 0) + 1
         return q, ans, wrong
 
-    base_ans, base_q, sizes, covers = None, None, {}, {}
+    base_ans, sizes, covers = None, {}, {}
     for backend in ('set', 'set-py', 'graph'):
         w, be, sess, tgt = cell(backend)
         q, ans, wrong = answers(w, be)

@@ -285,12 +285,12 @@ def _jira(w: World, r: random.Random) -> Iterator[Raw]:
 # call, no source (listed so a reader can vary it). DEC-42 is the lookup bar, used by the bench.
 #
 # The tenant described: the owner said a project holds maybe 1-2k issues. This generator draws a lognormal whose
-# MEDIAN is about 712 issues per ordinary project (median 800 before the f-scaling and clip; measured on emitted
+# MEDIAN is about 712 issues per ordinary project (nominal median 800, before the clip and the draw; ``f`` does not scale ordinary issue counts; measured on emitted
 # tuples, recheck-tenant-bench 2026-12-23), so it departs from the owner's 1-2k: only about 21% of projects fall in
 # 1-2k (mean about 1,265). The p90 = 3,000 bound follows the owner. Only f=1.0 is the described tenant (1,000
-# people); every f<1 is a smaller tenant, kept for the smaller-first matrix, not a description of anyone.
+# people is DOC 4's bound, not an owner figure); every f<1 is a smaller tenant, kept for the smaller-first matrix, not a description of anyone.
 #
-#   people            U = n_users * f (1,000 at f=1)       OWNER (paraphrase: teams of about 5-20 people); DOC 4 (DC Small <= 1,000 users)
+#   people            U = n_users * f (1,000 at f=1)       DOC 4 (DC Small <= 1,000 users); no OWNER figure for the headcount
 #   teams per person  1 / 2 / 3 at 65 / 25 / 10 %          OWNER (at least one, sometimes up to 3); the SPLIT is DOC 7 (REASONED)
 #   team size         60% U[5,9], 40% U[10,20]             OWNER 5-20; DOC 3 (Atlassian 5-7, Mountain Goat 5-9); the 60/40 split is CHOSEN (mean 10.2, DOC 7 says ~10-12)
 #   projects per team 1 (70%) or 2 (30%)                   OWNER (at least one, sometimes up to 2); the SPLIT is DOC 7
@@ -305,7 +305,7 @@ def _jira(w: World, r: random.Random) -> Iterator[Raw]:
 #   participants      0 (45%), U[1,5] (45%), U[6,15] (10%) per helpdesk issue   OWNER (max 10-15, a few typical); the split is CHOSEN
 #                     MODELLED AS EXTRA ``assignee`` TUPLES: ``jira.fga`` has no request-participant relation, ``assignee`` + ``browse_to_assignee`` is the schema's only
 #                     per-issue named-viewer grant (CHOSEN; it is the same closure shape, one edge per named person)
-#   public project    1; 3,000 issues at f=1; visible to every licensed person (browse_grant organization#member)   OWNER (paraphrase: one public project); DOC 7 (~3k)
+#   public project    1; 3,000 issues at f=1; visible to every licensed person (browse_grant organization#member)   the body of TK-325 asks for one (not the OWNER's words); DOC 7 (~3k)
 #   NOT modelled      security levels and sub-task parents: not in the OWNER's words (CHOSEN; the TK-314 worlds carry them)
 #   knob ``issue_mult`` scales every project's issue count (a smoke-test knob, default 1.0); ``f`` scales people, teams, projects and the helpdesk/public volume.
 
@@ -415,7 +415,7 @@ def _jira_team(w: World, r: random.Random) -> Iterator[Raw]:
     # --- issues -------------------------------------------------------------------------------
     mu = math.log(TEAM_ISSUE_MEDIAN)
     sizes = []
-    for p, (kind, _) in enumerate(plist):
+    for kind, _ in plist:
         if kind == 'ordinary':
             n = int(round(r.lognormvariate(mu, TEAM_ISSUE_SIGMA)))
             n = min(TEAM_ISSUE_CLIP[1], max(TEAM_ISSUE_CLIP[0], n))

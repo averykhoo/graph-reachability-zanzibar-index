@@ -244,6 +244,7 @@ def test_live_dialect_is_read_from_the_connection_and_a_pg_request_refuses_a_non
 # ---------------------------------------------------------------------------------------------
 
 import json
+import os
 import sys
 
 
@@ -293,7 +294,7 @@ def test_matrix_a_crashed_cell_is_recorded_as_a_crash_and_skip_done_reruns_it(tm
     (tmp_path / 'notadir').write_text('x')
     argv = ['x', '--scales', '0.02', '--dbs', 'sqlite', '--backends', 'set', '--issue-mult', '0.01', '--cell-limit', '120',
             '--passes', 'reads', '--extra', '--checks 700 --skip-writes --skip-lookups', '--out', 'out/m.jsonl', '--dbdir', 'notadir']
-    monkeypatch.setenv('PYTHONPATH', str(bench.ROOT) + ';' + str(bench.ROOT / 'src'))
+    monkeypatch.setenv('PYTHONPATH', os.pathsep.join((str(bench.ROOT), str(bench.ROOT / 'src'))))
     for again in (False, True):
         monkeypatch.setattr(sys, 'argv', argv + (['--skip-done'] if again else []))
         assert tm.main() == 0
@@ -453,6 +454,104 @@ def test_reverse_records_one_digest_per_ticket_so_a_cut_short_run_compares_on_th
     assert 'total_stats' in full and 'filter_stats' in full
 
 
+def _one_to_one(pairs):
+    """``pairs`` of (brute-force answer set, recorded digest): equal digests exactly when equal answers."""
+    return len({a for a, _ in pairs}) == len({d for _, d in pairs}) == len(set(pairs))
+
+
+def test_recorded_digests_identify_the_answer_set_not_its_size(tmp_path, monkeypatch, both):
+    """The recorded digests are compared with answers computed WITHOUT the lookup surface: the full
+    ``check`` grid (every user on every reverse ticket; every ticket for every lookup subject). Two
+    records share a digest exactly when their brute-force answer sets are equal, on a world that has
+    different answers of the SAME size. Then the graph index: the digests of the honest run equal the
+    set engine's, and with one user (or ticket) per answer swapped for another, the count unchanged,
+    the per-ticket digests, the combined reverse ``answer_sha`` and the lookup ``answer_sha`` all move.
+
+    Sabotage (2026-12-23), each alone, rc=1, restored:
+    * per-ticket digest the constant ``'x'``: ``AssertionError: reverse digests do not follow the answers``,
+      ``where False = _one_to_one([(frozenset({'u10', 'u15', ...}), 'x'), ...])``;
+    * per-ticket digest ``str(len(filt.node_ids))``: the same message, ``..., 'u22', ...}), '11'), ... '30'), ... '7')``;
+    * ``cover_digest`` hashing ``len(part)`` for each part: the same message;
+    * lookup ``answer_sha = str(n_obj)``: ``AssertionError: lookup digests do not follow the answers``;
+    * reverse ``answer_sha`` hashing ``len(digests)``: ``assert 'ad57366865126e55' != 'ad57366865126e55'``."""
+    from types import SimpleNamespace
+    q, se, g = both
+    w = _team(f=0.03, mult=0.0005)
+    tickets = {t[5] for t in gen.generate(w) if t[4] == 'ticket'}
+    users = w.index.users
+    knobs = SimpleNamespace(reverse_box=1e9, lookup_box=1e9, call_cap=900.0)
+    prof = SimpleNamespace(world='jira', profile='team')
+
+    def run(be, name):
+        out = tmp_path / name
+        log = bench.Log(out, dict(id='t'))
+        bench.phase_reverse(be, q['reverses'], prof, log, _Wd(), knobs)
+        bench.phase_lookups(be, q['lookups'], prof, log, _Wd(), knobs)
+        recs = _records(out)
+        return ([r for r in recs if r['phase'] == 'reverse'][0],
+                {r['user']: (r['visible'], r['answer_sha']) for r in recs if r['phase'] == 'lookup'})
+
+    def same_size_different_answer(answers):
+        return len({len(a) for a in answers}) < len(set(answers))
+    rev, lk = run(se, 'set.jsonl')
+    viewers = {T: frozenset(_grid(se, users, T)) for T in {rq[2] for _, rq in q['reverses']}}
+    visible = {u: frozenset(T for T in tickets if se.check('...', 'user', u, 'can_view', 'ticket', T)) for u in lk}
+    assert same_size_different_answer(viewers.values()) and same_size_different_answer(visible.values())
+    assert [T for T, _ in rev['answer_digests']] == [rq[2] for _, rq in q['reverses']]
+    assert _one_to_one([(viewers[T], d) for T, d in rev['answer_digests']]), 'reverse digests do not follow the answers'
+    assert _one_to_one([(visible[u], d) for u, (_, d) in lk.items()]), 'lookup digests do not follow the answers'
+
+    rev_g, lk_g = run(g, 'graph.jsonl')
+    assert (rev_g['answer_digests'], rev_g['answer_sha'], lk_g) == (rev['answer_digests'], rev['answer_sha'], lk)
+    with monkeypatch.context() as m:
+        _swap_one_id(m, 'user')
+        rev_x, _ = run(g, 'swap-user.jsonl')
+    moved = {T for (T, a), (_, b) in zip(rev['answer_digests'], rev_x['answer_digests'], strict=True) if a != b}
+    assert moved == {T for T, v in viewers.items() if v}
+    assert rev_x['answer_sha'] != rev['answer_sha']
+    with monkeypatch.context() as m:
+        _swap_one_id(m, 'ticket')
+        _, lk_x = run(g, 'swap-ticket.jsonl')
+    assert {u: n for u, (n, _) in lk_x.items()} == {u: n for u, (n, _) in lk.items()}
+    assert {u for u in lk if lk[u][1] != lk_x[u][1]} == {u for u, v in visible.items() if v}
+
+
+def test_reverse_times_filter_result_and_judges_dec42_on_the_sum(tmp_path):
+    """The reverse twin of the lookup test below: ``filter_result`` takes 0.55 s, the reverse call
+    nothing. ``filter_stats`` and ``total_stats`` carry the filter time, ``stats`` and ``p50_ms`` stay the
+    reverse call alone, and both DEC-42 verdicts are of the sum ('slow'; the call alone is 'target').
+
+    Sabotage (2026-12-23), each alone, rc=1, restored:
+    * ``ft = 0``: ``AssertionError: (0.0017, 0.0, 0.0017)``, ``assert (0.0017 < 100 and 0.0 >= 540)``;
+    * ``dec42_p50`` on the reverse call alone: ``('target', 'slow') == ('slow', 'slow')``;
+    * ``dec42_max`` on the reverse call alone: ``('slow', 'target') == ('slow', 'slow')``."""
+    import time as _t
+    from types import SimpleNamespace
+
+    class Be:                                    # the SetEngine shape ``result_cover`` reads
+        def lookup_reverse(self, *a):
+            return SimpleNamespace(node_ids={1, 2}, markers=[])
+
+        def filter_result(self, res, t, p):
+            _t.sleep(0.55)
+            return res
+
+        def result_keys(self, res):
+            return {('user', f'u{i}', '...') for i in res.node_ids}
+
+        def excluded_keys(self, res):
+            return set()
+    out = tmp_path / 'r.jsonl'
+    bench.phase_reverse(Be(), [('ordinary', ('can_view', 'ticket', 'T1'))], SimpleNamespace(profile='team'),
+                        bench.Log(out, dict(id='t')), _Wd(), SimpleNamespace(reverse_box=1e9, call_cap=900.0))
+    rec = [r for r in _records(out) if r['phase'] == 'reverse'][0]
+    lab = rec['by_label']['ordinary']
+    call, filt, total = (rec[k]['p50_us'] / 1000 for k in ('stats', 'filter_stats', 'total_stats'))
+    assert call < 100 and filt >= 540 and total >= 540, (call, filt, total)
+    assert lab['p50_ms'] < 100 and lab['total_p50_ms'] >= 540 and lab['max_ms'] >= 540, lab
+    assert bench.dec42(call / 1000, 2) == 'target' and (lab['dec42_p50'], lab['dec42_max']) == ('slow', 'slow')
+
+
 def test_lookup_dec42_is_judged_on_lookup_plus_filter_result_and_both_times_are_recorded(tmp_path, monkeypatch):
     """A real caller (``Store.lookup``) pays ``filter_result`` too, so ``phase_lookups`` times it beside
     the lookup (``filter_seconds``), records ``total_seconds`` and judges DEC-42 on the sum. Here the
@@ -516,6 +615,37 @@ def test_db_mb_is_a_number_for_postgres_too(tmp_path):
     mb = tgt.size_mb(Eng())
     assert isinstance(mb, float) and mb == 0.7
     assert json.loads(json.dumps(dict(db_mb=mb), default=str))['db_mb'] == 0.7
+
+
+def test_db_mb_on_postgres_counts_each_index_once(tmp_path):
+    """``pg_total_relation_size`` of a table already includes its indexes; ``Target.size_mb`` also summed
+    the index relations, so ``db_mb`` was too big by the size of every index. The REAL query runs here
+    against a two-table catalog held in SQLite, with ``pg_total_relation_size`` defined as PostgreSQL
+    defines it. The twin on a real server is
+    ``tests/test_postgres_ha.py::test_tk325_bench_db_mb_equals_the_servers_own_total``.
+
+    Sabotage (2026-12-23), the old ``relkind in ('r', 'i')`` put back, rc=1, restored:
+    ``assert 13.0 == 9.0``, ``where 13.0 = size_mb(Engine(sqlite:///%3Amemory%3A))``."""
+    from sqlalchemy import event
+    mb = 1048576
+    # oid -> (schema oid, relkind, own bytes, table it indexes)
+    rels = {1: (10, 'r', 4 * mb, None), 2: (10, 'i', 2 * mb, 1), 3: (10, 'i', mb, 1), 4: (10, 'r', mb, None),
+            5: (10, 'i', mb, 4), 6: (99, 'r', 64 * mb, None)}        # 6: another schema, never counted
+    eng = create_engine('sqlite:///:memory:')
+
+    @event.listens_for(eng, 'connect')
+    def _fn(dbapi, _rec):
+        dbapi.create_function('pg_total_relation_size', 1,
+                              lambda oid: rels[oid][2] + sum(r[2] for r in rels.values() if r[3] == oid))
+    with eng.begin() as c:
+        c.exec_driver_sql('create table pg_namespace (oid integer, nspname text)')
+        c.exec_driver_sql('create table pg_class (oid integer, relnamespace integer, relkind text)')
+        c.exec_driver_sql("insert into pg_namespace values (10, 'tk325_1'), (99, 'public')")
+        for oid, (ns, kind, _own, _of) in rels.items():
+            c.exec_driver_sql('insert into pg_class values (?, ?, ?)', (oid, ns, kind))
+    tgt = bench.Target('pg', tmp_path, dsn='x')
+    tgt.schema_name = 'tk325_1'
+    assert tgt.size_mb(eng) == 9.0           # 4 + 2 + 1 + 1 + 1
 
 
 def test_reads_and_writes_run_as_separate_passes_and_a_dead_write_column_leaves_the_reads(tmp_path, monkeypatch):
