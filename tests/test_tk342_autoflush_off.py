@@ -31,6 +31,8 @@ module run whole on SQLite (S17, S24: 62 passed unmutated; the others: 61, befor
   S7  flushed whatever is pending -> ``2 failed``: ``assert not True``.
   S22 rows pending before the call not told apart -> ``1 failed``: ``assert Node(...) in
       IdentitySet([])``.
+  S27 the set engine not undone by a rollback (``write_journal.py`` listener removed) -> ``2
+      failed, 68 passed``: ``assert False`` in ``test_recovery_of_an_open_source_...``.
   Entry points undecorated, by file. The calls nest, so an outer one alone is caught by the
   census (5) only (S8 ``wildcard.py``, S12 ``Store`` writes, S18 ``setengine``, ``source.py``,
   ``schema_io.py``, ``bulk_build.py``: ``1 failed`` each); with the inner ones gone too:
@@ -57,7 +59,7 @@ import sys
 import pytest
 from sqlalchemy import Column, Integer, String, event
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, PendingRollbackError
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.sql.util import find_tables
@@ -544,6 +546,63 @@ def test_a_covered_call_flushes_the_callers_rows(engine, autoflush):
         s.add(row := AppRow(needed='finished'))
         TupleSource(s, 'x')
         assert row.id is not None and row not in s.new
+
+
+def _fails_on_the_callers_row(session, call):
+    """The row's own error, inside a ``no_autoflush`` block too (SQLAlchemy's hint, which does
+    not help here), and then a session that refuses use until it is rolled back."""
+    with session.no_autoflush, pytest.raises(IntegrityError, match='tk342_app_row'):
+        call()
+    with pytest.raises(PendingRollbackError):
+        call()
+    session.rollback()
+
+
+@pytest.mark.parametrize('autoflush', [False, True])
+def test_recovery_when_opening_fails(engine, autoflush):
+    AppBase.metadata.create_all(engine)
+    with Session(engine) as s:
+        Store(s, 'x', schema=SMALL).add_tuple('user:a', 'v', 'doc:d')
+    with Session(engine, autoflush=autoflush) as s:
+        s.add(row := AppRow())
+        _fails_on_the_callers_row(s, lambda: TupleSource(s, 'x'))
+        assert row not in s
+        row.needed = 'finished'
+        s.add(row)
+        src = TupleSource(s, 'x')
+        assert src.check('...', 'user', 'a', 'ok', 'doc', 'd')
+        s.commit()
+        assert row.id is not None
+
+
+@pytest.mark.parametrize('autoflush', [False, True])
+def test_recovery_of_an_open_source_must_redo_the_earlier_block(engine, autoflush):
+    """The rollback takes the uncommitted block with it, so ``a`` is allowed until it is redone:
+    the user doc says so (``userdocs/how-to/errors.md``)."""
+    AppBase.metadata.create_all(engine)
+    ask = ('...', 'user', 'a', 'ok', 'doc', 'd')
+    with Session(engine) as s:
+        Store(s, 'x', schema=SMALL).add_tuple('user:a', 'v', 'doc:d')
+    with Session(engine, autoflush=autoflush) as s:
+        src = TupleSource(s, 'x')
+        src.add('...', 'user', 'a', 'b', 'doc', 'd')
+        assert not src.check(*ask)
+        s.add(row := AppRow())
+        _fails_on_the_callers_row(s, lambda: src.add('...', 'user', 'z', 'v', 'doc', 'd'))
+        assert src.check(*ask)
+        assert row not in s
+        row.needed = 'finished'
+        s.add(row)
+        src.add('...', 'user', 'a', 'b', 'doc', 'd')
+        src.add('...', 'user', 'z', 'v', 'doc', 'd')
+        s.commit()
+        assert row.id is not None
+        assert not src.check(*ask)
+        assert src.check('...', 'user', 'z', 'ok', 'doc', 'd')
+    with Session(engine) as s:
+        reopened = TupleSource(s, 'x')
+        assert not reopened.check(*ask)
+        assert reopened.check('...', 'user', 'z', 'ok', 'doc', 'd')
 
 
 def test_the_decorator_when_the_call_raises(session):
