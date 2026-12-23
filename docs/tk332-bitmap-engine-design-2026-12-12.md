@@ -25,6 +25,15 @@ What I read first-hand: `src/zanzibar/setengine/memberset.py`, `setops.py`, `mod
 `schema/boolean.py`, `schema/rules.py`, `tests/test_matrix.py`, `tests/parity.py`, `store/_store.py`, `store/apply.py`.
 Anything said about those bodies is REASONED or UNVERIFIED and marked so.
 
+**Note 2026-12-23 (run, fix round after the independent check in `docs/evidence/tk332-check-2026-12-23/`).**
+Store ownership is now asked on every public read, write and rebuild, once per transaction
+(`src/zanzibar/bitmapengine/engine.py::BitmapEngine._refuse_store_owned`); its docstring states what that leaves.
+Still open: a plain `SetEngine` that writes the store while a `BitmapEngine` is open on it leaves a stale ALLOW until
+`rebuild()` or a reopen. No read can see it cheaply, because a deleted `RelationTuple` row leaves no trace and the set
+engine keeps no per-store version; closing it means `SetEngine` bumping one on every write (REASONED, not built). The
+lost re-add after such a removal is now refused. Pin:
+`tests/test_bitmap_storage.py::test_a_plain_set_engine_writing_behind_a_live_engine_is_a_known_limit`.
+
 **Correction 2026-12-23 (run, attack round on stages 1 and 2).** Section 7.3 item 7 is wrong: the byte-level
 restoration property does NOT go red on an off-by-one container split. The wrong layout is self-consistent, so add
 then remove restores the same wrong bytes. What goes red is a check that a segment row holds only its own

@@ -73,9 +73,10 @@ Limits, stated plainly
 ----------------------
 No lock row and no isolation handling: one writer per store, the caller's job. A write
 reads the whole stored bitmap of the keys it touches. No ``TupleLog`` / ``Store``
-integration (a store id a ``Store`` owns is refused), no async apply, no pins, no
-epoch-validated reads. What a plain ``SetEngine`` writes to a store while a ``BitmapEngine``
-is open on it is not seen until ``rebuild()`` or a reopen. Admission is the set
+integration (a store id a ``Store`` owns is refused, asked once per transaction: see
+``BitmapEngine`` for what that leaves), no async apply, no pins, no epoch-validated reads.
+What a plain ``SetEngine`` writes to a store while a ``BitmapEngine`` is open on it is not
+seen until ``rebuild()`` or a reopen, a revocation included, and no read notices. Admission is the set
 engine's, so a writing process holds it in memory. Ordinals never shrink until
 ``rebuild()``. SQLite and PostgreSQL are expected to work (Core SQL only, no dialect
 branch); only SQLite has been run.

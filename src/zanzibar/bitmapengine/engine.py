@@ -33,7 +33,8 @@ from zanzibar.schema.argcheck import require_instance
 from zanzibar.schema.errors import reject_ellipsis_predicate
 from zanzibar.schema.readcheck import refuse_undeclared_object, refuse_undeclared_subject
 from zanzibar.schema.tuplestr import _LOOKUP_LONG, _TUPLE_LONG, require_parts
-from zanzibar.setengine.engine import SetEngine, SetLookupResult, StaleLookupIds
+from zanzibar.setengine.engine import (SetEngine, SetLookupResult, StaleLookupIds,
+                                       store_has_schema_record)
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps, require_setops
 from .evaluator import Evaluator
 from .storage import SEGMENT_THRESHOLD, BitmapStore
@@ -62,8 +63,25 @@ class BitmapEngine:
 
     Refuses, with ``NotImplementedError``, a store id that a ``Store`` / ``TupleSource``
     owns: their writes do not maintain this view (design stage 4), so it would keep
-    answering ALLOW after a revocation. For the same reason a plain ``SetEngine`` must not
-    write a store while a ``BitmapEngine`` is open on it: only a reopen sees that write."""
+    answering ALLOW after a revocation. The constructor asks, and so does every public
+    read, write and ``rebuild()``, at most once per transaction of the session: a ``Store``
+    may take the id after this engine was opened. What that leaves: once a transaction has
+    asked, a claim that becomes visible later IN THE SAME transaction (committed by another
+    session under READ COMMITTED, or staged on this one by ``save_schema`` alone; opening a
+    ``Store`` commits, which ends the transaction) is refused only from the next transaction
+    on, and until then the answers here can miss the new owner's writes, a revocation
+    included.
+
+    For the same reason a plain ``SetEngine`` must not write a store while a
+    ``BitmapEngine`` is open on it, and THAT IS NOT DETECTED BY READS: after such a
+    revocation ``check`` still answers ALLOW until ``rebuild()`` or a reopen. A read cannot
+    notice it cheaply: ``SetEngine`` writes only the ``RelationTuple`` row, and a deleted row
+    leaves no trace in the database short of reading the store's other rows (no version, no
+    log; ``count(*)`` reads them all, ``max(id)`` misses the delete). ``add_tuple`` does
+    notice the one case that would lose a write (see there)."""
+
+    #: the ``SessionTransaction`` in which the store id was last seen unowned (identity only)
+    _unowned_txn: object | None = None
 
     def __init__(self, session: Session, store_id: str, schema: str | None = None, *,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -78,17 +96,13 @@ class BitmapEngine:
         self.set_engine = SetEngine(session, store_id, schema,
                                     object_wildcard_shapes=object_wildcard_shapes,
                                     ops=set_ops, ruleset=ruleset)
-        if self.set_engine.log_governed:
-            raise NotImplementedError(
-                f'store {store_id!r} is owned by a Store / TupleSource, whose writes do not '
-                f'maintain the bitmap view: BitmapEngine under a Store is design stage 4 '
-                f'(TK-332). Use a store id that no Store owns')
+        self.session = session
+        self.store_id = store_id
+        self._refuse_store_owned()
         if session.new or session.dirty or session.deleted:
             # Session(autoflush=False): the replay above did not see the pending tuples
             session.flush()
             self.set_engine.rebuild()
-        self.session = session
-        self.store_id = store_id
         self.ops = set_ops
         self.ast = self.set_engine.ast
         self.store = BitmapStore(session, store_id, set_ops,
@@ -103,13 +117,30 @@ class BitmapEngine:
         self._keys: list[tuple[str, str]] = sorted(self.ast)
         self._serial = secrets.randbits(64)
 
+    def _refuse_store_owned(self) -> None:
+        """Refuse if a ``Store`` / ``TupleSource`` owns the store id, asking the database at
+        most once per ``SessionTransaction``: memoised on the OBJECT, as in
+        ``SetEngine._probe_log_governance``, so the memo never matches a later transaction.
+        Only the answer "not owned" is remembered, so a claim that is rolled back stops
+        refusing. The residual is in the class docstring."""
+        txn = self.session.get_transaction()
+        if txn is not None and txn is self._unowned_txn:
+            return
+        if store_has_schema_record(self.session, self.store_id):
+            raise NotImplementedError(
+                f'store {self.store_id!r} is owned by a Store / TupleSource, whose writes do '
+                f'not maintain the bitmap view: BitmapEngine under a Store is design stage 4 '
+                f'(TK-332). Use a store id that no Store owns')
+        self._unowned_txn = self.session.get_transaction()
+
     # ------------------------------------------------------------------ #
     # Writes (the caller commits)
     # ------------------------------------------------------------------ #
 
     def _sync_admission(self) -> None:
         """Before a write: make the admission engine (and a view whose creation was rolled
-        back) hold what the database holds."""
+        back) hold what the database holds. Refuses a store id a ``Store`` has taken."""
+        self._refuse_store_owned()
         now = self.store.fingerprint()
         if now is not None and now == self._admitted:
             return
@@ -123,11 +154,20 @@ class BitmapEngine:
         """Add one raw tuple; True if added, False for the idempotent duplicate (nothing
         changes, counts included). Same refusals as ``SetEngine.add_tuple``, raised before
         any mutation. Stages the ``RelationTuple`` row and the bitmap rows; does not
-        commit."""
+        commit. Raises ``RuntimeError`` instead of False when the "duplicate" is not stored:
+        a plain ``SetEngine`` removed it behind this engine, and False would lose the add."""
         self._sync_admission()
         added = self.set_engine.add_tuple(subject_predicate, subject_type, subject_name,
                                           relation, object_type, object_name)
         if not added:
+            # the admission engine answers from memory: one lookup by the tuple's unique key
+            if not self.store.is_stored('...' if subject_predicate is None else
+                                        subject_predicate, subject_type, subject_name,
+                                        relation, object_type, object_name):
+                raise RuntimeError(
+                    f'store {self.store_id!r} was written by something that does not maintain '
+                    f'the bitmap view (a plain SetEngine?): a tuple the view holds is no '
+                    f'longer stored, so answers may be stale; rebuild() it')
             return False
         self._admitted = None           # until the view has caught up
         self.session.flush()            # a unique violation surfaces here, not at the commit
@@ -169,6 +209,7 @@ class BitmapEngine:
     def rebuild(self) -> None:
         """Replay ``RelationTuple`` into the admission engine and rebuild the bitmap view
         (ordinals are re-allocated compactly)."""
+        self._refuse_store_owned()
         self._admitted = None
         self.store.rebuild()            # flushes first
         self.set_engine.rebuild()
@@ -180,7 +221,9 @@ class BitmapEngine:
 
     def _subject(self, method: str, subject_predicate, subject_type: str,
                  subject_name: str, rest: tuple = ()) -> str:
-        """``SetEngine``'s refusals for a read's subject; returns the normalised predicate."""
+        """The refusals every subject-bound read shares, ``SetEngine``'s included; returns the
+        normalised predicate."""
+        self._refuse_store_owned()
         if self.store.fingerprint() is None:
             # Empty tables would answer False to everything, silently.
             raise RuntimeError(f'store {self.store_id!r} has no bitmap view any more (the '
@@ -280,6 +323,7 @@ class BitmapEngine:
         return (self._serial, self.store.generation() or 0)
 
     def _translate(self, res: SetLookupResult, ids, field: str) -> set[tuple[str, str, str]]:
+        self._refuse_store_owned()
         if res.id_stamp is not None and res.id_stamp != self._id_stamp():
             raise StaleLookupIds(field, [], 'the view was rebuilt since the lookup, or the '
                                  'result came from another engine instance')
@@ -316,5 +360,6 @@ class BitmapEngine:
 
     def check_invariants(self) -> None:
         """Raise ``AssertionError`` on a BI1 or BI4 violation (design 7.2)."""
+        self._refuse_store_owned()
         self.session.flush()
         self.store.check_invariants()

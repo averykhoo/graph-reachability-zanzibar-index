@@ -171,7 +171,9 @@ class BitmapStore:
         does not maintain this view). Returns True when it rebuilt. Reads every tuple of the
         store. A matching fingerprint says the view was built from these tuples, not that
         its bitmaps are intact: ``check_invariants`` audits those."""
-        self.session.flush()            # the tuples of a Session(autoflush=False) too
+        # Pending tuples of a Session(autoflush=False) are part of the truth it compares with.
+        # BitmapEngine has flushed by now; a caller of this class alone has not.
+        self.session.flush()
         t = _table(BmStore)
         row = self.session.execute(
             select(t.c.format_version, t.c.encoding, t.c.fingerprint)
@@ -463,6 +465,14 @@ class BitmapStore:
     def has(self, s_pred, s_type, s_name, relation, o_type, o_name) -> bool:
         """Is the raw tuple in L0 (read from the subject-side table)?"""
         return self._present(s_pred, s_type, s_name, relation, o_type, o_name)
+
+    def is_stored(self, s_pred, s_type, s_name, relation, o_type, o_name) -> bool:
+        """Is the raw tuple a ``RelationTuple`` row (one read by its unique key)?"""
+        t = _table(RelationTuple)
+        return self.session.execute(select(t.c.id).where(
+            t.c.store_id == self.store_id, t.c.subject_predicate == s_pred,
+            t.c.subject_type == s_type, t.c.subject_name == s_name, t.c.relation == relation,
+            t.c.object_type == o_type, t.c.object_name == o_name)).first() is not None
 
     def apply_add(self, s_pred: str, s_type: str, s_name: str, relation: str,
                   o_type: str, o_name: str) -> bool:

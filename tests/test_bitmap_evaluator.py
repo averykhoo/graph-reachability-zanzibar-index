@@ -246,6 +246,18 @@ type doc
 '''
 
 
+def _by_hand(session, store_id, ops, ast):
+    """A ``BitmapEngine`` without its admission engine, for a schema the compiler refuses."""
+    eng = BitmapEngine.__new__(BitmapEngine)
+    eng.session, eng.store_id, eng.ops, eng.ast = session, store_id, ops, ast
+    eng.store = BitmapStore(session, store_id, ops)
+    eng.store.open()
+    eng.evaluator = evaluator_mod.Evaluator(eng.store, ast)
+    eng._declared = declared_relations(ast, frozenset(t for t, _rel in ast))
+    eng._keys, eng._serial = sorted(ast), id(eng)
+    return eng
+
+
 @OPS
 def test_exclusions_under_an_object_wildcard(ops):
     """``a but not b`` with ``a`` granted on ``doc:*``: a marker WITH exclusions. The compiler
@@ -264,13 +276,7 @@ def test_exclusions_under_an_object_wildcard(ops):
     excluded = 0
     with Session(engine) as session:
         for i in range(12):
-            eng = BitmapEngine.__new__(BitmapEngine)
-            eng.session, eng.store_id, eng.ops, eng.ast = session, f'x{i}', ops, ast
-            eng.store = BitmapStore(session, f'x{i}', ops)
-            eng.store.open()
-            eng.evaluator = evaluator_mod.Evaluator(eng.store, ast)
-            eng._declared = declared_relations(ast, frozenset(names))
-            eng._keys, eng._serial = sorted(ast), i
+            eng = _by_hand(session, f'x{i}', ops, ast)
             present = set(rng.sample(pool, 9)) | {('...', 'user', '*', 'a', 'doc', '*'),
                                                   ('b', 'doc', '*', 'a', 'doc', '*')}
             for raw in sorted(present):
@@ -279,6 +285,45 @@ def test_exclusions_under_an_object_wildcard(ops):
             for sp, st, sn in (('...', 'user', 'u1'), ('b', 'doc', 'd1'), ('b', 'doc', GHOST)):
                 excluded += len(eng.excluded_keys(eng.lookup(sp, st, sn)))
     assert excluded > 10, 'no marker carried an exclusion: the test compared nothing new'
+
+
+EXCLUDED_ONLY = '''
+type user
+type folder
+  relations
+    define b: [user]
+type doc
+  relations
+    define parent: [folder]
+    define a: [user]
+    define c: a but not b from parent
+'''
+
+
+@OPS
+def test_a_rolled_back_exclusion_is_refused(ops):
+    """The object is named by ``excluded_node_ids`` ALONE (no relation on it is held), so only
+    an anchor taken from the exclusions can tell that its ordinal went to another object.
+    Hand-assembled for the reason above.
+    REDS (mutant), anchors from ``node_ids`` alone: ``Failed: DID NOT RAISE StaleLookupIds``."""
+    engine = create_engine('sqlite:///:memory:')
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        eng = _by_hand(session, 'x', ops, parse_schema_ast(EXCLUDED_ONLY))
+        add = eng.store.apply_add
+        assert add('...', 'user', 'u', 'a', 'doc', '*')
+        assert add('...', 'user', 'u', 'b', 'folder', 'f')
+        session.commit()
+        kept = eng.lookup('...', 'user', 'u')
+        assert add('...', 'folder', 'f', 'parent', 'doc', 'secret')
+        lost = eng.lookup('...', 'user', 'u')
+        assert eng.result_keys(lost) == {('folder', 'f', 'b')}
+        assert eng.excluded_keys(lost) == {('doc', 'secret', 'c')}
+        session.rollback()
+        assert add('...', 'folder', 'f', 'parent', 'doc', 'other')      # the same ordinal
+        with pytest.raises(StaleLookupIds, match='rolled back'):
+            eng.excluded_keys(lost)
+        assert eng.excluded_keys(kept) == set()                 # it names nothing rolled back
 
 
 # ---------------------------------------------------------------------------------------
