@@ -109,7 +109,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
-| {py:exc}`~zanzibar.WriteLockUnsafe` | a SQLite connection is in autocommit mode, so the per-store write lock would not hold. Raised when the store opens. |
+| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when the store opens. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again. A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
@@ -562,9 +562,10 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
 
-   The per-store write lock cannot be taken on this session's connection (a SQLite
-   connection in autocommit mode), so a write's checks would not be atomic against other
-   writers. Raised when the store opens. The message names the fix.
+   The per-store write lock cannot be held on this session's connection, because it is in
+   autocommit mode (on SQLite or PostgreSQL), so a write's checks would not be atomic
+   against other writers and a rollback would undo nothing. Raised when a ``Store`` or a
+   :py:class:`~zanzibar.store.TupleSource` opens. The message names the fix.
 
 .. py:exception:: zanzibar.CascadeNotRun
 

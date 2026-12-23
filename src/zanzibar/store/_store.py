@@ -482,7 +482,7 @@ class Store:
             # the catch-up reaching the real head. Not theoretical on the supported server: a
             # SERIALIZABLE bind was shown to certify a revoked grant as ALLOWED
             # (tests/test_postgres_ha.py::test_serializable_bind_is_refused). Dialect-aware:
-            # a no-op on SQLite, where there is no server-side level to pin.
+            # only autocommit is checked on SQLite, where there is no server-side level.
             assert_read_isolation(session)
             # ZT-P1-4: on a SQLite bind, take the real per-store write lock once, right
             # here, and verify it actually HELD -- an autocommit-configured connection

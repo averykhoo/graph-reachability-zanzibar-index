@@ -19,7 +19,7 @@ import functools
 import inspect
 from itertools import chain
 from types import EllipsisType
-from typing import Any, ParamSpec, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
 
 from sqlalchemy import column as _sa_column, inspect as _sa_inspect
 from sqlalchemy import select as _sa_select, table as _sa_table
@@ -70,6 +70,10 @@ NodeKey = tuple[str, str, str]      # (type, name, predicate) flow-graph node
 # A position-tagged flow key: a concrete NodeKey, or a star's 4-tuple
 # ``(type, '*', pred, 'any'|'all')`` (see ``SetEngine._fk_subject``).
 FlowKey = tuple[str, str, str] | tuple[str, str, str, str]
+
+#: What ``SetEngine._reset_state`` sets, all of it derived from the rows.
+_STATE_ATTRS = ('interner', 'node_sets', 'member_of', '_flow_adj', '_edge_count',
+                '_flow_built', '_shape_nodes', '_flow_node_refs')
 
 _P = ParamSpec('_P')
 _R = TypeVar('_R')
@@ -700,8 +704,12 @@ class SetEngine:
         # it rolls back (``write_journal``). NOT reset by ``rebuild``: a rebuild inside the
         # transaction reads those uncommitted rows back, and they can still be rolled back.
         self._journal: list[JournalEntry] = []
-        # Told the earliest undone write's ``mark`` after an undo (``TupleSource``).
-        self._on_undone: Callable[[Any], None] | None = None
+        # The in-memory state was dropped because an undo failed (``_discard_state``).
+        self._stale = False
+        # A weak reference to the ``TupleSource`` whose engine this is, if any: its
+        # watermark must follow an undo (``_on_writes_undone``) and a rebuild
+        # (``refresh_evaluator``).
+        self._owner: Callable[[], Any] = lambda: None
         self._governance_probed_txn: object | None = None    # identity memo only
         try:
             self.ast, self._declared_types = _parse_schema_ast_checked(schema)
@@ -886,9 +894,39 @@ class SetEngine:
             .order_by(col(RelationTuple.id))
         ).all()
         self._reset_state()
-        for row in rows:
-            self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
-                            row.relation, row.object_type, row.object_name)
+        self._stale = False
+        try:
+            for row in rows:
+                self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
+                                row.relation, row.object_type, row.object_name)
+        except BaseException:
+            self._discard_state()                   # half a replay answers wrongly
+            raise
+
+    def _discard_state(self) -> None:
+        """Drop the in-memory state because it no longer matches the rows. The next read or
+        write, whichever it is, finds it missing and rebuilds it first (``__getattr__``)."""
+        self._stale = True
+        for name in _STATE_ATTRS:
+            self.__dict__.pop(name, None)
+
+    def _recover_if_stale(self) -> None:
+        """Rebuild now if an undo failed since the last rebuild. Internal."""
+        if self._stale:
+            owner = self._owner()
+            if owner is None:
+                self.rebuild()
+            else:
+                owner.refresh_evaluator()
+
+    if not TYPE_CHECKING:       # mypy would otherwise accept any attribute name
+        def __getattr__(self, name):
+            # Reached only when ``name`` is missing, so it costs normal reads nothing, and no
+            # read or write path can forget to check: they all go through this state.
+            if name in _STATE_ATTRS and self.__dict__.get('_stale'):
+                self._recover_if_stale()
+                return self.__dict__[name]
+            raise AttributeError(f'{type(self).__name__!r} object has no attribute {name!r}')
 
     # ------------------------------------------------------------------ #
     # Population masks (for the MemberSet algebra)
@@ -952,7 +990,7 @@ class SetEngine:
         ``TupleSource.add`` calls THIS: it is the sanctioned writer, and it appends
         the ``TupleLog`` row itself in the same transaction, so the property the
         guard protects (no ``RelationTuple`` change without a log row) still holds.
-        ``mark`` comes back through ``_on_undone`` if this write is rolled back."""
+        ``mark`` goes back to the ``TupleSource`` if this write is rolled back."""
         # Validate the RAW predicate, THEN normalise (TK125): ``_norm_pred`` maps None
         # to '...', so normalising first admitted a None predicate as bare -- accepted
         # here, refused by the graph index, and logged as NULL by TupleSource.
@@ -964,10 +1002,11 @@ class SetEngine:
         # one rewrite fan-out per accepted add: validation and application share it
         pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
         self._validate(s_pred, s_type, s_name, relation, o_type, o_name, pairs)
-        self.session.add(RelationTuple(
+        row = RelationTuple(
             store_id=self.store_id, subject_predicate=s_pred, subject_type=s_type,
-            subject_name=s_name, relation=relation, object_type=o_type, object_name=o_name))
-        record_write(self, 'ADD', (s_pred, s_type, s_name, relation, o_type, o_name), mark)
+            subject_name=s_name, relation=relation, object_type=o_type, object_name=o_name)
+        self.session.add(row)
+        record_write(self, 'ADD', (s_pred, s_type, s_name, relation, o_type, o_name), mark, row)
         self._apply_add(s_pred, s_type, s_name, relation, o_type, o_name, pairs=pairs)
         return True
 

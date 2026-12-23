@@ -42,7 +42,11 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   the write, so the same write retried was dropped as a duplicate: a retried `but not` block denied on
   the live engine but was never stored, and an engine opened later answered ALLOW. `TupleSource`
   also restores its watermark, so `refresh_evaluator()` is no longer needed after a rollback. `Store`
-  was not affected.
+  was not affected. If taking a write out of memory ever fails, the engine rebuilds itself from the
+  stored tuples on its next use.
+- `TupleSource` (on every database) and `Store` (on PostgreSQL; it already did on SQLite) refuse a
+  connection in autocommit mode with `WriteLockUnsafe`, because their write lock cannot hold on one
+  and a rollback undoes nothing. A standalone `SetEngine` still accepts one: its writes are stored at once.
 - `SetEngine.remove_tuple` and `TupleSource.remove` on a `Session(autoflush=False)` no longer raise
   `UnmappedInstanceError` for a tuple added in the same transaction.
 

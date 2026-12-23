@@ -5,36 +5,57 @@ stored, the live engine still answered as if it were, and an engine opened later
 For a block (the ``but not`` side) that is a silent ALLOW. ``TupleSource`` had the same
 hole unless its caller ran ``refresh_evaluator()``. The fix is
 ``src/zanzibar/setengine/write_journal.py``; this module pins every way a transaction can
-die (1), what must SURVIVE (2, 3), the ``TupleSource`` watermark (4), the ``autoflush=False``
-crash (5), the declared limit (6), and a seeded walk against a fresh engine (7).
+die (1), what must SURVIVE (2, 3, 3b), an undo that itself fails (3c), the ``TupleSource`` watermark (4), the ``autoflush=False``
+crash (5), the declared limits (6), and a seeded walk against a fresh engine (7).
 
 "Equal" is ``test_tk158_cheap_refusal.py::_fingerprint``: the whole in-memory state
 (membership, interner refcounts, population masks, flow graph) of the live engine against
 one just opened from the rows. With ``ZANZIBAR_TEST_DSN`` set the module runs on that server
-(``tests/dbengine.py::shared_engine``), except the two tests about the ``sqlite3`` driver.
+(``tests/dbengine.py::shared_engine``), except the tests about the ``sqlite3`` driver.
 
 Sabotage (``docs/sabotage-procedure.md``), 2026-12-23: each mutant applied to the shipped code
 (anchor asserted to match exactly once, file restored and its sha256 re-checked), this
-module run whole, 156 passed unmutated. Literal output, one line each:
+module run whole, 196 passed unmutated. Literal output, one line each:
 
-  S1  no undo at all -> ``145 failed, 11 passed``: ``AssertionError: the dead write still
+  S1  no undo at all -> ``165 failed, 31 passed``: ``AssertionError: the dead write still
       counts`` (all 88 cases of 1).
+  S4  a commit does not clear the journal -> ``43 failed``: ``assert [JournalEntry...] == []``.
+  S6  the ``after_commit`` listener without ``insert=True`` -> ``2 failed``: the
+      raising-listener test.
+  S7  undo oldest first -> ``35 failed``: ``after rollback: the undo failed``.
+  S9  / S10 a REMOVE / an ADD not undone -> ``95 failed`` / ``109 failed``.
+  S11 a savepoint release is never a commit -> ``5 failed``: ``assert True is False`` (the
+      live engine ALLOWS a stored block).
+  S12 a row left pending by a closed savepoint is undone -> ``1 failed``: its test.
+  S13 the mark of the LATEST undone write -> ``22 failed``: ``assert 3 == 2``.
+  S26 an autocommitted write journaled -> ``12 failed``: ``live engine ALLOWS``.
+  S27 the same rule applied inside a savepoint -> ``3 failed``: ``assert False is True``.
+  S28 an autocommitted write not flushed -> ``6 failed``: the instrument, ``assert True is
+      False`` on the reopened engine.
+  S29 an open transaction ignored by ``autocommits`` -> ``139 failed``.
+  S30 / S31 ``isolation_level`` / the ``autocommit`` attribute ignored -> ``10 failed`` /
+      ``5 failed``; S32 any truthy attribute (sqlite3's default is -1) -> ``3 failed``.
+  S33 the ``TupleSource`` gate off -> ``3 failed``: ``DID NOT RAISE WriteLockUnsafe``.
+  S34 the hook lets the undo's error out -> ``15 failed``: ``RuntimeError: sabotaged undo``;
+      and ``test_tk158_cheap_refusal.py::test_failed_undo_falls_back_to_rebuild``, 3 failed.
+  S35 bad memory kept after a failed undo -> ``15 failed``: ``assert True is False``.
+  S36 an interrupt swallowed -> ``1 failed``: ``DID NOT RAISE KeyboardInterrupt``.
+  S37 an undo run on dropped memory -> ``2 failed``: ``assert 2 == 1`` (a second failure logged).
+  S38 the recovery rebuild leaves the watermark -> ``7 failed``: ``assert 3 == 2``.
+  S39 the catch-up reads the watermark before recovering -> ``1 failed``: ``RuntimeError: log
+      ADD of an already-present tuple``.
+  S41 half a replay kept -> ``1 failed``: ``assert True is False``.
+  S42 / S43 the "undone" flag not reset by ``add`` / ``remove`` -> ``1 failed`` each: ``took
+      the older undo for this write's``.
+  S44 the failure not logged -> ``10 failed``.
+
+Of the first build (2026-12-23, 156 tests; the code these touch is unchanged):
+
   S2  undo only when the ROOT ends -> ``78 failed``: the savepoint deaths, and the walk.
-  S3  a savepoint release treated as a commit -> ``50 failed``: the released-then-rolled-back
-      deaths, and the walk.
-  S4  a root commit does not clear the journal -> ``40 failed``: ``assert
-      [JournalEntry...), mark=None)] == []``.
+  S3  every savepoint release treated as a commit -> ``50 failed``.
   S5  ``after_commit`` not noted (every end is a rollback) -> ``141 failed``: ``live engine
       ALLOWS``.
-  S6  that listener without ``insert=True`` -> ``2 failed``: the raising-listener test.
-  S7  undo oldest first -> ``39 failed``: ``not the value before the first``, and the walk.
   S8  only the exact transaction, not its released savepoints -> ``47 failed``.
-  S9  / S10 a REMOVE / an ADD not undone -> ``85 failed`` / ``99 failed``.
-  S11 the ``sqlite3`` release-commit ignored -> ``2 failed``: its test, ``assert True is
-      False`` (the live engine ALLOWS a stored block).
-  S12 no flush of a write made in a savepoint -> ``2 failed``: ``savepoint_close``, bare
-      engine: the pending row outlives the savepoint.
-  S13 the mark of the LATEST undone write -> ``22 failed``: ``not the value before the first``.
   S14 the watermark not restored -> ``71 failed``.
   S15 the pending log row kept -> ``1 failed``: ``assert [TupleLog(sto...9746.4316266)] == []``.
   S16 the "undone" flag never set -> ``1 failed``: ``assert 1 == 0`` (a needless rebuild).
@@ -59,10 +80,11 @@ from sqlmodel import Session, SQLModel, create_engine
 from tests import oracle as O
 from tests.dbengine import shared_engine
 from tests.test_tk158_cheap_refusal import _fingerprint
+from zanzibar import WriteLockUnsafe
 from zanzibar.schema import AdmissionRejected
 from zanzibar.setengine import PySets, RelationTuple, RoaringSets, SetEngine
 from zanzibar.setengine.write_journal import ENGINES_KEY
-from zanzibar.store import TupleSource, save_schema
+from zanzibar.store import Store, TupleSource, save_schema
 from zanzibar.store.schema_io import open_set_engine
 
 SCHEMA = '''
@@ -110,6 +132,8 @@ class Driver:
                          object_wildcard_shapes=self.shapes)
 
     def assert_truthful(self, label=''):
+        # A rebuild after a failed undo would hide a wrong undo from this comparison.
+        assert not self.engine._stale, f'{label}: the undo failed'
         live, fresh = _fingerprint(self.engine), _fingerprint(self.fresh())
         diff = sorted(k for k in live if live[k] != fresh[k])
         assert not diff, f'{label}: live engine differs from a fresh one in {diff}'
@@ -167,6 +191,7 @@ def _savepoint_rollback(s, write):
 def _savepoint_close(s, write):
     sp = s.begin_nested()
     write()
+    s.flush()                                   # unflushed: see the test after this one
     sp.close()
 
 
@@ -250,6 +275,24 @@ def test_a_dead_transaction_takes_the_write_out_of_memory(session, death, op, ki
     if kind == 'source':
         assert d.source.check(*OK, at_least=done) is False
     d.assert_truthful('after the retry')
+
+
+def test_an_unflushed_write_outlives_a_closed_savepoint(session):
+    """``close()`` on a savepoint, unlike ``rollback()``, leaves a pending row pending: the
+    enclosing transaction stores it, so memory keeps it, and drops it if THAT dies."""
+    d = Driver(session, 'engine')
+    d.add(GRANT)
+    session.commit()
+    for end, blocked in (('rollback', False), ('commit', True)):
+        sp = session.begin_nested()
+        d.add(OTHER)
+        d.add(BLOCK)
+        sp.close()
+        assert d.engine.check(*OK) is False
+        d.assert_truthful('savepoint closed')
+        getattr(session, end)()
+        assert d.engine.check(*OK) is not blocked
+        d.assert_truthful(end)
 
 
 # --------------------------------------------------------------------------- #
@@ -412,6 +455,252 @@ def test_sqlite_default_mode_release_after_a_write_is_not_a_commit(kind):
 
 
 # --------------------------------------------------------------------------- #
+# 3b. Autocommit: the write is durable, so a rollback must not take it out of memory
+# --------------------------------------------------------------------------- #
+
+def _autocommit_engine(mode):
+    if mode == 'sqlalchemy':
+        engine = create_engine('sqlite://', isolation_level='AUTOCOMMIT')
+    elif mode == 'isolation_level_none':
+        engine = create_engine('sqlite://', connect_args={'isolation_level': None})
+    else:
+        engine = create_engine('sqlite://')
+
+        @event.listens_for(engine, 'connect')
+        def _autocommit(dbapi, _rec):
+            dbapi.autocommit = True             # Python 3.12's own switch
+    SQLModel.metadata.create_all(engine)
+    return engine
+
+
+AUTOCOMMIT = ['sqlalchemy', 'isolation_level_none', 'driver_attribute']
+
+
+@pytest.mark.parametrize('end', ['rollback', 'close'])
+@pytest.mark.parametrize('op', ['block', 'revoke'])
+@pytest.mark.parametrize('mode', AUTOCOMMIT)
+def test_an_autocommitted_write_survives_the_rollback(mode, op, end):
+    with Session(_autocommit_engine(mode)) as s:
+        d = Driver(s, 'engine')
+        d.add(GRANT)
+        s.commit()
+        d.add(BLOCK) if op == 'block' else d.remove(GRANT)
+        getattr(s, end)()
+        assert d.fresh().check(*OK) is False    # the instrument: it was stored
+        assert d.engine.check(*OK) is False, 'live engine ALLOWS'
+        d.assert_truthful()
+
+
+@pytest.mark.parametrize('mode', AUTOCOMMIT)
+def test_a_savepoint_under_autocommit_is_a_transaction(mode):
+    """The first savepoint of the session's transaction, whose SAVEPOINT is not sent yet
+    when the write asks: it still rolls back, and its release is a commit."""
+    with Session(_autocommit_engine(mode)) as s:
+        d = Driver(s, 'engine')
+        d.add(GRANT)                            # and no read after it inside the savepoint
+        sp = s.begin_nested()
+        d.add(BLOCK)
+        sp.rollback()
+        assert d.engine.check(*OK) is True
+        d.assert_truthful('rolled back')
+    with Session(_autocommit_engine(mode)) as s:
+        d = Driver(s, 'engine')
+        d.add(GRANT)
+        s.commit()
+        with s.begin_nested():
+            d.add(BLOCK)
+        s.rollback()
+        assert d.engine.check(*OK) is False
+        d.assert_truthful('released')
+
+
+def test_sqlalchemy_autocommit_on_the_shared_database(tmp_path):
+    """On a server (``ZANZIBAR_TEST_DSN``) psycopg2's autocommit; on SQLite the engine's
+    BEGIN listener makes a real transaction even so. Either way memory follows the rows."""
+    engine = shared_engine(tmp_path, 'auto.db')
+    save = Session(engine)
+    save_schema(save, 'x', SCHEMA)
+    save.commit()
+    save.close()
+    with Session(engine.execution_options(isolation_level='AUTOCOMMIT')) as s:
+        se = SetEngine(s, 'y', SCHEMA)
+        se.add_tuple(*GRANT)
+        s.commit()
+        se.add_tuple(*BLOCK)
+        s.rollback()
+        assert se.check(*OK) is SetEngine(s, 'y', SCHEMA).check(*OK)
+        if engine.dialect.name != 'sqlite':
+            assert se.check(*OK) is False
+            with pytest.raises(WriteLockUnsafe):
+                TupleSource(s, 'x')
+            with pytest.raises(WriteLockUnsafe):
+                Store(s, 'x')
+        else:
+            TupleSource(s, 'x')
+    engine.dispose()
+
+
+@pytest.mark.parametrize('mode', AUTOCOMMIT)
+def test_tuple_source_refuses_autocommit(mode):
+    with Session(_autocommit_engine(mode)) as s:
+        save_schema(s, 'x', SCHEMA)
+        s.commit()
+        with pytest.raises(WriteLockUnsafe) as exc:
+            TupleSource(s, 'x')
+    assert 'rollback() undoes nothing' in str(exc.value)            # why
+    assert "conn.exec_driver_sql('BEGIN')" in str(exc.value)        # instead
+
+
+def test_an_unflushed_savepoint_write_costs_no_statement(session):
+    d = Driver(session, 'engine')
+    d.add(GRANT)
+    session.commit()
+    session.begin_nested()
+    d.add(BLOCK)
+    d.add(OTHER)
+    assert len(session.new) == 2
+
+
+# --------------------------------------------------------------------------- #
+# 3c. An undo that fails: the rollback completes, and nothing answers from bad memory
+# --------------------------------------------------------------------------- #
+
+def _break_undo(d, exc=RuntimeError):
+    def broken(*_a, **_k):
+        raise exc('sabotaged undo')
+    d.engine.apply_logged = broken
+
+
+READS = {
+    'check': lambda e: e.check(*OK),
+    'check_many': lambda e: e.check_many([OK])[0],
+    'lookup': lambda e: ('doc', 'd', 'ok') in e.result_keys(e.lookup('...', 'user', 'a')),
+    'lookup_reverse': lambda e: ('user', 'a', '...') in e.result_keys(
+        e.lookup_reverse('ok', 'doc', 'd')),
+    'expand': lambda e: ('user', 'a', '...') in [
+        e.interner.key(i) for i in e.expand('ok', 'doc', 'd').pos],
+}
+
+
+@pytest.mark.parametrize('read', sorted(READS))
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_failed_undo_is_rebuilt_before_any_read(session, kind, read, caplog):
+    """The dead write is an ALLOW (the block removed), so bad memory would say yes."""
+    d = Driver(session, kind)
+    d.add(GRANT)
+    d.add(BLOCK)
+    session.commit()
+    d.remove(BLOCK)
+    assert READS[read](d.engine) is True        # the instrument
+    _break_undo(d)
+    session.rollback()                          # must not raise
+    del d.engine.apply_logged
+    assert 'undoing a rolled-back write failed' in caplog.text
+    assert READS[read](d.engine) is False
+    d.assert_truthful()
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_failed_undo_is_rebuilt_before_a_write(session, kind):
+    d = Driver(session, kind)
+    d.add(GRANT)
+    session.commit()
+    d.add(BLOCK)
+    _break_undo(d)
+    session.rollback()
+    del d.engine.apply_logged
+    d.add(BLOCK)
+    session.commit()
+    assert d.fresh().check(*OK) is False, 'the retried block was lost'
+    d.assert_truthful()
+
+
+def test_a_failed_undo_and_another_writers_row(tmp_path):
+    """The catch-up must not replay a row that the rebuild already read, nor trust the dead
+    watermark."""
+    engine = shared_engine(tmp_path, 'heal.db')
+    with Session(engine) as sa, Session(engine) as sb:
+        a = Driver(sa, 'source')
+        a.add(GRANT)
+        sa.commit()
+        a.add(OTHER)
+        _break_undo(a)
+        sa.rollback()
+        del a.engine.apply_logged
+        b = TupleSource(sb, 'x')
+        b.add(*OTHER)
+        token = b.add(*BLOCK)
+        sb.commit()
+        a.source.catch_up_evaluator()
+        assert a.source.check(*OK, at_least=token) is False
+        a.assert_truthful()
+    engine.dispose()
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_failed_savepoint_undo_then_the_outer_rollback(session, kind, caplog):
+    d = Driver(session, kind)
+    d.add(GRANT)
+    session.commit()
+    d.add(OTHER)
+    sp = session.begin_nested()
+    d.add(BLOCK)
+    _break_undo(d)
+    sp.rollback()
+    del d.engine.apply_logged
+    session.rollback()                          # still nothing in memory to undo from,
+    assert d.engine._stale                      # and no rebuild tried inside the rollback
+    assert caplog.text.count('undoing a rolled-back write failed') == 1
+    assert d.engine.check(*OK) is True
+    d.assert_truthful()
+
+
+def test_dropped_memory_that_cannot_be_rebuilt_refuses(session):
+    d = Driver(session, 'engine')
+    d.add(GRANT)
+    session.commit()
+    d.engine._discard_state()
+    _clash(session)
+    for _ in range(2):
+        with pytest.raises(PendingRollbackError):
+            d.engine.check(*OK)
+    session.rollback()
+    assert d.engine.check(*OK) is True
+
+
+def test_an_interrupted_undo_still_drops_the_memory(session):
+    d = Driver(session, 'engine')
+    d.add(GRANT)
+    session.commit()
+    d.remove(GRANT)
+    _break_undo(d, KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        session.rollback()
+    del d.engine.apply_logged
+    session.close()
+    assert d.engine.check(*OK) is True
+
+
+def test_half_a_replay_is_not_kept(session, monkeypatch):
+    d = Driver(session, 'engine')
+    for t in (GRANT, OTHER, BLOCK):             # replayed in this order
+        d.add(t)
+    session.commit()
+    real, seen = SetEngine._apply_add, []
+
+    def third_fails(self, *a, **k):
+        seen.append(a)
+        if len(seen) == 3:
+            raise _Injected
+        return real(self, *a, **k)
+    monkeypatch.setattr(SetEngine, '_apply_add', third_fails)
+    with pytest.raises(_Injected):
+        d.engine.rebuild()
+    monkeypatch.undo()
+    assert d.engine.check(*OK) is False
+
+
+# --------------------------------------------------------------------------- #
 # 4. TupleSource: the watermark, the pending row, undo_last_admission
 # --------------------------------------------------------------------------- #
 
@@ -481,6 +770,15 @@ def test_undo_last_admission_rebuilds_only_when_no_rollback_did_it(session, monk
     d.source.undo_last_admission()              # nothing recorded: do not assume
     assert len(rebuilds) == 1
 
+    for write in (d.add, d.remove):             # a LIVE write after a dead one
+        d.add(BLOCK)
+        session.rollback()
+        write(GRANT)
+        rebuilds.clear()
+        d.source.undo_last_admission()          # misuse: that write was not rolled back
+        assert len(rebuilds) == 1, 'took the older undo for this write\'s'
+        session.commit()
+
     d.add(GRANT)
     session.rollback()
     d.source.refresh_evaluator()                # what callers used to owe: harmless
@@ -535,7 +833,7 @@ def test_a_rebuild_that_cannot_read_keeps_the_old_state(session):
 
 
 # --------------------------------------------------------------------------- #
-# 6. The declared limit (write_journal.py, "The bound"), pinned as it is
+# 6. The declared limits (write_journal.py, "The bound"), pinned as it is
 # --------------------------------------------------------------------------- #
 
 def test_limit_an_engine_opened_mid_transaction_is_not_told(session):
@@ -547,6 +845,21 @@ def test_limit_an_engine_opened_mid_transaction_is_not_told(session):
     assert other.check(*OK) is True             # the limit
     other.rebuild()
     assert other.check(*OK) is False
+
+
+def test_limit_a_session_joined_to_an_outer_transaction(tmp_path):
+    engine = shared_engine(tmp_path, 'joined.db')
+    with engine.connect() as conn:
+        outer = conn.begin()
+        with Session(bind=conn) as s:
+            d = Driver(s, 'engine')
+            d.add(GRANT)
+            s.commit()                          # commits nothing: the owner decides
+            outer.rollback()
+            assert d.engine.check(*OK) is True  # the limit
+    with Session(engine) as s:
+        assert SetEngine(s, 'x', SCHEMA).check(*OK) is False
+    engine.dispose()
 
 
 # --------------------------------------------------------------------------- #

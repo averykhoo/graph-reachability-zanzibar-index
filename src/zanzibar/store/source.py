@@ -45,18 +45,19 @@ from __future__ import annotations
 from zanzibar.schema.argcheck import require_instance, require_int, require_session
 
 from typing import overload
-from weakref import WeakMethod
+from weakref import ref
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
-from zanzibar.graphindex.core import is_sqlite, take_row_write_lock
+from zanzibar.graphindex.core import WriteLockUnsafe, is_sqlite, take_row_write_lock
 from zanzibar.schema import RuleSet, validate_store_id
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar.schema.errors import reject_ellipsis_predicate
 from zanzibar.schema.tuplestr import check_many_args, tuple_args
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
+from zanzibar.setengine.write_journal import autocommits, driver_connection
 
 from .models import SchemaRecord, TupleLog
 from .schema_io import StoreNotFound, open_set_engine
@@ -161,9 +162,10 @@ SAFE_ISOLATION_LEVELS = frozenset({'READ COMMITTED'})
 
 
 def assert_read_isolation(session: Session) -> None:
-    """Refuse to open against a bind whose read snapshot can hide a committed log row.
-    Dialect-aware, and deliberately silent where the question does not
-    apply:
+    """Refuse to open against a bind whose read snapshot can hide a committed log row, or
+    that is in autocommit mode (``WriteLockUnsafe``; every database).
+    The isolation check is dialect-aware, and deliberately silent where the question does
+    not apply:
 
     * **SQLite** -- not applicable. There is no server-side isolation level to pin; a
       pinned WAL read snapshot cannot silently hide a row from a writer either, because
@@ -171,6 +173,18 @@ def assert_read_isolation(session: Session) -> None:
       alarm (pysqlite reports ``SERIALIZABLE`` regardless of configuration).
     * **A dialect that cannot report its level** -- skipped rather than guessed at."""
     # Provenance (moved out of the docstring, TK123 item 14): ZT-P1-5.
+    if autocommits(driver_connection(session)):
+        # Provenance: TK-341. ``Store`` refused this on SQLite only (ZT-P1-4), and
+        # ``TupleSource`` not at all.
+        raise WriteLockUnsafe(
+            "this connection is in autocommit mode, so every statement commits by itself: "
+            "the store's write lock is released the moment it is taken, a tuple and its log "
+            "row can be stored one without the other, and rollback() undoes nothing. Instead, "
+            "open the engine without isolation_level='AUTOCOMMIT' and leave the driver "
+            "connection's own autocommit off. On SQLite, either keep the sqlite3 default "
+            "isolation_level ('') or, if you set the connection's isolation_level to None, "
+            "also send BEGIN yourself: @event.listens_for(engine, 'begin') "
+            "def _b(conn): conn.exec_driver_sql('BEGIN').")
     if is_sqlite(session):
         return
     try:
@@ -423,13 +437,7 @@ class TupleSource:
         # back out of the engine, for ``undo_last_admission``.
         self._last_write_undone = False
         # Weak: the engine must not keep its source alive.
-        undone = WeakMethod(self._on_writes_undone)
-
-        def _on_undone(mark: int) -> None:
-            method = undone()
-            if method is not None:
-                method(mark)
-        self.engine._on_undone = _on_undone
+        self.engine._owner = ref(self)
 
     def _on_writes_undone(self, watermark: int) -> None:
         """The engine has taken this instance's rolled-back writes out of memory:
@@ -815,6 +823,7 @@ class TupleSource:
         point -- recovery is ``refresh_evaluator()``."""
         require_int('catch_up_evaluator', 'batch', batch, minimum=1, optional=True)  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): blind-audit X2.
+        self.engine._recover_if_stale()         # TK-341: before the watermark is read
         total = 0
         while True:
             rows = log_rows(self.session, self.store_id,

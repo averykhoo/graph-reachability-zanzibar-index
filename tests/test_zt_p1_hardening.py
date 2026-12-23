@@ -603,6 +603,9 @@ def test_rolled_back_own_write_still_needs_refresh_not_a_gap(tmp_path):
 # --------------------------------------------------------------------------- #
 
 class _FakeConn:
+    #: what ``assert_read_isolation`` asks first: a driver connection NOT in autocommit
+    connection = type('P', (), {'driver_connection': type('R', (), {'autocommit': False})()})
+
     def __init__(self, level):
         self._level = level
 
@@ -628,7 +631,7 @@ class _FakeSession:
             dialect = type('D', (), {'name': self._dialect})
         return _B()
 
-    def connection(self):
+    def connection(self, **_):
         return _FakeConn(self._level)
 
 

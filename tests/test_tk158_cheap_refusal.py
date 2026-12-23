@@ -89,7 +89,6 @@ from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
 from zanzibar.graphindex.multiset import MultiSet
 import zanzibar.graphindex.core as core
 from zanzibar.schema import ClosureFanoutExceeded, PathCountExceeded
-from zanzibar.setengine import write_journal
 from zanzibar.setengine.engine import SetEngine
 from zanzibar.store import Store, TupleSource
 from zanzibar.store.models import TupleLog
@@ -457,16 +456,16 @@ def test_region_counts_are_scoped_to_the_store(tmp_path):
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize('case', ['ban', 'unban', 'union-grant'])
-def test_failed_undo_falls_back_to_rebuild(tmp_path, case, rebuilds, monkeypatch):
-    """Since TK-341 the undo is the rollback's own (``setengine/write_journal.py::undo``),
-    not ``apply_logged``'s, so THAT is what is broken here."""
+def test_failed_undo_falls_back_to_rebuild(tmp_path, case, rebuilds):
     engine, session, cs, schema, setup, (op, t) = _built_store(tmp_path, case)
     try:
-        monkeypatch.setattr(write_journal, 'undo', lambda *a: None)
+        def broken_apply_logged(*a, **k):
+            raise RuntimeError('sabotaged undo')
+        cs.source.engine.apply_logged = broken_apply_logged
         rebuilds.n = 0
         with pytest.raises(ClosureFanoutExceeded):
             _do(cs, op, t)
-        monkeypatch.undo()
+        del cs.source.engine.apply_logged
         assert rebuilds.n >= 1, 'the fallback rebuild did not run'
         assert cs.source.evaluator_watermark == cs.watermark()
         _assert_equals_fresh_rebuild(cs)
