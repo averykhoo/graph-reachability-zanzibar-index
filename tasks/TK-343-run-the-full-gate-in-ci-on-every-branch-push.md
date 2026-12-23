@@ -29,3 +29,5 @@ Before: `.github/workflows/gate.yml` started by itself only on a push to `master
 - .github/workflows/gate.yml; docs/tk331-gate-tiers-plan-2026-12-23.md
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): Item 1 landed 70ff601 and item 2 seen: pushes 70ff601 and b7f49fa to the work branch started the gate with no dispatch. Owner 2026-12-23 (DEC-44 amendments): fuzz may be skipped on a branch (it stays on master pushes), and asked for the PostgreSQL tests in the cloud: being added as a job of gate.yml on branch wt/tk343.
