@@ -18,7 +18,13 @@ Speed on SQLite. The planner cannot know how many ids a parameter holds, so ``jo
 picks the plan. Up to 20,000 ids it starts from the ids: the cost is that of the ids, whatever
 the query (about 5 microseconds each). Above that it walks your rows in the query's own order
 and tests each one, so "the newest 50" stops early. ``start_from`` overrides the choice.
-PostgreSQL plans by itself.
+
+Speed on PostgreSQL. It picks the plan by itself, also when you combine the condition with
+others (``or_(allowed, Ticket.is_public)``). For a large answer it looks each row up in a hash
+table, which it can do only if the ids are sent in the type the column has. That type is read
+from your model: a ``bigint`` column must be declared ``BigInteger``. Declared otherwise the rows
+are the same, but a large answer is then searched id by id for every row. PostgreSQL 14 does that
+for ``excluded`` ids in ``allowed_ids_clause`` too; 15 and later do not.
 """
 # Provenance: TK-318, TK-332 (E-plan D12), TK-335 (I-plan 3.6); stage S1 of
 # docs/roaring-build-plan-2026-12-23.md.
@@ -49,14 +55,26 @@ PostgreSQL plans by itself.
 # the connection that registered it. The bit string saves about 30 ms, for dense ordinals only.
 # So: two json_each forms, no callback, no bit string. A second run through the shipped functions,
 # with and without ANALYZE and with the same lists as ``excluded``, kept this order.
+#
+# Why PostgreSQL gets ``= ANY(array)`` and not a join to ``unnest`` (RUN 2026-12-23, PostgreSQL 16,
+# default work_mem, 300,000 rows on each side, 240,000 ids, one run each on a busy shared machine,
+# load about 4, so orders of magnitude only). Seconds to count ``allowed OR pub``:
+#   ordinal column   unnest   = ANY(bigint[])   = ANY(integer[])
+#   integer          > 15     > 15              2.7
+#   bigint           > 15     2.7               > 15
+# OR stops the planner from joining, so it runs the EXISTS once per row, and ``unnest`` is then
+# read in full each time. ``= ANY`` of a constant array is hashed, but only when both sides have
+# one type: hence ``_array``. Without the OR all forms took 0.7 to 2.5. The integer-column clause
+# over ``unnest`` was fine at 240,000 ids and over 15 at 1,000,000, where ``= ANY`` took 1.8.
 
 from __future__ import annotations
 
 import json
 from typing import Any
 
-from sqlalchemy import (ARRAY, BigInteger, ColumnElement, Integer, String, Text, TextClause, and_,
-                        bindparam, cast, column, exists, func, not_, select)
+from sqlalchemy import (ARRAY, BigInteger, ColumnElement, Integer, String, Text, TextClause,
+                        TypeCoerce, and_, any_, bindparam, cast, exists, func, not_, select)
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.sql.visitors import iterate
@@ -66,6 +84,8 @@ from zanzibar.bitmap_lookup import BitmapLookup
 
 #: Up to this many ids, SQLite starts from the ids (about 0.1 s at most).
 IDS_FIRST_MAX = 20_000
+
+_MAX_INTEGER = 2**31 - 1        # of a 4-byte column
 
 
 def join_allowed(name_column: Any, result: BitmapLookup, dialect: Any, *,
@@ -103,7 +123,7 @@ def join_allowed(name_column: Any, result: BitmapLookup, dialect: Any, *,
     # ordinary indexes on the caller's column and on the map have them.
     key = name.collate('BINARY' if backend == 'sqlite' else 'default')
     if backend == 'sqlite':
-        in_list = entity.c.ordinal.in_(select(_values(listed, backend)))
+        in_list = entity.c.ordinal.in_(_listed(listed))
         if start_from is None:
             start_from = 'ids' if len(listed) <= IDS_FIRST_MAX else 'rows'
         if start_from == 'ids':
@@ -111,8 +131,8 @@ def join_allowed(name_column: Any, result: BitmapLookup, dialect: Any, *,
         else:
             member = exists().where(of_type, entity.c.name == key, in_list)
     else:
-        value = _values(listed, backend)
-        member = exists().where(of_type, entity.c.name == key, entity.c.ordinal == value)
+        member = exists().where(of_type, entity.c.name == key,
+                                entity.c.ordinal == any_(_array(listed, entity.c.ordinal)))
     return _allowed(name, member, result.covers_all, current)
 
 
@@ -130,11 +150,7 @@ def allowed_ids_clause(column: Any, result: BitmapLookup, dialect: Any) -> Colum
     own = _own_column(column, Integer, 'column', 'use the column that holds your BitmapIds ids')
     backend = _dialect_name(dialect)
     listed = result.excluded_bitmap() if result.covers_all else result.bitmap()
-    value = _values(listed, backend)
-    if backend == 'sqlite':
-        member: ColumnElement[bool] = own.in_(select(value))
-    else:
-        member = exists().where(value == own)
+    member = own.in_(_listed(listed)) if backend == 'sqlite' else own == any_(_array(listed, own))
     return _allowed(own, member, result.covers_all)
 
 
@@ -164,14 +180,28 @@ def _big(value: int) -> Any:
     return bindparam('generation', value, type_=BigInteger, unique=True)
 
 
-def _values(ids: Any, dialect: str) -> Any:
-    """A column of the ids, one bound parameter in all."""
-    if dialect == 'sqlite':
-        param = bindparam('ids', json.dumps(list(ids)), type_=Text, unique=True)
-        return func.json_each(param).table_valued('value').c.value
-    array = bindparam('ids', list(ids), type_=ARRAY(BigInteger), unique=True)
-    return func.unnest(cast(array, ARRAY(BigInteger))).table_valued(
-        column('value', BigInteger)).render_derived().c.value
+def _listed(ids: Any) -> Any:
+    """SQLite: a query for the ids, one bound parameter in all."""
+    param = bindparam('ids', json.dumps(list(ids)), type_=Text, unique=True)
+    return select(func.json_each(param).table_valued('value').c.value)
+
+
+def _array(ids: Any, own: ColumnElement[Any]) -> Any:
+    """PostgreSQL: the ids as one array parameter, in the type of the column it is compared with.
+
+    Ids that do not fit a 4-byte column are never dropped: the array is then ``bigint[]``, which
+    is slower and right even if the column is wider than its declaration says."""
+    values = list(ids)
+    kind = _plain_type(own.type.dialect_impl(postgresql.dialect()))
+    narrow = not isinstance(kind, BigInteger) and max(values, default=0) <= _MAX_INTEGER
+    array: Any = ARRAY(Integer if narrow else BigInteger)
+    return cast(bindparam('ids', values, type_=array, unique=True), array)
+
+
+def _plain_type(kind: Any) -> Any:
+    while isinstance(kind, TypeDecorator):
+        kind = kind.impl_instance
+    return kind
 
 
 def _own_column(own: Any, wanted: type, what: str, remedy: str) -> ColumnElement[Any]:
@@ -184,12 +214,13 @@ def _own_column(own: Any, wanted: type, what: str, remedy: str) -> ColumnElement
         own = own.__clause_element__()
     if not isinstance(own, ColumnElement):
         raise TypeError(f'{what} must be a SQLAlchemy column, such as Ticket.key, not {own!r}')
-    kind: Any = own.type
-    while isinstance(kind, TypeDecorator):
-        kind = kind.impl_instance
-    if not isinstance(kind, wanted):
+    if not isinstance(_plain_type(own.type), wanted):
         raise TypeError(f'{what} must have a {wanted.__name__} type, not {own.type!r}; {remedy}')
     for part in iterate(own):
+        # ``type_coerce`` changes the type in Python only; the database compares as before.
+        if isinstance(part, TypeCoerce) and not isinstance(_plain_type(part.clause.type), wanted):
+            raise TypeError(f'{what}: type_coerce does not convert {part.clause.type!r} in the '
+                            f'database; {remedy}')
         if isinstance(part, TextClause) or (isinstance(part, ColumnClause)
                                             and part.table is None):
             raise ValueError(f'{what} must name its table: use Ticket.key or table.c.key, not '

@@ -26,8 +26,7 @@ counts are SQLite's; PostgreSQL was red too, except where noted.
   ``assert "x' OR '1'='1" not in 's1_app."key...ration = ?))'``
 * S11 Q library ordinals accepted by the integer clause -> ``1 failed, 99 passed``
 * S12 Q ``covers_all`` ignored -> ``20 failed, 80 passed``
-* S13 Q ids sent as a 4-byte array -> PostgreSQL ``2 failed, 65 passed``; green on SQLite, which
-  has no such type
+* S13 replaced by S23
 * S14 L an excluded name without an id only listed -> ``4 failed, 96 passed``, ``DID NOT RAISE``
 * S15 L two names on one id accepted -> ``2 failed, 98 passed``
 * S16 L generation read by its own statement -> ``2 failed, 98 passed``, ``assert 2 == 1``
@@ -35,6 +34,24 @@ counts are SQLite's; PostgreSQL was red too, except where noted.
 * S18 L ``SetOps`` imported at the top -> ``1 failed, 99 passed``, ``At index 1 diff:
   'zanzibar._autoflush' != 'zanzibar.bitmap_lookup'``
 * S19 L ``True`` taken as id 1 -> ``1 failed, 99 passed``, ``DID NOT RAISE TypeError``
+
+Second round, after a review (2026-12-23). Controls: SQLite ``119 passed``, PostgreSQL 16
+``80 passed``. All edits are in ``bitmap_sql.py``.
+
+* S20 the PostgreSQL join compares with ``unnest`` -> PostgreSQL ``2 failed, 78 passed``,
+  ``(psycopg2.errors.QueryCanceled) canceling statement due to statement timeout``; SQLite does
+  not use that code. Without the test's ``ANALYZE`` this stayed green.
+* S21 the PostgreSQL integer clause compares with ``unnest`` -> PostgreSQL ``4 failed, 76 passed``,
+  the same error
+* S22 the array is always ``bigint[]`` -> SQLite ``1 failed, 118 passed``, ``assert ('AS INTEGER[])'
+  in ...``; PostgreSQL ``3 failed, 77 passed``, two of them the timeout
+* S23 the array is always ``integer[]`` -> SQLite ``4 failed, 115 passed``, ``assert ('AS BIGINT[])'
+  in ...``; PostgreSQL ``6 failed, 74 passed``, two of them ``NumericValueOutOfRange) integer out of
+  range``
+* S24 ``integer[]`` for a bigint column when the ids fit -> SQLite ``3 failed, 116 passed``,
+  PostgreSQL ``3 failed, 77 passed``, ``assert ('AS BIGINT[])' in ...``
+* S25 ``type_coerce`` accepted -> SQLite ``3 failed, 116 passed``, PostgreSQL ``3 failed, 77
+  passed``, ``DID NOT RAISE TypeError``
 """
 from __future__ import annotations
 
@@ -50,7 +67,9 @@ import pytest
 from pyroaring import BitMap
 from sqlalchemy import (BigInteger, Column, Integer, MetaData, String, Table,
                         UniqueConstraint, cast, column, event,
-                        func, insert, inspect, literal_column, select, text, update)
+                        func, insert, inspect, literal_column, or_, select, text,
+                        type_coerce, update)
+from sqlalchemy.dialects import postgresql
 from sqlmodel import create_engine
 
 from tests.dbengine import rdbms_dsn, shared_engine
@@ -231,6 +250,9 @@ def test_join_works_with_a_backends_own_tables(conn):
     (column('name', String), ValueError, 'must name its table'),
     (literal_column('name', String), ValueError, 'must name its table'),
     (func.lower(column('name', String), type_=String), ValueError, 'must name its table'),
+    # changes the type in Python only, so the comparison with '007' is one of numbers again
+    (type_coerce(APP.c.id, String), TypeError, 'type_coerce does not convert'),
+    (type_coerce(APP.c.id, String).label('k'), TypeError, 'type_coerce does not convert'),
 ])
 def test_join_refuses_a_column_it_cannot_compare(bad, error, match):
     with pytest.raises(error, match=match):
@@ -280,6 +302,66 @@ def test_forty_thousand_ids_and_names(conn, start_from):
     assert conn.scalar(select(func.count()).where(allowed_ids_clause(APP.c.num, own, conn))) == n - 1
 
 
+@pytest.mark.parametrize('covers_all', [False, True])
+@pytest.mark.parametrize('form', ['name', 'integer', 'bigint'])
+def test_a_large_answer_combined_with_or(conn, form, covers_all):
+    """OR stops PostgreSQL from joining, so it tests row by row; reading the whole list for each
+    of the 100,000 rows takes far longer than the limit, which is well above the second or two
+    of the hashed form."""
+    n = 100_000
+    if conn.dialect.name == 'postgresql':
+        # The smallest memory a hash may use: other plans then turn slow at this size already.
+        conn.exec_driver_sql("SET LOCAL work_mem = '64kB'")
+        conn.exec_driver_sql("SET LOCAL statement_timeout = '20s'")
+        numbers = f'generate_series(0, {n - 1}) AS t(i)'
+    else:
+        numbers = (f'(WITH RECURSIVE t(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM t '
+                   f'WHERE i < {n - 1}) SELECT i FROM t) AS t')
+    conn.exec_driver_sql(f"INSERT INTO s1_map (store_id, type, name, ordinal) "
+                         f"SELECT 's', 'big', 'B-' || i, i FROM {numbers}")
+    conn.exec_driver_sql(f"INSERT INTO s1_app (id, key, num) "
+                         f"SELECT 100 + i, 'B-' || i, 100 + i FROM {numbers}")
+    if conn.dialect.name == 'postgresql':
+        # Without statistics it takes the map for small and picks a plan that is fast by luck.
+        conn.exec_driver_sql('ANALYZE s1_map, s1_app')
+    first, column_ = (0, APP.c.key) if form == 'name' else (
+        100, APP.c.id if form == 'integer' else APP.c.num)
+    ids = range(first, first + n - 1000)
+    kw = {'covers_all': True, 'excluded': ids} if covers_all else {}
+    named = [] if covers_all else ids
+    if form == 'name':
+        clause = join_allowed(column_, BitmapLookup.from_ids(
+            named, RoaringSets, scope=OrdinalScope(ID_MAP, 's', 'big', GENERATION), **kw), conn)
+    else:
+        clause = allowed_ids_clause(column_, BitmapLookup.from_ids(
+            named, RoaringSets, space='n', **kw), conn)
+    # rows B-0 (allowed, or excluded) and B-99999 (the other way round) are public
+    query = select(func.count()).where(APP.c.id >= 100,
+                                       or_(clause, APP.c.key.in_(['B-0', f'B-{n - 1}'])))
+    assert conn.scalar(query) == (1001 if covers_all else n - 1000 + 1)
+
+
+@pytest.mark.parametrize('declared, largest, want', [
+    (Integer(), 2**31 - 1, 'INTEGER[]'), (Integer(), 2**31, 'BIGINT[]'),
+    (BigInteger(), 5, 'BIGINT[]'),
+    (BigInteger().with_variant(Integer, 'sqlite'), 5, 'BIGINT[]'),
+    (Integer().with_variant(BigInteger, 'postgresql'), 5, 'BIGINT[]'),
+], ids=str)
+def test_postgresql_gets_the_ids_in_the_type_of_the_column(declared, largest, want):
+    """It hashes the array only then, and otherwise reads it in full for every row."""
+    meta = MetaData()
+    entities = Table('m', meta, *(Column(c, String) for c in ('store_id', 'type', 'name')),
+                     Column('ordinal', declared))
+    scope = OrdinalScope(IdMapTable(entities, GENS), 's', 'ticket', 1)
+    for clause in (
+            join_allowed(APP.c.key, BitmapLookup.from_ids([0, largest], RoaringSets, scope=scope),
+                         'postgresql'),
+            allowed_ids_clause(entities.c.ordinal, BitmapLookup.from_ids(
+                [0, largest], RoaringSets, space='n'), 'postgresql')):
+        sql = str(clause.compile(dialect=postgresql.dialect()))
+        assert f'AS {want})' in sql and sql.count('[]') == sql.count(want)
+
+
 @START
 @pytest.mark.parametrize('hostile', HOSTILE)
 def test_names_store_and_type_never_reach_the_sql_text(conn, start_from, hostile):
@@ -302,6 +384,8 @@ def test_integer_clause(conn, ops):
     ids = [MAX_ID, MAX_ID - 3]
     named = BitmapLookup.from_ids(ids, ops, space='nums')
     assert _keys(conn, allowed_ids_clause(APP.c.num, named, conn)) == {'T-1', '007'}
+    # ids too large for a 4-byte column match nothing there, and are no error
+    assert _keys(conn, allowed_ids_clause(APP.c.id, named, conn)) == set()
     small = BitmapLookup.from_ids([0, 3], ops, space='rows')
     assert _keys(conn, allowed_ids_clause(APP.c.id, small, conn)) == {'T-1', '007'}
     rest = BitmapLookup.from_ids([5], ops, space='nums', covers_all=True, excluded=ids)
@@ -323,6 +407,8 @@ def test_each_form_refuses_the_other_kind_of_ids():
     own = BitmapLookup.from_ids([0], PySets, space='nums')
     with pytest.raises(TypeError, match='must have a Integer type'):
         allowed_ids_clause(APP.c.key, own, 'sqlite')
+    with pytest.raises(TypeError, match='type_coerce does not convert'):
+        allowed_ids_clause(type_coerce(APP.c.key, Integer), own, 'sqlite')
     with pytest.raises(ValueError, match='must name its table'):
         allowed_ids_clause(column('value', Integer), own, 'postgresql')
 

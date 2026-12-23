@@ -57,9 +57,16 @@ class IdMapTable:
     ``(store_id, type, name)`` and on ``(store_id, type, ordinal)``. Both constraints are also
     the indexes the queries need. ``generations`` has ``store_id`` (unique) and ``generation``.
 
-    What the owner of the tables must keep true, since a query trusts it: within one generation
-    an ordinal is never given to a second name, and a generation number is never used twice
-    (draw it at random, do not count).
+    What the owner of the tables must keep true, since a query trusts it and cannot check it:
+
+    * Within one generation a name keeps its row and its ordinal. Never delete a row, also not
+      when the last tuple that mentions the name is gone, and never give the name another
+      ordinal. An answer with ``covers_all`` names the refused objects by ordinal: without its
+      row, a refused object looks like one the library has never heard of, and is SHOWN.
+    * Within one generation an ordinal is never given to a second name.
+    * A generation number is never used twice (draw it at random, do not count).
+
+    To drop rows or number afresh, start a new generation in the same transaction.
     """
     entities: FromClause
     generations: FromClause
