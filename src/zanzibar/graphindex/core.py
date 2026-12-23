@@ -275,32 +275,52 @@ def try_row_write_lock(session: Session, lock_select, lock_update, *,
 
     Nothing is flushed first, since a flush can wait for a lock. An error that is not "busy"
     (a read-only server or file) is raised. Not covered: an engine whose ``begin`` listener
-    sends ``BEGIN IMMEDIATE`` takes the lock, and waits for it, before this is asked."""
+    sends ``BEGIN IMMEDIATE`` takes the lock, and waits for it, before this is asked.
+
+    A connection in autocommit mode is refused with ``WriteLockUnsafe`` once it was asked: it
+    drops the lock at the end of the statement that takes it."""
     # Provenance: docs/roaring-build-plan-2026-12-23.md stage S2; pinned by
     # tests/test_roaring_seams.py.
     if not is_sqlite(session):
         with session.no_autoflush:
-            return session.execute(
+            given = session.execute(
                 lock_select.with_for_update(read=shared, skip_locked=True)).first() is not None
+        raw = session.connection().connection.driver_connection
+        # Asked of the driver, after the lock: 0 is "idle" in psycopg2 and psycopg.
+        if getattr(getattr(raw, 'info', None), 'transaction_status', None) == 0:
+            raise WriteLockUnsafe(
+                "this connection is in autocommit mode, so the row lock was released the "
+                "moment it was taken. Open the engine without isolation_level='AUTOCOMMIT' "
+                "and leave the driver connection's own autocommit off.")
+        return given
     conn = session.connection()
-    # The memo is out while the timeout is 0: if an interrupt cuts the restore off, the next
-    # ``_ensure_sqlite_busy_timeout`` on this pooled connection looks, and raises it again.
+    # The memo is out while the timeout is 0: if two interrupts cut both restores off, the
+    # next ``_ensure_sqlite_busy_timeout`` on this pooled connection looks, and raises it
+    # again. Until then a read on that connection does not wait for a lock.
     memo = conn.info.pop(_BUSY_TIMEOUT_MEMO, None)
     before = int(conn.exec_driver_sql('PRAGMA busy_timeout').scalar() or 0)
-    try:
-        conn.exec_driver_sql('PRAGMA busy_timeout=0')
-        with session.no_autoflush:
-            found = cast(CursorResult, session.execute(
-                lock_update.execution_options(synchronize_session=False))).rowcount > 0
-    except OperationalError as exc:
-        if not _sqlite_busy(exc):
-            raise
-        return False
-    finally:
+
+    def restore() -> None:
         if not (conn.closed or conn.invalidated):       # else the driver connection is gone
             conn.exec_driver_sql(f'PRAGMA busy_timeout={before}')
             if memo is not None:
                 conn.info[_BUSY_TIMEOUT_MEMO] = memo
+
+    try:
+        try:
+            conn.exec_driver_sql('PRAGMA busy_timeout=0')
+            with session.no_autoflush:
+                found = cast(CursorResult, session.execute(
+                    lock_update.execution_options(synchronize_session=False))).rowcount > 0
+        except OperationalError as exc:
+            if not _sqlite_busy(exc):
+                raise
+            return False
+        finally:
+            restore()
+    except BaseException:
+        restore()                       # an interrupt may have cut the first one off
+        raise
     assert_write_lock_effective(session)
     return found
 
@@ -335,6 +355,8 @@ def side_session(session: Session) -> Iterator[Session | None]:
         return
     if engine.dialect.name != 'sqlite':
         engine = engine.execution_options(isolation_level='READ COMMITTED')
+        # This one level may stay on a pooled connection if an interrupt lands inside
+        # SQLAlchemy's own set-and-undo. It is the level every session here must have.
     with Session(engine) as side:
         yield side
 

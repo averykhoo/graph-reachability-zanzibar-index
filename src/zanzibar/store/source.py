@@ -171,7 +171,11 @@ def refuse_autocommit(session: Session) -> None:
     """Raise ``WriteLockUnsafe`` when the session's database connection is in autocommit
     mode (every database). Setting the driver to autocommit and sending ``BEGIN`` from a
     ``begin`` listener is a real transaction, and passes."""
-    if autocommits(driver_connection(session)):
+    _refuse_autocommit(driver_connection(session))
+
+
+def _refuse_autocommit(raw: Any) -> None:
+    if autocommits(raw):
         # Provenance: TK-341. ``Store`` refused this on SQLite only (ZT-P1-4), and
         # ``TupleSource`` not at all.
         raise WriteLockUnsafe(
@@ -237,8 +241,10 @@ def snapshot_read(session: Session) -> Iterator[Session]:
     writer's commit waits for the read to end.
 
     SQLite in memory has one connection and no other writer, so ``session`` itself is yielded
-    there. Any other session with no second connection (``side_engine``) is refused with
-    ``UnsafeIsolationLevel``.
+    there. (A shared-cache memory database does have others. That is seen in the engine's URL
+    only: do not open one through ``creator``.) Any other session with no second connection
+    (``side_engine``) is refused with ``UnsafeIsolationLevel``, and a connection in autocommit
+    mode with ``WriteLockUnsafe``.
 
     Never tail the log or advance a watermark in here: judge the lag, and catch up elsewhere.
     ``assert_read_isolation`` refuses this session on PostgreSQL."""
@@ -258,7 +264,15 @@ def snapshot_read(session: Session) -> Iterator[Session]:
     sqlite = engine.dialect.name == 'sqlite'
     with engine.connect() as conn:
         if not sqlite:
-            conn.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True)
+            # For this transaction only. ``execution_options(isolation_level=...)`` sets the
+            # pooled driver connection, and an interrupt before SQLAlchemy has noted the undo
+            # would leave its next user at REPEATABLE READ: a stale ALLOW. A listener on the
+            # Connection runs before the engine's own, one of which may send a query, and
+            # after a query PostgreSQL refuses the level.
+            @event.listens_for(conn, 'begin')
+            def pin(_conn: Any) -> None:
+                _refuse_autocommit(conn.connection.driver_connection)
+                conn.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         snapshot = conn.begin()                             # closing ``conn`` rolls it back
         with Session(bind=conn) as side:
             refuse_autocommit(side)

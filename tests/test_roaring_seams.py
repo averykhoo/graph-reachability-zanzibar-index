@@ -9,8 +9,9 @@ mode, and in WAL mode with the ``BEGIN`` listener the docs recommend. PostgreSQL
 own ``busy_timeout`` at the moment of the statement, and on the server off a
 ``lock_timeout`` that turns any wait into an error.
 
-Sabotage evidence (2026-12-23, each alone in a copy of the tree; control ``79 passed`` on
-SQLite, ``31 passed`` on PostgreSQL 16). Counts are SQLite / PostgreSQL:
+Sabotage evidence (2026-12-23, each alone in a copy of the tree). Counts are SQLite /
+PostgreSQL 16. S1, S10, S11, S15 and S22 to S26: control ``90 passed`` / ``36 passed``. The
+others were run before S22 to S26 were added: control ``79 passed`` / ``31 passed``.
 
     S1  READ COMMITTED on the server, no BEGIN on SQLite -> 4 / 4 failed:
           assert True is False              (the false ALLOW of the schedule)
@@ -28,7 +29,7 @@ SQLite, ``31 passed`` on PostgreSQL 16). Counts are SQLite / PostgreSQL:
     S9  the question waits -> 3 failed (without ``wal-begin``, whose timeout is 60 s) / 5 failed:
           assert [3000] == [0]
           (psycopg2.errors.LockNotAvailable) canceling statement due to lock timeout
-    S10 the timeout is not put back -> 2 / 2 failed: assert 0 == 3000
+    S10 the timeout is not put back -> 4 / 4 failed: assert 0 == 3000
     S11 the memo stays while the timeout is 0 -> 1 / 1 failed: assert [0] == [10000]
     S12 a missing row counts as locked -> 3 / 5 failed: AssertionError: assert True is False
     S13 pending rows are flushed first -> 3 / 1 failed:
@@ -43,13 +44,25 @@ SQLite, ``31 passed`` on PostgreSQL 16). Counts are SQLite / PostgreSQL:
           assert frozenset({'R...ATABLE READ'}) == {'READ COMMITTED'}
     S21 read-only by ``PRAGMA query_only``, not undone -> 12 failed / green:
           (sqlite3.OperationalError) attempt to write a readonly database
-    S22 ``snapshot_read`` on an autocommit engine -> 1 failed / green: DID NOT RAISE WriteLockUnsafe
+    S22 ``snapshot_read`` does not look at autocommit: its check for SQLite out -> 1 failed /
+          green, the one for PostgreSQL out -> green / 1 failed: DID NOT RAISE WriteLockUnsafe
+    S23 the level set by ``execution_options`` on the pooled connection -> green (no levels
+          there) / 3 failed, by ``PYTHONHASHSEED`` 0 or 1:
+          AssertionError: assert (34, ['read committed', 'on']) == (34, ['read c...tted', 'off'])
+          AssertionError: assert (42, ['repeat...read', 'off']) == (42, ['read c...tted', 'off'])
+    S24 the level sent after the engine's own ``begin`` listener -> green / 1 failed:
+          SET TRANSACTION ISOLATION LEVEL must be called before any query
+    S25 the lock in autocommit on the server is believed -> green / 1 failed:
+          Failed: DID NOT RAISE WriteLockUnsafe
+    S26 the timeout is put back once, not again after an interrupt -> 2 / 2 failed:
+          assert (17, 0) == (17, 3000)
 """
 # docs/roaring-build-plan-2026-12-23.md stage S2; docs/tk332-finish-plan-2026-12-23.md P7, D5, D6;
 # docs/tk335-roaring-index-plan-2026-12-23.md 3.4.
 from __future__ import annotations
 
 import sqlite3
+import sys
 
 import pytest
 from sqlalchemy import Column, Connection, Integer, MetaData, String, Table, event, insert, text
@@ -301,22 +314,131 @@ def test_the_block_cannot_move_to_a_second_state(engine):
 
 
 def test_an_engine_in_autocommit(tmp_path):
-    """PostgreSQL: the snapshot sets its own level. SQLite: refused, as every writer is."""
-    if SERVER:
-        engine = server_engine(clean=True, isolation_level='AUTOCOMMIT')
-        with Session(engine) as s, snapshot_read(s) as snap:
-            assert snap.connection().get_isolation_level() == 'REPEATABLE READ'
-            assert snap.execute(text('SHOW transaction_isolation')).scalar() == 'repeatable read'
-        with engine.connect() as c:
-            assert c.connection.driver_connection.autocommit is True
-        return
-    engine = _sqlite(tmp_path / 'a.db', 'WAL', isolation_level='AUTOCOMMIT')
+    """Refused, on both: there is no transaction to pin, and no lock outlives its statement.
+    Red for the lock on PostgreSQL when first asked: both sessions were told True."""
+    engine = (server_engine(clean=True, isolation_level='AUTOCOMMIT') if SERVER else
+              _sqlite(tmp_path / 'a.db', 'WAL', isolation_level='AUTOCOMMIT'))
     with Session(engine) as s:
-        with pytest.raises(WriteLockUnsafe):
+        s.add(IndexStore(id='s'))
+        s.commit()
+        with pytest.raises(WriteLockUnsafe, match='autocommit'):
             with snapshot_read(s):
                 pass
-        with side_session(s) as side, pytest.raises(WriteLockUnsafe):
-            try_row_write_lock(side, *store_lock_statements('s'))
+        assert not s.in_transaction()
+        with pytest.raises(WriteLockUnsafe, match='autocommit'):
+            try_row_write_lock(s, *store_lock_statements('s'))
+        s.rollback()
+        with side_session(s) as side:
+            if SERVER:                          # it sets its own level, so the lock is real
+                assert try_row_write_lock(side, *store_lock_statements('s'))
+                with side_session(s) as other:
+                    assert not try_row_write_lock(other, *store_lock_statements('s'))
+            else:
+                with pytest.raises(WriteLockUnsafe):
+                    try_row_write_lock(side, *store_lock_statements('s'))
+
+
+def test_an_engine_whose_begin_listener_sends_a_query(engine):
+    """Row-security settings are often sent so. PostgreSQL takes a level before the first query
+    only, so the snapshot's own statement has to come before the listener's."""
+    event.listen(engine, 'begin', lambda conn: conn.exec_driver_sql('SELECT 1'))
+    with Session(engine) as s, snapshot_read(s) as snap:
+        assert _app(snap) == []
+        if SERVER:
+            assert snap.execute(text('SHOW transaction_isolation')).scalar() == 'repeatable read'
+
+
+def test_a_driver_in_autocommit_with_begin_in_a_listener(engine):
+    """SQLite: a real transaction, so a snapshot. PostgreSQL: the level would have to go between
+    that ``BEGIN`` and the first query, so this is refused, and never ignored."""
+    @event.listens_for(engine, 'connect')
+    def _off(raw, _rec):
+        if SERVER:
+            raw.autocommit = True
+        else:
+            raw.isolation_level = None
+    if engine.mode != 'wal-begin':
+        event.listen(engine, 'begin', lambda conn: conn.exec_driver_sql('BEGIN'))
+    engine.dispose()
+    with Session(engine) as s:
+        if SERVER:
+            with pytest.raises(WriteLockUnsafe), snapshot_read(s):
+                pass
+        else:
+            with snapshot_read(s) as snap:
+                assert _raw(snap).in_transaction
+
+
+class CutAt:
+    """One ``KeyboardInterrupt`` at the ``n``-th line run by ``files``. ``done``: it was thrown."""
+
+    def __init__(self, n, *files):
+        self.left, self.files, self.done = n, files, False
+
+    def _line(self, frame, kind, _arg):
+        if kind == 'line' and not self.done:
+            self.left -= 1
+            if self.left < 0:
+                self.done = True
+                raise KeyboardInterrupt
+        return self._line
+
+    def _call(self, frame, _kind, _arg):
+        return self._line if frame.f_code.co_filename.endswith(self.files) else None
+
+    def __enter__(self):
+        self.before = sys.gettrace()
+        sys.settrace(self._call)
+        return self
+
+    def __exit__(self, *_exc):
+        sys.settrace(self.before)
+
+
+def _every_cut(step, *files, budget=2000):
+    """``step(cut)`` once per line of ``files`` it runs, until none is left to cut."""
+    for n in range(budget):
+        cut = CutAt(n, *files)
+        try:
+            step(cut)
+        except KeyboardInterrupt:
+            pass
+        if not cut.done:
+            return n
+        yield n
+    raise AssertionError('never ran to its end')
+
+
+# SQLAlchemy throws a connection away by raising in a finalizer now and then
+@pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')
+def test_an_interrupt_anywhere_in_a_snapshot_leaves_no_level_behind(engine):
+    """The next user of the pooled connection runs at READ COMMITTED and can write.
+
+    The cut goes in at every line of ``source.py`` and of the SQLAlchemy code that sets and
+    undoes a connection's options, the two setters included. A level left behind is a stale
+    ALLOW: a ``TupleSource`` already open does not look again."""
+    engine.dispose()
+    cuts = 0
+
+    def step(cut):
+        with Session(engine) as s, cut, snapshot_read(s) as snap:
+            snap.connection()
+    for n in _every_cut(step, 'store/source.py', 'engine/default.py', 'psycopg2.py',
+                        '_psycopg_common.py', 'engine/characteristics.py'):
+        cuts += 1
+        with Session(engine) as s:
+            raw = _raw(s)
+            if SERVER:
+                seen = [s.execute(text(f'SHOW {q}')).scalar()
+                        for q in ('transaction_isolation', 'transaction_read_only')]
+                assert (n, seen) == (n, ['read committed', 'off'])
+                assert raw.readonly in (None, False)
+            else:
+                s.rollback()
+                assert (n, raw.in_transaction) == (n, False)
+            _note(s, n)
+            s.rollback()
+    assert cuts > 30
 
 
 # --------------------------------------------------------------------------- #
@@ -578,7 +700,30 @@ def test_the_timeout_is_put_back(sqlite_file):
         assert _timeout(_raw(b)) == before
 
 
-def test_an_interrupted_restore_is_repaired_by_the_next_write(sqlite_file, monkeypatch):
+@pytest.mark.parametrize('busy', [False, True])
+@pytest.mark.filterwarnings('ignore::pytest.PytestUnraisableExceptionWarning')
+def test_one_interrupt_anywhere_leaves_the_timeout_as_it_was(sqlite_file, busy):
+    """The cut goes in at every line of ``core.py``. A timeout left at 0 would make the next
+    reader on that connection fail at once with "database is locked"."""
+    engine, _ = sqlite_file
+    cuts = 0
+    with Session(engine) as holder, Session(engine) as s:
+        if busy:
+            assert try_row_write_lock(holder, *store_lock_statements('s'))
+        ask = store_lock_statements('s')
+
+        def step(cut):
+            with cut:
+                assert try_row_write_lock(s, *ask) is not busy
+        for n in _every_cut(step, 'graphindex/core.py'):
+            cuts += 1
+            s.rollback()
+            assert (n, _timeout(_raw(s))) == (n, 3000)
+            s.rollback()
+    assert cuts > 20
+
+
+def test_two_interrupted_restores_are_repaired_by_the_next_write(sqlite_file, monkeypatch):
     engine, spy = sqlite_file
     with Session(engine) as s:
         take_row_write_lock(s, *store_lock_statements('s'))     # fills the memo
@@ -593,7 +738,7 @@ def test_an_interrupted_restore_is_repaired_by_the_next_write(sqlite_file, monke
             patch.setattr(Connection, 'exec_driver_sql', cut)
             with pytest.raises(KeyboardInterrupt):
                 try_row_write_lock(s, *store_lock_statements('s'))
-        assert _timeout(_raw(s)) == 0                           # the restore was cut off
+        assert _timeout(_raw(s)) == 0                           # both restores were cut off
         s.rollback()
         spy.timeouts.clear()
         take_row_write_lock(s, *store_lock_statements('s'))
