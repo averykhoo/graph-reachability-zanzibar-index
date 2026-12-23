@@ -56,3 +56,11 @@ Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bi
   "When you're done and pushed then go get the roaring engine and index done, use ultracode"
 
   Reading (agent's, PROVISIONAL): after the 0.1.4 work is finished and pushed on the session branch, finish both roaring pieces by multi-agent workflow. "Engine" = the third backend (TK-333 full-size probe, TK-332 remaining stages, TK-334 benchmark). "Index" = roaring bitmaps on the graph index: the per-subject bitmap kept in the database (TK-335) and the counted closure (TK-345), whose own go / no-go measurement comes first. Not read as permission to publish, to move master, or to put either piece in 0.1.4. Read-only design runs before the push; builds and timings after it.
+
+- **2026-12-23a (claude-code/cloud):** Owner, 2026-12-23, verbatim, answering two questions (what identifies a ticket or page in the app; may PostgreSQL install `pg_roaringbitmap`):
+
+  "Even if the keys are numbers I don't think they are necessarily sequential since things get deleted or moved so let's assume it's stringy
+
+  Hmmm let's assume not and let's also try to build this for SQLite which I assume doesn't have a roaring plugin"
+
+  Reading (agent's, PROVISIONAL): object keys are strings, always; no use of the key's shape or order. No database extension on either database. SQLite is a full target of the roaring engine and index, not only a test database. So the map from key to bitmap number is the library's own on both backends, and SQL filtering by the app's string key must work with nothing installed. `pg_roaringbitmap` support is dropped from the plan.
