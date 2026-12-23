@@ -25,17 +25,27 @@ Measurements (design section 9; the numbers the coordinator takes on an IDLE lap
       candidates; candidates into a family with no row at all are counted apart), store QUERIES issued per round of
       the evaluation (a recursive family is queried once per round, so ``families_touched`` is not a scan count), and
       RANGE RUNS (maximal runs of consecutive ordinals = the range scans that fetch exactly those keys). With m7 in the
-      same process the row also carries the predicted fetch time = counts x m7 costs.
+      same process the row also carries the predicted fetch time = counts x m7 costs. RANGE RUNS ARE COUNTED PER ROUND (a
+      round's keys are not known until the previous round answered), never merged across rounds; the per-round figures
+      (``range_runs_per_round``, ``keys_hit_per_round``, ``keys_no_row_per_round``, ``queries_per_round``) are in the row.
   m4  distinct object-side L0 keys / object nodes one pointwise ``check`` touches (the cone); x m7 point cost if m7 ran
   m5  pin cost of every routine write of tk314 table 3.3 that applies (jira: add issue, set security level, add project
       role member; confluence: restrict a leaf page, restrict the root of the largest subtree, remove a space role
       group, add a user to a top / leaf group), with the top relation pinned: the design's affected set S_aff (6.3,
       computed object-bound BEFORE and AFTER the write) beside the subjects whose pin actually changed, the containers
       and bytes rewritten, and the time to find S_aff, re-evaluate ALL of S_aff (or a stated random sample, mean
-      extrapolated and labelled) and compare/serialize: ``write_total_s``
+      extrapolated and labelled) and compare/serialize: ``write_in_memory_s``. ``write_total_s`` ADDS, as separate labelled
+      parts, the PREDICTED storage reads of each re-evaluated subject (``pred_storage_reads_s``, its tracked lookup x m7),
+      the PREDICTED pin row writes (``pred_storage_writes_pin_s``: changed containers as rows, m7 per-row write cost; the
+      whole-row alternative is beside it) and the L0 tuple rows (2 per written tuple); None without m7 in the process.
+      ``design_side`` says which side the design evaluates the write on; for 'object' the time is an UPPER BOUND.
+      ``--m5-users N`` is a SEEDED RANDOM sample: every row carries ``pin_population`` and the ``*_est_all_users`` figures
+      (user part x U/N, the ghost exact); a verdict is refused from a sampled population (same for ``--m6-users``).
   m6  total bytes of the pin ``F[s][top relation]`` over the subjects, run-optimised
   m7  the SQLite cost the m3 counts are multiplied by: point get that finds a row, point get that finds none, range scan
-      fixed + per-row (OLS fit), BitMap.deserialize per blob (OLS on size)
+      fixed + per-row (OLS fit), BitMap.deserialize per blob (OLS on size), INSERT OR REPLACE per row (OLS on size) and the
+      commit. The table is a seeded sample across ALL families, every star row included; the blob sizes of the sample are
+      reported beside those of the FULL population (``population_*`` vs ``sample_*``).
 Controls (a control that cannot fail proves nothing: each new one was seen red, output below):
   c1  answers equal ``SetEngine.lookup`` (every lookup subject) and the oracle (a sample); the pointwise ``check`` over
       the object-side rows equals membership in the subject-bound answer
@@ -43,21 +53,29 @@ Controls (a control that cannot fail proves nothing: each new one was seen red, 
   c3  timer control THROUGH the real M1 path (``timed_once``): a 10 ms sleep injected inside ``Evaluator.run`` reads >= 10 ms
   c4  container splitting, which needs > 65,536 ordinals: a synthetic world of 140,001 doc ordinals and three star writes
       (65535, 65536, 140000) must cost 3 containers, equal to roaring's own count and to an independent per-block size
-  c5  the M3 counters: a hand-derived synthetic world (hits 4, no-row 4, queries per round [1, 2, 2, 2], range runs 6) and
-      a dict-level recount of the rows found on the real world
+  c5  the M3 counters: a hand-derived synthetic world (hits 4, no-row 4, queries per round [1, 2, 2, 2], range runs per
+      round [1, 3, 2, 3] = 9), a second one for star rows and absent families (star row found 1, star lookup with no row 1,
+      lookup into a family with no row 1) and a dict-level recount of the rows found on the real world
   c6  the converse lemma of design 6.3 on every routine write: every subject whose pin changed is inside S_aff
-  c7  the m7 instrument: rows fetched through the m7 function decode to the L0 bitmaps; an injected delay is seen
+  c7  the m7 instrument: rows fetched through the m7 function decode to the L0 bitmaps; an injected delay is seen in the point
+      get and in the write; the cost table (sampled to at most half the rows) still holds every family and every star row
+  c8  the decision rules and the memory fit check on hand-made inputs (an upper bound is never NOT AFFORDABLE / KILL; a sampled
+      pin population is refused; estimate + floor against free memory)
 
 Decision rules, as this probe now reads them (``decision_rules`` row; a verdict only at f=1.0 with the modes it reads):
   R1 unpinned is enough: M1 + predicted M3 fetch < 0.25 s for the typical and heavy subjects.
-  R2 a pin is affordable: EVERY routine write (apply + find S_aff + re-evaluate S_aff + compare) under MAX_WRITE_S = 5 s,
+  R2 a pin is affordable: EVERY routine write (apply + find S_aff + re-evaluate S_aff + compare + predicted storage reads and
+     writes; an object-bound write is an UPPER BOUND, so AFFORDABLE or NOT DECIDED, never NOT AFFORDABLE) under MAX_WRITE_S = 5 s,
      the COORDINATOR'S PROVISIONAL choice (2026-12-23), and M6 under 4 GB. The old "under about 20,000 containers"
      half is retired (it cannot fire: dense ordinals give about 10 containers per pin row); containers are still reported.
   R3 THE KILL NUMBER: confluence f=1.0, typical user, page#can_view, M1 + predicted M3 > 0.5 s AND the write
      restrict_largest_subtree_root takes more than 5 s (provisional).
   R4 softer kill: jira heavy user M1 > 0.5 s.   R5: predicted check time above 2 ms means pin the userset layer (not a kill).
 
-Memory (REASONED from tk314 3.1 per-tuple peak / steady and the probe L0, +/- 30%; the probe prints ``memory_estimate`` and
+Memory: before the world is built the probe compares ``expected_peak_gb`` + ``--min-free-gb`` with free memory and stops (exit 3,
+``stopped_memory_floor`` row, phase before_seed_fit); while ``build_cell`` seeds, a watcher thread (``SeedWatch``) polls free memory
+and, under the floor, writes the row (phase during_seed), interrupts the main thread (exit 3) and ends the process itself if
+the main thread has not unwound in 30 s. (REASONED from tk314 3.1 per-tuple peak / steady and the probe L0, +/- 30%; the probe prints ``memory_estimate`` and
 its own ``peak_rss_mb``, and ``--min-free-gb G`` stops it cleanly with exit 3 and a ``stopped_memory_floor`` row):
   f=0.1: jira ~1.0 GB peak, confluence ~1.1 GB; f=1.0: jira ~9.5 GB, confluence ~10.1 GB (the engine's seed replay peak
   dominates; steady state with both L0 sides ~7 GB). If the allocator keeps the seed pages, add up to the L0 (~1.2-1.4 GB per side).
@@ -72,6 +90,20 @@ Observed red (f=0.001, literal; the control run with the sabotage named in --bre
   c6 --break m5-saff-drop-userset (confluence): remove_space_role_group {"containment_ok": false, "s_aff_total": 0, "changed": 34, "violations": 34}
   c6 --break m5-saff-drop-tupleset (jira):      add_issue {"containment_ok": false, "s_aff_total": 2, "changed": 1000, "violations": 998}
   c7 --break m7-deser-skipped:    [c7_m7_instrument] {"pass_": false, "rows_checked": 300, "rows_decoding_wrong": 300, ...}
+  Fix 2 (2026-12-23, f=0.001 unless said; literal, the control run with the sabotage named in --break):
+  c5 --break m3-star-hit-uncounted:   [c5_star_absent] {"pass_": false, "got": {"keys_hit": 1, "keys_looked_up_no_row": 1, "keys_looked_up_family_absent": 1, "star_rows": 0, ...} expected keys_hit 2, star_rows 1
+  c5 --break m3-star-miss-uncounted:  [c5_star_absent] {"pass_": false, "got": {"keys_hit": 2, "keys_looked_up_no_row": 0, ...} expected keys_looked_up_no_row 1
+  c5 --break m3-absent-uncounted:     [c5_star_absent] {"pass_": false, "got": {"keys_hit": 2, "keys_looked_up_no_row": 1, "keys_looked_up_family_absent": 0, ...} expected 1
+  c5 --break m3-rounds-merged:        [c5_synthetic] got "queries_per_round": [7], "range_runs": 6, "range_runs_per_round": [6] expected [1, 2, 2, 2], 9, [1, 3, 2, 3]
+  c5 --break m3-miss-uncounted:       [c5_synthetic] got "keys_looked_up_no_row": 0, "range_runs": 6, "range_runs_per_round": [1, 2, 1, 2], "families_touched": 3 expected no_row 4, 9, [1, 3, 2, 3], 4
+  c7 --break m7-sample-first:         [c7_m7_instrument] {"pass_": false, ..., "sample_covers_all_families": false, "non_vacuous": true, "population_rows": 2928, ...}
+  c7 --break m7-write-timer-after:    [c7_m7_instrument] {"pass_": false, ..., "injected_write_delay_seen": false, "write_mean_us_plain": 0.1, "write_mean_us_slept": 1.7, ...}
+  c8 --break rule-bound-as-exact:     [c8_rules_and_fit] {"pass_": false, "cases": 17, "failing": [{"case": "r2 object-bound over", "got": "NOT AFFORDABLE", "expected": "NOT DECIDED"}, {"case": "r2 mixed, object over + subject under", "got": "NOT AFFORDABLE", ...}, {"case": "r3 slow, object-bound write over", "got": "KILL", ...}]}
+  c8 --break rule-sampled-ignored:    [c8_rules_and_fit] {"pass_": false, "cases": 17, "failing": [{"case": "r2 sampled pins", "got": "AFFORDABLE", "expected": "NOT EVALUABLE"}]}
+  c8 --break memfit-ignored:          [c8_rules_and_fit] {"pass_": false, "cases": 17, "failing": [{"case": "fit: 7 free, 5 est + 3 floor", "got": false, "expected": true}, {"case": "fit: 4 free, 5 est, floor off", "got": false, "expected": true}]}
+  fit stop, f=0.01, --min-free-gb 6.51 with 6.60 GB free: [stopped_memory_floor] {"phase": "before_seed_fit", "free_gb": 6.6, "floor_gb": 6.51, ..., "need_gb": 6.74, "estimate_gb": 0.23} rc=3 (no world built)
+  same + --break memfit-ignored:  seeds, then the watcher: [stopped_memory_floor] {"phase": "during_seed", "free_gb": 6.48, "floor_gb": 6.51, "estimate_gb": 0.23, ..., "clean": true} rc=3
+  Rows of the old sabotages keep the literal output above; m3-miss-uncounted's and m3-rounds-merged's expected numbers changed to the per-round ones.
   --min-free-gb 9999:             [stopped_memory_floor] {"phase": "before_world", "free_gb": 6.03, "floor_gb": 9999.0, "clean": true} rc=3
   ... --break memfloor-ignored:   no stop, [done] rc=0 (the guard is what stopped it)
 
@@ -93,6 +125,8 @@ import random
 import sqlite3
 import statistics
 import sys
+import threading
+import _thread
 import time
 from datetime import date
 from pathlib import Path
@@ -126,9 +160,10 @@ def broken(name: str) -> bool:
 # ---------------------------------------------------------------------------
 
 class MemoryFloorStop(Exception):
-    def __init__(self, phase: str, free_gb: float, floor_gb: float):
-        super().__init__(f'free memory {free_gb:.2f} GB under the floor {floor_gb:.2f} GB at {phase}')
-        self.phase, self.free_gb, self.floor_gb = phase, free_gb, floor_gb
+    def __init__(self, phase: str, free_gb: float, floor_gb: float, need_gb: float | None = None, estimate_gb: float | None = None):
+        super().__init__(f'free memory {free_gb:.2f} GB under the floor {floor_gb:.2f} GB at {phase}'
+                         + (f' (estimate {estimate_gb:.2f} GB + floor = need {need_gb:.2f} GB)' if need_gb is not None else ''))
+        self.phase, self.free_gb, self.floor_gb, self.need_gb, self.estimate_gb = phase, free_gb, floor_gb, need_gb, estimate_gb
 
 
 def free_gb() -> float | None:
@@ -177,8 +212,57 @@ class MemGuard:
         if f < self.floor_gb and not broken('memfloor-ignored'):
             raise MemoryFloorStop(phase, f, self.floor_gb)
 
+    def check_fit(self, phase: str, estimate_gb: float, free: float | None = None) -> None:
+        """Before seeding: the memory ESTIMATE plus the floor must fit in the free memory now, else stop (the seed's peak is
+        where the memory goes, and the in-seed watcher can only stop it after the pages are spent). Always on: with the floor
+        off (0) the estimate alone must fit. ``free`` is injectable for the c8 control; ``--break memfit-ignored`` skips it."""
+        f = free_gb() if free is None else free
+        if f is None:
+            return
+        need = estimate_gb + self.floor_gb
+        if f < need and not broken('memfit-ignored') and not broken('memfloor-ignored'):
+            raise MemoryFloorStop(phase, f, self.floor_gb, need_gb=need, estimate_gb=estimate_gb)
+
 
 GUARD = MemGuard()
+
+
+class SeedWatch(threading.Thread):
+    """Watches free memory from a thread WHILE ``build_cell`` seeds (the main thread cannot check inside that one call, and
+    the seed is where the estimated peak falls). When free memory drops under the floor it writes the ``stopped_memory_floor``
+    row (phase during_seed), interrupts the main thread (KeyboardInterrupt, caught in main, which returns 3 after closing its
+    session), and if the main thread has not finished unwinding in 30 s it ends the process with exit 3 (the row is already
+    written). ``--break memwatch-ignored`` makes it never trip (the run must then go on to a later check)."""
+
+    def __init__(self, guard: MemGuard, write_row, poll_s: float = 0.2):
+        super().__init__(daemon=True)
+        self.guard, self.write_row, self.poll_s = guard, write_row, poll_s
+        self.halt = threading.Event()
+        self.done = threading.Event()
+        self.tripped: float | None = None
+        self.min_free: float | None = None
+        self.polls = 0
+
+    def run(self) -> None:
+        while not self.halt.wait(self.poll_s):
+            f = free_gb()
+            self.polls += 1
+            if f is None:
+                continue
+            self.min_free = f if self.min_free is None else min(self.min_free, f)
+            if self.guard.floor_gb > 0 and f < self.guard.floor_gb and not broken('memfloor-ignored') and not broken('memwatch-ignored'):
+                self.tripped = f
+                try:
+                    self.write_row(f)
+                finally:
+                    _thread.interrupt_main()
+                if not self.done.wait(30):
+                    sys.stdout.flush()
+                    os._exit(3)
+                return
+
+    def stop(self) -> None:
+        self.halt.set()
 
 TARGETS = {                     # the top relation first; the others are what it rests on
     'jira': [('ticket', 'can_view'), ('ticket', 'browse')],
@@ -645,11 +729,21 @@ class Track:
         self.absent_bm: dict = {}            # family -> BitMap of candidate ordinals (family has no row)
         self.star_miss = 0
         self.rounds: list = [[0, 0, 0]]      # per round: [point, star, image] queries issued
+        self.r_ords: list = [{}]             # per round: family -> BitMap of the ordinals looked up THIS round (hit or miss, family has rows)
+        self.r_hit: list = [{}]              # per round: family -> BitMap of those that had a row
+        self.r_star: list = [[0, 0]]         # per round: [star rows found, star lookups with no row]
         self.point_q = self.image_q = 0
 
     def begin_round(self) -> None:
         if not broken('m3-rounds-merged'):   # c5 sabotage: every round's queries pile into one bucket
             self.rounds.append([0, 0, 0])
+            self.r_ords.append({})
+            self.r_hit.append({})
+            self.r_star.append([0, 0])
+
+    def _look(self, fam, ords: BitMap, hits: BitMap) -> None:
+        self.r_ords[-1].setdefault(fam, BitMap()).update(ords)
+        self.r_hit[-1].setdefault(fam, BitMap()).update(hits)
 
     def note(self, T, r, st, sp, sord, bm) -> None:
         self.keys[(T, r, st, sp, sord)] = bm
@@ -662,47 +756,72 @@ class Track:
         else:
             self.rounds[-1][0] += 1
         self.point_q += 1
+        fam = (T, r, st, sp)
         if bm is not None:
-            self.note(T, r, st, sp, sord, bm)
+            if sord == STAR:
+                if not broken('m3-star-hit-uncounted'):          # c5 sabotage: a star row found is not counted
+                    self.note(T, r, st, sp, sord, bm)
+                    self.r_star[-1][0] += 1
+            else:
+                self.note(T, r, st, sp, sord, bm)
+                self._look(fam, BitMap([sord]), BitMap([sord]))
         elif sord == STAR:
-            self.star_miss += 1
+            if not broken('m3-star-miss-uncounted'):             # c5 sabotage: a star lookup with no row is not counted
+                self.star_miss += 1
+                self.r_star[-1][1] += 1
+        elif family_absent:
+            if not broken('m3-absent-uncounted'):                # c5 sabotage: a lookup into a family with no row is not counted
+                self.absent_bm.setdefault(fam, BitMap()).add(sord)
         elif not broken('m3-miss-uncounted'):
-            (self.absent_bm if family_absent else self.miss_bm).setdefault((T, r, st, sp), BitMap()).add(sord)
+            self.miss_bm.setdefault(fam, BitMap()).add(sord)
+            self._look(fam, BitMap([sord]), EMPTY)
 
     def image(self, T, r, st, sp, cand: BitMap, hits: BitMap, absent: bool) -> None:
         self.rounds[-1][2] += 1
         self.image_q += 1
         if absent:
-            self.absent_bm.setdefault((T, r, st, sp), BitMap()).update(cand)
+            if not broken('m3-absent-uncounted'):
+                self.absent_bm.setdefault((T, r, st, sp), BitMap()).update(cand)
             return
         miss = cand - hits
         if miss and not broken('m3-miss-uncounted'):
             self.miss_bm.setdefault((T, r, st, sp), BitMap()).update(miss)
+        self._look((T, r, st, sp), hits | (miss if not broken('m3-miss-uncounted') else EMPTY), hits)
+
+    @staticmethod
+    def _runs_of(ords: BitMap) -> int:
+        n, prev = 0, None
+        for o in ords:
+            if prev is None or o != prev + 1:
+                n += 1
+            prev = o
+        return n
+
+    def runs_per_round(self) -> list:
+        """Range scans needed in each round: per family, the maximal runs of consecutive ordinals looked up IN THAT ROUND.
+        Ordinals asked in different rounds are never merged (a round's fetch needs the previous round's answer)."""
+        return [sum(self._runs_of(b) for b in d.values()) for d in self.r_ords]
 
     def runs(self) -> int:
-        """Range scans for the looked-up keys of families that have rows: runs of consecutive ordinals."""
-        fams = set(self.hit_bm) | set(self.miss_bm)
-        n = 0
-        for f in fams:
-            ords = self.hit_bm.get(f, BitMap()) | self.miss_bm.get(f, BitMap())
-            prev = None
-            for o in ords:
-                if prev is None or o != prev + 1:
-                    n += 1
-                prev = o
-        return n
+        return sum(self.runs_per_round())
 
     def summary(self) -> dict:
         fams = {k[:4] for k in self.keys} | set(self.miss_bm)
         miss = sum(len(b) for b in self.miss_bm.values())
         absent = sum(len(b) for b in self.absent_bm.values())
-        per_round = [sum(x) for x in self.rounds if sum(x)]
+        live = [i for i, x in enumerate(self.rounds) if sum(x)]
+        per_round = [sum(self.rounds[i]) for i in live]
+        rr = self.runs_per_round()
         hits = len(self.keys)
         return dict(distinct_keys=hits, keys_hit=hits, keys_looked_up_no_row=miss + self.star_miss,
                     keys_looked_up_family_absent=absent,
                     keys_looked_up_total=hits + miss + self.star_miss + absent,
                     families_touched=len(fams),            # NOT the number of range scans: see range_runs
-                    range_runs=self.runs(),
+                    range_runs=sum(rr[i] for i in live),
+                    range_runs_per_round=[rr[i] for i in live],
+                    keys_hit_per_round=[sum(len(b) for b in self.r_hit[i].values()) + self.r_star[i][0] for i in live],
+                    keys_no_row_per_round=[sum(len(b) - len(self.r_hit[i].get(f, EMPTY)) for f, b in self.r_ords[i].items()) + self.r_star[i][1] for i in live],
+                    per_round_note='per-round figures let a prediction be recomputed later; a key asked again in a later round is a hit/miss again there, so these sum to more than keys_hit',
                     queries_total=self.point_q + self.image_q, point_queries=self.point_q, image_queries=self.image_q,
                     queries_per_round=per_round, rounds_with_queries=len(per_round),
                     star_rows=sum(1 for k in self.keys if k[4] == STAR),
@@ -1361,6 +1480,22 @@ def routine_writes(w, l0: L0, args) -> list:
     return out
 
 
+SIDE = {'add_issue': 'object', 'set_security_level': 'object', 'add_project_role_member': 'subject',
+        'restrict_leaf_page': 'object', 'restrict_largest_subtree_root': 'object', 'remove_space_role_group': 'object',
+        'add_user_to_top_group': 'subject', 'add_user_to_leaf_group': 'subject'}
+
+
+def design_side(name: str) -> str:
+    """Which side design 6.3 evaluates a routine write on: a membership write (one subject, many objects) is SUBJECT-bound; a
+    structural write (one object, many subjects) and a region large on both sides are OBJECT-bound. The probe times the
+    subject-bound lookup for every write, so for an 'object' write its time is an UPPER bound. An unknown name is treated as
+    'object' (the safe side: it can then never be called not affordable)."""
+    for prefix, side in SIDE.items():
+        if name.startswith(prefix):
+            return side
+    return 'object'
+
+
 def m5_measure(w, l0: L0, ast, plans, args, subject_cap: int, reeval_k: int, only=None) -> list:
     """M5: for each routine write, with the top relation pinned. Truth = subject-bound evaluation of the pin before and
     after for every user of the sample (+ the ghost); S_aff = the design's affected set (``s_aff_of``, before AND
@@ -1373,7 +1508,15 @@ def m5_measure(w, l0: L0, ast, plans, args, subject_cap: int, reeval_k: int, onl
     tsets = tuplesets_of(ast, plan)
     ix = w.index
     users = list(ix.users)
-    sample = users if subject_cap <= 0 else users[:subject_cap]
+    if subject_cap <= 0 or subject_cap >= len(users):
+        sample = users
+    else:                                              # a SEEDED RANDOM sample (the old first-N was biased by family order)
+        keep = set(random.Random(args.seed + 11).sample(users, subject_cap))
+        sample = [u for u in users if u in keep]
+    sampled = len(sample) < len(users)
+    scale = len(users) / len(sample)                   # what the per-user pin figures are multiplied by (the ghost is exact)
+    population = (f'SAMPLE: {len(sample)} of {len(users)} users + ghost; the *_est_all figures are x{scale:.3f} (ghost exact)'
+                  if sampled else f'ALL {len(users)} users + ghost')
     subjects = sample + ['ghost0']
     assert l0.ords.find('user', 'ghost0') is None
     uord = l0.ords.of['user']
@@ -1395,6 +1538,7 @@ def m5_measure(w, l0: L0, ast, plans, args, subject_cap: int, reeval_k: int, onl
         sa_b = s_aff_of(ex_b, plan, tsets, ops)
         find_b = time.perf_counter() - t0
         applied = []
+        reads_pt, reads_rg = [], []
         t0 = time.perf_counter()
         try:
             for op, raw in ops:
@@ -1427,6 +1571,14 @@ def m5_measure(w, l0: L0, ast, plans, args, subject_cap: int, reeval_k: int, onl
                     GUARD.check('m5-after-extra')
                     t, ev = timed_once(l0, ast, plans, [T_r], 'user', u)
                     times[u] = t
+            if COSTS:                                    # NOT timed: the L0 keys each re-evaluation would fetch, times the m7 costs
+                for u in tset:
+                    GUARD.check('m5-reads')
+                    trk = Track()
+                    evaluate(l0, ast, plans, [T_r], 'user', u, track=trk)
+                    pf = predict_fetch(trk.summary())
+                    reads_pt.append(pf['pred_fetch_point_s'])
+                    reads_rg.append(pf['pred_fetch_range_s'])
         finally:
             for op, raw in reversed(applied):
                 assert l0_apply(l0, 'remove' if op == 'add' else 'add', raw), 'm5: undo changed nothing'
@@ -1442,30 +1594,70 @@ def m5_measure(w, l0: L0, ast, plans, args, subject_cap: int, reeval_k: int, onl
             assert evaluate(l0, ast, plans, [T_r], 'user', u).F[T_r] == before[u], 'm5: L0 not restored exactly'
         changed = [u for u in subjects if before[u] != after[u]]
         viol = [u for u in changed if (uord.get(u) is None and not ghost_aff) or (uord.get(u) is not None and uord[u] not in aff)]
+        ch_u = [u for u in changed if u != 'ghost0']
+        ch_g = [u for u in changed if u == 'ghost0']
         t0 = time.perf_counter()
-        costs = [pin_cost(before[u], after[u]) for u in changed]
-        pin_s = time.perf_counter() - t0
+        costs_u = [pin_cost(before[u], after[u]) for u in ch_u]
+        pin_u_s = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        costs_g = [pin_cost(before[u], after[u]) for u in ch_g]
+        pin_g_s = time.perf_counter() - t0
+        costs = costs_u + costs_g
+        pin_s = pin_u_s + pin_g_s                                          # in the sample
+        pin_est_s = pin_u_s * scale + pin_g_s                              # over ALL users (the user part scaled)
+
+        def est(key):
+            return round(sum(c[key] for c in costs_u) * scale + sum(c[key] for c in costs_g))
+        containers_est, bytes_est, bits_est = est('containers'), est('bytes'), est('bits')
+        changed_est = round(len(ch_u) * scale + len(ch_g))
+        whole_bytes_est = round(sum(len(after[u].serialize()) for u in ch_u) * scale + sum(len(after[u].serialize()) for u in ch_g))
         tt = [times[u] for u in tset]
         full = len(tset) == n_aff_total
         reeval_s = sum(tt) if full else statistics.mean(tt) * n_aff_total if tt else 0.0
-        total_s = apply_s + find_s + reeval_s + pin_s
+        in_mem_s = apply_s + find_s + reeval_s + pin_est_s
+        # the storage parts, each labelled; None when m7 did not run in this process (no cost to multiply by)
+        side = design_side(name)
+        parts = dict(pred_storage_reads_s=None, pred_storage_reads_point_s=None, pred_storage_writes_pin_s=None,
+                     pred_storage_writes_pin_whole_row_s=None, pred_storage_writes_l0_rows_s=None)
+        total_s = None
+        if COSTS and reads_rg:
+            c = COSTS
+            n_re = len(tset)
+            r_rg = sum(reads_rg) if full else statistics.mean(reads_rg) * n_aff_total
+            r_pt = sum(reads_pt) if full else statistics.mean(reads_pt) * n_aff_total
+            w_pin = (containers_est * c['write_fixed_us'] + bytes_est * c['write_per_byte_us'] + c['commit_us']) / 1e6
+            w_whole = (changed_est * c['write_fixed_us'] + whole_bytes_est * c['write_per_byte_us'] + c['commit_us']) / 1e6
+            w_l0 = len(ops) * 2 * (c['write_fixed_us'] + c['write_per_byte_us'] * c['population_mean_blob_bytes']) / 1e6
+            parts = dict(pred_storage_reads_s=round(r_rg, 6), pred_storage_reads_point_s=round(r_pt, 6), pred_storage_writes_pin_s=round(w_pin, 6),
+                         pred_storage_writes_pin_whole_row_s=round(w_whole, 6), pred_storage_writes_l0_rows_s=round(w_l0, 6))
+            total_s = in_mem_s + r_rg + w_pin + w_l0
         row = dict(write=name, target=note, ops=[f'{op} {r[1]}:{r[2]}' + ('#' + r[0] if r[0] != '...' else '') + f' {r[3]} {r[4]}:{r[5]}' for op, r in ops],
                    pinned_key=f'{T_r[0]}#{T_r[1]}',
                    s_aff_users=len(aff), s_aff_generic_row=ghost_aff, s_aff_total=n_aff_total, s_aff_other_shape_mentioned=other,
+                   pin_population=population, pin_population_sampled=sampled, pin_scale_factor=round(scale, 4),
                    subjects_evaluated=len(subjects), subjects_in_sample_of=len(users) + 1,
-                   s_aff_changed_observed=len(changed), s_aff_over_changed=(round(n_aff_total / len(changed), 2) if changed and len(subjects) == len(users) + 1 else None),
+                   s_aff_changed_observed=len(changed), s_aff_changed_est_all_users=changed_est,
+                   s_aff_over_changed=(round(n_aff_total / len(changed), 2) if changed and not sampled else None),
                    containment_ok=not viol, containment_violations=viol[:5], containment_violation_count=len(viol),
-                   bits_changed=sum(c['bits'] for c in costs), containers_rewritten=sum(c['containers'] for c in costs),
+                   bits_changed=sum(c['bits'] for c in costs), bits_changed_est_all_users=bits_est,
+                   containers_rewritten=sum(c['containers'] for c in costs), containers_rewritten_est_all_users=containers_est,
                    containers_roaring_check=sum(c['containers_roaring'] for c in costs),
-                   bytes_written_whole_containers=sum(c['bytes'] for c in costs),
+                   bytes_written_whole_containers=sum(c['bytes'] for c in costs), bytes_written_whole_containers_est_all_users=bytes_est,
                    max_containers_one_subject=max([c['containers'] for c in costs] or [0]),
                    apply_s=round(apply_s, 6), find_s_aff_s=round(find_s, 6), reeval_s=round(reeval_s, 6),
                    reeval_basis=('ALL of S_aff timed' if full else f'SAMPLE: {len(tt)} of {n_aff_total} timed, mean x {n_aff_total} (EXTRAPOLATED)'),
                    reeval_timed_n=len(tt), reeval_mean_s=round(statistics.mean(tt), 6) if tt else None,
-                   pin_compare_write_s=round(pin_s, 6), write_total_s=round(total_s, 4),
-                   under_5s_provisional_rule=total_s < MAX_WRITE_S,
-                   note='counts are for the evaluated subjects; S_aff is for ALL mentioned users; the re-evaluation is the SUBJECT-bound '
-                        'lookup of the pin per affected subject (an object-bound pass for a structural write could be cheaper: not measured)')
+                   pin_compare_write_s=round(pin_s, 6), pin_compare_write_est_all_users_s=round(pin_est_s, 6),
+                   write_in_memory_s=round(in_mem_s, 4), **parts,
+                   write_total_s=(round(total_s, 4) if total_s is not None else None),
+                   write_total_basis=('in-memory parts + predicted storage reads (range) + predicted pin row writes (containers) + predicted L0 tuple row writes; '
+                                      'SQLite, warm cache, synchronous=OFF: a LOWER bound for PostgreSQL' if total_s is not None else
+                                      'NOT GIVEN: m7 did not run in this process, so the storage reads and writes cannot be priced; write_in_memory_s is in memory only'),
+                   design_side=side, time_is_upper_bound=(side == 'object'),
+                   under_5s_provisional_rule=(total_s < MAX_WRITE_S if total_s is not None else None),
+                   note='the figures marked est_all_users scale the sampled users to all users; the plain counts are for the evaluated subjects; S_aff is for ALL mentioned '
+                        'users. Re-evaluation is the SUBJECT-bound lookup per affected subject: for a write the design evaluates OBJECT-bound (design_side=object) '
+                        'every time here is an UPPER BOUND, and a verdict may only say affordable or not decided')
         res.append(row)
     return res
 
@@ -1550,10 +1742,37 @@ def run_c5(l0, ast, plans, subjects, out: Out, args) -> bool:
     ev = evaluate(sl, sast, {}, [('doc', 'can_view')], 'user', 'u0', track=tr)
     sm = tr.summary()
     exp = dict(keys_hit=4, keys_looked_up_no_row=4, keys_looked_up_family_absent=0, queries_total=7, queries_per_round=[1, 2, 2, 2],
-               range_runs=6, families_touched=4)
+               range_runs=9, range_runs_per_round=[1, 3, 2, 3], families_touched=4)
     got = {k: sm[k] for k in exp}
     syn_ok = got == exp and sorted(ev.F[('doc', 'can_view')]) == [0, 1]
     out.row('c5_synthetic', pass_=syn_ok, got=got, expected=exp, broken=sorted(BREAK))
+
+    # star rows and absent families: viewer has u0's row on d1 and a star row on d0; editor has NO row of any shape.
+    # u0 on can_view = viewer or editor: viewer point u0 -> hit, viewer star -> hit; editor point u0 -> family absent,
+    # editor star -> no row (a star miss). Hand-derived: keys_hit 2 (u0 row, star row), no_row 1 (the star miss),
+    # family_absent 1, star_rows 1, queries 4 in two rounds of 2, runs: viewer {0} = 1, editor none = 0 (order of the
+    # two rounds is the plan's, so compared sorted).
+    sast2, _ = _parse_schema_ast_checked(
+        'model\n  schema 1.1\ntype user\ntype doc\n  relations\n    define viewer: [user, user:*]\n'
+        '    define editor: [user, user:*]\n    define can_view: viewer or editor\n')
+    s2 = L0()
+    s2.ords.get('user', 'u0')
+    for n in ('d0', 'd1'):
+        s2.ords.get('doc', n)
+    assert l0_apply(s2, 'add', ('...', 'user', 'u0', 'viewer', 'doc', 'd1'))
+    assert l0_apply(s2, 'add', ('...', 'user', '*', 'viewer', 'doc', 'd0'))
+    tr2 = Track()
+    ev2 = evaluate(s2, sast2, {}, [('doc', 'can_view')], 'user', 'u0', track=tr2)
+    sm2_ = tr2.summary()
+    exp2 = dict(keys_hit=2, keys_looked_up_no_row=1, keys_looked_up_family_absent=1, star_rows=1, queries_total=4, range_runs=1)
+    got2 = {k: sm2_[k] for k in exp2}
+    got2['queries_per_round_sorted'] = sorted(sm2_['queries_per_round'])
+    got2['range_runs_per_round_sorted'] = sorted(sm2_['range_runs_per_round'])
+    exp2['queries_per_round_sorted'] = [2, 2]
+    exp2['range_runs_per_round_sorted'] = [0, 1]
+    star_ok = got2 == exp2 and sorted(ev2.F[('doc', 'can_view')]) == [0, 1]
+    out.row('c5_star_absent', pass_=star_ok, got=got2, expected=exp2, broken=sorted(BREAK))
+    syn_ok = syn_ok and star_ok
 
     # real world: the rows found must equal the keys read from the row dicts (an independent recount)
     class Spy(dict):
@@ -1612,32 +1831,90 @@ def _ols(xs, ys):
     return my - b * mx, b
 
 
-def build_cost_db(l0: L0, path: Path, max_rows: int):
-    """An on-disk SQLite table of L0 subject rows: (fam, sord) -> serialized BitMap, WITHOUT ROWID so the primary
-    key is the table, as a store of (family, ordinal) rows would be. Returns (con, [(fam, sord, nbytes, bm)])."""
+def cost_families(l0: L0) -> list:
+    """Every L0 row family of the subject-side table, subject rows AND star rows: [(fam id, 'subj'|'star', {sord: BitMap})].
+    A star family holds ONE row, keyed STAR. The ids are stable (sorted keys), so a sample and the population agree."""
+    fams, fam = [], 0
+    for key in sorted(l0.subj):
+        for shape in sorted(l0.subj[key]):
+            fam += 1
+            fams.append((fam, 'subj', l0.subj[key][shape].rows))
+    for key in sorted(l0.star):
+        for shape in sorted(l0.star[key]):
+            fam += 1
+            fams.append((fam, 'star', {STAR: l0.star[key][shape]}))
+    return fams
+
+
+def cost_population(l0: L0) -> dict:
+    """Blob sizes over the FULL population of rows (not the sample): rows, families, star rows, mean / p50 / p99 / max bytes."""
+    from collections import Counter
+    cnt: Counter = Counter()
+    fams = cost_families(l0)
+    for _f, _k, rows in fams:
+        for bm in rows.values():
+            cnt[len(bm.serialize())] += 1
+    n = sum(cnt.values())
+    acc, p50, p99 = 0, None, None
+    for size in sorted(cnt):
+        acc += cnt[size]
+        if p50 is None and acc >= 0.5 * n:
+            p50 = size
+        if p99 is None and acc >= 0.99 * n:
+            p99 = size
+    return dict(population_rows=n, population_families=len(fams), population_star_rows=sum(1 for f in fams if f[1] == 'star'),
+                population_mean_blob_bytes=round(sum(k * v for k, v in cnt.items()) / n, 1) if n else 0.0,
+                population_p50_blob_bytes=p50, population_p99_blob_bytes=p99, population_max_blob_bytes=max(cnt) if cnt else 0)
+
+
+def build_cost_db(l0: L0, path: Path, max_rows: int, seed: int = 0):
+    """An on-disk SQLite table of L0 subject-side rows: (fam, sord) -> serialized BitMap, WITHOUT ROWID so the primary
+    key is the table, as a store of (family, ordinal) rows would be. The rows are a SEEDED SAMPLE ACROSS ALL FAMILIES:
+    every family gets at least one row, the rest in proportion to its size, and EVERY star row is in (a star family is
+    one row). With ``max_rows`` at or above the population it is the whole table. ``--break m7-sample-first`` restores
+    the old take-the-first-rows-in-family-order behaviour (it must turn c7 red). Returns (con, items, stats) where
+    items = [(fam, sord, nbytes, bm)] and stats puts the blob sizes of the sample beside those of the FULL population."""
     if path.exists():
         path.unlink()
     con = sqlite3.connect(str(path))
     con.execute('PRAGMA synchronous=OFF')
     con.execute('PRAGMA journal_mode=MEMORY')
     con.execute('CREATE TABLE l0row (fam INTEGER NOT NULL, sord INTEGER NOT NULL, v BLOB NOT NULL, PRIMARY KEY (fam, sord)) WITHOUT ROWID')
-    items, batch, fam = [], [], 0
-    for key in sorted(l0.subj):
-        for shape in sorted(l0.subj[key]):
-            fam += 1
-            for sord, bm in sorted(l0.subj[key][shape].rows.items()):
+    fams = cost_families(l0)
+    total = sum(len(r) for _f, _k, r in fams)
+    cap = max(max_rows, len(fams))
+    rnd = random.Random(seed)
+    items, batch = [], []
+    if broken('m7-sample-first'):
+        for fam, kind, rows in fams:
+            if kind != 'subj':
+                continue
+            for sord, bm in sorted(rows.items()):
+                if len(items) >= cap:
+                    break
                 blob = bm.serialize()
                 batch.append((fam, sord, blob))
                 items.append((fam, sord, len(blob), bm))
-                if len(items) >= max_rows:
-                    break
-            if len(items) >= max_rows:
-                break
-        if len(items) >= max_rows:
-            break
+    else:
+        for fam, kind, rows in fams:
+            quota = len(rows) if total <= cap else min(len(rows), max(1, round(cap * len(rows) / total)))
+            picked = sorted(rows) if quota >= len(rows) else sorted(rnd.sample(list(rows), quota))
+            for sord in picked:
+                bm = rows[sord]
+                blob = bm.serialize()
+                batch.append((fam, sord, blob))
+                items.append((fam, sord, len(blob), bm))
     con.executemany('INSERT INTO l0row VALUES (?,?,?)', batch)
     con.commit()
-    return con, items
+    sizes = [x[2] for x in items]
+    star_fams = {f for f, k, _ in fams if k == 'star'}
+    stats = cost_population(l0)
+    stats.update(sample_rows=len(items), sample_families=len({x[0] for x in items}), sample_star_rows=sum(1 for x in items if x[0] in star_fams),
+                 sample_mean_blob_bytes=round(statistics.mean(sizes), 1) if sizes else 0.0, sample_max_blob_bytes=max(sizes) if sizes else 0,
+                 sample_method=('FIRST rows in family order (the old, broken way)' if broken('m7-sample-first') else
+                                'seeded stratified sample: >= 1 row per family, the rest proportional, every star row'),
+                 sample_seed=seed)
+    return con, items, stats
 
 
 def fetch_decode(con, fam: int, sord: int):
@@ -1649,7 +1926,7 @@ def fetch_decode(con, fam: int, sord: int):
     return BitMap.deserialize(row[0])
 
 
-def m7_costs(con, items, args, inject: float = 0.0) -> dict:
+def m7_costs(con, items, args, inject: float = 0.0, inject_write: float = 0.0) -> dict:
     rnd = random.Random(args.seed + 7)
     n = min(args.m7_ops, len(items))
     pick = rnd.sample(items, n)
@@ -1704,9 +1981,38 @@ def m7_costs(con, items, args, inject: float = 0.0) -> dict:
             ry.append((time.perf_counter() - t0) * 1e6)
             rx.append(len(got))
     ra, rb = _ols(rx, ry) if len(set(rx)) > 1 else (statistics.mean(ry), 0.0)
+    # writes: INSERT OR REPLACE of an existing row with its own blob, one statement per row inside one transaction (each
+    # timed alone, OLS on blob size), then the COMMIT of a one-row transaction apart. synchronous=OFF, journal in memory:
+    # the commit is a LOWER bound for a real store (no fsync, no network).
+    wsql = 'INSERT OR REPLACE INTO l0row VALUES (?,?,?)'
+    wsz, wus = [], []
+    wrows = [(f, o, blobs[i]) for i, (f, o, _, _) in enumerate(pick[:min(len(pick), 2000)])]
+    for f, o, b_ in wrows:
+        if broken('m7-write-timer-after'):       # c7 sabotage: the clock starts after the write
+            if inject_write:
+                time.sleep(inject_write)
+            cur.execute(wsql, (f, o, b_))
+            t0 = time.perf_counter()
+        else:
+            t0 = time.perf_counter()
+            if inject_write:
+                time.sleep(inject_write)
+            cur.execute(wsql, (f, o, b_))
+        wus.append((time.perf_counter() - t0) * 1e6)
+        wsz.append(len(b_))
+    con.commit()
+    cms = []
+    for f, o, b_ in wrows[:30]:
+        cur.execute(wsql, (f, o, b_))
+        t0 = time.perf_counter()
+        con.commit()
+        cms.append((time.perf_counter() - t0) * 1e6)
+    wa, wb = _ols(wsz, wus) if len(set(wsz)) > 1 else (statistics.mean(wus), 0.0)
     return dict(point_hit_us=point_hit, point_miss_us=point_miss, deser_a_us=da, deser_b_us_per_byte=db, deser_mean_us=deser,
-                range_fixed_us=ra, range_row_us=rb, rows_in_db=len(items), ops=n, mean_blob_bytes=statistics.mean(sizes),
-                max_blob_bytes=max(sizes), range_family_rows=len(ords), range_samples=len(rx))
+                range_fixed_us=ra, range_row_us=rb, rows_in_db=len(items), ops=n, mean_blob_bytes_in_pick=statistics.mean(sizes),
+                max_blob_bytes_in_pick=max(sizes), range_family_rows=len(ords), range_samples=len(rx),
+                write_fixed_us=wa, write_per_byte_us=wb, write_mean_us=statistics.mean(wus),
+                commit_us=statistics.median(cms) if cms else 0.0, write_rows_timed=len(wus))
 
 
 def run_m7(l0, out: Out, args) -> None:
@@ -1715,7 +2021,7 @@ def run_m7(l0, out: Out, args) -> None:
     fit of scan time on rows returned), and BitMap.deserialize per blob (fit on size). M3's counts are multiplied by these."""
     GUARD.check('m7')
     path = Path(args.dbdir) / f'm7-cost-{os.getpid()}.sqlite'
-    con, items = build_cost_db(l0, path, args.m7_rows)
+    con, items, stats = build_cost_db(l0, path, args.m7_rows, seed=args.seed + 17)
     try:
         c = m7_costs(con, items, args)
     finally:
@@ -1725,25 +2031,37 @@ def run_m7(l0, out: Out, args) -> None:
         except OSError:
             pass
     COSTS.update({k: v for k, v in c.items()})
+    COSTS['population_mean_blob_bytes'] = stats['population_mean_blob_bytes']
     RESULTS['m7'].update(c)
-    out.row('m7_sqlite_costs', **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in c.items()},
+    RESULTS['m7'].update(stats)
+    out.row('m7_sqlite_costs', **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in c.items()}, **stats,
+            blob_sizes_note='the costs were measured on the SAMPLE table; population_* are the blob sizes of EVERY row (judge the sample by them)',
             units='microseconds per key / per range / per blob (deser_b is per byte)', cache='warm (the table was just written)',
             note='a store with PostgreSQL costs more per round trip: NOT measured here (scripts/pg_local.sh is the leg for it)')
 
 
 def run_c7(l0, out: Out, args) -> bool:
-    """c7: the m7 instrument. Rows fetched through the SAME ``fetch_decode`` m7 uses decode to exactly the L0 bitmaps,
-    and an injected sleep is seen in ``m7_costs`` (a cost of 0 would multiply every count to nothing)."""
+    """c7: the m7 instrument. Rows fetched through the SAME ``fetch_decode`` m7 uses decode to exactly the L0 bitmaps, an
+    injected sleep is seen in the point-get cost AND in the write cost (a cost of 0 would multiply every count to nothing),
+    and the cost table is a SAMPLE ACROSS ALL FAMILIES: sampled with at most half the population, it must still hold every
+    family and every star row (``--break m7-sample-first`` takes the first rows in family order and must turn this red).
+    Not vacuous: the world must have several families and at least one star row."""
+    fams = cost_families(l0)
+    total = sum(len(r) for _f, _k, r in fams)
+    cap = max(total // 2, len(fams))
     path = Path(args.dbdir) / f'c7-cost-{os.getpid()}.sqlite'
-    con, items = build_cost_db(l0, path, 3000)
+    con, items, st = build_cost_db(l0, path, cap, seed=7)
     try:
         rnd = random.Random(7)
         sample = rnd.sample(items, min(300, len(items)))
-        bad = sum(1 for f, o, _, bm in sample if fetch_decode(con, f, o) != bm)
         a = types_ns(m7_ops=min(200, len(items)), m7_reps=1, seed=1)
         base = min(m7_costs(con, items, a)['point_hit_us'] for _ in range(3))
         slept = min(m7_costs(con, items, a, inject=0.2)['point_hit_us'] for _ in range(2))
         timer_ok = (slept - base) * a.m7_ops / 1e6 >= 0.16            # 200 ms slept once per pass over a.m7_ops ops; min of several passes (robust to load)
+        wbase = min(m7_costs(con, items, a)['write_mean_us'] for _ in range(3))
+        wslept = min(m7_costs(con, items, a, inject_write=0.001)['write_mean_us'] for _ in range(2))
+        write_ok = (wslept - wbase) >= 800.0                          # 1 ms slept inside every timed write
+        bad = sum(1 for f, o, _, bm in sample if fetch_decode(con, f, o) != bm)      # after the writes: the replaced rows still decode
         miss_ok = fetch_decode(con, 10 ** 6, 10 ** 6) is None
     finally:
         con.close()
@@ -1751,9 +2069,15 @@ def run_c7(l0, out: Out, args) -> bool:
             path.unlink()
         except OSError:
             pass
-    ok = bad == 0 and timer_ok and miss_ok and len(sample) > 0
+    nonvac = len(fams) > 1 and st['population_star_rows'] > 0 and st['sample_rows'] < st['population_rows']
+    sample_ok = st['sample_families'] == st['population_families'] and st['sample_star_rows'] == st['population_star_rows']
+    ok = bad == 0 and timer_ok and write_ok and miss_ok and len(sample) > 0 and nonvac and sample_ok
     out.row('c7_m7_instrument', pass_=ok, rows_checked=len(sample), rows_decoding_wrong=bad, injected_delay_seen=timer_ok,
-            absent_key_returns_none=miss_ok, broken=sorted(BREAK))
+            injected_write_delay_seen=write_ok, write_mean_us_plain=round(wbase, 1), write_mean_us_slept=round(wslept, 1),
+            absent_key_returns_none=miss_ok, sample_covers_all_families=sample_ok, non_vacuous=nonvac,
+            population_rows=st['population_rows'], sample_rows=st['sample_rows'], population_families=st['population_families'],
+            sample_families=st['sample_families'], population_star_rows=st['population_star_rows'], sample_star_rows=st['sample_star_rows'],
+            broken=sorted(BREAK))
     return ok
 
 
@@ -1783,6 +2107,88 @@ def estimate_memory(world: str, f: float, tuples: int | None = None, obj: bool =
                 basis='REASONED from tk314 per-tuple peaks/steady states (+/- 30%) and the probe L0 bytes per tuple')
 
 
+def write_verdict(row: dict, limit: float = MAX_WRITE_S) -> str:
+    """UNDER / OVER (an exact time over the limit) / BOUND_OVER (an upper bound over the limit: not decisive) / NO_TIME."""
+    t = row.get('write_total_s')
+    if t is None:
+        return 'NO_TIME'
+    if t < limit:
+        return 'UNDER'
+    exact = (not row.get('time_is_upper_bound')) or broken('rule-bound-as-exact')      # c8 sabotage: an upper bound read as exact
+    return 'OVER' if exact else 'BOUND_OVER'
+
+
+def r2_verdict(m5: dict, m6: dict, full: bool, have_costs: bool) -> str:
+    if not (full and m5 and m6):
+        return 'NOT EVALUABLE: needs f=1.0, m5 and m6'
+    if (any(v.get('pin_population_sampled') for v in m5.values()) or m6.get('sampled')) and not broken('rule-sampled-ignored'):
+        return 'NOT EVALUABLE: the pin figures come from a SAMPLED user population (--m5-users / --m6-users); rerun with all users'
+    if not have_costs or any(v.get('write_total_s') is None for v in m5.values()):
+        return 'NOT EVALUABLE: m7 did not run in this process, so the storage reads and writes are not priced'
+    if m6['pin_bytes_whole'] >= 4e9:
+        return 'NOT AFFORDABLE: M6 is over 4 GB'
+    vs = {k: write_verdict(v) for k, v in m5.items()}
+    over = sorted(k for k, x in vs.items() if x == 'OVER')
+    if over:
+        return 'NOT AFFORDABLE: ' + ', '.join(over) + f' over {MAX_WRITE_S} s (subject-bound, an exact time)'
+    bound = sorted(k for k, x in vs.items() if x == 'BOUND_OVER')
+    if bound:
+        return ('NOT DECIDED: ' + ', '.join(bound) + f' over {MAX_WRITE_S} s only as an UPPER BOUND (the design evaluates that write object-bound, not measured here)')
+    return 'AFFORDABLE'
+
+
+def r3_verdict(slow: bool, wr: dict) -> str:
+    if not slow:
+        return 'not triggered: lookup under 0.5 s'
+    v = write_verdict(wr)
+    if v == 'NO_TIME':
+        return 'NOT EVALUABLE: the write time is not priced (m7 missing)'
+    if v == 'UNDER':
+        return 'not triggered: the pin write is affordable'
+    if v == 'OVER':
+        return 'KILL'
+    return f'NOT DECIDED: lookup over 0.5 s, and the write is over {MAX_WRITE_S} s only as an UPPER BOUND (object-bound evaluation not measured)'
+
+
+def run_c8(out: Out) -> bool:
+    """c8: the decision rules and the memory fit check, on hand-made inputs. Cases (each hand-derived): an object-bound write over
+    the limit is NOT DECIDED (never NOT AFFORDABLE / KILL); a subject-bound one over the limit IS NOT AFFORDABLE / KILL (the rule
+    can still fire); under the limit both are AFFORDABLE; sampled pins, or no m7, give NOT EVALUABLE; the fit check stops when
+    estimate + floor exceeds free memory and not when it fits. ``--break rule-bound-as-exact`` reads an upper bound as exact,
+    ``--break memfit-ignored`` skips the fit check: each must turn this red."""
+    def wrow(t, bound, sampled=False):
+        return dict(write_total_s=t, time_is_upper_bound=bound, pin_population_sampled=sampled)
+    m6 = dict(pin_bytes_whole=1e9, sampled=False)
+    cases = [
+        ('r2 subject-bound over', r2_verdict({'a': wrow(9.0, False)}, m6, True, True).split(':')[0], 'NOT AFFORDABLE'),
+        ('r2 object-bound over', r2_verdict({'a': wrow(9.0, True)}, m6, True, True).split(':')[0], 'NOT DECIDED'),
+        ('r2 object-bound under', r2_verdict({'a': wrow(1.0, True)}, m6, True, True), 'AFFORDABLE'),
+        ('r2 mixed, object over + subject under', r2_verdict({'a': wrow(9.0, True), 'b': wrow(1.0, False)}, m6, True, True).split(':')[0], 'NOT DECIDED'),
+        ('r2 mixed, object over + subject over', r2_verdict({'a': wrow(9.0, True), 'b': wrow(9.0, False)}, m6, True, True).split(':')[0], 'NOT AFFORDABLE'),
+        ('r2 sampled pins', r2_verdict({'a': wrow(1.0, False, True)}, m6, True, True).split(':')[0], 'NOT EVALUABLE'),
+        ('r2 no m7', r2_verdict({'a': wrow(None, False)}, m6, True, False).split(':')[0], 'NOT EVALUABLE'),
+        ('r3 not slow', r3_verdict(False, wrow(9.0, False)).split(':')[0], 'not triggered'),
+        ('r3 slow, object-bound write over', r3_verdict(True, wrow(9.0, True)).split(':')[0], 'NOT DECIDED'),
+        ('r3 slow, subject-bound write over', r3_verdict(True, wrow(9.0, False)), 'KILL'),
+        ('r3 slow, write under', r3_verdict(True, wrow(1.0, True)).split(':')[0], 'not triggered'),
+        ('design_side restrict root is object', design_side('restrict_largest_subtree_root(2 del + 2 add)'), 'object'),
+        ('design_side add_user_to_top_group is subject', design_side('add_user_to_top_group(1 tuple)'), 'subject'),
+    ]
+    fit = []
+    for label, free, est, floor, stops in (('fit: 7 free, 5 est + 3 floor', 7.0, 5.0, 3.0, True), ('fit: 9 free, 5 est + 3 floor', 9.0, 5.0, 3.0, False),
+                                           ('fit: 7 free, 5 est, floor off', 7.0, 5.0, 0.0, False), ('fit: 4 free, 5 est, floor off', 4.0, 5.0, 0.0, True)):
+        try:
+            MemGuard(floor).check_fit('c8', est, free=free)
+            stopped = False
+        except MemoryFloorStop:
+            stopped = True
+        fit.append((label, stopped, stops))
+    bad = [dict(case=c, got=g, expected=e) for c, g, e in cases if g != e] + [dict(case=c, got=g, expected=e) for c, g, e in fit if g != e]
+    ok = not bad
+    out.row('c8_rules_and_fit', pass_=ok, cases=len(cases) + len(fit), failing=bad, broken=sorted(BREAK))
+    return ok
+
+
 def emit_rules(out: Out, args) -> None:
     """Say what each decision rule now reads, with the values THIS run produced. A verdict is given only where the run
     has what the rule reads (f = 1.0 and the modes it needs); otherwise it says NOT EVALUABLE and names what is missing."""
@@ -1807,30 +2213,36 @@ def emit_rules(out: Out, args) -> None:
     rules.append(r1)
     # R2 pin affordable (REPLACED)
     r2 = dict(rule='R2 a pin is affordable (affordability half REPLACED)',
-              reads=f'time per routine write = apply + find S_aff + re-evaluate S_aff + compare/serialize < {MAX_WRITE_S} s for every routine write run '
-                    '(the coordinator\'s PROVISIONAL choice, 2026-12-23), AND M6 under 4 GB at f=1.0. The old "under about 20,000 containers" '
-                    'is RETIRED: it cannot fire (probe-verify finding 1); containers are still reported.')
-    r2['values'] = {k: dict(write_total_s=v['write_total_s'], reeval_basis=v['reeval_basis'], containers=v['containers_rewritten'],
-                            s_aff_total=v['s_aff_total']) for k, v in R['m5'].items()}
+              reads=f'time per routine write = in-memory (apply + find S_aff + re-evaluate S_aff + compare) + PREDICTED storage reads of each re-evaluated subject '
+                    f'+ PREDICTED storage writes of the changed pin rows + L0 tuple rows < {MAX_WRITE_S} s for every routine write run '
+                    '(the coordinator\'s PROVISIONAL choice, 2026-12-23), AND M6 under 4 GB at f=1.0. A write the design evaluates OBJECT-bound has only an '
+                    'UPPER BOUND here (the probe times the subject-bound lookup): it can make the rule AFFORDABLE or NOT DECIDED, never NOT AFFORDABLE. '
+                    'Pin figures from a sampled user population are not given a verdict. The old "under about 20,000 containers" is RETIRED.')
+    r2['values'] = {k: dict(write_total_s=v['write_total_s'], write_in_memory_s=v['write_in_memory_s'], pred_storage_reads_s=v['pred_storage_reads_s'],
+                            pred_storage_writes_pin_s=v['pred_storage_writes_pin_s'], pred_storage_writes_l0_rows_s=v['pred_storage_writes_l0_rows_s'],
+                            design_side=v['design_side'], time_is_upper_bound=v['time_is_upper_bound'], reeval_basis=v['reeval_basis'],
+                            pin_population=v['pin_population'], containers_rewritten_in_population=v['containers_rewritten'],
+                            containers_rewritten_est_all_users=v['containers_rewritten_est_all_users'], s_aff_total=v['s_aff_total'])
+                    for k, v in R['m5'].items()}
     m6 = R['m6']
-    r2['m6_bytes_whole'] = m6.get('pin_bytes_whole')
-    ok_w = bool(R['m5']) and all(v['write_total_s'] < MAX_WRITE_S for v in R['m5'].values())
-    r2['verdict'] = ('NOT EVALUABLE: needs f=1.0, m5 and m6' if not (full and R['m5'] and m6) else
-                     'AFFORDABLE' if ok_w and m6['pin_bytes_whole'] < 4e9 else 'NOT AFFORDABLE')
+    r2['m6'] = dict(pin_bytes_whole=m6.get('pin_bytes_whole'), pin_population=m6.get('pin_population'), sampled=m6.get('sampled'))
+    r2['verdict'] = r2_verdict(R['m5'], m6, full, bool(COSTS))
     rules.append(r2)
     # R3 the kill number
     r3 = dict(rule='R3 THE KILL NUMBER (confluence f=1.0, typical user, page#can_view)',
-              reads=f'M1 + M3 (predicted) > 0.5 s AND the write restrict_largest_subtree_root, time per write incl. re-evaluation, > {MAX_WRITE_S} s (provisional)')
+              reads=f'M1 + M3 (predicted) > 0.5 s AND the write restrict_largest_subtree_root, total time per write (as R2), > {MAX_WRITE_S} s (provisional). '
+                    'That write is evaluated OBJECT-bound by the design, so the probe time is an upper bound: R3 can say not triggered or NOT DECIDED, never KILL, from it.')
     tk = R['m1'].get(('page#can_view', 'typical'))
     p3 = [p.get('pred_fetch_range_s') for p in R['m3'].get(('page#can_view', 'typical'), []) if p]
     wr = R['m5'].get('restrict_largest_subtree_root(2 del + 2 add)')
     r3['values'] = dict(m1_typical_s=max(tk) if tk else None, m3_pred_range_s=max(p3) if p3 else None,
-                        restrict_root_write_s=wr['write_total_s'] if wr else None, restrict_root_basis=wr['reeval_basis'] if wr else None)
+                        restrict_root_write_total_s=wr['write_total_s'] if wr else None, restrict_root_basis=wr['reeval_basis'] if wr else None,
+                        restrict_root_time_is_upper_bound=wr['time_is_upper_bound'] if wr else None,
+                        restrict_root_pin_population=wr['pin_population'] if wr else None)
     if not (full and args.world == 'confluence' and tk and p3 and wr):
         r3['verdict'] = 'NOT EVALUABLE: needs confluence, f=1.0 and m1, m3 (typical), m7, m5'
     else:
-        slow = max(tk) + max(p3) > 0.5
-        r3['verdict'] = 'KILL' if slow and wr['write_total_s'] > MAX_WRITE_S else ('not triggered: lookup under 0.5 s' if not slow else 'not triggered: the pin write is affordable')
+        r3['verdict'] = r3_verdict(max(tk) + max(p3) > 0.5, wr)
     rules.append(r3)
     # R4 softer kill
     r4 = dict(rule='R4 softer kill (jira heavy user)', reads='M1 (in memory) for the heavy user at f=1.0 above 0.5 s')
@@ -1848,7 +2260,7 @@ def emit_rules(out: Out, args) -> None:
             note='verdicts are only given at f=1.0 with the modes each rule reads; no timing from a busy laptop is a result')
 
 
-def run_m6(l0, ast, plans, subjects_all, out: Out, args) -> None:
+def run_m6(l0, ast, plans, subjects_all, out: Out, args, n_population: int | None = None) -> None:
     T_r = TARGETS[args.world][0]
     tot_whole = tot_ro = tot_bits = n = 0
     for u in subjects_all:
@@ -1860,9 +2272,14 @@ def run_m6(l0, ast, plans, subjects_all, out: Out, args) -> None:
         tot_ro += len(c.serialize())
         tot_bits += len(F)
         n += 1
-    RESULTS['m6'].update(pin_bytes_whole=tot_whole, pin_bytes_run_optimized=tot_ro)
-    out.row('m6', target=f'{T_r[0]}#{T_r[1]}', subjects=n, pin_bytes_whole=tot_whole, pin_bytes_run_optimized=tot_ro,
-            pin_bits=tot_bits, rss_mb=round(rss_mb('current') or 0, 1))
+    pop = n_population or n
+    sampled = n < pop
+    scale = pop / n if n else 1.0
+    population = f'SAMPLE: {n} of {pop} users (seeded random), bytes x{scale:.3f}' if sampled else f'ALL {pop} users'
+    RESULTS['m6'].update(pin_bytes_whole=round(tot_whole * scale), pin_bytes_run_optimized=round(tot_ro * scale), sampled=sampled, pin_population=population)
+    out.row('m6', target=f'{T_r[0]}#{T_r[1]}', subjects=n, pin_population=population, pin_population_sampled=sampled,
+            pin_bytes_whole=tot_whole, pin_bytes_run_optimized=tot_ro, pin_bytes_whole_est_all_users=round(tot_whole * scale),
+            pin_bytes_run_optimized_est_all_users=round(tot_ro * scale), pin_bits=tot_bits, rss_mb=round(rss_mb('current') or 0, 1))
 
 
 # ---------------------------------------------------------------------------
@@ -1920,11 +2337,22 @@ def main(argv=None) -> int:
     sess = None
     try:
         GUARD.check('before_world')
-        w = gen.make_world(a.world, a.scale, seed=a.seed, profile=a.profile, group_depth=a.group_depth, n_users=a.users)
         est0 = estimate_memory(a.world, a.scale, obj=bool(runs & OBJ_MODES))
-        print('[memory_estimate_before_seed] ' + json.dumps(est0), flush=True)
+        print('[memory_estimate_before_seed] ' + json.dumps(est0) + f' free_gb={free_gb()} floor_gb={a.min_free_gb}', flush=True)
+        GUARD.check_fit('before_seed_fit', est0['expected_peak_gb'])          # estimate + floor against free memory, BEFORE the world is built
+        w = gen.make_world(a.world, a.scale, seed=a.seed, profile=a.profile, group_depth=a.group_depth, n_users=a.users)
         GUARD.check('before_seed')
+
+        def seed_stopped_row(f):
+            Out(Path(a.out), dict(world=a.world, scale=a.scale)).row(
+                'stopped_memory_floor', phase='during_seed', free_gb=round(f, 2), floor_gb=a.min_free_gb, estimate_gb=est0['expected_peak_gb'],
+                peak_rss_mb=round(rss_mb('peak') or 0, 1), rss_mb=round(rss_mb('current') or 0, 1), clean=True,
+                message='free memory fell under the floor while seeding; the watcher thread wrote this row and interrupted the main thread')
+        watch = SeedWatch(GUARD, seed_stopped_row)
+        WATCH.append(watch)
+        watch.start()
         eng, sess, _rs, _proc, info = build_cell(w, 'set', dbdir, q, q, gen.schema_text(a.world))
+        watch.stop()
         GUARD.check('after_seed')
         qs = (gen.jira_queries if a.world == 'jira' else gen.confluence_queries)(w, n_checks=a.n_checks)
         order = {'ghost': 0, 'groupless': 1, 'typical': 2, 'nested': 3, 'heavy': 4}
@@ -1952,7 +2380,7 @@ def main(argv=None) -> int:
                 peak_rss_mb=round(rss_mb('peak') or 0, 1), free_gb=free_gb(), with_obj_side=l0.obj is not None,
                 l0_bytes_per_tuple_rss_delta=round(l0_bpt, 1), subjects=len(subjects), engine_tuples=info['tuples'],
                 memory_estimate=estimate_memory(a.world, a.scale, info['tuples'], l0.obj is not None, max(l0_bpt, 1.0)),
-                min_free_gb_floor=a.min_free_gb)
+                min_free_gb_floor=a.min_free_gb, seed_min_free_gb=WATCH[0].min_free if WATCH else None, seed_watch_polls=WATCH[0].polls if WATCH else None)
         plans: dict = {}
         verdicts = {}
         if 'c1' in runs:
@@ -1969,6 +2397,8 @@ def main(argv=None) -> int:
             verdicts['c6'] = run_c6(w, l0, ast, plans, out, a)
         if 'c7' in runs:
             verdicts['c7'] = run_c7(l0, out, a)
+        if 'c8' in runs:
+            verdicts['c8'] = run_c8(out)
         if 'm7' in runs:
             run_m7(l0, out, a)
         if 'm1' in runs:
@@ -1983,15 +2413,27 @@ def main(argv=None) -> int:
             run_m5(w, l0, ast, plans, out, a)
         if 'm6' in runs:
             users = list(w.index.users)
-            run_m6(l0, ast, plans, users if a.m6_users <= 0 else users[:a.m6_users], out, a)
+            if a.m6_users <= 0 or a.m6_users >= len(users):
+                m6_users = users
+            else:
+                keep = set(random.Random(a.seed + 13).sample(users, a.m6_users))
+                m6_users = [u for u in users if u in keep]
+            run_m6(l0, ast, plans, m6_users, out, a, len(users))
         if runs & {'m1', 'm3', 'm4', 'm5', 'm6', 'm7'}:
             emit_rules(out, a)
         out.row('done', verdicts=verdicts, peak_rss_mb=round(rss_mb('peak') or 0, 1), min_free_gb_seen=GUARD.min_free_gb,
                 guard_checks=GUARD.checks, broken=sorted(BREAK))
         return 0 if all(verdicts.values()) else 1
+    except KeyboardInterrupt:
+        if WATCH and WATCH[0].tripped is not None:       # the seed watcher interrupted us: its row is written; unwind and exit 3
+            WATCH[0].done.set()
+            return 3
+        raise
     except MemoryFloorStop as e:
         row = dict(phase=e.phase, free_gb=round(e.free_gb, 2), floor_gb=e.floor_gb, peak_rss_mb=round(rss_mb('peak') or 0, 1),
                    rss_mb=round(rss_mb('current') or 0, 1), clean=True, message=str(e))
+        if e.need_gb is not None:
+            row.update(need_gb=round(e.need_gb, 2), estimate_gb=round(e.estimate_gb, 2))
         if out is not None:
             out.row('stopped_memory_floor', **row)
         else:
@@ -2002,10 +2444,13 @@ def main(argv=None) -> int:
             sess.close()
 
 
-MODES = ('c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7')
+WATCH: list = []                  # the seed watcher of this process (main appends it before build_cell)
+MODES = ('c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7')
 OBJ_MODES = {'c1', 'c2', 'c6', 'm2', 'm4', 'm5'}       # modes that need the object-major rows (they roughly double L0)
-BREAKS = ('m1-timer-after', 'm3-miss-uncounted', 'm3-rounds-merged', 'm3-hit-uncounted', 'm5-container-shift',
-          'm5-saff-drop-star', 'm5-saff-drop-userset', 'm5-saff-drop-tupleset', 'm7-deser-skipped', 'memfloor-ignored')
+BREAKS = ('m1-timer-after', 'm3-miss-uncounted', 'm3-rounds-merged', 'm3-hit-uncounted', 'm3-star-hit-uncounted',
+          'm3-star-miss-uncounted', 'm3-absent-uncounted', 'm5-container-shift',
+          'm5-saff-drop-star', 'm5-saff-drop-userset', 'm5-saff-drop-tupleset', 'm7-deser-skipped', 'm7-sample-first',
+          'm7-write-timer-after', 'rule-bound-as-exact', 'rule-sampled-ignored', 'memfit-ignored', 'memwatch-ignored', 'memfloor-ignored')
 
 
 if __name__ == '__main__':
