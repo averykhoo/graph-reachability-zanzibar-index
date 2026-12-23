@@ -1,6 +1,6 @@
 # TK-325: tenant benchmark checks
 
-FROZEN 2026-12-23 (session 2026-12-22a): agent reports as copied, never edited.
+FROZEN 2026-12-23 (session 2026-12-22a): agent reports as copied; one edit since, a task id written without its hyphen (TK-314).
 
 Agent reports of session 2026-12-22a, copied from the ignored scratch folder on 2026-12-23 when the work moved
 to another machine. Each claim keeps its own label (run / read / reasoned). Paths under .scratch/ exist only on
@@ -25,7 +25,7 @@ the first laptop. Status: two small blocking findings are open; see the last rep
 - [run] NON-BLOCKING: a write-op watchdog (4 x --write-box) kill is outcome 'wall', which ends the column, so larger scales lose their reads too. Seen with write-box 5.
 - [run] NON-BLOCKING: db_mb is a JSON string on PG ("0.7"), a number on SQLite.
 VERDICT: PASS, no blocking problem.
-- [run] citations: DOC sections and TK314 values match; three OWNER "quotes" in the generator comment are paraphrases inside quote marks (not in TK-325). Non-blocking.
+- [run] citations: DOC sections and TK-314 values match; three OWNER "quotes" in the generator comment are paraphrases inside quote marks (not in TK-325). Non-blocking.
 
 ---
 

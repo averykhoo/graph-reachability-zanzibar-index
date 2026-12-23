@@ -281,7 +281,7 @@ def _jira(w: World, r: random.Random) -> Iterator[Raw]:
 #
 # Sources. OWNER = the owner's words of 2026-12-08 in tasks/TK-325-*.md (quoted there verbatim,
 # including the helpdesk correction; every OWNER remark below is a PARAPHRASE, not a quotation); DOC = docs/jira-workload-distributions-2026-12-08.md
-# (section numbers given); TK314 = this generator's own ``_jira``; CHOSEN = the builder's own
+# (section numbers given); TK-314 = this generator's own ``_jira``; CHOSEN = the builder's own
 # call, no source (listed so a reader can vary it). DEC-42 is the lookup bar, used by the bench.
 #
 # The tenant described: the owner said a project holds maybe 1-2k issues. This generator draws a lognormal whose
@@ -297,8 +297,8 @@ def _jira(w: World, r: random.Random) -> Iterator[Raw]:
 #   second team       a project also gives its role to one other team with p=0.3     CHOSEN (OWNER, paraphrase: a project is seen by a few teams; DOC 8 uses ~1.3 teams per project)
 #   issues / project  lognormal, median 800, sigma 1.031 (p90 = 3,000), clipped [20, 6000]  DOC 7 (median ~800, mean ~1.5k, 90% under 3k; Apache MEASURED);
 #                     OWNER (paraphrase: over 90% of projects have no more than 3k issues); sigma is derived so p90 = 3,000; the clip is CHOSEN (no ordinary project may rival the helpdesk)
-#   assignee          present on 85% of issues             TK314 (``_jira``)
-#   permission schemes 22 shared + 1 helpdesk + 1 public = 24   DOC 4 (DC Small bound 25); ordinary role flags follow TK314 (browse 0.5 reporter/assignee, edit/create 0.8)
+#   assignee          present on 85% of issues             TK-314 (``_jira``)
+#   permission schemes 22 shared + 1 helpdesk + 1 public = 24   DOC 4 (DC Small bound 25); ordinary role flags follow TK-314 (browse 0.5 reporter/assignee, edit/create 0.8)
 #   helpdesk project  1; 11,000 issues at f=1; visible to its agents (one team, the team nearest size 8) plus each issue's reporter plus participants
 #                     OWNER (paraphrase: shared with the helpdesk team, the submitter and a few chosen people, at most 10-15 named per issue); DOC 7 (10-12k, ~8 agents)
 #                     11,000 (the midpoint) and scaling it with f are CHOSEN; the reporter is any person in the tenant (the submitter, OWNER)
