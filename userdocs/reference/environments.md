@@ -19,7 +19,7 @@ The distribution is `zanzibar-index`; the import name is `zanzibar`.
 | extra | adds | for |
 | --- | --- | --- |
 | `postgres` | `psycopg2-binary` | connecting to PostgreSQL |
-| `test` | `pytest`, `hypothesis` | running the library's test suite, in a source checkout of the repository (the tests are not in the published package) |
+| `test` | `pytest`, `hypothesis`, `setuptools>=77` | running the library's test suite, in a source checkout of the repository (the tests are not in the published package) |
 | `docs` | `sphinx>=8,<9`, `myst-parser>=4,<5`, `furo` | building this documentation, in a source checkout of the repository. New in 0.1.0; 0.0.5 has no `docs` extra |
 
 ```text

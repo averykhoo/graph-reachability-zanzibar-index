@@ -16,7 +16,7 @@ are documented here under their top-level names.
 ```{eval-rst}
 .. autoclass:: zanzibar.Store
    :members: adopt, add_tuple, remove_tuple, catch_up, index_stalled, stall_error,
-             refresh, lag, check, lookup, lookup_reverse, expand, result_keys,
+             refresh, lag, check, check_many, lookup, lookup_reverse, expand, result_keys,
              excluded_keys, watermark
 
    The constructor opens an existing store, or creates one when ``schema`` is given.
@@ -105,7 +105,7 @@ does not maintain a graph index.
 
 ```{eval-rst}
 .. autoclass:: zanzibar.store.TupleSource
-   :members: add, remove, check, evaluator_lag
+   :members: add, remove, check, check_many, evaluator_lag
 
    ``TupleSource(session, store_id, *, ops=RoaringSets, ruleset=None)`` opens the store
    ``store_id``, which must already have a saved schema

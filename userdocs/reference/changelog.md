@@ -5,6 +5,81 @@ reworded message and every fixed edge case, is the project's
 [CHANGELOG.md](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md).
 Read it before you upgrade: any 0.x release may change the API, including a patch release.
 
+## 0.1.4 (2026-12-23)
+
+**Security: this release fixes two bugs that could answer ALLOW to a user who is blocked.**
+For some stores, installing it is not enough. Both bugs were confirmed in every
+release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as affected.
+
+(upgrade-0-1-4)=
+### Do you have something to repair?
+
+**You wrote through a session with autoflush off, and you use a `Store` or a graph index.**
+That means `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a write inside
+`with session.no_autoflush:`. SQLAlchemy's default is on, and a store only ever written with it
+on is fine. The stored index can be wrong: mostly it denies someone who has access, and on a
+schema with `but not` it can also allow someone who is blocked. Upgrading stops new damage, but
+the index must be rebuilt:
+
+1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
+   them. A process still on an older version can damage the index again.
+2. Rebuild the index of each store with {py:func}`zanzibar.store.rebuild_index`. The call
+   commits by itself, and changes nothing if it fails:
+
+3. Start your processes again. One that stayed open must call `store.refresh()`.
+
+The code for step 2:
+
+```python
+# not run: it rebuilds the index in your own database
+from sqlmodel import Session, create_engine
+from zanzibar.store import rebuild_index
+
+engine = create_engine(DATABASE_URL)   # your database, as your application opens it
+with Session(engine) as session:       # a new session, with nothing pending
+    rebuild_index(session, "my-app")   # your store id
+```
+
+The rebuild reads your stored tuples, which were always right. If you no longer know whether
+autoflush was off, rebuild: it does no harm to a correct index. The store ids are in the
+`source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs
+from it, pass that too, as `index_store_id=`.
+
+**You write through a `TupleSource` or a `SetEngine` directly, and a write was rolled back and
+then retried.** (A `Store` is not affected.) If the same object did both, the retry was dropped
+as a duplicate and the tuple was never stored. If it was a block, the blocked user is allowed as
+soon as the process restarts. A rebuild cannot bring the tuple back: write it again.
+
+- The database has no trace of the lost write. Compare the table `zanzibar_relation_tuple` with
+  your own record of what should be there, or, with 0.1.4, add every tuple that should be there
+  again and commit. One that is already stored is left alone, and `SetEngine.add_tuple` returns
+  `True` for each one that was missing.
+- A retried removal failed with {py:exc}`zanzibar.AdmissionRejected` ("is not stored"), but the
+  tuple is still stored. Remove it again.
+
+### What else changed
+
+- A standalone set engine now refuses the wildcard combinations that a `Store` always refused,
+  such as `[group:*#member]` where `group#member` uses `but not`, with
+  {py:exc}`zanzibar.UnsupportedByGraphIndex`. If you run such a schema on a set engine, change it
+  before you upgrade.
+- {py:class}`zanzibar.UnprovenExtensionWarning` is given for many more schemas, for example
+  `viewer: [user, group#member] but not banned`. No answer changes. If you turn warnings into
+  errors, opening such a store now fails; see
+  [Handle errors](../how-to/errors.md#silence-the-wildcard-extension-warning-or-make-it-an-error).
+  `ZANZIBAR_STRICT_SCOPE=1` refuses such a schema instead of warning
+  ([Configuration](configuration.md)).
+- Recursion through `and`, and through the kept side of `but not`, is accepted, so
+  `define member: [user, group#member] but not banned` now loads in a `Store`.
+- `check_many` answers many checks in one call, on a `Store`, a `TupleSource` and a set engine.
+- A rolled-back write no longer stays in a set engine's memory. If that ever fails, the engine
+  refuses with {py:exc}`zanzibar.SetEngineStateLost` until it is rebuilt.
+- A `TupleSource` refuses a connection in autocommit mode with
+  {py:exc}`zanzibar.WriteLockUnsafe`, and a `Store` now does so on PostgreSQL too.
+- With autoflush off, opening or writing through a `TupleSource` or a set engine sends your own
+  pending rows; see
+  [Recover when an unfinished row of yours fails](../how-to/errors.md#recover-when-an-unfinished-row-of-yours-fails-in-a-zanzibar-call).
+
 ## 0.1.3 (2026-11-20)
 
 The fixes from the 0.1.2 install trial, and one behaviour change: a read that names a type

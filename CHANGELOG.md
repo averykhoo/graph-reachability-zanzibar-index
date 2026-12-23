@@ -6,63 +6,130 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
-## [Unreleased]
+## [0.1.4] - 2026-12-23
 
-### Added
-- `Store.check_many(requests, *, at_least=None)` (also on `TupleSource` and `SetEngine`): many
-  checks in one call, answered in order, equal to `[check(*r, at_least=t) for r in requests]`.
-  Each request is a `(user, relation, object)` triple or the six parts on `Store` and
-  `TupleSource`; `SetEngine.check_many` is six-part only, like `SetEngine.check`. One freshness token
-  covers the batch: it is validated and refused as foreign once (`ForeignToken`), a lagging or
-  stalled index serves the whole batch from the set engine, and a malformed or undeclared
-  request refuses the whole batch and no answer is returned (`Store` refuses before evaluating any
-  element; `TupleSource` and `SetEngine` may evaluate earlier elements first, with no side effect).
-- A schema outside the scope of the formal equivalence proofs now raises
-  `UnprovenExtensionWarning` when it is constructed (`parse_openfga_schema`, `Store`,
-  `SetEngine`): the message names each failing condition, including those a store of the
-  schema could break (for example a stored `[group#member]` userset over a derived
-  relation). Behaviour is unchanged; the warning says that agreement between the two
-  backends there rests on tests, not on a proof.
-- `ZANZIBAR_STRICT_SCOPE=1` refuses such a schema with the new `UnprovenSchemaRefused`
-  (a `ValueError`, exported from `zanzibar`) instead of warning. Unset or `0` keeps the
-  warning. The setting is per process, not per store.
+**Security: fixes two bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
+first: for some stores, installing 0.1.4 is not enough.
 
-### Changed
-- The `full` and `fixpoint` paranoia tiers check more: the delta-scoped verifier now also
-  recomputes reachability for every `Edge` pair a flush inserted or deleted and, after an `Edge`
-  statement run through `Session.execute` (`bulk_build`) or a raise into the full tier, for the whole
-  store. Before, a closure change with no outbox row was never checked. On a schema with `and` /
-  `but not`, a flushed closure flip with no outbox row now fails with
-  `delta-scoped: closure flip not in the outbox`; a `prune_outbox` call that deletes
-  rows its own transaction wrote can therefore fail the commit. The `off` and `residue` tiers are unchanged.
+This release also refuses, on a standalone `SetEngine`, a few schemas it used to accept, and
+warns about more schemas. Both are under "Changed".
+
+### Upgrading
+
+Two groups of users have something to repair. If you are in neither, upgrade and stop here.
+Both bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x releases were not
+run: treat them as affected.
+
+**1. You wrote through a session with autoflush off, and you use a `Store` or a graph index.**
+That is `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a write inside
+`with session.no_autoflush:`. SQLAlchemy's default is on, and a store only ever written with it on
+is fine.
+
+The stored index can be wrong. Mostly it denies someone who has access; on a schema with
+`but not` it can also allow someone who is blocked. Upgrading stops new damage but does **not**
+repair an index that is already wrong. Rebuild it:
+
+1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
+   them. A process still on an older version can damage the index again.
+2. Rebuild the index of each store. The call commits by itself, and changes nothing if it fails:
+
+   ```python
+   from sqlmodel import Session, create_engine
+   from zanzibar.store import rebuild_index
+
+   engine = create_engine(DATABASE_URL)   # your database, as your application opens it
+   with Session(engine) as session:       # a new session, with nothing pending
+       rebuild_index(session, "my-app")   # your store id
+   ```
+
+3. Start your processes again. One that stayed open must call `store.refresh()`.
+
+The rebuild reads your stored tuples, which were always right. If you no longer know whether
+autoflush was off, rebuild: it does no harm to a correct index. The store ids are in the
+`source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs from
+it, pass that too (`rebuild_index(session, source_id, index_store_id=index_id)`). If you drove a
+`WildcardIndex` yourself, `rebuild_index` does not know it: load your tuples into a new one.
+
+**2. You write through a `TupleSource` or a `SetEngine` directly, and a write was rolled back and
+then retried.** (A `Store` handles this itself and is not affected.) If the same object did both,
+the retry was dropped as a duplicate and the tuple was **never stored**. If it was a block, the
+blocked user is allowed as soon as the process restarts. A rebuild cannot bring the tuple back.
+You must write it again.
+
+- The database has no trace of the lost write, so the library cannot list what is missing. Compare
+  the table `zanzibar_relation_tuple` with your own record of what should be there: an audit log,
+  or the data the tuples came from.
+- Or, with 0.1.4, add every tuple that should be there again and commit. One that is already
+  stored is left alone. `SetEngine.add_tuple` returns `True` for each one that was missing.
+- A retried *removal* failed loudly, with `AdmissionRejected` ("is not stored"), but the tuple
+  **is** still stored and still gives access after a restart. Remove it again.
+- Two errors from the older version are signs that this happened: `UnmappedInstanceError` when
+  removing a tuple, and `IntegrityError` ("UNIQUE constraint failed: zanzibar_relation_tuple" on
+  SQLite) when adding one. Not seeing them proves nothing.
 
 ### Fixed
-- On a `Session(autoflush=False)` the graph index answered wrongly after ordinary committed writes,
-  through `Store`, `Store.adopt`, `build_index(bulk=False)` or `WildcardIndex` directly: mostly
-  wrong denies, and some ALLOWs that a `but not` should have refused. The wrong rows were stored,
-  so **an index written on such a session must be rebuilt**: `rebuild_index(session, store_id)`. The
-  set engine and the stored tuples were always right. Now every call that writes,
-  builds or verifies runs with autoflush on and puts your setting back, and `check`
-  and the lookups still do not flush your own pending rows. The covered calls do, as they always did
-  with autoflush on: on an `autoflush=False` session, opening a `TupleSource`, `open_set_engine` or a
-  `SetEngine` on an existing store, `refresh_evaluator()`, and a `TupleSource.add` (refused and duplicate ones
-  included) now send your pending rows, so a half-built row raises its `IntegrityError` there. Finish and
-  flush such a row before the call, or add it to the session after. To recover, call `session.rollback()` and redo
-  the whole transaction, your tuple writes included: a block added in it is gone until you repeat it. Sessions with autoflush on (the
-  default) were not affected, and send the same statements as before.
-- Rolling back a write made through a `SetEngine` or a `TupleSource` now takes it out of the engine's
-  memory too, for a full rollback, a savepoint rollback and a closed session. Before, the engine kept
-  the write, so the same write retried was dropped as a duplicate: a retried `but not` block denied on
-  the live engine but was never stored, and an engine opened later answered ALLOW. `TupleSource`
-  also restores its watermark, so `refresh_evaluator()` is no longer needed after a rollback. `Store`
-  was not affected. If taking a write out of memory ever fails, the engine refuses every read and
-  write with the new `SetEngineStateLost` until it is rebuilt (`rebuild()`, `refresh_evaluator()` or
-  `Store.refresh()`); a refused `Store` write rebuilds by itself.
-- `TupleSource` (on every database) and `Store` (on PostgreSQL; it already did on SQLite) refuse a
-  connection in autocommit mode with `WriteLockUnsafe`, because their write lock cannot hold on one
-  and a rollback undoes nothing. A standalone `SetEngine` still accepts one: its writes are stored at once.
-- `SetEngine.remove_tuple` and `TupleSource.remove` on a `Session(autoflush=False)` no longer raise
+- **The graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
+  autoflush off, writes could also fail with an `IntegrityError` and lookups with `StaleLookupIds`.
+  Every call that writes, builds or verifies now runs with autoflush on and then puts your setting back.
+  This covers `Store`, `Store.adopt`, `build_index`, `rebuild_index`, `prune_outbox` and the graph
+  index classes. A session with autoflush on sends the same statements as before.
+  - One side effect, only on a session with autoflush off that also holds rows of your own: opening
+    a `TupleSource` or a set engine on an existing store, `refresh_evaluator()`, and a `TupleSource`
+    write (a refused or duplicate one too) now send your pending rows. A half-built row raises its
+    `IntegrityError` there. Finish and flush such a row before the call, or add it to the session
+    after. To recover, call `session.rollback()` and redo the whole transaction, your tuple writes
+    included: a block added in it is gone until you repeat it. `check` and the lookups still do not
+    send your pending rows.
+- **A rolled-back write leaves the memory of a `SetEngine` or `TupleSource` too** (Upgrading, 2),
+  for a full rollback, a savepoint rollback and a closed session, so the retry is stored.
+  `refresh_evaluator()` is no longer needed after a rollback. If taking a write out of memory ever
+  fails, the engine refuses every read and write with the new `SetEngineStateLost` until it is
+  rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
+- `SetEngine.remove_tuple` and `TupleSource.remove` on a session with autoflush off no longer raise
   `UnmappedInstanceError` for a tuple added in the same transaction.
+
+### Changed
+- **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A
+  wildcard feature that reaches a relation using `and` / `but not` now raises
+  `UnsupportedByGraphIndex` when the engine is built. The features are a `[group:*#member]`
+  restriction, a `from` over a `[folder:*]` relation, and an `object_wildcard_shapes` entry. A
+  `Store` could never open such a schema, so no `Store` is affected. If you run one on a
+  `SetEngine`, change the schema before you upgrade.
+- On a schema where a relation using `and` / `but not` is recursive, a standalone `SetEngine` now
+  refuses a tuple that puts a group inside itself through a *plain* relation (one without `and` /
+  `but not`), with `AdmissionRejected`, as it already did on every other schema.
+- **`UnprovenExtensionWarning` is raised for many more schemas**, on `Store`, `SetEngine` and
+  `parse_openfga_schema`: every schema outside the scope of the formal equivalence proofs, for
+  example `viewer: [user, group#member] but not banned`. The message names each condition the schema
+  fails. No answer changes; it says that the two backends are tested, not proved, to agree there. If
+  you turn warnings into errors, opening such a store now fails: silence it with
+  `warnings.filterwarnings("ignore", category=zanzibar.UnprovenExtensionWarning)`.
+- `TupleSource` (on every database) and `Store` (on PostgreSQL; on SQLite it already did) refuse a
+  connection in autocommit mode with `WriteLockUnsafe`: their write lock cannot hold on one, and a
+  rollback undoes nothing. A standalone `SetEngine` still accepts one, and its writes are stored at
+  once.
+- The `full` and `fixpoint` levels of `ZANZIBAR_PARANOIA` check more: every index row a commit
+  inserted or deleted, and the whole store after a bulk build. A `prune_outbox` call that deletes
+  rows its own transaction wrote can fail the commit at these levels. `off` and `residue` are
+  unchanged.
+- The refusals of OpenFGA conditions and of unsupported wildcard combinations say why and, for
+  conditions, what to write instead. `SetEngine.lookup` repeats less work on nested groups and
+  folders; its answers are unchanged.
+
+### Added
+- **Recursion through `and`, and through the kept side of `but not`, is accepted**, by `Store`,
+  `build_index` and `parse_openfga_schema`. Both `define member: [user, group#member] but not banned`
+  and `define viewer: ([user] or viewer from parent) but not blocked` used to raise
+  `CyclicDerivedDependency`. The exclusion applies at every level. Recursion through the subtracted
+  side is still refused. `build_index` and `rebuild_index` use the slower row-by-row constructor for
+  such a schema (`BuildReport.constructor` is `'incremental'`).
+- `Store.check_many(requests, *, at_least=None)`, also on `TupleSource` and `SetEngine`: many checks
+  in one call, answered in order, with the same answers as one `check` each. A request is a
+  `(user, relation, object)` triple or the six parts; `SetEngine` takes only the six parts. One
+  freshness token covers the batch. A malformed or undeclared request refuses the whole batch.
+- `ZANZIBAR_STRICT_SCOPE=1` refuses a schema outside the scope of the proofs with the new
+  `UnprovenSchemaRefused` (a `ValueError`, exported from `zanzibar`) instead of warning. Unset or `0`
+  keeps the warning. The setting is per process, not per store.
 
 ## [0.1.3] - 2026-11-20
 

@@ -53,7 +53,7 @@ Changelog = "https://github.com/averykhoo/graph-reachability-zanzibar-index/blob
 
 [project.optional-dependencies]
 postgres = ["psycopg2-binary"]
-test = ["pytest", "hypothesis"]
+test = ["pytest", "hypothesis", "setuptools>=77"]
 # The user-docs site (userdocs/, TK151). Also TEST dependencies: tests/test_userdocs_build.py
 # runs the strict Sphinx build inside the gate, so requirements.txt carries the same three.
 docs = ["sphinx>=8,<9", "myst-parser>=4,<5", "furo"]
@@ -68,6 +68,9 @@ version = { attr = "zanzibar.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+# An unfinished prototype that is not released: it stays in the repository only. MANIFEST.in
+# prunes it from the sdist; tests/test_tk344_release_contents.py builds both and looks.
+exclude = ["zanzibar.bitmapengine", "zanzibar.bitmapengine.*"]
 
 [tool.setuptools.package-data]
 zanzibar = ["py.typed"]
