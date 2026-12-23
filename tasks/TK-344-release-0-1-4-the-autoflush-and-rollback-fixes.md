@@ -26,3 +26,5 @@ Owner, 2026-12-23 (verbatim): "okay sure", to making this the current task and p
 - docs/runbooks/release.md; .github/workflows/publish.yml (header); tasks/TK-342 and TK-341 logs
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): 0.1.4 prepared and merged into claude/zealous-cray-qr926i (from fb561d1): version, CHANGELOG with an "Upgrading" note, user docs, src/zanzibar/bitmapengine kept out of wheel and sdist (tests/test_tk344_release_contents.py). Author's trial of the installed wheel against the oracle: 640 stores written by PyPI 0.1.3 with autoflush off, 10,880 checks, 43 wrong before (8 ALLOW), 0 after the note's steps; 200 stores with rolled-back and retried writes, 587 of 3,200 wrong before (107 ALLOW), 0 after re-adding. Both bugs confirmed in 0.1.0 to 0.1.3. Version stays 0.1.4, not 0.2.0 (agent call, PROVISIONAL): the one breaking refusal (standalone SetEngine, TK-320) covers only schemas a Store always refused, and a patch number reaches users pinned to 0.1.x with the security fix. OWED: independent check, branch gate, publish.yml dry run, then the owner's word for master and the tag.
