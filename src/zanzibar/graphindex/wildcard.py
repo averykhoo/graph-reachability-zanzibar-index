@@ -17,9 +17,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from types import EllipsisType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import tuple_
+from sqlalchemy import Integer, String, and_, cast, null, or_, tuple_, union_all
+from sqlalchemy import select as _select
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
@@ -27,6 +28,8 @@ from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import Edge, Node, ResidueRef, Residue
 from zanzibar._autoflush import own_autoflush
+from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, require_id_source,
+                                    resolve_lookup)
 from zanzibar.schema.tuplestr import shape_filter
 from zanzibar.schema import (AdmissionRejected, SchemaInfo,
                                norm_pred as _norm_pred,
@@ -1530,6 +1533,208 @@ class WildcardIndex:
                     result.implicit_keys.discard(key)
                     if covered:
                         result.implicit_excluded_keys.add(key)
+
+    # ------------------------------------------------------------------ #
+    # Lookups of ONE shape, as a bitmap
+    # ------------------------------------------------------------------ #
+    # Provenance: I-plan 3.5 (docs/tk335-roaring-index-plan-2026-12-23.md). ``lookup`` and
+    # ``lookup_reverse`` above take several statements, and at READ COMMITTED each one sees
+    # its own moment: a grant to everyone and one person's block, committed together between
+    # two of them, could show that person as allowed. These read everything in ONE statement.
+    # Only a concrete userset subject (or a list of usersets) goes through the two above: its
+    # answer applies the self-relation, which evaluates plans. ``Store`` repeats those when a
+    # commit came in between; a direct caller has to see to that itself.
+
+    def lookup_bitmap(self, subject_predicate: str | EllipsisType, subject_type: str,
+                      subject_name: str, *, object_type: str, relation: str,
+                      ids: IdSource | None = None, ops: Codec | None = None,
+                      watermark: int | None = None) -> BitmapLookup:
+        """Which objects of one type may the subject see, as one compressed set of integers:
+        ``lookup`` for one ``(object_type, relation)``.
+
+        The integers are the library's own unless ``ids`` says otherwise; ``ops`` is the set
+        implementation that writes the bytes. Like every read here it refuses no undeclared
+        name: the answer is then empty. ``watermark`` is only passed on to the answer."""
+        require_id_source('lookup_bitmap', ids)
+        names, everything = self._forward_names(_norm_pred(subject_predicate), subject_type,
+                                                subject_name, object_type, relation)
+        return self._as_bitmap(names, everything, set(), object_type, ids, ops, watermark)
+
+    def lookup_reverse_bitmap(self, relation: str, object_type: str, object_name: str, *,
+                              subject_type: str, subject_predicate: str | EllipsisType = '...',
+                              ids: IdSource | None = None, ops: Codec | None = None,
+                              watermark: int | None = None) -> BitmapLookup:
+        """Which subjects of one type have the relation on the object, as one compressed set of
+        integers: ``lookup_reverse`` for one ``(subject_type, subject_predicate)``."""
+        require_id_source('lookup_reverse_bitmap', ids)
+        names, everyone, excluded = self._reverse_names(
+            relation, object_type, object_name, subject_type, _norm_pred(subject_predicate))
+        return self._as_bitmap(names, everyone, excluded, subject_type, ids, ops, watermark)
+
+    def _as_bitmap(self, names: set[str], covers_all: bool, excluded: set[str],
+                   entity_type: str, ids: IdSource | None, ops: Codec | None,
+                   watermark: int | None) -> BitmapLookup:
+        if ids is None:
+            from .id_map import GRAPH_ID_MAP
+            ids = LibraryIds(self.idx.session.connection(), GRAPH_ID_MAP,
+                             store_id=self.idx.store_id, entity_type=entity_type)
+        if ops is None:
+            from zanzibar.setengine.setops import DEFAULT_SETOPS
+            ops = DEFAULT_SETOPS
+        return resolve_lookup(names, ids, ops, covers_all=covers_all, excluded=excluded,
+                              watermark=watermark)
+
+    def _node_ids_where(self, entity_type: str, predicate: str, name: str, star: str | None):
+        """A query for the ids of the concrete node ``name`` and, when ``star`` names a
+        variant, the shape's wildcard node. A ``'*'`` name has only the latter."""
+        which = [and_(col(Node.name) == name, col(Node.wildcard) == '')] if name != '*' else []
+        if star is not None:
+            which.append(and_(col(Node.name) == '*', col(Node.wildcard) == star))
+        return _select(col(Node.id)).where(
+            col(Node.store_id) == self.idx.store_id, col(Node.type) == entity_type,
+            col(Node.predicate) == predicate, or_(*which))
+
+    def _forward_names(self, s_pred: str, s_type: str, s_name: str, o_type: str,
+                       relation: str) -> tuple[set[str], bool]:
+        """The names of the ``o_type`` objects the subject has ``relation`` on, and whether it
+        has it on every object of the type. There are never exceptions to the latter: object
+        wildcards under a boolean relation are refused with the schema."""
+        info = self.schema_info
+        if (s_type, s_pred) in info.leaf_families or (o_type, relation) in info.leaf_families:
+            return set(), False
+        if (self._reflexive_reads and s_pred != '...' and s_name != '*'
+                and (s_type, s_pred) in self._seed_index):
+            res = self.filter_result(self.lookup(s_pred, s_type, s_name), o_type, relation)
+            return self._result_names(res), (o_type, relation, 'all') in res.markers
+
+        store = self.idx.store_id
+        star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes
+                else None)
+        # Typed, or PostgreSQL refuses the union.
+        nothing, no_id = cast(null(), String), cast(null(), Integer)
+        shape = (col(Node.store_id) == store, col(Node.type) == o_type,
+                 col(Node.predicate) == relation)
+        query: Any = _select(
+            col(Node.name), col(Node.wildcard), nothing.label('stars'), nothing.label('neg'),
+            nothing.label('upos'), no_id.label('subject_id')
+        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
+            *shape, col(Edge.store_id) == store, col(Edge.indirect_edge_count) > 0,
+            col(Edge.subject_id).in_(self._node_ids_where(s_type, s_pred, s_name, star)))
+        if (o_type, relation) in info.derived_families:
+            # The subject's id comes from this statement too: "it has no node", read earlier,
+            # would let a star through that now excludes it by that id.
+            subject_id = (no_id if s_name == '*' else self._node_ids_where(
+                s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
+            query = union_all(query, _select(
+                col(Node.name), col(Node.wildcard), col(Residue.stars), col(Residue.neg),
+                col(Residue.upos), subject_id.label('subject_id')
+            ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
+                *shape, col(Residue.store_id) == store,
+                or_(col(Residue.stars) != '[]', col(Residue.upos) != '[]')))
+
+        names: set[str] = set()
+        everything = False
+        want = [s_type, s_pred]
+        for name, wildcard, stars, neg, upos, subject_id in self.idx.session.execute(query):
+            if stars is None:                                   # a closure row
+                if wildcard == '':
+                    names.add(name)
+                elif wildcard == 'all':     # ``any`` here is a by-product and claims nothing
+                    everything = True
+            # else a residue: the test of ``_collect_residue_memberships``
+            elif want in json.loads(stars):
+                if (subject_id is None or subject_id not in json.loads(neg)
+                        or subject_id in json.loads(upos)):
+                    names.add(name)
+            elif subject_id is not None and subject_id in json.loads(upos):
+                names.add(name)
+        return names, everything
+
+    def _reverse_names(self, relation: str, o_type: str, o_name: str, s_type: str,
+                       s_pred: str) -> tuple[set[str], bool, set[str]]:
+        """The names of the ``(s_type, s_pred)`` subjects with ``relation`` on the object,
+        whether every subject of that shape has it, and the names that are the exceptions."""
+        info = self.schema_info
+        derived = (o_type, relation) in info.derived_families
+        if ((s_type, s_pred) in info.leaf_families or (o_type, relation) in info.leaf_families
+                or (derived and o_name == '*')):
+            return set(), False, set()
+        if self._reflexive_reads and s_pred != '...':
+            res = self.filter_result(self.lookup_reverse(relation, o_type, o_name),
+                                     s_type, s_pred)
+            everyone = (s_type, s_pred, 'any') in res.markers
+            excluded = self._names_of(res.excluded_node_ids) | {
+                n for _t, n, _p in res.implicit_excluded_keys} if everyone else set()
+            # Several statements, so a write in between can put a name in both: not allowed.
+            return self._result_names(res) - excluded, everyone, excluded
+
+        store = self.idx.store_id
+        star = ('all' if o_name == '*' or (o_type, relation) in info.object_wildcard_shapes
+                else None)
+        # Typed, or PostgreSQL refuses the union.
+        nothing, no_id = cast(null(), String), cast(null(), Integer)
+        query: Any = _select(
+            col(Node.name), col(Node.wildcard), col(Node.type), col(Node.predicate),
+            nothing.label('stars'), nothing.label('neg'), nothing.label('upos'),
+            no_id.label('recorded_id')
+        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.subject_id)).where(
+            col(Node.store_id) == store, col(Node.type) == s_type,
+            col(Node.predicate) == s_pred, col(Edge.store_id) == store,
+            col(Edge.indirect_edge_count) > 0,
+            col(Edge.object_id).in_(self._node_ids_where(o_type, relation, o_name, star)))
+        if derived:
+            target = self._node_ids_where(o_type, relation, o_name, None)
+            query = union_all(query, _select(
+                nothing, nothing, nothing, nothing, col(Residue.stars), col(Residue.neg),
+                col(Residue.upos), no_id
+            ).where(col(Residue.store_id) == store, col(Residue.object_node_id).in_(target)),
+                _select(    # the names behind the ids in ``neg`` and ``upos``
+                col(Node.name), col(Node.wildcard), col(Node.type), col(Node.predicate),
+                nothing, nothing, nothing, col(ResidueRef.subject_node_id)
+            ).select_from(ResidueRef).join(
+                Node, col(Node.id) == col(ResidueRef.subject_node_id)).where(
+                col(ResidueRef.store_id) == store, col(ResidueRef.object_node_id).in_(target)))
+
+        names: set[str] = set()
+        everyone = False
+        refused_ids: list[int] = []
+        granted_ids: list[int] = []
+        recorded: dict[int, tuple[str, str, str]] = {}
+        for (name, wildcard, type_, predicate, stars, neg, upos,
+             recorded_id) in self.idx.session.execute(query):
+            if recorded_id is not None:
+                recorded[recorded_id] = (type_, name, predicate)
+            elif stars is not None:
+                refused_ids, granted_ids = json.loads(neg), json.loads(upos)
+                everyone = everyone or [s_type, s_pred] in json.loads(stars)
+            elif wildcard == '':
+                names.add(name)
+            elif wildcard == 'any':         # ``all`` here is a by-product and claims nothing
+                everyone = True
+
+        def named(node_ids: list[int]) -> set[str]:
+            lost = [i for i in node_ids if i not in recorded]
+            if lost:
+                # Left out, a refused subject would be shown.
+                raise InvariantViolation(
+                    f'the residue of {o_type}:{o_name}#{relation} records node ids {lost} '
+                    f'that ResidueRef does not name; rebuild_index repairs the index')
+            return {n for t, n, p in (recorded[i] for i in node_ids)
+                    if (t, p) == (s_type, s_pred)}
+        names |= named(granted_ids)
+        # An edge wins over ``neg``, as in ``check``.
+        return names, everyone, (named(refused_ids) - names if everyone else set())
+
+    def _names_of(self, node_ids) -> set[str]:
+        nodes = self.idx._load_nodes(node_ids)
+        gone = sorted(i for i in node_ids if i not in nodes)
+        if gone:                                # dropped, an excluded name would be shown
+            from zanzibar.setengine.engine import StaleLookupIds
+            raise StaleLookupIds('node_ids', gone, 'a write removed their nodes meanwhile')
+        return {n.name for n in nodes.values()}
+
+    def _result_names(self, res: LookupResult) -> set[str]:
+        return self._names_of(res.node_ids) | {n for _t, n, _p in res.implicit_keys}
 
     def _collect_reachable(self, node: Node | None, result: LookupResult) -> None:
         if node is None:

@@ -888,6 +888,7 @@ def test_the_callers_own_rows_are_never_rolled_back_for_them(world, monkeypatch)
     """The rollback of the interrupt failed too, and the caller added a row meanwhile."""
     world.open('block')
     world.hook.run(world.write, 100)
+    gc.collect()    # the statement cut off there holds SQLite's lock, as in ``World.verify``
     mark = Mark('Store.add_tuple', True, world.session)     # as such a failure leaves it
     world.session.add(SchemaRecord(store_id='warm', schema_text=PLAIN))
     world.session.flush()
@@ -946,11 +947,12 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
         patch.setattr('zanzibar._autoflush.run_marked',
                       lambda session, name, fn, args, kwargs: fn(*args, **kwargs))
         assert statements() == marked
-    # ... and the number 5884cdb, before TK-347, sent for the same calls
+    # ... and the number 5884cdb, before TK-347, sent for the same calls, plus (TK-318) one per
+    # node made: this write makes two, and each asks for the number of its name
     assert len(marked) == STATEMENTS_BEFORE[world.engine.dialect.name]
 
 
-STATEMENTS_BEFORE = {'sqlite': 72, 'postgresql': 70}
+STATEMENTS_BEFORE = {'sqlite': 72 + 2, 'postgresql': 70 + 2}
 
 
 def test_every_public_store_method_settles_first():

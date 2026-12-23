@@ -9,7 +9,8 @@ sharing the schema layer `zanzibar.schema`, and composed with a tuple log in
 `zanzibar.store`.
 
 The names most programs need are importable from here: ``Store``, ``LookupResult``,
-``parse_openfga_schema``, and every exception the package raises (rooted at
+``parse_openfga_schema``, ``BitmapLookup`` with ``BitmapIds`` and its SQL conditions
+``join_allowed`` and ``allowed_ids_clause``, and every exception the package raises (rooted at
 ``ZanzibarError``, except ``InvariantViolation``, which reports corruption). This is the
 exceptions' ONE public home: no subpackage lists an exception in its ``__all__``.
 They load
@@ -26,6 +27,11 @@ _LAZY = {
     'LookupResult': 'zanzibar.graphindex.wildcard',
     'ExpandResult': 'zanzibar.store._store',
     'parse_openfga_schema': 'zanzibar.schema.compiler',
+    # the bitmap form of a lookup, and its SQL conditions
+    'BitmapIds': 'zanzibar.bitmap_lookup',
+    'BitmapLookup': 'zanzibar.bitmap_lookup',
+    'join_allowed': 'zanzibar.bitmap_sql',
+    'allowed_ids_clause': 'zanzibar.bitmap_sql',
     # exceptions: the root, the schema layer
     'ZanzibarError': 'zanzibar.schema.errors',
     'SchemaError': 'zanzibar.schema.errors',
@@ -86,6 +92,8 @@ def __dir__():
 
 
 if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
+    from zanzibar.bitmap_lookup import BitmapIds, BitmapLookup
+    from zanzibar.bitmap_sql import allowed_ids_clause, join_allowed
     from zanzibar.graphindex.cascade_mark import CascadeNotRun
     from zanzibar.graphindex.core import WriteLockUnsafe
     from zanzibar.graphindex.invariants import InvariantViolation

@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
 from typing import Final, Protocol, cast
-from sqlalchemy import CursorResult, Engine, func, insert, tuple_, update
+from sqlalchemy import (CursorResult, Engine, Integer, String, func, insert, literal, tuple_,
+                        update)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
@@ -21,7 +22,7 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_write_identifiers,
                                validate_node_identifiers)
 from .invariants import InvariantViolation
-from .models import DeltaOutbox, Edge, Node, IndexStore
+from .models import DeltaOutbox, Edge, IndexEntity, Node, IndexStore
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
@@ -323,6 +324,27 @@ def try_row_write_lock(session: Session, lock_select, lock_update, *,
         raise
     assert_write_lock_effective(session)
     return found
+
+
+def is_read_only(session: Session) -> bool:
+    """True when the server would refuse any write in this transaction (a hot standby, or
+    ``default_transaction_read_only``). Not asked on SQLite, where opening a ``Store`` takes
+    the write lock anyway."""
+    if is_sqlite(session):
+        return False
+    return session.connection().exec_driver_sql('SHOW transaction_read_only').scalar() == 'on'
+
+
+def analyze_table(session: Session, table: str) -> None:
+    """Let PostgreSQL count ``table`` after a bulk load; nothing on SQLite.
+
+    Until autovacuum comes by, the planner takes a freshly filled table for an empty one, and
+    a join to it can then read it in full for every row. Runs inside the open transaction and
+    sees its rows. It holds a lock until the transaction ends that a second ANALYZE of the same
+    table waits for (readers and writers do not), so call it last. A role that does not own
+    the table gets a warning from the server, not an error."""
+    if not is_sqlite(session):
+        session.connection().exec_driver_sql(f'ANALYZE {table}')
 
 
 def side_engine(session: Session) -> Engine | None:
@@ -1278,6 +1300,10 @@ class ReachabilityIndex:
         # before its DELETEs, so flush the delete first or the INSERT hits the UNIQUE key.
         if self.session.deleted:
             self.session.flush()
+        if wildcard == '':
+            # Before the node: cut off in between, the name has a number and no node, which
+            # is what a removed name looks like.
+            self._name_entity(entity_type, entity_name)
         self.session.add(_node)
         self.session.flush()  # flush to get auto-increment id immediately without committing transaction
         # Creation-site invalidation (perf N15): this is the SOLE node-creation choke
@@ -1287,6 +1313,23 @@ class ReachabilityIndex:
         if cache is not None:
             cache[key] = _node
         return _node
+
+    def _name_entity(self, entity_type: str, name: str) -> None:
+        """Give ``entity_type:name`` its ordinal (``IndexEntity``), in the transaction that
+        creates the name's first node. Every name an answer can hold has a node, and ``node``
+        is where nodes are made (a bulk build fills the table afterwards, ``id_map``), so every
+        such name has an ordinal. Rows are never deleted, so ``max + 1`` was never used."""
+        self._lock_store()      # held by every write already; two writers may not both count
+        t = IndexEntity.__table__  # type: ignore[attr-defined]
+        named = select(literal(1)).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                                         t.c.name == name).exists()
+        last = select(func.max(t.c.ordinal)).where(
+            t.c.store_id == self.store_id, t.c.type == entity_type).scalar_subquery()
+        self.session.execute(insert(t).from_select(
+            ['store_id', 'type', 'name', 'ordinal'],
+            select(literal(self.store_id, String), literal(entity_type, String),
+                   literal(name, String), func.coalesce(last, literal(-1, Integer)) + 1)
+            .where(~named)))
 
     def _db_node(self, predicate: str, entity_type: str, entity_name: str,
                  wildcard: str) -> Node | None:

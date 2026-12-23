@@ -2,7 +2,7 @@ import time
 from typing import NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import Index
+from sqlalchemy import BigInteger, Column, Index
 from sqlalchemy.orm import RelationshipProperty
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
@@ -191,6 +191,44 @@ class ResidueRef(SQLModel, table=True):
     store_id: str
     subject_node_id: int
     object_node_id: int
+
+
+class IndexEntity(SQLModel, table=True):
+    """An integer for one entity name, in table ``zanzibar_index_entity``: the ``ordinal`` that
+    stands for ``type:name`` in the bitmaps of ``Store.lookup_bitmap``.
+
+    Ordinals count from 0 within one store and type. A name keeps its row and its ordinal when
+    the last tuple that mentions it is removed, so no other name can ever get that ordinal
+    while the store's ``generation`` (``IndexGeneration``) stays the same. Only a rebuild of
+    the index drops rows, and it starts a new generation. Maintained by the library: read,
+    never write or delete.
+    """
+    # Provenance: docs/roaring-build-plan-2026-12-23.md stage G1 (the map contract is
+    # bitmap_lookup.py::IdMapTable's); written by core.py::ReachabilityIndex._name_entity and
+    # id_map.py, nothing else.
+    __tablename__ = "zanzibar_index_entity"
+    __table_args__ = (
+        UniqueConstraint('store_id', 'type', 'ordinal',
+                         name='zanzibar_index_entity_ordinal_unique'),
+    )
+
+    store_id: str = Field(primary_key=True)
+    type: str = Field(primary_key=True)
+    name: str = Field(primary_key=True)
+    ordinal: int
+
+
+class IndexGeneration(SQLModel, table=True):
+    """The current numbering of a store's ``IndexEntity`` rows, in table
+    ``zanzibar_index_generation``: one row per graph index store id.
+
+    ``generation`` is a random number. A bitmap made under another one is out of date, and
+    ``join_allowed`` then matches no row.
+    """
+    __tablename__ = "zanzibar_index_generation"
+
+    store_id: str = Field(primary_key=True)
+    generation: int = Field(sa_column=Column(BigInteger, nullable=False))
 
 
 class DeltaOutbox(SQLModel, table=True):

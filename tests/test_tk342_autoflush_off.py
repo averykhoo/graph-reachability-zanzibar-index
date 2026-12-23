@@ -685,7 +685,7 @@ UNDECORATED = {
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
-              'assert_write_lock_effective try_row_write_lock',
+              'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
@@ -709,15 +709,17 @@ UNDECORATED = {
                'stored_userset_subjects tupleset_parents tupleset_star_types'},
     'graphindex.wildcard.WildcardIndex': {
         MEMORY: '__init__ processor_writes',
-        READS: 'check check_many filter_result lookup lookup_reverse'},
+        READS: 'check check_many filter_result lookup lookup_reverse lookup_bitmap '
+               'lookup_reverse_bitmap'},
     'setengine.engine': {CORE: 'store_has_schema_record'},
     'setengine.engine.SetEngine': {
         MEMORY: 'population apply_logged check check_many expand lookup lookup_reverse '
-                'filter_result result_keys excluded_keys'},
+                'lookup_bitmap lookup_reverse_bitmap filter_result result_keys excluded_keys'},
     'setengine.write_journal': {CORE: 'driver_connection'},
     'store._store.Store': {
         MEMORY: 'index_stalled stall_error',
-        READS: 'lag check check_many lookup lookup_reverse expand result_keys '
+        READS: 'lag check check_many lookup lookup_reverse lookup_bitmap '
+               'lookup_reverse_bitmap expand result_keys '
                'excluded_keys watermark'},
     'store.schema_io': {
         CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},

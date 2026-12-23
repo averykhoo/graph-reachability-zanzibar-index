@@ -1,6 +1,6 @@
 # Database tables
 
-The library stores everything in ten tables, all named `zanzibar_*`, with every explicit
+The library stores everything in twelve tables, all named `zanzibar_*`, with every explicit
 index named `ix_zanzibar_*`. Many stores share one set of tables: each row carries its store
 id.
 
@@ -13,7 +13,7 @@ are imported. `import zanzibar` on its own imports no models; touching
 another subpackage registers only some: after `import zanzibar.setengine` alone,
 `SQLModel.metadata` holds only `zanzibar_relation_tuple`, so `create_all` would create one
 table and the first {py:class}`~zanzibar.Store` would raise
-{py:exc}`zanzibar.TablesNotCreated` naming the other nine.
+{py:exc}`zanzibar.TablesNotCreated` naming the other eleven.
 
 ```python
 from pathlib import Path
@@ -24,7 +24,7 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_node', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
 ```
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
@@ -47,6 +47,8 @@ migrations.
 | `zanzibar_edge` | the graph index's precomputed reachability, with reference counts | with the index |
 | `zanzibar_residue` | the graph index's wildcard and exclusion state for relations that use `and` / `but not` | with the index |
 | `zanzibar_residue_ref` | a reverse lookup for `zanzibar_residue` | with the index |
+| `zanzibar_index_entity` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
+| `zanzibar_index_generation` | one row per graph index store id: which numbering the integers belong to | per store |
 | `zanzibar_delta_outbox` | a row for every change in reachability, read by the `and` / `but not` maintenance | every write, until pruned |
 
 Of these, `zanzibar_schema_record`, `zanzibar_tuple_log` and `zanzibar_relation_tuple` are
@@ -66,8 +68,8 @@ exported for reading; the library's write path is {py:class}`zanzibar.Store`.
 ## Deleting a store
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
-close every `Store` instance on that store id, then delete its rows from all ten tables in
-one transaction. Eight tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
+close every `Store` instance on that store id, then delete its rows from all twelve tables in
+one transaction. Ten tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
 and `zanzibar_index_cursor` in `index_store_id`. Delete the graph index's rows before
 `zanzibar_store`, which they reference. The SQL is yours to write and run; for example:
 
@@ -76,6 +78,8 @@ DELETE FROM zanzibar_residue_ref    WHERE store_id = :id;
 DELETE FROM zanzibar_residue        WHERE store_id = :id;
 DELETE FROM zanzibar_edge           WHERE store_id = :id;
 DELETE FROM zanzibar_node           WHERE store_id = :id;
+DELETE FROM zanzibar_index_entity   WHERE store_id = :id;
+DELETE FROM zanzibar_index_generation WHERE store_id = :id;
 DELETE FROM zanzibar_delta_outbox   WHERE store_id = :id;
 DELETE FROM zanzibar_index_cursor   WHERE index_store_id = :id;
 DELETE FROM zanzibar_store          WHERE id = :id;

@@ -30,6 +30,7 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
 from zanzibar.graphindex import Edge, Node, WildcardIndex
 from zanzibar.graphindex.bulk_build import bulk_build
+from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import ResidueRef, Residue
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -235,7 +236,8 @@ def rebuild_index(session: Session, source_store_id: str, *,
     One transaction, under the graph store lock: delete this index store's
     ``Edge`` / ``ResidueRef`` / ``Residue`` / ``Node`` rows, run the same build as
     ``build_index``, then move the EXISTING cursor row to the watermark and clear its stall
-    marker. The cursor row is reused, not recreated, so other instances that hold it see
+    marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
+    ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor row is reused, not recreated, so other instances that hold it see
     the rebuild after their next ``refresh()``. ``DeltaOutbox`` is left alone: its ids
     are a consumer cursor domain (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it
     is unsafe on SQLite), the old rows are drained, and the build appends above them.
@@ -315,6 +317,9 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         # backfill (one reconcile per key per stratum) does not have. Fall back to the
         # incremental constructor and SAY so: ``BuildReport.constructor`` stays honest.
         bulk = False
+    # Every build numbers the names afresh, under a new generation: bitmaps made before it are
+    # refused by the join, and whatever was wrong with the old map is gone.
+    restart_id_map(widx.idx)
     if bulk:
         # P13 + R4-BF: construct the final state directly (one in-memory pass + bulk
         # INSERTs) -- including, on a boolean schema, the derived state that the
@@ -349,6 +354,8 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
             if ruleset.compiled is not None and ruleset.compiled.plans:
                 DeltaProcessor(widx, ruleset.compiled).backfill()
         constructor = 'incremental'
+    # Bulk nodes pass by ``ReachabilityIndex.node``, which numbers the incremental ones.
+    complete_id_map(widx.idx, bulk_loaded=True)
     return constructor
 
 

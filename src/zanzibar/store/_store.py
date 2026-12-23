@@ -28,23 +28,26 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, overload
 
-from sqlalchemy import func
+from sqlalchemy import func, select as _sa_select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import (MARK_KEY, Mark, abandon, abandon_quietly, commit_owned, ours,
                                  run_owned, settle)
+from zanzibar.bitmap_lookup import BitmapLookup, IdSource, require_id_source
 from zanzibar.graphindex.core import probe_store_write_lock
+from zanzibar.graphindex.id_map import open_id_map
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
                                  InvariantViolation, raise_post_commit_violation,
                                  resolve_paranoia_level)
+from zanzibar.graphindex.models import IndexGeneration
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import LookupResult
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
-from zanzibar.schema.argcheck import require_bool, require_instance, require_shapes
+from zanzibar.schema.argcheck import require_bool, require_instance, require_shapes, require_str
 from zanzibar.schema import AdmissionRejected, IndexResourceLimit, validate_store_id
 from zanzibar.schema.errors import ClosureFanoutExceeded
 from zanzibar.schema.errors import InterruptedWrite, SchemaError, ZanzibarError, reject_ellipsis_predicate
@@ -65,6 +68,10 @@ from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
 # re-exported here for backward compatibility.
 from .source import (StaleRead, TupleSource, _require_clean_session, assert_read_isolation,
                      log_rows, refuse_foreign_token, token_diagnosis, validate_token)
+
+
+#: How often a userset's bitmap lookup is read again when writes keep changing the index.
+_LOOKUP_TRIES = 10
 
 
 def _name_blocking_backlog_row(exc: BaseException, own_row_id: int | None,
@@ -521,6 +528,9 @@ class Store:
             # Graph side first: its compiled RuleSet is handed to the set engine so the
             # shared schema is parsed + compiled once, not once per backend.
             self.widx, self.ruleset = open_graph_index(session, store_id, ruleset=boot_ruleset)
+            # The numbers behind ``lookup_bitmap``: a new store gets an empty map, one written
+            # by a version without the map (at any time) gets the numbers it lacks.
+            open_id_map(self.widx.idx)
             self.source = TupleSource(session, store_id, ops=ops, ruleset=self.ruleset)
             compiled = self.ruleset.compiled
             self.proc = (DeltaProcessor(self.widx, compiled)
@@ -1269,6 +1279,121 @@ class Store:
         wanted = shape_filter('filter_result', subject_type, subject_predicate)  # TK156
         return self.widx._filter_shapes(
             res, listed if wanted is None else (lambda t, p: listed(t, p) and wanted(t, p)))
+
+    @overload
+    def lookup_bitmap(self, user: str, *, object_type: str, relation: str,
+                      ids: IdSource | None = None, at_least: int | None = None
+                      ) -> BitmapLookup: ...
+    @overload
+    def lookup_bitmap(self, subject_predicate: str, subject_type: str, subject_name: str, *,
+                      object_type: str, relation: str, ids: IdSource | None = None,
+                      at_least: int | None = None) -> BitmapLookup: ...
+
+    def lookup_bitmap(self, *args, object_type: str, relation: str,
+                      ids: IdSource | None = None, at_least: int | None = None,
+                      **kwargs) -> BitmapLookup:
+        """Which objects of one type may the subject see? As one compressed set of integers, to
+        filter a query or a search index with::
+
+            seen = store.lookup_bitmap("user:alice", object_type="ticket", relation="viewer")
+            select(Ticket).where(join_allowed(Ticket.key, seen, session.get_bind()))
+
+        The subject is written as in ``lookup``. The integers are the library's own unless
+        ``ids`` is a ``BitmapIds``, which turns names into yours. Read ``BitmapLookup`` before
+        you use ``.bitmap()`` directly: under ``covers_all`` it is not the whole answer.
+
+        ``at_least``, a stalled index and an undeclared type or relation behave as in
+        ``lookup``. The answer's ``watermark`` is a log id it is at least as new as. A store
+        opened only through a read-only connection since this version was installed has no
+        numbers yet, and is refused with a ``ValueError`` until a writer opens it. A lookup for
+        a userset raises ``StaleLookupIds`` when other writes kept changing the index under it:
+        call it again."""
+        self._settle()
+        subject_predicate, s_type, s_name = lookup_args('lookup_bitmap', args, kwargs)
+        reject_ellipsis_predicate(subject_predicate, 'lookup_bitmap', write=False)
+        require_str('lookup_bitmap', 'object_type', object_type)
+        require_str('lookup_bitmap', 'relation', relation)
+        require_id_source('lookup_bitmap', ids)
+        declared = self.source.engine._declared
+        refuse_undeclared_subject(declared, 'lookup_bitmap', subject_predicate, s_type, s_name)
+        refuse_undeclared_object(declared, 'lookup_bitmap', object_type, relation)
+        self._require_index_freshness(at_least, 'lookup_bitmap')
+        # Read before the answer, so the answer is never older than it.
+        watermark = self.cursor.applied_log_id
+        return self._at_one_moment(subject_predicate, lambda: self.widx.lookup_bitmap(
+            subject_predicate, s_type, s_name, object_type=object_type, relation=relation,
+            ids=ids, ops=self.source.engine.ops, watermark=watermark))
+
+    @overload
+    def lookup_reverse_bitmap(self, relation: str, object: str, *, subject_type: str,
+                              subject_predicate: str = '...', ids: IdSource | None = None,
+                              at_least: int | None = None) -> BitmapLookup: ...
+    @overload
+    def lookup_reverse_bitmap(self, relation: str, object_type: str, object_name: str, *,
+                              subject_type: str, subject_predicate: str = '...',
+                              ids: IdSource | None = None, at_least: int | None = None
+                              ) -> BitmapLookup: ...
+
+    def lookup_reverse_bitmap(self, *args, subject_type: str, subject_predicate: str = '...',
+                              ids: IdSource | None = None, at_least: int | None = None,
+                              **kwargs) -> BitmapLookup:
+        """Which subjects of one type have the relation on the object? The object is written as
+        in ``lookup_reverse``: ``lookup_reverse_bitmap("viewer", "ticket:T-1",
+        subject_type="user")``.
+
+        ``subject_predicate="member"`` asks for usersets instead (``group:eng#member``); the
+        integers then stand for the groups. ``covers_all`` with ``excluded`` is common here:
+        ``[user:*] but not blocked`` is everyone except those blocked. ``ids``, ``at_least``
+        and the rest are as in ``lookup_bitmap``."""
+        self._settle()
+        relation, o_type, o_name = lookup_reverse_args('lookup_reverse_bitmap', args, kwargs)
+        require_str('lookup_reverse_bitmap', 'subject_type', subject_type)
+        require_str('lookup_reverse_bitmap', 'subject_predicate', subject_predicate)
+        require_id_source('lookup_reverse_bitmap', ids)
+        declared = self.source.engine._declared
+        refuse_undeclared_object(declared, 'lookup_reverse_bitmap', o_type, relation)
+        refuse_undeclared_filter(declared, 'lookup_reverse_bitmap', 'subject_type', subject_type,
+                                 'subject_predicate', subject_predicate, bare=True)
+        self._require_index_freshness(at_least, 'lookup_reverse_bitmap')
+        watermark = self.cursor.applied_log_id
+        return self._at_one_moment(subject_predicate, lambda: self.widx.lookup_reverse_bitmap(
+            relation, o_type, o_name, subject_type=subject_type,
+            subject_predicate=subject_predicate, ids=ids, ops=self.source.engine.ops,
+            watermark=watermark))
+
+    def _at_one_moment(self, subject_predicate: str | None,
+                       read: Callable[[], BitmapLookup]) -> BitmapLookup:
+        """``read``, done again while another process changes the index under it.
+
+        For a plain subject the index is read in one statement. For a userset it takes
+        several, and at READ COMMITTED each sees its own moment: an exception to a wildcard
+        whose node a later commit removed would silently drop out, and that userset be shown.
+        Every commit that changes the index moves its cursor or its generation."""
+        # Provenance: TK-318; a retry, not a snapshot, because READ COMMITTED is the only
+        # level a Store accepts.
+        if subject_predicate in (None, '...'):
+            return read()
+
+        def moment() -> tuple[Any, ...]:
+            generation = select(IndexGeneration.generation).where(
+                IndexGeneration.store_id == self.store_id).scalar_subquery()
+            return tuple(self.session.execute(_sa_select(
+                IndexCursor.__table__.c.applied_log_id, generation).where(    # type: ignore[attr-defined]
+                IndexCursor.__table__.c.index_store_id == self.store_id)).one())    # type: ignore[attr-defined]
+        for _ in range(_LOOKUP_TRIES):
+            before = moment()
+            try:
+                answer = read()
+            except DBAPIError:
+                raise
+            except Exception:       # half of one moment and half of another may not even decode
+                if moment() == before:
+                    raise
+                continue
+            if moment() == before:
+                return answer
+        raise StaleLookupIds('node_ids', [], f'other writes changed the index during each of '
+                             f'{_LOOKUP_TRIES} attempts to read it')
 
     @overload
     def expand(self, relation: str, object: str, *,
