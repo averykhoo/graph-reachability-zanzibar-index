@@ -457,6 +457,7 @@ class TupleSource:
         """The engine dropped its in-memory state: it reflects no log row, so no token may be
         satisfied from it, nor a log id the database issues again be taken for one applied."""
         self.evaluator_watermark = 0
+        self._pending_row = None                # it was rolled back: never hand it to the index
         self._last_write_undone = False         # ``undo_last_admission`` must rebuild
 
     @property

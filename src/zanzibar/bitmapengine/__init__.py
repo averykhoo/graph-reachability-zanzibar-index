@@ -1,11 +1,10 @@
 """
-bitmapengine -- a roaring-bitmap backend that keeps its state in the database (TK-332).
+bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 
 STATUS: a prototype, design stages 1 and 2. ``BitmapEngine`` writes, rebuilds and audits
 its view (``storage.py``) and answers ``check`` / ``lookup`` / ``lookup_ordinals`` from it
 with the subject-bound evaluator (``evaluator.py``: how, and its limits). ``expand`` /
 ``lookup_reverse`` raise ``NotImplementedError`` naming design stage 3.
-Design: ``docs/tk332-bitmap-engine-design-2026-12-12.md`` (sections 4, 5.1 and 7.2).
 
 What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 ``zanzibar_relation_tuple``, which stays the source of truth)
@@ -81,6 +80,7 @@ engine's, so a writing process holds it in memory. Ordinals never shrink until
 ``rebuild()``. SQLite and PostgreSQL are expected to work (Core SQL only, no dialect
 branch); only SQLite has been run.
 """
+# Provenance: TK-332. Design: docs/tk332-bitmap-engine-design-2026-12-12.md (sections 4, 5.1, 7.2).
 
 from .engine import BitmapEngine
 from .models import STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj

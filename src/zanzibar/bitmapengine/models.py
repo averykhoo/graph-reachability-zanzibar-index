@@ -1,9 +1,9 @@
 """
-Persistence for the bitmap engine (TK-332, design stage 1).
+Persistence for the bitmap engine.
 
 Everything here is a VIEW rebuildable from ``zanzibar_relation_tuple``; the source of truth
 stays ``RelationTuple`` (+ ``TupleLog`` under a ``Store``). Every table is named
-``zanzibar_bm_*`` and sets no ``extend_existing`` (the TK122 namespace rule).
+``zanzibar_bm_*`` and sets no ``extend_existing``, so a clash fails loudly.
 
 Rows of ``zanzibar_bm_subj`` and ``zanzibar_bm_obj`` are one logical bitmap per key, stored
 either WHOLE (``seg == -1``, one row) or SEGMENTED (``seg`` = the high 16 bits of the
@@ -12,6 +12,7 @@ bitmap's content alone (see ``storage._layout``), which is what makes the byte-l
 restoration property checkable. ``star`` rides on the first row of a key (the one with the
 lowest ``seg``) and is 0 on the rest.
 """
+# Provenance: TK-332, design stage 1; the table-name rule is TK122.
 
 from sqlalchemy import BigInteger, Column, LargeBinary
 from sqlmodel import Field, SQLModel, UniqueConstraint

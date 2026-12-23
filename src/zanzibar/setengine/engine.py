@@ -920,7 +920,9 @@ class SetEngine:
     @own_autoflush(lambda self: self.session, settle=False)
     def rebuild(self) -> None:
         """Replay the RelationTuple table into fresh in-memory state. If reading the
-        table fails, the old state is kept."""
+        table fails, the old state is kept. For the engine of a ``TupleSource`` call its
+        ``refresh_evaluator()`` instead: this leaves the watermark alone, so after a lost
+        state (``SetEngineStateLost``) tokened reads and writes raise until that is called."""
         # Provenance (moved out of the docstring, TK123 item 14): spec §3, §6.5.
         if self._journal:
             # TK-341: with autoflush off, this engine's own pending adds would be missing

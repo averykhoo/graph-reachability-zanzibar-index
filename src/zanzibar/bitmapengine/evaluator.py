@@ -1,5 +1,5 @@
 """
-The subject-bound, set-at-a-time evaluator (TK-332 design stage 2, design section 5.1).
+The subject-bound, set-at-a-time evaluator.
 
 One read fixes the SUBJECT ``s`` and computes, for each relation key ``(T, r)`` it needs,
 ``F[(T, r)]``: the set of OBJECTS of type ``T`` on which ``s`` has ``r``, as a
@@ -17,8 +17,8 @@ subject ``T:o#p``, its own object ``o`` even when no tuple mentions it, because 
 implicit self-relation makes ``o`` answer differently from ``T:*``. An own object with no
 entity row gets a VIRTUAL ordinal (the type's next one), used only inside the read.
 
-The leaves (the pointwise rule each one transposes is ``tests/oracle.py::Oracle.check``)
---------------------------------------------------------------------------------------------
+The leaves
+----------
 * ``[U]``: the row of ``s``. ``[U:*]``: the star row of the shape, for any ``s`` of type ``U``.
 * ``[U#p]``: the union of the rows of every ``u`` in ``F[(U, p)]``. The exact grant to
   ``s = U:u#p`` needs no case of its own: the self-relation puts ``u`` in ``F[(U, p)]``.
@@ -37,6 +37,8 @@ Limits: every read evaluates from scratch (no cache across reads), ``check`` inc
 stage 3. A read is many statements with no epoch validation: under READ COMMITTED with a
 concurrent writer it can mix two states (design section 8, stage 4).
 """
+# Provenance: TK-332, design stage 2, design section 5.1. The pointwise rule each leaf
+# transposes is tests/oracle.py::Oracle.check.
 
 from __future__ import annotations
 
