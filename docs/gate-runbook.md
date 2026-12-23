@@ -88,6 +88,11 @@ Two things changed as a result, and the first is why you are unlikely to meet th
   `REFUSED: another gate run holds the lock…` naming the incumbent phase, its pid and the
   lock file, plus `FAIL: refusing to start '<phase>' while another gate run holds the
   lock.` It lands in the ledger as `FAILED … rc=1 refused=lock-held` with a 0 s duration.
+  A lock that could not be TAKEN for any other reason (a non-executable `ZANZIBAR_PY`, an
+  unwritable runs directory: `gate_lock.py` exits 4, not 3) is not a held lock: it prints
+  `FAIL: refusing to start '<phase>': taking the '<class>' lock failed (gate_lock.py rc=N; no
+  other run is implied, see the error above)`, shows the tool's own error above it, and lands as
+  `FAILED … rc=1 refused=lock-error` (TK-338). Look at that error; do not hunt for another run.
   A colliding run therefore can no longer report success, whatever the log says. The lock
   also closes the orphan variant above: `verify.sh` re-execs itself (parent tees, child
   works), the orphan *is* the child, and it holds the lock until it dies. A lock older

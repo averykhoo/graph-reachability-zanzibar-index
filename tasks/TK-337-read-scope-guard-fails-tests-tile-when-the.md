@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-14b
 created: 2026-12-14
 moved: 2026-12-14b
-updated: 2026-12-14b
+updated: 2026-12-22a
 ---
 
 Latent failure found 2026-12-14b during TK-336: when the tests-tile partition shifts (a collected-count change), `tests-tile:2/4` and `3/4` each failed one test with `list ./ (holds an excluded file)` raised by `scripts/read_scope_guard.py::_Guard.hook` while running `tests/test_tk185_lint_gate_versions.py` (`test_environment_line_names_python_and_each_installed_version`, the first `importlib.metadata` caller in that tile).
@@ -26,3 +26,5 @@ Fix direction: make the guard ignore (or the test pre-warm) the importlib.metada
 - scripts/read_scope_guard.py::_Guard.hook, tests/test_tk185_lint_gate_versions.py, docs/tk336-ci-gate-lock-red-2026-12-14.md
 
 ## Log
+
+- 2026-12-22a (claude-code/claude-opus-5-6): Fixed and independently verified in a scratch clone (guard ignores only importlib.metadata own root listing; both halves of that exemption checked by mutation). Landed on local master with TK-338; owed: the full gate. Next: gate, then close.

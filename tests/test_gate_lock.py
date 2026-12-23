@@ -471,6 +471,88 @@ _MATRIX = [
 ]
 
 
+# --------------------------------------------------------------------------- #
+# 6b. A held lock is not the only way an acquire fails (TK-338)
+# --------------------------------------------------------------------------- #
+# On CI (2026-12-14, TK-336) a non-executable ZANZIBAR_PY made every acquire fail with
+# "Permission denied", and verify.sh printed "another gate run holds the lock" for it.
+# gate_lock.py now exits 3 for a HELD lock and 4 for any other failure; verify.sh branches
+# on the code. SABOTAGE 2026-12-23 (each restored, sha256-checked), literal output:
+#   verify.sh `[ "$_lrc" -eq 3 ]` -> `[ "$_lrc" -ne 0 ]` (every failure called "held"): 3 failed,
+#     all of test_verify_sh_names_a_failed_acquire_as_a_failure_not_a_held_lock[4|126|1]:
+#     `gate_lock: simulated failure XYZZY` / `FAIL: refusing to start 'records' while another
+#     gate run holds the 'records' lock.` / `assert 'gate_lock.py rc=1' in "..."`;
+#   gate_lock.py acquire's makedirs branch `return EXIT_ERROR` -> `return EXIT_REFUSED`:
+#     test_an_acquire_that_cannot_run_is_an_error_and_not_a_held_lock failed, `assert 3 == 4`
+#     (stderr `gate_lock: cannot create ...`).
+# SABOTAGE 2026-12-23 (polish; restored, cmp-checked): verify.sh's lock-error branch with its
+#   `exit 1` replaced by `:` (the phase starts with no lock) -> all 3 params failed on the
+#   assertion, not a timeout: `assert (not True)` / `where True = exists()` on
+#   `phase-started.marker` (the fake preflight ran: `FAKEPY: preflight reached`, after
+#   `FAIL: refusing to start 'records': taking the 'records' lock failed (gate_lock.py rc=1;...`).
+# The heartbeat's waiting deadline is 120 s (was 20 s, which flaked on a loaded box, HEAD too);
+#   only the wait moved, the asserted 60 s freshness did not. SABOTAGE 2026-12-23 (restored,
+#   cmp-checked): gate_heartbeat.sh line 34 `touch -c "$f" 2>/dev/null` -> `:` (never re-stamps)
+#   -> 1 failed after the full wait: `assert (time.time() - os.path.getmtime(...)) < 60`
+#   with the mtime ~7300 s old (the `lock N of 2 was not re-stamped` message).
+# The heartbeat assertion on the owner's winpid (`-` only off win32, TK-338): SABOTAGE 2026-12-23
+#   (restored, sha256-checked): `_OWNER_SH` without its `/proc/$p/winpid` read (so it prints `-`)
+#   -> test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner failed:
+#   `AssertionError: ('11353', '-')` / `assert False` where `'-'.isdigit`; before the tightening
+#   it passed that line (the cleanup's `os.kill` then raised `OSError: [WinError 87]`).
+
+
+def test_an_acquire_that_cannot_run_is_an_error_and_not_a_held_lock(tmp_path):
+    """The lock's parent cannot be created (its ancestor is a regular file): not a held lock."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, not a directory", encoding="utf-8")
+    done = acquire(blocker / "sub" / "gate.lock", "owner-A")
+    assert done.returncode == 4, (done.returncode, done.stderr)
+    assert done.returncode != REFUSED
+    assert "cannot create" in done.stderr and "REFUSED" not in done.stderr
+    assert "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("fail_rc", [4, 126, 1])
+def test_verify_sh_names_a_failed_acquire_as_a_failure_not_a_held_lock(tmp_path, fail_rc):
+    """A fake ZANZIBAR_PY whose `gate_lock.py acquire` fails with `fail_rc` and a message:
+    verify.sh must still refuse to start, say the lock could not be TAKEN (with the code, and
+    the tool's own error above it), and ledger `lock-error`, never `lock-held`."""
+    assert BASH, "bash is required"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    fake = tmp_path / "fakepy.sh"
+    started = tmp_path / "phase-started.marker"
+    real = Path(sys.executable).as_posix()
+    # The preflight line stops the phase the way _make_fake_py does, but leaves a marker first:
+    # a verify.sh that goes on after the failed acquire reaches it, and the marker proves it.
+    fake.write_bytes((
+        "#!/bin/bash\n"
+        'case "$*" in *gate_lock.py*acquire*) '
+        f'echo "gate_lock: simulated failure XYZZY" >&2; exit {fail_rc} ;; '
+        f'*"import pytest, sqlmodel, hypothesis"*) touch "{started.as_posix()}"; '
+        'echo "FAKEPY: preflight reached"; exit 1 ;; esac\n'
+        f'exec "{real}" "$@"\n').encode())
+    fake.chmod(0o755)
+    env = dict(os.environ, ZANZIBAR_GATE_RUNS_DIR=runs.as_posix(), ZANZIBAR_PY=fake.as_posix())
+    for k in ("ZANZIBAR_GATE_LOG_CHILD", "ZANZIBAR_GATE_RUN_LOG", "ZANZIBAR_SCOPE_GUARD",
+              "PYTEST_ADDOPTS"):
+        env.pop(k, None)
+    out = subprocess.run([BASH, str(VERIFY_SH), "records"], cwd=REPO, env=env,
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=300)
+    text = out.stdout + out.stderr
+    assert out.returncode != 0, text[-3000:]
+    assert "XYZZY" in text, text[-3000:]                       # the underlying error is shown
+    assert f"gate_lock.py rc={fail_rc}" in text, text[-3000:]
+    assert "another gate run holds" not in text, text[-3000:]
+    assert not started.exists() and "FAKEPY" not in text, text[-3000:]   # the phase never began
+    rows = [ln for ln in (runs / "ledger.tsv").read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#")]
+    assert len(rows) == 1 and "refused=lock-error:" in rows[0] and "lock-held" not in rows[0], rows
+    assert not list(runs.glob("gate-*.lock"))
+
+
 @pytest.mark.parametrize("held_class,held_phase,phase,refused", _MATRIX)
 def test_the_lock_matrix_end_to_end(tmp_path, held_class, held_phase, phase, refused):
     assert BASH, "bash is required: verify.sh is a bash script (Git Bash on Windows)"
@@ -576,12 +658,17 @@ def test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner(tmp_path):
     hb, owner_pid, owner_winpid = None, None, None
     try:
         owner_pid, owner_winpid = owner.stdout.readline().split()
-        assert owner_pid.isdigit() and (owner_winpid.isdigit() or owner_winpid == "-"), (
-            owner_pid, owner_winpid)
+        # TK-338: `-` is the OFF-MSYS spelling only; under Git Bash a missing winpid is a
+        # broken `_OWNER_SH` (and `_kill_owner` would then fall back to a kill that cannot work).
+        assert owner_pid.isdigit(), owner_pid
+        if sys.platform == "win32":
+            assert owner_winpid.isdigit(), (owner_pid, owner_winpid)
+        else:
+            assert owner_winpid == "-", (owner_pid, owner_winpid)
         hb = subprocess.Popen([BASH, str(HEARTBEAT_SH), owner_pid, "owner-A", "1",
                                lock.as_posix(), lock2.as_posix()],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.time() + 20
+        deadline = time.time() + 120   # waiting only (was 20 s: flaked on a loaded box)
         while (max(time.time() - os.path.getmtime(lk) for lk in (lock, lock2)) > 60
                and time.time() < deadline):
             time.sleep(0.2)

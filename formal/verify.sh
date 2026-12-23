@@ -438,10 +438,16 @@ GATE_TREE="$(gate_tree_id)"
 # about it, and gate_status.py already treats a non-PASSED row as no coverage.
 # One class at a time, in the fixed order above, so two multi-class runs cannot deadlock.
 for _cls in $GATE_LOCK_CLASSES; do
-  if ! "$PY" "$REPO_ROOT/scripts/gate_lock.py" acquire "$(gate_lock_file "$_cls")" \
-         --phase "$PHASE" --owner "$GATE_LOCK_OWNER"; then
+  _lrc=0
+  "$PY" "$REPO_ROOT/scripts/gate_lock.py" acquire "$(gate_lock_file "$_cls")" \
+    --phase "$PHASE" --owner "$GATE_LOCK_OWNER" || _lrc=$?
+  if [ "$_lrc" -eq 3 ]; then   # gate_lock.py::EXIT_REFUSED: a live run holds it (TK-338)
     gate_fact "refused=lock-held:$_cls"
     echo "FAIL: refusing to start '$PHASE' while another gate run holds the '$_cls' lock."
+    exit 1
+  elif [ "$_lrc" -ne 0 ]; then # anything else is NOT a held lock (TK-338): say so, with the code
+    gate_fact "refused=lock-error:$_cls"
+    echo "FAIL: refusing to start '$PHASE': taking the '$_cls' lock failed (gate_lock.py rc=$_lrc; no other run is implied, see the error above)."
     exit 1
   fi
   GATE_LOCKS_HELD="${GATE_LOCKS_HELD:+$GATE_LOCKS_HELD }$_cls"
@@ -754,7 +760,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=4874
+MIN_TESTS_ALL=4878
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
