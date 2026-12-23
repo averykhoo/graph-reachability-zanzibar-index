@@ -153,7 +153,8 @@ does not maintain a graph index.
    (committed on success, rolled back on failure). ``index_store_id`` defaults to
    ``source_store_id``, the index a :py:class:`~zanzibar.Store` on that id serves.
    Raises :py:exc:`~zanzibar.IndexExists` if that index already has state; use
-   :py:func:`rebuild_index` to replace one in place.
+   :py:func:`rebuild_index` to replace one in place. A connection in autocommit mode is
+   refused with :py:exc:`~zanzibar.WriteLockUnsafe` before anything is written.
 
    ``bulk=True`` (the default) builds the index state in one in-memory pass and writes it
    with bulk inserts. ``bulk=False`` replays the tuples one at a time through the
@@ -178,7 +179,9 @@ does not maintain a graph index.
    state, runs the same build as :py:func:`build_index`, and moves the existing cursor
    row to the new position, clearing its stall marker. Other instances see the rebuilt
    index after their next :py:meth:`~zanzibar.Store.refresh`. The delta outbox is left
-   alone. On any failure nothing changes: the old index and its stall marker remain.
+   alone. A rebuild that fails before its commit changes nothing: the old index and its
+   stall marker remain. A connection in autocommit mode, where they could not, is refused with
+   :py:exc:`~zanzibar.WriteLockUnsafe` before anything is deleted.
    Stop the store's async worker first; a write committed during the rebuild makes it
    refuse with "concurrent writes", as :py:func:`build_index` does. Returns a
    :py:class:`BuildReport`.

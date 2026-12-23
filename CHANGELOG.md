@@ -16,14 +16,24 @@ warns about more schemas. Both are under "Changed".
 
 ### Upgrading
 
-Two groups of users have something to repair. If you are in neither, upgrade and stop here.
-Both bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x releases were not
-run: treat them as affected.
+There are two groups of users with something to repair. If you are in neither, you only need to
+upgrade. Both bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x releases
+were not run: treat them as affected.
 
-**1. You wrote through a session with autoflush off, and you use a `Store` or a graph index.**
-That is `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a write inside
-`with session.no_autoflush:`. SQLAlchemy's default is on, and a store only ever written with it on
-is fine.
+**1. An index was written or built through a session with autoflush off.** That is
+`Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
+`with session.no_autoflush:`. SQLAlchemy's default is on. What counts is the session of the call
+that writes the *index*, which is not always the session you add tuples with:
+
+- `Store.add_tuple` and `remove_tuple` on a normal (`sync=True`) store;
+- `Store.catch_up()`, for a `sync=False` store: the session of the **worker**. Autoflush off in the
+  worker alone is enough, even if every tuple was added with it on;
+- `build_index`, `rebuild_index` and `Store.adopt` **with `bulk=False`**;
+- anything you did yourself with `WildcardIndex`, `ReachabilityIndex` or `DeltaProcessor`.
+
+If all of those ran with autoflush on, you are not in this group. The other calls wrote no wrong
+index when we ran them on 0.1.3 with autoflush off: opening a store, `refresh()`, the three build
+calls with the default `bulk=True`, and `add_tuple` on a `sync=False` store or a `TupleSource`.
 
 The stored index can be wrong. Mostly it denies someone who has access; on a schema with
 `but not` it can also allow someone who is blocked. Upgrading stops new damage but does **not**
@@ -31,41 +41,63 @@ repair an index that is already wrong. Rebuild it:
 
 1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
    them. A process still on an older version can damage the index again.
-2. Rebuild the index of each store. The call commits by itself, and changes nothing if it fails:
+2. Rebuild the index of each store. The call commits by itself. If it raises, the cause is in the
+   message; fix it and run it again:
 
    ```python
    from sqlmodel import Session, create_engine
    from zanzibar.store import rebuild_index
 
-   engine = create_engine(DATABASE_URL)   # your database, as your application opens it
+   engine = create_engine(DATABASE_URL)   # your database, WITHOUT isolation_level="AUTOCOMMIT"
    with Session(engine) as session:       # a new session, with nothing pending
        rebuild_index(session, "my-app")   # your store id
    ```
 
+   If your application opens its engine in autocommit mode, open another one without it for this.
+   0.1.4 refuses an autocommit connection here with `WriteLockUnsafe`, before it changes anything.
+   0.1.0 to 0.1.3 did not: on PostgreSQL the default rebuild emptied the index and then failed, so
+   if you tried that, rebuild now.
 3. Start your processes again. One that stayed open must call `store.refresh()`.
 
-The rebuild reads your stored tuples, which were always right. If you no longer know whether
-autoflush was off, rebuild: it does no harm to a correct index. The store ids are in the
-`source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs from
+The rebuild reads your stored tuples, which this bug does not touch. If you no longer know whether
+autoflush was off, rebuild: a correct index comes back with the same answers. The store ids are in
+the `source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs from
 it, pass that too (`rebuild_index(session, source_id, index_store_id=index_id)`). If you drove a
 `WildcardIndex` yourself, `rebuild_index` does not know it: load your tuples into a new one.
 
-**2. You write through a `TupleSource` or a `SetEngine` directly, and a write was rolled back and
-then retried.** (A `Store` handles this itself and is not affected.) If the same object did both,
-the retry was dropped as a duplicate and the tuple was **never stored**. If it was a block, the
-blocked user is allowed as soon as the process restarts. A rebuild cannot bring the tuple back.
-You must write it again.
+**2. A write was rolled back or cut off, and then retried on the same object.** The retry was
+dropped as a duplicate: the call looked successful and the tuple was **never stored**. If it was a
+block, the blocked user is allowed, at the latest when the process restarts. A rebuild cannot bring
+the tuple back. You must write it again. This happened to:
+
+- a `TupleSource` or a `SetEngine`, after any rollback of a write it had made, unless you rebuilt
+  it before the retry (`refresh_evaluator()` or `rebuild()`);
+- a `Store`, in two cases only that we know of. Either its write ended in `KeyboardInterrupt`,
+  `SystemExit` or another exception that is not an `Exception` (Ctrl-C, a worker's shutdown or
+  timeout), and you then rolled the session back. Or its write lost the database connection while
+  the database could not be reached again at once, as in a restart or a failover: the traceback then
+  shows two `OperationalError`s, the second "During handling of the above exception".
+
+A `Store` stored the retry correctly, on 0.1.3, after an ordinary failed commit or statement, a
+dropped connection to a database that was still up, and a refused write.
+
+What to do:
 
 - The database has no trace of the lost write, so the library cannot list what is missing. Compare
   the table `zanzibar_relation_tuple` with your own record of what should be there: an audit log,
   or the data the tuples came from.
 - Or, with 0.1.4, add every tuple that should be there again and commit. One that is already
-  stored is left alone. `SetEngine.add_tuple` returns `True` for each one that was missing.
+  stored is left alone. `SetEngine.add_tuple` returns `True` for each one that was missing; a
+  `Store` or `TupleSource` returns its token either way.
 - A retried *removal* failed loudly, with `AdmissionRejected` ("is not stored"), but the tuple
   **is** still stored and still gives access after a restart. Remove it again.
 - Two errors from the older version are signs that this happened: `UnmappedInstanceError` when
   removing a tuple, and `IntegrityError` ("UNIQUE constraint failed: zanzibar_relation_tuple" on
   SQLite) when adding one. Not seeing them proves nothing.
+- 0.1.4 stores such a retry. A few unusual cases remain; the one you are most likely to meet is a
+  session bound to a `Connection` whose transaction you began yourself (`Session(connection)`, as
+  test fixtures do). If you roll *that* back after the write committed, the object is not told: open
+  a new one, or call `store.refresh()`.
 
 ### Fixed
 - **The graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
@@ -80,8 +112,9 @@ You must write it again.
     after. To recover, call `session.rollback()` and redo the whole transaction, your tuple writes
     included: a block added in it is gone until you repeat it. `check` and the lookups still do not
     send your pending rows.
-- **A rolled-back write leaves the memory of a `SetEngine` or `TupleSource` too** (Upgrading, 2),
-  for a full rollback, a savepoint rollback and a closed session, so the retry is stored.
+- **A rolled-back write leaves the memory of a `SetEngine`, a `TupleSource` or a `Store` too**
+  (Upgrading, 2), for a full rollback, a savepoint rollback and a closed session, so the retry is
+  stored. A `Store` was affected only by a write cut off as described there.
   `refresh_evaluator()` is no longer needed after a rollback. If taking a write out of memory ever
   fails, the engine refuses every read and write with the new `SetEngineStateLost` until it is
   rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
@@ -93,7 +126,7 @@ You must write it again.
   wildcard feature that reaches a relation using `and` / `but not` now raises
   `UnsupportedByGraphIndex` when the engine is built. The features are a `[group:*#member]`
   restriction, a `from` over a `[folder:*]` relation, and an `object_wildcard_shapes` entry. A
-  `Store` could never open such a schema, so no `Store` is affected. If you run one on a
+  `Store` already refused these, so nothing changes for one. If you run one on a
   `SetEngine`, change the schema before you upgrade.
 - On a schema where a relation using `and` / `but not` is recursive, a standalone `SetEngine` now
   refuses a tuple that puts a group inside itself through a *plain* relation (one without `and` /
@@ -108,7 +141,11 @@ You must write it again.
   connection in autocommit mode with `WriteLockUnsafe`: their write lock cannot hold on one, and a
   rollback undoes nothing. A standalone `SetEngine` still accepts one, and its writes are stored at
   once.
-- The `full` and `fixpoint` levels of `ZANZIBAR_PARANOIA` check more: every index row a commit
+- **`build_index` and `rebuild_index` refuse a connection in autocommit mode with
+  `WriteLockUnsafe`**, and `Store.adopt` refuses it before it writes anything. On such a connection
+  a failed rebuild left an empty index. Some calls did work there before, and are now refused: on
+  SQLite, and on PostgreSQL with `bulk=False`. Open the engine without autocommit for them.
+- The `full` and `fixpoint` levels of `ZANZIBAR_PARANOIA` check more: the index rows a commit
   inserted or deleted, and the whole store after a bulk build. A `prune_outbox` call that deletes
   rows its own transaction wrote can fail the commit at these levels. `off` and `residue` are
   unchanged.

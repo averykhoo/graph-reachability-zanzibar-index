@@ -162,18 +162,10 @@ class UnsafeIsolationLevel(ZanzibarError, RuntimeError):
 SAFE_ISOLATION_LEVELS = frozenset({'READ COMMITTED'})
 
 
-def assert_read_isolation(session: Session) -> None:
-    """Refuse to open against a bind whose read snapshot can hide a committed log row, or
-    that is in autocommit mode (``WriteLockUnsafe``; every database).
-    The isolation check is dialect-aware, and deliberately silent where the question does
-    not apply:
-
-    * **SQLite** -- not applicable. There is no server-side isolation level to pin; a
-      pinned WAL read snapshot cannot silently hide a row from a writer either, because
-      the write fails loudly with ``SQLITE_BUSY`` instead. Checking would be a false
-      alarm (pysqlite reports ``SERIALIZABLE`` regardless of configuration).
-    * **A dialect that cannot report its level** -- skipped rather than guessed at."""
-    # Provenance (moved out of the docstring, TK123 item 14): ZT-P1-5.
+def refuse_autocommit(session: Session) -> None:
+    """Raise ``WriteLockUnsafe`` when the session's database connection is in autocommit
+    mode (every database). Setting the driver to autocommit and sending ``BEGIN`` from a
+    ``begin`` listener is a real transaction, and passes."""
     if autocommits(driver_connection(session)):
         # Provenance: TK-341. ``Store`` refused this on SQLite only (ZT-P1-4), and
         # ``TupleSource`` not at all.
@@ -186,6 +178,21 @@ def assert_read_isolation(session: Session) -> None:
             "isolation_level ('') or, if you set the connection's isolation_level to None, "
             "also send BEGIN yourself: @event.listens_for(engine, 'begin') "
             "def _b(conn): conn.exec_driver_sql('BEGIN').")
+
+
+def assert_read_isolation(session: Session) -> None:
+    """Refuse to open against a bind whose read snapshot can hide a committed log row, or
+    that is in autocommit mode (``WriteLockUnsafe``; every database).
+    The isolation check is dialect-aware, and deliberately silent where the question does
+    not apply:
+
+    * **SQLite** -- not applicable. There is no server-side isolation level to pin; a
+      pinned WAL read snapshot cannot silently hide a row from a writer either, because
+      the write fails loudly with ``SQLITE_BUSY`` instead. Checking would be a false
+      alarm (pysqlite reports ``SERIALIZABLE`` regardless of configuration).
+    * **A dialect that cannot report its level** -- skipped rather than guessed at."""
+    # Provenance (moved out of the docstring, TK123 item 14): ZT-P1-5.
+    refuse_autocommit(session)
     if is_sqlite(session):
         return
     try:

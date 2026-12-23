@@ -40,7 +40,8 @@ pip install "zanzibar-index[postgres]"  # adds the PostgreSQL driver
   token would then certify a stale answer. If you set a level, set this one:
   `create_engine(url, isolation_level="READ COMMITTED")`.
 - The connection must **not** be in autocommit mode (`isolation_level="AUTOCOMMIT"`): the
-  store's write lock would not hold. It is refused with {py:exc}`zanzibar.WriteLockUnsafe`.
+  store's write lock would not hold. It is refused with {py:exc}`zanzibar.WriteLockUnsafe`, by
+  `build_index` and `rebuild_index` too.
 - Writers to one store are serialised by a row lock (`SELECT ... FOR UPDATE`), so several
   processes or machines may open the same store id.
 - The `postgres` extra installs `psycopg2`, so the URL starts `postgresql+psycopg2://` (or

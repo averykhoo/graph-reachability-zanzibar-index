@@ -111,7 +111,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
-| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens. |
+| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again. A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
@@ -582,7 +582,9 @@ print(missing_id)  # -> 'no-such-store'
    The per-store write lock cannot be held on this session's connection, because it is in
    autocommit mode (on SQLite or PostgreSQL), so a write's checks would not be atomic
    against other writers and a rollback would undo nothing. Raised when a ``Store`` or a
-   :py:class:`~zanzibar.store.TupleSource` opens. The message names the fix.
+   :py:class:`~zanzibar.store.TupleSource` opens, and by ``Store.adopt``,
+   :py:func:`~zanzibar.store.build_index` and :py:func:`~zanzibar.store.rebuild_index`
+   before they change anything. The message names the fix.
 
 .. py:exception:: zanzibar.CascadeNotRun
 

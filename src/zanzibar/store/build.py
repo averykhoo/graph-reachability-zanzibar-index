@@ -39,7 +39,7 @@ from zanzibar.schema.errors import ZanzibarError
 from .apply import ensure_cursor, _norm
 from .models import IndexCursor
 from .schema_io import _persisted_schema_parse, ensure_schema, load_schema, open_graph_index
-from .source import _require_clean_session, log_watermark
+from .source import _require_clean_session, log_watermark, refuse_autocommit
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_bool, require_session
 
@@ -141,7 +141,8 @@ def build_index(session: Session, source_store_id: str, *,
 
     One transaction (committed on success, rolled back on failure). Raises
     ``IndexExists`` on an index that already has state -- a fresh build wants a fresh
-    store; ``rebuild_index`` replaces an existing index in place.
+    store; ``rebuild_index`` replaces an existing index in place. A connection in autocommit
+    mode, where nothing can be rolled back, is refused with ``WriteLockUnsafe``.
 
     ``bulk`` (default True) constructs the final pre-backfill state directly via
     ``zanzibar.graphindex.bulk_build`` -- one in-memory pass + bulk INSERTs -- instead of replaying
@@ -161,6 +162,8 @@ def build_index(session: Session, source_store_id: str, *,
     _require_clean_session(session, 'build_index')
 
     try:
+        # TK-344: on autocommit a build that fails halfway cannot be rolled back.
+        refuse_autocommit(session)
         watermark = log_watermark(session, source_store_id)
         schema_text, shapes = load_schema(session, source_store_id)
         boot_ruleset = None
@@ -230,10 +233,12 @@ def rebuild_index(session: Session, source_store_id: str, *,
     are a consumer cursor domain (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it
     is unsafe on SQLite), the old rows are drained, and the build appends above them.
 
-    **On ANY failure nothing changes**: the old index and its stall marker survive, so a
-    rebuild that cannot succeed (the snapshot still overflows, a concurrent writer moved
-    the watermark) leaves reads exactly as correct as before it ran -- untokened
-    ``check`` still falls back to the set engine and lookups still refuse.
+    **A rebuild that fails before its commit changes nothing**: the old index and its stall
+    marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a
+    concurrent writer moved the watermark) leaves reads exactly as correct as before it ran
+    -- untokened ``check`` still falls back to the set engine and lookups still refuse. A
+    connection in autocommit mode, where the old index could not survive, is refused with
+    ``WriteLockUnsafe`` before anything is deleted.
 
     Stop every writer and any ``catch_up`` loop first: a write committed during the
     rebuild makes it refuse with "concurrent writes", as ``build_index`` does.
@@ -246,6 +251,9 @@ def rebuild_index(session: Session, source_store_id: str, *,
     _require_clean_session(session, 'rebuild_index')
 
     try:
+        # TK-344: on autocommit the DELETE below commits by itself, so a build that then
+        # fails leaves an empty index (0.1.3 did, on PostgreSQL).
+        refuse_autocommit(session)
         cursor = session.exec(
             select(IndexCursor)
             .where(IndexCursor.index_store_id == index_store_id)
