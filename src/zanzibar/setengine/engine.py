@@ -64,11 +64,16 @@ from zanzibar.schema.argcheck import (require_instance, require_optional_str, re
 from .models import RelationTuple
 from . import memberset as ms
 from .memberset import MemberSet
+from .write_journal import JournalEntry, record_write
 
 NodeKey = tuple[str, str, str]      # (type, name, predicate) flow-graph node
 # A position-tagged flow key: a concrete NodeKey, or a star's 4-tuple
 # ``(type, '*', pred, 'any'|'all')`` (see ``SetEngine._fk_subject``).
 FlowKey = tuple[str, str, str] | tuple[str, str, str, str]
+
+#: What ``SetEngine._reset_state`` sets, all of it derived from the rows.
+_STATE_ATTRS = ('interner', 'node_sets', 'member_of', '_flow_adj', '_edge_count',
+                '_flow_built', '_shape_nodes', '_flow_node_refs')
 
 _P = ParamSpec('_P')
 _R = TypeVar('_R')
@@ -134,6 +139,42 @@ class UnloggedWriteRefused(ZanzibarError, RuntimeError):
     and land the tuple and its log row in ONE transaction. This exception exists so the
     bypass fails LOUDLY at the call instead of corrupting the store quietly."""
     # Provenance (moved out of the docstring, TK123 item 14): zero-trust review ZT-P1-8a.
+
+
+class SetEngineStateLost(ZanzibarError, RuntimeError):
+    """A set engine refused a read or a write because its in-memory state was dropped.
+
+    That happens when taking rolled-back writes out of memory, or a rebuild, failed part way:
+    what was left could have answered ALLOW for a tuple that is not stored. The stored tuples
+    are unaffected. RECOVERABLE: rebuild from them with ``Store.refresh()``,
+    ``TupleSource.refresh_evaluator()`` or, on a standalone engine, ``SetEngine.rebuild()``."""
+    # Provenance: TK-341.
+
+    def __init__(self, store_id: str):
+        self.store_id = store_id
+        super().__init__(
+            f'the set engine of store {store_id!r} has no usable in-memory state: undoing a '
+            f'rolled-back write, or a rebuild, failed part way, and answering from what was '
+            f'left could be wrong. The stored tuples are unaffected. Rebuild from them: '
+            f'refresh() on a Store, refresh_evaluator() on a TupleSource, rebuild() on a '
+            f'standalone SetEngine')
+
+
+class _LostState:
+    """Stands in for each ``_STATE_ATTRS`` container after ``SetEngine._discard_state``: any
+    use raises ``SetEngineStateLost``. A sentinel, not a flag, so no read or write path can
+    forget to look and the normal ones pay nothing."""
+    __slots__ = ('_store_id',)
+
+    def __init__(self, store_id: str):
+        self._store_id = store_id
+
+    def _refuse(self, *_args: Any) -> Any:
+        raise SetEngineStateLost(self._store_id)
+
+    __getattr__ = __getitem__ = __setitem__ = __delitem__ = __contains__ = _refuse
+    __iter__ = __len__ = __bool__ = __eq__ = _refuse
+    __hash__ = None  # type: ignore[assignment]
 
 
 class StaleLookupIds(ZanzibarError, KeyError):
@@ -637,7 +678,9 @@ class SetEngine:
     **The caller owns the transaction: this class never commits.** ``add_tuple`` /
     ``remove_tuple`` stage their ``RelationTuple`` rows on the session; commit it
     yourself (a ``Store`` does, for the engine it drives). That is the opposite of
-    ``Store``, which commits every write."""
+    ``Store``, which commits every write. If the transaction (or a savepoint) is rolled
+    back or closed instead, the engine's in-memory state goes back with it, so the same
+    write can be retried."""
     # Provenance (moved out of the docstring, TK123 item 14): set-engine spec sec 5, sec
     # 6.1-6.2.
 
@@ -693,6 +736,14 @@ class SetEngine:
         # (``_governance_probed_txn``), and never again once latched, so the governed
         # sync write path pays nothing.
         self.log_governed = False
+        # TK-341: this engine's own writes in the open transaction, undone in memory when
+        # it rolls back (``write_journal``). NOT reset by ``rebuild``: a rebuild inside the
+        # transaction reads those uncommitted rows back, and they can still be rolled back.
+        self._journal: list[JournalEntry] = []
+        # A weak reference to the ``TupleSource`` whose engine this is, if any: its
+        # watermark must follow an undo (``_on_writes_undone``) and a lost state
+        # (``_on_state_lost``).
+        self._owner: Callable[[], Any] = lambda: None
         self._governance_probed_txn: object | None = None    # identity memo only
         try:
             self.ast, self._declared_types = _parse_schema_ast_checked(schema)
@@ -848,7 +899,7 @@ class SetEngine:
         # N10: built LAZILY (``_ensure_flow_graph``) on the first flow-graph touch,
         # never during replay -- ``rebuild()`` skips the whole ``_derived_pairs``
         # fan-out (60% of true rebuild wall on union/TTU schemas), so a read-only
-        # reopen (the ``refresh_evaluator`` rollback / tokened-read-fallback path)
+        # reopen (or a ``refresh_evaluator``)
         # pays nothing for state only writes consult. ``_flow_built`` gates both the
         # incremental maintenance in ``_apply_add`` / ``_apply_remove`` and the
         # one-shot build.
@@ -865,16 +916,39 @@ class SetEngine:
         self._flow_node_refs: dict[FlowKey, int] = {}
 
     def rebuild(self) -> None:
-        """Replay the RelationTuple table into fresh in-memory state."""
+        """Replay the RelationTuple table into fresh in-memory state. If reading the
+        table fails, the old state is kept."""
         # Provenance (moved out of the docstring, TK123 item 14): spec §3, §6.5.
-        self._reset_state()
+        if self._journal:
+            # TK-341: with autoflush off, this engine's own pending adds would be missing
+            # from the replay, then committed.
+            self.session.flush()
         rows = self.session.exec(
             select(RelationTuple).where(RelationTuple.store_id == self.store_id)
             .order_by(col(RelationTuple.id))
         ).all()
-        for row in rows:
-            self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
-                            row.relation, row.object_type, row.object_name)
+        self._reset_state()
+        try:
+            for row in rows:
+                self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
+                                row.relation, row.object_type, row.object_name)
+        except BaseException:
+            self._discard_state()                   # half a replay answers wrongly
+            raise
+
+    def _discard_state(self) -> None:
+        """Drop the in-memory state because it no longer matches the rows. Every read and
+        write goes through it, so each now raises ``SetEngineStateLost`` until ``rebuild``."""
+        lost: Any = _LostState(self.store_id)
+        for name in _STATE_ATTRS:
+            setattr(self, name, lost)
+        owner = self._owner()
+        if owner is not None:
+            owner._on_state_lost()
+
+    @property
+    def _state_lost(self) -> bool:
+        return type(self.interner) is _LostState
 
     # ------------------------------------------------------------------ #
     # Population masks (for the MemberSet algebra)
@@ -912,7 +986,8 @@ class SetEngine:
     def add_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> bool:
         """Add one raw tuple; True if added, False for the idempotent duplicate
-        no-op. Does not commit: the caller commits the session. Raises ``ValueError``
+        no-op. Does not commit: the caller commits the session (a rollback takes the
+        tuple out of memory too). Raises ``ValueError``
         only from validation, BEFORE any in-memory mutation. This backend computes no
         deltas.
 
@@ -930,12 +1005,14 @@ class SetEngine:
                                       relation, o_type, o_name)
 
     def _add_tuple_direct(self, subject_predicate, s_type: str, s_name: str,
-                          relation: str, o_type: str, o_name: str) -> bool:
+                          relation: str, o_type: str, o_name: str, *,
+                          mark: Any = None) -> bool:
         """``add_tuple`` past the log-governance guard -- the actual mutation.
 
         ``TupleSource.add`` calls THIS: it is the sanctioned writer, and it appends
         the ``TupleLog`` row itself in the same transaction, so the property the
-        guard protects (no ``RelationTuple`` change without a log row) still holds."""
+        guard protects (no ``RelationTuple`` change without a log row) still holds.
+        ``mark`` goes back to the ``TupleSource`` if this write is rolled back."""
         # Validate the RAW predicate, THEN normalise (TK125): ``_norm_pred`` maps None
         # to '...', so normalising first admitted a None predicate as bare -- accepted
         # here, refused by the graph index, and logged as NULL by TupleSource.
@@ -947,17 +1024,19 @@ class SetEngine:
         # one rewrite fan-out per accepted add: validation and application share it
         pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
         self._validate(s_pred, s_type, s_name, relation, o_type, o_name, pairs)
-        self.session.add(RelationTuple(
+        row = RelationTuple(
             store_id=self.store_id, subject_predicate=s_pred, subject_type=s_type,
-            subject_name=s_name, relation=relation, object_type=o_type, object_name=o_name))
+            subject_name=s_name, relation=relation, object_type=o_type, object_name=o_name)
+        self.session.add(row)
+        record_write(self, 'ADD', (s_pred, s_type, s_name, relation, o_type, o_name), mark, row)
         self._apply_add(s_pred, s_type, s_name, relation, o_type, o_name, pairs=pairs)
         return True
 
     @_long_form_only("remove_tuple('...', 'user', 'alice', 'viewer', 'doc', '1')", _SUBJECT_SIDE)
     def remove_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
-        """Remove one raw tuple. Does not commit: the caller commits the session.
-        Raises ``ValueError`` only from validation /
+        """Remove one raw tuple. Does not commit: the caller commits the session (a
+        rollback puts the tuple back in memory too). Raises ``ValueError`` only from validation /
         the missing-tuple rejection, BEFORE any in-memory mutation (same contract
         as ``add_tuple``).
 
@@ -975,7 +1054,8 @@ class SetEngine:
                                   relation, o_type, o_name)
 
     def _remove_tuple_direct(self, subject_predicate, s_type: str, s_name: str,
-                             relation: str, o_type: str, o_name: str) -> None:
+                             relation: str, o_type: str, o_name: str, *,
+                             mark: Any = None) -> None:
         """``remove_tuple`` past the log-governance guard -- see ``_add_tuple_direct``."""
         # Validate the RAW predicate, THEN normalise (TK125): ``_norm_pred`` maps None
         # to '...', so normalising first admitted a None predicate as bare -- accepted
@@ -994,6 +1074,9 @@ class SetEngine:
             raise AdmissionRejected(
                 f'non-existent tuple cannot be removed: {subject} {relation} '
                 f'{o_type}:{o_name} is not stored')
+        # TK-341: ``Session(autoflush=False)`` leaves a just-added row pending, so the read
+        # below would miss it.
+        self.session.flush()
         row = self._row(s_pred, s_type, s_name, relation, o_type, o_name)
         self.session.delete(row)
         # Flush the delete now. The old per-add ``_row`` SELECT (dropped in P0)
@@ -1004,6 +1087,7 @@ class SetEngine:
         # orders the INSERT before the DELETE -> UNIQUE violation on flush.
         # Flushing here restores the delete-before-reinsert ordering.
         self.session.flush()
+        record_write(self, 'REMOVE', (s_pred, s_type, s_name, relation, o_type, o_name), mark)
         self._apply_remove(s_pred, s_type, s_name, relation, o_type, o_name)
 
     def apply_logged(self, op: str, subject_predicate, s_type: str, s_name: str,

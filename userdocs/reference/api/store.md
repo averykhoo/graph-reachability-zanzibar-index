@@ -132,9 +132,10 @@ does not maintain a graph index.
       Apply the committed log rows the set engine has not seen yet, and return how many
       were applied. ``batch`` caps the rows read per query (``None`` reads them in one
       query). It reads what this session's snapshot shows, so a long-lived session must
-      ``rollback()`` first to see newer commits. After rolling back a write of your own,
-      call :py:meth:`refresh_evaluator` instead. A row that does not fit the engine's
-      state raises :py:exc:`RuntimeError`; recover with :py:meth:`refresh_evaluator`.
+      ``rollback()`` first to see newer commits. Rolling back a write of your own takes it
+      out of the set engine as well, so nothing needs rebuilding. If another
+      ``TupleSource`` on the same session wrote rows that were then rolled back, call
+      :py:meth:`refresh_evaluator`. A row that does not fit the engine's state raises :py:exc:`RuntimeError`; recover with :py:meth:`refresh_evaluator`.
 
    .. py:method:: refresh_evaluator() -> None
 

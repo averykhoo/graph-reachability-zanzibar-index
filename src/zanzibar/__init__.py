@@ -46,6 +46,7 @@ _LAZY = {
     # the backends
     'UnloggedWriteRefused': 'zanzibar.setengine.engine',
     'StaleLookupIds': 'zanzibar.setengine.engine',
+    'SetEngineStateLost': 'zanzibar.setengine.engine',
     'WriteLockUnsafe': 'zanzibar.graphindex.core',
     'CascadeNotRun': 'zanzibar.graphindex.cascade_mark',
     'InvariantViolation': 'zanzibar.graphindex.invariants',
@@ -97,7 +98,8 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
                                         UndeclaredTypeOrRelation, UnprovenSchemaRefused,
                                         UnsupportedByGraphIndex, ZanzibarError)
     from zanzibar.schema.tuplestr import MalformedTupleString
-    from zanzibar.setengine.engine import StaleLookupIds, UnloggedWriteRefused
+    from zanzibar.setengine.engine import (SetEngineStateLost, StaleLookupIds,
+                                           UnloggedWriteRefused)
     from zanzibar.store._store import (ExpandResult, IndexStalled, LookupNotFresh, Store,
                                        UnloggedTuplesPresent)
     from zanzibar.store.apply import MissingDeltaProcessor
