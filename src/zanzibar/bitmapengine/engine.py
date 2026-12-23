@@ -1,7 +1,7 @@
 """
-``BitmapEngine``: the third backend's front door (TK-332 design stages 1 and 2).
+``BitmapEngine``: the third backend's front door.
 
-Admission is DELEGATED (design open call 1, provisional): an internal ``SetEngine`` on the
+Admission is DELEGATED: an internal ``SetEngine`` on the
 same session and store validates every write exactly as the set engine does (identifier
 checks, the schema's filters, object-wildcard gating, cycle refusal) and stages the
 ``RelationTuple`` row, so this engine's accept and refuse set is the set engine's by
@@ -16,28 +16,38 @@ but does not see another instance's write, so every write first compares the vie
 to match, and replays ``RelationTuple`` when they differ. A rollback changes the fingerprint
 too, so a write after one still costs a replay of the store, though the memory was right.
 
-Reads (``check``, ``lookup``, ``lookup_ordinals``) go to ``Evaluator``, which answers from
-the ``zanzibar_bm_*`` tables and never asks the set engine;
-``expand`` and ``lookup_reverse`` are design stage 3. A read runs in the CALLER's session, whose
-uncommitted writes it sees, so it is not a snapshot: see ``evaluator.py``.
+Reads answer from the ``zanzibar_bm_*`` tables and never ask the set engine. Those about a
+subject (``lookup``, ``lookup_ordinals``) go to ``evaluator.py``; those about an object
+(``check``, ``check_many``, ``lookup_reverse``, ``expand``) to ``objects.py``. A read runs in the
+CALLER's session, whose uncommitted writes it sees, so IT IS NOT A SNAPSHOT: beside a concurrent
+writer its statements can see different states of the database, and the answer can then be an
+ALLOW that was true in none of them.
 """
+# Provenance: TK-332. Admission by delegation: docs/tk332-bitmap-engine-design-2026-12-12.md, open
+# call 1. The object side: docs/tk332-finish-plan-2026-12-23.md D8. Snapshot reads and the end of the
+# delegation are that plan's build step 4.
 
 from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass, field
+from typing import Any, NamedTuple
 
 from sqlmodel import Session
 
 from zanzibar.schema import norm_pred
 from zanzibar.schema.argcheck import require_instance
 from zanzibar.schema.errors import reject_ellipsis_predicate
-from zanzibar.schema.readcheck import refuse_undeclared_object, refuse_undeclared_subject
-from zanzibar.schema.tuplestr import _LOOKUP_LONG, _TUPLE_LONG, require_parts
+from zanzibar.schema.readcheck import (refuse_undeclared_filter, refuse_undeclared_object,
+                                       refuse_undeclared_subject)
+from zanzibar.schema.tuplestr import (_LOOKUP_LONG, _REVERSE_LONG, _TUPLE_LONG, require_parts,
+                                      shape_filter)
 from zanzibar.setengine.engine import (SetEngine, SetLookupResult, StaleLookupIds,
                                        store_has_schema_record)
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps, require_setops
 from .evaluator import Evaluator
+from .models import VIRTUAL
+from .objects import ObjectEvaluator
 from .storage import SEGMENT_THRESHOLD, BitmapView, Header, marked
 
 _ORDINALS_ARGS = ('subject_predicate', 'subject_type', 'subject_name', 'object_type',
@@ -47,10 +57,20 @@ _ORDINALS_ARGS = ('subject_predicate', 'subject_type', 'subject_name', 'object_t
 @dataclass
 class BitmapLookupResult(SetLookupResult):
     """A ``SetLookupResult`` plus what tells a reused ordinal from the one that was read."""
-    #: Per object type in the result: its highest ordinal here and that row's nonce. A
+    #: Per entity type in the result: its highest ordinal here and that row's nonce. A
     #: rollback can only take back the LAST ordinals allocated, so if the highest one is
     #: still the same allocation, all of them are.
     anchors: tuple[tuple[str, int, int], ...] = field(default=(), compare=False, repr=False)
+
+
+class ObjectMembers(NamedTuple):
+    """What ``BitmapEngine.expand`` returns: every subject that has the relation on the object, as
+    portable ``(type, name, predicate)`` keys. The three parts are those of
+    ``zanzibar.ExpandResult`` and are read together: the ``keys``, plus EVERY subject of a
+    ``markers`` shape ``(type, predicate)``, except the ``excluded_keys``."""
+    keys: frozenset[tuple[str, str, str]]
+    markers: frozenset[tuple[str, str]]
+    excluded_keys: frozenset[tuple[str, str, str]]
 
 
 class BitmapEngine:
@@ -106,11 +126,18 @@ class BitmapEngine:
         self._open_view()
         #: the fingerprint of the tuples the admission engine holds; None = not known
         self._admitted: str | None = self.store.fingerprint()
+        self._prepare_reads(self.set_engine._declared)
+
+    def _prepare_reads(self, declared) -> None:
         # What the schema declares (a schema fact, not an answer): the read refusals' input.
-        self._declared = self.set_engine._declared
+        self._declared = declared
         self.evaluator = Evaluator(self.store, self.ast)
-        # A lookup id is ``index in _keys << 32 | object ordinal``.
-        self._keys: list[tuple[str, str]] = sorted(self.ast)
+        self.objects = ObjectEvaluator(self.store, self.evaluator.plan)
+        # A lookup id is ``index in _keys << 32 | ordinal``. The relation keys of ``lookup``, then
+        # the bare shapes that only ``lookup_reverse`` lists.
+        self._keys: list[tuple[str, str]] = (sorted(self.ast)
+                                             + [(t, '...') for t in sorted(declared.types)])
+        self._numbers = {key: i for i, key in enumerate(self._keys)}
         self._serial = secrets.randbits(64)
 
     @marked
@@ -227,10 +254,7 @@ class BitmapEngine:
     # Reads (served from the ``zanzibar_bm_*`` tables; the set engine is not asked)
     # ------------------------------------------------------------------ #
 
-    def _subject(self, method: str, subject_predicate, subject_type: str,
-                 subject_name: str, rest: tuple = ()) -> tuple[str, Header]:
-        """The refusals every subject-bound read shares, ``SetEngine``'s included; returns the
-        normalised predicate and the state of the view."""
+    def _header(self) -> Header:
         self._refuse_store_owned()
         header = self.store.header()
         if header is None:
@@ -238,27 +262,68 @@ class BitmapEngine:
             raise RuntimeError(f'store {self.store_id!r} has no bitmap view any more (the '
                                f'transaction that created it was rolled back, or its rows '
                                f'were deleted): rebuild() it')
+        return header
+
+    def _refuse_subject(self, method: str, subject_predicate, subject_type: str,
+                        subject_name: str, rest: tuple = ()) -> str:
         reject_ellipsis_predicate(subject_predicate, method, write=False)
         refuse_undeclared_subject(self._declared, method, subject_predicate, subject_type,
                                   subject_name, rest)
-        return norm_pred(subject_predicate), header
+        return norm_pred(subject_predicate)
+
+    def _subject(self, method: str, subject_predicate, subject_type: str,
+                 subject_name: str, rest: tuple = ()) -> tuple[str, Header]:
+        """The refusals every subject-bound read shares, ``SetEngine``'s included; returns the
+        normalised predicate and the state of the view."""
+        header = self._header()
+        return self._refuse_subject(method, subject_predicate, subject_type, subject_name,
+                                    rest), header
 
     def check(self, subject_predicate, subject_type: str, subject_name: str,
               relation: str, object_type: str, object_name: str) -> bool:
         """Is the subject related to the object? Same arguments, answers and refusals as
-        ``SetEngine.check``. Costs a subject-bound evaluation of the relation (correct
-        first; the object-bound check is design stage 3)."""
-        require_parts('check', _TUPLE_LONG, (subject_predicate, subject_type, subject_name,
-                                             relation, object_type, object_name))
-        s_pred, _ = self._subject('check', subject_predicate, subject_type, subject_name,
-                                  (relation, object_type, object_name))
-        refuse_undeclared_object(self._declared, 'check', object_type, relation)
-        return self.evaluator.check(s_pred, subject_type, subject_name, relation,
-                                    object_type, object_name)
+        ``SetEngine.check``. Reads the object's side: about one query per relation and level of
+        what the answer depends on, and it stops at the first grant when the relation has no
+        ``and`` or ``but not`` under it."""
+        self._header()
+        return self.objects.check_many([self._request((
+            subject_predicate, subject_type, subject_name, relation, object_type,
+            object_name))])[0]
 
-    def lookup(self, subject_predicate, subject_type: str, subject_name: str
+    def check_many(self, requests) -> list[bool]:
+        """``[self.check(*r) for r in requests]``, in order, each request the six parts of
+        ``check``. What the objects depend on is read once for the whole batch. Every request is
+        checked before any is answered, and the first bad one raises what ``check`` raises."""
+        if isinstance(requests, (str, bytes, dict)) or not hasattr(requests, '__iter__'):
+            raise TypeError(f'check_many() requests must be a sequence of tuples, got '
+                            f'{type(requests).__name__}')
+        asked = list(requests)
+        for i, q in enumerate(asked):
+            if not isinstance(q, (tuple, list)):
+                raise TypeError(f'check_many() request {i} must be a tuple of 6 parts, got '
+                                f'{type(q).__name__}')
+        self._header()
+        return self.objects.check_many([self._request(q) for q in asked])
+
+    def _request(self, parts) -> tuple[str, str, str, str, str, str]:
+        """A ``check`` request, refused as ``SetEngine.check`` refuses it."""
+        if len(parts) != len(_TUPLE_LONG):
+            raise TypeError(f'check() takes {len(_TUPLE_LONG)} arguments '
+                            f'({", ".join(_TUPLE_LONG)}); got {len(parts)}')
+        require_parts('check', _TUPLE_LONG, tuple(parts))
+        subject_predicate, subject_type, subject_name, relation, object_type, object_name = parts
+        s_pred = self._refuse_subject('check', subject_predicate, subject_type, subject_name,
+                                      (relation, object_type, object_name))
+        refuse_undeclared_object(self._declared, 'check', object_type, relation)
+        return s_pred, subject_type, subject_name, relation, object_type, object_name
+
+    def lookup(self, subject_predicate, subject_type: str, subject_name: str, *,
+               object_type: str | None = None, relation: str | None = None
                ) -> SetLookupResult:
         """Everything the subject can reach, as a ``SetLookupResult``.
+
+        ``object_type`` / ``relation`` keep only the objects of that type and/or relation, and
+        only what those need is evaluated.
 
         It means what ``SetEngine.lookup``'s result means (the keys, plus every object of a
         marker's shape, minus the excluded keys) in a NORMAL FORM: ``node_ids`` never lists
@@ -267,29 +332,70 @@ class BitmapEngine:
         ``result_keys`` / ``excluded_keys``, which refuse after a ``rebuild()`` and after a
         rollback that took back an object the result names."""
         require_parts('lookup', _LOOKUP_LONG, (subject_predicate, subject_type, subject_name))
+        matches = shape_filter('lookup', object_type, relation, ('object_type', 'relation'))
         s_pred, header = self._subject('lookup', subject_predicate, subject_type, subject_name)
-        sets, virtual = self.evaluator.lookup(s_pred, subject_type, subject_name)
+        refuse_undeclared_filter(self._declared, 'lookup', 'object_type', object_type,
+                                 'relation', relation, bare=False)
+        sets, virtual = self.evaluator.lookup(
+            s_pred, subject_type, subject_name,
+            None if matches is None else [key for key in sorted(self.ast) if matches(*key)])
+        return self._as_result(header, [
+            (key, bool(got.stars), got.pos, got.neg) for key, got in sets.items()],
+            None if virtual is None else (virtual[0], subject_name))
+
+    def lookup_reverse(self, relation: str, object_type: str, object_name: str
+                       ) -> SetLookupResult:
+        """Everything that has the relation on the object, as ``SetEngine.lookup_reverse``
+        answers it: the subjects listed, plus every subject of a marker's shape, minus the
+        excluded ones. A caller listing users must subtract those: under ``[user:*] but not
+        banned`` the result is the marker ``('user', '...')`` with the banned users excluded.
+
+        The ids are this engine's own, as in ``lookup``; ``result_keys`` / ``excluded_keys``
+        translate them, with the same refusals."""
+        return self._reverse('lookup_reverse', relation, object_type, object_name)
+
+    def expand(self, relation: str, object_type: str, object_name: str) -> ObjectMembers:
+        """``lookup_reverse`` with the names already read: portable keys, no ids. Raises
+        ``StaleLookupIds`` when the view was rebuilt between the two."""
+        res = self._reverse('expand', relation, object_type, object_name)
+        return ObjectMembers(frozenset(self.result_keys(res)), frozenset(res.markers),
+                             frozenset(self.excluded_keys(res)))
+
+    def _reverse(self, method: str, relation: str, object_type: str, object_name: str
+                 ) -> SetLookupResult:
+        require_parts(method, _REVERSE_LONG, (relation, object_type, object_name))
+        header = self._header()
+        refuse_undeclared_object(self._declared, method, object_type, relation)
+        members = self.objects.members(relation, object_type, object_name)
+        return self._as_result(header, [
+            (shape, part.star, () if part.star else part.ids, part.ids if part.star else ())
+            for shape, part in members.items()],
+            (object_type, object_name))
+
+    def _as_result(self, header: Header, parts: list[tuple[tuple[str, str], bool, Any, Any]],
+                   own: tuple[str, str] | None) -> BitmapLookupResult:
+        """``(shape, is it a marker, listed ordinals, excluded ordinals)`` as a result. ``own``
+        names the entity that ``VIRTUAL`` stands for: no tuple mentions it, so there is no
+        ordinal to translate back and it goes out by key, as ``SetEngine`` does it."""
         # The generation read BEFORE the ordinals: a rebuild in between makes the result stale,
         # where one read after them would pass new numbers off as old.
         result = BitmapLookupResult(id_stamp=(self._serial, header.generation))
-        for number, (t, rel) in enumerate(self._keys):
-            got = sets[(t, rel)]
-            if got.stars:
-                result.markers.add((t, rel))
-            for ordinals, ids, keys in (
-                    (got.pos, result.node_ids, result.implicit_keys),
-                    (got.neg, result.excluded_node_ids, result.implicit_excluded_keys)):
-                base = number << 32
-                ids.update(base | i for i in ordinals)
-                if virtual is not None and virtual[0] == t and virtual[1] in ordinals:
-                    # the subject's own object, which no tuple ever mentioned: it has no
-                    # ordinal to translate back, so it goes out by key (as SetEngine does)
-                    ids.discard(base | virtual[1])
-                    keys.add((t, subject_name, rel))
         top: dict[str, int] = {}
-        for i in result.node_ids | result.excluded_node_ids:
-            t = self._keys[i >> 32][0]
-            top[t] = max(top.get(t, 0), i & 0xFFFFFFFF)
+        for shape, star, listed, excluded in parts:
+            if star:
+                result.markers.add(shape)
+            t, pred = shape
+            base = self._numbers[shape] << 32
+            for ordinals, ids, keys in (
+                    (listed, result.node_ids, result.implicit_keys),
+                    (excluded, result.excluded_node_ids, result.implicit_excluded_keys)):
+                for i in ordinals:
+                    if i == VIRTUAL:
+                        assert own is not None and own[0] == t
+                        keys.add((t, own[1], pred))
+                    else:
+                        ids.add(base | i)
+                        top[t] = max(top.get(t, 0), i)
         # -1 (no nonce): the row went during this read, so the result is stale from the start
         result.anchors = tuple((t, o, self.store.nonces(t, [o]).get(o, -1))
                                for t, o in sorted(top.items()))
@@ -313,20 +419,21 @@ class BitmapEngine:
                                               object_type, relation)
 
     def result_keys(self, res: SetLookupResult) -> set[tuple[str, str, str]]:
-        """The ``(type, name, relation)`` keys of ``res.node_ids``, implicit keys included
+        """The ``(type, name, predicate)`` keys of ``res.node_ids``, implicit keys included: the
+        predicate is the relation held (``lookup``) or the subject's own (``lookup_reverse``)
         (``SetEngine.result_keys``). Raises ``StaleLookupIds`` after a ``rebuild()`` or for
         another instance's result, and when the result names an object whose allocation
         was ROLLED BACK (its ordinal goes to another name). A plain write does not make a
         result stale: ordinals are not otherwise reused."""
         require_instance('BitmapEngine.result_keys', 'res', res, SetLookupResult,
-                         what="lookup()'s result")
+                         what="lookup() or lookup_reverse()'s result")
         return self._translate(res, res.node_ids, 'node_ids') | set(res.implicit_keys)
 
     def excluded_keys(self, res: SetLookupResult) -> set[tuple[str, str, str]]:
         """The keys ``res.markers`` cover but ``check`` refuses; a caller expanding a marker
         must subtract them (``SetEngine.excluded_keys``)."""
         require_instance('BitmapEngine.excluded_keys', 'res', res, SetLookupResult,
-                         what="lookup()'s result")
+                         what="lookup() or lookup_reverse()'s result")
         return (self._translate(res, res.excluded_node_ids, 'excluded_node_ids')
                 | set(res.implicit_excluded_keys))
 
@@ -360,14 +467,6 @@ class BitmapEngine:
             out.add((t, names[t][i & 0xFFFFFFFF], rel))
         return out
 
-    def expand(self, *args, **kwargs):
-        raise NotImplementedError('BitmapEngine.expand is design stage 3 (TK-332): the '
-                                  'object-bound evaluator')
-
-    def lookup_reverse(self, *args, **kwargs):
-        raise NotImplementedError('BitmapEngine.lookup_reverse is design stage 3 (TK-332): '
-                                  'the object-bound evaluator')
-
     # ------------------------------------------------------------------ #
 
     def check_invariants(self) -> None:
@@ -375,3 +474,19 @@ class BitmapEngine:
         self._refuse_store_owned()
         self.session.flush()
         self.store.check_invariants()
+
+    def check_agreement(self, sample: int = 3) -> int:
+        """Audit the reads against each other, and return how many questions were asked:
+        ``check``, ``lookup_reverse`` and the subject-bound evaluator behind ``lookup`` work
+        differently, so they must agree. Raises ``AssertionError`` where they do not.
+
+        Asked for the first and last ``sample`` objects and subjects of every type, for wildcards
+        and for a name no tuple mentions, on every relation, and at everything in between that
+        those answers depend on. It needs no ``RelationTuple`` row, and cannot see a tuple that is
+        missing from the view: ``check_invariants`` does that. Costs an evaluation per subject."""
+        self._header()
+        asked, wrong = self.objects.disagreements(sample, f'absent-{secrets.token_hex(16)}')
+        if wrong:
+            raise AssertionError(f'BI3: {len(wrong)} of {asked} answers differ:\n'
+                                 + '\n'.join(wrong[:20]))
+        return asked

@@ -252,9 +252,7 @@ def _by_hand(session, store_id, ops, ast):
     eng.session, eng.store_id, eng.ops, eng.ast = session, store_id, ops, ast
     eng.store = BitmapView(session, store_id, ops)
     eng.store.open()
-    eng.evaluator = evaluator_mod.Evaluator(eng.store, ast)
-    eng._declared = declared_relations(ast, frozenset(t for t, _rel in ast))
-    eng._keys, eng._serial = sorted(ast), id(eng)
+    eng._prepare_reads(declared_relations(ast, frozenset(t for t, _rel in ast)))
     return eng
 
 

@@ -32,9 +32,9 @@ component at a time; a recursive component is iterated from empty to its least f
 Recursion through ``but not`` is refused at parse, so every component is monotone, and an
 image only reads the rows of members that are new in a round.
 
-Limits: every read evaluates from scratch (no cache across reads), ``check`` included, so
-``check`` costs a subject-bound evaluation of its relation; the object-bound ``check`` is
-stage 3. A read is many statements. Beside a concurrent writer it answers from ONE state only
+Limits: every read evaluates from scratch (no cache across reads). ``check`` here costs a
+subject-bound evaluation of its relation, so ``BitmapEngine`` answers from ``objects.py`` and
+keeps this one as a cross-check. A read is many statements. Beside a concurrent writer it answers from ONE state only
 if they share a snapshot: give ``BitmapView`` the session that
 ``zanzibar.store.source.snapshot_read`` yields. In any other session it can mix two states and
 allow what was allowed in neither.
@@ -44,7 +44,8 @@ allow what was allowed in neither.
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from collections.abc import Hashable, Iterable, Mapping
+from typing import Any, NamedTuple, TypeVar
 
 from zanzibar.schema import (TTU, Computed, Direct, Exclusion, Intersection, Union)
 from zanzibar.setengine import memberset as ms
@@ -53,6 +54,7 @@ from .models import STAR, VIRTUAL
 from .storage import BitmapView, Row
 
 RelKey = tuple[str, str]                    # (type, relation)
+K = TypeVar('K', bound=Hashable)
 Family = tuple[str, str, str, str]          # (obj_type, relation, subj_type, subj_pred)
 
 # Read a whole row family with one range scan, instead of IN lists, when the members to
@@ -62,6 +64,47 @@ _SCAN_MIN = 64
 _SCAN_FRACTION = 0.25
 
 _NO_ROW = Row(frozenset(), False)           # sentinel: asked for, not stored
+
+
+def components(deps: Mapping[K, Iterable[K]], roots: Iterable[K]
+               ) -> list[tuple[tuple[K, ...], bool]]:
+    """The strongly connected components ``roots`` reach, each after everything it reads, as
+    ``(keys, is it a cycle)``. Tarjan's algorithm on an explicit stack: a long chain must not
+    hit the interpreter's recursion limit."""
+    index: dict[K, int] = {}
+    low: dict[K, int] = {}
+    open_: list[K] = []
+    is_open: set[K] = set()
+    out: list[tuple[tuple[K, ...], bool]] = []
+    for root in roots:
+        if root in index:
+            continue
+        index[root] = low[root] = len(index)
+        open_.append(root)
+        is_open.add(root)
+        work = [(root, iter(deps[root]))]
+        while work:
+            key, todo = work[-1]
+            dep = next(todo, None)
+            if dep is None:
+                work.pop()
+                if work:
+                    caller = work[-1][0]
+                    low[caller] = min(low[caller], low[key])
+                if low[key] == index[key]:
+                    members: list[K] = []           # the deepest first: fewer rounds
+                    while not members or members[-1] != key:
+                        members.append(open_.pop())
+                        is_open.discard(members[-1])
+                    out.append((tuple(members), len(members) > 1 or key in deps[key]))
+            elif dep not in index:
+                index[dep] = low[dep] = len(index)
+                open_.append(dep)
+                is_open.add(dep)
+                work.append((dep, iter(deps[dep])))
+            elif dep in is_open:
+                low[key] = min(low[key], index[dep])
+    return out
 
 
 class Plan:
@@ -74,7 +117,49 @@ class Plan:
         self.deps: dict[RelKey, tuple[RelKey, ...]] = {
             key: tuple(sorted(self._deps_of(key[0], expr))) for key, expr in ast.items()}
         #: strongly connected components, dependencies first: (keys, is recursive)
-        self.components: list[tuple[tuple[RelKey, ...], bool]] = self._components()
+        self.components = components(self.deps, sorted(ast))
+        #: the ``Direct`` / ``Computed`` / ``TTU`` nodes of each relation
+        self.leaves: dict[RelKey, list[Any]] = {}
+        #: the relations whose stored rows it reads
+        self.reads: dict[RelKey, tuple[str, ...]] = {}
+        self._has_operator: set[RelKey] = set()         # an ``and`` or a ``but not``
+        self._plain: dict[RelKey, bool] = {}
+        self._allowed: dict[int, frozenset[tuple[str, str, bool]]] = {}
+        for key, expr in ast.items():
+            self._read_leaves(key, expr)
+
+    def _read_leaves(self, key: RelKey, expr) -> None:
+        leaves = self.leaves[key] = []
+        stack = [expr]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, Union):
+                stack.extend(node.children)
+            elif isinstance(node, Intersection):
+                self._has_operator.add(key)
+                stack.extend(node.children)
+            elif isinstance(node, Exclusion):
+                self._has_operator.add(key)
+                stack += [node.base, node.subtract]
+            else:
+                leaves.append(node)
+                if isinstance(node, Direct):
+                    self._allowed[id(node)] = frozenset(
+                        (r.type, r.predicate, r.wildcard) for r in node.restrictions)
+        self.reads[key] = tuple(sorted(
+            {key[1] for n in leaves if isinstance(n, Direct)}
+            | {n.tupleset_rel for n in leaves if isinstance(n, TTU)}))
+
+    def allowed(self, direct: Direct) -> frozenset[tuple[str, str, bool]]:
+        """The ``(type, predicate, is a wildcard)`` restrictions of a node of this schema."""
+        return self._allowed[id(direct)]
+
+    def is_plain(self, key: RelKey) -> bool:
+        """Whether nothing the relation reads has an ``and`` or a ``but not``."""
+        got = self._plain.get(key)
+        if got is None:
+            got = self._plain[key] = not (self.needed([key]) & self._has_operator)
+        return got
 
     def parent_types(self, obj_type: str, tupleset: str) -> dict[str, bool]:
         got = self._parents.get((obj_type, tupleset))
@@ -115,45 +200,6 @@ class Plan:
                         if (p, node.target_rel) in self.ast}
             else:
                 raise TypeError(f'unknown AST node {node!r}')
-        return out
-
-    def _components(self) -> list[tuple[tuple[RelKey, ...], bool]]:
-        """Tarjan's algorithm on an explicit stack (a long relation chain must not hit the
-        interpreter's recursion limit); it emits a component after everything it reads."""
-        index: dict[RelKey, int] = {}
-        low: dict[RelKey, int] = {}
-        open_: list[RelKey] = []
-        is_open: set[RelKey] = set()
-        out: list[tuple[tuple[RelKey, ...], bool]] = []
-        for root in sorted(self.ast):
-            if root in index:
-                continue
-            index[root] = low[root] = len(index)
-            open_.append(root)
-            is_open.add(root)
-            work = [(root, iter(self.deps[root]))]
-            while work:
-                key, todo = work[-1]
-                dep = next(todo, None)
-                if dep is None:
-                    work.pop()
-                    if work:
-                        caller = work[-1][0]
-                        low[caller] = min(low[caller], low[key])
-                    if low[key] == index[key]:
-                        members: list[RelKey] = []
-                        while not members or members[-1] != key:
-                            members.append(open_.pop())
-                            is_open.discard(members[-1])
-                        out.append((tuple(sorted(members)),
-                                    len(members) > 1 or key in self.deps[key]))
-                elif dep not in index:
-                    index[dep] = low[dep] = len(index)
-                    open_.append(dep)
-                    is_open.add(dep)
-                    work.append((dep, iter(self.deps[dep])))
-                elif dep in is_open:
-                    low[key] = min(low[key], index[dep])
         return out
 
     def needed(self, targets) -> set[RelKey]:
@@ -418,9 +464,14 @@ class Evaluator:
             return star                     # a ghost object answers as ``T:*`` does
         return got.contains_entity(ordinal, o_type)
 
-    def lookup(self, s_pred: str, s_type: str, s_name: str) -> LookupAnswer:
+    def lookup(self, s_pred: str, s_type: str, s_name: str,
+               targets: Iterable[RelKey] | None = None) -> LookupAnswer:
+        """``targets``: the relation keys to answer for (default: all). Nothing they do not
+        read is evaluated, and only they are in the answer."""
         ev = Evaluation(self.store, self.plan, s_pred, s_type, s_name)
-        sets = ev.run(self.plan.ast)
+        wanted = self.plan.ast if targets is None else list(targets)
+        got = ev.run(wanted)
+        sets = {key: got[key] for key in wanted}
         virtual = ((s_type, ev.own) if ev.own is not None and ev.own_is_virtual else None)
         return LookupAnswer(sets, virtual)
 

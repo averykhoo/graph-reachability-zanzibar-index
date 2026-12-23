@@ -1,10 +1,11 @@
 """
 bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 
-STATUS: a prototype, design stages 1 and 2. ``BitmapEngine`` writes, rebuilds and audits
-its view (``storage.py``) and answers ``check`` / ``lookup`` / ``lookup_ordinals`` from it
-with the subject-bound evaluator (``evaluator.py``: how, and its limits). ``expand`` /
-``lookup_reverse`` raise ``NotImplementedError`` naming design stage 3.
+STATUS: a prototype. ``BitmapEngine`` writes, rebuilds and audits its view (``storage.py``)
+and answers from it: ``lookup`` / ``lookup_ordinals`` ("what can this subject reach") with the
+subject-bound evaluator (``evaluator.py``), ``check`` / ``check_many`` / ``lookup_reverse`` /
+``expand`` ("who can") with the object-bound one (``objects.py``). Each module says how, and its
+limits. ``check_agreement()`` audits the two against each other.
 
 What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 ``zanzibar_relation_tuple``, which stays the source of truth)
@@ -82,7 +83,7 @@ reads the whole stored bitmap of the keys it touches. No ``TupleLog`` / ``Store`
 integration (a store id a ``Store`` owns is refused, asked once per transaction: see
 ``BitmapEngine`` for what that leaves), no async apply, no pins.
 A read runs in the caller's session and is not a snapshot: beside a concurrent writer it can
-mix two states. ``BitmapView`` and ``Evaluator`` on the session of
+mix two states. ``BitmapView`` with ``Evaluator`` or ``ObjectEvaluator`` on the session of
 ``zanzibar.store.source.snapshot_read`` do not.
 What a plain ``SetEngine`` writes to a store while a ``BitmapEngine`` is open on it is not
 seen until ``rebuild()`` or a reopen, a revocation included, and no read notices. Admission is the set
@@ -90,12 +91,13 @@ engine's, so a writing process holds it in memory. Ordinals never shrink until
 ``rebuild()``. SQLite and PostgreSQL.
 """
 # Provenance: TK-332. Design: docs/tk332-bitmap-engine-design-2026-12-12.md (sections 4, 5.1, 7.2);
-# docs/tk332-finish-plan-2026-12-23.md (D5: view format 2).
+# docs/tk332-finish-plan-2026-12-23.md (D5: view format 2; D8: the object side).
 
-from .engine import BitmapEngine
+from .engine import BitmapEngine, ObjectMembers
 from .models import MAX_ORDINAL, STAR, VIRTUAL, WHOLE, BmEntity, BmObj, BmStore, BmSubj
+from .objects import ObjectEvaluator
 from .storage import BitmapView, Header, Row, SEGMENT_THRESHOLD
 
-__all__ = ['BitmapEngine', 'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL',
+__all__ = ['BitmapEngine', 'ObjectMembers', 'ObjectEvaluator', 'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL',
            'MAX_ORDINAL', 'SEGMENT_THRESHOLD',
            'BmEntity', 'BmObj', 'BmStore', 'BmSubj']
