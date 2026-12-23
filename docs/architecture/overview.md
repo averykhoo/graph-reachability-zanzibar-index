@@ -72,6 +72,8 @@ src/zanzibar/setengine/
   memberset.py           star-closed MemberSet (pos/stars/neg) algebra -- the pinned
                          star×boolean table lives here
   setops.py              pluggable SetOps seam: RoaringSets (default) / PySets
+  write_journal.py       undoes this engine's writes in memory when their transaction or
+                         savepoint is rolled back (TK-341)
 src/zanzibar/store/          the composed system (imports both backends, never imported
                          by them): SchemaRecord (write-once schema source), TupleLog
                          (permanent tuple log = tokens), IndexCursor, TupleSource

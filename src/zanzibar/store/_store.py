@@ -723,12 +723,12 @@ class Store:
         except IndexResourceLimit as exc:
             # TK158: the index refused the write on size (ClosureFanoutExceeded /
             # PathCountExceeded, re-raised unchanged by ``apply._apply_row``). That is
-            # an expected refusal, not a bug signal, and the evaluator holds exactly
-            # one admitted tuple the rollback does not reach: undo THAT, O(1) in the
-            # store, instead of the O(store) rebuild below. The rebuild stays the
-            # fallback if the undo itself fails. Atomicity is unchanged: the log row
-            # and every index change go with the rollback, the set engine with the
-            # undo (tests/test_tk158_cheap_refusal.py).
+            # an expected refusal, not a bug signal, and the rollback takes the one
+            # admitted tuple out of the evaluator too (TK-341), O(1) in the store,
+            # instead of the O(store) rebuild below. ``undo_last_admission`` checks that
+            # it did, and the rebuild stays the fallback if it did not. The refusal is
+            # atomic: the log row, every index change and the set engine's memory all go
+            # with the rollback (tests/test_tk158_cheap_refusal.py).
             undrained = self.source.pop_pending_rows()  # discard: nothing spans the rollback
             if undrained:  # raised before the sync arm drained it
                 own_row_id = undrained[0].id
@@ -742,9 +742,9 @@ class Store:
         except Exception:
             self.source.pop_pending_rows()  # discard: nothing must span the rollback
             self.session.rollback()
-            # past admission the evaluator HAS the write in memory: it is a cache
-            # over RelationTuple, so rebuild it from the rolled-back truth (also resets
-            # the evaluator watermark past the discarded token)
+            # The rollback took the write out of the evaluator's memory and reset its
+            # watermark (TK-341). This arm is an UNCLASSIFIED failure, possibly a bug that
+            # fired mid-mutation, so rebuild from the rolled-back truth all the same.
             self.source.refresh_evaluator()
             raise
         # TK163: OUTSIDE the try on purpose -- the write is committed, so neither the

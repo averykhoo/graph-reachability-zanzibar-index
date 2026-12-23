@@ -1174,8 +1174,10 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   cycle guard and expansion are unchanged, and when capped its loaded lengths are asserted
   equal to the counts (an `InvariantViolation` otherwise, reachable only on an
   I1-violating zero-count row). A resource refusal through `Store` is undone in memory
-  (`src/zanzibar/store/source.py::TupleSource.undo_last_admission`) instead of rebuilding
-  the evaluator; pinned by `tests/test_tk158_cheap_refusal.py`. The rows cited at sec
+  (since 2026-12-23, `TK-341`, by the rollback itself: `src/zanzibar/setengine/write_journal.py::undo`
+  replays the inverse `_apply_add` / `_apply_remove`, and
+  `src/zanzibar/store/source.py::TupleSource.undo_last_admission` checks that it ran) instead of
+  rebuilding the evaluator; pinned by `tests/test_tk158_cheap_refusal.py`. The rows cited at sec
   3 (T4), sec 4 (`_apply_row`, `_add_indirect_edges_batch_unsafe`, `__init__`), sec 5's
   schedule bullets (`catch_up`), sec 7.4 P2 and P13 (`bulk_build`) were all re-read on
   2026-10-03b when the anchor CONTENT pin flagged their bodies, and all still hold. The

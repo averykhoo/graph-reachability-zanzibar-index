@@ -4,7 +4,8 @@
 type restrictions, wildcard shapes, and -- for index-compilable schemas -- the graph
 backend's cycle parity via the set engine's flow graph), then lands the ``RelationTuple``
 mutation and the ``TupleLog`` append in the SAME transaction. Rejected writes
-leave no row anywhere; a rolled-back transaction discards tuple and log together.
+leave no row anywhere; a rolled-back transaction discards tuple and log together, and
+the in-memory set engine and its watermark go back with them.
 
 Validity at admission is what keeps the log replayable: it contains only
 index-appliable ops, so a rejection during index apply is a corruption signal, never
@@ -44,6 +45,7 @@ from __future__ import annotations
 from zanzibar.schema.argcheck import require_instance, require_int, require_session
 
 from typing import overload
+from weakref import WeakMethod
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
@@ -417,12 +419,29 @@ class TupleSource:
         # FOR SHARE lock does not satisfy a later ``_lock_source``, which needs
         # FOR UPDATE.
         self._locked_txn: tuple | None = None
-        # TK158: what the most recent ``add`` / ``remove`` did to the in-memory engine,
-        # recorded after the engine mutation and before the log append, so
-        # ``undo_last_admission`` can reverse exactly that one tuple instead of
-        # rebuilding the evaluator. ``None`` = nothing to undo (a duplicate add, or
-        # already undone / consumed).
-        self._last_admission: tuple | None = None
+        # TK158 / TK-341: whether a rollback has taken the most recent ``add`` / ``remove``
+        # back out of the engine, for ``undo_last_admission``.
+        self._last_write_undone = False
+        # Weak: the engine must not keep its source alive.
+        undone = WeakMethod(self._on_writes_undone)
+
+        def _on_undone(mark: int) -> None:
+            method = undone()
+            if method is not None:
+                method(mark)
+        self.engine._on_undone = _on_undone
+
+    def _on_writes_undone(self, watermark: int) -> None:
+        """The engine has taken this instance's rolled-back writes out of memory:
+        ``watermark`` is the evaluator watermark from just before the first of them.
+
+        Restoring it is sound: ``catch_up_evaluator`` had reached it under the store's
+        writer lock, so every row at or below it is committed and applied, and rows other
+        writers commit after the rollback sit above it and are tailed by the next
+        catch-up."""
+        self.evaluator_watermark = watermark
+        self._pending_row = None
+        self._last_write_undone = True
 
     @property
     def engine(self) -> SetEngine:
@@ -622,8 +641,9 @@ class TupleSource:
         # inside the critical section (log ids commit in id order per store).
         # Catch-up never re-applies this session's own flushed-but-uncommitted
         # rows: their ids are already <= evaluator_watermark (advanced via
-        # max(token) below). Rows it DOES apply were committed by other writers, so
-        # a later rollback of this transaction leaves the evaluator truthful.
+        # ``_advance_watermark`` below). Rows it DOES apply were committed by other
+        # writers, so a later rollback of this transaction, which undoes only this
+        # instance's own writes, leaves the evaluator truthful.
         self._lock_source()
         self.catch_up_evaluator()
         s_pred = subject_predicate
@@ -631,15 +651,13 @@ class TupleSource:
         # log-governed, so the public method now refuses (ZT-P1-8a). WE are the
         # sanctioned writer -- the ``_append`` two lines down is the log row that
         # earns the bypass, in this same transaction.
-        self._last_admission = None
-        prior_watermark = self.evaluator_watermark
+        self._last_write_undone = False
         if not self.engine._add_tuple_direct(s_pred, s_type, s_name,
-                                             relation, o_type, o_name):
+                                             relation, o_type, o_name,
+                                             mark=self.evaluator_watermark):
             # duplicate: idempotent no-op, no log row; the current watermark
             # trivially satisfies the token contract
             return log_watermark(self.session, self.store_id)
-        self._last_admission = ('ADD', s_pred, s_type, s_name, relation, o_type, o_name,
-                                prior_watermark)
         token = self._append('ADD', s_pred, s_type, s_name, relation, o_type, o_name)
         self._advance_watermark(token)
         return token
@@ -662,12 +680,10 @@ class TupleSource:
         self.catch_up_evaluator()
         s_pred = subject_predicate
         # ``_remove_tuple_direct``: see the note in ``add`` (ZT-P1-8a).
-        self._last_admission = None
-        prior_watermark = self.evaluator_watermark
+        self._last_write_undone = False
         self.engine._remove_tuple_direct(s_pred, s_type, s_name,
-                                         relation, o_type, o_name)
-        self._last_admission = ('REMOVE', s_pred, s_type, s_name, relation, o_type, o_name,
-                                prior_watermark)
+                                         relation, o_type, o_name,
+                                         mark=self.evaluator_watermark)
         token = self._append('REMOVE', s_pred, s_type, s_name, relation, o_type, o_name)
         self._advance_watermark(token)
         return token
@@ -788,9 +804,11 @@ class TupleSource:
         read session must ``rollback()`` first to advance its snapshot. Gap-freedom
         relies on the per-store writer lock: every log append happens while it is held,
         so log ids commit in id order per store and ``id > watermark`` tailing never
-        skips a row. After a rollback of this instance's OWN uncommitted write the
-        watermark may claim an id that never committed -- callers must
-        ``refresh_evaluator()`` after rolling back their own writes.
+        skips a row. A rollback of this instance's OWN uncommitted writes takes them out of
+        the set engine and restores the watermark, so nothing is owed after it.
+        LIMIT: rows another ``TupleSource`` wrote on this same session and has not
+        committed are tailed like any other; if they are then rolled back, call
+        ``refresh_evaluator()``.
 
         ``apply_logged``'s ``RuntimeError`` propagates: a presence mismatch during
         trusted replay means the watermark is corrupt, and the loud failure is the
@@ -824,35 +842,24 @@ class TupleSource:
         ).one()
 
     def undo_last_admission(self) -> None:
-        """Reverse, in memory only, the one tuple the most recent ``add`` / ``remove``
-        admitted, and restore the set engine's watermark it had just before -- the cheap
-        alternative to ``refresh_evaluator`` after the caller has ROLLED BACK that
-        write. The caller must already have rolled the transaction back.
+        """Make sure the write the most recent ``add`` / ``remove`` admitted is out of the
+        in-memory set engine, after the caller has ROLLED BACK that write.
 
-        Sound because the record pins exactly what changed: one tuple added or
-        removed since a watermark that ``catch_up_evaluator`` reached under the
-        store's writer lock, so every row at or below it is committed and
-        applied, and rows other writers commit after the rollback sit above it and
-        are tailed by the next catch-up. The inverse goes through
-        ``SetEngine.apply_logged`` -- the in-memory replay a replica uses, which keeps
-        a built flow graph built and raises ``RuntimeError`` on a presence mismatch,
-        so a wrong undo is loud. With nothing recorded this falls back to
-        ``refresh_evaluator``. Consumes the record either way."""
-        # Provenance: TK158 (docs/tk158-cheap-fanout-refusal-2026-10-22.md, D2).
-        rec, self._last_admission = self._last_admission, None
-        if rec is None:
+        The rollback itself already did that (``SetEngine`` journals its writes) and put
+        the watermark back, at a cost independent of the store's size, so normally there
+        is nothing left to do. If no such undo ran for that write (it was a duplicate add,
+        or the transaction was not rolled back), this rebuilds with ``refresh_evaluator``
+        instead of assuming."""
+        # Provenance: TK158 (docs/tk158-cheap-fanout-refusal-2026-10-22.md, D2); TK-341
+        # moved the undo itself into ``setengine/write_journal.py``.
+        undone, self._last_write_undone = self._last_write_undone, False
+        if not undone:
             self.refresh_evaluator()
-            return
-        op, s_pred, s_type, s_name, relation, o_type, o_name, prior_watermark = rec
-        inverse = 'REMOVE' if op == 'ADD' else 'ADD'
-        self.engine.apply_logged(inverse, s_pred, s_type, s_name,
-                                 relation, o_type, o_name)
-        self.evaluator_watermark = prior_watermark
 
     def refresh_evaluator(self) -> None:
         """Rebuild the in-memory set engine from the current RelationTuple snapshot and
-        RESET its watermark to it. Assignment, not max: after a rollback the
-        old watermark may claim a token that never committed."""
+        RESET its watermark to it. Not needed after rolling back your own write, and
+        harmless there."""
         # Provenance (moved out of the docstring, TK169): the watermark/rebuild pair goes
         # through ``_consistent_rebuild`` (2026-07-27). It used to be a bare
         # read-then-rebuild, whose comment called reading the watermark first
