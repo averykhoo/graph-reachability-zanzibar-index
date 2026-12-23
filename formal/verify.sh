@@ -6,6 +6,7 @@
 #   bash formal/verify.sh lean            # steps 1-4 only  (Lean build + audit)
 #   bash formal/verify.sh conf-tile:1/5   # step 5, tile 1 of 5 of the conformance dir
 #   bash formal/verify.sh tests-tile:1/4  # step 5, tile 1 of 4 of tests/
+#   bash formal/verify.sh pg              # the server-backed tests, on ZANZIBAR_TEST_DSN (TK-343)
 #   bash formal/verify.sh conf-heavy      # step 5, the one heavy file      (legacy split)
 #   bash formal/verify.sh conf-rest       # step 5, the dir minus that file (legacy split)
 #
@@ -96,7 +97,7 @@
 
 set -uo pipefail
 
-USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|conf-heavy|conf-rest]
+USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|conf-heavy|conf-rest]
        records         the record readers (TK-319): doc_counts --check (4e), handoff_lint
                        (4f), the reader tests gate_status.py --records-readers names, and
                        context-engine lint where the engine env exists. ~1-2 min; keyed on
@@ -108,12 +109,15 @@ USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|conf-heav
                        2026-07-27 tests/ was outside the mechanical gate entirely:
                        an agent typed 'pytest tests/' and read the tail, with no
                        count floor, no skipped/xfailed check, and no proof that a
-                       tile collected anything (ZT gate audit C1/M9)."
+                       tile collected anything (ZT gate audit C1/M9).
+       pg              the tests/ modules that run against a server (scripts/pg_leg.py
+                       derives them), on the PostgreSQL database ZANZIBAR_TEST_DSN names,
+                       which they WIPE. Fails without a DSN. Not part of 'all'; ~2 min."
 
 PHASE="${1:-all}"
 TILE_I=""; TILE_K=""; SUITE_KIND="conf"
 case "$PHASE" in
-  all|lean|records|conf-heavy|conf-rest) ;;
+  all|lean|records|pg|conf-heavy|conf-rest) ;;
   conf-tile:*/*|tests-tile:*/*)
     case "$PHASE" in tests-tile:*) SUITE_KIND="tests" ;; esac
     _spec="${PHASE#*-tile:}"
@@ -258,6 +262,8 @@ fi
 #              it; two of those at once was the 2026-09-10 0xC0000142 race above.
 #   tests   -- the tests tiles. tests/ never spawns zcli and never touches formal/lean/.lake
 #              (READ 2026-12-11), so ONE tests tile may run beside lean or a conf tile.
+#              `pg` is in this class too: its tests drop every table of the database the DSN
+#              names, so it must not overlap a tests tile run on the same DSN (TK-343).
 #   records -- the records phase (read-only on the tree; its pytest runs share nothing).
 #   `all` takes all three. Same-class phases still refuse each other.
 # What the overlap shares, checked first-hand 2026-12-11 (docs/tk319-records-phase-2026-12-11.md):
@@ -266,7 +272,7 @@ fi
 # with `-p no:cacheprovider`, so the gate writes no cache at all), the run log and tile
 # argument files (named per phase).
 case "$PHASE" in
-  tests-tile:*) GATE_LOCK_CLASSES="tests" ;;
+  tests-tile:*|pg) GATE_LOCK_CLASSES="tests" ;;
   records)      GATE_LOCK_CLASSES="records" ;;
   all)          GATE_LOCK_CLASSES="lake tests records" ;;
   *)            GATE_LOCK_CLASSES="lake" ;;    # lean, conf-tile:*, conf-heavy, conf-rest
@@ -760,7 +766,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=5385
+MIN_TESTS_ALL=5416
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -806,8 +812,23 @@ MAX_TESTS_XFAILED=0
 # stable snapshot at all, so neither property EXISTS on the server -- they are
 # SQLite-WAL inheritances, which is itself one of the 2026-07-27 findings. Tests
 # that are meaningless on a dialect are skipped rather than made to lie; anything
-# ABOVE 3 means a test that should have run did not.
-MAX_TESTS_SKIPPED_ON_RDBMS=3
+# ABOVE the budget means a test that should have run did not.
+# RAISED 3 -> 4 on 2026-12-23 (TK-343), measured on PostgreSQL 16.16 by the first `pg` run:
+#   test_tk315_check_many.py::test_check_many_stale_read_on_a_pinned_snapshot_both_surfaces
+# joined on 2026-12-10 and is the same pinned-snapshot StaleRead property as the first two
+# (it borrows their `sqlite_only_pinned_snapshot` marker). The budget is per phase and the
+# DSN tiles split the four between them, so no tile need ever have gone over it.
+MAX_TESTS_SKIPPED_ON_RDBMS=4
+
+# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, 11 modules:
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (401). MIN_TESTS_ALL
+#                     cannot guard them all: it is counted without a DSN, where
+#                     tests/test_postgres_ha.py is not collected.
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (350). The rest are SQLite-only
+#                     skips, sqlite3-driver tests and tests that need no database.
+# Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
+MIN_PG_ALL=401
+MIN_PG_ON_SERVER=350
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
@@ -1427,6 +1448,47 @@ run_records() {
 }
 
 # ---------------------------------------------------------------------------- #
+# The PostgreSQL phase (TK-343, 2026-12-23): the tests/ modules whose mechanisms (FOR UPDATE,
+# READ COMMITTED, out-of-order log ids) SQLite cannot exercise, on a real server. The module
+# list is DERIVED by scripts/pg_leg.py. One pytest process runs them one after another,
+# because each test wipes the one database. CI runs it as gate.yml's `postgres` job.
+# ---------------------------------------------------------------------------- #
+run_pg() {
+  local MODS_OUT MODS=() PG_N PG_VERSION PG_PROOF
+  local EVIDENCE="$GATE_RUNS_DIR/pg-evidence.json"
+  [ -n "${ZANZIBAR_TEST_DSN:-}" ] \
+    || { echo "FAIL: the pg phase needs ZANZIBAR_TEST_DSN: a PostgreSQL database it may WIPE."; \
+         echo "      bash scripts/pg_local.sh start   prints one, or read the 'postgres' job of"; \
+         echo "      the branch's GitHub gate, which runs this phase on every push."; \
+         gate_fact "pg=no-dsn"; exit 1; }
+  export ZANZIBAR_PG_REQUIRED=1     # tests/dbengine.py: a lost DSN is an error, not SQLite
+  PG_VERSION=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --probe 2>&1 ) \
+    || { echo "$PG_VERSION"; echo "FAIL: ZANZIBAR_TEST_DSN does not reach a PostgreSQL server"; exit 1; }
+  echo "  server: PostgreSQL $PG_VERSION"
+  gate_fact "pg=${PG_VERSION%% *}"
+  MODS_OUT=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --modules 2>&1 ) \
+    || { echo "$MODS_OUT"; echo "FAIL: cannot derive the server-backed modules"; exit 1; }
+  mapfile -t MODS < <(printf '%s\n' "$MODS_OUT" | tr -d '\r')
+  PG_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "${MODS[@]}" -q --collect-only 2>&1 | grep -cE '^[^[:space:]]+\.py::' || true )
+  echo "--- [pg] ${#MODS[@]} server-backed module(s), $PG_N node id(s) (floor $MIN_PG_ALL) ---"
+  printf '  %s\n' "${MODS[@]}"
+  gate_fact "pg_modules=${#MODS[@]}"; gate_fact "collected=$PG_N"
+  [ "$PG_N" -ge "$MIN_PG_ALL" ] \
+    || { echo "FAIL: the server-backed modules collect only $PG_N test(s); the floor is $MIN_PG_ALL."; \
+         echo "      If the drop is intended, lower MIN_PG_ALL in formal/verify.sh and say why."; \
+         exit 1; }
+  mkdir -p "$GATE_RUNS_DIR"
+  rm -f "$EVIDENCE"                 # an earlier run's proof must never stand in for this one's
+  export ZANZIBAR_PG_EVIDENCE="$EVIDENCE"
+  SUITE_KIND=pg run_conf "$PG_N" "server-backed modules ($PG_N node ids)" -p scripts.pg_leg "${MODS[@]}"
+  PG_PROOF=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --check-evidence "$EVIDENCE" \
+                --min-tests "$MIN_PG_ON_SERVER" 2>&1 ) \
+    || { echo "$PG_PROOF"; echo "FAIL: the pg tests passed, but not on the server"; exit 1; }
+  gate_fact "pg_on_server=${PG_PROOF%% *}"
+  echo "=== pg phase PASSED ($PG_PROOF; floor $MIN_PG_ON_SERVER) ==="
+}
+
+# ---------------------------------------------------------------------------- #
 # Conformance gate: step 5.
 #   run_conf <min_passed> <label> <pytest target...>
 # ---------------------------------------------------------------------------- #
@@ -1434,6 +1496,7 @@ run_conf() {
   local min_passed="$1" label="$2"; shift 2
   case "${SUITE_KIND:-conf}" in
     tests) echo "=== [5/5] Python backend suite (matrix / parity / lookup oracle / hypothesis) ===" ;;
+    pg) echo "=== [pg] the server-backed tests (on ZANZIBAR_TEST_DSN) ===" ;;
     records) echo "=== [R3] the record-reader tests (scripts/gate_status.py::RECORDS_READERS) ===" ;;
     *)     echo "=== [5/5] Python conformance (sem vs oracle vs set engine vs graph model) ===" ;;
   esac
@@ -1477,12 +1540,13 @@ run_conf() {
   local budget budget_knob XFAILED_N=0 SKIPPED_N=0
   for word in skipped xfailed xpassed deselected; do
     budget=0; budget_knob="(none -- $word is never acceptable)"
-    if [ "$word" = "xfailed" ] && [ "${SUITE_KIND:-conf}" = "tests" ]; then
+    # `pg` runs modules of tests/, so it carries the same two budgets.
+    if [ "$word" = "xfailed" ] && [[ "${SUITE_KIND:-conf}" = @(tests|pg) ]]; then
       budget="$MAX_TESTS_XFAILED"; budget_knob=MAX_TESTS_XFAILED
     fi
     # The ONE legitimate skip budget, and it exists only in the PostgreSQL
-    # configuration. Three tests in the shared HA modules are SQLite-only BY
-    # NATURE, not by omission: two pin the `StaleRead` pinned-snapshot path and one
+    # configuration. A few tests in the shared HA modules are SQLite-only BY
+    # NATURE, not by omission: most pin the `StaleRead` pinned-snapshot path and one
     # pins the "a replica never sees torn state" property -- and PostgreSQL at READ
     # COMMITTED (the only level admitted) gives a reader NO stable snapshot, so
     # those properties do not exist there to be tested. They are `skipif`-ed on
@@ -1490,7 +1554,7 @@ run_conf() {
     # Declared here rather than tolerated silently: without it, running the gate
     # against a real server -- the thing we most want people to do -- goes red for
     # a non-reason, and the obvious "fix" is to delete the skipped/xfailed check.
-    if [ "$word" = "skipped" ] && [ "${SUITE_KIND:-conf}" = "tests" ] \
+    if [ "$word" = "skipped" ] && [[ "${SUITE_KIND:-conf}" = @(tests|pg) ]] \
        && [ -n "${ZANZIBAR_TEST_DSN:-}" ]; then
       budget="$MAX_TESTS_SKIPPED_ON_RDBMS"; budget_knob=MAX_TESTS_SKIPPED_ON_RDBMS
     fi
@@ -1542,6 +1606,8 @@ run_conf() {
          echo "        MIN_CONF_HEAVY/MIN_CONF_REST, which are cross-checked to sum to it)"; \
          echo "        in formal/verify.sh deliberately, and record why."; \
          exit 1; }
+  # Not yet a verdict for `pg`: run_pg still has to prove the tests used the server.
+  [ "${SUITE_KIND:-conf}" != "pg" ] || { echo "  pg tests passed; checking that they used the server"; return 0; }
   echo "=== ${SUITE_KIND:-conf} phase PASSED ($CONF_SUMMARY; floor $min_passed) ==="
 }
 
@@ -1608,6 +1674,7 @@ preflight_py
 case "$PHASE" in
   lean)       run_lean ;;
   records)    run_records ;;
+  pg)         run_pg ;;
   conf-heavy) run_conf "$MIN_CONF_HEAVY" "$HEAVY_CONF" "$HEAVY_CONF" ;;
   conf-rest)  run_conf "$MIN_CONF_REST" "$CONF_DIR minus $HEAVY_CONF" \
                 "$CONF_DIR" --ignore="$HEAVY_CONF" ;;

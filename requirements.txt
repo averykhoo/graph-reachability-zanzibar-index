@@ -12,9 +12,8 @@ furo
 ruff==0.17.3
 mypy==2.4.1
 
-# PostgreSQL driver -- needed ONLY for the opt-in server leg of the gate
-# (tests/test_postgres_ha.py, plus the DSN re-runs of tests/test_concurrency.py and the
-# connected-store concurrency/multi-instance modules). Everything else runs on stdlib
+# PostgreSQL driver -- needed ONLY for the server leg of the gate (`verify.sh pg`: CI's
+# `postgres` job, optional locally; scripts/pg_leg.py derives its test modules). Everything else runs on stdlib
 # sqlite3, so a checkout without this installed is still fully green -- with no DSN set,
 # tests/conftest.py drops that module at COLLECTION rather than skipping it (verify.sh
 # tolerates zero skips, deliberately).

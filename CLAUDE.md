@@ -75,18 +75,16 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
     RED, and the single next action. `show <id>` alone must be enough to resume.
   * **This applies to a session that runs out of room, too**: write the state down before
     clearing context or stopping mid-item.
-- **Always run the gate before pushing; push only when asked.** Every `verify.sh` phase
-  `PASSED` (+ a fuzz sweep for an algorithm change); see "Running things" below and
-  [`docs/gate-runbook.md`](docs/gate-runbook.md). `tests/` runs THROUGH `verify.sh`; bare
-  `pytest tests/` is fine while iterating, but it is not the gate.
-- **Fast check per commit; full gate before every push (DEC-33, DEC-34).** Commit a
-  row locally once the tests of the modules it touches pass (plus `records` if `*.md`,
-  `lean` if Lean changed); the message says "fast-checked" and names them. No gate owed per batch: gate at
-  an integration after a large change, then push; at once for algorithm changes (+ fuzz),
-  locking/PG, `verify.sh`, floors or goldens. A red check is said and left, never committed as assurance.
-  ⚠ Any record or `*.md` edit stales `records` (~2 min, TK-319); `lean` and the tiles move
-  only when a file they read does (`gate_status.py::_in_scope`). Write the session records
-  FIRST, then gate, then commit.
+- **The gate is GitHub's run on the branch; run as little locally as possible (owner, DEC-44;
+  overrides the contract's § Gate).** `master` moves only to a commit whose own `gate` run is
+  green in every job, and only with the owner's permission. Pushing a WORK branch, which
+  starts that run, owes no local gate. The full local gate stays possible, never owed
+  ([`docs/gate-runbook.md`](docs/gate-runbook.md) § Push gate).
+- **Before a commit, run only the tests of the modules it touches**; the message says
+  "fast-checked" and names them. A red check is said and left, never committed as assurance.
+  Fuzz runs on `master` pushes; dispatch `fuzz.yml` on a branch when wanted (an algorithm
+  change). ⚠ The green run counts for that exact commit: write the session records FIRST,
+  then push the branch.
 - **The standing footguns.** Write-ups: [`docs/gate-runbook.md`](docs/gate-runbook.md) and the session log.
   * ⚠ **An exit status reported by a wrapper can lie.** A pipe through `tail`/`tee` reports
     the PIPE's status, and ANY trailing command after `rc=$?` (a `grep`) sets the status the
@@ -140,10 +138,11 @@ standing approval is 2026-09-20d. Only what is true HERE follows.
   level up.
 
 ## Gate
-`bash formal/verify.sh <phase>` for each phase (§ Running things), from the repo root;
-`records` runs `context-engine lint` where the engine env exists. `python scripts/gate_status.py` says which phases are
-green on this tree. The engine's own `[gate]` is off (`context.toml`), so `context-engine commit`
-does not check the gate: ask `gate_status.py` first.
+The branch's `gate` run on GitHub, for the exact commit (DEC-44). A phase by hand:
+`bash formal/verify.sh <phase>` from the repo root (§ Running things); `records` runs
+`context-engine lint` where the engine env exists. `python scripts/gate_status.py` says which phases are
+green LOCALLY on this tree; it cannot see CI. The engine's own `[gate]` is off (`context.toml`),
+so `context-engine commit` does not check the gate.
 
 ## The record engine (`context-engine`, adopted 2026-11-03)
 - `context-engine` means `.context-engine/env/python.exe -m context_engine` from the repo root,
@@ -191,26 +190,25 @@ the format its header gives; owner words go in verbatim, with their date. The en
   exit code, and zero `skipped`/`xpassed`/`deselected`; `xfailed` is zero for conformance and
   budgeted for `tests/` (`MAX_TESTS_XFAILED`). `lean` also pins the audited theorem NAMES,
   the headline theorem STATEMENTS, every `CORRESPONDENCE.md` anchor; `records` runs the
-  record readers (`handoff_lint.py`, the counts pin, reader tests, engine lint). **Push only after every phase is green** (+ a fuzz
-  sweep for an algorithm change). Each run appends to the gitignored `.gate-runs/ledger.tsv`;
+  record readers (`handoff_lint.py`, the counts pin, reader tests, engine lint). Each local run appends to the gitignored `.gate-runs/ledger.tsv`;
   `python scripts/gate_status.py` reports which phases are green **on the current tree**.
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
   per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep
-  (`canary.yml`: on-push tripwire on today's graph/set ratios, not the DEC-22 bar, TK-34): **local before push and/or on push
-  (gate on every branch push, fuzz on `master`; babysat, unscheduled; DEC-22, DEC-23)**. The workflows only provision
-  and call `verify.sh`; floors and budgets stay there. CI does NOT replace the local gate
-  (CI installs the newest dependency versions, the local env the pinned ones).
+  (`canary.yml`: on-push tripwire on today's graph/set ratios, not the DEC-22 bar, TK-34).
+  **`gate` runs on every branch push, `fuzz` on `master`; babysat, unscheduled.** The workflows only
+  provision and call `verify.sh`; floors and budgets stay there. CI installs the newest
+  dependency versions, the local env the pinned ones, so the two can differ.
   **Releases deploy ONLY from a `v*` tag** via `.github/workflows/publish.yml`; its header is
   the release recipe and `workflow_dispatch` is a dry run. ⚠ The file name `publish.yml` and
   the environment `pypi` are registered on PyPI as the trusted publisher, so renaming either
   breaks the upload at its last step. A tag is a RELEASE: push one only on the user's
   explicit word. Every push gets a CI-babysitter subagent (`~/.claude/CLAUDE.md` § Git).
-- **The PostgreSQL leg is opt-in and therefore easy to think you ran.**
-  `bash scripts/pg_local.sh start` prints a DSN; export it as `ZANZIBAR_TEST_DSN` to re-run
-  the HA/concurrency modules against a real server plus `tests/test_postgres_ha.py`. Without
-  a DSN that module is dropped at COLLECTION (a tolerated skip is how coverage leaks out of a
-  gate); `ZANZIBAR_PG_REQUIRED=1` makes a missing DSN a hard error. Run it for anything
-  touching locking, watermarks, isolation or multi-instance state (`docs/gate-runbook.md`).
+- **The PostgreSQL leg is `verify.sh pg`: CI's `postgres` job on every push, optional locally.**
+  It runs every module that reaches `tests/dbengine.py` (derived, `scripts/pg_leg.py`) and is
+  red unless they really used the server. Locally: `bash scripts/pg_local.sh start` prints a
+  DSN; export it as `ZANZIBAR_TEST_DSN` (that database is WIPED). ⚠ The tiles run without a DSN,
+  on SQLite, and `gate_status.py` says COVERED without `pg`: for locking, watermarks,
+  isolation or multi-instance state, read the `postgres` job.
 - Deps: `sqlmodel`, `pytest`, `pyroaring` (set-engine default bitmap backend), `hypothesis`
   (property/stateful fuzzing); `psycopg2-binary` for the server leg only. A missing
   `pyroaring` would halve the validation matrix, so collection refuses to start

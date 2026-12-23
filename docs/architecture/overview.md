@@ -208,14 +208,13 @@ as harmless colour (a wrong InnoDB claim was half the justification for acceptin
   `Store` raise `UnsafeIsolationLevel` at construction for anything else,
   SERIALIZABLE included; the check is a no-op on SQLite, which has no server-side
   level to pin.
-* **The PostgreSQL leg of the gate** is `tests/test_postgres_ha.py`, opt-in:
-  `bash scripts/pg_local.sh start` (a throwaway user-space cluster), then
-  `ZANZIBAR_TEST_DSN=<dsn> pytest tests/test_postgres_ha.py`. Without a DSN the module
+* **The PostgreSQL leg of the gate** is `verify.sh pg` (every test module that reaches
+  `tests/dbengine.py`): CI's `postgres` job on every push, optional locally
+  (`docs/gate-runbook.md` § 1b). Without a DSN `tests/test_postgres_ha.py`
   is dropped at COLLECTION (`tests/conftest.py`), not skipped at run time — `verify.sh`
   tolerates zero `skipped`, and a tolerated skip is how coverage leaks out of a gate
   while it keeps printing green. `ZANZIBAR_PG_REQUIRED=1` keeps it collected and turns a
-  missing DSN into a hard error. `tests/test_concurrency.py` and the multi-instance
-  modules also re-run against the DSN when one is set.
+  missing DSN into a hard error. The other modules run on SQLite when no DSN is set.
 * **The dialect-specific surface is deliberately tiny** — everything else is
   flavour-agnostic SQLModel/SQLAlchemy. It is exactly `src/zanzibar/graphindex/core.py::is_sqlite`,
   `src/zanzibar/graphindex/core.py::take_row_write_lock`, and
