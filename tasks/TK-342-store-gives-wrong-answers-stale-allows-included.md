@@ -32,3 +32,5 @@ Direction (PROVISIONAL, agent call): make the answer independent of the caller's
 - docs/evidence/store-autoflush-off-2026-12-23.py; src/zanzibar/store/_store.py; src/zanzibar/graphindex/core.py
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): Fixed and merged into claude/zealous-cray-qr926i (a9f2e76) after an independent PASS at 086f894: 3,000 SQLite and 300 PostgreSQL histories against the oracle, 0 wrong (base about 1 in 3 and 1 in 6); identical SQL under autoflush=True. Mechanism: src/zanzibar/_autoflush.py::own_autoflush on every entry point that writes, builds or verifies. Accepted side effect, documented with its recovery (userdocs/how-to/errors.md): on an autoflush=False session those calls send the caller's own pending rows. RELEASED VERSIONS AFFECTED, run 2026-12-23: v0.1.1, v0.1.2 and v0.1.3 each 75/200 histories wrong, 5 of them stale ALLOW (docs/evidence/store-autoflush-off-2026-12-23.py run against each tag's src); older tags not run. REPAIR, run: 200 SQLite stores written by v0.1.3 on autoflush=False, opened with the new code: 30 final states wrong (1 ALLOW); after rebuild_index: 0. OWED: branch gate; a release decision by the owner.
