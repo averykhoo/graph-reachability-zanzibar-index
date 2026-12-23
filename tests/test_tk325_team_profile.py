@@ -473,7 +473,9 @@ def test_recorded_digests_identify_the_answer_set_not_its_size(tmp_path, monkeyp
     * per-ticket digest ``str(len(filt.node_ids))``: the same message, ``..., 'u22', ...}), '11'), ... '30'), ... '7')``;
     * ``cover_digest`` hashing ``len(part)`` for each part: the same message;
     * lookup ``answer_sha = str(n_obj)``: ``AssertionError: lookup digests do not follow the answers``;
-    * reverse ``answer_sha`` hashing ``len(digests)``: ``assert 'ad57366865126e55' != 'ad57366865126e55'``."""
+    * reverse ``answer_sha`` hashing ``len(digests)``: ``assert 'ad57366865126e55' != 'ad57366865126e55'``;
+    * per-ticket digest without the first sorted element: ``At index 0 diff: ['T7', '783e25228fdb6bc9'] !=
+      ['T7', 'd29ba604d29dc849']``."""
     from types import SimpleNamespace
     q, se, g = both
     w = _team(f=0.03, mult=0.0005)
@@ -500,6 +502,12 @@ def test_recorded_digests_identify_the_answer_set_not_its_size(tmp_path, monkeyp
     assert [T for T, _ in rev['answer_digests']] == [rq[2] for _, rq in q['reverses']]
     assert _one_to_one([(viewers[T], d) for T, d in rev['answer_digests']]), 'reverse digests do not follow the answers'
     assert _one_to_one([(visible[u], d) for u, (_, d) in lk.items()]), 'lookup digests do not follow the answers'
+    # and the digest is that of the WHOLE brute-force answer, not of a part that happens to tell these apart
+    none: frozenset = frozenset()
+    assert rev['answer_digests'] == [[T, bench.cover_digest((frozenset(('user', u, '...') for u in viewers[T]), none, none))]
+                                     for T, _ in rev['answer_digests']]
+    assert {u: d for u, (_, d) in lk.items()} == {
+        u: bench.cover_digest((frozenset(('ticket', T, 'can_view') for T in v), none, none)) for u, v in visible.items()}
 
     rev_g, lk_g = run(g, 'graph.jsonl')
     assert (rev_g['answer_digests'], rev_g['answer_sha'], lk_g) == (rev['answer_digests'], rev['answer_sha'], lk)
@@ -516,15 +524,99 @@ def test_recorded_digests_identify_the_answer_set_not_its_size(tmp_path, monkeyp
     assert {u for u in lk if lk[u][1] != lk_x[u][1]} == {u for u, v in visible.items() if v}
 
 
+def test_every_element_of_an_answer_and_every_ticket_moves_the_recorded_digests(tmp_path):
+    """No answer in the team world has a marker or an exclusion, and none differs from another in one
+    element only, so the constructed answers here do: three concrete keys, two marker shapes, two
+    exclusions, then every variant with ONE element removed, ONE field of one element changed, or one
+    element added. All have different digests, from ``cover_digest`` itself, in the reverse record and in
+    the lookup record. The reverse ``answer_sha`` moves in the same way when any ONE ticket is dropped,
+    or its name or answer changed. The literal digest pins that it does not depend on the process
+    (string hashing is salted per process, so an unsorted digest differs between runs).
+
+    Sabotage (2026-12-23), each alone, rc=1, restored:
+    * the reverse record drops each answer's first sorted element: ``AssertionError: reverse record``,
+      ``Left contains 14 more items, first extra item: "0-('user', 'a', '...')"``;
+    * ``cover_digest`` drops the last element of every part: ``Left contains 15 more items, first extra
+      item: "0-('user', 'b', '...')"``; of the whole answer: ``["2-('bot', '...)[2]", 'base'] == []``;
+    * it ignores markers: ``Left contains 8 more items, first extra item: '1+'``; exclusions: ``10 more
+      items, first extra item: '2+'``; does not sort: ``assert 'c803efb08a2d084e' == 'beec99f83cb25c42'``;
+    * ``answer_sha`` over ``digests[:-1]``: ``AssertionError: answer_sha over tickets``, ``assert ['all',
+      'chan... 2', 'drop 3'] == []``; over ``digests[1:]``: ``['all', 'chan...enamed first'] == []``; without
+      the ticket names: ``['all', 'renamed first'] == []``."""
+    from types import SimpleNamespace
+    base = (frozenset({('user', 'a', '...'), ('user', 'b', '...'), ('user', 'c', '...')}),
+            frozenset({('bot', '...'), ('group', 'member')}),
+            frozenset({('bot', 'x', '...'), ('group', 'g', 'member')}))
+    covers = {'base': base}
+    for i, part in enumerate(base):
+        def put(name, new, i=i):
+            covers[name] = (*base[:i], frozenset(new), *base[i + 1:])
+        put(f'{i}+', part | {('new',) * len(next(iter(part)))})
+        for e in sorted(part):
+            put(f'{i}-{e}', part - {e})
+            for k in range(len(e)):
+                put(f'{i}~{e}[{k}]', (part - {e}) | {(*e[:k], e[k] + 'z', *e[k + 1:])})
+    assert len(covers) == len(set(covers.values())) == 1 + 3 + 7 + (9 + 4 + 6)
+
+    class Be:                                    # SetEngine shape; an "answer" is the name of a cover
+        def lookup(self, _p, _t, name):
+            c = covers[name]
+            return SimpleNamespace(node_ids=c[0], markers=[(*m, 'v') for m in c[1]], excl=c[2])
+
+        def lookup_reverse(self, _rel, _t, name):
+            return self.lookup(None, None, name)
+
+        def filter_result(self, res, t, p):
+            return res
+
+        def result_keys(self, res):
+            return res.node_ids
+
+        def excluded_keys(self, res):
+            return res.excl
+    prof = SimpleNamespace(world='jira', profile='team')
+    knobs = SimpleNamespace(reverse_box=1e9, lookup_box=1e9, call_cap=900.0)
+
+    def shared(digests):
+        """Names of covers whose digest another cover also has."""
+        d = list(digests.values())
+        return sorted(k for k, v in digests.items() if d.count(v) > 1)
+
+    def reverse(names):
+        out = tmp_path / 'r.jsonl'
+        out.unlink(missing_ok=True)
+        bench.phase_reverse(Be(), [('ordinary', ('can_view', 'ticket', n)) for n in names], prof,
+                            bench.Log(out, dict(id='t')), _Wd(), knobs)
+        return _records(out)[0]
+    direct = {n: bench.cover_digest(c) for n, c in covers.items()}
+    assert shared(direct) == []
+    assert direct['base'] == 'beec99f83cb25c42'
+    assert shared(dict(reverse(covers)['answer_digests'])) == [], 'reverse record'
+    out = tmp_path / 'l.jsonl'
+    bench.phase_lookups(Be(), [('typical', n) for n in covers], prof, bench.Log(out, dict(id='t')), _Wd(), knobs)
+    assert shared({r['user']: r['answer_sha'] for r in _records(out) if r['phase'] == 'lookup'}) == [], 'lookup record'
+
+    names = list(covers)[:4]
+    covers['twin'] = base                        # another ticket name, the same answer
+    runs = {'all': names, 'renamed first': ['twin', *names[1:]]}
+    for i in range(len(names)):
+        runs[f'drop {i}'] = names[:i] + names[i + 1:]
+        runs[f'change {i}'] = [*names[:i], list(covers)[5 + i], *names[i + 1:]]
+    assert shared({k: reverse(v)['answer_sha'] for k, v in runs.items()}) == [], 'answer_sha over tickets'
+
+
 def test_reverse_times_filter_result_and_judges_dec42_on_the_sum(tmp_path):
     """The reverse twin of the lookup test below: ``filter_result`` takes 0.55 s, the reverse call
     nothing. ``filter_stats`` and ``total_stats`` carry the filter time, ``stats`` and ``p50_ms`` stay the
-    reverse call alone, and both DEC-42 verdicts are of the sum ('slow'; the call alone is 'target').
+    reverse call alone, and both DEC-42 verdicts are of the sum ('slow'; the call alone is 'target'). The
+    0.3 s ``--reverse-box`` counts the filter time too, so the second ticket is not run.
 
     Sabotage (2026-12-23), each alone, rc=1, restored:
     * ``ft = 0``: ``AssertionError: (0.0017, 0.0, 0.0017)``, ``assert (0.0017 < 100 and 0.0 >= 540)``;
     * ``dec42_p50`` on the reverse call alone: ``('target', 'slow') == ('slow', 'slow')``;
-    * ``dec42_max`` on the reverse call alone: ``('slow', 'target') == ('slow', 'slow')``."""
+    * ``dec42_max`` on the reverse call alone: ``('slow', 'target') == ('slow', 'slow')``;
+    * ``spent`` counting the reverse call alone (the time box ignores the filter): ``AssertionError: the time
+      box ignored filter_result``, ``assert (2, True) == (1, False)``."""
     import time as _t
     from types import SimpleNamespace
 
@@ -542,9 +634,10 @@ def test_reverse_times_filter_result_and_judges_dec42_on_the_sum(tmp_path):
         def excluded_keys(self, res):
             return set()
     out = tmp_path / 'r.jsonl'
-    bench.phase_reverse(Be(), [('ordinary', ('can_view', 'ticket', 'T1'))], SimpleNamespace(profile='team'),
-                        bench.Log(out, dict(id='t')), _Wd(), SimpleNamespace(reverse_box=1e9, call_cap=900.0))
+    bench.phase_reverse(Be(), [('ordinary', ('can_view', 'ticket', T)) for T in ('T1', 'T2')], SimpleNamespace(profile='team'),
+                        bench.Log(out, dict(id='t')), _Wd(), SimpleNamespace(reverse_box=0.3, call_cap=900.0))
     rec = [r for r in _records(out) if r['phase'] == 'reverse'][0]
+    assert (rec['n'], rec['completed']) == (1, False), 'the time box ignored filter_result'
     lab = rec['by_label']['ordinary']
     call, filt, total = (rec[k]['p50_us'] / 1000 for k in ('stats', 'filter_stats', 'total_stats'))
     assert call < 100 and filt >= 540 and total >= 540, (call, filt, total)
