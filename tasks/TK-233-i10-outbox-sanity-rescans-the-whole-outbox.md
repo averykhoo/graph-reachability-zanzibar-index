@@ -17,7 +17,7 @@ created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
 moved: 2026-12-12a
-updated: 2026-12-12a
+updated: 2026-12-22a
 ---
 
 `src/zanzibar/graphindex/invariants.py::_check_outbox_sanity`
@@ -76,3 +76,4 @@ mandatory: insert a malformed row ABOVE the watermark and watch the existing I10
 Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): LATER -> SOMEDAY. Gate-speed perf only; a checker rewrite needs its own sabotage.
 - 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT on the owner word (DEC-41: "Promote the three"); milestone iteration speed. Profile figures are from 2026-08-17: re-measure on today's tree first (TK-331 profiling).
+- 2026-12-22a (claude-code/claude-opus-5-6): Plan for the triple landed 2026-12-22a: docs/r6-triple-plan-2026-12-22.md (ACTIVE-PLAN; nothing built, nothing measured). Verdict: build TK-233/234/238 together, but MEASURE FIRST; thresholds and commands in its section 6 (emission under 3% of suite time and under 10% of graph-write drops TK-238 and its worklist). Repair first: test_paranoia_runs_delta_verifier_per_commit fails on I10, so it never tests the verifier. Lean: log a CORRESPONDENCE.md 7.1 gap plus two small theorems, no model change. Next action: the re-measure, on an idle laptop.

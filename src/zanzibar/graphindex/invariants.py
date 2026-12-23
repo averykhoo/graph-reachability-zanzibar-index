@@ -51,7 +51,14 @@ too expensive for production, while a cheaper tier can still run there:
                  Pre-commit only, so a violation ABORTS the writing transaction.
   ``'full'``     everything above: ``check_invariants`` plus the delta-scoped BFS verifier, pre-commit AND post-commit
                  in a fresh session. O(store) per commit, plus O(pairs x edges) for
-                 the verifier. Prerelease/test tier.
+                 the verifier. Prerelease/test tier. The verifier's worklist is NOT the
+                 outbox alone (TK-339): the guard records every ``Edge`` row a flush
+                 inserted or deleted (``ParanoiaGuard.touched``) and notices a Core
+                 write to the ``Edge`` table made through ``Session.execute``
+                 (``verify_all``), so a closure change that no outbox row reports is
+                 still checked against BFS, and on a schema with derived relations a
+                 flip with no outbox row fails outright. ``ParanoiaGuard`` lists what
+                 still escapes.
   ``'fixpoint'`` everything ``'full'`` runs, PLUS a per-cascade I9 check: after each cascade
                  drains, re-reconcile every key the cascade SCHEDULED and require each
                  to be a fixpoint. It is the only detector for an execution-side
@@ -89,7 +96,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from typing import NamedTuple, NoReturn, TYPE_CHECKING
+from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
 
@@ -820,15 +827,41 @@ def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
     return node_rows, edge_rows
 
 
-def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0) -> None:
-    """Delta-scoped verification: the outbox names exactly the
-    pairs whose reachability allegedly flipped. For each pair's *final* action in the
-    range, recompute reachability by BFS over direct edges and compare with both the
-    closure row and the claimed flip. O(affected x local neighbourhood) -- the full
-    closure recompute stays a test-suite job, never a per-write cost."""
-    # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3.
+def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
+                         touched: 'dict[tuple[int, int], bool] | None' = None,
+                         verify_all: bool = False,
+                         require_rows: bool = False) -> None:
+    """Delta-scoped verification. The worklist is the union of three sources:
+
+    * the outbox range ``id > after_id``: the pairs whose reachability allegedly
+      flipped. For each pair's *final* action, recompute reachability by BFS over
+      direct edges and compare with both the closure row and the claimed flip;
+    * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
+      the ``Edge`` rows a flush inserted or deleted): BFS against the closure row, with
+      no claim to compare, so a closure change the outbox does not report is checked;
+    * ``verify_all``: every closure row, plus every pair (a, c) with a direct edge
+      a -> b and a closure row b -> c. By induction on the shortest path that also
+      finds a MISSING closure row, which the closure rows alone could not.
+
+    ``require_rows`` (the guard passes it on a schema with derived relations, where the
+    cascade reads the outbox): a touched pair with no outbox row in the range whose
+    closure row is present now but was not at the first recorded event, or the other
+    way round, fails with ``delta-scoped: closure flip not in the outbox``. The rule is
+    NET (``was_present != present now``): a flip rolled back inside a savepoint leaves
+    the row as it was and owes nothing. A Core write records no pair, so a flip made
+    that way is compared with BFS but owes no outbox row.
+
+    Returns early only when all three worklists are empty. O(affected x local
+    neighbourhood) -- the full closure recompute stays a test-suite job, never a
+    per-write cost. Limit: without ``verify_all`` a closure row the writer FORGOT to
+    write or delete is seen only if its pair is in the worklist for another reason (an
+    outbox claim, or its own flush); nothing here enumerates the missing pairs."""
+    # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3;
+    # the touched / verify_all / require_rows worklists are TK-339
+    # (docs/r6-triple-plan-2026-12-22.md sec 3.2, 3.3).
     rows = outbox_rows(session, store_id, after_id)
-    if not rows:
+    touched = touched or {}
+    if not rows and not touched and not verify_all:
         return
 
     final: dict[tuple[int, int], str] = {}
@@ -858,16 +891,39 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0) -> 
             frontier = nxt
         return False
 
-    for (s, o), action in final.items():
+    work: dict[tuple[int, int], str | None] = dict(final)
+    for pair in touched:
+        work.setdefault(pair, None)
+    if verify_all:
+        out_of: dict[int, list[int]] = {}
+        for (s, o), n in closure.items():
+            if n > 0:
+                work.setdefault((s, o), None)
+                out_of.setdefault(s, []).append(o)
+        for a, direct in adj.items():
+            for b in direct:
+                for c in out_of.get(b, ()):
+                    work.setdefault((a, c), None)
+
+    for (s, o), action in work.items():
         reachable = bfs_reaches(s, o)
         row_positive = closure.get((s, o), 0) > 0
         if reachable != row_positive:
             _fail(f'delta-scoped: closure row disagrees with direct-edge BFS for '
                   f'({s} -> {o}): bfs={reachable} row={row_positive}')
+        if action is None:
+            continue
         expected = (action == 'ADDED')
         if reachable != expected:
             _fail(f'delta-scoped: outbox claims {action} for ({s} -> {o}) but BFS '
                   f'reachability is {reachable}')
+
+    if require_rows:
+        for (s, o), was_present in touched.items():
+            present = closure.get((s, o), 0) > 0
+            if (s, o) not in final and present != was_present:
+                _fail(f'delta-scoped: closure flip not in the outbox for ({s} -> {o}): '
+                      f'row was present={was_present}, is present={present}')
 
 
 class ParanoiaGuard:
@@ -877,6 +933,30 @@ class ParanoiaGuard:
     test that wants ``'full'`` on a store its ``Store`` already opened at
     ``'residue'``) UPGRADES in place instead of stacking a second pair of listeners
     and double-checking every commit.
+
+    At the full tier and above the guard also feeds the delta verifier its worklist
+    beyond the outbox (TK-339): ``touched`` maps each ``(subject_id, object_id)`` an
+    ``Edge`` flush inserted or deleted to whether that row was present at the FIRST such
+    event in the root transaction, and ``verify_all`` is set by an insert, update or
+    delete statement on the ``Edge`` table run through ``Session.execute`` (a
+    ``do_orm_execute`` listener, attached only at the full tier and above, so ``residue``
+    pays nothing per query) and when ``raise_to`` crosses into the full tier.
+    ``touched`` is emptied when the ROOT transaction ends, however it ends (the outbox
+    rows it is compared with end with it), never by a savepoint; ``verify_all`` only by a
+    root commit, because a raise still owes its check after a rollback. A Core write to
+    another store's ``Edge`` rows also sets ``verify_all``: only costlier.
+
+    NOT seen: ``Edge`` writes through ``session.connection()``, ``text()``,
+    ``bulk_save_objects`` or the other ``Session.bulk_*`` calls, and an ORM UPDATE of an ``Edge``
+    (``sess.dirty``). The package makes none of these except the last, for counts only,
+    which moves no pair.
+
+    Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
+    not then this transaction's flips: pruning the outbox inside the writing transaction; installing a
+    guard inside a transaction that already wrote outbox rows and is then rolled back;
+    deleting a pair with a Core statement and re-inserting it with a raw ORM add; and
+    raising a ``residue`` guard to full after ``rebuild_index`` ran under it (``wm`` does
+    not advance at ``residue``, so the rebuilt-away rows are still read as claims).
     """
 
     def __init__(self, session: Session, store_id: str,
@@ -885,8 +965,10 @@ class ParanoiaGuard:
         self.schema_info = schema_info
         self.level = level
         # Watermark of the last COMMITTED outbox id: rows above it in before_commit
-        # are exactly this transaction's flips. Only ever set from committed state,
-        # so a rollback (which discards its own rows) can never leave it stale.
+        # are this transaction's flips. Read from committed state, so a rollback (which
+        # discards its own rows) cannot leave it stale -- provided the guard is installed
+        # before the transaction writes. It advances at the full tier only: a guard raised
+        # from residue still holds its install-time value (class docstring).
         self.wm = outbox_watermark(session, store_id)
         # I7: last-seen residue versions, monotone across the run. Only advanced by
         # the post-commit pass so rolled-back bumps don't poison the baseline.
@@ -897,6 +979,47 @@ class ParanoiaGuard:
         # could drop the outer transaction's entries.
         self.i14_entities: set[tuple[str, str]] = set()
         self.i14_types: set[str] = set()
+        # TK-339: the delta verifier's worklist beyond the outbox (class docstring).
+        self.touched: dict[tuple[int, int], bool] = {}
+        self.verify_all = False
+        self._session = session
+        self._edge_listener_on = False
+        if paranoia_at_least(level, PARANOIA_FULL):
+            self._watch_edge_writes()
+
+    def after_transaction_end(self, transaction) -> None:
+        """Forget the recorded flips when the ROOT transaction ends (commit, rollback or
+        ``close``). Kept past a rollback, a stale ``was_present`` is compared with what
+        ANOTHER session committed since, and that commit's outbox rows may be pruned."""
+        if transaction.parent is None:
+            self.touched.clear()
+
+    def _watch_edge_writes(self) -> None:
+        """Attach the ``do_orm_execute`` listener once: an insert / update / delete
+        statement on the ``Edge`` table, aliased or not (bulk_build writes it through
+        Core, which fires no flush record), makes the next check use ``verify_all``."""
+        if self._edge_listener_on:
+            return
+        self._edge_listener_on = True
+        edge_table = Edge.__tablename__
+
+        @event.listens_for(self._session, 'do_orm_execute')
+        def _note_edge_write(state) -> None:
+            stmt = state.statement
+            if not (stmt.is_insert or stmt.is_update or stmt.is_delete):
+                return
+            table: Any = getattr(stmt, 'table', None)
+            while hasattr(table, 'element'):             # an alias wraps its table
+                table = table.element
+            if getattr(table, 'name', None) == edge_table:
+                self.verify_all = True
+
+    def _record_edge_flips(self, sess: Session) -> None:
+        # deleted first: a row deleted then re-inserted in one flush is "was present"
+        for bucket, was_present in ((sess.deleted, True), (sess.new, False)):
+            for obj in bucket:
+                if isinstance(obj, Edge) and obj.store_id == self.store_id:
+                    self.touched.setdefault((obj.subject_id, obj.object_id), was_present)
 
     def _crossable_types(self) -> frozenset[str]:
         # Cached per schema_info: this runs on EVERY flush, and on a plain schema the
@@ -918,6 +1041,8 @@ class ParanoiaGuard:
         treating that as a touch would re-scan the whole type on every write."""
         if self.level == PARANOIA_OFF:
             return
+        if paranoia_at_least(self.level, PARANOIA_FULL):
+            self._record_edge_flips(sess)
         types = self._crossable_types()
         if not types:
             return
@@ -934,7 +1059,13 @@ class ParanoiaGuard:
 
     def raise_to(self, level: str, schema_info: 'SchemaInfo | None') -> 'ParanoiaGuard':
         if _LEVEL_RANK[level] > _LEVEL_RANK[self.level]:
+            crossing = (paranoia_at_least(level, PARANOIA_FULL)
+                        and not paranoia_at_least(self.level, PARANOIA_FULL))
             self.level = level
+            if crossing:
+                # flushes before the raise went unrecorded: verify the whole store once
+                self.verify_all = True
+                self._watch_edge_writes()
         if schema_info is not None and self.schema_info is None:
             self.schema_info = schema_info
         return self
@@ -949,7 +1080,11 @@ class ParanoiaGuard:
             if paranoia_at_least(self.level, PARANOIA_FULL):
                 check_invariants(sess, self.store_id, self.schema_info,
                                  residue_versions=dict(self.committed_versions))
-                verify_outbox_deltas(sess, self.store_id, self.wm)
+                si = self.schema_info
+                verify_outbox_deltas(
+                    sess, self.store_id, self.wm, touched=self.touched,
+                    verify_all=self.verify_all,
+                    require_rows=bool(si is not None and si.derived_families))
             else:                                   # PARANOIA_RESIDUE
                 check_residue_hygiene(sess, self.store_id, self.schema_info)
                 if self.schema_info is not None:
@@ -970,6 +1105,7 @@ class ParanoiaGuard:
             return
         self.i14_entities.clear()
         self.i14_types.clear()
+        self.verify_all = False                 # touched: see after_transaction_end
         # Post-commit re-checking is a FULL-tier facility only: it cannot abort
         # anything (the commit already landed), so the cheap tier -- whose whole job
         # is to fail closed on the write path -- does not pay for it.
@@ -1054,9 +1190,11 @@ def install_paranoia(session: Session, store_id: str,
     ``level='full'`` (the default, and what every existing caller gets):
 
     - pre-commit (inside the transaction): flush pending state, run the invariant
-      checker AND the delta-scoped verifier over this transaction's outbox range; a
-      violation raises, aborting the commit, so the caller's rollback restores the
-      last consistent state.
+      checker AND the delta-scoped verifier over this transaction's outbox range PLUS
+      every ``Edge`` pair the transaction flushed (``ParanoiaGuard.touched``), or the
+      whole store after a Core write to ``Edge`` or a raise into this tier
+      (``verify_all``); a violation raises, aborting the commit, so the caller's
+      rollback restores the last consistent state.
     - post-commit (fresh session, same bind): re-run the checker against what was
       actually committed, catching commit-boundary and session-state bugs.
 
@@ -1090,5 +1228,9 @@ def install_paranoia(session: Session, store_id: str,
     @event.listens_for(session, 'after_flush')
     def _note_flush(sess: Session, _flush_context) -> None:
         guard.note_flush(sess)
+
+    @event.listens_for(session, 'after_transaction_end')
+    def _transaction_ended(_sess: Session, transaction) -> None:
+        guard.after_transaction_end(transaction)
 
     return guard

@@ -97,7 +97,9 @@ def _collect(path: str) -> int:
     out = subprocess.run(
         # -p no:cacheprovider: `records` may run beside the tiles, and pytest's cache writes
         # are not atomic (TK-319, docs/tk319-records-phase-2026-12-11.md § 3).
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", path, "-q", "--collect-only"],
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+         # TK-330: the repo-root config, so a nested one cannot move rootdir off the root conftest.
+         "-c", str(REPO / "pytest.ini"), path, "-q", "--collect-only"],
         cwd=REPO, capture_output=True, text=True, env=env)
     m = re.search(r"(\d+) tests? collected", out.stdout)
     if not m:

@@ -193,8 +193,59 @@ def test_delta_verifier_catches_false_removal_claim(env):
     session.rollback()
 
 
+def test_self_pair_is_reachable_only_through_a_cycle(env):
+    """A closure row (s, s) is real only when a cycle returns to s. Planted (s, s)
+    row plus an ADDED claim with no cycle must fail; with a real direct-edge cycle the
+    same claim is consistent. Calls the verifier directly: at commit the cycle half
+    would raise I2 first.
+
+    Sabotage (2026-12-23, TK-339 S2): ``bfs_reaches`` seeds its answer with the source
+    (``dst in seen`` counts as reached). Both older pins stay green under it (their
+    endpoints are distinct); this one goes red, observed ``1 failed, 8 passed in
+    2.99s``, ``Failed: DID NOT RAISE InvariantViolation`` on the no-cycle plant."""
+    session, idx = env
+    idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
+    session.commit()
+    wm = outbox_watermark(session, 's')
+    g1 = idx.node('member', 'group', 'g1', create_if_missing=False)
+    alice = idx.node(..., 'user', 'alice', create_if_missing=False)
+    assert session.exec(select(Edge)).all()          # the store is not empty
+
+    def plant(node):
+        session.add(Edge(store_id='s', subject_id=node.id, object_id=node.id,
+                         direct_edge_count=0, indirect_edge_count=1))
+        session.add(DeltaOutbox(
+            store_id='s', subject_node_id=node.id, object_node_id=node.id,
+            action='ADDED', subject_type=node.type, subject_name=node.name,
+            subject_predicate=node.predicate, object_type=node.type,
+            object_name=node.name, object_predicate=node.predicate))
+        session.flush()
+
+    plant(g1)                                 # (g1, g1), no cycle
+    assert len(outbox_rows(session, 's', wm)) == 1
+    with pytest.raises(InvariantViolation, match='delta-scoped'):
+        verify_outbox_deltas(session, 's', wm)
+    session.rollback()
+
+    # now a real cycle g1 -> alice (alice -> g1 exists): (g1, g1) is reachable
+    wm = outbox_watermark(session, 's')
+    session.add(Edge(store_id='s', subject_id=g1.id, object_id=alice.id,
+                     direct_edge_count=1, indirect_edge_count=1))
+    plant(g1)
+    verify_outbox_deltas(session, 's', wm)           # consistent: no violation
+    session.rollback()
+
+
 def test_paranoia_runs_delta_verifier_per_commit():
-    """make_wildcard_index wires §8.3 into every commit: a seeded bad delta aborts."""
+    """make_wildcard_index wires §8.3 into every commit: a seeded bad delta aborts.
+
+    The planted row carries its denormalized endpoints and the test names the clause
+    (``match='delta-scoped'``): without them I10 (``missing denormalized endpoints``)
+    raises first, and the bare ``pytest.raises(InvariantViolation)`` this pin used to
+    be passed with the verifier call deleted. Sabotage (2026-12-23, TK-339 S1): delete
+    the ``verify_outbox_deltas`` call in ``ParanoiaGuard.before_commit``. The OLD
+    pin: GREEN (``8 passed in 2.37s``, the vacuity); this one: RED, observed
+    ``1 failed, 8 passed in 1.94s``, ``Failed: DID NOT RAISE InvariantViolation``."""
     schema = '''
         type user
         type doc
@@ -208,9 +259,12 @@ def test_paranoia_runs_delta_verifier_per_commit():
 
     alice = widx.idx.node('...', 'user', 'alice', create_if_missing=False)
     d1 = widx.idx.node('viewer', 'doc', 'd1', create_if_missing=False)
-    session.add(DeltaOutbox(store_id='test', subject_node_id=d1.id,
-                              object_node_id=alice.id, action='ADDED'))
-    with pytest.raises(InvariantViolation):
+    # d1 -> alice is not reachable: the claim is false, and only the verifier says so
+    session.add(DeltaOutbox(
+        store_id='test', subject_node_id=d1.id, object_node_id=alice.id, action='ADDED',
+        subject_type=d1.type, subject_name=d1.name, subject_predicate=d1.predicate,
+        object_type=alice.type, object_name=alice.name, object_predicate=alice.predicate))
+    with pytest.raises(InvariantViolation, match='delta-scoped'):
         session.commit()
     session.rollback()
     session.close()

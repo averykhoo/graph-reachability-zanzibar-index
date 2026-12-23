@@ -88,6 +88,11 @@ Two things changed as a result, and the first is why you are unlikely to meet th
   `REFUSED: another gate run holds the lock…` naming the incumbent phase, its pid and the
   lock file, plus `FAIL: refusing to start '<phase>' while another gate run holds the
   lock.` It lands in the ledger as `FAILED … rc=1 refused=lock-held` with a 0 s duration.
+  A lock that could not be TAKEN for any other reason (a non-executable `ZANZIBAR_PY`, an
+  unwritable runs directory: `gate_lock.py` exits 4, not 3) is not a held lock: it prints
+  `FAIL: refusing to start '<phase>': taking the '<class>' lock failed (gate_lock.py rc=N; no
+  other run is implied, see the error above)`, shows the tool's own error above it, and lands as
+  `FAILED … rc=1 refused=lock-error` (TK-338). Look at that error; do not hunt for another run.
   A colliding run therefore can no longer report success, whatever the log says. The lock
   also closes the orphan variant above: `verify.sh` re-execs itself (parent tees, child
   works), the orphan *is* the child, and it holds the lock until it dies. A lock older
@@ -887,6 +892,8 @@ and the throttle comes and goes mid-gate). What breaks and what to do:
   before assuming "no verdict" and rerunning.
 
 ## Gotchas (hit 2026-07-14/15)
+
+- **Nested pytest config (TK-330, 2026-12-22).** A `pytest.ini` / `pyproject.toml` / `tox.ini` / `setup.cfg` under `tests/` or `formal/conformance/` would become the inifile and pytest would never load the repo-root `conftest.py` (TK120 import check, read-scope guard). Measured: `--rootdir .` alone does NOT restore it, `-c pytest.ini` does. Every gate pytest passes `-c` (`verify.sh::PYTEST_CFG`, `doc_counts.py::_collect`); `tests/test_tk330_nested_pytest_config.py` refuses a nested config, a call without it, and a run without the root conftest. Your own bare `pytest` should add `-c pytest.ini` if you ever plant one.
 
 - `tee` masks pytest's exit code → capture `$?`. (Since 2026-08-16 `verify.sh`
   itself pipes its whole run through `tee` for the run log — it takes

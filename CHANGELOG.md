@@ -27,6 +27,15 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   (a `ValueError`, exported from `zanzibar`) instead of warning. Unset or `0` keeps the
   warning. The setting is per process, not per store.
 
+### Changed
+- The `full` and `fixpoint` paranoia tiers check more: the delta-scoped verifier now also
+  recomputes reachability for every `Edge` pair a flush inserted or deleted and, after an `Edge`
+  statement run through `Session.execute` (`bulk_build`) or a raise into the full tier, for the whole
+  store. Before, a closure change with no outbox row was never checked. On a schema with `and` /
+  `but not`, a flushed closure flip with no outbox row now fails with
+  `delta-scoped: closure flip not in the outbox`; a `prune_outbox` call that deletes
+  rows its own transaction wrote can therefore fail the commit. The `off` and `residue` tiers are unchanged.
+
 ## [0.1.3] - 2026-11-20
 
 The fixes from the 0.1.2 fresh-user install trial, and one BEHAVIOUR CHANGE: a read that

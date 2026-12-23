@@ -91,6 +91,7 @@ class _Guard:
                 return
             rel = self._rel("." if path is None else path)
             if (rel is not None and rel in self.dirs and not self._by_the_import_system()
+                    and not self._by_importlib_metadata()
                     and not self._glob_cannot_yield(self.children[rel])):
                 self.seen.setdefault(self.stack[-1], set()).add(
                     f"list {self.dirs[rel]}/ (holds an excluded file)")
@@ -136,6 +137,21 @@ class _Guard:
         That pin is what made benchmarks/ come back into the code scope (2026-12-11)."""
         frame = sys._getframe(2)            # 0: here, 1: hook, 2: the caller of os.listdir
         return frame.f_code.co_filename.startswith("<frozen importlib")
+
+    @staticmethod
+    def _by_importlib_metadata() -> bool:
+        """The listing is `importlib.metadata.FastPath.children`, which lists every `sys.path`
+        directory (the repo root among them) to find `*.dist-info` / `*.egg-info` NAMES, and
+        re-lists one whenever its mtime changed (`FastPath.lookup` is cached per mtime).
+        TK-337 (2026-12-23): which test made the first such call in a tile depended on the
+        partition, so `tests/test_tk185_lint_gate_versions.py` failed with `list ./`. The
+        result cannot depend on an excluded file unless one is NAMED like a distribution
+        directory, which `tests/test_read_scope_guard.py::test_the_guard_and_the_key_use_one_rule`
+        pins. Only the one `children` frame of that module is exempt, not the calling test: a
+        test that lists the root itself, or through any other library, is still a read."""
+        frame = sys._getframe(2)            # 0: here, 1: hook, 2: the caller of os.listdir
+        return (frame.f_code.co_name == "children"
+                and frame.f_code.co_filename.replace("\\", "/").endswith("/importlib/metadata/__init__.py"))
 
     @staticmethod
     def reader(nodeid: str) -> bool:
