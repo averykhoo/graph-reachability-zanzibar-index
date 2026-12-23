@@ -4,12 +4,14 @@ id: TK-339
 title: 'Paranoia checker: repair the vacuous verifier pin, pin the self-pair trap, verify flips that have no outbox row'
 brief: 'Checker hardening only: emission stays on; TK-233/234/238 stay measure-first'
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-22a
 created: 2026-12-23
-moved: 2026-12-22a
-updated: 2026-12-22a
+moved: 2026-12-23a
+updated: 2026-12-23a
+status: deprecated
+closed: 2026-12-23a
 ---
 
 Paranoia checker: repair the vacuous verifier pin, pin the self-pair trap, and stop trusting the outbox as the only worklist.
@@ -40,3 +42,4 @@ Out of scope: gating emission (TK-238), I10 scoping (TK-233), one BFS per source
 - 2026-12-22a (claude-code/claude-opus-5-6): Part A (tests only) built and independently verified: test_outbox.py::test_paranoia_runs_delta_verifier_per_commit now fails in the delta verifier (S1: the old form stayed green with the verifier call deleted), and ::test_self_pair_is_reachable_only_through_a_cycle pins the self-pair trap (S2: only it goes red). Part B (the checker worklist) is being built in a worktree. Full gate owed.
 - 2026-12-22a (claude-code/claude-opus-5-6): Part B (the checker) built and verified in three rounds: ParanoiaGuard feeds the full-tier verifier from Edge flushes and Core Edge writes, not the outbox alone, and a boolean-schema flip with no outbox row fails the commit. Tests: tests/test_tk339_paranoia_worklist.py. Plan corrections are dated at the top of docs/r6-triple-plan-2026-12-22.md. Owed: full gate, fuzz sweep and PostgreSQL leg at integration; a separate task for the pre-existing false alarm when a residue guard is raised to full after rebuild_index (wm never advances at residue).
 - 2026-12-22a (claude-code/claude-opus-5-6): Code done and fast-checked; owed: the full gate, the fuzz sweep and the PostgreSQL leg.
+- 2026-12-23a (claude-code/cloud): closed: Landed b11c4e1 and ca6c8c5, pushed to master 2026-12-23. gate 51218709474, fuzz 51218709510, canary 51218709466, docs 51218709493 all success on master at 6f98ca9 (Linux CI; no local gate on that commit). PostgreSQL 16 leg on 6f98ca9: 7 server-backed modules, 73 passed, 3 skipped (budget 3), 0 failed. TK-340 holds the raised-guard false alarm.
