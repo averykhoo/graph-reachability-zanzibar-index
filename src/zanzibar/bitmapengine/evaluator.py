@@ -15,7 +15,7 @@ GHOST object (mentioned in no tuple) answers exactly as ``T:*`` does. ``pos`` / 
 exceptions among the known objects of ``T``: the mentioned ones, plus, for a userset
 subject ``T:o#p``, its own object ``o`` even when no tuple mentions it, because the
 implicit self-relation makes ``o`` answer differently from ``T:*``. An own object with no
-entity row gets a VIRTUAL ordinal (the type's next one), used only inside the read.
+entity row gets the ``VIRTUAL`` ordinal, which is never allocated, used only inside the read.
 
 The leaves
 ----------
@@ -34,8 +34,10 @@ image only reads the rows of members that are new in a round.
 
 Limits: every read evaluates from scratch (no cache across reads), ``check`` included, so
 ``check`` costs a subject-bound evaluation of its relation; the object-bound ``check`` is
-stage 3. A read is many statements with no epoch validation: under READ COMMITTED with a
-concurrent writer it can mix two states (design section 8, stage 4).
+stage 3. A read is many statements. Beside a concurrent writer it answers from ONE state only
+if they share a snapshot: give ``BitmapView`` the session that
+``zanzibar.store.source.snapshot_read`` yields. In any other session it can mix two states and
+allow what was allowed in neither.
 """
 # Provenance: TK-332, design stage 2, design section 5.1. The pointwise rule each leaf
 # transposes is tests/oracle.py::Oracle.check.
@@ -47,8 +49,8 @@ from typing import Any, NamedTuple
 from zanzibar.schema import (TTU, Computed, Direct, Exclusion, Intersection, Union)
 from zanzibar.setengine import memberset as ms
 from zanzibar.setengine.memberset import MemberSet
-from .models import STAR
-from .storage import BitmapStore, Row
+from .models import STAR, VIRTUAL
+from .storage import BitmapView, Row
 
 RelKey = tuple[str, str]                    # (type, relation)
 Family = tuple[str, str, str, str]          # (obj_type, relation, subj_type, subj_pred)
@@ -179,7 +181,7 @@ class _Image:
 class Evaluation:
     """One subject, one read. ``run(targets)`` fills ``F`` for them and what they read."""
 
-    def __init__(self, store: BitmapStore, plan: Plan, s_pred: str, s_type: str,
+    def __init__(self, store: BitmapView, plan: Plan, s_pred: str, s_type: str,
                  s_name: str) -> None:
         self.store = store
         self.plan = plan
@@ -193,14 +195,14 @@ class Evaluation:
         self._next: dict[str, int] = {}
         #: the subject's stored ordinal; None if it was never mentioned
         self.s_ord = store.ordinal(s_type, s_name)
-        #: for a concrete userset subject ``T:o#p``: the ordinal of ``o`` (maybe virtual)
+        #: for a concrete userset subject ``T:o#p``: the ordinal of ``o`` (maybe ``VIRTUAL``)
         self.own: int | None = None
         self.own_is_virtual = False
         self.own_is_mentioned = True
         if s_pred != '...' and s_name != '*':
             self.own_is_mentioned = store.mentions(s_type, s_name) > 0
             self.own_is_virtual = self.s_ord is None
-            self.own = self._next_ordinal(s_type) if self.s_ord is None else self.s_ord
+            self.own = VIRTUAL if self.s_ord is None else self.s_ord
 
     # -- populations ----------------------------------------------------- #
 
@@ -388,7 +390,7 @@ class Evaluation:
 class LookupAnswer(NamedTuple):
     """``lookup`` in ordinals: the engine turns it into a ``SetLookupResult``."""
     sets: dict[RelKey, MemberSet]
-    #: ``(type, ordinal)`` of a virtual own object, else None
+    #: ``(type, VIRTUAL)`` if the subject's own object is a virtual one, else None
     virtual: tuple[str, int] | None
 
 
@@ -396,7 +398,7 @@ class Evaluator:
     """The reads of one ``BitmapEngine``. Arguments are validated by the engine;
     ``s_pred`` is ``'...'`` for a bare subject. Reads the ``zanzibar_bm_*`` tables only."""
 
-    def __init__(self, store: BitmapStore, ast) -> None:
+    def __init__(self, store: BitmapView, ast) -> None:
         self.store = store
         self.plan = Plan(ast)
 

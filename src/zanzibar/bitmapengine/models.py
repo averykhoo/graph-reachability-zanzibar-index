@@ -12,34 +12,58 @@ bitmap's content alone (see ``storage._layout``), which is what makes the byte-l
 restoration property checkable. ``star`` rides on the first row of a key (the one with the
 lowest ``seg``) and is 0 on the rest.
 """
-# Provenance: TK-332, design stage 1; the table-name rule is TK122.
+# Provenance: TK-332, design stage 1, and view format 2 (docs/tk332-finish-plan-2026-12-23.md D5, D6,
+# P5, P8); the table-name rule is TK122.
 
-from sqlalchemy import BigInteger, Column, LargeBinary
+from sqlalchemy import BigInteger, Column, Integer, LargeBinary
 from sqlmodel import Field, SQLModel, UniqueConstraint
 
 STAR = -1       # ordinal sentinel in a key: the entity is the wildcard ``T:*``
 WHOLE = -1      # ``seg`` sentinel: the whole bitmap is in this one row
 
+# Roaring is uint32. The top value is never allocated: it stands, inside one read, for the
+# subject's own object when no tuple ever mentioned it (``evaluator.py``).
+VIRTUAL = 0xFFFFFFFF
+MAX_ORDINAL = VIRTUAL - 1
+
+
+def _big(**kwargs) -> Column:
+    """A 64-bit column. ``int`` alone becomes ``INTEGER``, which on PostgreSQL ends at
+    2,147,483,647, half way through the ordinals."""
+    return Column(BigInteger, **{'nullable': False, **kwargs})
+
 
 class BmStore(SQLModel, table=True):
-    """One row per store: the format, the blob encoding, and a write epoch.
+    """One row per store: the format, the blob encoding, and which state the view is in.
 
-    ``epoch`` is bumped by every applied write and by ``rebuild()``. ``generation`` is
-    bumped by ``rebuild()`` only: ordinals (and so lookup result ids) read under one
-    generation mean nothing under another. ``fingerprint`` identifies the SET OF TUPLES the
-    view holds (``storage.tuple_digest``): it moves in the transaction of the write, so it
-    goes back with a rollback, and comparing it is how a view (or an in-memory admission
-    engine) that is out of step is found. ``watermark`` is reserved for the log-id of
-    design stage 4 and is not written in stage 1."""
+    ``stamp`` is a random 63-bit number, new on every applied write and every rebuild. Two
+    states of a view never share one, a state that was rolled back included, which a counter
+    cannot promise: after a rollback it gives the same number to different content.
+
+    ``generation`` is a random 63-bit number too, new on every build and rebuild: ordinals
+    (and so lookup result ids) read under one generation mean nothing under another. As a
+    counter it would start again at 1 when the view is dropped and built anew, and a held
+    ordinal would then name another object.
+
+    ``fingerprint`` identifies the SET OF TUPLES the view holds (``storage.tuple_digest``): it
+    moves in the transaction of the write, so it goes back with a rollback, and comparing it is
+    how a view (or an in-memory admission engine) that is out of step is found. It says nothing
+    about ordinals: one tuple set can be numbered in many ways.
+
+    ``watermark`` is the last tuple-log id the view holds; ``stalled_after`` and
+    ``stall_error`` record a log row that could not be applied. A stall is live only while
+    ``stalled_after == watermark``. Nothing writes these three yet: no view is fed by a log."""
     __tablename__ = "zanzibar_bm_store"
 
     store_id: str = Field(primary_key=True)
     format_version: int
     encoding: str                       # blob encoding; 'roaring-portable' is the only one
-    epoch: int = 0
-    watermark: int = 0
-    generation: int = 1
+    stamp: int = Field(sa_column=_big())
+    generation: int = Field(sa_column=_big())
+    watermark: int = Field(default=0, sa_column=_big(default=0))
     fingerprint: str = ''
+    stalled_after: int | None = Field(default=None, sa_column=_big(nullable=True))
+    stall_error: str | None = None
 
 
 class BmEntity(SQLModel, table=True):
@@ -51,6 +75,11 @@ class BmEntity(SQLModel, table=True):
     row is a GHOST (design 4.1); ``mentions > 0`` is the population ``POP[T]``. A star
     (name ``'*'``) has no entity row.
 
+    The rows are a library id map (``zanzibar.bitmap_lookup.IdMapTable``), and queries trust
+    them: within one ``BmStore.generation`` no row is deleted, no ordinal changes and none goes
+    to a second name. Dropping or renumbering rows takes a new generation in the same
+    transaction. That holds for COMMITTED states.
+
     ``nonce`` is a random number drawn when the row is allocated (one per ``rebuild()``).
     "Never reused" cannot hold across a ROLLBACK: the row disappears and its ordinal goes
     to the next name. The nonce tells the two allocations apart."""
@@ -60,13 +89,15 @@ class BmEntity(SQLModel, table=True):
         UniqueConstraint('store_id', 'type', 'ordinal', name='zanzibar_bm_entity_ordinal_unique'),
     )
 
-    id: int | None = Field(default=None, primary_key=True)
+    # SQLite numbers rows by itself only in an ``INTEGER`` key (which is 64-bit there)
+    id: int | None = Field(default=None, sa_column=Column(
+        BigInteger().with_variant(Integer, 'sqlite'), primary_key=True))
     store_id: str
     type: str
     name: str
-    ordinal: int
+    ordinal: int = Field(sa_column=_big())
     mentions: int = 0
-    nonce: int = Field(sa_column=Column(BigInteger, nullable=False))
+    nonce: int = Field(sa_column=_big())
 
 
 class BmSubj(SQLModel, table=True):
@@ -84,7 +115,7 @@ class BmSubj(SQLModel, table=True):
     relation: str = Field(primary_key=True)
     subj_type: str = Field(primary_key=True)
     subj_pred: str = Field(primary_key=True)        # '...' for a bare entity
-    subj_ord: int = Field(primary_key=True)
+    subj_ord: int = Field(sa_column=_big(primary_key=True, autoincrement=False))
     seg: int = Field(primary_key=True)
     star: bool = False
     blob: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
@@ -102,7 +133,7 @@ class BmObj(SQLModel, table=True):
     store_id: str = Field(primary_key=True)
     obj_type: str = Field(primary_key=True)
     relation: str = Field(primary_key=True)
-    obj_ord: int = Field(primary_key=True)
+    obj_ord: int = Field(sa_column=_big(primary_key=True, autoincrement=False))
     subj_type: str = Field(primary_key=True)
     subj_pred: str = Field(primary_key=True)
     seg: int = Field(primary_key=True)

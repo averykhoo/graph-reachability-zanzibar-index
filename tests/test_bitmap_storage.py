@@ -13,7 +13,7 @@ What this file pins (each group below says which instrument it uses):
   code sabotage.
 
 INSTRUMENT CONTROL. The decoders in this file (``dump``) read the raw tables with plain SQL
-and ``pyroaring.BitMap.deserialize`` directly, never through ``BitmapStore`` or the
+and ``pyroaring.BitMap.deserialize`` directly, never through ``BitmapView`` or the
 ``SetOps`` seam, so a bug in the store's own reader or writer is not mirrored here. They
 are controlled by ``test_the_independent_dump_agrees_with_the_store_reads`` (same answers
 as the store on a healthy view) and by the sabotage tests, which feed the SAME dump a
@@ -50,7 +50,7 @@ from sqlalchemy import delete, event, insert, text, update
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-from zanzibar.bitmapengine import (STAR, WHOLE, BitmapEngine, BitmapStore, BmEntity, BmObj,
+from zanzibar.bitmapengine import (STAR, WHOLE, BitmapEngine, BitmapView, BmEntity, BmObj,
                                    BmStore, BmSubj, SEGMENT_THRESHOLD)
 from zanzibar.bitmapengine import storage as storage_mod
 from zanzibar.schema import AdmissionRejected
@@ -88,7 +88,7 @@ def T(s_name, relation, o_type, o_name, *, s_type='user', s_pred='...'):
 
 
 # ---------------------------------------------------------------------------------------
-# Independent instrument: raw SQL + pyroaring, no BitmapStore, no SetOps seam
+# Independent instrument: raw SQL + pyroaring, no BitmapView, no SetOps seam
 # ---------------------------------------------------------------------------------------
 
 def dump(session, store_id):
@@ -154,12 +154,12 @@ def assert_blocks(session, store_id):
 
 
 class Harness:
-    """Drives ``BitmapStore`` directly (no admission) and keeps ``RelationTuple`` in step,
+    """Drives ``BitmapView`` directly (no admission) and keeps ``RelationTuple`` in step,
     so the store can be audited against real truth at scale and on arbitrary tuples."""
 
     def __init__(self, session, ops, *, threshold=SEGMENT_THRESHOLD, store_id='h'):
         self.session, self.store_id = session, store_id
-        self.store = BitmapStore(session, store_id, ops, segment_threshold=threshold)
+        self.store = BitmapView(session, store_id, ops, segment_threshold=threshold)
         self.store.open()
 
     def add(self, t):
@@ -276,10 +276,10 @@ def test_a_duplicate_add_and_an_absent_remove_change_nothing(db, ops):
     h = Harness(db, ops)
     t = T('a', 'member', 'group', 'g')
     assert h.add(t) is True
-    before = (dump(db, 'h'), h.store.epoch())
+    before = (dump(db, 'h'), h.store.header())
     assert h.store.apply_add(*t) is False                        # duplicate
     assert h.store.apply_remove(*T('zz', 'member', 'group', 'g')) is False   # absent
-    assert (dump(db, 'h'), h.store.epoch()) == before
+    assert (dump(db, 'h'), h.store.header()) == before
     assert h.store.mentions('user', 'a') == 1 and h.store.mentions('group', 'g') == 1
 
 
@@ -290,7 +290,7 @@ def test_engine_level_noops_and_refusals_change_nothing(db, ops):
     eng = BitmapEngine(db, 'e', SCHEMA, set_ops=ops)
     assert eng.add('...', 'user', 'a', 'member', 'group', 'g') is True
     eng.add('member', 'group', 'a', 'member', 'group', 'b')
-    before = (dump(db, 'e'), eng.store.epoch())
+    before = (dump(db, 'e'), eng.store.header())
     assert eng.add_tuple('...', 'user', 'a', 'member', 'group', 'g') is False
     for refused in (lambda: eng.add('member', 'group', 'b', 'member', 'group', 'a'),   # cycle
                     lambda: eng.add('...', 'user', 'a', 'nope', 'group', 'g'),         # relation
@@ -298,7 +298,7 @@ def test_engine_level_noops_and_refusals_change_nothing(db, ops):
                     lambda: eng.remove('...', 'user', 'zz', 'member', 'group', 'g')):  # absent
         with pytest.raises(AdmissionRejected):
             refused()
-    assert (dump(db, 'e'), eng.store.epoch()) == before
+    assert (dump(db, 'e'), eng.store.header()) == before
     eng.check_invariants()
 
 
@@ -435,7 +435,7 @@ def test_segment_boundary_around_65536_ordinals(db, ops):
     a time, around the 65,536 container boundary and the 4,096 array/bitset limit."""
     n = 65536
     bulk_members(db, n, store_id='big')
-    st = BitmapStore(db, 'big', ops)
+    st = BitmapView(db, 'big', ops)
     st.rebuild()
     key = ('group', 'member', 0, 'user', '...')
 
@@ -480,7 +480,7 @@ def test_segment_boundary_around_65536_ordinals(db, ops):
 def test_the_default_cut_sits_between_4088_and_4089_members(db, ops):
     """16 + 2n bytes: 4088 members is exactly 8192 (whole), 4089 is 8194 (one segment)."""
     bulk_members(db, 4090, store_id='cut')
-    st = BitmapStore(db, 'cut', ops)
+    st = BitmapView(db, 'cut', ops)
     st.rebuild()
     key = ('group', 'member', 0, 'user', '...')
 
@@ -603,7 +603,7 @@ def test_a_store_written_under_one_setops_audits_clean_under_the_other(db, ops):
     for t in BASE:
         h.add(t)
     for other in ALL_SETOPS:
-        BitmapStore(db, 'h', other, segment_threshold=30).check_invariants()
+        BitmapView(db, 'h', other, segment_threshold=30).check_invariants()
 
 
 @OPS
@@ -612,9 +612,9 @@ def test_reopen_trusts_an_existing_view_and_rebuilds_a_missing_one(db, ops):
     for t in BASE[:6]:
         eng.add(*t)
     db.commit()
-    view, epoch = names_view(db, 'r'), eng.store.epoch()
+    view, header = names_view(db, 'r'), eng.store.header()
     again = BitmapEngine(db, 'r', SCHEMA, set_ops=ops)
-    assert again.store.epoch() == epoch                        # trusted, not rebuilt
+    assert again.store.header() == header                      # trusted, not rebuilt
     db.execute(delete(BmStore.__table__).where(BmStore.__table__.c.store_id == 'r'))
     db.execute(delete(BmSubj.__table__))
     db.execute(delete(BmObj.__table__))
@@ -622,9 +622,12 @@ def test_reopen_trusts_an_existing_view_and_rebuilds_a_missing_one(db, ops):
     rebuilt = BitmapEngine(db, 'r', SCHEMA, set_ops=ops)       # no store row: rebuild
     assert names_view(db, 'r') == view
     rebuilt.check_invariants()
-    assert rebuilt.store.epoch() == 1
+    headers = [header, rebuilt.store.header()]
     rebuilt.rebuild()
-    assert rebuilt.store.epoch() == 2
+    headers.append(rebuilt.store.header())
+    # every build has its own stamp and generation; the tuples are the same
+    assert [len({getattr(h, f) for h in headers})
+            for f in ('stamp', 'generation', 'fingerprint')] == [3, 3, 1]
     rebuilt.check_invariants()
 
 
@@ -680,7 +683,7 @@ def test_read_api_single_range_in_and_shapes(db, ops):
 @OPS
 def test_in_reads_are_chunked_past_the_parameter_limit(db, ops):
     bulk_members(db, 1300, store_id='in')
-    st = BitmapStore(db, 'in', ops)
+    st = BitmapView(db, 'in', ops)
     st.rebuild()
     got = st.subj_rows('group', 'member', 'user', '...', range(0, 1300))
     assert len(got) == 1300
@@ -690,7 +693,7 @@ def test_in_reads_are_chunked_past_the_parameter_limit(db, ops):
 
 @OPS
 def test_the_independent_dump_agrees_with_the_store_reads(db, ops):
-    """Instrument control: ``dump`` (raw SQL + pyroaring) and ``BitmapStore`` read the same
+    """Instrument control: ``dump`` (raw SQL + pyroaring) and ``BitmapView`` read the same
     healthy view to the same answers, at both layouts."""
     for threshold in (SEGMENT_THRESHOLD, 30):
         sid = f'c{threshold}'
@@ -851,14 +854,14 @@ def test_sabotage_remove_skips_the_object_half(db, ops, monkeypatch):
     """Design sabotage 4: a remove that clears only the subject-side row leaves the two
     tables out of step, and BI1 must say so."""
     h = healthy(db, ops)
-    real = BitmapStore._flip
+    real = BitmapView._flip
 
     def broken(self, fam, key, member, *, add):
         if fam is storage_mod.OBJ and not add:
             return
         return real(self, fam, key, member, add=add)
 
-    monkeypatch.setattr(BitmapStore, '_flip', broken)
+    monkeypatch.setattr(BitmapView, '_flip', broken)
     h.remove(T('b', 'member', 'group', 'g'))
     monkeypatch.undo()
     with pytest.raises(AssertionError, match=r"BI1: obj table holds 1 tuple\(s\) not in "
@@ -870,7 +873,7 @@ def test_sabotage_remove_skips_the_object_half(db, ops, monkeypatch):
 @OPS
 def test_sabotage_remove_skips_the_mention_release(db, ops, monkeypatch):
     h = healthy(db, ops)
-    monkeypatch.setattr(BitmapStore, '_release', lambda self, entity_type, name: None)
+    monkeypatch.setattr(BitmapView, '_release', lambda self, entity_type, name: None)
     h.remove(T('b', 'member', 'group', 'g'))
     monkeypatch.undo()
     with pytest.raises(AssertionError, match=r"BI4: mentions of user:b is 1, recount is 0"):
@@ -1241,13 +1244,13 @@ def test_add_then_remove_without_autoflush(ops):
 
 @OPS
 def test_opening_a_view_sees_pending_tuples(ops):
-    """``BitmapStore.open`` on its own (``BitmapEngine`` has flushed by then): it is the check
+    """``BitmapView.open`` on its own (``BitmapEngine`` has flushed by then): it is the check
     for a view the tuples moved past, and a pending ``but not`` tuple is such a move.
     REDS (mutant), no flush in ``open()``: ``assert False is True`` (it trusted the view)."""
     engine = create_engine('sqlite://', poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
     with Session(engine, autoflush=False) as s:
-        store = BitmapStore(s, 'op', ops)
+        store = BitmapView(s, 'op', ops)
         assert store.open() is True
         SetEngine(s, 'op', BUT_NOT).add_tuple(*BLOCK)           # pending, not flushed
         assert store.open() is True
@@ -1282,8 +1285,8 @@ def test_a_session_without_autoflush(ops):
 @OPS
 def test_a_lookup_result_does_not_survive_the_rollback_of_what_it_names(db, ops):
     """REDS (before): ``DID NOT RAISE StaleLookupIds``, both times: the old result translated
-    to ``doc:other``, and after the rolled-back ``rebuild()`` (which reuses a generation
-    number) to ``doc:d2``."""
+    to ``doc:other``, and after the rolled-back ``rebuild()`` (whose generation number was
+    then a counter, and came back) to ``doc:d2``."""
     eng = BitmapEngine(db, 'lk', BUT_NOT, set_ops=ops)
     eng.add(*T('a', 'viewer', 'doc', 'gone'))
     eng.add(*T('a', 'viewer', 'doc', 'd1'))
@@ -1302,7 +1305,8 @@ def test_a_lookup_result_does_not_survive_the_rollback_of_what_it_names(db, ops)
     assert eng.result_keys(kept) == kept_keys                   # it names nothing rolled back
     eng.remove(*T('a', 'viewer', 'doc', 'other'))
     db.commit()
-    # a rolled-back rebuild() and a second one share a generation number
+    # nor does one read under a rebuild() that was rolled back, whose ordinals a second one
+    # gives to other names: the two have different generations
     eng.rebuild()
     generation = eng.store.generation()
     lost = eng.lookup('...', 'user', 'a')
@@ -1310,8 +1314,8 @@ def test_a_lookup_result_does_not_survive_the_rollback_of_what_it_names(db, ops)
     eng.remove(*T('a', 'viewer', 'doc', 'gone'))
     eng.add(*T('a', 'viewer', 'doc', 'd2'))
     eng.rebuild()
-    assert eng.store.generation() == generation                 # the case is the hard one
-    with pytest.raises(StaleLookupIds, match='rolled back'):
+    assert eng.store.generation() != generation
+    with pytest.raises(StaleLookupIds, match='the view was rebuilt'):
         eng.result_keys(lost)
 
 
@@ -1408,10 +1412,11 @@ def test_a_view_is_opened_and_its_nonces_read_within_its_own_store(db, ops):
     assert len(want) == 2 and want['A'] != want['B']
     assert {e.store_id: e.store.nonces('doc', [0]) for e in (a, b)} == {
         'A': {0: want['A']}, 'B': {0: want['B']}}
+    generation = a.store.generation()
     assert [e.store.open() for e in (a, b)] == [False, False]
     b.add(*BLOCK)                                               # and past a write next door
     db.commit()
-    assert a.store.open() is False and a.store.generation() == 1
+    assert a.store.open() is False and a.store.generation() == generation
 
 
 @OPS

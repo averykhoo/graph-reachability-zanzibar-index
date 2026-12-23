@@ -21,8 +21,10 @@ What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
   ``SEGMENT_THRESHOLD`` bytes, else one row per roaring container (``seg`` = ordinal >> 16);
   the layout is a function of content alone.
 * ``BmStore``: format, blob encoding (portable roaring bytes, readable under either
-  ``SetOps``), a write ``epoch``, the ordinal ``generation`` (bumped by ``rebuild()``) and
-  the ``fingerprint`` of the tuples the view was built from.
+  ``SetOps``), a random ``stamp`` replaced by every applied write, a random ``generation``
+  replaced by every build of the ordinals, the ``fingerprint`` of the tuples the view was
+  built from, and the ``watermark`` and stall fields for a view fed by a log. A view of
+  another format is refused, never read.
 
 Writes
 ------
@@ -30,7 +32,7 @@ Writes
 ``SetEngine``'s signatures and refusals, because an internal ``SetEngine`` admits the
 write and stages the ``RelationTuple`` row; the engine then applies the tuple to L0. The
 CALLER commits. A duplicate add changes nothing, counts included; a remove of an absent
-tuple raises ``AdmissionRejected``. ``BitmapStore.apply_add`` / ``apply_remove`` are the
+tuple raises ``AdmissionRejected``. ``BitmapView.apply_add`` / ``apply_remove`` are the
 admission-free L0 writes (return False with nothing changed on a no-op).
 
 A rollback (whole or to a savepoint) is safe: the view rolls back with the tuples, and the
@@ -38,7 +40,10 @@ next write notices by the fingerprint and replays the admission engine. Opening 
 compares the fingerprint with ``RelationTuple`` and rebuilds a view that something else has
 written past; both cost a read of every tuple.
 
-The internal read API for the evaluator (``BitmapEngine.store``, a ``BitmapStore``)
+A write or rebuild that an interrupt (``KeyboardInterrupt`` and the like) cuts off makes the
+caller's commit raise ``InterruptedWrite`` until the session is rolled back.
+
+The internal read API for the evaluator (``BitmapEngine.store``, a ``BitmapView``)
 -----------------------------------------------------------------------------------
 Every call returns fresh mutable sets of the engine's ``SetOps`` kind and issues Core SQL
 in the caller's session; a missing key reads as an empty bitmap. ``Row`` is
@@ -61,7 +66,9 @@ in the caller's session; a missing key reads as an empty bitmap. ``Row`` is
 * ``ordinal(type, name)`` (``STAR`` for ``'*'``, None if never mentioned),
   ``ordinals(type, names)``, ``names(type, ordinals)`` and ``nonces(type, ordinals)`` (IN
   reads), ``mentions``,
-  ``population(type)`` (``POP[T]``), ``next_ordinal(type)``, ``epoch()``.
+  ``population(type)`` (``POP[T]``), ``next_ordinal(type)``.
+* ``header(log_head=None) -> Header | None``: the ``BmStore`` row in one statement, and with
+  it the head of a log the caller names; ``stamp()``, ``generation()``, ``fingerprint()``.
 
 Invariants: ``check_invariants()`` (on the engine and the store) raises ``AssertionError``
 on a BI1 violation (L0 is exactly ``RelationTuple``, both tables transposes, every group in
@@ -73,18 +80,22 @@ Limits, stated plainly
 No lock row and no isolation handling: one writer per store, the caller's job. A write
 reads the whole stored bitmap of the keys it touches. No ``TupleLog`` / ``Store``
 integration (a store id a ``Store`` owns is refused, asked once per transaction: see
-``BitmapEngine`` for what that leaves), no async apply, no pins, no epoch-validated reads.
+``BitmapEngine`` for what that leaves), no async apply, no pins.
+A read runs in the caller's session and is not a snapshot: beside a concurrent writer it can
+mix two states. ``BitmapView`` and ``Evaluator`` on the session of
+``zanzibar.store.source.snapshot_read`` do not.
 What a plain ``SetEngine`` writes to a store while a ``BitmapEngine`` is open on it is not
 seen until ``rebuild()`` or a reopen, a revocation included, and no read notices. Admission is the set
 engine's, so a writing process holds it in memory. Ordinals never shrink until
-``rebuild()``. SQLite and PostgreSQL are expected to work (Core SQL only, no dialect
-branch); only SQLite has been run.
+``rebuild()``. SQLite and PostgreSQL.
 """
-# Provenance: TK-332. Design: docs/tk332-bitmap-engine-design-2026-12-12.md (sections 4, 5.1, 7.2).
+# Provenance: TK-332. Design: docs/tk332-bitmap-engine-design-2026-12-12.md (sections 4, 5.1, 7.2);
+# docs/tk332-finish-plan-2026-12-23.md (D5: view format 2).
 
 from .engine import BitmapEngine
-from .models import STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
-from .storage import BitmapStore, Row, SEGMENT_THRESHOLD
+from .models import MAX_ORDINAL, STAR, VIRTUAL, WHOLE, BmEntity, BmObj, BmStore, BmSubj
+from .storage import BitmapView, Header, Row, SEGMENT_THRESHOLD
 
-__all__ = ['BitmapEngine', 'BitmapStore', 'Row', 'STAR', 'WHOLE', 'SEGMENT_THRESHOLD',
+__all__ = ['BitmapEngine', 'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL',
+           'MAX_ORDINAL', 'SEGMENT_THRESHOLD',
            'BmEntity', 'BmObj', 'BmStore', 'BmSubj']

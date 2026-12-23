@@ -6,7 +6,7 @@ same session and store validates every write exactly as the set engine does (ide
 checks, the schema's filters, object-wildcard gating, cycle refusal) and stages the
 ``RelationTuple`` row, so this engine's accept and refuse set is the set engine's by
 construction, and so is the rule that the CALLER owns the transaction and commits. This
-engine then applies the same tuple to the bitmap view (``BitmapStore``). Consequences, plainly:
+engine then applies the same tuple to the bitmap view (``BitmapView``). Consequences, plainly:
 the bitmap engine is not independent in what it accepts, and any process that writes still
 holds the in-memory set engine.
 
@@ -18,7 +18,8 @@ too, so a write after one still costs a replay of the store, though the memory w
 
 Reads (``check``, ``lookup``, ``lookup_ordinals``) go to ``Evaluator``, which answers from
 the ``zanzibar_bm_*`` tables and never asks the set engine;
-``expand`` and ``lookup_reverse`` are design stage 3.
+``expand`` and ``lookup_reverse`` are design stage 3. A read runs in the CALLER's session, whose
+uncommitted writes it sees, so it is not a snapshot: see ``evaluator.py``.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from zanzibar.setengine.engine import (SetEngine, SetLookupResult, StaleLookupId
                                        store_has_schema_record)
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps, require_setops
 from .evaluator import Evaluator
-from .storage import SEGMENT_THRESHOLD, BitmapStore
+from .storage import SEGMENT_THRESHOLD, BitmapView, Header, marked
 
 _ORDINALS_ARGS = ('subject_predicate', 'subject_type', 'subject_name', 'object_type',
                   'relation')
@@ -58,8 +59,8 @@ class BitmapEngine:
     Constructor arguments mirror ``SetEngine`` (``set_ops`` is its ``ops``). Opening the
     engine opens the internal ``SetEngine`` (which replays every tuple into memory, for
     admission) and then the bitmap view, rebuilding the view from ``RelationTuple`` when it
-    does not exist yet or was built from other tuples. ``segment_threshold`` is a test hook
-    (see ``BitmapStore``).
+    does not exist yet or was built from other tuples, and raising ``RuntimeError`` when it has
+    another format. ``segment_threshold`` is a test hook (see ``BitmapView``).
 
     Refuses, with ``NotImplementedError``, a store id that a ``Store`` / ``TupleSource``
     owns: their writes do not maintain this view (design stage 4), so it would keep
@@ -98,16 +99,11 @@ class BitmapEngine:
                                     ops=set_ops, ruleset=ruleset)
         self.session = session
         self.store_id = store_id
-        self._refuse_store_owned()
-        if session.new or session.dirty or session.deleted:
-            # Session(autoflush=False): the replay above did not see the pending tuples
-            session.flush()
-            self.set_engine.rebuild()
         self.ops = set_ops
         self.ast = self.set_engine.ast
-        self.store = BitmapStore(session, store_id, set_ops,
-                                 segment_threshold=segment_threshold)
-        self.store.open()
+        self.store = BitmapView(session, store_id, set_ops,
+                                segment_threshold=segment_threshold)
+        self._open_view()
         #: the fingerprint of the tuples the admission engine holds; None = not known
         self._admitted: str | None = self.store.fingerprint()
         # What the schema declares (a schema fact, not an answer): the read refusals' input.
@@ -116,6 +112,15 @@ class BitmapEngine:
         # A lookup id is ``index in _keys << 32 | object ordinal``.
         self._keys: list[tuple[str, str]] = sorted(self.ast)
         self._serial = secrets.randbits(64)
+
+    @marked
+    def _open_view(self) -> None:
+        self._refuse_store_owned()
+        if self.session.new or self.session.dirty or self.session.deleted:
+            # Session(autoflush=False): the replay did not see the pending tuples
+            self.session.flush()
+            self.set_engine.rebuild()
+        self.store.open()
 
     def _refuse_store_owned(self) -> None:
         """Refuse if a ``Store`` / ``TupleSource`` owns the store id, asking the database at
@@ -149,6 +154,7 @@ class BitmapEngine:
         self.set_engine.rebuild()
         self._admitted = self.store.fingerprint()
 
+    @marked
     def add_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> bool:
         """Add one raw tuple; True if added, False for the idempotent duplicate (nothing
@@ -185,6 +191,7 @@ class BitmapEngine:
         self._admitted = self.store.fingerprint()
         return True
 
+    @marked
     def remove_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
         """Remove one raw tuple. Raises ``AdmissionRejected`` for a tuple that is not
@@ -206,6 +213,7 @@ class BitmapEngine:
     add = add_tuple
     remove = remove_tuple
 
+    @marked
     def rebuild(self) -> None:
         """Replay ``RelationTuple`` into the admission engine and rebuild the bitmap view
         (ordinals are re-allocated compactly)."""
@@ -220,11 +228,12 @@ class BitmapEngine:
     # ------------------------------------------------------------------ #
 
     def _subject(self, method: str, subject_predicate, subject_type: str,
-                 subject_name: str, rest: tuple = ()) -> str:
+                 subject_name: str, rest: tuple = ()) -> tuple[str, Header]:
         """The refusals every subject-bound read shares, ``SetEngine``'s included; returns the
-        normalised predicate."""
+        normalised predicate and the state of the view."""
         self._refuse_store_owned()
-        if self.store.fingerprint() is None:
+        header = self.store.header()
+        if header is None:
             # Empty tables would answer False to everything, silently.
             raise RuntimeError(f'store {self.store_id!r} has no bitmap view any more (the '
                                f'transaction that created it was rolled back, or its rows '
@@ -232,7 +241,7 @@ class BitmapEngine:
         reject_ellipsis_predicate(subject_predicate, method, write=False)
         refuse_undeclared_subject(self._declared, method, subject_predicate, subject_type,
                                   subject_name, rest)
-        return norm_pred(subject_predicate)
+        return norm_pred(subject_predicate), header
 
     def check(self, subject_predicate, subject_type: str, subject_name: str,
               relation: str, object_type: str, object_name: str) -> bool:
@@ -241,8 +250,8 @@ class BitmapEngine:
         first; the object-bound check is design stage 3)."""
         require_parts('check', _TUPLE_LONG, (subject_predicate, subject_type, subject_name,
                                              relation, object_type, object_name))
-        s_pred = self._subject('check', subject_predicate, subject_type, subject_name,
-                               (relation, object_type, object_name))
+        s_pred, _ = self._subject('check', subject_predicate, subject_type, subject_name,
+                                  (relation, object_type, object_name))
         refuse_undeclared_object(self._declared, 'check', object_type, relation)
         return self.evaluator.check(s_pred, subject_type, subject_name, relation,
                                     object_type, object_name)
@@ -258,9 +267,11 @@ class BitmapEngine:
         ``result_keys`` / ``excluded_keys``, which refuse after a ``rebuild()`` and after a
         rollback that took back an object the result names."""
         require_parts('lookup', _LOOKUP_LONG, (subject_predicate, subject_type, subject_name))
-        s_pred = self._subject('lookup', subject_predicate, subject_type, subject_name)
+        s_pred, header = self._subject('lookup', subject_predicate, subject_type, subject_name)
         sets, virtual = self.evaluator.lookup(s_pred, subject_type, subject_name)
-        result = BitmapLookupResult(id_stamp=self._id_stamp())
+        # The generation read BEFORE the ordinals: a rebuild in between makes the result stale,
+        # where one read after them would pass new numbers off as old.
+        result = BitmapLookupResult(id_stamp=(self._serial, header.generation))
         for number, (t, rel) in enumerate(self._keys):
             got = sets[(t, rel)]
             if got.stars:
@@ -279,7 +290,8 @@ class BitmapEngine:
         for i in result.node_ids | result.excluded_node_ids:
             t = self._keys[i >> 32][0]
             top[t] = max(top.get(t, 0), i & 0xFFFFFFFF)
-        result.anchors = tuple((t, o, self.store.nonces(t, [o])[o])
+        # -1 (no nonce): the row went during this read, so the result is stale from the start
+        result.anchors = tuple((t, o, self.store.nonces(t, [o]).get(o, -1))
                                for t, o in sorted(top.items()))
         return result
 
@@ -294,8 +306,8 @@ class BitmapEngine:
         rolled back (raw ordinals carry nothing that could refuse then)."""
         require_parts('lookup_ordinals', _ORDINALS_ARGS, (
             subject_predicate, subject_type, subject_name, object_type, relation))
-        s_pred = self._subject('lookup_ordinals', subject_predicate, subject_type,
-                               subject_name)
+        s_pred, _ = self._subject('lookup_ordinals', subject_predicate, subject_type,
+                                  subject_name)
         refuse_undeclared_object(self._declared, 'lookup_ordinals', object_type, relation)
         return self.evaluator.lookup_ordinals(s_pred, subject_type, subject_name,
                                               object_type, relation)

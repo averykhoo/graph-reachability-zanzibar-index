@@ -52,7 +52,7 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import _names_by_type, _subject_candidates
 from zanzibar import UndeclaredTypeOrRelation
-from zanzibar.bitmapengine import BitmapEngine, BitmapStore, evaluator as evaluator_mod
+from zanzibar.bitmapengine import BitmapEngine, BitmapView, evaluator as evaluator_mod
 from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency,
                              UnsupportedByGraphIndex, parse_schema_ast, unparse_schema_ast)
 from zanzibar.schema.syntax import declared_relations
@@ -250,7 +250,7 @@ def _by_hand(session, store_id, ops, ast):
     """A ``BitmapEngine`` without its admission engine, for a schema the compiler refuses."""
     eng = BitmapEngine.__new__(BitmapEngine)
     eng.session, eng.store_id, eng.ops, eng.ast = session, store_id, ops, ast
-    eng.store = BitmapStore(session, store_id, ops)
+    eng.store = BitmapView(session, store_id, ops)
     eng.store.open()
     eng.evaluator = evaluator_mod.Evaluator(eng.store, ast)
     eng._declared = declared_relations(ast, frozenset(t for t, _rel in ast))
