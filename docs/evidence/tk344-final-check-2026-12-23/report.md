@@ -68,3 +68,21 @@ SQLAlchemy can also refuse `close()` (IllegalStateChangeError), so "close() work
 - Declared gap Connection commit: true and stated. SQLite lock: stated.
 - Wheel/sdist: same bytes from tree and sdist, no bitmapengine, py.typed, licence, twine strict, quickstart: OK.
 - test_tk347 on b829472: 47 passed.
+
+# bfe502e: Upgrading group 3 wording. PASS for release
+
+- src, pyproject.toml, MANIFEST.in unchanged since b829472. B1 closed in both files: every reader checked is told a step that
+  repairs. "Only repair" true: write again changes nothing; remove + add raises InvariantViolation (`rd.py`). An interrupted
+  TupleSource REMOVAL also needs the rebuild (stated), though "the tuple is stored" describes an add only.
+- Nits: userdocs has no "load your tuples into a new one" for a hand-driven index (CHANGELOG has). A SetEngine-only user who
+  follows "rebuild" gets a clear ValueError (no index); nothing is wrong there (0 of 142 cuts).
+- **N3, new, not blocking, should be stated:** SQLite with the default driver, a savepoint as the FIRST statement of the
+  transaction, interrupt caught inside it: releasing the savepoint commits. `session.commit()` then raises InterruptedWrite,
+  the user rolls back as told, but the half is already stored: tuple without log row, blocked bob ALLOWED, lag 0, writing again
+  changes nothing; rebuild repairs (`spsrc.py`, `sp.py`). Same on 0.1.3 (no regression). PostgreSQL fine. So
+  "never committed half done", "Nothing of it is stored" and `_before_commit`'s "a savepoint release commits nothing" are not true there.
+  hc.py SQLite: 8,388 trials; a rerun of the same seeds flagged 48: 36 the SQLite "database is locked" lock, 4 N1, 8 this one.
+- Sabotage, 47 tests: red for abandon off, before_commit off, no _reread, _check_whole off, missed_the_end off, hidden interrupt
+  off, close fallback off, tail flag off, own-pending check off. Green (not covered): another object's mark not settled in
+  Store._settle; `complete` starting True for an owned mark. Last one: gc.collect removed | 2 failed in 486.35s (0:08:06) | ['test_every_boundary_with_every_follow_up']
+- N1, N2 (TK-348) need not block: loud, nothing wrong stored, a new session/Store clears them.

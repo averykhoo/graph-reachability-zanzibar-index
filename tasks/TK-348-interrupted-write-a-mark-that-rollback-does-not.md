@@ -19,3 +19,5 @@ An interrupt in a window of a few bytecodes of the write mark leaves a session t
 - Workaround for both: a new session and a new Store.
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): N3 (verifier, RUN; coordinator reproduced, spsrc_advice.py): SQLite, a savepoint that is the first statement of the transaction and an interrupt caught inside it: RELEASE stores the half before commit refuses, so a blocked user stays ALLOWED until a rebuild. Also in 0.1.3; disclosed in the 0.1.4 notes. Cause: the SQLite driver opens no transaction before SAVEPOINT. Candidate fix: refuse the savepoint release while a mark stands, or refuse or repair at the next write. This is a stale ALLOW: take it first. Also add tests for Store._settle on another object mark and complete starting True (2 of 12 sabotages stayed green).
