@@ -5,6 +5,19 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-23 (night): S2, E1 and G1 are built, checked by another agent (PASS each) and merged.** Agent's calls, PROVISIONAL.
+
+- S2 `dc94fa8` + `ffbd44a` (first check FAIL: an interrupt left a pooled connection at the snapshot level; fixed, recheck PASS). E1 `416f773`.
+  G1 `8f1c8b5`. Checkers' own oracle runs: E1 385,151 facts read beside a writer, 0 wrong; G1 about 445,000 SQL-filtered rows, 0 wrong.
+- **§ 1's first rule is narrowed.** The roaring track goes to the work branch, so that GitHub runs the gate and holds a copy. `master` stays
+  on `a44417f` until the tag `v0.1.4` exists, and the tag names that commit, so nothing here can enter 0.1.4.
+- **New stage X1 (S), before G2:** the checkers' minor points on S2 and G1 (docstrings, one refusal's wording, a test that would hang).
+- **E4 also owes:** `result_keys` / `excluded_keys` inside one snapshot (a rebuild committed between their statements gives a wrong name, seen
+  on both databases); the view's format checked on every write, through `header()`; no silent rebuild on a fingerprint mismatch; the note
+  that an ordinal from a rolled-back transaction can go to another name.
+- **D1 also owes:** an existing database runs `create_all` once for the two new tables; a caller that ignores `unmapped` loses rows; a
+  `formal/CORRESPONDENCE.md` § 7 entry for the id map, which has no Lean model.
+
 **Correction 2026-12-23 (owner's answers, DEC-43 amendment of the same day: keys are strings, no extension, SQLite too).** This wins over
 the two designs where they differ. Agent's calls, PROVISIONAL.
 
