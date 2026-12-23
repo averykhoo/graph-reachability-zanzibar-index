@@ -226,7 +226,11 @@ class BitmapLookup:
       has never heard of, EXCEPT those in ``excluded``. Then ``ids`` alone is not the answer.
     * ``excluded``: the refused ids under ``covers_all``, in the same bytes, or ``None`` when
       there are none. ``excluded_bitmap()`` decodes them.
-    * ``unmapped``: allowed names that have no id. They are missing from ``ids``.
+    * ``unmapped``: allowed names that have no id. They are missing from ``ids``, so unless
+      ``covers_all`` is set, a filter made from this answer LEAVES THEIR ROWS OUT without a
+      word: the subject may see them and does not. Look at it before you trust the answer to
+      be complete. Your own ids: give the names one. Library ordinals: open the ``Store``
+      again, which numbers every name in its index.
     * ``space``: the name of your id space, or ``None`` for library ordinals.
     * ``scope``: for library ordinals, the map, store, type and generation they belong to;
       otherwise ``None``.
@@ -309,7 +313,7 @@ def resolve_lookup(names: Iterable[str], source: IdSource, codec: Codec, *,
     """Turn an answer made of names into a ``BitmapLookup``.
 
     ``names`` are the allowed names, ``excluded`` those refused although ``covers_all`` is set.
-    An allowed name without an id is listed in ``unmapped``. An EXCLUDED name without an id
+    An allowed name without an id is only listed in ``unmapped``. An EXCLUDED name without an id
     raises: left out, it would be shown to someone who may not see it. Two names with one id
     raise too, since one would get the other's answer.
     """
@@ -329,9 +333,14 @@ def resolve_lookup(names: Iterable[str], source: IdSource, codec: Codec, *,
         value = resolved.ids.get(name)
         if value is None:
             if name in refused:
-                raise ValueError(f'excluded name {name!r} has no id. A result that leaves it '
-                                 'out would allow it. Give it an id, or remove the tuples that '
-                                 'mention it')
+                raise ValueError(
+                    f'excluded name {name!r} has no id. A result that leaves it out would '
+                    'allow it. ' + (
+                        'Give it an id, or remove the tuples that mention it'
+                        if resolved.scope is None else
+                        "The ids are the library's own numbers: open the Store again on a "
+                        'connection that can write, which gives every name in its index a '
+                        'number'))
             unmapped.append(name)
             continue
         number = _checked_id(value, name)

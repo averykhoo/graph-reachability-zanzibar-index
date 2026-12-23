@@ -28,6 +28,9 @@ counts are SQLite's; PostgreSQL was red too, except where noted.
 * S12 Q ``covers_all`` ignored -> ``20 failed, 80 passed``
 * S13 replaced by S23
 * S14 L an excluded name without an id only listed -> ``4 failed, 96 passed``, ``DID NOT RAISE``
+* X1 L its refusal always gives the advice for the caller's own ids / always the one for library
+  ordinals (with ``test_tk318_lookup_bitmap.py``, control ``16 passed``) -> ``3 failed`` /
+  ``2 failed``, ``Regex pattern did not match``
 * S15 L two names on one id accepted -> ``2 failed, 98 passed``
 * S16 L generation read by its own statement -> ``2 failed, 98 passed``, ``assert 2 == 1``
 * S17 L the whole list to the resolver -> ``1 failed, 99 passed``, ``[25, 25, 25] == [10, 10, 5]``
@@ -480,7 +483,7 @@ def test_library_ids_read_ids_and_generation_in_one_statement(engine):
 
 def test_library_ids_refuse_an_excluded_name_without_an_ordinal(conn):
     source = LibraryIds(conn, ID_MAP, store_id='s', entity_type='ticket')
-    with pytest.raises(ValueError, match="excluded name 'ghost' has no id"):
+    with pytest.raises(ValueError, match="excluded name 'ghost' has no id.*open the Store again"):
         resolve_lookup([], source, RoaringSets, covers_all=True, excluded=['T-1', 'ghost'])
 
 
@@ -514,8 +517,8 @@ def test_caller_ids(ops):
 
 @pytest.mark.parametrize('table, error, match', [
     ({'a': 1, 'b': 1}, ValueError, "'a' and 'b' have the same id 1"),
-    ({'a': 1}, ValueError, "excluded name 'b' has no id"),
-    ({'a': 1, 'b': None}, ValueError, "excluded name 'b' has no id"),
+    ({'a': 1}, ValueError, "excluded name 'b' has no id.* Give it an id, or remove"),
+    ({'a': 1, 'b': None}, ValueError, "excluded name 'b' has no id.* Give it an id, or remove"),
     ({'a': -1, 'b': 1}, ValueError, 'out of range'),
     ({'a': 2**32, 'b': 1}, ValueError, 'out of range'),
     ({'a': True, 'b': 2}, TypeError, 'must be an integer'),

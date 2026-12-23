@@ -275,8 +275,12 @@ def try_row_write_lock(session: Session, lock_select, lock_update, *,
     write lock held, after False too: end the transaction. ``shared`` is exclusive there.
 
     Nothing is flushed first, since a flush can wait for a lock. An error that is not "busy"
-    (a read-only server or file) is raised. Not covered: an engine whose ``begin`` listener
-    sends ``BEGIN IMMEDIATE`` takes the lock, and waits for it, before this is asked.
+    (a read-only server or file) is raised.
+
+    Two waits are not covered. On PostgreSQL only a lock on the ROW is skipped: a lock on the
+    whole table (``ALTER TABLE``, ``LOCK TABLE``) still blocks this call, for ever unless
+    ``lock_timeout`` is set. On SQLite an engine whose ``begin`` listener sends
+    ``BEGIN IMMEDIATE`` takes the lock, and waits for it, before this is asked.
 
     A connection in autocommit mode is refused with ``WriteLockUnsafe`` once it was asked: it
     drops the lock at the end of the statement that takes it."""
@@ -368,6 +372,12 @@ def side_session(session: Session) -> Iterator[Session | None]:
     interrupt ends it. It runs at READ COMMITTED whatever the engine's default is, and has no
     listeners of the caller's session. It does not see the caller's uncommitted rows, and a
     lock the caller holds blocks it, for ever on PostgreSQL: use ``try_row_write_lock``.
+
+    It takes a connection of its own from the pool, a second one while the caller's transaction
+    is open. When the pool has none free, the first statement in the block waits for the
+    engine's ``pool_timeout`` (30 seconds unless set) and then raises SQLAlchemy's
+    ``TimeoutError``. Threads that each hold one connection and wait here for another can use a
+    small pool up between them, so size it for two per thread.
 
     What the caller set on its own connection (``search_path``, ``SET ROLE``, row-security
     settings) does not carry over: such settings belong on the engine."""

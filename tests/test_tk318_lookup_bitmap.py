@@ -557,7 +557,7 @@ def test_names_an_older_version_wrote_are_caught_at_the_next_open(session, monke
     before = _numbers(session, 's')
     ask = {'object_type': 'doc', 'relation': 'viewer'}
     assert store.lookup_bitmap('user:amy', **ask).unmapped == ('2',)
-    with pytest.raises(ValueError, match="excluded name 'bob' has no id"):
+    with pytest.raises(ValueError, match="excluded name 'bob' has no id.*open the Store again"):
         store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
     store, generation = Store(session, 's'), _generation(session, 's')
     after = _numbers(session, 's')

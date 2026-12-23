@@ -1553,8 +1553,10 @@ class WildcardIndex:
         ``lookup`` for one ``(object_type, relation)``.
 
         The integers are the library's own unless ``ids`` says otherwise; ``ops`` is the set
-        implementation that writes the bytes. Like every read here it refuses no undeclared
-        name: the answer is then empty. ``watermark`` is only passed on to the answer."""
+        implementation that writes the bytes. An allowed name without an integer is only listed
+        in ``unmapped``: a filter that ignores it leaves that row out. Like every read here it
+        refuses no undeclared name: the answer is then empty. ``watermark`` is only passed on
+        to the answer."""
         require_id_source('lookup_bitmap', ids)
         names, everything = self._forward_names(_norm_pred(subject_predicate), subject_type,
                                                 subject_name, object_type, relation)

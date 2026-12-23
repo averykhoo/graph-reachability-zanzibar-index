@@ -234,11 +234,19 @@ def snapshot_read(session: Session) -> Iterator[Session]:
 
     Yields a session of our own on ``session``'s engine: ``REPEATABLE READ, READ ONLY`` on
     PostgreSQL, an explicit ``BEGIN`` on SQLite. The state is fixed by the first statement.
-    Writes are refused, and nothing is ever committed. ``session`` is not touched: its
-    transaction stays as it was, and its uncommitted writes are NOT seen. While that
-    transaction is open, the two hold two pooled connections. As in ``side_session``, settings
-    made on the caller's own connection do not carry over. On a SQLite file without WAL a
-    writer's commit waits for the read to end.
+    Writes are refused, and nothing is ever committed. On SQLite the refusal goes by how the
+    statement starts, so raw text such as ``WITH ... INSERT`` or ``PRAGMA user_version = 1``
+    gets past it: it holds the write lock until the block ends, and is then rolled back. A
+    PRAGMA that sets the connection (``cache_size``) outlives the block.
+
+    ``session`` is not touched: its transaction stays as it was, and its uncommitted writes are
+    NOT seen. While that transaction is open, the two hold two pooled connections. As in
+    ``side_session``, settings made on the caller's own connection do not carry over.
+
+    On a SQLite file without WAL a writer's commit waits for the read to end. On an engine
+    whose ``begin`` listener sends ``BEGIN IMMEDIATE`` this read takes SQLite's write lock: it
+    waits for the writer before it (``database is locked`` once the busy timeout is over), and
+    holds up the next one.
 
     SQLite in memory has one connection and no other writer, so ``session`` itself is yielded
     there. (A shared-cache memory database does have others. That is seen in the engine's URL

@@ -237,10 +237,11 @@ def rebuild_index(session: Session, source_store_id: str, *,
     ``Edge`` / ``ResidueRef`` / ``Residue`` / ``Node`` rows, run the same build as
     ``build_index``, then move the EXISTING cursor row to the watermark and clear its stall
     marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
-    ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor row is reused, not recreated, so other instances that hold it see
-    the rebuild after their next ``refresh()``. ``DeltaOutbox`` is left alone: its ids
-    are a consumer cursor domain (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it
-    is unsafe on SQLite), the old rows are drained, and the build appends above them.
+    ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor
+    row is reused, not recreated, so other instances that hold it see the rebuild after their
+    next ``refresh()``. ``DeltaOutbox`` is left alone: its ids are a consumer cursor domain
+    (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it is unsafe on SQLite),
+    the old rows are drained, and the build appends above them.
 
     **A rebuild that fails before its commit changes nothing**: the old index and its stall
     marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a

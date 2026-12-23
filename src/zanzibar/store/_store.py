@@ -1300,7 +1300,9 @@ class Store:
 
         The subject is written as in ``lookup``. The integers are the library's own unless
         ``ids`` is a ``BitmapIds``, which turns names into yours. Read ``BitmapLookup`` before
-        you use ``.bitmap()`` directly: under ``covers_all`` it is not the whole answer.
+        you use ``.bitmap()`` directly: under ``covers_all`` it is not the whole answer. Look at
+        ``.unmapped`` too: it lists allowed names that have no integer, and a filter that
+        ignores it leaves their rows out.
 
         ``at_least``, a stalled index and an undeclared type or relation behave as in
         ``lookup``. The answer's ``watermark`` is a log id it is at least as new as. A store

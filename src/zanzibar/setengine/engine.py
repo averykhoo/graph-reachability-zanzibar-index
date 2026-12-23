@@ -2148,8 +2148,9 @@ class SetEngine:
         (``Store.lookup_bitmap`` is the same question to the graph index).
 
         This engine keeps no numbers of its own that would survive it, so ``ids`` is required:
-        a ``BitmapIds`` for yours, or a ``LibraryIds`` over a library map table. Computed anew
-        on every call."""
+        a ``BitmapIds`` for yours, or a ``LibraryIds`` over a library map table. An allowed name
+        without a number is only listed in ``unmapped``: a filter that ignores it leaves that
+        row out. Computed anew on every call."""
         require_id_source('lookup_bitmap', ids, optional=False)
         refuse_undeclared_object(self._declared, 'lookup_bitmap', object_type, relation)
         res = self.filter_result(self.lookup(subject_predicate, subject_type, subject_name),
