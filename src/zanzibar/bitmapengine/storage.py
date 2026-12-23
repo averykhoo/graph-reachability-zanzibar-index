@@ -1,0 +1,732 @@
+"""
+The bitmap engine's storage layer (TK-332, design stage 1): ``BitmapStore``.
+
+It owns the ``zanzibar_bm_*`` tables of one store and nothing else: per-type never-reused
+entity ordinals with mention counts, the two L0 adjacency tables (subject to objects and
+object to subjects) with star flags, transactional add and remove of ONE raw tuple,
+``rebuild()`` from ``RelationTuple``, and the invariant checker. It does no admission
+and writes no ``RelationTuple`` (``BitmapEngine`` does both, through a ``SetEngine``).
+
+Honest limits of this layer (see the package docstring for the API):
+
+* Every statement is Core SQL on ``Model.__table__`` and never an ORM object, so the
+  session's identity map cannot go stale. The CALLER owns the transaction; nothing here
+  commits.
+* A write reads the WHOLE stored bitmap of the two keys it touches and writes back only the
+  rows whose bytes changed. Segments keep a bit flip from rewriting a large blob; they do
+  not keep it from READING one. A 300k-object marker family costs one read of its blob per
+  write (design 4.2 expected this; it is measured nowhere yet).
+* No lock row, no isolation handling, no epoch-validated reads: one writer per store is
+  the caller's job in this round.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections import defaultdict
+from collections.abc import Iterable
+from typing import Any, NamedTuple, cast
+
+from sqlalchemy import and_, delete, func, insert, select, update
+from sqlmodel import Session, col
+from sqlmodel import select as sm_select
+
+from zanzibar.setengine.models import RelationTuple
+from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
+from .models import STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
+
+FORMAT_VERSION = 1
+ENCODING = 'roaring-portable'
+
+# A bitmap whose whole serialization is at most this many bytes lives in ONE row; a larger
+# one is split into one row per roaring container (design 4.2: about 8 KB).
+SEGMENT_THRESHOLD = 8192
+
+# Roaring is uint32. The very top value is never allocated, so ``next_ordinal`` is a uint32
+# even for a full type (the evaluator borrows it for a subject that has no entity row).
+MAX_ORDINAL = 0xFFFFFFFE
+
+_FINGERPRINT_MOD = 1 << 256
+
+_IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
+_INSERT_CHUNK = 5000
+
+
+def _table(model) -> Any:
+    """The Core table of a model (SQLModel does not declare the attribute to a type checker)."""
+    return model.__table__
+
+
+def tuple_digest(s_pred: str, s_type: str, s_name: str, relation: str, o_type: str,
+                 o_name: str) -> int:
+    """One raw tuple as a 256-bit number. A store's fingerprint is the SUM of its tuples'
+    digests modulo 2**256: independent of order and history, and an add or a remove moves
+    it without reading any other tuple."""
+    text = repr((s_pred, s_type, s_name, relation, o_type, o_name))
+    return int.from_bytes(hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest(), 'big')
+
+
+def _hex(value: int) -> str:
+    return f'{value % _FINGERPRINT_MOD:064x}'
+
+
+class Row(NamedTuple):
+    """One logical bitmap row as the evaluator sees it. ``bitmap`` is a FRESH mutable set
+    of the engine's ``SetOps`` kind (the caller may mutate it); ``star`` is the star flag.
+    A key with no stored row reads as an empty bitmap and ``star=False``."""
+    bitmap: Any
+    star: bool
+
+
+class _Family:
+    """One L0 table and the order of its five key columns (after ``store_id``)."""
+
+    def __init__(self, label: str, model, key_cols: tuple[str, ...]):
+        self.label = label
+        self.model = model
+        self.table = _table(model)
+        self.key_cols = key_cols
+
+
+SUBJ = _Family('subj', BmSubj, ('obj_type', 'relation', 'subj_type', 'subj_pred', 'subj_ord'))
+OBJ = _Family('obj', BmObj, ('obj_type', 'relation', 'obj_ord', 'subj_type', 'subj_pred'))
+
+Key = tuple[Any, Any, Any, Any, Any]
+Stored = dict[int, tuple[bool, bytes]]          # seg -> (star, blob)
+
+
+def _encode(ops: SetOps, values: list[int]) -> bytes:
+    """Bytes of a bitmap built FRESH from a sorted list: the container choices are then a
+    function of the content alone, whatever add/remove history produced it."""
+    return ops.serialize(ops.new(values))
+
+
+def _portable_size(values: list[int]) -> int:
+    """Bytes of the portable roaring serialization of the sorted ``values`` WITHOUT run
+    containers (array up to 4096 values per block, else an 8 KB bitset). It is computed
+    from the values, not from ``ops.serialize``, so the whole-versus-segments choice is
+    the same under every ``SetOps`` (roaring may pick run containers, ``PySets`` never
+    does)."""
+    size = 8
+    count = 0
+    block = -1
+    for v in values:
+        if v >> 16 != block:
+            if count:
+                size += 8 + (8192 if count > 4096 else 2 * count)
+            block, count = v >> 16, 0
+        count += 1
+    if count:
+        size += 8 + (8192 if count > 4096 else 2 * count)
+    return size
+
+
+Plan = dict[int, tuple[bool, list[int]]]        # seg -> (star, sorted values in the row)
+
+
+def _plan(values: list[int], star: bool, threshold: int) -> Plan:
+    """The ONE canonical stored form of a logical bitmap, as values.
+
+    Nothing stored: no values and no star. Whole: one ``seg == WHOLE`` row when the
+    no-run portable size of ALL values is at most ``threshold`` bytes. Otherwise one row
+    per high 16 bits (``seg = value >> 16``) holding that block's values, with the star
+    flag on the lowest ``seg`` only."""
+    if not values and not star:
+        return {}
+    if not values or _portable_size(values) <= threshold:      # star-only is always whole
+        return {WHOLE: (star, list(values))}
+    blocks: dict[int, list[int]] = {}
+    for v in values:                                # ``values`` is sorted
+        blocks.setdefault(v >> 16, []).append(v)
+    return {seg: (star and i == 0, blocks[seg]) for i, seg in enumerate(sorted(blocks))}
+
+
+def _layout(ops: SetOps, values: list[int], star: bool, threshold: int) -> Stored:
+    """``_plan`` with each row's values encoded (bytes are canonical per ``SetOps``)."""
+    return {seg: (flag, _encode(ops, vals))
+            for seg, (flag, vals) in _plan(values, star, threshold).items()}
+
+
+class BitmapStore:
+    """The L0 view of one store. ``session`` is the caller's, ``ops`` the ``SetOps`` used
+    for every bitmap; ``segment_threshold`` is the whole-versus-segments cut in bytes
+    (a test hook: the default is the design's)."""
+
+    def __init__(self, session: Session, store_id: str, ops: SetOps = DEFAULT_SETOPS, *,
+                 segment_threshold: int = SEGMENT_THRESHOLD):
+        self.session = session
+        self.store_id = store_id
+        self.ops = ops
+        self.segment_threshold = segment_threshold
+
+    # ------------------------------------------------------------------ #
+    # Open, epoch
+    # ------------------------------------------------------------------ #
+
+    def open(self) -> bool:
+        """Make the view usable: REBUILD it from ``RelationTuple`` if the store has no
+        ``zanzibar_bm_store`` row, or one of a different format or encoding, or one whose
+        fingerprint is not that of the stored tuples (they were changed by something that
+        does not maintain this view). Returns True when it rebuilt. Reads every tuple of the
+        store. A matching fingerprint says the view was built from these tuples, not that
+        its bitmaps are intact: ``check_invariants`` audits those."""
+        self.session.flush()            # the tuples of a Session(autoflush=False) too
+        t = _table(BmStore)
+        row = self.session.execute(
+            select(t.c.format_version, t.c.encoding, t.c.fingerprint)
+            .where(t.c.store_id == self.store_id)).first()
+        if (row is None or row.format_version != FORMAT_VERSION or row.encoding != ENCODING
+                or row.fingerprint != self._truth_fingerprint()):
+            self.rebuild()
+            return True
+        return False
+
+    def fingerprint(self) -> str | None:
+        """Which set of tuples the view holds, or None when there is no view: it was never
+        opened, or the transaction that created it was rolled back."""
+        t = _table(BmStore)
+        return self.session.execute(
+            select(t.c.fingerprint).where(t.c.store_id == self.store_id)).scalar()
+
+    def _truth_fingerprint(self) -> str:
+        """The fingerprint of ``RelationTuple`` as it is now (reads every tuple)."""
+        t = _table(RelationTuple)
+        rows = self.session.execute(
+            select(t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                   t.c.object_type, t.c.object_name).where(t.c.store_id == self.store_id))
+        return _hex(sum(tuple_digest(*r) for r in rows))
+
+    def epoch(self) -> int | None:
+        """The store's write epoch, or None when the view was never opened."""
+        t = _table(BmStore)
+        return self.session.execute(
+            select(t.c.epoch).where(t.c.store_id == self.store_id)).scalar()
+
+    def generation(self) -> int | None:
+        """How many times the ordinals were (re)allocated: bumped by ``rebuild()`` only."""
+        t = _table(BmStore)
+        return self.session.execute(
+            select(t.c.generation).where(t.c.store_id == self.store_id)).scalar()
+
+    def _advance(self, digest: int) -> None:
+        """Record one applied write: epoch + 1, and the fingerprint moved by ``digest``."""
+        t = _table(BmStore)
+        old = self.fingerprint()
+        if old is None:
+            raise RuntimeError(f'store {self.store_id!r} has no bitmap view: open() it first')
+        self.session.execute(update(t).where(t.c.store_id == self.store_id)
+                             .values(epoch=t.c.epoch + 1,
+                                     fingerprint=_hex(int(old, 16) + digest)))
+
+    # ------------------------------------------------------------------ #
+    # Entities
+    # ------------------------------------------------------------------ #
+
+    def ordinal(self, entity_type: str, name: str) -> int | None:
+        """The ordinal of ``entity_type:name``; ``STAR`` for ``'*'``; None if it has no
+        entity row (never mentioned). A ghost (mentions 0) still has its ordinal."""
+        if name == '*':
+            return STAR
+        t = _table(BmEntity)
+        return self.session.execute(
+            select(t.c.ordinal).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                                      t.c.name == name)).scalar()
+
+    def ordinals(self, entity_type: str, names: Iterable[str]) -> dict[str, int]:
+        """IN read: name to ordinal for the names that have an entity row."""
+        t = _table(BmEntity)
+        wanted = sorted(set(names))
+        out: dict[str, int] = {}
+        for i in range(0, len(wanted), _IN_CHUNK):
+            q = select(t.c.name, t.c.ordinal).where(
+                t.c.store_id == self.store_id, t.c.type == entity_type,
+                t.c.name.in_(wanted[i:i + _IN_CHUNK]))
+            out.update((r.name, r.ordinal) for r in self.session.execute(q))
+        return out
+
+    def names(self, entity_type: str, ordinals: Iterable[int]) -> dict[int, str]:
+        """IN read: ordinal to name for the ordinals that have an entity row."""
+        t = _table(BmEntity)
+        wanted = sorted(set(ordinals))
+        out: dict[int, str] = {}
+        for i in range(0, len(wanted), _IN_CHUNK):
+            q = select(t.c.ordinal, t.c.name).where(
+                t.c.store_id == self.store_id, t.c.type == entity_type,
+                t.c.ordinal.in_(wanted[i:i + _IN_CHUNK]))
+            out.update((r.ordinal, r.name) for r in self.session.execute(q))
+        return out
+
+    def mentions(self, entity_type: str, name: str) -> int:
+        """How many stored tuples mention the entity (0 for a ghost or an unknown name)."""
+        t = _table(BmEntity)
+        return self.session.execute(
+            select(t.c.mentions).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                                       t.c.name == name)).scalar() or 0
+
+    def population(self, entity_type: str):
+        """``POP[T]``: the bitmap of ordinals of ``entity_type`` with ``mentions > 0``."""
+        t = _table(BmEntity)
+        rows = self.session.execute(
+            select(t.c.ordinal).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                                      t.c.mentions > 0))
+        return self.ops.new(sorted(r.ordinal for r in rows))
+
+    def next_ordinal(self, entity_type: str) -> int:
+        """The ordinal the next new entity of the type would get."""
+        t = _table(BmEntity)
+        top = self.session.execute(
+            select(func.max(t.c.ordinal)).where(t.c.store_id == self.store_id,
+                                                t.c.type == entity_type)).scalar()
+        return 0 if top is None else top + 1
+
+    def nonces(self, entity_type: str, ordinals: Iterable[int]) -> dict[int, int]:
+        """IN read: ordinal to allocation nonce, for the ordinals that have an entity row."""
+        t = _table(BmEntity)
+        wanted = sorted(set(ordinals))
+        out: dict[int, int] = {}
+        for i in range(0, len(wanted), _IN_CHUNK):
+            q = select(t.c.ordinal, t.c.nonce).where(
+                t.c.store_id == self.store_id, t.c.type == entity_type,
+                t.c.ordinal.in_(wanted[i:i + _IN_CHUNK]))
+            out.update((r.ordinal, r.nonce) for r in self.session.execute(q))
+        return out
+
+    def _require_room(self, new: dict[str, set[str]]) -> None:
+        """Refuse, before anything is written, names that would run a type out of ordinals."""
+        for entity_type, names in new.items():
+            if self.next_ordinal(entity_type) + len(names) - 1 > MAX_ORDINAL:
+                raise OverflowError(f'entity type {entity_type!r} has used all its ordinals '
+                                    f'(0 to {MAX_ORDINAL}); rebuild() compacts them')
+
+    def _acquire(self, entity_type: str, name: str) -> int:
+        """+1 mention; allocate the next ordinal of the type if the name is new."""
+        t = _table(BmEntity)
+        found = self.session.execute(
+            select(t.c.ordinal).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                                      t.c.name == name)).scalar()
+        if found is not None:
+            self.session.execute(update(t).where(
+                t.c.store_id == self.store_id, t.c.type == entity_type, t.c.name == name)
+                .values(mentions=t.c.mentions + 1))
+            return found
+        new = self.next_ordinal(entity_type)
+        self.session.execute(insert(t).values(store_id=self.store_id, type=entity_type,
+                                              name=name, ordinal=new, mentions=1,
+                                              nonce=secrets.randbits(63)))
+        return new
+
+    def _release(self, entity_type: str, name: str) -> None:
+        """-1 mention. The row stays at 0 (a ghost) so its ordinal is never reused."""
+        t = _table(BmEntity)
+        got = self.session.execute(
+            update(t).where(t.c.store_id == self.store_id, t.c.type == entity_type,
+                            t.c.name == name, t.c.mentions > 0)
+            .values(mentions=t.c.mentions - 1))
+        if cast(Any, got).rowcount != 1:
+            raise RuntimeError(f'releasing a mention of {entity_type}:{name}, which has none: '
+                               f'the view is corrupt, rebuild() it')
+
+    # ------------------------------------------------------------------ #
+    # Bitmap groups: read, canonical write
+    # ------------------------------------------------------------------ #
+
+    def _cond(self, fam: _Family, fixed: dict[str, Any]):
+        t = fam.table
+        return and_(t.c.store_id == self.store_id, *[t.c[c] == v for c, v in fixed.items()])
+
+    def _load(self, fam: _Family, key: Key) -> Stored:
+        t = fam.table
+        rows = self.session.execute(
+            select(t.c.seg, t.c.star, t.c.blob).where(
+                self._cond(fam, dict(zip(fam.key_cols, key, strict=True)))))
+        return {r.seg: (bool(r.star), bytes(r.blob)) for r in rows}
+
+    def _decode(self, stored: Stored) -> tuple[Any, bool]:
+        bitmap = self.ops.new()
+        star = False
+        for seg in sorted(stored):
+            flag, blob = stored[seg]
+            self.ops.update(bitmap, self.ops.deserialize(blob))
+            star = star or flag
+        return bitmap, star
+
+    def _store_group(self, fam: _Family, key: Key, existing: Stored, bitmap: Any,
+                     star: bool) -> None:
+        """Write the canonical layout of (bitmap, star), changing only the rows whose bytes
+        differ from ``existing``; an emptied group leaves no row."""
+        desired = _layout(self.ops, sorted(bitmap), star, self.segment_threshold)
+        t = fam.table
+        base = self._cond(fam, dict(zip(fam.key_cols, key, strict=True)))
+        for seg in existing:
+            if seg not in desired:
+                self.session.execute(delete(t).where(base, t.c.seg == seg))
+        for seg, (flag, blob) in desired.items():
+            if seg not in existing:
+                self.session.execute(insert(t).values(
+                    store_id=self.store_id, **dict(zip(fam.key_cols, key, strict=True)), seg=seg,
+                    star=flag, blob=blob))
+            elif existing[seg] != (flag, blob):
+                self.session.execute(update(t).where(base, t.c.seg == seg)
+                                     .values(star=flag, blob=blob))
+
+    def _scan(self, fam: _Family, fixed: dict[str, Any], in_col: str | None = None,
+              in_values: Iterable[Any] | None = None) -> dict[tuple, Row]:
+        """Rows whose key matches ``fixed`` (and, if given, ``in_col`` in ``in_values``),
+        keyed by the key columns that are NOT fixed, in key order."""
+        t = fam.table
+        free = [c for c in fam.key_cols if c not in fixed]
+        chunks: list[list[Any] | None]
+        if in_col is None:
+            chunks = [None]
+        else:
+            wanted = sorted(set(in_values or ()))
+            chunks = [wanted[i:i + _IN_CHUNK] for i in range(0, len(wanted), _IN_CHUNK)]
+        acc: dict[tuple, list] = {}
+        order = [t.c[c] for c in fam.key_cols]
+        for chunk in chunks:
+            cond = self._cond(fam, fixed)
+            if chunk is not None:
+                cond = and_(cond, t.c[in_col].in_(chunk))
+            q = select(*order, t.c.seg, t.c.star, t.c.blob).where(cond).order_by(*order, t.c.seg)
+            for r in self.session.execute(q):
+                full = dict(zip(fam.key_cols, r[:len(fam.key_cols)], strict=True))
+                k = tuple(full[c] for c in free)
+                ent = acc.get(k)
+                if ent is None:
+                    ent = acc[k] = [self.ops.new(), False]
+                self.ops.update(ent[0], self.ops.deserialize(bytes(r.blob)))
+                ent[1] = ent[1] or bool(r.star)
+        return {k: Row(v[0], v[1]) for k, v in acc.items()}
+
+    # ------------------------------------------------------------------ #
+    # The internal read API (what the evaluator uses; see the package docstring)
+    # ------------------------------------------------------------------ #
+
+    def subj_row(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                 subj_ord: int) -> Row:
+        """Single row, subject side: the objects of ``obj_type`` that the subject holds
+        ``relation`` on. ``subj_ord=STAR`` is the STAR ROW, shared by every subject of the
+        shape (``subj_type:*``). ``star`` = the object ``obj_type:*`` is named."""
+        key = (obj_type, relation, subj_type, subj_pred, subj_ord)
+        return Row(*self._decode(self._load(SUBJ, key)))
+
+    def obj_row(self, obj_type: str, relation: str, obj_ord: int, subj_type: str,
+                subj_pred: str) -> Row:
+        """Single row, object side: the subjects of shape ``(subj_type, subj_pred)`` named
+        on ``obj_type:<obj_ord>#relation``. ``obj_ord=STAR`` is the row of ``obj_type:*``.
+        ``star`` = the subject ``subj_type:*`` is named."""
+        key = (obj_type, relation, obj_ord, subj_type, subj_pred)
+        return Row(*self._decode(self._load(OBJ, key)))
+
+    def subj_rows(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                  subj_ords: Iterable[int] | None = None) -> dict[int, Row]:
+        """Range or IN read over many bound subjects of one shape under one relation key,
+        keyed by ``subj_ord`` (``STAR`` included). ``subj_ords=None`` is the range scan of
+        every stored subject of the shape; a list is one IN read (only stored keys are
+        returned, so an absent subject is absent from the dict, not an empty Row)."""
+        fixed = {'obj_type': obj_type, 'relation': relation, 'subj_type': subj_type,
+                 'subj_pred': subj_pred}
+        got = self._scan(SUBJ, fixed, None if subj_ords is None else 'subj_ord', subj_ords)
+        return {k[0]: row for k, row in got.items()}
+
+    def obj_rows(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                 obj_ords: Iterable[int] | None = None) -> dict[int, Row]:
+        """Range or IN read over many bound objects (``obj_ord``, ``STAR`` included) under
+        one relation key, for one subject shape. This is "the children of ANY parent under
+        a tupleset" when ``obj_ords`` is None."""
+        fixed = {'obj_type': obj_type, 'relation': relation, 'subj_type': subj_type,
+                 'subj_pred': subj_pred}
+        got = self._scan(OBJ, fixed, None if obj_ords is None else 'obj_ord', obj_ords)
+        return {k[0]: row for k, row in got.items()}
+
+    def obj_shapes(self, obj_type: str, relation: str, obj_ord: int
+                   ) -> dict[tuple[str, str], Row]:
+        """Everything granted on one object key, by subject shape ``(subj_type,
+        subj_pred)``: "the usersets stored at this leaf" is the entries whose predicate is
+        not ``'...'``."""
+        got = self._scan(OBJ, {'obj_type': obj_type, 'relation': relation, 'obj_ord': obj_ord})
+        return dict(got)
+
+    # ------------------------------------------------------------------ #
+    # Writes
+    # ------------------------------------------------------------------ #
+
+    def _present(self, s_pred, s_type, s_name, relation, o_type, o_name) -> bool:
+        s_ord = self.ordinal(s_type, s_name)
+        o_ord = self.ordinal(o_type, o_name)
+        if s_ord is None or o_ord is None:
+            return False
+        row = self.subj_row(o_type, relation, s_type, s_pred, s_ord)
+        return row.star if o_ord == STAR else o_ord in row.bitmap
+
+    def has(self, s_pred, s_type, s_name, relation, o_type, o_name) -> bool:
+        """Is the raw tuple in L0 (read from the subject-side table)?"""
+        return self._present(s_pred, s_type, s_name, relation, o_type, o_name)
+
+    def apply_add(self, s_pred: str, s_type: str, s_name: str, relation: str,
+                  o_type: str, o_name: str) -> bool:
+        """Add one raw tuple to L0. True if applied; False, with NOTHING changed (no
+        count, no row, no epoch), when it is already there. ``s_pred`` is ``'...'`` for a
+        bare entity. No admission, no ``RelationTuple`` write."""
+        ends = {(t, n): self.ordinal(t, n) for t, n in ((s_type, s_name), (o_type, o_name))}
+        if None not in ends.values():
+            if self._present(s_pred, s_type, s_name, relation, o_type, o_name):
+                return False
+        else:
+            new: dict[str, set[str]] = {}
+            for (t, n), ordinal in ends.items():
+                if ordinal is None:
+                    new.setdefault(t, set()).add(n)
+            self._require_room(new)
+        s_ord = STAR if s_name == '*' else self._acquire(s_type, s_name)
+        o_ord = STAR if o_name == '*' else self._acquire(o_type, o_name)
+        self._flip(SUBJ, (o_type, relation, s_type, s_pred, s_ord), o_ord, add=True)
+        self._flip(OBJ, (o_type, relation, o_ord, s_type, s_pred), s_ord, add=True)
+        self._advance(tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name))
+        return True
+
+    def apply_remove(self, s_pred: str, s_type: str, s_name: str, relation: str,
+                     o_type: str, o_name: str) -> bool:
+        """Remove one raw tuple from L0. True if applied; False, with nothing changed,
+        when it is not there. Entity rows stay (ghosts) so ordinals are never reused."""
+        if not self._present(s_pred, s_type, s_name, relation, o_type, o_name):
+            return False
+        s_ord = self.ordinal(s_type, s_name)
+        o_ord = self.ordinal(o_type, o_name)
+        assert s_ord is not None and o_ord is not None
+        self._flip(SUBJ, (o_type, relation, s_type, s_pred, s_ord), o_ord, add=False)
+        self._flip(OBJ, (o_type, relation, o_ord, s_type, s_pred), s_ord, add=False)
+        if s_name != '*':
+            self._release(s_type, s_name)
+        if o_name != '*':
+            self._release(o_type, o_name)
+        self._advance(-tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name))
+        return True
+
+    def _flip(self, fam: _Family, key: Key, member: int, *, add: bool) -> None:
+        """Set or clear one member of a group: ``member == STAR`` flips the star flag,
+        anything else one bit."""
+        existing = self._load(fam, key)
+        bitmap, star = self._decode(existing)
+        if member == STAR:
+            star = add
+        elif add:
+            bitmap.add(member)
+        else:
+            bitmap.discard(member)
+        self._store_group(fam, key, existing, bitmap, star)
+
+    # ------------------------------------------------------------------ #
+    # Rebuild
+    # ------------------------------------------------------------------ #
+
+    def rebuild(self) -> None:
+        """Drop every ``zanzibar_bm_*`` row of the store and rebuild it from
+        ``RelationTuple`` in one pass: ordinals are allocated per type in first-mention
+        order over ``RelationTuple.id`` (subject before object within a tuple, the order an
+        incremental add acquires them), so ordinals are COMPACT, and a group is built in
+        memory and written once. Bumps the epoch."""
+        self.session.flush()            # the tuples of a Session(autoflush=False) too
+        sid = self.store_id
+        old_epoch = self.epoch()
+        for model in (BmSubj, BmObj, BmEntity):
+            self.session.execute(delete(_table(model)).where(_table(model).c.store_id == sid))
+        tuples = self.session.exec(
+            sm_select(RelationTuple).where(RelationTuple.store_id == sid)
+            .order_by(col(RelationTuple.id))).all()
+        ords: dict[str, dict[str, int]] = defaultdict(dict)
+        mentions: dict[tuple[str, str], int] = defaultdict(int)
+
+        def acquire(entity_type: str, name: str) -> int:
+            if name == '*':
+                return STAR
+            by_name = ords[entity_type]
+            if name not in by_name:
+                if len(by_name) > MAX_ORDINAL:
+                    raise OverflowError(f'entity type {entity_type!r} exceeds '
+                                        f'{MAX_ORDINAL + 1} ordinals')
+                by_name[name] = len(by_name)
+            mentions[(entity_type, name)] += 1
+            return by_name[name]
+
+        groups: dict[tuple[str, Key], list] = {}
+
+        def group(fam: _Family, key: Key) -> list:
+            g = groups.get((fam.label, key))
+            if g is None:
+                g = groups[(fam.label, key)] = [set(), False]
+            return g
+
+        total = 0
+        for row in tuples:
+            total += tuple_digest(row.subject_predicate, row.subject_type, row.subject_name,
+                                  row.relation, row.object_type, row.object_name)
+            s_ord = acquire(row.subject_type, row.subject_name)
+            o_ord = acquire(row.object_type, row.object_name)
+            gs = group(SUBJ, (row.object_type, row.relation, row.subject_type,
+                              row.subject_predicate, s_ord))
+            go = group(OBJ, (row.object_type, row.relation, o_ord, row.subject_type,
+                             row.subject_predicate))
+            if o_ord == STAR:
+                gs[1] = True
+            else:
+                gs[0].add(o_ord)
+            if s_ord == STAR:
+                go[1] = True
+            else:
+                go[0].add(s_ord)
+
+        nonce = secrets.randbits(63)
+        entity_rows = [dict(store_id=sid, type=t, name=n, ordinal=o, mentions=mentions[(t, n)],
+                            nonce=nonce)
+                       for t, by_name in ords.items() for n, o in by_name.items()]
+        self._bulk(_table(BmEntity), entity_rows)
+        fams = {SUBJ.label: SUBJ, OBJ.label: OBJ}
+        rows_by_table: dict[str, list[dict]] = {SUBJ.label: [], OBJ.label: []}
+        for (label, key), (members, star) in groups.items():
+            fam = fams[label]
+            for seg, (flag, blob) in _layout(self.ops, sorted(members), star,
+                                             self.segment_threshold).items():
+                rows_by_table[label].append(dict(
+                    store_id=sid, **dict(zip(fam.key_cols, key, strict=True)), seg=seg,
+                    star=flag, blob=blob))
+        self._bulk(SUBJ.table, rows_by_table[SUBJ.label])
+        self._bulk(OBJ.table, rows_by_table[OBJ.label])
+        t = _table(BmStore)
+        if old_epoch is None:
+            self.session.execute(insert(t).values(
+                store_id=sid, format_version=FORMAT_VERSION, encoding=ENCODING, epoch=1,
+                watermark=0, generation=1, fingerprint=_hex(total)))
+        else:
+            self.session.execute(update(t).where(t.c.store_id == sid).values(
+                format_version=FORMAT_VERSION, encoding=ENCODING, epoch=t.c.epoch + 1,
+                generation=t.c.generation + 1, fingerprint=_hex(total)))
+
+    def _bulk(self, table, rows: list[dict]) -> None:
+        for i in range(0, len(rows), _INSERT_CHUNK):
+            self.session.execute(insert(table), rows[i:i + _INSERT_CHUNK])
+
+    # ------------------------------------------------------------------ #
+    # Invariants
+    # ------------------------------------------------------------------ #
+
+    def _load_all(self, fam: _Family) -> dict[Key, Stored]:
+        t = fam.table
+        order = [t.c[c] for c in fam.key_cols]
+        out: dict[Key, Stored] = {}
+        q = select(*order, t.c.seg, t.c.star, t.c.blob).where(
+            t.c.store_id == self.store_id).order_by(*order, t.c.seg)
+        for r in self.session.execute(q):
+            key = tuple(r[:len(fam.key_cols)])
+            out.setdefault(key, {})[r.seg] = (bool(r.star), bytes(r.blob))
+        return out
+
+    def check_invariants(self) -> None:
+        """Raise ``AssertionError`` on a violation of BI1 or BI4 (design 7.2), else return.
+
+        BI1: the stored fingerprint is that of ``RelationTuple``; both L0 tables decode to exactly the tuples of ``RelationTuple`` (so they are
+        exact transposes of each other), and every group is stored in its CANONICAL layout
+        (so a wrong container split, a misplaced star flag or a leftover empty row is caught;
+        the check compares VALUES per row, not bytes, so it holds across ``SetOps``).
+        BI4: every entity's ``mentions`` equals a recount of ``RelationTuple``; no stored
+        bitmap or key holds an ordinal with no entity row of that type; no entity row is
+        named ``'*'``. ``POP[T]`` is ``mentions > 0`` by construction, so BI4 pins
+        ``mentions``, the only stored input to it."""
+        problems: list[str] = []
+        sid = self.store_id
+        # Entities.
+        et = _table(BmEntity)
+        by_ord: dict[str, dict[int, str]] = defaultdict(dict)
+        stored_mentions: dict[tuple[str, str], int] = {}
+        for r in self.session.execute(select(et.c.type, et.c.name, et.c.ordinal, et.c.mentions)
+                                      .where(et.c.store_id == sid)):
+            by_ord[r.type][r.ordinal] = r.name
+            stored_mentions[(r.type, r.name)] = r.mentions
+            if r.name == '*':
+                problems.append(f"BI4: entity row for the star name: {r.type}:*")
+            if not 0 <= r.ordinal <= MAX_ORDINAL:
+                problems.append(f'BI4: ordinal out of uint32 range: {r.type}:{r.name}={r.ordinal}')
+        # Truth.
+        truth = set()
+        recount: dict[tuple[str, str], int] = defaultdict(int)
+        for row in self.session.exec(
+                sm_select(RelationTuple).where(RelationTuple.store_id == sid)).all():
+            truth.add((row.subject_predicate, row.subject_type, row.subject_name,
+                       row.relation, row.object_type, row.object_name))
+            for t, n in ((row.subject_type, row.subject_name), (row.object_type, row.object_name)):
+                if n != '*':
+                    recount[(t, n)] += 1
+        have_print, want_print = self.fingerprint(), _hex(sum(tuple_digest(*t) for t in truth))
+        if have_print != want_print:
+            problems.append(f'BI1: the fingerprint of the view is {have_print}, that of '
+                            f'RelationTuple is {want_print}')
+        # BI4: mentions.
+        for k in sorted(set(recount) | set(stored_mentions)):
+            want, have = recount.get(k, 0), stored_mentions.get(k)
+            if have is None:
+                problems.append(f'BI4: {k[0]}:{k[1]} is mentioned {want}x but has no entity row')
+            elif have != want:
+                problems.append(f'BI4: mentions of {k[0]}:{k[1]} is {have}, recount is {want}')
+
+        def name_of(entity_type: str, ord_: int, where: str) -> str | None:
+            if ord_ == STAR:
+                return '*'
+            n = by_ord.get(entity_type, {}).get(ord_)
+            if n is None:
+                problems.append(f'BI4: {where} holds ordinal {ord_} of type {entity_type!r} '
+                                f'with no entity row')
+            return n
+
+        # BI1 + BI4: decode both tables, compare with truth and with the canonical layout.
+        for fam in (SUBJ, OBJ):
+            decoded = set()
+            for key, stored in self._load_all(fam).items():
+                bitmap, star = self._decode(stored)
+                values = sorted(bitmap)
+                canon = _plan(values, star, self.segment_threshold)
+                held = {seg: (flag, sorted(self.ops.deserialize(blob)))
+                        for seg, (flag, blob) in stored.items()}
+                for seg, (_, vals) in held.items():
+                    # Independent of ``_plan``: a segment row holds only its own block.
+                    stray = [v for v in vals if seg != WHOLE and v >> 16 != seg]
+                    if stray:
+                        problems.append(f'BI1: {fam.label} {key} seg {seg} holds ordinal '
+                                        f'{stray[0]} of block {stray[0] >> 16}')
+                if canon != held:
+                    problems.append(
+                        f'BI1: {fam.label} {key} is not in canonical layout: stored '
+                        f'segs {sorted(held)}, canonical segs {sorted(canon)}'
+                        + ('' if sorted(held) != sorted(canon)
+                           else ' (same segs, different values or star flags)'))
+                where = f'{fam.label} {key}'
+                if fam is SUBJ:
+                    o_type, relation, s_type, s_pred, s_ord = key
+                    s_name = name_of(s_type, s_ord, where)
+                    for v in values:
+                        o_name = name_of(o_type, v, where)
+                        if s_name is not None and o_name is not None:
+                            decoded.add((s_pred, s_type, s_name, relation, o_type, o_name))
+                    if star and s_name is not None:
+                        decoded.add((s_pred, s_type, s_name, relation, o_type, '*'))
+                else:
+                    o_type, relation, o_ord, s_type, s_pred = key
+                    o_name = name_of(o_type, o_ord, where)
+                    for v in values:
+                        s_name = name_of(s_type, v, where)
+                        if s_name is not None and o_name is not None:
+                            decoded.add((s_pred, s_type, s_name, relation, o_type, o_name))
+                    if star and o_name is not None:
+                        decoded.add((s_pred, s_type, '*', relation, o_type, o_name))
+            missing, extra = sorted(truth - decoded), sorted(decoded - truth)
+            if missing:
+                problems.append(f'BI1: {fam.label} table is missing {len(missing)} tuple(s) '
+                                f'of RelationTuple, first {missing[0]}')
+            if extra:
+                problems.append(f'BI1: {fam.label} table holds {len(extra)} tuple(s) not in '
+                                f'RelationTuple, first {extra[0]}')
+        if problems:
+            shown = problems[:20]
+            more = f'\n... and {len(problems) - 20} more' if len(problems) > 20 else ''
+            raise AssertionError(f'{len(problems)} bitmap-store invariant violation(s):\n'
+                                 + '\n'.join(shown) + more)

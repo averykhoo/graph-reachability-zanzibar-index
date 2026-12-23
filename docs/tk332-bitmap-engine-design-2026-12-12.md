@@ -25,6 +25,13 @@ What I read first-hand: `src/zanzibar/setengine/memberset.py`, `setops.py`, `mod
 `schema/boolean.py`, `schema/rules.py`, `tests/test_matrix.py`, `tests/parity.py`, `store/_store.py`, `store/apply.py`.
 Anything said about those bodies is REASONED or UNVERIFIED and marked so.
 
+**Correction 2026-12-23 (run, attack round on stages 1 and 2).** Section 7.3 item 7 is wrong: the byte-level
+restoration property does NOT go red on an off-by-one container split. The wrong layout is self-consistent, so add
+then remove restores the same wrong bytes. What goes red is a check that a segment row holds only its own
+65,536-block, on ordinals that straddle the boundary: `storage.py::BitmapStore.check_invariants` and
+`tests/test_bitmap_storage.py::test_restoration_across_the_container_boundary`. Section 4.1 "never reused" also needs
+a limit: a rollback removes the entity row, and the ordinal goes to the next name (`models.py::BmEntity.nonce` detects it).
+
 ---
 
 ## 1. Verdict
