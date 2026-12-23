@@ -2,13 +2,13 @@
 type: Task
 id: TK-341
 title: 'SetEngine keeps a rolled-back write in memory: a retried add is lost, and a lost block ALLOWs after reopen'
-pri: LATER
+pri: NOW
 state: open
 deps: []
 source: session 2026-12-22a
 created: 2026-12-23
-moved: 2026-12-22a
-updated: 2026-12-22a
+moved: 2026-12-23a
+updated: 2026-12-23a
 ---
 
 SetEngine keeps a rolled-back write in memory: the retried write is lost.
@@ -36,3 +36,5 @@ since it decides the priority. Probe and context: branch `tk332-bitmap-engine`,
 ## Log
 
 - 2026-12-22a (claude-code/claude-opus-5-6): Repro script: docs/evidence/tk332-attack-2026-12-23/setengine-rollback.py on branch tk332-bitmap-engine. Its log read by the coordinator: retried block -> False; live ok -> False, reopened ok -> True.
+- 2026-12-23a (claude-code/cloud): Reachability settled first-hand: Store recovers (commit failure sync and async, KeyboardInterrupt); TupleSource fails open unless the caller refreshes, savepoint rollback included; SetEngine fails open. Fix 14bc365 on wt/tk341 (write journal). Independent verifier: 3,200 SQLite fuzz cases and the PostgreSQL runs clean, but two stale-ALLOW gaps: driver autocommit (a regression) and an undo that raises. Both sent back; not merged.
+- 2026-12-23a (claude-code/cloud): Owner picked this as NOW, 2026-12-23 (chat, "okay" to "Shall I make TK-341 the NOW task?").
