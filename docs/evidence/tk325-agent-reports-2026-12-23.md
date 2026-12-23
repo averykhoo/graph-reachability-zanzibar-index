@@ -1,5 +1,7 @@
 # TK-325: tenant benchmark checks
 
+FROZEN 2026-12-23 (session 2026-12-22a): agent reports as copied, never edited.
+
 Agent reports of session 2026-12-22a, copied from the ignored scratch folder on 2026-12-23 when the work moved
 to another machine. Each claim keeps its own label (run / read / reasoned). Paths under .scratch/ exist only on
 the first laptop. Status: two small blocking findings are open; see the last report.
