@@ -797,6 +797,37 @@ def test_store_refresh_brings_a_lost_engine_back(session):
     assert store.source.check(*OK) is True
 
 
+def test_a_lost_engines_dead_log_row_never_reaches_the_index(session):
+    """A duplicate add appends no row, so a pending one left over from the dead write would be
+    handed to the index as this write's. Without the clearing in ``_on_state_lost``:
+    ``AssertionError: the index applied a rolled-back grant / assert True is False``."""
+    store = Store(session, 'x', schema=SCHEMA)
+    store.add_tuple(*OTHER)
+    store.source.add(*GRANT)
+    _break_undo(store.source)
+    session.rollback()
+    del store.source.engine.apply_logged
+    store.refresh()
+    store.add_tuple(*OTHER)                     # the idempotent duplicate
+    for st in (store, Store(session, 'x')):
+        assert st.check(*OK) is False, 'the index applied a rolled-back grant'
+        assert st.source.check(*OK) is False
+
+
+def test_rebuild_alone_leaves_a_lost_source_refusing_tokens(session):
+    d = Driver(session, 'source')
+    token = d.add(GRANT)
+    session.commit()
+    _lose(d)
+    d.engine.rebuild()
+    assert d.source.check(*OK) is True
+    for use in (lambda: d.source.check(*OK, at_least=token), lambda: d.add(BLOCK)):
+        with pytest.raises(RuntimeError, match='already-present'):
+            use()
+    d.source.refresh_evaluator()
+    assert d.source.check(*OK, at_least=token) is True
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_failed_savepoint_undo_then_the_outer_rollback(session, kind, caplog):
     d = Driver(session, kind)

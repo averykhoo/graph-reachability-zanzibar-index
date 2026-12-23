@@ -10,11 +10,11 @@ engine then applies the same tuple to the bitmap view (``BitmapStore``). Consequ
 the bitmap engine is not independent in what it accepts, and any process that writes still
 holds the in-memory set engine.
 
-That in-memory engine does not follow a ``session.rollback()`` (nor a savepoint's, nor
-another instance's write), so every write first compares the view's ``fingerprint``, which
-lives in the database and does follow, with the one the admission engine is known to match,
-and replays ``RelationTuple`` when they differ. A write after a rollback therefore costs a
-replay of the store.
+That in-memory engine takes its own writes back on a rollback (``setengine/write_journal.py``)
+but does not see another instance's write, so every write first compares the view's
+``fingerprint``, which lives in the database, with the one the admission engine was last known
+to match, and replays ``RelationTuple`` when they differ. A rollback changes the fingerprint
+too, so a write after one still costs a replay of the store, though the memory was right.
 
 Reads (``check``, ``lookup``, ``lookup_ordinals``) go to ``Evaluator``, which answers from
 the ``zanzibar_bm_*`` tables and never asks the set engine;
