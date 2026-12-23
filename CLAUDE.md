@@ -197,7 +197,7 @@ the format its header gives; owner words go in verbatim, with their date. The en
 - **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
   per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep
   (`canary.yml`: on-push tripwire on today's graph/set ratios, not the DEC-22 bar, TK-34): **local before push and/or on push
-  (it runs on push, babysat, never scheduled; DEC-22, DEC-23)**. The workflows only provision
+  (gate on every branch push, fuzz on `master`; babysat, unscheduled; DEC-22, DEC-23)**. The workflows only provision
   and call `verify.sh`; floors and budgets stay there. CI does NOT replace the local gate
   (CI installs the newest dependency versions, the local env the pinned ones).
   **Releases deploy ONLY from a `v*` tag** via `.github/workflows/publish.yml`; its header is

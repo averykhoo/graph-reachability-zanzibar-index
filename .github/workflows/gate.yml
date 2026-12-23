@@ -17,8 +17,9 @@
 name: gate
 
 on:
+  # Every branch (TK-343, owner 2026-12-23): work is gated on its branch before it reaches master.
   push:
-    branches: [master]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -28,7 +29,8 @@ permissions:
 
 concurrency:
   group: gate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push to a work branch replaces its older run; master and release tags always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') }}
 
 env:
   PYTHONUTF8: "1"
