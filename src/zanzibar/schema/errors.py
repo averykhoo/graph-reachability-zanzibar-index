@@ -47,6 +47,24 @@ class ZanzibarError(Exception):
     """
 
 
+class InterruptedWrite(ZanzibarError, RuntimeError):
+    """A commit, or a further call, was refused because an earlier write on the same session
+    was cut off part way by ``KeyboardInterrupt``, ``SystemExit`` or another exception that is
+    not an ``Exception``, and its transaction is still open.
+
+    Committing would store half of that write: a tuple without its log entry, or a graph index
+    that allows someone who is blocked. Nothing of it is stored yet. RECOVERABLE: call
+    ``session.rollback()`` and make the write again. A ``Store`` rolls its own interrupted
+    writes back by itself. ``write`` names the call that was cut off."""
+    # Provenance: TK-347.
+
+    def __init__(self, write: str, why: str = 'committing now would store half of it'):
+        self.write = write
+        super().__init__(
+            f'{write} was interrupted part way and its transaction is still open; {why}. '
+            f'Call session.rollback(), then make the write again')
+
+
 class SchemaError(ZanzibarError, ValueError):
     """A schema text (DSL or OpenFGA JSON) was refused by the parser.
 

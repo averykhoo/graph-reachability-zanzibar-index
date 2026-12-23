@@ -303,6 +303,22 @@ except ForeignToken as error:
 - Any other `ValueError` that is not a `ZanzibarError`, escaping from a write, is a bug in
   the library or in how it is being called, not a refusal. Report it.
 
+## An interrupted write
+
+Ctrl-C, `SystemExit`, a cancelled `asyncio` task and a timeout raised by a signal handler are not
+`Exception`s, and can stop a call between any two statements.
+
+- A `Store` rolls the interrupted call back before the interrupt reaches you, and stays usable. Whether
+  the write is stored depends on whether its commit had landed; make the write again to be sure
+  (adding a tuple that is already stored does nothing).
+- With a `TupleSource`, a set engine or the graph index classes, the transaction is yours. Until you
+  call `session.rollback()`, `session.commit()` and further writes raise
+  {py:exc}`zanzibar.InterruptedWrite`. If the object then raises
+  {py:exc}`zanzibar.SetEngineStateLost`, rebuild it (`refresh_evaluator()` or `rebuild()`). If you drive the graph
+  index classes yourself, make new ones after an interrupt.
+- If the interrupt came out of your own `session.commit()`, the write may or may not be stored. Call
+  `session.rollback()`, then `refresh_evaluator()` or `rebuild()`, and look.
+
 ## Recover when an unfinished row of yours fails in a zanzibar call
 
 This concerns a {py:class}`~zanzibar.store.TupleSource` or a set engine that shares a session

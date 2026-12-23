@@ -29,6 +29,7 @@ _LAZY = {
     # exceptions: the root, the schema layer
     'ZanzibarError': 'zanzibar.schema.errors',
     'SchemaError': 'zanzibar.schema.errors',
+    'InterruptedWrite': 'zanzibar.schema.errors',
     'ShapeNoLongerAccepted': 'zanzibar.schema.errors',
     'AdmissionRejected': 'zanzibar.schema.errors',
     'IndexResourceLimit': 'zanzibar.schema.errors',
@@ -92,7 +93,7 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
     from zanzibar.schema.compiler import UnprovenExtensionWarning, parse_openfga_schema
     from zanzibar.schema.errors import (AdmissionRejected, ClosureFanoutExceeded,
                                         CyclicDerivedDependency, DoublyBridgedShapeError,
-                                        IndexResourceLimit, PathCountExceeded,
+                                        IndexResourceLimit, InterruptedWrite, PathCountExceeded,
                                         PersistedSchemaRefused, SchemaError,
                                         SchemaMismatch, ShapeNoLongerAccepted,
                                         UndeclaredTypeOrRelation, UnprovenSchemaRefused,

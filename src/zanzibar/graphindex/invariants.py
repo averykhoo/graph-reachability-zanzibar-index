@@ -234,7 +234,7 @@ def _fail(msg: str) -> NoReturn:
     raise InvariantViolation(msg)
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def check_invariants(session: Session, store_id: str,
                      schema_info: 'SchemaInfo | None' = None,
                      residue_versions: dict[int, int] | None = None) -> None:
@@ -458,7 +458,7 @@ _I14_COLS = (Node.id, Node.type, Node.name, Node.predicate, Node.wildcard,
              Node.implicit, Node.reference_count)
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def check_i14_delta(session: Session, store_id: str, schema_info: 'SchemaInfo',
                     entities: 'set[tuple[str, str]]', types: 'set[str]') -> None:
     """The cheap tier's I14: the full checker's clause, scoped to the
@@ -739,7 +739,7 @@ class _ResidueFacts(NamedTuple):
     upos: str
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def check_residue_hygiene(session: Session, store_id: str,
                           schema_info: 'SchemaInfo | None' = None) -> None:
     """The CHEAP paranoia tier: the I6 residue-hygiene family alone.
@@ -816,7 +816,7 @@ def _check_outbox_sanity(session: Session, store_id: str) -> None:
             _fail(f'I10: outbox row {r.id} missing denormalized endpoints')
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
     """Id-independent (node_rows, edge_rows) multisets, for I11/I12 comparisons: two
     stores that reach the same logical state compare equal regardless of row ids."""
@@ -832,7 +832,7 @@ def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
     return node_rows, edge_rows
 
 
-@own_autoflush()
+@own_autoflush(stages=False)
 def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
                          touched: 'dict[tuple[int, int], bool] | None' = None,
                          verify_all: bool = False,

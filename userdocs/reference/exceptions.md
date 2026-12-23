@@ -45,6 +45,7 @@ Exception
 │   │   │   └── IndexStalled
 │   │   └── ForeignToken
 │   ├── WatermarkGap                 [RuntimeError]
+│   ├── InterruptedWrite             [RuntimeError]
 │   ├── SetEngineStateLost           [RuntimeError]
 │   ├── UnsafeIsolationLevel         [RuntimeError]
 │   ├── WriteLockUnsafe              [RuntimeError]
@@ -109,6 +110,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
+| {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session was cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`. Nothing of it is stored. Call `session.rollback()` and make the write again. A `Store` rolls its own interrupted writes back by itself. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
@@ -466,6 +468,23 @@ print(missing_id)  # -> 'no-such-store'
    PostgreSQL a log row with a lower id can become visible after one with a higher id, so
    a catch-up can see a gap; the advance is refused instead of skipping it. Nothing is
    corrupt and nothing was committed. Call ``refresh()`` and retry.
+
+.. py:exception:: zanzibar.InterruptedWrite
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
+
+   An earlier write on this session was cut off part way by ``KeyboardInterrupt``,
+   ``SystemExit``, ``asyncio.CancelledError`` or another exception that is not an
+   ``Exception``, and its transaction is still open. Committing it would store half a write,
+   so ``session.commit()`` and every further write through a ``TupleSource``, a set engine
+   or the graph index classes are refused. Call ``session.rollback()`` and make the write
+   again. A ``Store`` rolls its own interrupted writes back; it raises this only where doing
+   so would drop pending rows of yours, or for a write that was not its own.
+
+   .. py:attribute:: write
+      :type: str
+
+      The call that was cut off, such as ``'TupleSource.add'``.
 
 .. py:exception:: zanzibar.SetEngineStateLost
 

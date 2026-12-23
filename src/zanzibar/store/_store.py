@@ -25,13 +25,16 @@ from __future__ import annotations
 import functools
 import json
 from dataclasses import dataclass
-from typing import overload
+from collections.abc import Callable
+from typing import Any, overload
 
 from sqlalchemy import func
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
+from zanzibar._interrupt import (MARK_KEY, Mark, abandon, abandon_quietly, commit_owned, ours,
+                                 run_owned, settle)
 from zanzibar.graphindex.core import probe_store_write_lock
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
@@ -44,7 +47,7 @@ from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
 from zanzibar.schema.argcheck import require_bool, require_instance, require_shapes
 from zanzibar.schema import AdmissionRejected, IndexResourceLimit, validate_store_id
 from zanzibar.schema.errors import ClosureFanoutExceeded
-from zanzibar.schema.errors import SchemaError, ZanzibarError, reject_ellipsis_predicate
+from zanzibar.schema.errors import InterruptedWrite, SchemaError, ZanzibarError, reject_ellipsis_predicate
 from zanzibar.schema.json_frontend import _reject_duplicate_json_keys, openfga_json_to_dsl
 from zanzibar.schema.readcheck import (lists_subject_shape, refuse_undeclared_filter,
                                       refuse_undeclared_object, refuse_undeclared_subject)
@@ -54,7 +57,7 @@ from zanzibar.schema.tuplestr import (check_many_args, lookup_args, lookup_rever
 from zanzibar.setengine.models import RelationTuple
 
 from .apply import advance_index, ensure_cursor
-from .build import BuildReport, IndexExists, build_index
+from .build import BuildReport, IndexExists, _build_index
 from .models import IndexCursor, TupleLog
 from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
                         open_graph_index, refuse_reusable_node_ids, save_schema)
@@ -387,7 +390,11 @@ class Store:
     #: it out of the default.
     DEFAULT_PARANOIA = PARANOIA_OFF
 
-    @own_autoflush()
+    #: The write, catch-up or refresh under way, or one that was cut off and still needs
+    #: ``_recover`` (TK-347).
+    _unfinished: Mark | None = None
+
+    @own_autoflush(owns=True)
     def __init__(self, session: Session, store_id: str, *,
                  schema: str | dict | None = None,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -545,7 +552,7 @@ class Store:
             session, store_id, self.widx.schema_info, level=self.paranoia)
 
     @classmethod
-    @own_autoflush()
+    @own_autoflush(stages=False)
     def adopt(cls, session: Session, store_id: str, *,
               schema: str | dict | None = None,
               object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -596,33 +603,109 @@ class Store:
         _check_open_args(ops, sync)
         require_bool('Store.adopt', 'bulk', bulk)                                    # TK179 G3
         object_wildcard_shapes = require_shapes('Store.adopt', object_wildcard_shapes)
-        try:
-            # D3: refuse before building. build_index checks neither, so without these an
-            # index would be committed and only the Store open below would refuse.
-            assert_read_isolation(session)
-            refuse_reusable_node_ids(session)
-            if schema is not None:
-                # D2: flushed, not committed. build_index's clean-session guard ignores a
-                # flushed row, so its one commit lands schema + index together and its
-                # rollback undoes both.
-                save_schema(session, store_id, schema, object_wildcard_shapes)
-            report = build_index(session, store_id, bulk=bulk)
-        except Exception as exc:
-            session.rollback()
-            if isinstance(exc, IndexExists):
-                # build_index's own advice (build_index / rebuild_index) is wrong for an
-                # adopt caller; same type, adopt's advice.
-                raise IndexExists(exc.index_store_id, exc.detail,
-                                  hint=f'it is already adopted; open it with '
-                                       f'Store(session, {store_id!r})') from exc
-            if isinstance(exc, DBAPIError):
-                missing = missing_tables(session)
+        def build() -> BuildReport:
+            try:
+                # D3: refuse before building. build_index checks neither, so without these an
+                # index would be committed and only the Store open below would refuse.
+                assert_read_isolation(session)
+                refuse_reusable_node_ids(session)
+                if schema is not None:
+                    # D2: flushed, not committed. build_index's clean-session guard ignores a
+                    # flushed row, so its one commit lands schema + index together and its
+                    # rollback undoes both.
+                    save_schema(session, store_id, schema, object_wildcard_shapes)
+                return _build_index(session, store_id, bulk=bulk)
+            except Exception as exc:
                 session.rollback()
-                if missing:
-                    raise TablesNotCreated(missing) from exc
-            raise
+                if isinstance(exc, IndexExists):
+                    # build_index's own advice (build_index / rebuild_index) is wrong for an
+                    # adopt caller; same type, adopt's advice.
+                    raise IndexExists(exc.index_store_id, exc.detail,
+                                      hint=f'it is already adopted; open it with '
+                                           f'Store(session, {store_id!r})') from exc
+                if isinstance(exc, DBAPIError):
+                    missing = missing_tables(session)
+                    session.rollback()
+                    if missing:
+                        raise TablesNotCreated(missing) from exc
+                raise
+
+        report = run_owned(session, 'Store.adopt', build, (), {})
         store = cls(session, store_id, ops=ops, sync=sync, paranoia=paranoia)
         return store, report
+
+    # ------------------------------------------------------------------ #
+    # Interrupted calls (TK-347): no later call may commit, or read, a part of one
+    # ------------------------------------------------------------------ #
+
+    def _own(self, name: str, fn: Callable[..., Any], *args) -> Any:
+        """``run_owned``, with the mark kept in ``_unfinished`` until ``fn`` returns, or raises
+        with the rollback AND the in-memory bookkeeping known done (then ``fn`` clears it)."""
+        def keep(mark: Mark) -> None:
+            self._unfinished = mark
+        try:
+            result = run_owned(self.session, name, fn, args, {}, keep)
+        except Exception as exc:
+            if self._unfinished is not None:        # the recovery itself failed
+                self._unfinished.broken = True
+                abandon_quietly(self.session, exc)
+            raise
+        self._unfinished = None
+        return result
+
+    def _settle(self, *, writing: bool = False) -> None:
+        """Every public method starts here. A mark that is not ``broken`` belongs to a call
+        still running (a session listener that reads this store)."""
+        mark = self._unfinished
+        if mark is not None:
+            if mark.broken or writing:
+                self._recover(mark)
+        elif self.source.engine._changing:          # an interrupted read left it half tailed
+            self._recover(None)
+        other = self.session.info.get(MARK_KEY)     # another object's, on this session
+        if other is not None and (other.broken or writing):
+            settle(self.session)
+
+    def _recover(self, mark: Mark | None) -> None:
+        """Finish an interrupted call: roll back what it left open, then read back what is
+        stored, which also answers whether its commit landed. ``_unfinished`` goes last, so a
+        recovery that is cut off or fails is done again."""
+        session = self.session
+        txn = session.get_transaction()
+        if mark is not None and txn is not None and txn is mark.root:
+            pending = (*session.new, *session.dirty, *session.deleted)
+            if len(ours(pending)) != len(pending):
+                raise InterruptedWrite(mark.name, 'rolling it back for you would also drop '
+                                                  'the changes of your own pending on the session')
+            abandon(session)
+        # ... else the caller rolled back, and a transaction open now is theirs.
+        if session.get_transaction() is not None:
+            self._reread()
+            self._unfinished = None
+            return
+
+        def run() -> None:
+            self._reread()
+            session.rollback()          # end the read snapshot: the next write needs a new one
+        # Under a mark of its own: cut off or failing here, it is done again.
+        self._own('Store' if mark is None else mark.name, run)
+
+    def _reread(self) -> None:
+        """Put everything this object holds in memory back to what is stored."""
+        # Scopes whose ``finally`` a second interrupt can skip.
+        widx, idx = self.widx, self.widx.idx
+        idx._node_cache = widx._residue_cache = None
+        idx._outbox_buffer = []
+        idx._fanout_cap_suspended.on = False
+        idx._writing_derived_flag.on = widx.processor_writes = False
+        if self.proc is not None:
+            self.proc._stored_cache = self.proc._tier_union = None
+        self.source.pop_pending_rows()
+        self.source.refresh_evaluator()
+        # A new row object: ``close()`` detached the old one, and it can hold unsaved values.
+        self.cursor = self.session.exec(
+            select(IndexCursor).where(IndexCursor.index_store_id == self.store_id)
+            .execution_options(populate_existing=True)).one()
 
     # ------------------------------------------------------------------ #
     # Writes: one transaction across both halves (sync schedule)
@@ -634,7 +717,7 @@ class Store:
     def add_tuple(self, subject_predicate: str, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> int: ...
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def add_tuple(self, *args, **kwargs) -> int:
         """Add one tuple and commit; returns its freshness token (a log id).
 
@@ -658,7 +741,7 @@ class Store:
     def remove_tuple(self, subject_predicate: str, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> int: ...
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def remove_tuple(self, *args, **kwargs) -> int:
         """Remove one stored tuple and commit; returns its freshness token (a log id).
         Takes the same two call forms as ``add_tuple``. Removing a tuple that is not
@@ -666,8 +749,12 @@ class Store:
         return self._write('remove', *tuple_args('remove_tuple', args, kwargs))
 
     def _write(self, op: str, *raw) -> int:
+        self._settle(writing=True)
         _require_clean_session(self.session, f'Store.{op}_tuple')  # TK123 item 10
         reject_ellipsis_predicate(raw[0], f'{op}_tuple', write=True)  # TK123 item 9
+        return self._own(f'Store.{op}_tuple', self._write_owned, op, *raw)
+
+    def _write_owned(self, op: str, *raw) -> int:
         # P12b — pending-row drain contract. ``source._append`` stashes each flushed
         # log row in ``source._pending_rows``; we hand those rows to ``advance_index``
         # as a read hint on the sync fast path, then this buffer MUST be empty before
@@ -704,11 +791,13 @@ class Store:
             # unchanged either way.
             self.source.pop_pending_rows()  # discard: nothing must span the rollback
             self.session.rollback()
+            self._unfinished = None
             raise
         except Exception:
             self.source.pop_pending_rows()  # discard: nothing must span the rollback
             self.session.rollback()
             self.source.refresh_evaluator()
+            self._unfinished = None
             raise
         try:
             if self.sync:
@@ -724,7 +813,7 @@ class Store:
                 # async schedule: the worker re-reads from the log; drop the hint so
                 # it can never leak into a later transaction.
                 self.source.pop_pending_rows()
-            self.session.commit()
+            commit_owned(self.session)
         except IndexResourceLimit as exc:
             # TK158: the index refused the write on size (ClosureFanoutExceeded /
             # PathCountExceeded, re-raised unchanged by ``apply._apply_row``). That is
@@ -742,6 +831,7 @@ class Store:
                 self.source.undo_last_admission()
             except Exception:
                 self.source.refresh_evaluator()
+            self._unfinished = None
             _name_blocking_backlog_row(exc, own_row_id, self.store_id)  # TK167
             raise
         except Exception:
@@ -751,9 +841,11 @@ class Store:
             # watermark (TK-341). This arm is an UNCLASSIFIED failure, possibly a bug that
             # fired mid-mutation, so rebuild from the rolled-back truth all the same.
             self.source.refresh_evaluator()
+            self._unfinished = None
             raise
         # TK163: OUTSIDE the try on purpose -- the write is committed, so neither the
         # rollback nor the evaluator rebuild above applies to a post-commit violation.
+        self._unfinished = None
         raise_post_commit_violation(self.session)
         return token
 
@@ -763,14 +855,14 @@ class Store:
         ``after_commit`` hook left the session stuck in the COMMITTED state: the
         caller saw ``InvalidRequestError`` and this Store refused every later call.
         Raised here, the session is clean and the Store stays usable."""
-        self.session.commit()
+        commit_owned(self.session)
         raise_post_commit_violation(self.session)
 
     # ------------------------------------------------------------------ #
     # The worker loop (async schedule): same apply step, batched
     # ------------------------------------------------------------------ #
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def catch_up(self, batch: int | None = None) -> int:
         """Advance the index over the log until it reaches the head; one transaction
         per batch (exactly-once: applied rows + cursor commit together, so a failed
@@ -795,8 +887,12 @@ class Store:
         # Provenance (moved out of the docstring, TK123 item 14): docs/tk111-stall-aware-
         # freshness-2026-10-02.md sec 7.
         # Provenance (moved out of the docstring, TK123 item 14): TK112, 2026-10-03b.
-        with self.widx.idx.fanout_cap_suspended():
-            return self._catch_up(batch)
+        self._settle(writing=True)
+
+        def run() -> int:
+            with self.widx.idx.fanout_cap_suspended():
+                return self._catch_up(batch)
+        return self._own('Store.catch_up', run)
 
     def _catch_up(self, batch: int | None) -> int:
         total = 0
@@ -835,6 +931,7 @@ class Store:
             except Exception as e:
                 self.session.rollback()
                 self._record_stall(e)
+                self._unfinished = None
                 raise
             if not applied:
                 return total
@@ -863,7 +960,7 @@ class Store:
                 where += f'; failing row {failing[0]} ({failing[1]})'
             self.cursor.stall_error = f'{where}: {type(exc).__name__}: {exc}'[:2000]
             self.session.add(self.cursor)
-            self.session.commit()
+            commit_owned(self.session)
         except Exception as rec:
             self.session.rollback()
             exc.add_note(f'Store: recording the index stall ALSO failed '
@@ -883,6 +980,7 @@ class Store:
         as this session's view of the cursor row -- a replica reader sees a stall
         recorded by another instance after its next ``refresh()``, the same window it
         already accepts for every other write."""
+        self._settle()
         # Provenance (moved out of the docstring, TK123 item 14): TK111/TK112.
         c = self.cursor
         return c.stalled_after is not None and c.stalled_after == c.applied_log_id
@@ -890,9 +988,10 @@ class Store:
     @property
     def stall_error(self) -> str | None:
         """The recorded failure behind a live stall, for operators; None otherwise."""
+        self._settle()
         return self.cursor.stall_error if self.index_stalled else None
 
-    @own_autoflush(lambda self: self.session)
+    @own_autoflush(lambda self: self.session, stages=False)
     def refresh(self) -> None:
         """Replica-reader poll: drop the current read snapshot and every read-path
         cache, so the next queries see the latest committed state coherently
@@ -900,9 +999,13 @@ class Store:
         by design). Refused on a session with pending ORM changes,
         which the rollback would silently discard."""
         # Provenance (moved out of the docstring, TK123 item 14): blind-audit W2.
+        self._settle(writing=True)
         _require_clean_session(self.session, 'Store.refresh')  # TK123 item 10
-        self.session.rollback()
-        self.source.refresh_evaluator()
+
+        def run() -> None:
+            self.session.rollback()
+            self.source.refresh_evaluator()
+        self._own('Store.refresh', run)
 
     def lag(self) -> int:
         """Log rows the index has not yet applied (0 = fully caught up). A COUNT
@@ -910,6 +1013,7 @@ class Store:
         so counting, not id-subtraction, is also what makes the number meaningful).
         Counted against the cursor row as committed, so another instance's
         ``catch_up()`` shows up without a ``refresh()``."""
+        self._settle()
         # TK172: never the ORM-cached self.cursor.applied_log_id, which nothing
         # re-reads -- a long-lived monitoring instance reported a stale backlog forever.
         applied = (select(IndexCursor.applied_log_id)
@@ -1004,6 +1108,7 @@ class Store:
         read; an unknown NAME (``"doc:999"``) is not refused and answers ``False``. A token
         another store's write returned raises ``ForeignToken`` on every tokened read
         (``check``, ``lookup``, ``lookup_reverse``, ``expand``)."""
+        self._settle()
         (subject_predicate, s_type, s_name,
          relation, o_type, o_name) = tuple_args('check', args, kwargs)
         reject_ellipsis_predicate(subject_predicate, 'check', write=False)  # TK123 item 9
@@ -1057,6 +1162,7 @@ class Store:
         element from the graph; a lagging or stalled one serves every element from the set
         engine, caught up once, exactly as ``check`` falls back. Nothing is returned for a
         batch that raises, and an empty batch returns ``[]`` (a bad token still raises)."""
+        self._settle()
         qs = check_many_args('check_many', requests)
         declared = self.source.engine._declared
         for sp, s_type, s_name, relation, o_type, o_name in qs:
@@ -1105,6 +1211,7 @@ class Store:
         revocation surface, where quietly returning the pre-revocation enumeration is
         the failure that matters). Omitting the token keeps the previous behaviour
         exactly: an untokened, bounded-stale index read."""
+        self._settle()
         subject_predicate, s_type, s_name = lookup_args('lookup', args, kwargs)
         reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
         shape_filter('lookup', object_type, relation, ('object_type', 'relation'))  # TK156
@@ -1145,6 +1252,7 @@ class Store:
         marker minus ``excluded_keys``. A userset key such as ``group:eng#member`` means
         the userset itself is allowed; never expand it to its members, which would
         re-admit a member a ``but not`` refuses."""
+        self._settle()
         relation, o_type, o_name = lookup_reverse_args('lookup_reverse', args, kwargs)
         shape_filter('lookup_reverse', subject_type, subject_predicate,       # TK156
                      ('subject_type', 'subject_predicate'))
@@ -1181,6 +1289,7 @@ class Store:
         ``at_least`` (a token from a write) demands the answer reflect the log through
         that write; if this session's snapshot does not contain it yet, ``StaleRead`` is
         raised -- call ``refresh()`` and retry."""
+        self._settle()
         relation, o_type, o_name = lookup_reverse_args('expand', args, kwargs)
         # TK185 step 4: before the token and the catch-up
         refuse_undeclared_object(self.source.engine._declared, 'expand', o_type, relation)
@@ -1235,6 +1344,7 @@ class Store:
         A key is ``(type, name, predicate)``, but ``check`` takes
         ``(subject_predicate, subject_type, subject_name, ...)``: for a key ``(t, n, p)``
         call ``check(p, t, n, ...)``."""
+        self._settle()
         require_instance('Store.result_keys', 'res', res, LookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         return self._node_keys(res.node_ids, 'node_ids') | set(res.implicit_keys)
 
@@ -1242,6 +1352,7 @@ class Store:
         """Translate ``res.excluded_node_ids`` to ``(type, name, predicate)`` keys: the
         portable form of "every subject of a marker's shape EXCEPT these". The companion
         of ``result_keys``; a caller expanding ``res.markers`` must subtract these."""
+        self._settle()
         require_instance('Store.excluded_keys', 'res', res, LookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         return (self._node_keys(res.excluded_node_ids, 'excluded_node_ids')
                 | set(res.implicit_excluded_keys))
@@ -1262,4 +1373,5 @@ class Store:
         """The newest freshness token in this store's tuple log (0 for an empty log): the
         token of the latest write by any instance, as far as this session can see. Pass
         it as ``at_least`` to read through everything written so far."""
+        self._settle()
         return self.source.watermark()

@@ -23,6 +23,10 @@ import inspect
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
+from sqlalchemy.orm import Session
+
+from zanzibar._interrupt import run_marked, run_owned
+
 F = TypeVar('F', bound=Callable[..., Any])
 
 
@@ -43,7 +47,8 @@ def _settle(session: Any, before: dict[int, Any]) -> None:
 
 
 def own_autoflush(get_session: Callable[[Any], Any] | None = None, *,
-                  settle: bool = True) -> Callable[[F], F]:
+                  settle: bool = True, stages: bool = True,
+                  owns: bool = False) -> Callable[[F], F]:
     """Decorator: run the function with its session's ``autoflush`` on, then restore the
     caller's value, on an exception too.
 
@@ -51,28 +56,43 @@ def own_autoflush(get_session: Callable[[Any], Any] | None = None, *,
     named ``session``. ``settle``: before restoring, flush the rows of ours the call left
     pending (also when it raised), so that a later read of ours cannot miss them.
 
-    With autoflush already on, a nested call included, it only calls through."""
+    With autoflush already on, a nested call included, it changes no setting.
+
+    ``stages``: the call stages rows in a transaction the CALLER commits, so an interrupt
+    inside it must make that commit refuse (``_interrupt.run_marked``). False for a call that
+    stages nothing. ``owns``: the call commits its transaction itself (``run_owned``). ``Store``'s
+    methods pass neither and call ``run_owned`` through ``Store._own``."""
     def decorate(fn: F) -> F:
         position = -1
         if get_session is None:
             position = list(inspect.signature(fn).parameters).index('session')
+        call: Callable[..., Any] = fn
+        if stages or owns:
+            def call(*args: Any, **kwargs: Any) -> Any:
+                session = _session_of(args, kwargs)
+                if not isinstance(session, Session):        # which ``fn`` itself refuses
+                    return fn(*args, **kwargs)
+                run = run_owned if owns else run_marked
+                return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+
+        def _session_of(args: tuple, kwargs: dict) -> Any:
+            if get_session is not None:
+                return get_session(args[0])
+            return args[position] if position < len(args) else kwargs.get('session')
 
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            if get_session is not None:
-                session = get_session(args[0])
-            else:
-                session = args[position] if position < len(args) else kwargs.get('session')
+            session = _session_of(args, kwargs)
             # No such attribute: not a session, which the function itself refuses.
             caller_value = getattr(session, 'autoflush', True)
             if caller_value:
-                return fn(*args, **kwargs)
+                return call(*args, **kwargs)
             session = cast(Any, session)
             before = _our_pending_rows(session) if settle else {}
             session.autoflush = True
             try:
                 try:
-                    result = fn(*args, **kwargs)
+                    result = call(*args, **kwargs)
                 except Exception as exc:
                     try:
                         if settle:

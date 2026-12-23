@@ -27,6 +27,7 @@ from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
+from zanzibar._interrupt import commit_owned
 from zanzibar.graphindex import Edge, Node, WildcardIndex
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.invariants import raise_post_commit_violation
@@ -129,7 +130,7 @@ class BuildReport(_BuildFields):
                 f'constructor={self.constructor!r})')
 
 
-@own_autoflush()
+@own_autoflush(owns=True)
 def build_index(session: Session, source_store_id: str, *,
                 index_store_id: str | None = None,
                 bulk: bool = True,
@@ -156,6 +157,12 @@ def build_index(session: Session, source_store_id: str, *,
     """
     # Provenance (moved out of the docstring, TK123 item 14): P13.
     # Provenance (moved out of the docstring, TK123 item 14): ``tests/test_bulk_build.py``.
+    return _build_index(session, source_store_id, index_store_id=index_store_id, bulk=bulk)
+
+
+def _build_index(session: Session, source_store_id: str, *,
+                 index_store_id: str | None = None, bulk: bool = True) -> BuildReport:
+    """``build_index`` for a caller already under ``run_owned`` (``Store.adopt``)."""
     _check_build_args('build_index', session, source_store_id, index_store_id, bulk)
     index_store_id = index_store_id or source_store_id
 
@@ -196,7 +203,7 @@ def build_index(session: Session, source_store_id: str, *,
         cursor = ensure_cursor(session, index_store_id, source_store_id)
         cursor.applied_log_id = watermark
         session.add(cursor)
-        session.commit()
+        commit_owned(session)
         # A post-commit check parked by a Store on this session belongs to THIS commit (TK163).
         raise_post_commit_violation(session)
         return BuildReport(cursor, widx, ruleset, constructor)
@@ -205,7 +212,7 @@ def build_index(session: Session, source_store_id: str, *,
         raise
 
 
-@own_autoflush()
+@own_autoflush(owns=True)
 def rebuild_index(session: Session, source_store_id: str, *,
                   index_store_id: str | None = None,
                   bulk: bool = True,
@@ -289,7 +296,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
         cursor.stalled_after = None
         cursor.stall_error = None
         session.add(cursor)
-        session.commit()
+        commit_owned(session)
         # A post-commit check parked by a Store on this session belongs to THIS commit (TK163).
         raise_post_commit_violation(session)
         return BuildReport(cursor, widx, ruleset, constructor)

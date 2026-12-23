@@ -65,7 +65,7 @@ from zanzibar.schema.argcheck import (require_instance, require_optional_str, re
 from .models import RelationTuple
 from . import memberset as ms
 from .memberset import MemberSet
-from .write_journal import JournalEntry, record_write
+from .write_journal import JournalEntry, missed_the_end, record_write
 
 NodeKey = tuple[str, str, str]      # (type, name, predicate) flow-graph node
 # A position-tagged flow key: a concrete NodeKey, or a star's 4-tuple
@@ -685,7 +685,7 @@ class SetEngine:
     # Provenance (moved out of the docstring, TK123 item 14): set-engine spec sec 5, sec
     # 6.1-6.2.
 
-    @own_autoflush(settle=False)
+    @own_autoflush(settle=False, stages=False)
     def __init__(self, session: Session, store_id: str, schema: str | None = None, *,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
                  ops: SetOps = DEFAULT_SETOPS,
@@ -742,6 +742,8 @@ class SetEngine:
         # it rolls back (``write_journal``). NOT reset by ``rebuild``: a rebuild inside the
         # transaction reads those uncommitted rows back, and they can still be rolled back.
         self._journal: list[JournalEntry] = []
+        # TK-347: the state is part way through a change. Left standing by an interrupt.
+        self._changing = False
         # A weak reference to the ``TupleSource`` whose engine this is, if any: its
         # watermark must follow an undo (``_on_writes_undone``) and a lost state
         # (``_on_state_lost``).
@@ -917,13 +919,15 @@ class SetEngine:
         self._shape_nodes: dict[tuple[str, str], set[NodeKey]] = {}
         self._flow_node_refs: dict[FlowKey, int] = {}
 
-    @own_autoflush(lambda self: self.session, settle=False)
+    @own_autoflush(lambda self: self.session, settle=False, stages=False)
     def rebuild(self) -> None:
         """Replay the RelationTuple table into fresh in-memory state. If reading the
         table fails, the old state is kept. For the engine of a ``TupleSource`` call its
         ``refresh_evaluator()`` instead: this leaves the watermark alone, so after a lost
         state (``SetEngineStateLost``) tokened reads and writes raise until that is called."""
         # Provenance (moved out of the docstring, TK123 item 14): spec §3, §6.5.
+        if self._journal and missed_the_end(self):
+            self._journal.clear()
         if self._journal:
             # TK-341: with autoflush off, this engine's own pending adds would be missing
             # from the replay, then committed.
@@ -932,11 +936,13 @@ class SetEngine:
             select(RelationTuple).where(RelationTuple.store_id == self.store_id)
             .order_by(col(RelationTuple.id))
         ).all()
-        self._reset_state()
         try:
+            self._changing = True
+            self._reset_state()
             for row in rows:
                 self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
                                 row.relation, row.object_type, row.object_name)
+            self._changing = False
         except BaseException:
             self._discard_state()                   # half a replay answers wrongly
             raise
@@ -947,6 +953,7 @@ class SetEngine:
         lost: Any = _LostState(self.store_id)
         for name in _STATE_ATTRS:
             setattr(self, name, lost)
+        self._changing = False
         owner = self._owner()
         if owner is not None:
             owner._on_state_lost()
@@ -954,6 +961,15 @@ class SetEngine:
     @property
     def _state_lost(self) -> bool:
         return type(self.interner) is _LostState
+
+    def _check_whole(self) -> None:
+        """Every read and write starts here: drop the state if an interrupt cut a change of it
+        short, or cut off the end of the transaction it was made in (TK-347)."""
+        if self._journal and missed_the_end(self):
+            self._journal.clear()
+            self._changing = True
+        if self._changing:
+            self._discard_state()
 
     # ------------------------------------------------------------------ #
     # Population masks (for the MemberSet algebra)
@@ -1024,6 +1040,7 @@ class SetEngine:
         # here, refused by the graph index, and logged as NULL by TupleSource.
         validate_write_identifiers(subject_predicate, s_type, s_name,
                                    relation, o_type, o_name)
+        self._check_whole()
         s_pred = _norm_pred(subject_predicate)
         if self._tuple_present(s_pred, s_type, s_name, relation, o_type, o_name):
             return False                               # idempotent: septuple already present (in-memory, no SELECT)
@@ -1069,6 +1086,7 @@ class SetEngine:
         # here, refused by the graph index, and logged as NULL by TupleSource.
         validate_write_identifiers(subject_predicate, s_type, s_name,
                                    relation, o_type, o_name)
+        self._check_whole()
         s_pred = _norm_pred(subject_predicate)
         # Cheap in-memory existence test first; only fetch the ORM row (needed for
         # session.delete) when the tuple is actually present -- an absent tuple is
@@ -1111,6 +1129,7 @@ class SetEngine:
         admission-validated and applied exactly-once, so an ADD of a present tuple or
         a REMOVE of an absent one means the caller's watermark is corrupt (mirrors
         the apply step's corruption guard in ``zanzibar.store.apply``)."""
+        self._check_whole()
         s_pred = _norm_pred(subject_predicate)
         if op == 'ADD':
             if self._tuple_present(s_pred, s_type, s_name, relation, o_type, o_name):
@@ -1162,6 +1181,7 @@ class SetEngine:
 
     def _apply_add(self, s_pred, s_type, s_name, relation, o_type, o_name, *,
                    pairs=None) -> None:
+        replaying, self._changing = self._changing, True
         subject_id = self.interner.acquire(s_type, s_name, s_pred)   # +1 ref (create mapping if new)
         object_id = self.interner.acquire(o_type, o_name, relation)
         ns = self.node_sets.get(object_id)
@@ -1203,12 +1223,14 @@ class SetEngine:
             for u, v in pairs:
                 if u != v:
                     self._flow_add_edge(*self._flow_pair(u, v))
+        self._changing = replaying
 
     def _apply_remove(self, s_pred, s_type, s_name, relation, o_type, o_name) -> None:
         subject_id = self.interner.get(s_type, s_name, s_pred)
         object_id = self.interner.get(o_type, o_name, relation)
         if subject_id is None or object_id is None:
             return
+        self._changing = True
         # Prune the membership entry, dropping now-empty node/member maps so nothing
         # accumulates for removed entities.
         ns = self.node_sets.get(object_id)
@@ -1249,6 +1271,7 @@ class SetEngine:
         if self.interner.release(o_type, o_name, relation) is not None:
             self.node_sets.pop(object_id, None)
             self.member_of.pop(object_id, None)
+        self._changing = False
 
     # ------------------------------------------------------------------ #
     # Flow-graph index (write-time cycle detection; union schemas only)
@@ -1286,9 +1309,11 @@ class SetEngine:
         Boolean / ruleset-less schemas build nothing (``_derived_pairs`` is empty)."""
         if self._flow_built:
             return
-        self._flow_built = True
         if self._ruleset is None:
+            self._flow_built = True
             return
+        changing, self._changing = self._changing, True
+        self._flow_built = True
         for object_id, ns in self.node_sets.items():
             o_type, o_name, relation = self.interner.key(object_id)
             for subject_id in chain(ns.entities, ns.usersets):
@@ -1297,6 +1322,7 @@ class SetEngine:
                                                 o_type, o_name):
                     if u != v:
                         self._flow_add_edge(*self._flow_pair(u, v))
+        self._changing = changing
 
     # -- star-position tagging (mirrors src/zanzibar/graphindex/wildcard.py's distinct w_any/w_all) --
     #
@@ -1635,6 +1661,7 @@ class SetEngine:
         refuse_undeclared_subject(self._declared, 'check', subject_predicate,  # TK185
                                   s_type, s_name, (relation, o_type, o_name))
         refuse_undeclared_object(self._declared, 'check', o_type, relation)
+        self._check_whole()
         s_pred = _norm_pred(subject_predicate)
         return self._check_eval(None, s_pred, s_type, s_name, relation, o_type, o_name)
 
@@ -1876,6 +1903,8 @@ class SetEngine:
             require_parts('expand', ('relation', 'o_type', 'o_name'), (relation, o_type, o_name))
             refuse_undeclared_object(self._declared, 'expand', o_type, relation)  # TK185
         # Provenance (moved out of the docstring, TK123 item 14): §6.3.
+        if memo is None:
+            self._check_whole()
         top = memo is None   # TK-304: the listing boundary, as for the refusal above
         if memo is None:
             memo = {}
@@ -2137,6 +2166,7 @@ class SetEngine:
                                  entity_type, 'predicate', predicate, bare=True)
         if matches is None:
             return res
+        self._check_whole()
         key_of = self.interner.key_of
 
         def keep(ids, field_name):
@@ -2173,6 +2203,7 @@ class SetEngine:
         require_instance('SetEngine.result_keys', 'res', res, SetLookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): TK139 review,
         # ``docs/tk139-lookup-reverse-exclusions-2026-10-13.md``.
+        self._check_whole()
         return self._translate(res, res.node_ids, 'node_ids') | set(res.implicit_keys)
 
     def excluded_keys(self, res: SetLookupResult) -> set[NodeKey]:
@@ -2182,6 +2213,7 @@ class SetEngine:
         subtract these."""
         require_instance('SetEngine.excluded_keys', 'res', res, SetLookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): TK139.
+        self._check_whole()
         return (self._translate(res, res.excluded_node_ids, 'excluded_node_ids')
                 | set(res.implicit_excluded_keys))
 
@@ -2301,6 +2333,7 @@ class SetEngine:
         cost is proportional to what the subject can reach, not to the store size;
         every result is confirmed by ``check``, so the answer is exact."""
         require_parts('lookup', _LOOKUP_LONG, (subject_predicate, subject_type, subject_name))  # TK179: a wrong type is a TypeError
+        self._check_whole()
         # Implementation notes (moved out of the docstring, TK123 item 14 / A40):
         # The dual of ``expand``: a reverse BFS over membership edges from the subject
         # (seeded by its direct memberships, propagated by ``_reverse_neighbors``'s

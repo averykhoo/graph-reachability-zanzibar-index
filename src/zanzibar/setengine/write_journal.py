@@ -159,6 +159,17 @@ def record_write(engine: 'SetEngine', op: str, septuple: Septuple, mark: Any,
                                         None if row is None else ref(row)))
 
 
+def missed_the_end(engine: 'SetEngine') -> bool:
+    """Whether ``engine`` holds writes of a root transaction that is over: an interrupt cut
+    ``rollback()`` or ``commit()`` off before the hook below ran (TK-347)."""
+    txn = engine._journal[-1].txn
+    if txn is None:                             # pending, for the session's next transaction
+        return False
+    while txn.parent is not None:
+        txn = txn.parent
+    return txn is not engine.session.get_transaction()
+
+
 def _after_commit(session: Session) -> None:
     session.info[_COMMITTED_KEY] = _innermost(session)
 

@@ -676,6 +676,11 @@ MEMORY = 'touches no table, or only the answer already in memory'
 CORE = 'locks, DDL lookups and probes: no table a write stages rows of'
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
+    '_interrupt': {
+        'rolls back or commits, never leaves a row pending': 'abandon abandon_quietly settle commit_owned',
+        MEMORY: 'standing',
+        'the mark around a call that is decorated': 'run_marked run_owned'},
+    '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '

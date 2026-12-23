@@ -1193,6 +1193,13 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   the assumption for every caller setting and changes nothing when autoflush is on. No body
   changed; the rows citing the decorated symbols were re-read that day when the anchor
   CONTENT pin flagged them, and all still hold. Pinned by `tests/test_tk342_autoflush_off.py`.
+* **An interrupted step is below the model too (2026-12-23, `TK-347`).** A Lean step happens or
+  does not. In Python a `KeyboardInterrupt` can stop one half way, and the next commit stored the half.
+  `src/zanzibar/_interrupt.py::run_marked` / `::run_owned` refuse that commit, and
+  `src/zanzibar/store/_store.py::Store._recover` puts a `Store` back to what is stored, so only
+  whole steps are ever committed. The bodies the CONTENT pin flagged gained only this guard and the set
+  engine's "part way through a change" flag; no modelled algorithm changed. The rows citing them
+  were re-read that day and still hold. Pinned by `tests/test_tk347_interrupted_write.py`.
 
 * **★ The CROSSABLE-SHAPE class, and the Lean wildcard leg could not have caught the
   2026-08-09 bug (added 2026-08-09).** Python's bridged-in set is WIDER than Lean's.
