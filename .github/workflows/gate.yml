@@ -1,5 +1,5 @@
-# The full gate in CI (TK122, 2026-10-07): the same ten `formal/verify.sh` phases a local
-# session runs (`docs/gate-runbook.md`), one job per phase. verify.sh is the authority;
+# The full gate in CI (TK122, 2026-10-07): the `formal/verify.sh` phases of
+# `docs/gate-runbook.md`, one job per phase. verify.sh is the authority;
 # this file only provisions a machine and calls it, so the floors, the skip/xfail budget and
 # every pin stay defined in exactly one place.
 #
@@ -10,10 +10,13 @@
 #                 says so; the engine-lint job below runs it.
 #   conf-tile:i/5 formal/conformance/ (Lean `sem` x oracle x set engine x graph index).
 #   tests-tile:i/4 tests/ (no Lean).
+#   postgres      verify.sh pg: the tests/ modules that need a server, on a postgres:16
+#                 service container (TK-343; scripts/pg_leg.py derives the module list).
 #   engine-lint   `context-engine lint` on the records, engine pinned to CLAUDE.md's ref (not a verify.sh phase).
 #
 # Called by publish.yml via `workflow_call` on a release tag, so a release is gated by the
-# same definition. Not covered here: the PostgreSQL leg (opt-in locally, see CLAUDE.md).
+# same definition. Every job green on the exact commit is the gate for moving master (DEC-44).
+# Not covered here: the multi-seed fuzz sweep (fuzz.yml, on master pushes).
 name: gate
 
 on:
@@ -205,6 +208,54 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gate-runs-tests-${{ matrix.tile }}
+          path: .gate-runs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # TK-343: the server-backed tests. The server lives and dies with this job and listens on the
+  # runner's loopback only, so its password guards nothing.
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: throwaway
+          POSTGRES_DB: zanzibar_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zanzibar_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python deps
+        run: |
+          pip install -r requirements.txt
+          echo "ZANZIBAR_PY=$(command -v python)" >> "$GITHUB_ENV"
+
+      - name: verify.sh pg
+        env:
+          ZANZIBAR_TEST_DSN: postgresql+psycopg2://postgres:throwaway@127.0.0.1:5432/zanzibar_test
+        run: bash formal/verify.sh pg
+
+      - name: Upload gate logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gate-runs-pg
           path: .gate-runs/
           if-no-files-found: ignore
           retention-days: 14

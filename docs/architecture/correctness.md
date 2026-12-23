@@ -121,8 +121,8 @@ project. The seeded-corruption tests prove each invariant class actually fires.
 * **Concurrency coverage is SQLite-shaped by default, with a real-server leg on
   demand.** `_lock_store`'s `FOR UPDATE` arm no longer runs only in the imagination:
   `tests/test_postgres_ha.py` drives it against a live PostgreSQL and observes the
-  block, its row granularity, and its release. But that leg is **opt-in**
-  (`ZANZIBAR_TEST_DSN`), so a default `pytest tests/` still proves nothing about the
+  block, its row granularity, and its release. CI runs that leg on every push
+  (`verify.sh pg`), but it needs a server (`ZANZIBAR_TEST_DSN`), so a default `pytest tests/` still proves nothing about the
   server path; the pysqlite transaction quirks worked around in the other tests mean
   the two legs exercise genuinely different isolation paths.
 * **Paranoia off = most runtime checking off.** Production would run on the

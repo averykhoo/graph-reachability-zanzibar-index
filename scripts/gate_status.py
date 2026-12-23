@@ -125,6 +125,12 @@ RECOMMENDED = ["lean", "records"] + [f"conf-tile:{i}/5" for i in range(1, 6)] + 
     f"tests-tile:{i}/4" for i in range(1, 5)
 ]
 
+# TK-343 (2026-12-23): the server-backed tests need a PostgreSQL server, which not every
+# machine has, so `pg` is NOT part of `coverage`: a gate without it can still be COVERED. The
+# report instead says, right under the verdict, what `pg` did on this tree (`pg_note`), so
+# COVERED is never read as "PostgreSQL was tested too". CI runs the phase on every push.
+PG_PHASE = "pg"
+
 TILE_RE = re.compile(r"^(conf|tests)-tile:(\d+)/(\d+)$")
 COLUMNS = ("started", "dur_s", "phase", "status", "tree", "facts", "log")
 
@@ -212,7 +218,9 @@ def phase_scope(phase: str) -> str:
     the verification above redone for it. `records` is ALL on purpose (it reads every
     record); `lean` is PROOF (TK-319).
     """
-    if _TILE_PHASE_RE.match(phase or ""):
+    if _TILE_PHASE_RE.match(phase or "") or phase == PG_PHASE:
+        # `pg` runs modules of tests/ (none of them a records reader) with the same read-scope
+        # guard armed, so the tiles' verification above covers it.
         return SCOPE_CODE
     if phase == "lean":
         return SCOPE_PROOF
@@ -590,6 +598,23 @@ def coverage(green: set[str], engine_lint_absent: bool = False) -> tuple[bool, l
     return ok, notes
 
 
+def pg_note(rows: list[dict], here) -> str:
+    """What the optional `pg` phase did on this tree. Printed under the verdict, never counted."""
+    ids = here if isinstance(here, dict) else {s: here for s in SCOPE_TAGS}
+    last = None
+    for r in rows:
+        if (r["phase"] == PG_PHASE and r["tree"] not in OPAQUE_TREES
+                and r["tree"] == ids.get(phase_scope(PG_PHASE))):
+            last = r
+    if last is None:
+        return ("pg (optional): did NOT run on this tree, so nothing here says the PostgreSQL "
+                "tests pass (CI's postgres job runs them on every push)")
+    if last["status"] == "PASSED":
+        return "pg (optional): PASSED on this tree"
+    return (f"pg (optional): {last['status']} on this tree ({last['facts']}); "
+            f"the verdict does not count it")
+
+
 def report(require_green: bool) -> int:
     ids: dict[str, str] = {}
     here_err = None
@@ -606,7 +631,7 @@ def report(require_green: bool) -> int:
     print(f"        {ids[SCOPE_PROOF]}   (proof scope: excludes docs/ledger/, context.toml and "
           f"*.md but CORRESPONDENCE.md; used by lean)")
     print(f"        {ids[SCOPE_CODE]}   (code scope: excludes docs/ledger/, "
-          f"context.toml and *.md but CODE_SCOPE_MD_KEEP; used by the pytest tiles)")
+          f"context.toml and *.md but CODE_SCOPE_MD_KEEP; used by the pytest tiles and pg)")
     print(f"        (all scope, the first id: used by {RECORDS_PHASE} and anything unrecognised)")
     print(f"ledger: {d / LEDGER_NAME}  ({len(rows)} row(s))")
 
@@ -638,7 +663,8 @@ def report(require_green: bool) -> int:
         last_by_pair[(r["phase"], r["tree"])] = r
     green_here = green_phases(rows, ids)
 
-    phases = RECOMMENDED + sorted(p for p in last_by_phase if p not in RECOMMENDED)
+    expected = [*RECOMMENDED, PG_PHASE]
+    phases = expected + sorted(p for p in last_by_phase if p not in expected)
     width = max(len(p) for p in phases)
     print()
     print(f"{'phase'.ljust(width)}  {'last run':19}  {'age':9}  {'took':>6}  "
@@ -689,6 +715,7 @@ def report(require_green: bool) -> int:
     print("VERDICT: the gate (lean, records and both tile sets) is " + ("COVERED" if ok else "NOT covered")
           + " on this tree." + ("" if ok else "  (a covered tree still needs a fuzz"
                                               " sweep for an algorithm change)"))
+    print(pg_note(rows, ids))
     return 0 if ok or not require_green else 1
 
 

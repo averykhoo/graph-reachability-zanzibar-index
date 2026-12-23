@@ -3,7 +3,8 @@
 The full validation gate is three heavy jobs — the pytest suite, the hypothesis
 campaign, and the Lean `verify.sh`. Run naively they exceed the harness's **~10-min
 per-command execution cap** and get killed mid-run, leaving no verdict. This runbook
-is the cap-safe recipe. **`verify.sh` takes a phase argument so the whole formal
+is the cap-safe recipe for running it locally, which since DEC-44 (2026-12-23) is not owed:
+the gate is the branch's `gate` run on GitHub (§ Push gate). **`verify.sh` takes a phase argument so the whole formal
 gate runs as a handful of cap-fitting commands an agent can execute unattended
 (§2)** — the old "the user must run it uncapped" requirement survives only for a
 cold Lean build.
@@ -33,7 +34,7 @@ cold Lean build.
 > write-back or a doc freeze after a green gate costs `records` alone. `gate_status.py`'s
 > COVERED needs `lean`, `records` and both tile sets.
 > **Locks are per class** (`formal/verify.sh`, `GATE_LOCK_CLASSES`): `lake` (lean and every
-> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles), `records`. So
+> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles and `pg`), `records`. So
 > ONE tests tile may run beside `lean` or a conf tile, in its own command; same-class phases
 > still refuse each other. The rule below about CPU contention still holds for measurements.
 > Why, the census, the sabotage and the measured saving:
@@ -163,24 +164,40 @@ when a DSN is exported; the default SQLite gate keeps its hard zero. A budgeted
 outcome also counts toward the tile's floor, so budgeting something never quietly
 shrinks what had to pass.
 
-### 1b. The PostgreSQL leg (opt-in, and worth running)
+### 1b. The PostgreSQL leg: `verify.sh pg` (CI on every push; optional locally)
+
+**In CI (TK-343, 2026-12-23).** `gate.yml`'s `postgres` job runs `verify.sh pg` against a
+`postgres:16` service container on every push, so nothing has to be run by hand. Locally:
 
 ```bash
 bash scripts/pg_local.sh start                 # prints ZANZIBAR_PG_DSN=...
 export ZANZIBAR_TEST_DSN=postgresql+psycopg2://postgres@127.0.0.1:55432/zanzibar_test
-"$PY" -m pytest tests/test_postgres_ha.py -q; echo "EXIT=$?"
-bash scripts/pg_local.sh stop                  # or `destroy` to remove the cluster
+bash formal/verify.sh pg; echo "EXIT=$?"       # ~1.5 min; WIPES that database
+unset ZANZIBAR_TEST_DSN; bash scripts/pg_local.sh stop    # or `destroy` to remove the cluster
 ```
 
-A throwaway user-space cluster (conda-forge binaries; no system install, no service,
-loopback-only, non-default port). **On this machine the cluster is STOPPED but
-RETAINED** (as of 2026-08-16): `start` brings it back in seconds rather than doing a
-cold `initdb`, `destroy` removes it entirely, and nothing in the default gate needs it. `ZANZIBAR_PG_REQUIRED=1` turns a missing or
-unreachable DSN into a hard ERROR rather than a skip — use it whenever you intend the
-server leg to have actually run. Worth running for anything touching locking,
-watermarks, isolation, or multi-instance state: it found three real bugs the first
-day it existed, one of them a live authorization fail-open, on code that had been
-reviewed and gated for months.
+* **Which modules.** `scripts/pg_leg.py --modules` derives them: every `tests/` module that
+  imports `tests/dbengine.py`, directly or through another `tests/` module. A new one joins by
+  itself. A module that names `ZANZIBAR_TEST_DSN` in code without that import fails the phase
+  until it uses the seam or `NOT_SERVER_BACKED` says why it needs no server.
+* **What makes it red.** No DSN, or one that does not reach PostgreSQL; fewer collected tests
+  than `MIN_PG_ALL`; the same outcome rules as a tests tile (the two budgets in §1 apply); and
+  **a run that did not use the server**: the same modules pass on SQLite, so the phase counts the
+  tests that held a PostgreSQL connection and wants at least one per module and
+  `MIN_PG_ON_SERVER` in all.
+* **One database, one run.** Each test drops every table, so the modules run one after another
+  in one process, and `pg` shares the tests tiles' lock. The lock is per checkout: two checkouts
+  must not share a DSN.
+* **It is optional in `gate_status.py`.** COVERED does not need it; the line under the verdict
+  says whether it ran on this tree. The DSN also changes the tests tiles (they collect
+  `test_postgres_ha.py` and use the server), so unset it afterwards.
+
+`scripts/pg_local.sh` keeps a throwaway user-space cluster (conda-forge binaries; no system
+install, no service, loopback-only, non-default port). On the owner's laptop it is stopped but
+retained (as of 2026-08-16), so `start` takes seconds. A single module still runs with
+`ZANZIBAR_PG_REQUIRED=1 "$PY" -m pytest tests/test_postgres_ha.py -q`; the flag turns a missing
+DSN into an error instead of a skip. The leg found three real bugs the first day it existed, one
+of them a live authorization fail-open, on code that had been reviewed and gated for months.
 
 **Capture `$?` directly** — piping through `tee` returns tee's exit code (0) and
 masks a failure. ⚠ **`tail` does this too, and it is the one that keeps biting.**
@@ -319,6 +336,7 @@ so **adding** theorems/tests never fails the gate (the one `-le` is called out):
 | `MIN_TESTS_ALL` | tests collected from `tests/` |
 | `MAX_TESTS_XFAILED` | (**`-le`**) declared xfail budget for `tests/` only — see below |
 | `MAX_TESTS_SKIPPED_ON_RDBMS` | (**`-le`**) dialect-only skips, and ONLY when `ZANZIBAR_TEST_DSN` is set; the default SQLite gate keeps a hard zero |
+| `MIN_PG_ALL` / `MIN_PG_ON_SERVER` | the `pg` phase: tests its modules collect with a DSN, and tests that held a PostgreSQL connection. Raised by hand |
 | `MIN_SCANNED_LEAN_FILES` | project `.lean` files the hole scan must cover |
 | `MIN_FIXTURES` (`tests/test_compile_snapshot.py`) | `.fga` fixtures the byte-identity snapshot gate runs on |
 | `MIN_PY_ANCHORS` / `MIN_LEAN_ANCHORS` | `CORRESPONDENCE.md` anchors found (in `anchor_check.py`) |
@@ -495,7 +513,7 @@ time there were seven — the `ZT-P3-5` shape, in the file a session reads to ru
   `lint` prints how many run (`task lint: clean (N checks, M task file(s) parsed)`) and
   that print is the count's only home. Before this step exactly one of the tool's checks
   reached the gate. **Consequence, the same one 4e and 4f carry:** a `tasks/`-only edit
-  now needs `lean` green before push. Documented here 2026-09-08 — the step landed in
+  now needs `lean` re-run in a local gate. Documented here 2026-09-08 — the step landed in
   `formal/verify.sh` a session earlier and this runbook was not updated, which is why the
   bullet above it said "three".
 - **4h LINT + TYPE CHECK** (`TK182`) — `python scripts/lint_gate.py`: ruff and mypy at the
@@ -565,7 +583,7 @@ surface, run a deeper campaign. Two cap-safe options:
   and only if it fits the cap; otherwise split by test node. Full-repo deep is a
   nightly/offline job, not a single command.
 
-**In CI (TK-308, DEC-22, DEC-23).** `.github/workflows/fuzz.yml` runs this six-seed sweep (seeds `7 19 31 53 71 97`, `ci` profile, one matrix job per module) on every push to master, and never on a schedule. The push's CI watcher covers the `fuzz` run as well as `gate` (it finds both for the pushed SHA); running the sweep locally before the push is the equally acceptable DEC-23 route. On a push event `inputs.*` are empty, so the workflow falls back to those defaults, and its script is red when zero seeds ran. Seeds really differ in CI only because every profile in `tests/hypothesis_profiles.py` is parented on `default` (pinned by `tests/test_tk308_fuzz_on_push.py`). Details: `docs/tk308-fuzz-on-push-2026-12-07.md`.
+**In CI (TK-308, DEC-22, DEC-23).** `.github/workflows/fuzz.yml` runs this six-seed sweep (seeds `7 19 31 53 71 97`, `ci` profile, one matrix job per module) on every push to master, and never on a schedule. The push's CI watcher covers the `fuzz` run as well as `gate` (it finds both for the pushed SHA). On a branch, dispatch it when wanted (DEC-44). On a push event `inputs.*` are empty, so the workflow falls back to those defaults, and its script is red when zero seeds ran. Seeds really differ in CI only because every profile in `tests/hypothesis_profiles.py` is parented on `default` (pinned by `tests/test_tk308_fuzz_on_push.py`). Details: `docs/tk308-fuzz-on-push-2026-12-07.md`.
 
 > ### ⚠ FOOTGUN — `HYPOTHESIS_SEED` does NOTHING (recorded 2026-07-26)
 >
@@ -660,7 +678,7 @@ intact; rows earned on a tree WITH one are unmatched now, which is the safe dire
 | id | covers | phases |
 |---|---|---|
 | `t2a:` | everything | `lean` |
-| `t2c:` | everything **minus `*.md` and `benchmarks/`, but KEEPING the markdown tests read (`CODE_SCOPE_MD_KEEP`)** | `conf-tile:I/K`, `tests-tile:I/K` |
+| `t2c:` | everything **minus `*.md` and `benchmarks/`, but KEEPING the markdown tests read (`CODE_SCOPE_MD_KEEP`)** | `conf-tile:I/K`, `tests-tile:I/K`, `pg` |
 
 🛑 **`tasks/` was added back to `t2c` on 2026-09-03c, closing a fail-open that had been
 open since 2026-08-29d.** The `*.md` exclusion was justified in 2026-08-17 by a survey
@@ -800,18 +818,31 @@ non-collision, and `coverage`'s unchanged mixed-K refusal). That the red is
 the four defects" from "this file no longer imports".
 
 ### Push gate
-Push only after ALL of: the eleven `verify.sh` phases — `lean`, `records`, `conf-tile:1/5` →
-`2/5` → `3/5` → `4/5` → `5/5`, `tests-tile:1/4` → `2/4` → `3/4` → `4/4` — each
-green on its own key (`python scripts/gate_status.py` says COVERED); and — for an
-algorithm change — a fuzz sweep (step 3) green.
+**The gate is GitHub's (owner, DEC-44, 2026-12-23: "the less we can run locally the better";
+the laptop cannot run the tests fast enough).** The rule:
+
+1. **Before a commit:** only the tests of the modules it touches.
+2. **Push the work branch.** That push starts `gate.yml`, so it owes no local gate first.
+3. **Move `master`** only to a commit whose own `gate` run is green in every job (`lean`, which
+   also runs `records`; `conf` 1-5; `tests` 1-4; `postgres`; `engine-lint`), and only with the
+   owner's permission. A later commit, a merge commit included, needs its own green run. So write
+   the session records first, then push the branch.
+4. **Fuzz** (`fuzz.yml`, step 3) runs on `master` pushes; dispatch it on the branch when wanted,
+   which for an algorithm change is worth it.
+
+The full local gate stays possible and is not owed: the eleven phases (`lean`, `records`,
+`conf-tile:1/5` to `5/5`, `tests-tile:1/4` to `4/4`), read back with
+`python scripts/gate_status.py`, which knows only runs made in this checkout, never CI's. CI
+installs the newest dependency versions and the local env the pinned ones, so a red can appear in
+one and not in the other. Everything below in this section is about a local gate, and replaces
+nothing above.
 
 **Which phases a change re-runs (TK-319, 2026-12-11).** A records-only change (`tasks/`,
 `HANDOFF.md`, `docs/ledger/`, `context.toml`, any `*.md` but the kept ones) moves only `t2a`,
 so `records` is the one phase left to run; a code change moves `t2c` and `t2p` too and re-runs
-everything; a `formal/CORRESPONDENCE.md` edit moves `t2p` (lean) and `t2c`. The push rule is
-unchanged in substance (PROVISIONAL call, TK-319): a push is gated when every phase is green on
-its own key for the tree pushed, which with `records` on `t2a` means every reader ran on the
-exact content pushed.
+everything; a `formal/CORRESPONDENCE.md` edit moves `t2p` (lean) and `t2c`. A local gate is
+complete when every phase is green on its own key for the tree, which with `records` on `t2a`
+means every reader ran on that exact content.
 
 ⚠ The paragraph below predates TK-319: read "`lean`" in it as "`records`" for the record
 writes (the session log, the banner, the board), and as "`lean`" only for `CORRESPONDENCE.md`.
@@ -906,7 +937,8 @@ and the throttle comes and goes mid-gate). What breaks and what to do:
   nothing; use the §1 split instead of gambling on the monolith.
 - A killed `lean` phase no longer wedges the Lean cache — step 4 self-heals a missing
   `Audit.olean` (was: manual `lake build ZanzibarProofs.Audit` before retry).
-- **Algorithm changes need the fuzz gate BEFORE pushing.** P1 (lookup reverse
+- **An algorithm change needs the fuzz sweep** (`fuzz.yml`: on `master` pushes, or dispatched on
+  the branch first; § Push gate). P1 (lookup reverse
   walk) shipped an object-wildcard×TTU completeness bug because only the `ci`
   profile ran pre-push; a multi-seed / deep sweep caught it the next run. The
   differential oracle gate with *fixed seeds* is necessary but not sufficient for

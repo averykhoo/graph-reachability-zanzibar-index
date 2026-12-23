@@ -465,6 +465,11 @@ _MATRIX = [
     ("tests", "tests-tile:2/4", "conf-tile:1/5", False),
     ("tests", "tests-tile:2/4", "all", True),
     ("records", "records", "records", True),
+    # `pg` wipes the DSN's database, so it shares the tests tiles' class (TK-343). SABOTAGE
+    # 2026-12-23 (restored): `|pg` dropped from that class -> 2 failed: both rows
+    # below (`gate-lake.lock (phase pg)` acquired beside the tile, refused beside lean).
+    ("tests", "tests-tile:2/4", "pg", True),
+    ("lake", "lean", "pg", False),
     # `all` takes every class (TK-319 verifier A1, 2026-12-11): it must be refused by each.
     ("lake", "lean", "all", True),
     ("records", "records", "all", True),
