@@ -92,7 +92,9 @@ What to do:
   test fixtures do). If you roll *that* back after the write committed, the object is not told: open
   a new one, or call `store.refresh()`.
 
-**A `Store` write, a `catch_up()` worker, or a build was interrupted.** That is, it ended in
+**A write, a `catch_up()` worker, or a build was interrupted.** This covers a write through a
+`Store`, a `TupleSource` or a `SetEngine`, and through `WildcardIndex`, `ReachabilityIndex` or
+`DeltaProcessor` if you drive them yourself. Interrupted means that the call ended in
 `KeyboardInterrupt` (Ctrl-C), `SystemExit`, `asyncio.CancelledError`, or an exception that a signal
 handler or a worker's timeout raised and that is not an `Exception`. The half-done call stayed in the session's
 open transaction, and what happened next decides what is wrong now:
@@ -100,9 +102,12 @@ open transaction, and what happened next decides what is wrong now:
 - **You did not roll back, and the same session was used again.** The next call that committed (a
   retry, another write, the next `catch_up()`) stored the half with it. The **index can be wrong**, and
   can allow someone who is blocked, although the retry looked successful and `lag()` is 0. Rebuild
-  the index, as above.
+  the index, as above. Your own
+  `session.commit()` counts as such a call. After a `TupleSource` write the rebuild is the only
+  repair: the tuple is stored but missing from the log that feeds the index, so writing it again
+  changes nothing.
 - **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
-  the same `Store`. The index is right, but the **tuple was never stored**. Write it again, as above.
+  the same object. The index is right, but the **tuple was never stored**. Write it again, as above.
 - **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
   Nothing is wrong; the interrupted write was not made.
 - **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
