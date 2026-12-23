@@ -848,3 +848,30 @@ def test_tk154_sabotage_control_restarted_sequence_translates_wrong(tmp_path):
         store.add_tuple('user:b', 'reader', 'doc:e')
         keys = store.result_keys(r)                      # no raise: the id was reused
         assert keys and keys != {('user', 'a', '...'), ('doc', 'd', 'reader')}
+
+
+def test_tk325_bench_db_mb_equals_the_servers_own_total(tmp_path):
+    """TK-325: the tenant benchmark's ``db_mb`` on a real server equals the bytes of every relation in the
+    cell's schema counted once: heap + TOAST (``pg_table_size``) + indexes (``pg_indexes_size``). The old
+    query added each index a second time. Here because the catalog functions exist only on PostgreSQL;
+    the default gate runs the same query against a modelled catalog
+    (``tests/test_tk325_team_profile.py::test_db_mb_on_postgres_counts_each_index_once``).
+
+    Sabotage (2026-12-23, PostgreSQL 16), ``relkind in ('r', 'i')`` put back, rc=1, restored:
+    ``AssertionError: assert 7.0 == 4.3``, ``where 4530176.0 = float((Decimal('1720320') + Decimal('2809856')))``."""
+    from benchmarks import atlassian_scale_bench as bench
+    tgt = bench.Target('pg', tmp_path, dsn=requires_rdbms())
+    tgt.begin('size')
+    eng = tgt.engine()
+    try:
+        bench.seed(eng, 'src', SCHEMA, (('...', 'user', f'u{i}', 'editor', 'doc', f'd{i}') for i in range(20_000)), record=False)
+        with eng.connect() as c:
+            heap, idx = c.execute(text(
+                'select sum(pg_table_size(format(\'%I.%I\', schemaname, tablename)::regclass)), '
+                'sum(pg_indexes_size(format(\'%I.%I\', schemaname, tablename)::regclass)) '
+                'from pg_tables where schemaname = :s'), dict(s=tgt.schema_name)).one()
+        assert idx > 1048576, 'the indexes are too small for a double count to show'
+        assert tgt.size_mb(eng) == round(float(heap + idx) / 1048576, 1)
+    finally:
+        eng.dispose()
+        tgt.cleanup()
