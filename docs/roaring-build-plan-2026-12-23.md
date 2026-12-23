@@ -21,6 +21,15 @@ the two designs where they differ. Agent's calls, PROVISIONAL.
   that tests the bitmap while walking the rows: 0.22, 0.25 and 0.44 s. So S1 builds the join and S1's agent measures whether very large
   answers need the callback form (it works only in the process that registered it).
 
+**Update 2026-12-23, S1 and C1 done, each passed by another agent.** `TK-345` is a NO-GO by the thresholds set beforehand
+(`docs/tk345-closure-blobs-2026-12-23.md`): nothing more is built for it. Three rules from S1 for every later stage:
+
+- **The map contract.** Within one generation a name's map row is never deleted and never changes its ordinal, an ordinal never goes to a second
+  name, and a generation number is never used twice; dropping rows needs a new generation in the same transaction. A query cannot notice
+  a breach, so each owner of a map table tests it itself (E1 for `BmEntity`, G1 for the graph index's table).
+- **ANALYZE after a bulk build** of a map table on PostgreSQL: without statistics "newest 50" through the join ran past 20 s (RUN, busy machine).
+- Id arrays go out in the column's declared type (`bitmap_sql.py::_array`); anything else is not hashed under `OR`.
+
 Nothing is built yet. All choices are the agent's, PROVISIONAL. Labels as in the designs: READ, RUN, REASONED.
 
 ## 1. Rules for every stage
