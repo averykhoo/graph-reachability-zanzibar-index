@@ -1,0 +1,12 @@
+s=open('fz.py').read()
+def r(a,b):
+    global s; assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)
+r("TYPES = [","DENSE = bool(os.environ.get('FZ_BOOL'))      # boolean-heavy profile: no object wildcards, many tuples\nTYPES = [")
+r("bools = rng.choice([0, .4, .7])","bools = .8 if DENSE else rng.choice([0, .4, .7])")
+r("if rng.random() < .5 else frozenset()","if rng.random() < .5 and not DENSE else frozenset()")
+r("rng.randint(6, 22) if state","(rng.randint(16, 34) if DENSE else rng.randint(6, 22)) if state")
+r("rng.choice([0, 1, 1, 2, 2]))\n    return","2 if DENSE and i else rng.choice([0, 1, 1, 2, 2]))\n    return")
+r("random.Random(f'{mode}-{seed}')","random.Random(f'{mode}-{seed}' + ('-bool' if DENSE else ''))")
+open('fz.py','w').write(s)
+s=open('plant.py').read().replace("log = os.path.join(H, f'plant-{name}-{mode}.log')","log = os.path.join(H, f'plant-{name}-{mode}{os.environ.get(\"FZ_BOOL\", \"\")}.log')")
+open('plant.py','w').write(s)

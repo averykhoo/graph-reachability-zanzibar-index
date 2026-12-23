@@ -16,10 +16,20 @@ Sabotage evidence (2026-10-07, TK122), each mutation applied alone and the bytes
     S1 re-add {'extend_existing': True} on Node only -> 1 failed, 5 passed
        (test_a_consumer_table_declared_first_makes_our_import_fail_loudly[zanzibar_node])
     S2 un-prefix relation_tuple's __tablename__       -> 2 failed, 4 passed
-       (test_the_library_declares_exactly_ten_tables,
+       (test_the_library_declares_exactly_fourteen_tables, then named ..._ten_tables,
         test_every_table_and_named_constraint_is_prefixed)
     S3 un-prefix one explicit Index name (tuple_log)  -> 1 failed, 5 passed
        (test_every_table_and_named_constraint_is_prefixed)
+
+10 -> 14 on 2026-12-23 (TK-332, deliberate): the bitmap engine prototype adds four
+`zanzibar_bm_*` tables. They exist only for a process that imports `zanzibar.bitmapengine`:
+the ten a `Store` user gets are pinned apart, in a fresh interpreter. Observed:
+
+    S4 `import zanzibar.bitmapengine.models` added to store/models.py -> 1 failed, 6 passed
+       (test_a_store_user_still_gets_exactly_ten_tables: "14 [...")
+    S5 un-prefix BmStore's __tablename__              -> 2 failed, 5 passed
+       (test_the_library_declares_exactly_fourteen_tables,
+        test_every_table_and_named_constraint_is_prefixed)
 """
 import inspect
 import os
@@ -30,12 +40,13 @@ import textwrap
 import pytest
 from sqlmodel import SQLModel, UniqueConstraint
 
+import zanzibar.bitmapengine.models as bm_models
 import zanzibar.store.models as cs_models
 import zanzibar.graphindex.models as gi_models
 import zanzibar.setengine.models as se_models
 
 PREFIX = "zanzibar_"
-MODULES = (gi_models, se_models, cs_models)
+MODULES = (gi_models, se_models, cs_models, bm_models)
 
 
 def _library_tables():
@@ -48,11 +59,11 @@ def _library_tables():
     return out
 
 
-def test_the_library_declares_exactly_ten_tables():
+def test_the_library_declares_exactly_fourteen_tables():
     """A count pin, so a new model cannot slip past the namespace checks below by
     living in a module this file does not walk."""
     names = sorted(t.name for t in _library_tables())
-    assert len(names) == 10, names
+    assert len(names) == 14, names
     registered = {n for n in SQLModel.metadata.tables if n.startswith(PREFIX)}
     assert registered == set(names)
 
@@ -75,6 +86,19 @@ def _run(code: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-c", textwrap.dedent(code)],
                           capture_output=True, text=True, env=os.environ.copy(),
                           timeout=120)
+
+
+def test_a_store_user_still_gets_exactly_ten_tables():
+    """The bitmap engine is opt-in: no other module imports it, so `create_all` in an
+    application that never does makes no `zanzibar_bm_*` table."""
+    r = _run("""
+        from sqlmodel import SQLModel
+        import zanzibar, zanzibar.graphindex, zanzibar.setengine, zanzibar.store
+        names = sorted(SQLModel.metadata.tables)
+        print(len(names), names)
+        """)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("10 ") and "zanzibar_bm_" not in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("table", ["zanzibar_node", "zanzibar_store", "zanzibar_tuple_log"])
