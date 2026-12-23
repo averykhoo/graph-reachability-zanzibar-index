@@ -263,6 +263,6 @@ def test_reg15_source_lock_memo_keys_on_nested_transaction_too():
 
     from zanzibar.store import source as source_mod
 
-    src = inspect.getsource(source_mod.TupleSource._lock_source)
+    src = inspect.getsource(source_mod.lock_source)     # the body of ``_lock_source`` (stage S2)
     assert 'get_nested_transaction' in src, (
-        '_lock_source still keys its memo on the root transaction alone (ZT-P1-7)')
+        'lock_source still keys its memo on the root transaction alone (ZT-P1-7)')

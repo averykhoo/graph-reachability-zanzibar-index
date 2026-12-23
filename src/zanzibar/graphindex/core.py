@@ -2,13 +2,15 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
 from typing import Final, Protocol, cast
-from sqlalchemy import func, insert, tuple_, update
+from sqlalchemy import CursorResult, Engine, func, insert, tuple_, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
+from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
@@ -191,6 +193,10 @@ def _sqlite_busy(exc: BaseException) -> bool:
     return 'locked' in msg or 'busy' in msg
 
 
+#: ``Connection.info`` key of that function's memo.
+_BUSY_TIMEOUT_MEMO = '_zanzibar_busy_timeout_ms'
+
+
 def _ensure_sqlite_busy_timeout(session: Session) -> None:
     """Raise this connection's ``busy_timeout`` to ``SQLITE_BUSY_TIMEOUT_MS`` if it is
     lower. SQLite's busy handler is the in-engine retry-with-backoff for write-lock
@@ -201,10 +207,10 @@ def _ensure_sqlite_busy_timeout(session: Session) -> None:
     the same scope the PRAGMA itself has -- so this costs one extra round trip per
     connection, not one per lock."""
     conn = session.connection()
-    if conn.info.get('_zanzibar_busy_timeout_ms', 0) >= SQLITE_BUSY_TIMEOUT_MS:
+    if conn.info.get(_BUSY_TIMEOUT_MEMO, 0) >= SQLITE_BUSY_TIMEOUT_MS:
         return
     current = conn.exec_driver_sql('PRAGMA busy_timeout').scalar()
-    conn.info['_zanzibar_busy_timeout_ms'] = max(int(current or 0), SQLITE_BUSY_TIMEOUT_MS)
+    conn.info[_BUSY_TIMEOUT_MEMO] = max(int(current or 0), SQLITE_BUSY_TIMEOUT_MS)
     if current is None or int(current) < SQLITE_BUSY_TIMEOUT_MS:
         # PRAGMA takes no bound parameters; the value is a module constant int, so
         # this stays inside the project's "no user data in raw SQL" property.
@@ -252,6 +258,85 @@ def take_row_write_lock(session: Session, lock_select, lock_update) -> None:
             if last or not _sqlite_busy(exc) or not session.is_active:
                 raise
             time.sleep(SQLITE_BUSY_BACKOFF * (2 ** attempt))
+
+
+def try_row_write_lock(session: Session, lock_select, lock_update, *,
+                       shared: bool = False) -> bool:
+    """``take_row_write_lock`` for a caller that has something better to do than wait: ask
+    for the lock once and say whether it was given. For optional work (filling a cache), never
+    for a write that has to happen.
+
+    ``lock_select`` is a plain SELECT of the row; how to lock it is added here (``shared``:
+    ``FOR SHARE``). ``lock_update`` is the no-op UPDATE of the same row, with the same WHERE.
+
+    True: the row exists and is locked until the transaction ends. False: someone else holds
+    it, or there is no such row. On SQLite the statement can leave a transaction open, or the
+    write lock held, after False too: end the transaction. ``shared`` is exclusive there.
+
+    Nothing is flushed first, since a flush can wait for a lock. An error that is not "busy"
+    (a read-only server or file) is raised. Not covered: an engine whose ``begin`` listener
+    sends ``BEGIN IMMEDIATE`` takes the lock, and waits for it, before this is asked."""
+    # Provenance: docs/roaring-build-plan-2026-12-23.md stage S2; pinned by
+    # tests/test_roaring_seams.py.
+    if not is_sqlite(session):
+        with session.no_autoflush:
+            return session.execute(
+                lock_select.with_for_update(read=shared, skip_locked=True)).first() is not None
+    conn = session.connection()
+    # The memo is out while the timeout is 0: if an interrupt cuts the restore off, the next
+    # ``_ensure_sqlite_busy_timeout`` on this pooled connection looks, and raises it again.
+    memo = conn.info.pop(_BUSY_TIMEOUT_MEMO, None)
+    before = int(conn.exec_driver_sql('PRAGMA busy_timeout').scalar() or 0)
+    try:
+        conn.exec_driver_sql('PRAGMA busy_timeout=0')
+        with session.no_autoflush:
+            found = cast(CursorResult, session.execute(
+                lock_update.execution_options(synchronize_session=False))).rowcount > 0
+    except OperationalError as exc:
+        if not _sqlite_busy(exc):
+            raise
+        return False
+    finally:
+        if not (conn.closed or conn.invalidated):       # else the driver connection is gone
+            conn.exec_driver_sql(f'PRAGMA busy_timeout={before}')
+            if memo is not None:
+                conn.info[_BUSY_TIMEOUT_MEMO] = memo
+    assert_write_lock_effective(session)
+    return found
+
+
+def side_engine(session: Session) -> Engine | None:
+    """The engine to open a second connection on, beside ``session``'s own. ``None`` when
+    there is no second connection to have: the session is bound to a ``Connection``, or its
+    pool hands every caller the same one (SQLite in memory). Closing a session on that one
+    would roll the caller's transaction back."""
+    bind = session.get_bind(IndexStore)
+    if not isinstance(bind, Engine) or isinstance(bind.pool, (StaticPool, SingletonThreadPool)):
+        return None
+    return bind
+
+
+@contextmanager
+def side_session(session: Session) -> Iterator[Session | None]:
+    """A short session of our own on ``session``'s engine, for work that must neither commit
+    nor roll back anything of the caller's. ``None`` when there is no second connection
+    (``side_engine``).
+
+    The block commits what it wants kept; the rest is rolled back at the end, also when an
+    interrupt ends it. It runs at READ COMMITTED whatever the engine's default is, and has no
+    listeners of the caller's session. It does not see the caller's uncommitted rows, and a
+    lock the caller holds blocks it, for ever on PostgreSQL: use ``try_row_write_lock``.
+
+    What the caller set on its own connection (``search_path``, ``SET ROLE``, row-security
+    settings) does not carry over: such settings belong on the engine."""
+    engine = side_engine(session)
+    if engine is None:
+        yield None
+        return
+    if engine.dialect.name != 'sqlite':
+        engine = engine.execution_options(isolation_level='READ COMMITTED')
+    with Session(engine) as side:
+        yield side
 
 
 def store_lock_statements(store_id: str):

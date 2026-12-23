@@ -674,6 +674,7 @@ def test_no_more_statements_than_with_autoflush_on(engine):
 READS = 'only reads, and nothing of ours is pending outside a decorated call'
 MEMORY = 'touches no table, or only the answer already in memory'
 CORE = 'locks, DDL lookups and probes: no table a write stages rows of'
+OWN = 'opens a session of its own, with autoflush on'
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
     '_interrupt': {
@@ -684,7 +685,8 @@ UNDECORATED = {
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
-              'assert_write_lock_effective'},
+              'assert_write_lock_effective try_row_write_lock',
+        MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
         'reads, and flushes the node it creates; see its comment': 'node',
@@ -720,7 +722,7 @@ UNDECORATED = {
     'store.schema_io': {
         CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},
     'store.source': {
-        CORE: 'assert_read_isolation refuse_autocommit',
+        CORE: 'assert_read_isolation refuse_autocommit lock_source', OWN: 'snapshot_read',
         'log rows are flushed where they are appended':
             'log_gap log_watermark log_rows refuse_foreign_token token_diagnosis'},
     'store.source.TupleSource': {

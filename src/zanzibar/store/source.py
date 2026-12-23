@@ -45,13 +45,17 @@ from __future__ import annotations
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema.argcheck import require_instance, require_int, require_session
 
-from typing import overload
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, overload
 from weakref import ref
 
-from sqlalchemy import update
+from sqlalchemy import event, update
+from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, select
 
-from zanzibar.graphindex.core import WriteLockUnsafe, is_sqlite, take_row_write_lock
+from zanzibar.graphindex.core import (WriteLockUnsafe, is_sqlite, side_engine,
+                                      take_row_write_lock)
 from zanzibar.schema import RuleSet, validate_store_id
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar.schema.errors import reject_ellipsis_predicate
@@ -133,7 +137,8 @@ SNAPSHOT_ATTEMPTS = 3
 class UnsafeIsolationLevel(ZanzibarError, RuntimeError):
     """This session's bind runs at an isolation level under which a committed log row
     can stay invisible for the lifetime of a transaction, so log tailing / the cursor
-    advance cannot be trusted. The message names the fix."""
+    advance cannot be trusted; or a read that must see one database state was asked for on a
+    session that cannot give it one. The message names the fix."""
     # Provenance (moved out of the docstring, TK123 item 14): zero-trust review ZT-P1-5.
 
 
@@ -212,6 +217,77 @@ def assert_read_isolation(session: Session) -> None:
         f'level this design is safe under. SERIALIZABLE is NOT an alternative: on '
         f'PostgreSQL it pins a snapshot without aborting on this access pattern, and '
         f'reproduces exactly the hazard named above.')
+
+
+@contextmanager
+def snapshot_read(session: Session) -> Iterator[Session]:
+    """One read, however many statements, in ONE database state.
+
+    Without it a read of several statements can answer from a state that never existed: a
+    revoke and a later grant that commit between two of them give an ALLOW that was true
+    neither before nor after. Neither READ COMMITTED on PostgreSQL nor the sqlite3 driver,
+    which runs a SELECT outside any transaction, prevents that.
+
+    Yields a session of our own on ``session``'s engine: ``REPEATABLE READ, READ ONLY`` on
+    PostgreSQL, an explicit ``BEGIN`` on SQLite. The state is fixed by the first statement.
+    Writes are refused, and nothing is ever committed. ``session`` is not touched: its
+    transaction stays as it was, and its uncommitted writes are NOT seen. While that
+    transaction is open, the two hold two pooled connections. As in ``side_session``, settings
+    made on the caller's own connection do not carry over. On a SQLite file without WAL a
+    writer's commit waits for the read to end.
+
+    SQLite in memory has one connection and no other writer, so ``session`` itself is yielded
+    there. Any other session with no second connection (``side_engine``) is refused with
+    ``UnsafeIsolationLevel``.
+
+    Never tail the log or advance a watermark in here: judge the lag, and catch up elsewhere.
+    ``assert_read_isolation`` refuses this session on PostgreSQL."""
+    # Provenance: docs/tk332-finish-plan-2026-12-23.md D5 (the schedule is its P7), pinned by
+    # tests/test_roaring_seams.py. ``Session(bind=conn)`` inside our own ``conn.begin()``: a
+    # ``commit()`` in the block cannot end the snapshot. A ``rollback()`` does, and the next
+    # statement would then read a second state, so ``guard`` refuses it.
+    engine = side_engine(session)
+    if engine is None:
+        if not _private_memory(session):
+            raise UnsafeIsolationLevel(
+                'a read of several statements needs a second database connection, to see one '
+                'state of the database: open the Session on an Engine with an ordinary pool, '
+                'not on a Connection, a StaticPool or a SingletonThreadPool.')
+        yield session
+        return
+    sqlite = engine.dialect.name == 'sqlite'
+    with engine.connect() as conn:
+        if not sqlite:
+            conn.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True)
+        snapshot = conn.begin()                             # closing ``conn`` rolls it back
+        with Session(bind=conn) as side:
+            refuse_autocommit(side)
+            if sqlite:
+                if not driver_connection(side).in_transaction:      # no ``begin`` listener
+                    conn.exec_driver_sql('BEGIN')
+
+            # On this Connection object. ``PRAGMA query_only`` would outlive the read on the
+            # pooled connection if an interrupt cut the cleanup off.
+            @event.listens_for(conn, 'before_cursor_execute')
+            def guard(_conn: Any, _cursor: Any, statement: str, _parameters: Any,
+                      context: Any, _executemany: bool) -> None:
+                if not snapshot.is_active:
+                    raise RuntimeError('this snapshot read is over: its block rolled it back')
+                if sqlite and (context.isinsert or context.isupdate or context.isdelete
+                               or not statement.lstrip().upper().startswith(
+                                   ('SELECT', 'WITH', 'VALUES', 'PRAGMA'))):
+                    raise RuntimeError(f'a snapshot read cannot write: {statement[:80]!r}')
+
+            yield side
+
+
+def _private_memory(session: Session) -> bool:
+    """Whether the database is SQLite in memory, with ``session``'s connection its only one."""
+    if not is_sqlite(session):
+        return False
+    conn = session.connection()
+    main_file = conn.exec_driver_sql('PRAGMA database_list').first()
+    return (main_file is None or not main_file[2]) and 'cache=shared' not in str(conn.engine.url)
 
 
 def log_gap(session: Session, store_id: str, after_id: int, head_id: int,
@@ -362,6 +438,53 @@ def _require_clean_session(session: Session, surface: str) -> None:
             f'(commit or roll back your own changes first)')
 
 
+#: ``(root, savepoint)`` transaction a lock was taken in.
+LockMemo = tuple[SessionTransaction | None, SessionTransaction | None]
+
+
+def lock_source(session: Session, store_id: str, held: LockMemo | None = None) -> LockMemo:
+    """Serialize the writers of this store until the transaction ends. Returns the memo: pass
+    the last one back as ``held``, and a lock this transaction still has is not asked for again.
+
+    A write is a check-then-act: duplicate detection, remove-existence and cycle parity are
+    only sound if no other instance can commit between the catch-up and this write's commit.
+    The lock is on the store's ``SchemaRecord`` row (every ``TupleSource`` store has one), so
+    writers of different stores do not wait for each other.
+
+    LOCK ORDER: this lock first, then any other of the store (the graph index's ``IndexStore``
+    row, taken inside ``advance_index``). One order everywhere, so no deadlock.
+
+    On PostgreSQL the row lock blocks other writers of the store. On SQLite, where
+    ``with_for_update()`` renders to nothing, a no-op UPDATE of the same row takes the
+    database's write lock and puts the validating SELECTs that follow in one transaction with
+    the log append.
+
+    The memo is the ``(root, savepoint)`` pair of transaction OBJECTS. A retry has a new root,
+    so it takes the lock again. A savepoint is part of the key because ``get_transaction()``
+    returns the root inside ``begin_nested()`` too, while PostgreSQL releases a lock when the
+    savepoint it was taken in is rolled back."""
+    # Provenance: ZT-P1-4 (SQLite), ZT-P1-7 (savepoints), perf P12a (the memo); against a live
+    # server, tests/test_postgres_ha.py
+    # ``::test_for_update_source_lock_really_blocks_a_second_writer`` and
+    # ``::test_lock_ordering_source_lock_is_held_before_the_store_lock``.
+    txn = session.get_transaction()
+    if txn is not None and held == (txn, session.get_nested_transaction()):
+        assert held is not None
+        return held
+    take_row_write_lock(
+        session,
+        select(SchemaRecord).where(SchemaRecord.store_id == store_id).with_for_update(),
+        # no-op UPDATE (SQLite arm): the store's schema row is write-once, so
+        # re-writing ``created_at`` with its own value changes nothing; the point
+        # is the RESERVED lock the statement takes. (``schema_text`` is deliberately
+        # not the column touched -- no need to rewrite a large value per write.)
+        update(SchemaRecord).where(col(SchemaRecord.store_id) == store_id)
+        .values(created_at=SchemaRecord.created_at),
+    )
+    # Read AFTER the select, which may itself have begun the transaction.
+    return session.get_transaction(), session.get_nested_transaction()
+
+
 class TupleSource:
     """Source-of-truth writes for one tuple store (the Zanzibar half)."""
 
@@ -441,7 +564,7 @@ class TupleSource:
         # retried transaction. Deliberately NOT set by ``_lock_source_shared``: a
         # FOR SHARE lock does not satisfy a later ``_lock_source``, which needs
         # FOR UPDATE.
-        self._locked_txn: tuple | None = None
+        self._locked_txn: LockMemo | None = None
         # TK158 / TK-341: whether a rollback has taken the most recent ``add`` / ``remove``
         # back out of the engine, for ``undo_last_admission``.
         self._last_write_undone = False
@@ -579,66 +702,8 @@ class TupleSource:
     # ------------------------------------------------------------------ #
 
     def _lock_source(self) -> None:
-        """Serialize concurrent writer instances on this store for the rest of the
-        transaction.
-
-        A write is a check-then-act against the evaluator (duplicate detection,
-        remove-existence, cycle parity), and the evaluator is instance-local memory
-        -- both are only sound if no other instance can commit between the catch-up
-        and this write's commit. We take a row-level ``FOR UPDATE`` lock on the
-        store's ``SchemaRecord`` row (every ``TupleSource`` store has one: construction
-        requires a persisted schema via ``load_schema``) -- one row per store, so
-        serialization is at store granularity and deadlock-free.
-
-        LOCK ORDERING invariant: writers take this source lock (the ``SchemaRecord``
-        row) BEFORE the graph store lock (the ``IndexStore`` row, taken later inside
-        ``advance_index`` via ``ReachabilityIndex._lock_store``). One global order
-        across both locks -- deadlock-free.
-
-        On PostgreSQL this blocks other writer instances until this transaction
-        commits/rolls back -- verified against a live server, including that the
-        block is row-granular (a second writer on a DIFFERENT store's ``SchemaRecord``
-        row proceeds) and that the ordering above holds: ``tests/test_postgres_ha.py``
-        ``::test_for_update_source_lock_really_blocks_a_second_writer`` and
-        ``::test_lock_ordering_source_lock_is_held_before_the_store_lock``.
-        On SQLite ``with_for_update()`` renders to
-        NOTHING, so this lock was a silent no-op (ZT-P1-4) and two default-configured
-        writers could both pass admission; ``take_row_write_lock`` now issues a no-op
-        UPDATE of this same ``SchemaRecord`` row on a SQLite bind, taking SQLite's RESERVED
-        write lock for the rest of the transaction (and promoting the connection into a
-        real transaction, so the validating SELECTs below share it with the log append).
-        Transaction-scoped memo (mirrors
-        ``ReachabilityIndex._lock_store``, perf P12a): the lock is held for the
-        whole transaction, so re-locking within one transaction short-circuits;
-        keying the memo on ``Session.get_transaction()`` object identity means it
-        can never match into a retried transaction -- a retry re-takes the real
-        lock.
-
-        SAVEPOINTS (ZT-P1-7, 2026-07-26): the memo key is the ``(root, nested)``
-        pair, not the root alone -- ``get_transaction()`` returns the ROOT
-        ``SessionTransaction`` even inside ``begin_nested()``, so a caller that took
-        this lock inside a savepoint and rolled that savepoint back (PostgreSQL
-        RELEASES locks taken inside it) would otherwise match the memo on the next
-        call and take no lock at all. Mirrors ``ReachabilityIndex._lock_store``."""
-        txn = self.session.get_transaction()
-        key = (txn, self.session.get_nested_transaction())
-        if txn is not None and key == self._locked_txn:
-            return
-        take_row_write_lock(
-            self.session,
-            select(SchemaRecord).where(SchemaRecord.store_id == self.store_id).with_for_update(),
-            # no-op UPDATE (SQLite arm): the store's schema row is write-once, so
-            # re-writing ``created_at`` with its own value changes nothing; the point
-            # is the RESERVED lock the statement takes. (``schema_text`` is deliberately
-            # not the column touched -- no need to rewrite a large value per write.)
-            update(SchemaRecord).where(col(SchemaRecord.store_id) == self.store_id)
-            .values(created_at=SchemaRecord.created_at),
-        )
-        # Capture AFTER the select: the lock SELECT itself may have autobegun the
-        # transaction, so ``get_transaction()`` was potentially None above. Store the
-        # ``(root, nested)`` pair -- see the savepoint note in the docstring.
-        self._locked_txn = (self.session.get_transaction(),
-                            self.session.get_nested_transaction())
+        """``lock_source`` on this store, with this instance's memo."""
+        self._locked_txn = lock_source(self.session, self.store_id, self._locked_txn)
 
     @overload
     def add(self, user: str, relation: str, object: str) -> int: ...
