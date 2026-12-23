@@ -32,3 +32,5 @@ Owner, 2026-12-23 (verbatim): "Is there any data type like a roaring bit counter
 - A blob is up to 8 KB and two writers can meet in one: the per-store lock already serializes writers, but PostgreSQL row churn is unmeasured.
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): Id layout, discussed with the owner 2026-12-23 (verbatim: "So we need IP addresses and defrag"). All REASONED, nothing run. (1) Reserve an aligned power-of-two id range per grouping object (project, space), sized to it, another range when full; the range is a HINT only, no answer depends on it. (2) No renumbering in place; defrag is a full rebuild with a new ordinal generation (BitmapEngine.rebuild() already re-allots ids, without grouping), added only if measured decay is worth it. (3) Never reuse an id within a generation: a leftover bit would grant access to the new entity. (4) One bitmap per count digit, separate rows per block. Also to measure in step 1: space lost to scattering as documents move and ranges spill. Split: counts are for the graph index (this task); the id ranges and the rebuild serve the roaring engine too (TK-332).
