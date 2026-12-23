@@ -1,0 +1,33 @@
+# TK-332 independent check (2026-12-23)
+- merged claude/zealous-cray-qr926i into wt/tk332: clean, no conflicts (85c50fd)
+- test_bitmap_storage rc=0 90 passed in 53.67s
+- test_bitmap_evaluator rc=0 14 passed in 29.96s
+- test_bitmap_engine_parity rc=0 49 passed in 232.29s (0:03:52)
+- test_matrix rc=0 17 passed in 38.33s
+- step 2 done: all four modules green (90+14+49+17). my fuzz (chk332/myfuzz.py) smoke: rand 1-40, jira 1-2, confluence 1-2 BAD 0
+- step 3 repros on fixed code (state-edges, state-ts, state-indep, my extra.py for the top ordinal): every engine-side finding gives the right answer or a refusal. state-indep: zero setengine/engine.py calls, SQL per read constant at 10/100/1000 objects. setengine-rollback.py still reproduces TK-341 (existing backend, known).
+- documented limit confirmed by run: a plain SetEngine revoking while a BitmapEngine is LIVE on the store -> live check still True, re-add returns False with 0 rows stored (stale ALLOW + lost write until reopen). Docstring forbids it; not enforced.
+- FINDING N1 (run, chk332/repro-store-takeover.py): the Store-owned refusal is checked in the constructor only. BitmapEngine opened on an empty id, a Store then takes the id: the live engine is not refused, answers False for a granted tuple; after its rebuild() it answers True for a tuple the Store has revoked.
+- fuzz seed rand-1321 was my harness's bug (retry log missed writes of a released savepoint; both engines refuse the cycle), fixed, seed green. rand 1000-1299 BAD 0; restarted from 1300
+- container restarted 01:46; mutation run and fuzz from 1300 restarted (chunked logs)
+- fuzz rand 1300+300 rc=0 DONE rand 1300 300 BAD 0 {'schemas': 2019, 'schema refused b
+- fuzz rand 1600+300 rc=0 DONE rand 1600 300 BAD 0 {'schemas': 2095, 'schema refused b
+- mutants so far: see chk332/mut-1.log, mut-2.log; survivors F1c F1d F1e F3c. F1e (add's flush) matters: autoflush=False add then remove
+- fuzz rand 1900+300 rc=0 DONE rand 1900 300 BAD 0 {'schemas': 2125, 'schema refused b
+- fuzz rand 2200+300 rc=0 DONE rand 2200 300 BAD 0 {'schemas': 2015, 'schema refused b
+- mutants (mut-1.log + mut-2.log): control green; unguarded: F1c/F1d (_admitted=None before the view catches up), F1e (add's flush; without it autoflush=False add-then-remove raises UnmappedInstanceError, run), F3c (open()'s flush, redundant with the constructor's), F4e (anchors for excluded_node_ids), X2 (nonces() store filter). All others red.
+- fuzz rand 2500+300 rc=0 DONE rand 2500 300 BAD 0 {'schemas': 1960, 'schema refused b
+- fuzz rand 2800+300 rc=0 DONE rand 2800 300 BAD 0 {'schemas': 2034, 'schema refused b
+- fuzz2 (foreign writer + reopen, excluded_keys of held results) rand 6000+300 rc=1 DONE rand 6000 300 BAD 5 {'schemas': 759, 'with owc': 22, 'b
+- fuzz rand 3100+300 rc=0 DONE rand 3100 300 BAD 0 {'schemas': 2067, 'with owc': 71, '
+- fuzz jira 100+40 rc=0 DONE jira 100 40 BAD 0 {'schemas': 80, 'with owc': 0, 'boole
+- that fuzz2 run is VOID: 5 BAD are the plain SetEngine in my harness (autoflush=False add then remove = TK-341's second finding, traceback in SetEngine). Harness now flushes; rerun below.
+- lint_gate on the branch: mypy clean (42 files); ruff red: 14 in benchmarks/bitmap_lookup_probe.py (another agent's) + 1 F401 tests/test_bitmap_engine_parity.py:68.
+- fuzz rand 3400+300 rc=0 DONE rand 3400 300 BAD 0 {'schemas': 2144, 'with owc': 59, '
+- fuzz2 rerun rand 6000+400 rc=0 DONE rand 6000 400 BAD 0 {'schemas': 2690, 'with owc': 80, '
+- fuzz confluence 100+40 rc=0 DONE confluence 100 40 BAD 0 {'schemas': 80, 'with owc': 0, 
+- FINAL fuzz: rand 1000-3699, rand 6000-6399 (foreign writer), jira 100-139, confluence 100-139: 3180 cases (two stores each), BAD 0; rand 3700+ not run. Over the 2880 with logged counters: 25.5M lookup facts (443k true), 4.0M checks, 3.0M ordinal bitmaps, 7,096 rollbacks, 2,574 savepoint rollbacks, 16,448 retried writes, 3,495 retry-commit-reopen comparisons, 6,388 stale results refused.
+- fuzz sensitivity: 7 of 9 planted bugs caught within 60 cases (b-open caught by the foreign-writer variant); not caught: excluded-only anchors, subtrahend stars.
+- 8a-8d each red in test_no_read_asks_the_set_engine alone.
+- chores NOT done (verdict not clean). tk122 confirmed red with a bitmap module in the process (14 vs 10); live tests count 5031 (floor 4878).
+- VERDICT: not ready under the brief's rule, because of N1. SetEngine behaves the same as N1.
