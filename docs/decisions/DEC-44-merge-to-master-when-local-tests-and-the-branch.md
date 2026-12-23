@@ -12,3 +12,7 @@ body_sha: sha256:3ecb1ba2670cdbfceb766caed2494a4cd0d9ddcd8c25b22e00e7faa231e9bb2
 "Okay to merge to master if local tests pass and the gate on the branch passes
 
 Btw is the full gate a branch ci job now or is it all local? It should be on the branch maybe this should be a task to move it if it isn't yet"
+
+## Amendments
+
+- **2026-12-23a (claude-code/cloud):** "hmm wait so is the full gate local? maybe we don't need the entire full gate on a branch, as long as we're confident it'll pass in master? like the fuzz can be skipped in a branch"
