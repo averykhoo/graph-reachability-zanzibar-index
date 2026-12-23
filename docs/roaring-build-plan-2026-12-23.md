@@ -5,6 +5,22 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Correction 2026-12-23 (owner's answers, DEC-43 amendment of the same day: keys are strings, no extension, SQLite too).** This wins over
+the two designs where they differ. Agent's calls, PROVISIONAL.
+
+- **The id map is the library's own, on both tracks.** The engine has one (`BmEntity`, never reused). The graph index gets the same kind in
+  G1: a `(store, type, name) -> ordinal` table, never reused within a generation, maintained in the write's own transaction. The I-plan's
+  required caller resolver becomes optional. Reusing graph node ids instead is allowed only if G1 shows that they are never recycled.
+- **`join_allowed(name_column, result)` is the main SQL form**, for both tracks; `allowed_ids_clause` on an integer column is the extra.
+  It keeps the generation check and the `covers_all` / `excluded` rules of E-plan D12.
+- **Dropped:** `BitmapIds.from_names()` for integer names, and every `pg_roaringbitmap` leg (S1, E-plan D12, I-plan 3.6).
+- **SQLite is a full target:** each exit check that names PostgreSQL also runs on SQLite, file database in WAL mode and default journal mode.
+  M-P, M-E and M-G record the SQLite filter query too.
+- **First look at the SQLite filter (RUN once, on a shared machine: a hint, not evidence).** SQLite 3.55, in memory, 1,000,000 string keys, ids
+  through `json_each` joined to the map, "newest 50 allowed": 0.006 s for 1,000 ids, 0.09 s for 24,000, 0.92 s for 240,000. A Python callback
+  that tests the bitmap while walking the rows: 0.22, 0.25 and 0.44 s. So S1 builds the join and S1's agent measures whether very large
+  answers need the callback form (it works only in the process that registered it).
+
 Nothing is built yet. All choices are the agent's, PROVISIONAL. Labels as in the designs: READ, RUN, REASONED.
 
 ## 1. Rules for every stage
