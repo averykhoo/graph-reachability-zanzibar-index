@@ -9,7 +9,7 @@ deps: [TK-333]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-13a
-updated: 2026-12-13a
+updated: 2026-12-23a
 ---
 
 Graph index: per-subject roaring bitmap, built on demand, cached in the DB, invalidated from the outbox
@@ -24,3 +24,5 @@ Owner (DEC-43 amendments 2026-12-12e / 2026-12-13): "use the graph engine as is 
 - src/zanzibar/graphindex/outbox.py; src/zanzibar/graphindex/processor.py; TK-318
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): Owner 2026-12-23: finish the roaring engine and index after 0.1.4 is pushed (DEC-43 amendment 2026-12-23). Design round started by workflow, read-only.
