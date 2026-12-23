@@ -50,3 +50,9 @@ Reading (agent's, PROVISIONAL): build a third backend, a materialized roaring-bi
   "While you're at it go try and see how a roaring based engine would work, go coordinate ultracode and see what you can get done"
 
   Reading (agent's, PROVISIONAL): TK-332 is worked now, alongside the NOW/NEXT rows, through a multi-agent workflow. "Try and see" is read as an exploratory build: a working prototype checked against the oracle and first measurements, committed locally if it is sound, not a release or a finished third backend.
+
+- **2026-12-23a (claude-code/cloud):** Owner, 2026-12-23, verbatim (in chat, session 2026-12-23a, while the 0.1.4 fix TK-347 was running):
+
+  "When you're done and pushed then go get the roaring engine and index done, use ultracode"
+
+  Reading (agent's, PROVISIONAL): after the 0.1.4 work is finished and pushed on the session branch, finish both roaring pieces by multi-agent workflow. "Engine" = the third backend (TK-333 full-size probe, TK-332 remaining stages, TK-334 benchmark). "Index" = roaring bitmaps on the graph index: the per-subject bitmap kept in the database (TK-335) and the counted closure (TK-345), whose own go / no-go measurement comes first. Not read as permission to publish, to move master, or to put either piece in 0.1.4. Read-only design runs before the push; builds and timings after it.
