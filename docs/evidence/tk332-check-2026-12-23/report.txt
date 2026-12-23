@@ -1,3 +1,6 @@
+FROZEN 2026-12-23: the independent check as it was written, never edited below this paragraph.
+Its findings were worked afterwards: see the dated note at the top of docs/tk332-bitmap-engine-design-2026-12-12.md.
+
 # TK-332 independent check (2026-12-23)
 - merged claude/zealous-cray-qr926i into wt/tk332: clean, no conflicts (85c50fd)
 - test_bitmap_storage rc=0 90 passed in 53.67s

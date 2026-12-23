@@ -65,7 +65,7 @@ from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine
 
 from zanzibar import UndeclaredTypeOrRelation
-from zanzibar.schema import AdmissionRejected, parse_schema_ast
+from zanzibar.schema import parse_schema_ast
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from tests.oracle import Oracle, OracleTuple
 from tests.parity import GHOST_NAME
