@@ -52,6 +52,15 @@ Second round, after a review (2026-12-23). Controls: SQLite ``119 passed``, Post
   PostgreSQL ``3 failed, 77 passed``, ``assert ('AS BIGINT[])' in ...``
 * S25 ``type_coerce`` accepted -> SQLite ``3 failed, 116 passed``, PostgreSQL ``3 failed, 77
   passed``, ``DID NOT RAISE TypeError``
+
+Third round, ``smallint`` columns and the ``ANALYZE`` note (2026-12-23, stage G1). Controls: SQLite
+``126 passed``, PostgreSQL 16 ``86 passed``. All edits are in ``bitmap_sql.py``.
+
+* S26 ids for a smallint column sent as ``integer[]`` -> SQLite ``1 failed, 125 passed``, PostgreSQL
+  ``1 failed, 85 passed``, ``assert ('AS SMALLINT[])' in ...``
+* S27 always ``smallint[]`` for such a column -> SQLite ``2 failed, 124 passed``, PostgreSQL ``3
+  failed, 83 passed``, ``NumericValueOutOfRange) smallint out of range``
+* S28 the docstring does not name ``ANALYZE`` -> ``1 failed, 125 passed``
 """
 from __future__ import annotations
 
@@ -65,7 +74,7 @@ from pathlib import Path
 
 import pytest
 from pyroaring import BitMap
-from sqlalchemy import (BigInteger, Column, Integer, MetaData, String, Table,
+from sqlalchemy import (BigInteger, Column, Integer, MetaData, SmallInteger, String, Table,
                         UniqueConstraint, cast, column, event,
                         func, insert, inspect, literal_column, or_, select, text,
                         type_coerce, update)
@@ -341,11 +350,37 @@ def test_a_large_answer_combined_with_or(conn, form, covers_all):
     assert conn.scalar(query) == (1001 if covers_all else n - 1000 + 1)
 
 
+SMALL = Table('s1_small', META, Column('n', SmallInteger))
+
+
+def test_a_smallint_column(conn):
+    """The rows only, up to the largest smallint. That PostgreSQL gets ``smallint[]``, which it
+    can hash, is pinned by the test on the SQL text; without it this one is slower, not red."""
+    ids = [0, 7, 2**15 - 1]
+    conn.execute(insert(SMALL), [{'n': n} for n in (*ids, 1, 2**15 - 2, None)])
+    for more in ([], [2**15], [2**31]):         # ids the column cannot hold
+        for kw, want in (({}, set(ids)), ({'covers_all': True}, {1, 2**15 - 2})):
+            listed = ids + more
+            result = BitmapLookup.from_ids([] if kw else listed, RoaringSets, space='n',
+                                           excluded=listed if kw else (), **kw)
+            clause = allowed_ids_clause(SMALL.c.n, result, conn)
+            assert set(conn.execute(select(SMALL.c.n).where(clause)).scalars()) == want
+
+
+def test_the_docstring_tells_to_analyze():
+    """Nothing else in the module can: whether the caller's table has statistics is not ours."""
+    assert 'Run ``ANALYZE`` on a table you have just loaded in bulk' in ' '.join(
+        bitmap_sql.__doc__.split())
+
+
 @pytest.mark.parametrize('declared, largest, want', [
     (Integer(), 2**31 - 1, 'INTEGER[]'), (Integer(), 2**31, 'BIGINT[]'),
     (BigInteger(), 5, 'BIGINT[]'),
     (BigInteger().with_variant(Integer, 'sqlite'), 5, 'BIGINT[]'),
     (Integer().with_variant(BigInteger, 'postgresql'), 5, 'BIGINT[]'),
+    (SmallInteger(), 2**15 - 1, 'SMALLINT[]'), (SmallInteger(), 2**15, 'INTEGER[]'),
+    (SmallInteger(), 2**31, 'BIGINT[]'),
+    (SmallInteger().with_variant(Integer, 'postgresql'), 5, 'INTEGER[]'),
 ], ids=str)
 def test_postgresql_gets_the_ids_in_the_type_of_the_column(declared, largest, want):
     """It hashes the array only then, and otherwise reads it in full for every row."""

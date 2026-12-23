@@ -111,6 +111,14 @@ class IdSource(Protocol):
         ...
 
 
+def require_id_source(method: str, ids: Any, *, optional: bool = True) -> None:
+    """Refuse an ``ids=`` argument that is no ``IdSource``, before anything is computed."""
+    if (ids is None and optional) or callable(getattr(ids, 'resolve_ids', None)):
+        return
+    raise TypeError(f'{method}(): ids must be a BitmapIds(space, resolve)'
+                    f'{" or None" if optional else " or a LibraryIds"}, not {ids!r}')
+
+
 class LibraryIds:
     """The default id source: ordinals from the library's own map table.
 

@@ -69,9 +69,16 @@ BAD = {
     'ruleset': ['x', 5, _Thing()],
     # TK-315 check_many(requests): not a sequence of tuples, or a request that is not a tuple /
     # has a non-str part
+    # TK-318 lookup_bitmap(ids): anything without a resolve_ids method
+    'ids?': [5, 'x', {'a': 1}, _Thing()],
+    'ids': [None, 5, 'x', {'a': 1}, _Thing()],
     'requests': [None, 5, 'user:a', b'x', {'a': 1}, [None], ['user:a'], [('user:a', None, 'doc:1')]],
 }
 
+# what a bitmap lookup needs besides the parameter under test
+DOCS = {'object_type': 'doc', 'relation': 'viewer'}
+USERS = {'subject_type': 'user'}
+IDS = {'ids': zanzibar.BitmapIds('mine', dict.fromkeys)}
 SIX = ['...', 'user', 'a', 'viewer', 'doc', '1']
 
 
@@ -92,12 +99,12 @@ def _six(owner_fn, method, i):
     return build
 
 
-def _short(owner_fn, method, i, base):
+def _short(owner_fn, method, i, base, rest=None):
     def build(s, bad):
         args = list(base)
         args[i] = bad
         target = owner_fn(s)
-        return lambda: getattr(target, method)(*args)
+        return lambda: getattr(target, method)(*args, **(rest or {}))
     return build
 
 
@@ -108,10 +115,10 @@ def _requests(owner_fn, method):
     return build
 
 
-def _kw(owner_fn, method, base, name):
+def _kw(owner_fn, method, base, name, rest=None):
     def build(s, bad):
         target = owner_fn(s)
-        return lambda: getattr(target, method)(*base, **{name: bad})
+        return lambda: getattr(target, method)(*base, **{**(rest or {}), name: bad})
     return build
 
 
@@ -162,6 +169,21 @@ for _i, _p in enumerate(_REVERSE_LONG):
 for _p in ('subject_type', 'subject_predicate'):
     _add('Store.lookup_reverse', _p, 'str?', _kw(_store, 'lookup_reverse', ['viewer', 'doc:1'], _p))
 _add('Store.lookup_reverse', 'at_least', 'int?', _kw(_store, 'lookup_reverse', ['viewer', 'doc:1'], 'at_least'))
+for _i, _p in enumerate(_LOOKUP_LONG):
+    _add('Store.lookup_bitmap', _p, 'str', _short(_store, 'lookup_bitmap', _i, SIX[:3], DOCS))
+_add('Store.lookup_bitmap', 'user', 'str', _short(_store, 'lookup_bitmap', 0, ['user:a'], DOCS))
+for _p, _k in {'object_type': 'str', 'relation': 'str', 'ids': 'ids?', 'at_least': 'int?'}.items():
+    _add('Store.lookup_bitmap', _p, _k, _kw(_store, 'lookup_bitmap', ['user:a'], _p, DOCS))
+for _i, _p in enumerate(_REVERSE_SHORT):
+    _add('Store.lookup_reverse_bitmap', _p, 'str',
+         _short(_store, 'lookup_reverse_bitmap', _i, ['viewer', 'doc:1'], USERS))
+for _i, _p in enumerate(_REVERSE_LONG):
+    _add('Store.lookup_reverse_bitmap', _p, 'str',
+         _short(_store, 'lookup_reverse_bitmap', _i, ['viewer', 'doc', '1'], USERS))
+for _p, _k in {'subject_type': 'str', 'subject_predicate': 'str', 'ids': 'ids?',
+               'at_least': 'int?'}.items():
+    _add('Store.lookup_reverse_bitmap', _p, _k,
+         _kw(_store, 'lookup_reverse_bitmap', ['viewer', 'doc:1'], _p, USERS))
 for _i, _p in enumerate(_REVERSE_SHORT):
     _add('Store.expand', _p, 'str', _short(_store, 'expand', _i, ['viewer', 'doc:1']))
 for _i, _p in enumerate(_REVERSE_LONG):
@@ -210,6 +232,18 @@ for _i, _p in enumerate(_LOOKUP_LONG):
     _add('SetEngine.lookup', _p, 'str', _short(_engine, 'lookup', _i, SIX[:3]))
 for _i, _p in enumerate(_REVERSE_LONG):
     _add('SetEngine.lookup_reverse', _p, 'str', _short(_engine, 'lookup_reverse', _i, ['viewer', 'doc', '1']))
+for _i, _p in enumerate(_LOOKUP_LONG):
+    _add('SetEngine.lookup_bitmap', _p, 'str',
+         _short(_engine, 'lookup_bitmap', _i, SIX[:3], DOCS | IDS))
+for _p, _k in {'object_type': 'str', 'relation': 'str', 'ids': 'ids'}.items():
+    _add('SetEngine.lookup_bitmap', _p, _k,
+         _kw(_engine, 'lookup_bitmap', SIX[:3], _p, DOCS | IDS))
+for _i, _p in enumerate(_REVERSE_LONG):
+    _add('SetEngine.lookup_reverse_bitmap', _p, 'str',
+         _short(_engine, 'lookup_reverse_bitmap', _i, ['viewer', 'doc', '1'], USERS | IDS))
+for _p, _k in {'subject_type': 'str', 'subject_predicate': 'str', 'ids': 'ids'}.items():
+    _add('SetEngine.lookup_reverse_bitmap', _p, _k,
+         _kw(_engine, 'lookup_reverse_bitmap', ['viewer', 'doc', '1'], _p, USERS | IDS))
 for _i, _p in enumerate(('relation', 'o_type', 'o_name')):
     _add('SetEngine.expand', _p, 'str', _short(_engine, 'expand', _i, ['viewer', 'doc', '1']))
 _add('SetEngine.result_keys', 'res', 'res', _short(_engine, 'result_keys', 0, [None]))
@@ -241,7 +275,8 @@ _add('prune_outbox', 'before_watermark', 'int', lambda s, b: (lambda: prune_outb
 
 # On a READ, None as the subject predicate is documented to mean the bare subject
 # (userdocs/reference/tuple-strings.md, "Writes are strict, reads are lenient").
-for _owner in ('Store.check', 'Store.lookup', 'TupleSource.check', 'SetEngine.check', 'SetEngine.lookup'):
+for _owner in ('Store.check', 'Store.lookup', 'Store.lookup_bitmap', 'TupleSource.check',
+               'SetEngine.check', 'SetEngine.lookup', 'SetEngine.lookup_bitmap'):
     _kind, _build = CENSUS[_owner]['subject_predicate']
     CENSUS[_owner]['subject_predicate'] = ('str?', _build)
 
@@ -262,6 +297,8 @@ FORMS = {
     'check': _TUPLE_SHORT + _TUPLE_LONG, 'add': _TUPLE_SHORT + _TUPLE_LONG,
     'remove': _TUPLE_SHORT + _TUPLE_LONG, 'lookup': _LOOKUP_SHORT + _LOOKUP_LONG,
     'lookup_reverse': _REVERSE_SHORT + _REVERSE_LONG, 'expand': _REVERSE_SHORT + _REVERSE_LONG,
+    'lookup_bitmap': _LOOKUP_SHORT + _LOOKUP_LONG,
+    'lookup_reverse_bitmap': _REVERSE_SHORT + _REVERSE_LONG,
 }
 
 

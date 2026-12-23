@@ -35,7 +35,7 @@ from sqlalchemy import event
 from sqlmodel import SQLModel, create_engine
 
 # Import for the side effect of registering every table on SQLModel.metadata --
-# ``create_all`` below must create all nine, whoever imports this helper first.
+# ``create_all`` below must create them all, whoever imports this helper first.
 import zanzibar.store.models  # noqa: F401
 import zanzibar.graphindex.models        # noqa: F401
 import zanzibar.setengine.models       # noqa: F401
@@ -167,7 +167,7 @@ def _clean_slate(engine) -> None:
     * **Unambiguous.** One statement removes every table, sequence, index and
       constraint, including anything a future migration adds that ``drop_all`` would
       not know about.
-    * **Fast enough.** Nine small tables: the whole wipe+recreate is a few tens of
+    * **Fast enough.** Twelve small tables: the whole wipe+recreate is a few tens of
       milliseconds, well under the per-test cost of the concurrency work itself.
 
     A per-test schema via ``search_path`` was the alternative; rejected because the

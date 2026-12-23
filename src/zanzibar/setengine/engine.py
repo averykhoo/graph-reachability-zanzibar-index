@@ -26,6 +26,7 @@ from sqlalchemy import select as _sa_select, table as _sa_table
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
+from zanzibar.bitmap_lookup import BitmapLookup, IdSource, require_id_source, resolve_lookup
 from zanzibar.schema import (
     AdmissionRejected,
     CyclicDerivedDependency,
@@ -61,7 +62,7 @@ from zanzibar.schema.errors import (PersistedSchemaRefused, SchemaMismatch,
                                     reject_ellipsis_predicate)
 from .setops import SetOps, DEFAULT_SETOPS, require_setops
 from zanzibar.schema.argcheck import (require_instance, require_optional_str, require_session,
-                                      require_shapes)
+                                      require_shapes, require_str)
 from .models import RelationTuple
 from . import memberset as ms
 from .memberset import MemberSet
@@ -2138,6 +2139,45 @@ class SetEngine:
         result.implicit_keys = set(m.ipos)              # TK144: members with no id
         result.implicit_excluded_keys = set(m.ineg)
         return result
+
+    @_long_form_only("lookup_bitmap('...', 'user', 'alice', object_type='doc', "
+                     "relation='viewer', ids=ids)", _SUBJECT_SIDE)
+    def lookup_bitmap(self, subject_predicate, subject_type: str, subject_name: str, *,
+                      object_type: str, relation: str, ids: IdSource) -> BitmapLookup:
+        """Which objects of one type may the subject see, as one compressed set of integers
+        (``Store.lookup_bitmap`` is the same question to the graph index).
+
+        This engine keeps no numbers of its own that would survive it, so ``ids`` is required:
+        a ``BitmapIds`` for yours, or a ``LibraryIds`` over a library map table. Computed anew
+        on every call."""
+        require_id_source('lookup_bitmap', ids, optional=False)
+        refuse_undeclared_object(self._declared, 'lookup_bitmap', object_type, relation)
+        res = self.filter_result(self.lookup(subject_predicate, subject_type, subject_name),
+                                 object_type, relation)
+        return self._as_bitmap(res, ids)
+
+    @_long_form_only("lookup_reverse_bitmap('viewer', 'doc', '1', subject_type='user', "
+                     "ids=ids)", _OBJECT_SIDE)
+    def lookup_reverse_bitmap(self, relation: str, object_type: str, object_name: str, *,
+                              subject_type: str, subject_predicate: str = '...',
+                              ids: IdSource) -> BitmapLookup:
+        """Which subjects of one type (and ``subject_predicate``, ``'...'`` for a plain user)
+        have the relation on the object, as one compressed set of integers. ``ids`` is as in
+        ``lookup_bitmap``."""
+        require_id_source('lookup_reverse_bitmap', ids, optional=False)
+        require_str('lookup_reverse_bitmap', 'subject_type', subject_type)
+        require_str('lookup_reverse_bitmap', 'subject_predicate', subject_predicate)
+        res = self.filter_result(self.lookup_reverse(relation, object_type, object_name),
+                                 subject_type, subject_predicate)
+        return self._as_bitmap(res, ids)
+
+    def _as_bitmap(self, res: SetLookupResult, ids: IdSource) -> BitmapLookup:
+        """``res``, already of ONE shape. A marker is then that shape's: everything of it,
+        except the excluded keys."""
+        names = {n for _t, n, _p in self.result_keys(res)}
+        excluded = {n for _t, n, _p in self.excluded_keys(res)} if res.markers else set()
+        return resolve_lookup(names, ids, self.ops, covers_all=bool(res.markers),
+                              excluded=excluded)
 
     def filter_result(self, res: SetLookupResult, entity_type: str | None = None,
                       predicate: str | None = None) -> SetLookupResult:

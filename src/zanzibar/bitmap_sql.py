@@ -22,9 +22,14 @@ and tests each one, so "the newest 50" stops early. ``start_from`` overrides the
 Speed on PostgreSQL. It picks the plan by itself, also when you combine the condition with
 others (``or_(allowed, Ticket.is_public)``). For a large answer it looks each row up in a hash
 table, which it can do only if the ids are sent in the type the column has. That type is read
-from your model: a ``bigint`` column must be declared ``BigInteger``. Declared otherwise the rows
-are the same, but a large answer is then searched id by id for every row. PostgreSQL 14 does that
-for ``excluded`` ids in ``allowed_ids_clause`` too; 15 and later do not.
+from your model: a ``bigint`` column must be declared ``BigInteger``, a ``smallint`` one
+``SmallInteger``. Declared otherwise the rows are the same, but a large answer is then searched
+id by id for every row. PostgreSQL 14 does that for ``excluded`` ids in ``allowed_ids_clause``
+too; 15 and later do not.
+
+Run ``ANALYZE`` on a table you have just loaded in bulk. Until PostgreSQL has counted the rows,
+it takes the table for a small one, and "the newest 50" can take seconds instead of
+milliseconds. ``build_index`` and ``rebuild_index`` run it on the library's own map table.
 """
 # Provenance: TK-318, TK-332 (E-plan D12), TK-335 (I-plan 3.6); stage S1 of
 # docs/roaring-build-plan-2026-12-23.md.
@@ -72,8 +77,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import (ARRAY, BigInteger, ColumnElement, Integer, String, Text, TextClause,
-                        TypeCoerce, and_, any_, bindparam, cast, exists, func, not_, select)
+from sqlalchemy import (ARRAY, BigInteger, ColumnElement, Integer, SmallInteger, String, Text,
+                        TextClause, TypeCoerce, and_, any_, bindparam, cast, exists, func, not_,
+                        select)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.elements import ColumnClause
@@ -85,6 +91,7 @@ from zanzibar.bitmap_lookup import BitmapLookup
 #: Up to this many ids, SQLite starts from the ids (about 0.1 s at most).
 IDS_FIRST_MAX = 20_000
 
+_MAX_SMALLINT = 2**15 - 1       # of a 2-byte column
 _MAX_INTEGER = 2**31 - 1        # of a 4-byte column
 
 
@@ -189,12 +196,17 @@ def _listed(ids: Any) -> Any:
 def _array(ids: Any, own: ColumnElement[Any]) -> Any:
     """PostgreSQL: the ids as one array parameter, in the type of the column it is compared with.
 
-    Ids that do not fit a 4-byte column are never dropped: the array is then ``bigint[]``, which
-    is slower and right even if the column is wider than its declaration says."""
+    Ids that do not fit that type are never dropped: the array is then of the next type they do
+    fit, which is slower and right even if the column is wider than its declaration says."""
     values = list(ids)
     kind = _plain_type(own.type.dialect_impl(postgresql.dialect()))
-    narrow = not isinstance(kind, BigInteger) and max(values, default=0) <= _MAX_INTEGER
-    array: Any = ARRAY(Integer if narrow else BigInteger)
+    largest = max(values, default=0)
+    element: Any = BigInteger
+    if isinstance(kind, SmallInteger) and largest <= _MAX_SMALLINT:
+        element = SmallInteger
+    elif not isinstance(kind, BigInteger) and largest <= _MAX_INTEGER:
+        element = Integer
+    array: Any = ARRAY(element)
     return cast(bindparam('ids', values, type_=array, unique=True), array)
 
 

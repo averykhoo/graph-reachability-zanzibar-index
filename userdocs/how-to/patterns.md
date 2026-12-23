@@ -280,7 +280,7 @@ See [Rewrite a refused schema shape](rewrite-refused-shape.md).
 ## One store per tenant
 
 A store id may be any non-blank string ([Store ids](../reference/tuple-strings.md#store-ids)),
-so `"tenant:acme"` works as a tenant key. All stores share the same ten tables, and each has
+so `"tenant:acme"` works as a tenant key. All stores share the same twelve tables, and each has
 its own schema and tuples. A freshness token belongs to the store that returned it:
 passing it to another store raises {py:exc}`zanzibar.ForeignToken`. To remove a tenant,
 see [Deleting a store](../reference/tables.md#deleting-a-store).

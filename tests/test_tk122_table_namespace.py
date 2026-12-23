@@ -30,6 +30,13 @@ the ten a `Store` user gets are pinned apart, in a fresh interpreter. Observed:
     S5 un-prefix BmStore's __tablename__              -> 2 failed, 5 passed
        (test_the_library_declares_exactly_fourteen_tables,
         test_every_table_and_named_constraint_is_prefixed)
+
+14 -> 16, and ten -> twelve for a `Store` user, on 2026-12-23 (TK-318, deliberate): the graph
+index numbers its names in `zanzibar_index_entity`, under `zanzibar_index_generation`. Observed:
+
+    S6 un-prefix IndexGeneration's __tablename__     -> 2 failed, 5 passed
+       (test_the_library_declares_exactly_sixteen_tables,
+        test_every_table_and_named_constraint_is_prefixed: "AssertionError: index_generation")
 """
 import inspect
 import os
@@ -59,11 +66,11 @@ def _library_tables():
     return out
 
 
-def test_the_library_declares_exactly_fourteen_tables():
+def test_the_library_declares_exactly_sixteen_tables():
     """A count pin, so a new model cannot slip past the namespace checks below by
     living in a module this file does not walk."""
     names = sorted(t.name for t in _library_tables())
-    assert len(names) == 14, names
+    assert len(names) == 16, names
     registered = {n for n in SQLModel.metadata.tables if n.startswith(PREFIX)}
     assert registered == set(names)
 
@@ -88,7 +95,7 @@ def _run(code: str) -> subprocess.CompletedProcess:
                           timeout=120)
 
 
-def test_a_store_user_still_gets_exactly_ten_tables():
+def test_a_store_user_still_gets_exactly_twelve_tables():
     """The bitmap engine is opt-in: no other module imports it, so `create_all` in an
     application that never does makes no `zanzibar_bm_*` table."""
     r = _run("""
@@ -98,7 +105,7 @@ def test_a_store_user_still_gets_exactly_ten_tables():
         print(len(names), names)
         """)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith("10 ") and "zanzibar_bm_" not in r.stdout, r.stdout
+    assert r.stdout.startswith("12 ") and "zanzibar_bm_" not in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("table", ["zanzibar_node", "zanzibar_store", "zanzibar_tuple_log"])
