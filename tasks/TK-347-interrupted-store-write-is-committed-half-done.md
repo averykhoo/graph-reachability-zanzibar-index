@@ -24,3 +24,5 @@ Found 2026-12-23 by the TK-344 verifier; confirmed by the coordinator (RUN, 0.1.
 Blocks TK-344 (0.1.4).
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): Fixed on wt/tk347 (27b0358), merged: the session is marked before the first staged row and commits are refused while the mark stands. Author RUN: 19,060 interrupted SQLite runs over 13,663 boundaries, 0 inconsistent; every boundary on PostgreSQL; 28 mutants red. Coordinator RUN after the merge: norollback, sigint (150 signals, 0 wrong), nr2 and nr3_stored agree. Not covered: raw Connection commits, outer transactions (TK-346), a SetEngine interrupted inside the caller own commit (documented), BitmapEngine has no mark (roaring plan). Independent check and gate running.
