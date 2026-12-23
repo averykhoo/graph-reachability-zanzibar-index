@@ -45,6 +45,7 @@ Exception
 │   │   │   └── IndexStalled
 │   │   └── ForeignToken
 │   ├── WatermarkGap                 [RuntimeError]
+│   ├── SetEngineStateLost           [RuntimeError]
 │   ├── UnsafeIsolationLevel         [RuntimeError]
 │   ├── WriteLockUnsafe              [RuntimeError]
 │   ├── CascadeNotRun                [RuntimeError]
@@ -108,6 +109,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
+| {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when the store opens. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again. A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
@@ -464,6 +466,21 @@ print(missing_id)  # -> 'no-such-store'
    PostgreSQL a log row with a lower id can become visible after one with a higher id, so
    a catch-up can see a gap; the advance is refused instead of skipping it. Nothing is
    corrupt and nothing was committed. Call ``refresh()`` and retry.
+
+.. py:exception:: zanzibar.SetEngineStateLost
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
+
+   A set engine refused a read or a write because it had dropped its in-memory state:
+   taking a rolled-back write out of memory, or a rebuild, failed part way, and answering
+   from what was left could be wrong. The failed undo itself is logged, not raised. The
+   stored tuples are unaffected. Rebuild with ``Store.refresh()``,
+   ``TupleSource.refresh_evaluator()`` or, on a standalone engine, ``SetEngine.rebuild()``.
+
+   .. py:attribute:: store_id
+      :type: str
+
+      The store whose engine refused.
 
 .. py:exception:: zanzibar.StaleLookupIds
 

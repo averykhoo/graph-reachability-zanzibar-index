@@ -1175,8 +1175,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   equal to the counts (an `InvariantViolation` otherwise, reachable only on an
   I1-violating zero-count row). A resource refusal through `Store` is undone in memory
   (since 2026-12-23, `TK-341`, by the rollback itself: `src/zanzibar/setengine/write_journal.py::undo`
-  replays the inverse through `apply_logged`, or, if that fails, the engine is rebuilt, and
-  `src/zanzibar/store/source.py::TupleSource.undo_last_admission` checks that it ran) instead of
+  replays the inverse through `apply_logged`, and
+  `src/zanzibar/store/source.py::TupleSource.undo_last_admission` rebuilds if that did not run
+  or failed) instead of
   rebuilding the evaluator; pinned by `tests/test_tk158_cheap_refusal.py`. The rows cited at sec
   3 (T4), sec 4 (`_apply_row`, `_add_indirect_edges_batch_unsafe`, `__init__`), sec 5's
   schedule bullets (`catch_up`), sec 7.4 P2 and P13 (`bulk_build`) were all re-read on

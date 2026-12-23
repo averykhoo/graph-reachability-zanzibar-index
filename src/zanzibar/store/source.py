@@ -451,6 +451,12 @@ class TupleSource:
         self._pending_row = None
         self._last_write_undone = True
 
+    def _on_state_lost(self) -> None:
+        """The engine dropped its in-memory state: it reflects no log row, so no token may be
+        satisfied from it, nor a log id the database issues again be taken for one applied."""
+        self.evaluator_watermark = 0
+        self._last_write_undone = False         # ``undo_last_admission`` must rebuild
+
     @property
     def engine(self) -> SetEngine:
         """The set engine, READ-ONLY.
@@ -823,7 +829,6 @@ class TupleSource:
         point -- recovery is ``refresh_evaluator()``."""
         require_int('catch_up_evaluator', 'batch', batch, minimum=1, optional=True)  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): blind-audit X2.
-        self.engine._recover_if_stale()         # TK-341: before the watermark is read
         total = 0
         while True:
             rows = log_rows(self.session, self.store_id,

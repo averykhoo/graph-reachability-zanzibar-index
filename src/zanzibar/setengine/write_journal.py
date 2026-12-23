@@ -11,8 +11,8 @@ each with the innermost ``SessionTransaction`` it was made in. When a transactio
 savepoint ends without having committed, the entries made inside it (or inside a savepoint
 released into it) are undone newest first, in memory only. A root commit empties the
 journal. The cost is one list append per write, and an undo costs only the writes it undoes.
-No SQL, ever. If an undo itself fails, the rollback still completes: the engine drops its
-whole memory and rebuilds it from the rows on the next read or write.
+No SQL, ever. If an undo itself fails, the rollback still completes, and the engine refuses
+every read and write (``SetEngineStateLost``) until it is rebuilt from the rows.
 
 "Ended without having committed" is the one signal used, because it is the one SQLAlchemy
 gives for every way a transaction can die: ``rollback()``, ``close()`` / ``reset()`` /
@@ -28,10 +28,15 @@ A write on a connection in AUTOCOMMIT is durable once sent, and no rollback undo
 sent at once and not journaled. (``TupleSource`` and ``Store`` refuse such a connection.)
 
 The bound. After a FAILED flush SQLAlchemy keeps the transaction open but unusable until
-the caller rolls back, and the memory follows at that rollback, not before. The journal
+the caller rolls back, and the memory follows at that rollback, not before. A tuple removed
+and added again, unflushed, in a savepoint that is then ``close()``d is both stored and
+pending (its flush will fail as a duplicate), which the undo cannot represent: the engine
+refuses until rebuilt. The journal
 holds only what ITS engine wrote: a second engine that was opened, rebuilt or caught up on
 the same session in the middle of the transaction read the uncommitted rows, and is not
-told when they are rolled back (rebuild it). Nor does it see what happens to the
+told when they are rolled back (rebuild it). A row the caller EXPUNGES before it was flushed
+(``session.expunge``, or ``close()`` once the ``SessionTransaction`` object itself was closed) is
+never stored, and stays in memory: rebuild the engine. Nor does it see what happens to the
 ``Connection`` under the ``Session``: a rollback issued on it directly, or a session JOINED
 to a transaction begun outside it (``Session(bind=connection)``). There, except with
 ``join_transaction_mode="control_fully"``, ``session.commit()`` commits nothing, yet it
@@ -71,7 +76,7 @@ class JournalEntry(NamedTuple):
     """One write: ``op`` is ``'ADD'`` or ``'REMOVE'``; ``mark`` is the writer's own
     bookkeeping value from just before it (``TupleSource``: its watermark); ``row`` the row
     of an ADD, held weakly: only the session's hold on it matters (is it still pending)."""
-    txn: SessionTransaction
+    txn: SessionTransaction | None
     op: str
     septuple: Septuple
     mark: Any
@@ -115,10 +120,12 @@ def autocommits(raw: Any) -> bool:
     a real transaction)."""
     if in_database_transaction(raw):
         return False
-    # ``is True``: sqlite3's ``autocommit`` is -1 in its default mode, where
-    # ``isolation_level`` decides (``None`` = autocommit).
+    # ``is True``: sqlite3's ``autocommit`` is -1 in its default mode, where its
+    # ``isolation_level`` decides. Only there does ``None`` mean autocommit: psycopg2 has the
+    # attribute too, and says ``None`` for "the server's default".
     return (getattr(raw, 'autocommit', False) is True
-            or getattr(raw, 'isolation_level', '') is None)
+            or (hasattr(raw, 'in_transaction')
+                and getattr(raw, 'isolation_level', '') is None))
 
 
 def record_write(engine: 'SetEngine', op: str, septuple: Septuple, mark: Any,
@@ -165,21 +172,27 @@ def _after_transaction_end(session: Session, transaction: SessionTransaction) ->
                              or in_database_transaction(info.get(_RAW_KEY)) is False)
     if transaction.parent is None:
         info.pop(_RAW_KEY, None)
+    interrupt = None                                    # KeyboardInterrupt and the like
     for engine in list(info.get(ENGINES_KEY, ())):
         if durable:
             engine._journal.clear()
         elif not committed:
+            if interrupt is not None:
+                engine._discard_state()                 # leaves ``undo`` only its journal
             try:
                 undo(engine, transaction)
             except BaseException as exc:
-                # Raising here would make ``session.rollback()`` raise, masking the error
-                # the caller is rolling back for. The memory is wrong now, so drop it.
+                # The memory is wrong now, so drop it. Raising an ordinary error here would
+                # make ``session.rollback()`` raise, masking the one the caller is rolling
+                # back for.
                 engine._discard_state()
-                if not isinstance(exc, Exception):          # KeyboardInterrupt and the like
-                    raise
-                _log.exception('set engine %r: undoing a rolled-back write failed; its '
-                               'memory was dropped and is rebuilt on next use',
-                               engine.store_id)
+                if isinstance(exc, Exception):
+                    _log.exception('set engine %r: undoing a rolled-back write failed; it '
+                                   'refuses every use until it is rebuilt', engine.store_id)
+                else:
+                    interrupt = exc
+    if interrupt is not None:
+        raise interrupt
 
 
 def undo(engine: 'SetEngine', transaction: SessionTransaction) -> None:
@@ -187,11 +200,12 @@ def undo(engine: 'SetEngine', transaction: SessionTransaction) -> None:
 
     Those entries are always the journal's TAIL: a write is journaled against the innermost
     open transaction, so nothing written after ``transaction`` began and before it ended
-    lies outside it. The inverse goes through ``SetEngine.apply_logged``, which raises on a
-    tuple that is not where the write left it."""
+    lies outside it. The end of a ROOT transaction takes all of it. The inverse goes through
+    ``SetEngine.apply_logged``, which raises on a tuple that is not where the write left it."""
     journal = engine._journal
     cut = len(journal)
-    while cut and _descends_from(journal[cut - 1].txn, transaction):
+    root = transaction.parent is None
+    while cut and (root or _descends_from(journal[cut - 1].txn, transaction)):
         cut -= 1
     tail = journal[cut:]
     del journal[cut:]
@@ -199,13 +213,13 @@ def undo(engine: 'SetEngine', transaction: SessionTransaction) -> None:
     for entry in tail:
         row = None if entry.row is None else entry.row()
         if row is not None and inspect(row).pending:
-            # ``close()`` on a savepoint KEEPS a row that was not flushed yet, and the
-            # enclosing transaction then writes it: the write now belongs to that one.
-            assert transaction.parent is not None
+            # ``close()`` on a ``SessionTransaction`` KEEPS a row that was not flushed yet,
+            # and the enclosing transaction then writes it: the write now belongs to that
+            # one, or (``None``) to the session's next root transaction.
             journal.append(entry._replace(txn=transaction.parent))
         else:
             dead.append(entry)
-    if engine._stale:                           # nothing in memory to undo from
+    if engine._state_lost:                      # nothing in memory to undo from
         return
     for entry in reversed(dead):
         engine.apply_logged('REMOVE' if entry.op == 'ADD' else 'ADD', *entry.septuple)

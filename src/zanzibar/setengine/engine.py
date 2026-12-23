@@ -19,7 +19,7 @@ import functools
 import inspect
 from itertools import chain
 from types import EllipsisType
-from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
+from typing import Any, ParamSpec, TypeVar, cast
 
 from sqlalchemy import column as _sa_column, inspect as _sa_inspect
 from sqlalchemy import select as _sa_select, table as _sa_table
@@ -139,6 +139,42 @@ class UnloggedWriteRefused(ZanzibarError, RuntimeError):
     and land the tuple and its log row in ONE transaction. This exception exists so the
     bypass fails LOUDLY at the call instead of corrupting the store quietly."""
     # Provenance (moved out of the docstring, TK123 item 14): zero-trust review ZT-P1-8a.
+
+
+class SetEngineStateLost(ZanzibarError, RuntimeError):
+    """A set engine refused a read or a write because its in-memory state was dropped.
+
+    That happens when taking rolled-back writes out of memory, or a rebuild, failed part way:
+    what was left could have answered ALLOW for a tuple that is not stored. The stored tuples
+    are unaffected. RECOVERABLE: rebuild from them with ``Store.refresh()``,
+    ``TupleSource.refresh_evaluator()`` or, on a standalone engine, ``SetEngine.rebuild()``."""
+    # Provenance: TK-341.
+
+    def __init__(self, store_id: str):
+        self.store_id = store_id
+        super().__init__(
+            f'the set engine of store {store_id!r} has no usable in-memory state: undoing a '
+            f'rolled-back write, or a rebuild, failed part way, and answering from what was '
+            f'left could be wrong. The stored tuples are unaffected. Rebuild from them: '
+            f'refresh() on a Store, refresh_evaluator() on a TupleSource, rebuild() on a '
+            f'standalone SetEngine')
+
+
+class _LostState:
+    """Stands in for each ``_STATE_ATTRS`` container after ``SetEngine._discard_state``: any
+    use raises ``SetEngineStateLost``. A sentinel, not a flag, so no read or write path can
+    forget to look and the normal ones pay nothing."""
+    __slots__ = ('_store_id',)
+
+    def __init__(self, store_id: str):
+        self._store_id = store_id
+
+    def _refuse(self, *_args: Any) -> Any:
+        raise SetEngineStateLost(self._store_id)
+
+    __getattr__ = __getitem__ = __setitem__ = __delitem__ = __contains__ = _refuse
+    __iter__ = __len__ = __bool__ = __eq__ = _refuse
+    __hash__ = None  # type: ignore[assignment]
 
 
 class StaleLookupIds(ZanzibarError, KeyError):
@@ -704,11 +740,9 @@ class SetEngine:
         # it rolls back (``write_journal``). NOT reset by ``rebuild``: a rebuild inside the
         # transaction reads those uncommitted rows back, and they can still be rolled back.
         self._journal: list[JournalEntry] = []
-        # The in-memory state was dropped because an undo failed (``_discard_state``).
-        self._stale = False
         # A weak reference to the ``TupleSource`` whose engine this is, if any: its
-        # watermark must follow an undo (``_on_writes_undone``) and a rebuild
-        # (``refresh_evaluator``).
+        # watermark must follow an undo (``_on_writes_undone``) and a lost state
+        # (``_on_state_lost``).
         self._owner: Callable[[], Any] = lambda: None
         self._governance_probed_txn: object | None = None    # identity memo only
         try:
@@ -894,7 +928,6 @@ class SetEngine:
             .order_by(col(RelationTuple.id))
         ).all()
         self._reset_state()
-        self._stale = False
         try:
             for row in rows:
                 self._apply_add(row.subject_predicate, row.subject_type, row.subject_name,
@@ -904,29 +937,18 @@ class SetEngine:
             raise
 
     def _discard_state(self) -> None:
-        """Drop the in-memory state because it no longer matches the rows. The next read or
-        write, whichever it is, finds it missing and rebuilds it first (``__getattr__``)."""
-        self._stale = True
+        """Drop the in-memory state because it no longer matches the rows. Every read and
+        write goes through it, so each now raises ``SetEngineStateLost`` until ``rebuild``."""
+        lost: Any = _LostState(self.store_id)
         for name in _STATE_ATTRS:
-            self.__dict__.pop(name, None)
+            setattr(self, name, lost)
+        owner = self._owner()
+        if owner is not None:
+            owner._on_state_lost()
 
-    def _recover_if_stale(self) -> None:
-        """Rebuild now if an undo failed since the last rebuild. Internal."""
-        if self._stale:
-            owner = self._owner()
-            if owner is None:
-                self.rebuild()
-            else:
-                owner.refresh_evaluator()
-
-    if not TYPE_CHECKING:       # mypy would otherwise accept any attribute name
-        def __getattr__(self, name):
-            # Reached only when ``name`` is missing, so it costs normal reads nothing, and no
-            # read or write path can forget to check: they all go through this state.
-            if name in _STATE_ATTRS and self.__dict__.get('_stale'):
-                self._recover_if_stale()
-                return self.__dict__[name]
-            raise AttributeError(f'{type(self).__name__!r} object has no attribute {name!r}')
+    @property
+    def _state_lost(self) -> bool:
+        return type(self.interner) is _LostState
 
     # ------------------------------------------------------------------ #
     # Population masks (for the MemberSet algebra)

@@ -42,8 +42,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   the write, so the same write retried was dropped as a duplicate: a retried `but not` block denied on
   the live engine but was never stored, and an engine opened later answered ALLOW. `TupleSource`
   also restores its watermark, so `refresh_evaluator()` is no longer needed after a rollback. `Store`
-  was not affected. If taking a write out of memory ever fails, the engine rebuilds itself from the
-  stored tuples on its next use.
+  was not affected. If taking a write out of memory ever fails, the engine refuses every read and
+  write with the new `SetEngineStateLost` until it is rebuilt (`rebuild()`, `refresh_evaluator()` or
+  `Store.refresh()`); a refused `Store` write rebuilds by itself.
 - `TupleSource` (on every database) and `Store` (on PostgreSQL; it already did on SQLite) refuse a
   connection in autocommit mode with `WriteLockUnsafe`, because their write lock cannot hold on one
   and a rollback undoes nothing. A standalone `SetEngine` still accepts one: its writes are stored at once.
