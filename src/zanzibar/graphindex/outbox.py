@@ -11,6 +11,7 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, delete
 from sqlmodel import Session, col, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_int, require_session
 
@@ -38,6 +39,7 @@ def outbox_rows(session: Session, store_id: str, after_id: int = 0) -> list[Delt
     ).all())
 
 
+@own_autoflush()
 def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
     """Delete this store's DRAINED outbox rows; return how many were removed.
 

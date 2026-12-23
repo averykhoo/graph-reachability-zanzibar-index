@@ -26,6 +26,7 @@ from .cascade_mark import note_write as _note_cascade_owed
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import Edge, Node, ResidueRef, Residue
+from zanzibar._autoflush import own_autoflush
 from zanzibar.schema.tuplestr import shape_filter
 from zanzibar.schema import (AdmissionRejected, SchemaInfo,
                                norm_pred as _norm_pred,
@@ -574,6 +575,7 @@ class WildcardIndex:
         nodes = self.idx._load_nodes(other_ids)
         return {(n.type, n.name) for n in nodes.values() if n.wildcard == ''}
 
+    @own_autoflush(lambda self: self.idx.session)
     def backfill(self) -> None:
         """Ensure every existing concrete of a bridged shape has its bridges, and
         every existing entity of a crossable shape's type has its crossing middles.
@@ -634,6 +636,7 @@ class WildcardIndex:
         (flags the direct edge row Edge.derived; boolean spec §4/I5)."""
         return self.processor_writes and (o_type, relation) in self.schema_info.derived_families
 
+    @own_autoflush(lambda self: self.idx.session)
     def add_tuple(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> None:
         """Add one (possibly rewrite-derived) triple as a ref-counted direct edge.
@@ -711,6 +714,7 @@ class WildcardIndex:
         finally:
             self.idx._writing_derived = False
 
+    @own_autoflush(lambda self: self.idx.session)
     def remove_tuple(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
         """Remove one (possibly rewrite-derived) triple: decrement its direct-edge count.
@@ -754,6 +758,7 @@ class WildcardIndex:
         self._sync_entity_middles(s_type, s_name)
         self._sync_entity_middles(o_type, o_name)
 
+    @own_autoflush(lambda self: self.idx.session)
     def remove_node(self, predicate: str | EllipsisType, entity_type: str,
                     name: str) -> None:
         """Remove a node and all its edges, stripping its materialized wildcard

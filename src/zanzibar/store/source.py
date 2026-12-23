@@ -42,6 +42,7 @@ rather than ``FOR UPDATE``, which pysqlite renders to nothing; see ``_lock_sourc
 
 from __future__ import annotations
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.schema.argcheck import require_instance, require_int, require_session
 
 from typing import overload
@@ -357,6 +358,7 @@ def _require_clean_session(session: Session, surface: str) -> None:
 class TupleSource:
     """Source-of-truth writes for one tuple store (the Zanzibar half)."""
 
+    @own_autoflush()
     def __init__(self, session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS,
                  ruleset=None):
         # The isolation gate belongs HERE, not only in Store (added
@@ -636,6 +638,7 @@ class TupleSource:
     def add(self, subject_predicate: str, subject_type: str, subject_name: str,
             relation: str, object_type: str, object_name: str) -> int: ...
 
+    @own_autoflush(lambda self: self.session)
     def add(self, *args, **kwargs) -> int:
         """Add a raw tuple; returns the freshness token (log id).
 
@@ -682,6 +685,7 @@ class TupleSource:
     def remove(self, subject_predicate: str, subject_type: str, subject_name: str,
                relation: str, object_type: str, object_name: str) -> int: ...
 
+    @own_autoflush(lambda self: self.session)
     def remove(self, *args, **kwargs) -> int:
         """Remove a raw tuple; returns the freshness token (log id). Same two call
         forms as ``add``. Raises ``AdmissionRejected`` (a ``ValueError``; logs nothing)
@@ -855,6 +859,7 @@ class TupleSource:
             .where(col(TupleLog.id) > self.evaluator_watermark)
         ).one()
 
+    @own_autoflush(lambda self: self.session)
     def undo_last_admission(self) -> None:
         """Make sure the write the most recent ``add`` / ``remove`` admitted is out of the
         in-memory set engine, after the caller has ROLLED BACK that write.
@@ -870,6 +875,7 @@ class TupleSource:
         if not undone:
             self.refresh_evaluator()
 
+    @own_autoflush(lambda self: self.session)
     def refresh_evaluator(self) -> None:
         """Rebuild the in-memory set engine from the current RelationTuple snapshot and
         RESET its watermark to it. Not needed after rolling back your own write, and

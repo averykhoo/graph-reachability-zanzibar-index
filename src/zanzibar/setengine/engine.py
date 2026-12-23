@@ -25,6 +25,7 @@ from sqlalchemy import column as _sa_column, inspect as _sa_inspect
 from sqlalchemy import select as _sa_select, table as _sa_table
 from sqlmodel import Session, col, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (
     AdmissionRejected,
     CyclicDerivedDependency,
@@ -684,6 +685,7 @@ class SetEngine:
     # Provenance (moved out of the docstring, TK123 item 14): set-engine spec sec 5, sec
     # 6.1-6.2.
 
+    @own_autoflush(settle=False)
     def __init__(self, session: Session, store_id: str, schema: str | None = None, *,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
                  ops: SetOps = DEFAULT_SETOPS,
@@ -915,6 +917,7 @@ class SetEngine:
         self._shape_nodes: dict[tuple[str, str], set[NodeKey]] = {}
         self._flow_node_refs: dict[FlowKey, int] = {}
 
+    @own_autoflush(lambda self: self.session, settle=False)
     def rebuild(self) -> None:
         """Replay the RelationTuple table into fresh in-memory state. If reading the
         table fails, the old state is kept."""
@@ -983,6 +986,7 @@ class SetEngine:
     # ------------------------------------------------------------------ #
 
     @_long_form_only("add_tuple('...', 'user', 'alice', 'viewer', 'doc', '1')", _SUBJECT_SIDE)
+    @own_autoflush(lambda self: self.session, settle=False)
     def add_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> bool:
         """Add one raw tuple; True if added, False for the idempotent duplicate
@@ -1033,6 +1037,7 @@ class SetEngine:
         return True
 
     @_long_form_only("remove_tuple('...', 'user', 'alice', 'viewer', 'doc', '1')", _SUBJECT_SIDE)
+    @own_autoflush(lambda self: self.session, settle=False)
     def remove_tuple(self, subject_predicate, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
         """Remove one raw tuple. Does not commit: the caller commits the session (a

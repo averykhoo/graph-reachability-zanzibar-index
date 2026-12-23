@@ -30,6 +30,7 @@ from typing import NamedTuple, cast
 
 from sqlmodel import col, func, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 
 from .cascade_mark import clear as _clear_cascade_owed
@@ -763,6 +764,7 @@ class DeltaProcessor:
                 stats['keys_max'] = max(stats['keys_max'], len(self._stored_cache))
                 self._stored_cache = None
 
+    @own_autoflush(lambda self: self.session)
     def reconcile_subject(self, object_type: str, rel: str, obj_name: str,
                           s: SubjectKey) -> bool:
         """Bring one subject's membership in the derived relation ``(object_type, rel)``
@@ -867,6 +869,7 @@ class DeltaProcessor:
             self._gc_public_node(object_type, rel, obj_name)
         return changed
 
+    @own_autoflush(lambda self: self.session)
     def reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
         """Recompute the derived relation ``(object_type, rel)`` on ``obj_name`` in
         full. Returns True iff anything changed (False at a fixpoint)."""
@@ -1453,6 +1456,7 @@ class DeltaProcessor:
             else:
                 raise AssertionError(f'unknown dependency via {edge.via!r}')
 
+    @own_autoflush(lambda self: self.session)
     def run_cascade(self, txn_start_watermark: int) -> None:
         """The in-transaction cascade: per stratum round, map the frontier's
         deltas (plus pending residue bumps) to keys, reconcile each, advance.
@@ -1910,6 +1914,7 @@ class DeltaProcessor:
                 names.update(n.name for n in rows)
         return names
 
+    @own_autoflush(lambda self: self.session)
     def backfill(self, chunk_size: int = 200) -> None:
         """Bootstrap/repair derived state from existing leaf data: per stratum
         in topo order, reconcile every object with any positive-leaf state. Chunked,
@@ -1943,6 +1948,7 @@ class DeltaProcessor:
     # I9 fixpoint audit (§8.2)
     # ------------------------------------------------------------------ #
 
+    @own_autoflush(lambda self: self.session)
     def audit_fixpoint(self) -> None:
         """Assert that reconciling every live derived key produces zero changes. On a hit,
         ``backfill()`` is the recovery path.
