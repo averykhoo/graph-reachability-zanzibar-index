@@ -37,6 +37,19 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   rows its own transaction wrote can therefore fail the commit. The `off` and `residue` tiers are unchanged.
 
 ### Fixed
+- On a `Session(autoflush=False)` the graph index answered wrongly after ordinary committed writes,
+  through `Store`, `Store.adopt`, `build_index(bulk=False)` or `WildcardIndex` directly: mostly
+  wrong denies, and some ALLOWs that a `but not` should have refused. The wrong rows were stored,
+  so **an index written on such a session must be rebuilt**: `rebuild_index(session, store_id)`. The
+  set engine and the stored tuples were always right. Now every call that writes,
+  builds or verifies runs with autoflush on and puts your setting back, and `check`
+  and the lookups still do not flush your own pending rows. The covered calls do, as they always did
+  with autoflush on: on an `autoflush=False` session, opening a `TupleSource`, `open_set_engine` or a
+  `SetEngine` on an existing store, `refresh_evaluator()`, and a `TupleSource.add` (refused and duplicate ones
+  included) now send your pending rows, so a half-built row raises its `IntegrityError` there. Finish and
+  flush such a row before the call, or add it to the session after. To recover, call `session.rollback()` and redo
+  the whole transaction, your tuple writes included: a block added in it is gone until you repeat it. Sessions with autoflush on (the
+  default) were not affected, and send the same statements as before.
 - Rolling back a write made through a `SetEngine` or a `TupleSource` now takes it out of the engine's
   memory too, for a full rollback, a savepoint rollback and a closed session. Before, the engine kept
   the write, so the same write retried was dropped as a duplicate: a retried `but not` block denied on

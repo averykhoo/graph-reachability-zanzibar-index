@@ -18,6 +18,7 @@ from typing import cast
 
 from sqlmodel import Session
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
@@ -137,6 +138,7 @@ def _persisted_schema_parse(store_id: str):
         raise PersistedSchemaRefused(store_id, e) from e
 
 
+@own_autoflush()
 def save_schema(session: Session, store_id: str, schema_text: str,
                 object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset()
                 ) -> tuple[SchemaRecord, RuleSet]:
@@ -181,6 +183,7 @@ def load_schema(session: Session, store_id: str) -> tuple[str, frozenset[tuple[s
     return row.schema_text, shapes
 
 
+@own_autoflush()
 def ensure_schema(session: Session, store_id: str, schema_text: str,
                   object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset()
                   ) -> tuple[SchemaRecord, RuleSet | None]:
@@ -265,6 +268,7 @@ def _same_schema(store_id: str, stored_text: str, schema_text: str) -> bool:
     return _schema_difference(store_id, stored_text, schema_text) is None
 
 
+@own_autoflush()
 def open_set_engine(session: Session, store_id: str, *,
                     ops: SetOps = DEFAULT_SETOPS,
                     ruleset: RuleSet | None = None) -> SetEngine:
@@ -287,6 +291,7 @@ def open_set_engine(session: Session, store_id: str, *,
                          object_wildcard_shapes=shapes, ops=ops, ruleset=ruleset)
 
 
+@own_autoflush()
 def open_graph_index(session: Session, store_id: str,
                      *, create_store_row: bool = True,
                      ruleset: RuleSet | None = None) -> tuple[WildcardIndex, RuleSet]:

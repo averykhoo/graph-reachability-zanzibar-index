@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import insert
 from sqlmodel import Session, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.schema import (Entity, PathCountExceeded, RelationalTriple, RuleSet,
                                norm_pred)
@@ -140,6 +141,7 @@ def _topo_order(nodes: set[NodeKey],
     return order
 
 
+@own_autoflush()
 def bulk_build(session: Session, source_store_id: str, index_store_id: str,
                ruleset: RuleSet, schema_info: 'SchemaInfo') -> None:
     """Build the graph index's pre-backfill state for ``index_store_id`` directly from

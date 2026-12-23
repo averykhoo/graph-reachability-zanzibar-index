@@ -293,11 +293,33 @@ except ForeignToken as error:
 - A `Store` refuses a `Session` that has unsaved changes of yours (objects added but not
   committed) with a plain `ValueError`, because it commits and rolls back the session
   itself. Give each `Store` a session of its own.
+- An error in a row of yours, such as an `IntegrityError` for a missing column, can come out
+  of opening a `TupleSource` or a set engine; see
+  [the next section](#recover-when-an-unfinished-row-of-yours-fails-in-a-zanzibar-call).
 - An `at_least=` that is not an `int` (a string, a float, `True`) raises a plain
   `TypeError`, and a negative one a plain `ValueError`. Pass the token exactly as a write
   returned it.
 - Any other `ValueError` that is not a `ZanzibarError`, escaping from a write, is a bug in
   the library or in how it is being called, not a refusal. Report it.
+
+## Recover when an unfinished row of yours fails in a zanzibar call
+
+This concerns a {py:class}`~zanzibar.store.TupleSource` or a set engine that shares a session
+with your own rows. (A `Store` refuses such a session.) Opening one, or writing through it,
+sends your pending rows to the database, on a `Session(autoflush=False)` too. If one of them
+is incomplete, the call raises that row's error, usually SQLAlchemy's `IntegrityError`.
+
+1. Call `session.rollback()`. Until you do, using the session raises `PendingRollbackError`.
+2. Redo everything the transaction had not committed. **Tuples you added or removed through
+   zanzibar are undone too:** if one of them blocked a user, that user is allowed again until
+   you repeat it.
+3. Complete the row and `session.add()` it again: the rollback took it out of the session.
+4. Commit. An open `TupleSource` can still be used; one that failed to open must be opened again.
+
+To avoid the error, finish your rows, or call `session.flush()`, before the zanzibar call.
+Or give zanzibar a `Session` of its own; your rows and its tuples then no longer commit in
+one transaction. SQLAlchemy's message suggests a `session.no_autoflush` block. That does not
+help here: zanzibar turns autoflush on for the call, because it must read its own new rows.
 
 ## Silence the wildcard-extension warning, or make it an error
 

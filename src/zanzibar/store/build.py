@@ -26,6 +26,7 @@ from typing import NamedTuple
 from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import Edge, Node, WildcardIndex
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.invariants import raise_post_commit_violation
@@ -128,6 +129,7 @@ class BuildReport(_BuildFields):
                 f'constructor={self.constructor!r})')
 
 
+@own_autoflush()
 def build_index(session: Session, source_store_id: str, *,
                 index_store_id: str | None = None,
                 bulk: bool = True,
@@ -200,6 +202,7 @@ def build_index(session: Session, source_store_id: str, *,
         raise
 
 
+@own_autoflush()
 def rebuild_index(session: Session, source_store_id: str, *,
                   index_store_id: str | None = None,
                   bulk: bool = True,

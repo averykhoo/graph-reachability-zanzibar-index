@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex.multiset import MultiSet
 from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                PathCountExceeded,
@@ -1099,6 +1100,10 @@ class ReachabilityIndex:
                         _node.reference_count += count
                         self.session.add(_node)
 
+    # Not ``own_autoflush``: with ``create_if_missing=False`` this is the read path's node
+    # lookup, and a read never flushes the caller's own rows. It needs none: its one SELECT
+    # misses nothing (no row of ours is pending outside a decorated call), it flushes the node
+    # it creates, and only decorated checkers query the ``implicit`` flag a promotion changes.
     def node(self, predicate: str | EllipsisType, entity_type: str, entity_name: str, *, create_if_missing: bool,
              implicit: bool | None = None, wildcard: str = '') -> Node:
         """Return the node ``(predicate, entity_type, entity_name, wildcard)``.
@@ -1303,6 +1308,7 @@ class ReachabilityIndex:
 
         self._add_direct_edge_unsafe(subject_id, object_id, 1)
 
+    @own_autoflush(lambda self: self.session)
     def add_edge_by_id(self, subject_id: int, object_id: int) -> None:
         """Add a direct edge between two already-resolved node ids.
 
@@ -1348,6 +1354,7 @@ class ReachabilityIndex:
 
         self._add_direct_edge_unsafe(subject_id, object_id, -1)
 
+    @own_autoflush(lambda self: self.session)
     def remove_edge_by_id(self, subject_id: int, object_id: int) -> None:
         """Remove a direct edge between two already-resolved node ids (ref-counted -1)."""
         self._lock_store()   # serialize the ref-counted closure mutation (held until commit)
@@ -1376,6 +1383,7 @@ class ReachabilityIndex:
 
         return triple is not None and triple.direct_edge_count > 0
 
+    @own_autoflush(lambda self: self.session)
     def add_edge(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str, relation: str,
                  object_type: str, object_name: str) -> None:
         """Add a direct edge from the subject node to the ``relation`` node of the
@@ -1390,6 +1398,7 @@ class ReachabilityIndex:
         # resolved under the lock: live by construction, no re-verification round trip
         self._add_edge_locked(persisted_id(_subject), persisted_id(_object))
 
+    @own_autoflush(lambda self: self.session)
     def remove_edge(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str, relation: str,
                     object_type: str, object_name: str) -> None:
         """Remove one direct edge added by ``add_edge`` (ref-counted -1); refuses
@@ -1407,6 +1416,7 @@ class ReachabilityIndex:
 
         self._remove_edge_locked(persisted_id(_subject), persisted_id(_object))
 
+    @own_autoflush(lambda self: self.session)
     def remove_node(self, predicate: str | EllipsisType, entity_type: str, entity_name: str) -> None:
         """Delete a node and every edge that touches it, updating the closure.
         Raises ``KeyError`` when the node does not exist."""

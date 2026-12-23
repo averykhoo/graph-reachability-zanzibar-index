@@ -31,6 +31,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex.core import probe_store_write_lock
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
@@ -386,6 +387,7 @@ class Store:
     #: it out of the default.
     DEFAULT_PARANOIA = PARANOIA_OFF
 
+    @own_autoflush()
     def __init__(self, session: Session, store_id: str, *,
                  schema: str | dict | None = None,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -543,6 +545,7 @@ class Store:
             session, store_id, self.widx.schema_info, level=self.paranoia)
 
     @classmethod
+    @own_autoflush()
     def adopt(cls, session: Session, store_id: str, *,
               schema: str | dict | None = None,
               object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -631,6 +634,7 @@ class Store:
     def add_tuple(self, subject_predicate: str, subject_type: str, subject_name: str,
                   relation: str, object_type: str, object_name: str) -> int: ...
 
+    @own_autoflush(lambda self: self.session)
     def add_tuple(self, *args, **kwargs) -> int:
         """Add one tuple and commit; returns its freshness token (a log id).
 
@@ -654,6 +658,7 @@ class Store:
     def remove_tuple(self, subject_predicate: str, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> int: ...
 
+    @own_autoflush(lambda self: self.session)
     def remove_tuple(self, *args, **kwargs) -> int:
         """Remove one stored tuple and commit; returns its freshness token (a log id).
         Takes the same two call forms as ``add_tuple``. Removing a tuple that is not
@@ -765,6 +770,7 @@ class Store:
     # The worker loop (async schedule): same apply step, batched
     # ------------------------------------------------------------------ #
 
+    @own_autoflush(lambda self: self.session)
     def catch_up(self, batch: int | None = None) -> int:
         """Advance the index over the log until it reaches the head; one transaction
         per batch (exactly-once: applied rows + cursor commit together, so a failed
@@ -886,6 +892,7 @@ class Store:
         """The recorded failure behind a live stall, for operators; None otherwise."""
         return self.cursor.stall_error if self.index_stalled else None
 
+    @own_autoflush(lambda self: self.session)
     def refresh(self) -> None:
         """Replica-reader poll: drop the current read snapshot and every read-path
         cache, so the next queries see the latest committed state coherently

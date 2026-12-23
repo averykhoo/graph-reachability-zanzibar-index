@@ -24,6 +24,7 @@ from typing import cast
 
 from sqlmodel import Session, select
 
+from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import WildcardIndex
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
@@ -36,6 +37,7 @@ from .models import IndexCursor, TupleLog
 from .source import WatermarkGap, log_gap, log_rows
 
 
+@own_autoflush()
 def ensure_cursor(session: Session, index_store_id: str,
                   source_store_id: str) -> IndexCursor:
     """Fetch-or-create the index's cursor row ("reflects the source through N")."""
@@ -138,6 +140,7 @@ def _require_proc_for_boolean_schema(ruleset: RuleSet, proc: DeltaProcessor | No
             'catch_up()), which does.')
 
 
+@own_autoflush()
 def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
                   ruleset: RuleSet, proc: DeltaProcessor | None, *,
                   batch: int | None = None,

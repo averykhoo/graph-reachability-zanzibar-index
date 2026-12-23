@@ -1186,6 +1186,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `tests/test_tk112_cap_policy.py`. The mutation sweep is in
   `docs/tk111-stall-aware-freshness-2026-10-02.md` sec 7.
 
+* **Autoflush is below the model (2026-12-23, `TK-342`).** The Lean write path reads the state its
+  previous step produced. On a caller's `Session(autoflush=False)` the Python did not: a
+  `SELECT` missed rows the same write had staged, so the modelled algorithm ran on another
+  state. `src/zanzibar/_autoflush.py::own_autoflush`, a decorator on the entry points, restores
+  the assumption for every caller setting and changes nothing when autoflush is on. No body
+  changed; the rows citing the decorated symbols were re-read that day when the anchor
+  CONTENT pin flagged them, and all still hold. Pinned by `tests/test_tk342_autoflush_off.py`.
+
 * **★ The CROSSABLE-SHAPE class, and the Lean wildcard leg could not have caught the
   2026-08-09 bug (added 2026-08-09).** Python's bridged-in set is WIDER than Lean's.
   `src/zanzibar/schema/rules.py::SchemaInfo.bridged_in_shapes` folds in **star-tupleset

@@ -43,6 +43,8 @@ The library is the one package `src/zanzibar/` (distribution `zanzibar`,
 `pyproject.toml`); `tests/`, `formal/`, `benchmarks/` and `scripts/` are outside it.
 
 ```
+src/zanzibar/_autoflush.py   own_autoflush: every entry point that writes, builds or
+                         verifies runs with the session's autoflush on (TK-342)
 src/zanzibar/schema/     shared schema layer (a package; __init__ re-exports the API)
   errors.py              identifier validation, AdmissionRejected & the shared errors
   syntax.py              SchemaAST: Direct/Computed/TTU/Union/Intersection/Exclusion
