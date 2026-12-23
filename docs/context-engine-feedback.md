@@ -174,3 +174,25 @@ claimant was to take the markers off the other files and re-set the status (`pla
 setting `tested` on a row already `tested` is refused as nothing to do, so the stale cell stays).
 Suggestions: a `--claimed-by <path>` option, or recompute the cell when `criterion set` runs on a row
 whose cell no longer matches the markers.
+
+## 2026-12-23: the local machine limits the rate of work; the gate should be able to run in CI
+
+Raised by: owner, 2026-12-23 (session 2026-12-23a, claude-code writing it down).
+
+Owner, verbatim: "okay the less we can run locally the better, also note this into context engine
+feedback, reason being the local laptop is limiting the rate of getting things done because it just
+cant compute fast enough to get tests passed (or maybe it's io)". Recorded in DEC-44's amendments.
+
+- **Measured here** (`docs/tk331-gate-tiers-plan-2026-12-23.md`, sections 0 and 1): on 2026-12-14 the
+  laptop took about 4.8 times GitHub's time for the same commit, while other work was running on it. A
+  full local gate has taken 2 to 4.6 hours; on GitHub, one machine per phase, recent runs took 12 to 29
+  minutes. Whether the laptop is short of CPU or of disk speed is NOT known: no run recorded CPU time
+  next to wall time.
+- **Where the framework assumes a local gate.** The contract's § Gate and § Rules say to run the gate
+  before every commit that touches code and before every push, and `gate run` / `gate status` know only
+  results produced on this machine. With the gate in CI the order turns round: push a work branch, let
+  CI gate it, then move `master`. "Gate before every push" then forbids the very push that starts the gate.
+- **Suggestions.** Let `[gate]` name a CI workflow as the gate, with a local fast check (the touched
+  modules) per commit. Let `gate status` accept a green CI run for the exact commit as the receipt. Word
+  the push rule as "gate before the default branch moves", with pushes to work branches free. Record CPU
+  and wall time per gate run, so "slow machine" can be told apart from "slow disk" and from "busy box".
