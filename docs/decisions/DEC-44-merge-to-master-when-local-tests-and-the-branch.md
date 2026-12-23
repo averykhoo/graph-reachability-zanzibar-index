@@ -16,3 +16,5 @@ Btw is the full gate a branch ci job now or is it all local? It should be on the
 ## Amendments
 
 - **2026-12-23a (claude-code/cloud):** "hmm wait so is the full gate local? maybe we don't need the entire full gate on a branch, as long as we're confident it'll pass in master? like the fuzz can be skipped in a branch"
+
+- **2026-12-23a (claude-code/cloud):** "can the postgres tests also move to the cloud?"
