@@ -116,12 +116,13 @@ import time
 HEARTBEAT_S = 60
 DEFAULT_STALE_AFTER_S = 1800
 
-# Exit codes. Nonzero is the whole contract -- `verify.sh` branches on "did this
-# succeed", not on which nonzero -- but a distinct code lets a test assert that a
-# refusal is a REFUSAL and not, say, a traceback that also happens to be nonzero.
+# Exit codes. `verify.sh` refuses to start on ANY nonzero acquire, but (TK-338) it tells a
+# HELD lock (EXIT_REFUSED: another live run owns it, so wait) from any other failure
+# (EXIT_ERROR: this tool could not do its job, so read the error; a traceback exits 1).
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_REFUSED = 3
+EXIT_ERROR = 4
 
 
 def _fields(text):
@@ -213,7 +214,7 @@ def acquire(path, phase, owner, stale_after):
             os.makedirs(parent, exist_ok=True)
         except OSError as exc:
             sys.stderr.write('gate_lock: cannot create %s (%s)\n' % (parent, exc))
-            return EXIT_REFUSED
+            return EXIT_ERROR
 
     if _create(path, owner, phase):
         print('gate lock acquired: %s (phase %s)' % (path, phase))
@@ -308,7 +309,12 @@ def main(argv=None):
     if not args.owner.strip():
         ap.error('--owner must be a non-empty token')
     if args.action == 'acquire':
-        return acquire(args.lockfile, args.phase, args.owner, args.stale_after)
+        try:
+            return acquire(args.lockfile, args.phase, args.owner, args.stale_after)
+        except OSError as exc:      # TK-338: an I/O failure is not a held lock
+            sys.stderr.write('gate_lock: cannot take %s (%s: %s)\n'
+                             % (args.lockfile, type(exc).__name__, exc))
+            return EXIT_ERROR
     return release(args.lockfile, args.owner)
 
 

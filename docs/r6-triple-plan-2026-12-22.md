@@ -1,5 +1,22 @@
 # R6 triple plan: TK-233 + TK-234 + TK-238 (I10 scoping, per-source BFS, gated outbox emission), 2026-12-22
 
+**Corrections, 2026-12-23 (TK-339, which built step 2, T3 and step 4; PROBED unless marked). They win over the body.**
+- §3.3's rule is WRONG after a savepoint rollback. "Recorded as inserted and exists now" fails a healthy commit when a
+  pair was deleted and re-inserted in the savepoint, and "recorded as deleted and absent now" when it was inserted and
+  deleted. Built instead: a NET rule, was the row present at the FIRST recorded event against present now
+  (`invariants.py::ParanoiaGuard.touched`). It also runs under `verify_all`, where §3.3 said to skip it.
+- §3.2 "emptied only by a ROOT commit" is WRONG for `touched`: kept past a root rollback, it failed every later commit
+  once another session had committed the same flip and pruned. It is emptied when the root transaction ends, however it
+  ends; `verify_all` is still emptied only by a root commit.
+- §3.2 `note_bulk_write` was not needed: a `do_orm_execute` listener sees `bulk_build`'s Core insert, so the
+  content-pinned `bulk_build` body is untouched and nothing is owed to the `lean` pins.
+- §3.2 "every closure row as the worklist" finds ghosts, not MISSING rows. The worklist also takes (a, c) for each
+  direct edge a -> b and closure row b -> c.
+- T3 "I2 fires first at commit" holds only for its real-cycle half; the no-cycle half reaches the delta verifier.
+- Still open: a closure row the writer FORGETS, with no claim and no flush of its own, commits unchecked (§3.4 item 2
+  narrows this). And a `residue` guard raised to full after `rebuild_index` refuses every commit, because `wm` does not
+  advance at `residue`; it was so before TK-339 (`invariants.py::ParanoiaGuard.after_commit`).
+
 **ACTIVE-PLAN, opened 2026-12-22 (session 2026-12-22a), for `TK-233`, `TK-234`, `TK-238` (old ids `R6-7`, `R6-8`, `R6-16`). The body is provenance, not a living status.**
 Live state is the three task rows (`context-engine task show TK-238`). Corrections append **dated at the top**,
 never edited into the body. Freeze when all three rows close. Owner word: `DEC-41` ("Promote the three"), for gate

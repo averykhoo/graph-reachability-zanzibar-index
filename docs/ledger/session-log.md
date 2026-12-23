@@ -4,11 +4,14 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-22a · kind: open
+## 2026-12-22a · kind: pause
 
-- **opened:** 2026-12-22T23:02:12+08:00 by claude-code/claude-opus-5-6
+- **tasks:** TK-330, TK-233, TK-234, TK-238, TK-331, TK-333, TK-332, TK-339, TK-337, TK-338, TK-325
+- **rows:** TK-330, TK-339, TK-337, TK-338 built, gate owed; TK-332, TK-333, TK-325 part built on
+  branches; TK-331 planned; TK-233, TK-234, TK-238 planned, not built; TK-340, TK-341 filed LATER
+- **deferred:** full gate, fuzz and PostgreSQL leg; closing the built tasks; merging the two work
+  branches; all measurements
 - **start head:** ab3fea90dadf476130c038bccf2a47e7fc6c5573
-- **tasks:** TK-330, TK-233, TK-234, TK-238, TK-331, TK-333, TK-332
 
 ---
 

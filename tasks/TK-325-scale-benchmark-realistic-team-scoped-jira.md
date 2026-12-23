@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-08b
 created: 2026-12-08
 moved: 2026-12-13a
-updated: 2026-12-13a
+updated: 2026-12-22a
 ---
 
 Scale benchmark: a realistic team-scoped Jira tenant profile (owner sizing + public data), graph and set engine on SQLite and PostgreSQL (size M).
@@ -42,3 +42,4 @@ docs/tk314-scale-results-2026-12-06.md; the TK-314 harness (find it from that do
 - 2026-12-12a (claude-code/claude-opus-5-5): rerank 2026-12-12a: NEXT first. Answers the open perf-bound question (DEC-22/DEC-37, G-3); TK-326 steps 2-4 wait on its numbers.
 - 2026-12-12b (claude-code/claude-opus-5-5): DEC-42 (owner, 2026-12-12) sets the lookup bar: wall-clock per lookup, 0.5 s target, over 1 s slow, ~1 s fine for 100-1,000 results. Measure both backends against it, quote result size with every time; tenant-size answers (24k-243k ids) will need paging, raise that with the owner with the numbers.
 - 2026-12-13a (claude-code/claude-opus-5-5): Owner pick 2026-12-13 (AskUserQuestion answer verbatim: "TK-325 out (Recommended)"): LATER, to make room for the TK-333 probe in NEXT; the probe measures tenant-scale lookup. Still a milestone exit criterion in the charter.
+- 2026-12-22a (claude-code/claude-opus-5-6): Paused; benchmark on branch tk325-tenant-bench (WIP commit, not merged, not gated, no run at scale). Two blocking findings open: the one-digest test stays green with a constant digest (also survives: digest = size, reverse filter time 0), and Target.size_mb counts indexes twice on PostgreSQL. Reports: docs/evidence/tk325-agent-reports-2026-12-23.md there. Next: fix both, re-check, merge, raise the floor, then the runs smallest first.

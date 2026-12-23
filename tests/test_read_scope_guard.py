@@ -28,6 +28,28 @@ SABOTAGE 2026-12-11 (each restored, sha256-checked), literal output:
     and `assert 'PASSED' == 'ERROR'` on test_opens_an_excluded_file_for_append;
   * `ZANZIBAR_SCOPE_GUARD=off` is the standing control below: the same probe is all green.
 
+TK-337, 2026-12-23: `importlib.metadata.FastPath.children` lists every sys.path directory (the
+repo root among them) and re-lists one when its mtime changed, so the first such call in a tile
+failed a test with `list ./ (holds an excluded file)`. REPRODUCED deterministically: a probe
+test calling `importlib.metadata.version("pytest")`, then `os.utime(<root>)`, then the call
+again, run with `-p scripts.read_scope_guard` and the exemption `_Guard._by_importlib_metadata`
+sabotaged to `return False` -> `list ./ (holds an excluded file)` / `1 passed, 1 error`; with the
+fix: `1 passed`. The fix exempts ONLY that one `children` frame, not the calling test, and the
+probe pair above pins both sides. SABOTAGE 2026-12-23 (each restored, sha256-checked):
+  * `_by_importlib_metadata` -> `return False` -> test_the_guard_fails_excluded_reads_and_only_those
+    failed: the child reported `10 passed, 7 errors` and `assert 'ERROR' == 'PASSED'`
+    (test_importlib_metadata_relists_the_root was failed by the guard);
+  * `_by_importlib_metadata` -> `return True` (exemption over-broad: every listing in the
+    root by any library ignored) -> the same test failed: the child reported `10 passed, 3 errors`
+    and `assert 'PASSED' == 'ERROR'` (test_a_library_that_lists_the_root, a `pkgutil.iter_modules`
+    of the root, went unseen).
+
+TK-337 polish, 2026-12-23: the exemption also checks the FILE. SABOTAGE (restored, cmp-checked):
+`.endswith("/importlib/metadata/__init__.py")` -> `.endswith("")` (any function called
+`children` exempt) -> test_the_guard_fails_excluded_reads_and_only_those failed: the child
+reported `11 passed, 6 errors` and `assert 'PASSED' == 'ERROR'` on
+test_a_local_function_called_children_lists_the_root (it was 10 passed before this case).
+
 FIRST RUN, 2026-12-11: collecting tests/ with the guard armed failed on
 tests/test_atlassian_scale_gen.py, `list benchmarks/ (holds an excluded file)`: it imports
 benchmarks/ code (TK-314) while benchmarks/ was excluded from t2c, a live fail-open. Fixed by
@@ -81,6 +103,22 @@ def test_globs_md_under_ledger():
 
 def test_opens_an_excluded_file_for_append():
     open(R / "HANDOFF.md", "a").close()      # writes nothing: the content is unchanged
+
+def test_importlib_metadata_relists_the_root():
+    import importlib.metadata as md
+    md.FastPath.__new__.cache_clear()       # what a changed root mtime does (TK-337)
+    assert md.version("pytest")
+    assert list(md.distributions())
+
+def children(path):                          # NAMED like importlib's, but a test-local function
+    return os.listdir(path)
+
+def test_a_local_function_called_children_lists_the_root():
+    children(R)
+
+def test_a_library_that_lists_the_root():
+    import pkgutil
+    list(pkgutil.iter_modules([str(R)]))    # os.listdir(root) by way of the stdlib
 '''
 
 _PROBE_AT_IMPORT = '''
@@ -136,6 +174,11 @@ def test_the_guard_fails_excluded_reads_and_only_those(tmp_path: Path) -> None:
     # a write-mode open of an excluded file counts too (A5): what a test writes there it can read
     assert got.get("test_opens_an_excluded_file_for_append") == "ERROR", text[-4000:]
     assert got.get("test_opens_an_excluded_file") == "ERROR", text[-4000:]
+    # TK-337: importlib.metadata's own root listing is not a read; a library that lists it is
+    assert got.get("test_importlib_metadata_relists_the_root") == "PASSED", text[-4000:]
+    assert got.get("test_a_library_that_lists_the_root") == "ERROR", text[-4000:]
+    # the exemption is the FILE too, not just the name `children`
+    assert got.get("test_a_local_function_called_children_lists_the_root") == "ERROR", text[-4000:]
     assert got.get("test_lists_a_directory_holding_an_excluded_file") == "ERROR", text[-4000:]
     assert "open CLAUDE.md" in text, text[-4000:]
     assert "list docs/ledger/ (holds an excluded file)" in text, text[-4000:]
@@ -149,7 +192,7 @@ def test_the_off_switch_is_the_only_reason_the_reds_go_away(tmp_path: Path) -> N
     reds above are the guard's and not the probe module's."""
     text = _run_child(tmp_path, {read_scope_guard.ENV: "off"})
     got = _outcomes(text)
-    assert set(got.values()) == {"PASSED"} and len(got) == 9, (got, text[-3000:])
+    assert set(got.values()) == {"PASSED"} and len(got) == 12, (got, text[-3000:])
 
 
 @pytest.mark.parametrize("nodeid,expected", [
@@ -177,6 +220,10 @@ def test_the_guard_and_the_key_use_one_rule() -> None:
     # excluded; benchmarks/ came back into the code scope for it.
     assert not any(r.endswith((".py", ".pyi", ".pth")) for r in rels), \
         sorted(r for r in rels if r.endswith(".py"))
+    # Nor is one NAMED like a distribution: `_by_importlib_metadata` ignores
+    # importlib.metadata's root listing on that premise (TK-337).
+    assert not any(part.endswith((".dist-info", ".egg-info", ".egg-link"))
+                   for r in rels for part in r.split("/")), sorted(rels)
     for r in rels:
         assert not gate_status._in_scope(r.encode(), gate_status.SCOPE_CODE), r
     assert "PYPI_README.md" not in rels and "formal/CORRESPONDENCE.md" not in rels
