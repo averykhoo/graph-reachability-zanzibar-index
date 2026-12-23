@@ -1,0 +1,26 @@
+---
+type: Task
+id: TK-347
+title: 'Interrupted Store write is committed half done by the next call: stale ALLOW'
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-23a
+created: 2026-12-23
+moved: 2026-12-23a
+updated: 2026-12-23a
+---
+
+A `Store` write or `catch_up()` cut off by an exception that is not an `Exception` (Ctrl-C, SystemExit, a timeout signal) stays half done in the session; the next call commits it, and a blocked user is ALLOWED, after a reopen too.
+
+Found 2026-12-23 by the TK-344 verifier; confirmed by the coordinator (RUN, 0.1.3 and the 0.1.4 candidate 02489e0): "bob" viewer, a block interrupted inside DeltaProcessor.run_cascade, retried without `session.rollback()`: the retry returns a token, the tuple is stored, lag 0, the set engine denies, the graph index ALLOWS, live and reopened. `rebuild_index` repairs it. The verifier's 150 real signals on the candidate: 11 silent cases.
+
+## What
+- Cause: src/zanzibar/store/_store.py handles `except Exception` only, so an interrupt skips the rollback and the staged half stays pending.
+- Fix at every Store entry point that stages rows, and in build_index / rebuild_index / adopt: an interrupted call never leaves work that a later call can commit. Cover an interrupt that lands inside the recovery itself.
+- Decide and document what TupleSource, SetEngine and the graph index classes do, whose transaction is the caller's.
+- Real-signal test plus an exhaustive one (interrupt at every statement of a write), live against reopened against the oracle, SQLite and PostgreSQL, sync and async.
+
+Blocks TK-344 (0.1.4).
+
+## Log

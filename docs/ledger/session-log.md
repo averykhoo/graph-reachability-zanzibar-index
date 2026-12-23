@@ -8,8 +8,9 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 - **opened:** 2026-12-23T01:26:05+00:00 by claude-code/cloud
 - **start head:** 6f98ca9d04aaf9c20c2061da5c8d0285ffd8dc46
-- **tasks:** TK-330, TK-337, TK-338, TK-339, TK-341, TK-325, TK-332, TK-333, TK-342, TK-343, TK-344
 - **granted:** ASK-18
+- **tasks:** TK-330, TK-337, TK-338, TK-339, TK-341, TK-325, TK-332, TK-333, TK-342, TK-343, TK-344,
+  TK-347
 
 ---
 
