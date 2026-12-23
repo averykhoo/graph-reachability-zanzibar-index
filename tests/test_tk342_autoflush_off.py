@@ -715,7 +715,7 @@ UNDECORATED = {
     'store.schema_io': {
         CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},
     'store.source': {
-        CORE: 'assert_read_isolation',
+        CORE: 'assert_read_isolation refuse_autocommit',
         'log rows are flushed where they are appended':
             'log_gap log_watermark log_rows refuse_foreign_token token_diagnosis'},
     'store.source.TupleSource': {

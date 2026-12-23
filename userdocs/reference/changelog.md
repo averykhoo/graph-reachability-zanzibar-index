@@ -14,18 +14,30 @@ release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as a
 (upgrade-0-1-4)=
 ### Do you have something to repair?
 
-**You wrote through a session with autoflush off, and you use a `Store` or a graph index.**
-That means `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a write inside
-`with session.no_autoflush:`. SQLAlchemy's default is on, and a store only ever written with it
-on is fine. The stored index can be wrong: mostly it denies someone who has access, and on a
-schema with `but not` it can also allow someone who is blocked. Upgrading stops new damage, but
-the index must be rebuilt:
+**An index was written or built through a session with autoflush off.** That is
+`Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
+`with session.no_autoflush:`. SQLAlchemy's default is on. What counts is the session of the call
+that writes the *index*, which is not always the session you add tuples with:
+
+- `Store.add_tuple` and `remove_tuple` on a normal (`sync=True`) store;
+- `Store.catch_up()`, for a `sync=False` store: the session of the **worker**. Autoflush off in the
+  worker alone is enough, even if every tuple was added with it on;
+- `build_index`, `rebuild_index` and `Store.adopt` **with `bulk=False`**;
+- anything you did yourself with `WildcardIndex`, `ReachabilityIndex` or `DeltaProcessor`.
+
+If all of those ran with autoflush on, you are not in this group. The other calls wrote no wrong
+index when we ran them on 0.1.3 with autoflush off: opening a store, `refresh()`, the three build
+calls with the default `bulk=True`, and `add_tuple` on a `sync=False` store or a `TupleSource`.
+
+The stored index can be wrong: mostly it denies someone who has access, and on a schema with
+`but not` it can also allow someone who is blocked. Upgrading stops new damage, but the index must
+be rebuilt:
 
 1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
    them. A process still on an older version can damage the index again.
-2. Rebuild the index of each store with {py:func}`zanzibar.store.rebuild_index`. The call
-   commits by itself, and changes nothing if it fails:
-
+2. Rebuild the index of each store with {py:func}`zanzibar.store.rebuild_index`, using the code
+   below. The call commits by itself. If it raises, the cause is in the message; fix it and run
+   it again.
 3. Start your processes again. One that stayed open must call `store.refresh()`.
 
 The code for step 2:
@@ -35,27 +47,49 @@ The code for step 2:
 from sqlmodel import Session, create_engine
 from zanzibar.store import rebuild_index
 
-engine = create_engine(DATABASE_URL)   # your database, as your application opens it
+engine = create_engine(DATABASE_URL)   # your database, WITHOUT isolation_level="AUTOCOMMIT"
 with Session(engine) as session:       # a new session, with nothing pending
     rebuild_index(session, "my-app")   # your store id
 ```
 
-The rebuild reads your stored tuples, which were always right. If you no longer know whether
-autoflush was off, rebuild: it does no harm to a correct index. The store ids are in the
+If your application opens its engine in autocommit mode, open another one without it for this.
+0.1.4 refuses an autocommit connection here with {py:exc}`zanzibar.WriteLockUnsafe`, before it
+changes anything. 0.1.0 to 0.1.3 did not: on PostgreSQL the default rebuild emptied the index and
+then failed, so if you tried that, rebuild now.
+
+The rebuild reads your stored tuples, which this bug does not touch. If you no longer know whether
+autoflush was off, rebuild: a correct index comes back with the same answers. The store ids are in the
 `source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs
 from it, pass that too, as `index_store_id=`.
 
-**You write through a `TupleSource` or a `SetEngine` directly, and a write was rolled back and
-then retried.** (A `Store` is not affected.) If the same object did both, the retry was dropped
-as a duplicate and the tuple was never stored. If it was a block, the blocked user is allowed as
-soon as the process restarts. A rebuild cannot bring the tuple back: write it again.
+**A write was rolled back or cut off, and then retried on the same object.** The retry was
+dropped as a duplicate: the call looked successful and the tuple was **never stored**. If it was a
+block, the blocked user is allowed, at the latest when the process restarts. A rebuild cannot bring
+the tuple back. You must write it again. This happened to:
+
+- a `TupleSource` or a `SetEngine`, after any rollback of a write it had made, unless you rebuilt
+  it before the retry (`refresh_evaluator()` or `rebuild()`);
+- a `Store`, in two cases only that we know of. Either its write ended in `KeyboardInterrupt`,
+  `SystemExit` or another exception that is not an `Exception` (Ctrl-C, a worker's shutdown or
+  timeout), and you then rolled the session back. Or its write lost the database connection while
+  the database could not be reached again at once, as in a restart or a failover: the traceback then
+  shows two `OperationalError`s, the second "During handling of the above exception".
+
+A `Store` stored the retry correctly, on 0.1.3, after an ordinary failed commit or statement, a
+dropped connection to a database that was still up, and a refused write.
+
+What to do:
 
 - The database has no trace of the lost write. Compare the table `zanzibar_relation_tuple` with
   your own record of what should be there, or, with 0.1.4, add every tuple that should be there
   again and commit. One that is already stored is left alone, and `SetEngine.add_tuple` returns
-  `True` for each one that was missing.
+  `True` for each one that was missing (a `Store` returns its token either way).
 - A retried removal failed with {py:exc}`zanzibar.AdmissionRejected` ("is not stored"), but the
   tuple is still stored. Remove it again.
+- 0.1.4 stores such a retry. A few unusual cases remain; the one you are most likely to meet is a
+  session bound to a `Connection` whose transaction you began yourself (`Session(connection)`, as
+  test fixtures do). If you roll *that* back after the write committed, the object is not told: open
+  a new one, or call `store.refresh()`.
 
 ### What else changed
 
@@ -72,10 +106,12 @@ soon as the process restarts. A rebuild cannot bring the tuple back: write it ag
 - Recursion through `and`, and through the kept side of `but not`, is accepted, so
   `define member: [user, group#member] but not banned` now loads in a `Store`.
 - `check_many` answers many checks in one call, on a `Store`, a `TupleSource` and a set engine.
-- A rolled-back write no longer stays in a set engine's memory. If that ever fails, the engine
+- A rolled-back write no longer stays in the memory of a set engine, a `TupleSource` or a `Store`. If that ever fails, the engine
   refuses with {py:exc}`zanzibar.SetEngineStateLost` until it is rebuilt.
 - A `TupleSource` refuses a connection in autocommit mode with
-  {py:exc}`zanzibar.WriteLockUnsafe`, and a `Store` now does so on PostgreSQL too.
+  {py:exc}`zanzibar.WriteLockUnsafe`, and a `Store` now does so on PostgreSQL too. So do
+  `build_index` and `rebuild_index`, before they change anything; some of these calls used to work
+  there (on SQLite, and on PostgreSQL with `bulk=False`).
 - With autoflush off, opening or writing through a `TupleSource` or a set engine sends your own
   pending rows; see
   [Recover when an unfinished row of yours fails](../how-to/errors.md#recover-when-an-unfinished-row-of-yours-fails-in-a-zanzibar-call).
