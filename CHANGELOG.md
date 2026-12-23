@@ -36,6 +36,21 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   `delta-scoped: closure flip not in the outbox`; a `prune_outbox` call that deletes
   rows its own transaction wrote can therefore fail the commit. The `off` and `residue` tiers are unchanged.
 
+### Fixed
+- Rolling back a write made through a `SetEngine` or a `TupleSource` now takes it out of the engine's
+  memory too, for a full rollback, a savepoint rollback and a closed session. Before, the engine kept
+  the write, so the same write retried was dropped as a duplicate: a retried `but not` block denied on
+  the live engine but was never stored, and an engine opened later answered ALLOW. `TupleSource`
+  also restores its watermark, so `refresh_evaluator()` is no longer needed after a rollback. `Store`
+  was not affected. If taking a write out of memory ever fails, the engine refuses every read and
+  write with the new `SetEngineStateLost` until it is rebuilt (`rebuild()`, `refresh_evaluator()` or
+  `Store.refresh()`); a refused `Store` write rebuilds by itself.
+- `TupleSource` (on every database) and `Store` (on PostgreSQL; it already did on SQLite) refuse a
+  connection in autocommit mode with `WriteLockUnsafe`, because their write lock cannot hold on one
+  and a rollback undoes nothing. A standalone `SetEngine` still accepts one: its writes are stored at once.
+- `SetEngine.remove_tuple` and `TupleSource.remove` on a `Session(autoflush=False)` no longer raise
+  `UnmappedInstanceError` for a tuple added in the same transaction.
+
 ## [0.1.3] - 2026-11-20
 
 The fixes from the 0.1.2 fresh-user install trial, and one BEHAVIOUR CHANGE: a read that

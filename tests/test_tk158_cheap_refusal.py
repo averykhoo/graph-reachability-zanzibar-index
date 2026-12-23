@@ -14,7 +14,9 @@ reasons this module pins away:
     (``refresh_evaluator``, O(store)) to drop the one tuple admission had put in memory.
     An ``IndexResourceLimit`` now undoes exactly that tuple
     (``TupleSource.undo_last_admission``, through ``SetEngine.apply_logged``) and
-    restores the watermark; the rebuild stays the fallback if the undo fails.
+    restores the watermark; the rebuild stays the fallback if the undo fails. (Since
+    TK-341 the rollback itself takes the tuple out, ``setengine/write_journal.py``, and
+    ``undo_last_admission`` only checks that it did. M1-M3 below are the 2026-10-22 code.)
 
 What must NOT change: the refusal is atomic across the log, the set engine and the index
 (CLAUDE.md, the fan-out knob). Test 1 compares the live evaluator against a FRESH engine

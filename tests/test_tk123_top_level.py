@@ -179,7 +179,7 @@ _DROPPED_EXCEPTIONS = {
         'UnsupportedByGraphIndex', 'DoublyBridgedShapeError', 'CyclicDerivedDependency',
         'SchemaMismatch', 'UnprovenExtensionWarning', 'MalformedTupleString',
         'PersistedSchemaRefused'},
-    'zanzibar.setengine': {'UnloggedWriteRefused', 'StaleLookupIds'},
+    'zanzibar.setengine': {'UnloggedWriteRefused', 'StaleLookupIds', 'SetEngineStateLost'},
     'zanzibar.graphindex': {'AdmissionRejected', 'InvariantViolation', 'WriteLockUnsafe',
                             'CascadeNotRun'},
     'zanzibar.store': {
@@ -244,6 +244,7 @@ _BUILTIN_BASE = {
     'StoreNotFound': KeyError, 'TablesNotCreated': RuntimeError, 'IndexExists': ValueError,
     'StaleLookupIds': KeyError, 'TablesOutdated': RuntimeError,   # TK154
     'CascadeNotRun': RuntimeError,   # TK3
+    'SetEngineStateLost': RuntimeError,   # TK-341
     'ForeignToken': RuntimeError,    # TK166 (a StaleRead)
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
 }

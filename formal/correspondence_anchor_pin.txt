@@ -547,7 +547,7 @@ src/zanzibar/setengine/engine.py::SetEngine.expand.do_expr	py:function	917ceff20
 src/zanzibar/setengine/engine.py::SetEngine.expand.ttu_expand	py:function	70740a3ccd92c91b
 src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	0c82c8eaa3a65cbd
 src/zanzibar/setengine/engine.py::SetEngine.lookup_reverse	py:function	b9182a4158f8d60f
-src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	5afa6eea8c7b75ed
+src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	eea3ce67d4116619
 src/zanzibar/setengine/engine.py::_long_form_only	py:function	0116cf46bd094dee
 src/zanzibar/setengine/memberset.py::MemberSet	py:class-shell	461a848659545efa
 src/zanzibar/setengine/memberset.py::MemberSet.contains_key	py:function	3c8328d20c2f1cc9
@@ -557,6 +557,7 @@ src/zanzibar/setengine/memberset.py::_starpop	py:function	daaceff738ab7e5e
 src/zanzibar/setengine/memberset.py::intersect	py:function	943520d08202febc
 src/zanzibar/setengine/memberset.py::subtract	py:function	bb907fcf538b4bba
 src/zanzibar/setengine/memberset.py::union	py:function	6e110909c86098fc
+src/zanzibar/setengine/write_journal.py::undo	py:function	01422a2d09fe4fc2
 src/zanzibar/store/_store.py::Store._record_stall	py:function	d5dd2acd8a816796
 src/zanzibar/store/_store.py::Store.catch_up	py:function	9d752e89b1bd14f7
 src/zanzibar/store/apply.py::_apply_row	py:function	5ce78ea7ff223167
@@ -565,7 +566,7 @@ src/zanzibar/store/build.py::_materialise	py:function	21c581fd06267f3a
 src/zanzibar/store/build.py::rebuild_index	py:function	9f864ff3266cb031
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	cb61af32ba455f93
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	4500bf047d52aba9
-src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	b07461227bc96c64
+src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	c57d271c6c3bd5c2
 tests/oracle.py::OComputed	py:class-shell	e791a0d1e07ba253
 tests/oracle.py::ODirect	py:class-shell	7845a682b1b90b60
 tests/oracle.py::OExclusion	py:class-shell	465a1bd6ac9ffad3
