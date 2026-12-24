@@ -5,6 +5,10 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-24 (owner): what is built here ships in 0.1.4.** Owner: "everything we build will just ride along on 0.1.4 for free, let's
+just keep going". So § 1's first rule and the `a44417f` line below no longer hold. The tag goes on a later commit, which needs its own gate,
+fuzz sweep, dry run and independent release check, and release notes that cover the new tables. The owner pushes the tag from the laptop.
+
 **Update 2026-12-23 (night): S2, E1 and G1 are built, checked by another agent (PASS each) and merged.** Agent's calls, PROVISIONAL.
 
 - S2 `dc94fa8` + `ffbd44a` (first check FAIL: an interrupt left a pooled connection at the snapshot level; fixed, recheck PASS). E1 `416f773`.
