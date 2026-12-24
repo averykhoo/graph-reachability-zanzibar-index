@@ -203,12 +203,13 @@ def _build_index(session: Session, source_store_id: str, *,
         if has_nodes is not None:
             raise IndexExists(index_store_id, 'it already holds graph state')
 
+        # Before the index's own row: LOCK ORDER in ``lock_source``.
+        cursor = ensure_cursor(session, index_store_id, source_store_id)
         widx, ruleset = open_graph_index(session, index_store_id, ruleset=boot_ruleset)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
                                    ruleset, bulk=bulk)
         _require_quiescent(session, source_store_id, watermark, 'build_index')
 
-        cursor = ensure_cursor(session, index_store_id, source_store_id)
         cursor.applied_log_id = watermark
         session.add(cursor)
         commit_owned(session)

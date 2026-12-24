@@ -525,6 +525,8 @@ class Store:
                 # RuleSet below instead of re-parsing the identical text.
                 _, boot_ruleset = ensure_schema(session, store_id, schema, object_wildcard_shapes)
                 session.flush()
+            # Before the index's own row: LOCK ORDER in ``lock_source``.
+            self.cursor = ensure_cursor(session, store_id, store_id)
             # Graph side first: its compiled RuleSet is handed to the set engine so the
             # shared schema is parsed + compiled once, not once per backend.
             self.widx, self.ruleset = open_graph_index(session, store_id, ruleset=boot_ruleset)
@@ -535,7 +537,6 @@ class Store:
             compiled = self.ruleset.compiled
             self.proc = (DeltaProcessor(self.widx, compiled)
                          if compiled is not None and compiled.plans else None)
-            self.cursor = ensure_cursor(session, store_id, store_id)
             # Blind-audit X3: the bootstrap rows (schema/store/cursor) used to ride the
             # session transaction un-committed -- so the FIRST rejected write (an
             # ordinary ValueError!) or one documented refresh() poll rolled them back

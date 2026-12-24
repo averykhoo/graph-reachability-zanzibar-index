@@ -37,6 +37,7 @@ from sqlmodel import SQLModel, create_engine
 # Import for the side effect of registering every table on SQLModel.metadata --
 # ``create_all`` below must create them all, whoever imports this helper first.
 import zanzibar.store.models  # noqa: F401
+import zanzibar.bitmapengine.models    # noqa: F401  (the bitmap view's four tables)
 import zanzibar.graphindex.models        # noqa: F401
 import zanzibar.setengine.models       # noqa: F401
 
@@ -167,7 +168,7 @@ def _clean_slate(engine) -> None:
     * **Unambiguous.** One statement removes every table, sequence, index and
       constraint, including anything a future migration adds that ``drop_all`` would
       not know about.
-    * **Fast enough.** Twelve small tables: the whole wipe+recreate is a few tens of
+    * **Fast enough.** Sixteen small tables: the whole wipe+recreate is a few tens of
       milliseconds, well under the per-test cost of the concurrency work itself.
 
     A per-test schema via ``search_path`` was the alternative; rejected because the
@@ -204,3 +205,14 @@ def shared_engine(tmp_path, name: str, *, sqlite_factory=None):
     if dsn is None:
         return (sqlite_factory or _sqlite_file_engine)(tmp_path / name)
     return server_engine(dsn, clean=True)
+
+
+def another_engine(engine, **server_kwargs):
+    """A second engine on the database of a ``shared_engine``, nothing wiped: what another
+    process has, with a connection pool of its own. The caller disposes it.
+
+    ``server_kwargs`` go to ``server_engine``; a SQLite file takes none."""
+    if engine.dialect.name == 'sqlite':
+        assert not server_kwargs
+        return _sqlite_file_engine(engine.url.database)
+    return server_engine(engine.url, **server_kwargs)
