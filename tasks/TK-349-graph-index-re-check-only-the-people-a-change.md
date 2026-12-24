@@ -29,3 +29,5 @@ Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement
 - docs/graph-columnar-2026-12-24.md; TK-26; docs/perf-round6-audit-2026-08.md
 
 ## Log
+
+- 2026-12-23a (claude-code/cloud): READ 2026-12-24 (src/zanzibar/graphindex/processor.py): the changed subject is already on the outbox row. `_map_deltas_to_keys` keeps it for a derived rule's own leaf (`subject(key, s)`) but runs `_fan_out`, `tupleset_feeders` and `target_feeders` once per object with `full`, dropping it. Only `_store_residue` bumps carry no subject; a neg/upos bump can be named by diffing old and new sets, a `stars` change cannot (stays full). Shape to design (REASONED, owner 2026-12-24: "Right so we need a smarter way to glue the sub graphs at the boolean edges?"): the boundary passes (object, SET of changed subjects, or everyone), and a rule re-evaluates only that set. Step 1 names subjects, reusing `reconcile_subject`. Step 2 evaluates the set at once with and / or / and-not, which is what could also help a new issue (about 1,000 real changes). Stars, userset grants and GC'd subjects stay full.
