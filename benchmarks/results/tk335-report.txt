@@ -1,0 +1,179 @@
+| world | database | status | people / issues | closure rows | build s | peak MB | load at start, highest |
+|---|---|---|---|---|---|---|---|
+| open-1000 | postgresql | complete | 1000 / 1000 | 4,825,706 | 437.65 | 2350.9 | 0.87, 1.1 |
+| open-200 | postgresql | complete | 1000 / 200 | 1,047,301 | 68.06 | 629.9 | 0.22, 1.0 |
+| scoped-200 | postgresql | complete | 1000 / 200 | 790,404 | 46.59 | 478.8 | 1.0, 1.0 |
+| scoped-2000 | postgresql | complete | 1000 / 2000 | 7,204,226 | 639.3 | 3256.5 | 1.08, 1.08 |
+| open-1000 | sqlite | complete | 1000 / 1000 | 4,825,706 | 363.03 | 2337.5 | 1.0, 1.0 |
+| open-200 | sqlite | complete | 1000 / 200 | 1,047,301 | 36.01 | 613.5 | 0.12, 0.99 |
+| scoped-200 | sqlite | complete | 1000 / 200 | 790,404 | 22.28 | 462.6 | 0.99, 1.0 |
+| scoped-2000 | sqlite | complete | 1000 / 2000 | 7,204,226 | 601.87 | 3223.1 | 1.0, 1.07 |
+
+**M1.** Seconds, middle of the repetitions.
+
+| world | database | person | sees | paranoia | cold fill | slowest | newest 50 in SQL | plain lookup |
+|---|---|---|---|---|---|---|---|---|
+| open-1000 | postgresql | widest | 995 | off | 0.0181 | 0.0237 | 0.0032 | 0.1989 |
+| open-1000 | postgresql | median | 975 | off | 0.0163 | 0.0172 | 0.0032 | 0.1665 |
+| open-1000 | postgresql | widest | 995 | residue | 0.0183 | 0.0191 | 0.0032 | 0.2070 |
+| open-1000 | postgresql | median | 975 | residue | 0.0161 | 0.0166 | 0.0030 | 0.1579 |
+| open-200 | postgresql | widest | 200 | off | 0.0064 | 0.0110 | 0.0016 | 0.0461 |
+| open-200 | postgresql | median | 198 | off | 0.0065 | 0.0072 | 0.0017 | 0.0338 |
+| open-200 | postgresql | widest | 200 | residue | 0.0062 | 0.0065 | 0.0016 | 0.0413 |
+| open-200 | postgresql | median | 198 | residue | 0.0064 | 0.0069 | 0.0016 | 0.0686 |
+| scoped-200 | postgresql | widest | 197 | off | 0.0067 | 0.0114 | 0.0017 | 0.0981 |
+| scoped-200 | postgresql | median | 14 | off | 0.0057 | 0.0063 | 0.0013 | 0.0277 |
+| scoped-200 | postgresql | widest | 197 | residue | 0.0061 | 0.0067 | 0.0017 | 0.0417 |
+| scoped-200 | postgresql | median | 14 | residue | 0.0054 | 0.0057 | 0.0013 | 0.0279 |
+| scoped-2000 | postgresql | widest | 1,966 | off | 0.0297 | 0.0348 | 0.0046 | 0.3916 |
+| scoped-2000 | postgresql | median | 224 | off | 0.0194 | 0.0219 | 0.0019 | 0.2695 |
+| scoped-2000 | postgresql | widest | 1,966 | residue | 0.0293 | 0.0303 | 0.0045 | 0.3876 |
+| scoped-2000 | postgresql | median | 224 | residue | 0.0195 | 0.0199 | 0.0020 | 0.2407 |
+| open-1000 | sqlite | widest | 995 | off | 0.0088 | 0.0134 | 0.0017 | 0.1735 |
+| open-1000 | sqlite | median | 975 | off | 0.0077 | 0.0083 | 0.0015 | 0.1433 |
+| open-1000 | sqlite | widest | 995 | residue | 0.0081 | 0.0084 | 0.0015 | 0.1809 |
+| open-1000 | sqlite | median | 975 | residue | 0.0083 | 0.0090 | 0.0017 | 0.1628 |
+| open-200 | sqlite | widest | 200 | off | 0.0036 | 0.0074 | 0.0009 | 0.0378 |
+| open-200 | sqlite | median | 198 | off | 0.0033 | 0.0039 | 0.0009 | 0.0311 |
+| open-200 | sqlite | widest | 200 | residue | 0.0033 | 0.0036 | 0.0009 | 0.0348 |
+| open-200 | sqlite | median | 198 | residue | 0.0032 | 0.0036 | 0.0009 | 0.0617 |
+| scoped-200 | sqlite | widest | 197 | off | 0.0032 | 0.0070 | 0.0009 | 0.0610 |
+| scoped-200 | sqlite | median | 14 | off | 0.0025 | 0.0028 | 0.0007 | 0.0217 |
+| scoped-200 | sqlite | widest | 197 | residue | 0.0031 | 0.0032 | 0.0009 | 0.0334 |
+| scoped-200 | sqlite | median | 14 | residue | 0.0026 | 0.0029 | 0.0007 | 0.0234 |
+| scoped-2000 | sqlite | widest | 1,966 | off | 0.0149 | 0.0196 | 0.0024 | 0.3805 |
+| scoped-2000 | sqlite | median | 224 | off | 0.0098 | 0.0102 | 0.0011 | 0.2706 |
+| scoped-2000 | sqlite | widest | 1,966 | residue | 0.0154 | 0.0157 | 0.0025 | 0.4040 |
+| scoped-2000 | sqlite | median | 224 | residue | 0.0127 | 0.0221 | 0.0014 | 0.2403 |
+
+**M2.** Cached rows deleted, for each target of the kind.
+
+| world | database | write | rows deleted | of | answers changed | by edge rule | by residue rule | objects to recheck, worst middle / most | index seconds | paranoia | log seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| open-1000 | postgresql | add_ordinary_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 18.443 / 26.584 / 15.725 | residue | 0.277 / 0.215 / 0.131 |
+| open-1000 | postgresql | add_public_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 18.980 / 19.468 / 26.952 | residue | 0.166 / 0.152 / 0.175 |
+| open-1000 | postgresql | add_team_member | 0 / 1 / 1 | 1000 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 0 / 0 | 17 / 17 | 0.061 / 9.756 / 1188.329 | residue | 0.046 / 0.045 / 0.057 |
+| open-1000 | postgresql | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.106 / 0.054 / 0.104 | residue | 0.056 / 0.043 / 0.058 |
+| open-1000 | postgresql | set_level | 679 / 907 / 677 | 1000 | 679 / 907 / 677 | 679 / 907 / 677 | 0 / 0 / 0 | 1 / 1 | 10.049 / 6.300 / 8.406 | residue | 0.164 / 0.129 / 0.164 |
+| open-200 | postgresql | add_ordinary_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 20.448 / 29.494 / 20.094 | residue | 0.093 / 0.042 / 0.044 |
+| open-200 | postgresql | add_public_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 20.334 / 27.030 / 35.514 | residue | 0.039 / 0.047 / 0.044 |
+| open-200 | postgresql | add_team_member | 0 / 0 / 1 | 1000 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 1 / 1 | 0.018 / 0.113 / 230.428 | residue | 0.013 / 0.015 / 0.017 |
+| open-200 | postgresql | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.023 / 0.028 / 0.031 | residue | 0.013 / 0.015 / 0.017 |
+| open-200 | postgresql | set_level | 679 / 973 / 973 | 1000 | 679 / 973 / 973 | 679 / 973 / 973 | 0 / 0 / 0 | 1 / 1 | 8.749 / 6.703 / 7.788 | residue | 0.035 / 0.044 / 0.050 |
+| scoped-200 | postgresql | add_ordinary_issue | 285 / 218 / 245 | 1000 | 285 / 218 / 245 | 285 / 218 / 245 | 0 / 0 / 0 | 1 / 1 | 14.464 / 13.000 / 13.314 | residue | 0.092 / 0.038 / 0.035 |
+| scoped-200 | postgresql | add_team_member | 1 / 0 / 1 | 1000 | 1 / 0 / 1 | 1 / 0 / 1 | 0 / 0 / 0 | 21 / 21 | 33.177 / 0.020 / 29.282 | residue | 0.012 / 0.013 / 0.013 |
+| scoped-200 | postgresql | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.020 / 0.021 / 0.020 | residue | 0.014 / 0.014 / 0.013 |
+| scoped-200 | postgresql | set_level | 244 / 165 / 138 | 1000 | 244 / 165 / 138 | 244 / 165 / 138 | 0 / 0 / 0 | 1 / 1 | 4.133 / 2.678 / 1.068 | residue | 0.034 / 0.035 / 0.036 |
+| scoped-2000 | postgresql | add_ordinary_issue | 285 / 218 / 245 | 1000 | 285 / 218 / 245 | 285 / 218 / 245 | 0 / 0 / 0 | 1 / 1 | 13.996 / 12.094 / 13.363 | residue | 0.444 / 0.268 / 0.297 |
+| scoped-2000 | postgresql | add_team_member | 1 / 0 / 1 | 1000 | 1 / 0 / 1 | 1 / 0 / 1 | 0 / 0 / 0 | 252 / 252 | 403.989 / 0.119 / 261.601 | residue | 0.082 / 0.084 / 0.086 |
+| scoped-2000 | postgresql | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.120 / 0.132 / 0.133 | residue | 0.081 / 0.087 / 0.085 |
+| scoped-2000 | postgresql | set_level | 138 / 165 / 285 | 1000 | 138 / 165 / 285 | 138 / 165 / 285 | 0 / 0 / 0 | 1 / 1 | 1.267 / 3.133 / 4.701 | residue | 0.262 / 0.316 / 0.300 |
+| open-1000 | sqlite | add_ordinary_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 8.425 / 13.413 / 9.891 | residue | 0.252 / 0.108 / 0.144 |
+| open-1000 | sqlite | add_public_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 8.556 / 10.696 / 15.628 | residue | 0.149 / 0.107 / 0.111 |
+| open-1000 | sqlite | add_team_member | 0 / 1 / 1 | 1000 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 0 / 0 | 17 / 17 | 0.044 / 5.024 / 718.779 | residue | 0.042 / 0.037 / 0.040 |
+| open-1000 | sqlite | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.044 / 0.043 / 0.044 | residue | 0.084 / 0.037 / 0.040 |
+| open-1000 | sqlite | set_level | 679 / 907 / 677 | 1000 | 679 / 907 / 677 | 679 / 907 / 677 | 0 / 0 / 0 | 1 / 1 | 4.485 / 3.626 / 7.097 | residue | 0.108 / 0.109 / 0.113 |
+| open-200 | sqlite | add_ordinary_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 8.524 / 14.640 / 8.643 | residue | 0.085 / 0.033 / 0.030 |
+| open-200 | sqlite | add_public_issue | 1000 / 1000 / 1000 | 1000 | 1000 / 1000 / 1000 | 1000 / 1000 / 1000 | 0 / 0 / 0 | 1 / 1 | 8.482 / 11.028 / 13.683 | residue | 0.045 / 0.032 / 0.032 |
+| open-200 | sqlite | add_team_member | 0 / 0 / 1 | 1000 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 1 / 1 | 0.014 / 0.063 / 110.176 | residue | 0.012 / 0.012 / 0.012 |
+| open-200 | sqlite | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.016 / 0.017 / 0.016 | residue | 0.011 / 0.011 / 0.012 |
+| open-200 | sqlite | set_level | 679 / 973 / 973 | 1000 | 679 / 973 / 973 | 679 / 973 / 973 | 0 / 0 / 0 | 1 / 1 | 4.442 / 3.355 / 3.379 | residue | 0.027 / 0.031 / 0.031 |
+| scoped-200 | sqlite | add_ordinary_issue | 285 / 218 / 245 | 1000 | 285 / 218 / 245 | 285 / 218 / 245 | 0 / 0 / 0 | 1 / 1 | 7.830 / 7.147 / 7.418 | residue | 0.084 / 0.028 / 0.028 |
+| scoped-200 | sqlite | add_team_member | 1 / 0 / 1 | 1000 | 1 / 0 / 1 | 1 / 0 / 1 | 0 / 0 / 0 | 21 / 21 | 18.357 / 0.015 / 15.789 | residue | 0.010 / 0.011 / 0.010 |
+| scoped-200 | sqlite | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.014 / 0.014 / 0.013 | residue | 0.011 / 0.010 / 0.011 |
+| scoped-200 | sqlite | set_level | 244 / 165 / 138 | 1000 | 244 / 165 / 138 | 244 / 165 / 138 | 0 / 0 / 0 | 1 / 1 | 2.258 / 1.860 / 0.614 | residue | 0.027 / 0.029 / 0.028 |
+| scoped-2000 | sqlite | add_ordinary_issue | 285 / 218 / 245 | 1000 | 285 / 218 / 245 | 285 / 218 / 245 | 0 / 0 / 0 | 1 / 1 | 11.751 / 11.335 / 12.535 | residue | 0.560 / 0.278 / 0.261 |
+| scoped-2000 | sqlite | add_team_member | 1 / 0 / 1 | 1000 | 1 / 0 / 1 | 1 / 0 / 1 | 0 / 0 / 0 | 252 / 252 | 360.956 / 0.077 / 189.909 | residue | 0.071 / 0.121 / 0.077 |
+| scoped-2000 | sqlite | revoke_team_member | 0 / 0 / 0 | 1000 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 | 0.118 / 0.113 / 0.068 | residue | 0.075 / 0.072 / 0.105 |
+| scoped-2000 | sqlite | set_level | 138 / 165 / 285 | 1000 | 138 / 165 / 285 | 138 / 165 / 285 | 0 / 0 / 0 | 1 / 1 | 0.660 / 1.854 / 2.969 | residue | 0.282 / 0.478 / 0.259 |
+
+**M2.** Hit rate, worked out from the two tables above.
+
+| world | database | writes | a search every | writer busy 1% | writer busy 10% | writer busy 50% |
+|---|---|---|---|---|---|---|
+| open-1000 | postgresql | routine mix | 10 s | 100% | 99% | 97% |
+| open-1000 | postgresql | routine mix | 60 s | 100% | 97% | 90% |
+| open-1000 | postgresql | routine mix | 600 s | 97% | 87% | 64% |
+| open-1000 | postgresql | only add_ordinary_issue | 60 s | 97% | 72% | 23% |
+| open-1000 | postgresql | only add_public_issue | 60 s | 97% | 73% | 23% |
+| open-1000 | postgresql | only add_team_member | 60 s | 100% | 100% | 100% |
+| open-1000 | postgresql | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| open-1000 | postgresql | only set_level | 60 s | 97% | 73% | 24% |
+| open-1000 | postgresql | routine mix | break-even at 10%: 6.27e+03 s | | | |
+| open-200 | postgresql | routine mix | 10 s | 100% | 98% | 89% |
+| open-200 | postgresql | routine mix | 60 s | 99% | 89% | 62% |
+| open-200 | postgresql | routine mix | 600 s | 89% | 52% | 15% |
+| open-200 | postgresql | only add_ordinary_issue | 60 s | 97% | 75% | 25% |
+| open-200 | postgresql | only add_public_issue | 60 s | 98% | 79% | 29% |
+| open-200 | postgresql | only add_team_member | 60 s | 100% | 100% | 100% |
+| open-200 | postgresql | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| open-200 | postgresql | only set_level | 60 s | 95% | 56% | 14% |
+| open-200 | postgresql | routine mix | break-even at 10%: 675 s | | | |
+| scoped-200 | postgresql | routine mix | 10 s | 100% | 99% | 93% |
+| scoped-200 | postgresql | routine mix | 60 s | 99% | 93% | 69% |
+| scoped-200 | postgresql | routine mix | 600 s | 93% | 65% | 47% |
+| scoped-200 | postgresql | only add_ordinary_issue | 60 s | 99% | 89% | 62% |
+| scoped-200 | postgresql | only add_team_member | 60 s | 100% | 100% | 100% |
+| scoped-200 | postgresql | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| scoped-200 | postgresql | only set_level | 60 s | 96% | 79% | 70% |
+| scoped-200 | postgresql | routine mix | break-even at 10%: 2.61e+03 s | | | |
+| scoped-2000 | postgresql | routine mix | 10 s | 100% | 100% | 99% |
+| scoped-2000 | postgresql | routine mix | 60 s | 100% | 99% | 95% |
+| scoped-2000 | postgresql | routine mix | 600 s | 99% | 92% | 67% |
+| scoped-2000 | postgresql | only add_ordinary_issue | 60 s | 99% | 88% | 61% |
+| scoped-2000 | postgresql | only add_team_member | 60 s | 100% | 100% | 100% |
+| scoped-2000 | postgresql | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| scoped-2000 | postgresql | only set_level | 60 s | 96% | 72% | 55% |
+| scoped-2000 | postgresql | routine mix | break-even at 10%: 1.97e+04 s | | | |
+| open-1000 | sqlite | routine mix | 10 s | 100% | 99% | 95% |
+| open-1000 | sqlite | routine mix | 60 s | 99% | 95% | 89% |
+| open-1000 | sqlite | routine mix | 600 s | 95% | 84% | 51% |
+| open-1000 | sqlite | only add_ordinary_issue | 60 s | 94% | 53% | 12% |
+| open-1000 | sqlite | only add_public_issue | 60 s | 95% | 57% | 13% |
+| open-1000 | sqlite | only add_team_member | 60 s | 100% | 100% | 100% |
+| open-1000 | sqlite | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| open-1000 | sqlite | only set_level | 60 s | 95% | 61% | 19% |
+| open-1000 | sqlite | routine mix | break-even at 10%: 3.81e+03 s | | | |
+| open-200 | sqlite | routine mix | 10 s | 100% | 96% | 79% |
+| open-200 | sqlite | routine mix | 60 s | 97% | 79% | 48% |
+| open-200 | sqlite | routine mix | 600 s | 79% | 37% | 8% |
+| open-200 | sqlite | only add_ordinary_issue | 60 s | 94% | 54% | 12% |
+| open-200 | sqlite | only add_public_issue | 60 s | 95% | 55% | 13% |
+| open-200 | sqlite | only add_team_member | 60 s | 100% | 100% | 100% |
+| open-200 | sqlite | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| open-200 | sqlite | only set_level | 60 s | 89% | 37% | 8% |
+| open-200 | sqlite | routine mix | break-even at 10%: 333 s | | | |
+| scoped-200 | sqlite | routine mix | 10 s | 100% | 98% | 87% |
+| scoped-200 | sqlite | routine mix | 60 s | 99% | 89% | 60% |
+| scoped-200 | sqlite | routine mix | 600 s | 89% | 57% | 46% |
+| scoped-200 | sqlite | only add_ordinary_issue | 60 s | 98% | 81% | 57% |
+| scoped-200 | sqlite | only add_team_member | 60 s | 100% | 100% | 100% |
+| scoped-200 | sqlite | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| scoped-200 | sqlite | only set_level | 60 s | 93% | 75% | 69% |
+| scoped-200 | sqlite | routine mix | break-even at 10%: 1.4e+03 s | | | |
+| scoped-2000 | sqlite | routine mix | 10 s | 100% | 100% | 99% |
+| scoped-2000 | sqlite | routine mix | 60 s | 100% | 99% | 94% |
+| scoped-2000 | sqlite | routine mix | 600 s | 99% | 91% | 64% |
+| scoped-2000 | sqlite | only add_ordinary_issue | 60 s | 99% | 87% | 61% |
+| scoped-2000 | sqlite | only add_team_member | 60 s | 100% | 100% | 100% |
+| scoped-2000 | sqlite | only revoke_team_member | 60 s | 100% | 100% | 100% |
+| scoped-2000 | sqlite | only set_level | 60 s | 93% | 65% | 53% |
+| scoped-2000 | sqlite | routine mix | break-even at 10%: 1.65e+04 s | | | |
+
+**What the numbers decide, postgresql** (M1 judged on open-1000, scoped-2000; M2 on open-1000, scoped-2000)
+
+- M1 AND M2, hit rate at a 10% writer share and cold fill: **DELETE**. G3 and G4 build the delete rule as designed (D3 stands).
+- M1, is a live answer fast enough: **YES**. at most 0.5 s for the median person: a miss answered live is within DEC-42.
+- open-1000: cold fill 0.016 s for the median person (too slow over 0.5 s)
+- scoped-2000: cold fill 0.019 s for the median person (too slow over 0.5 s)
+- open-1000: hit rate 97% at a 10% writer share (flips under 50%), cold fill 0.016 s for the median person (flips over 0.1 s); one kind of write alone: from 72% (add_ordinary_issue) to 100% (revoke_team_member)
+- scoped-2000: hit rate 99% at a 10% writer share (flips under 50%), cold fill 0.019 s for the median person (flips over 0.1 s); one kind of write alone: from 72% (set_level) to 100% (revoke_team_member)
+
+**What the numbers decide, sqlite** (M1 judged on open-1000, scoped-2000; M2 on open-1000, scoped-2000)
+
+- M1 AND M2, hit rate at a 10% writer share and cold fill: **DELETE**. G3 and G4 build the delete rule as designed (D3 stands).
+- M1, is a live answer fast enough: **YES**. at most 0.5 s for the median person: a miss answered live is within DEC-42.
+- open-1000: cold fill 0.008 s for the median person (too slow over 0.5 s)
+- scoped-2000: cold fill 0.013 s for the median person (too slow over 0.5 s)
+- open-1000: hit rate 95% at a 10% writer share (flips under 50%), cold fill 0.008 s for the median person (flips over 0.1 s); one kind of write alone: from 53% (add_ordinary_issue) to 100% (revoke_team_member)
+- scoped-2000: hit rate 99% at a 10% writer share (flips under 50%), cold fill 0.013 s for the median person (flips over 0.1 s); one kind of write alone: from 65% (set_level) to 100% (revoke_team_member)

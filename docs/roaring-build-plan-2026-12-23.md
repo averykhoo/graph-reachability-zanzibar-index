@@ -5,6 +5,18 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-24 (later): M-G ran, and the cache (G3 to G6) is not built.** Agent's call, PROVISIONAL. RUN on an otherwise idle 4-core cloud
+machine, both databases; report `benchmarks/results/tk335-report.txt`, raw files `benchmarks/results/tk335-sqlite/` and `tk335-pg/`.
+
+- **A live bitmap is already fast.** Median person, no cache: 0.008 s (open-1000) and 0.013 s (scoped-2000, 7.2 million closure rows) on
+  SQLite; 0.016 s and 0.019 s on PostgreSQL. DEC-42 asks for 0.5 s.
+- **The pre-set rule said "DELETE" (hit rate 95% to 99% at a 10% writer share).** That rule chose HOW to build a cache, not WHETHER. A cache would
+  save 10 to 20 ms per lookup and add a second place where a stale ALLOW could live, so it is not worth its risk or its upkeep.
+- **What would reopen it:** a live bitmap over 0.1 s for the median person on a graph index somebody really runs.
+- **The graph's limit is its writes, not its reads:** one issue 8 to 16 s, one team change up to 719 s (SQLite) and 1,188 s (PostgreSQL), both on open-1000.
+  The roaring engine is the answer to that, so the effort goes there. M-H falls with the cache.
+- **Left on the index track:** D1's records only.
+
 **Update 2026-12-24: E2, E3, X1 and G2 are built, checked by another agent (PASS) and merged.** G2 failed its first check and passed the recheck.
 
 - E2 `96329b1` (its checker: 536,640 facts against the oracle, 0 wrong), E3 `c009000` (its checker: about 170,000 writes on SQLite plus a
