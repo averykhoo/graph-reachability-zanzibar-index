@@ -3,7 +3,7 @@ type: Task
 id: TK-349
 title: 'Graph index: re-check only the people a change touched, not everyone on each object'
 brief: A missed subject is a stale ALLOW; the Lean model moves with it
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-23a
@@ -31,3 +31,4 @@ Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement
 ## Log
 
 - 2026-12-23a (claude-code/cloud): READ 2026-12-24 (src/zanzibar/graphindex/processor.py): the changed subject is already on the outbox row. `_map_deltas_to_keys` keeps it for a derived rule's own leaf (`subject(key, s)`) but runs `_fan_out`, `tupleset_feeders` and `target_feeders` once per object with `full`, dropping it. Only `_store_residue` bumps carry no subject; a neg/upos bump can be named by diffing old and new sets, a `stars` change cannot (stays full). Shape to design (REASONED, owner 2026-12-24: "Right so we need a smarter way to glue the sub graphs at the boolean edges?"): the boundary passes (object, SET of changed subjects, or everyone), and a rule re-evaluates only that set. Step 1 names subjects, reusing `reconcile_subject`. Step 2 evaluates the set at once with and / or / and-not, which is what could also help a new issue (about 1,000 real changes). Stars, userset grants and GC'd subjects stay full.
+- 2026-12-23a (claude-code/cloud): OWNER 2026-12-24: "Do help implement the smarter glue between subgraphs in the graph index and also let us look into using a columnar store to make it smaller" (typed "let's"). So this starts now, on branch wt/glue: design and design check, step 1 (pass the set of changed subjects across every boolean joint), step 2 (evaluate that set at once), then Lean, each built and checked by different agents. It joins 0.1.4 only if all of that, the gate and a fuzz sweep are green.
