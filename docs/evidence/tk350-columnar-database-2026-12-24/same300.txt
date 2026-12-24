@@ -1,0 +1,1 @@
+scoped-1000u-300i ['sqlite', 'duckdb'] writes 1 facts compared 4609400 differ 0

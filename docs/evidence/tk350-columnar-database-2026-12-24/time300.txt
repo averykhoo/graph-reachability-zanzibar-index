@@ -1,0 +1,95 @@
+== reads 300i 14:23:45 10.79 13.02 10.87 13/404 20324
+-- today-reads sqlite
+{"check_1": {"wall": [0.005526, 0.005116, 0.006217], "cpu": [0.001776, 0.001673, 0.001952], "reopened": [0.012583, 0.003317, 0.015708]}, "check_100": {"wall": [0.423644, 0.325921, 0.520435], "cpu": [0.137841, 0.103901, 0.169612], "reopened": [0.545609, 0.518082, 0.592273]}, "check_1000": {"wall": [4.434015, 3.116274, 5.506268], "cpu": [1.598222, 1.135733, 1.826124], "reopened": [5.326358, 4.311648, 6.561934]}, "see": {"wall": [0.011327, 0.003259, 0.011449], "cpu": [0.003298, 0.00312, 0.003412], "reopened": [0.022639, 0.014517, 0.02405]}, "who": {"wall": [0.009955, 0.001995, 0.01072], "cpu": [0.002218, 0.001923, 0.002685], "reopened": [0.022867, 0.014256, 0.023362]}}
+{"answers": "200 of 1000 allowed, 322 seen, 434229b6bd3a"}
+-- today-reads postgresql+psycopg2://postgres@127.0.0.1:55931/todaya
+{"check_1": {"wall": [0.006764, 0.004708, 0.008219], "cpu": [0.003048, 0.002054, 0.003408], "reopened": [0.0124, 0.009398, 0.038462]}, "check_100": {"wall": [0.816471, 0.64759, 0.977642], "cpu": [0.335655, 0.298643, 0.393318], "reopened": [0.956528, 0.714631, 1.052148]}, "check_1000": {"wall": [6.347107, 4.327335, 8.675206], "cpu": [2.428975, 1.831335, 3.183016], "reopened": [7.128388, 3.981897, 8.584952]}, "see": {"wall": [0.007472, 0.004071, 0.012008], "cpu": [0.001699, 0.001588, 0.011793], "reopened": [0.024569, 0.011578, 0.029351]}, "who": {"wall": [0.007635, 0.003229, 0.010266], "cpu": [0.001839, 0.001735, 0.012022], "reopened": [0.016545, 0.010053, 0.030228]}}
+{"answers": "200 of 1000 allowed, 322 seen, 434229b6bd3a"}
+-- reads sqlite
+{"check_1": {"wall": [0.000322, 9.2e-05, 0.000767], "cpu": [0.00012, 9.2e-05, 0.000146], "reopened": [0.000192, 0.000152, 0.000451]}, "check_100": {"wall": [0.013152, 0.013082, 0.025219], "cpu": [0.005148, 0.00509, 0.005426], "reopened": [0.014393, 0.013537, 0.021625]}, "check_1000": {"wall": [0.342882, 0.213391, 0.449689], "cpu": [0.144635, 0.1046, 0.161516], "reopened": [0.298644, 0.2462, 0.410047]}, "see": {"wall": [0.010854, 0.002861, 0.011196], "cpu": [0.002901, 0.002735, 0.003172], "reopened": [0.011018, 0.007104, 0.019099]}, "who": {"wall": [0.00089, 0.000633, 0.013045], "cpu": [0.000861, 0.000634, 0.001056], "reopened": [0.000784, 0.000746, 0.006052]}}
+{"answers": "200 of 1000 allowed, 322 seen, 434229b6bd3a"}
+-- reads pg:host=127.0.0.1 port=55931 user=postgres dbname=seta
+{"check_1": {"wall": [0.000702, 0.000501, 0.000846], "cpu": [0.000553, 5.7e-05, 0.000567], "reopened": [0.004069, 0.002405, 0.009729]}, "check_100": {"wall": [0.049627, 0.037471, 0.061858], "cpu": [0.02221, 0.012507, 0.022794], "reopened": [0.048044, 0.025865, 0.051941]}, "check_1000": {"wall": [0.575783, 0.560062, 0.591571], "cpu": [0.265917, 0.238505, 0.278401], "reopened": [0.626231, 0.607576, 0.688784]}, "see": {"wall": [0.007485, 0.003355, 0.007813], "cpu": [0.00028, 0.000219, 0.010383], "reopened": [0.010012, 0.003786, 0.013742]}, "who": {"wall": [0.002043, 0.001684, 0.00861], "cpu": [0.000358, 0.000251, 0.010359], "reopened": [0.005215, 0.002945, 0.006181]}}
+{"answers": "200 of 1000 allowed, 322 seen, 434229b6bd3a"}
+-- reads duckdb
+{"check_1": {"wall": [0.005756, 0.003856, 0.009913], "cpu": [0.00294, 0.00285, 0.003918], "reopened": [0.036959, 0.009102, 0.086499]}, "check_100": {"wall": [0.057654, 0.054348, 0.082871], "cpu": [0.026877, 0.02587, 0.027454], "reopened": [0.077039, 0.062357, 0.140321]}, "check_1000": {"wall": [0.130705, 0.098148, 0.218433], "cpu": [0.052578, 0.048392, 0.0857], "reopened": [0.266534, 0.194305, 0.300713]}, "see": {"wall": [0.016983, 0.00928, 0.053761], "cpu": [0.005881, 0.005292, 0.007613], "reopened": [0.023229, 0.011729, 0.100053]}, "who": {"wall": [0.013273, 0.009573, 0.022653], "cpu": [0.005729, 0.005314, 0.006723], "reopened": [0.035986, 0.007611, 0.093523]}}
+{"answers": "200 of 1000 allowed, 322 seen, 434229b6bd3a"}
+-- reads ch:55941:10353:w300
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 1070, in <module>
+    main(sys.argv[1:])
+    ~~~~^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 977, in main
+    print(json.dumps(read_report(jobs, reopen, lambda: box[0].cpu())))
+                     ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 1057, in read_report
+    job = reopen()[name]
+          ~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 975, in reopen
+    box[0] = open_db(db, d, rules)
+             ~~~~~~~^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 634, in open_db
+    return Click(port, ruleset, int(pid), database=name)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 561, in __init__
+    super().__init__(ruleset)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 95, in __init__
+    self.temp(name, cols.split())
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 578, in temp
+    self.raw(f"create temporary table {name} ({', '.join(f'{c} Int64' for c in cols)}) engine = Memory")
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 574, in raw
+    self.con.command(q)
+    ~~~~~~~~~~~~~~~~^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backendclient.py", line 147, in command
+    execution = self._backend.execute_command(bound_cmd, bind_params, data, external_data, runtime, transport_settings)
+  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 282, in execute_command
+    response = self.request(
+        plan.payload,
+    ...<5 lines>...
+        retryable=_read_request_retryable(runtime.retryable, plan.payload, plan.params, self.params, plan.form_files),
+    )
+  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 419, in request
+    self.error_handler(response)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 133, in error_handler
+    raise build_http_error(
+    ...<6 lines>...
+    ) from None
+clickhouse_connect.driver.exceptions.DatabaseError: Received ClickHouse exception, code: 57, server response: Code: 57. DB::Exception: Temporary table pend already exists. (TABLE_ALREADY_EXISTS) (for url http://127.0.0.1:55941)
+== writes 300i 14:27:28 11.20 12.68 11.24 24/371 21546
+-- writes sqlite
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.167417, 0.143854, 0.348066], "cpu": [0.112458, 0.079958, 0.145906], "bytes": [8544256, 8544256, 33533952], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.098546, 0.091742, 0.147527], "cpu": [0.044018, 0.042589, 0.068778], "bytes": [8437760, 8437760, 8470528], "settle_bytes": 4096}
+{"kind": "add_team_member", "step": "do", "wall": [0.080859, 0.051936, 0.116722], "cpu": [0.041398, 0.025631, 0.05647], "bytes": [528384, 524288, 1662976], "settle_bytes": 520192}
+{"kind": "add_team_member", "step": "undo", "wall": [0.00796, 0.005995, 0.009452], "cpu": [0.003511, 0.003481, 0.003675], "bytes": [28672, 28672, 32768], "settle_bytes": 24576}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.000641, 0.000519, 0.00366], "cpu": [0.000491, 0.000459, 0.000743], "bytes": [24576, 24576, 28672], "settle_bytes": 20480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.000568, 0.000516, 0.000762], "cpu": [0.00046, 0.000448, 0.000603], "bytes": [24576, 24576, 28672], "settle_bytes": 20480}
+{"kind": "set_level", "step": "do", "wall": [0.047068, 0.042963, 0.072596], "cpu": [0.023636, 0.021913, 0.033303], "bytes": [1699840, 1658880, 3354624], "settle_bytes": 1646592}
+{"kind": "set_level", "step": "undo", "wall": [0.023254, 0.016472, 0.02483], "cpu": [0.010614, 0.010508, 0.010996], "bytes": [45056, 45056, 49152], "settle_bytes": 40960}
+-- writes pg:host=127.0.0.1 port=55931 user=postgres dbname=seta
+{"kind": "add_ordinary_issue", "step": "do", "wall": [1.484414, 1.127327, 6.367796], "cpu": [0.740565, 0.610576, 2.648626], "bytes": [1756352, 1725472, 9281088], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [1.990072, 1.427572, 2.035138], "cpu": [0.865969, 0.66377, 0.92116], "bytes": [1241680, 944152, 1244400], "settle_bytes": 0}
+Terminated
+-- writes duckdb
+{"kind": "add_ordinary_issue", "step": "do", "wall": [1.571655, 1.431974, 1.599808], "cpu": [0.788349, 0.714321, 0.795812], "bytes": [196608, 196608, 212992], "settle_bytes": 2146304}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.974345, 0.916571, 1.047647], "cpu": [0.472241, 0.464678, 0.48951], "bytes": [106496, 106496, 110592], "settle_bytes": 552960}
+{"kind": "add_team_member", "step": "do", "wall": [0.895609, 0.6352, 1.195412], "cpu": [0.483276, 0.357308, 0.596486], "bytes": [12288, 12288, 20480], "settle_bytes": 548864}
+{"kind": "add_team_member", "step": "undo", "wall": [0.205493, 0.103142, 0.284205], "cpu": [0.120121, 0.086657, 0.145604], "bytes": [4096, 4096, 8192], "settle_bytes": 557056}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.056263, 0.049927, 0.116023], "cpu": [0.039622, 0.025676, 0.044704], "bytes": [4096, 4096, 8192], "settle_bytes": 532480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.09911, 0.082081, 0.113275], "cpu": [0.050004, 0.041921, 0.052554], "bytes": [4096, 4096, 8192], "settle_bytes": 532480}
+{"kind": "set_level", "step": "do", "wall": [0.861278, 0.771919, 0.905935], "cpu": [0.428832, 0.380166, 0.453676], "bytes": [36864, 28672, 40960], "settle_bytes": 1605632}
+{"kind": "set_level", "step": "undo", "wall": [0.204495, 0.196842, 0.205865], "cpu": [0.101114, 0.099126, 0.102071], "bytes": [4096, 4096, 20480], "settle_bytes": 548864}
+-- writes ch:55941:10353:w300
+{"kind": "add_ordinary_issue", "step": "do", "wall": [2.714549, 2.182005, 2.84843], "cpu": [1.234461, 1.191568, 1.352548], "bytes": [249856, 241664, 868352], "settle_bytes": 2367488}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.985538, 0.895, 2.071356], "cpu": [0.490437, 0.468413, 0.968414], "bytes": [217088, 163840, 1327104], "settle_bytes": 2170880}
+{"kind": "add_team_member", "step": "do", "wall": [2.145288, 1.289234, 4.191588], "cpu": [0.940436, 0.664474, 1.97374], "bytes": [266240, 192512, 1261568], "settle_bytes": 2199552}
+{"kind": "add_team_member", "step": "undo", "wall": [0.433437, 0.397818, 0.58496], "cpu": [0.189798, 0.147426, 0.215867], "bytes": [102400, 73728, 1081344], "settle_bytes": 1216512}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.493172, 0.227766, 0.534116], "cpu": [0.106946, 0.087824, 0.28912], "bytes": [73728, 65536, 106496], "settle_bytes": 2174976}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.270549, 0.197524, 0.387608], "cpu": [0.108195, 0.08626, 0.157503], "bytes": [69632, 61440, 81920], "settle_bytes": 2174976}
+{"kind": "set_level", "step": "do", "wall": [2.919411, 1.665447, 3.076822], "cpu": [1.004562, 0.727424, 1.477618], "bytes": [405504, 208896, 1232896], "settle_bytes": 2211840}
+{"kind": "set_level", "step": "undo", "wall": [1.268796, 0.681382, 2.574997], "cpu": [0.376789, 0.301365, 0.919712], "bytes": [98304, 86016, 1163264], "settle_bytes": 2195456}
+== done 14:33:44 15.24 12.42 11.37 10/370 22661

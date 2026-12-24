@@ -1,0 +1,4 @@
+{"db": "ch", "size": {"total": 968922, "pair": 933768, "names": 35154, "parts": 1}}
+{"db": "pg", "size": {"total": 211869696, "pair": 210878464, "names": 991232}}
+{"db": "ch", "size": {"total": 2876569, "pair": 2804679, "names": 71890, "parts": 1}}
+{"db": "pg", "size": {"total": 672653312, "pair": 670171136, "names": 2482176}}

@@ -1,0 +1,4 @@
+add_team_member pairs changed 1 shipped stmts 24 wall 0.06 cpu 0.03 set (sqlite, duckdb) stmts/wall/cpu [(20, 0.007, 0.002), (19, 0.052, 0.027)] facts [2097506, 2097506] differ 0
+add_team_member pairs changed 26 shipped stmts 237 wall 0.09 cpu 0.08 set (sqlite, duckdb) stmts/wall/cpu [(87, 0.029, 0.017), (86, 0.291, 0.222)] facts [2097558, 2097558] differ 0
+add_team_member pairs changed 307 shipped stmts 616079 wall 536.33 cpu 246.45 set (sqlite, duckdb) stmts/wall/cpu [(238, 0.138, 0.047), (237, 2.199, 0.728)] facts [2098172, 2098172] differ 0
+add_ordinary_issue pairs changed 4128 shipped stmts 53853 wall 41.0 cpu 18.22 set (sqlite, duckdb) stmts/wall/cpu [(262, 0.47, 0.181), (261, 1.583, 0.65)] facts [2106440, 2106440] differ 0

@@ -1,0 +1,9 @@
+{"db": "ch", "size": {"total": 968922, "pair": 933768, "names": 35154, "parts": 1}}
+{"db": "pg", "size": {"total": 672653312, "pair": 670171136, "names": 2482176}}
+{"db": "ch", "size": {"total": 2876569, "pair": 2804679, "names": 71890, "parts": 1}}
+{"db": "sqlite", "size": {"total": 165978112, "pair": 162492416, "names": 3481600}}
+{"db": "duckdb", "size": {"total": 31207424}}
+{"db": "ch", "size": {"total": 3706033, "pair": 3588359, "names": 117674, "parts": 1}}
+300i [('zanzibar_delta_outbox', 173080576, 111050752), ('zanzibar_edge', 141303808, 69533696), ('zanzibar_node', 1302528, 565248), ('zanzibar_relation_tuple', 991232, 385024), ('zanzibar_residue_ref', 368640, 90112)]
+1000i [('zanzibar_delta_outbox', 551026688, 354156544), ('zanzibar_edge', 447373312, 219414528), ('zanzibar_node', 3588096, 1630208), ('zanzibar_relation_tuple', 1425408, 565248), ('zanzibar_residue_ref', 1212416, 401408)]
+ALLDONE

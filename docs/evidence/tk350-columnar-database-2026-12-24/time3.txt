@@ -1,0 +1,121 @@
+-- today-writes 300i sqlite 14:44:51 8.81
+-- load 300i sqlite 14:44:51 8.81
+{"db": "sqlite", "size": {"total": 32595968, "pair": 32088064, "names": 503808}}
+-- writes 300i sqlite 14:45:24 9.12
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.417409, 0.346562, 0.486846], "cpu": [0.091978, 0.082398, 0.131012], "bytes": [8544256, 8544256, 33542144], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.448363, 0.328824, 0.656982], "cpu": [0.094114, 0.08633, 0.14445], "bytes": [8536064, 8536064, 8601600]}
+{"kind": "add_team_member", "step": "do", "wall": [0.195308, 0.159396, 0.205938], "cpu": [0.04837, 0.047506, 0.051582], "bytes": [528384, 524288, 1658880], "settle_bytes": 520192}
+{"kind": "add_team_member", "step": "undo", "wall": [0.20661, 0.184706, 0.207189], "cpu": [0.048779, 0.046073, 0.050612], "bytes": [532480, 524288, 2195456]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.003715, 0.001387, 0.015995], "cpu": [0.001164, 0.000775, 0.001687], "bytes": [24576, 24576, 28672], "settle_bytes": 20480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.003984, 0.000945, 0.010711], "cpu": [0.001055, 0.000758, 0.001344], "bytes": [24576, 24576, 24576]}
+{"kind": "set_level", "step": "do", "wall": [0.155953, 0.101394, 0.163904], "cpu": [0.032073, 0.02443, 0.042115], "bytes": [1695744, 1658880, 3371008], "settle_bytes": 1646592}
+{"kind": "set_level", "step": "undo", "wall": [0.131664, 0.091826, 0.227603], "cpu": [0.035584, 0.022765, 0.042974], "bytes": [1662976, 1658880, 3309568]}
+-- load 300i pg:host=127.0.0.1 port=55931 user=postgres dbname=seta 14:45:34 9.10
+{"db": "pg", "size": {"total": 211869696, "pair": 210878464, "names": 991232}}
+-- writes 300i pg:host=127.0.0.1 port=55931 user=postgres dbname=seta 14:45:59 9.26
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.597259, 0.439189, 0.723847], "cpu": [0.279834, 0.206796, 0.353821], "bytes": [1886336, 1873320, 1913296], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.603944, 0.479679, 0.741151], "cpu": [0.29956, 0.236282, 0.352667], "bytes": [2902664, 2891768, 2988880]}
+{"kind": "add_team_member", "step": "do", "wall": [0.206312, 0.200847, 0.228553], "cpu": [0.104459, 0.09412, 0.115], "bytes": [137904, 137176, 144728], "settle_bytes": 0}
+{"kind": "add_team_member", "step": "undo", "wall": [0.203144, 0.199493, 0.28969], "cpu": [0.094715, 0.094131, 0.136478], "bytes": [162624, 162536, 168392]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.01896, 0.013774, 0.024077], "cpu": [0.011274, 0.001183, 0.011585], "bytes": [10648, 10000, 12496], "settle_bytes": 0}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.01611, 0.015449, 0.027587], "cpu": [0.011146, 0.001191, 0.011515], "bytes": [10032, 9928, 10248]}
+{"kind": "set_level", "step": "do", "wall": [0.239452, 0.209222, 0.253223], "cpu": [0.117541, 0.087813, 0.118385], "bytes": [422336, 415888, 448080], "settle_bytes": 0}
+{"kind": "set_level", "step": "undo", "wall": [0.219232, 0.214881, 0.229348], "cpu": [0.107507, 0.10705, 0.108429], "bytes": [297056, 293088, 331536]}
+-- load 300i duckdb 14:46:12 8.98
+{"db": "duckdb", "size": {"total": 6828032}}
+-- writes 300i duckdb 14:46:41 8.64
+{"kind": "add_ordinary_issue", "step": "do", "wall": [3.239234, 2.659707, 3.69168], "cpu": [0.811315, 0.690663, 0.84032], "bytes": [208896, 196608, 217088], "settle_bytes": 536576}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [2.609895, 2.00017, 3.431873], "cpu": [0.72527, 0.47573, 0.85245], "bytes": [196608, 196608, 208896]}
+{"kind": "add_team_member", "step": "do", "wall": [3.03833, 2.747837, 3.373884], "cpu": [0.72645, 0.608033, 0.781624], "bytes": [20480, 8192, 20480], "settle_bytes": 532480}
+{"kind": "add_team_member", "step": "undo", "wall": [3.121736, 2.119192, 3.201014], "cpu": [0.713273, 0.658425, 0.730607], "bytes": [24576, 12288, 24576]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.222874, 0.192837, 0.246876], "cpu": [0.048531, 0.044733, 0.054402], "bytes": [4096, 4096, 4096], "settle_bytes": 532480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.225097, 0.195915, 0.27497], "cpu": [0.048459, 0.045371, 0.054059], "bytes": [4096, 4096, 12288]}
+{"kind": "set_level", "step": "do", "wall": [2.208371, 2.078202, 2.641252], "cpu": [0.509252, 0.46289, 0.554813], "bytes": [28672, 28672, 40960], "settle_bytes": 536576}
+{"kind": "set_level", "step": "undo", "wall": [2.281034, 1.633598, 3.083866], "cpu": [0.503759, 0.471548, 0.642857], "bytes": [40960, 28672, 53248]}
+-- load 300i ch:55941:10353:w300 14:48:23 10.10
+{"db": "ch", "size": {"total": 968922, "pair": 933768, "names": 35154, "parts": 1}}
+-- writes 300i ch:55941:10353:w300 14:48:42 9.93
+{"kind": "add_ordinary_issue", "step": "do", "wall": [5.517942, 5.216379, 8.069237], "cpu": [1.852631, 1.659479, 2.071208], "bytes": [327680, 319488, 1097728], "settle_bytes": 1290240}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [4.605245, 3.515825, 6.37571], "cpu": [1.602838, 1.275543, 2.320141], "bytes": [352256, 229376, 1355776]}
+{"kind": "add_team_member", "step": "do", "wall": [6.913815, 3.79104, 8.267703], "cpu": [2.348826, 1.057656, 2.566313], "bytes": [1384448, 212992, 1466368], "settle_bytes": 1282048}
+{"kind": "add_team_member", "step": "undo", "wall": [6.241708, 3.159454, 6.964616], "cpu": [2.006394, 0.850405, 2.426508], "bytes": [1359872, 286720, 1499136]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.342484, 0.267633, 0.436082], "cpu": [0.138981, 0.06387, 0.199039], "bytes": [81920, 69632, 1093632], "settle_bytes": 1269760}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.418188, 0.270907, 0.582937], "cpu": [0.108199, 0.086924, 0.238457], "bytes": [94208, 65536, 172032]}
+{"kind": "set_level", "step": "do", "wall": [4.332947, 2.242673, 5.055458], "cpu": [1.634916, 0.758668, 1.765826], "bytes": [1204224, 253952, 1413120], "settle_bytes": 1150976}
+{"kind": "set_level", "step": "undo", "wall": [3.298664, 1.693327, 3.694028], "cpu": [0.865524, 0.810047, 1.585418], "bytes": [221184, 163840, 1339392]}
+-- churn 300i sqlite 14:51:55 15.35
+{"before": {"total": 37076992, "pair": 36560896, "names": 512000}, "wall": 57.02, "cpu": 12.33, "wrote": 970072064, "after": {"total": 45150208, "pair": 44503040, "names": 643072}, "statements": 31771, "settled": {"total": 45150208, "pair": 44503040, "names": 643072}, "compact_s": 1.46, "compacted": {"total": 40611840, "pair": 39989248, "names": 618496}}
+-- churn 300i pg:host=127.0.0.1 port=55931 user=postgres dbname=seta 14:52:54 12.46
+{"before": {"total": 218824704, "pair": 217833472, "names": 991232}, "wall": 87.24, "cpu": 34.95, "wrote": 141123280, "after": {"total": 278241280, "pair": 277045248, "names": 1196032}, "statements": 23467, "settled": {"total": 278241280, "pair": 277045248, "names": 1196032}, "compact_s": 3.91, "compacted": {"total": 263995392, "pair": 262807552, "names": 1187840}}
+-- churn 300i duckdb 14:54:26 13.09
+{"before": {"total": 9449472}, "wall": 244.26, "cpu": 92.11, "wrote": 15269888, "after": {"total": 23203986}, "statements": 31571, "settled": {"total": 12857344}, "compact_s": 2.03, "compacted": {"total": 8400896}}
+-- churn 300i ch:55941:10353:w300 14:58:33 6.99
+{"kind": "add_ordinary_issue", "step": "do", "wall": [59.452512, 59.452512, 59.452512], "cpu": [16.333828, 16.333828, 16.333828], "bytes": [67805184, 67805184, 67805184], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [50.93499, 50.93499, 50.93499], "cpu": [17.493672, 17.493672, 17.493672], "bytes": [67133440, 67133440, 67133440]}
+{"kind": "add_team_member", "step": "do", "wall": [189.696728, 189.696728, 189.696728], "cpu": [61.327902, 61.327902, 61.327902], "bytes": [733184, 733184, 733184], "settle_bytes": 0}
+{"kind": "add_team_member", "step": "undo", "wall": [184.800591, 184.800591, 184.800591], "cpu": [61.395398, 61.395398, 61.395398], "bytes": [663552, 663552, 663552]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.02796, 0.02796, 0.02796], "cpu": [0.010678, 0.010678, 0.010678], "bytes": [45056, 45056, 45056], "settle_bytes": 0}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.026108, 0.026108, 0.026108], "cpu": [0.010396, 0.010396, 0.010396], "bytes": [40960, 40960, 40960]}
+{"before": {"total": 977358, "pair": 942133, "names": 35225, "parts": 2}, "wall": 223.71, "cpu": 150.93, "wrote": 174067712, "after": {"total": 1494851, "pair": 1450020, "names": 44831, "parts": 5}, "statements": 31571, "settled": {"total": 1472253, "pair": 1432336, "names": 39917, "parts": 1}, "compact_s": 0.6, "compacted": {"total": 1472253, "pair": 1432336, "names": 39917, "parts": 1}}
+-- load 1000i sqlite 15:02:19 7.38
+{"db": "sqlite", "size": {"total": 103874560, "pair": 102490112, "names": 1380352}}
+-- writes 1000i sqlite 15:02:38 6.70
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.223929, 0.172095, 0.23436], "cpu": [0.133262, 0.131735, 0.180352], "bytes": [10801152, 10801152, 36352000], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.259368, 0.168493, 0.307557], "cpu": [0.131355, 0.127637, 0.136514], "bytes": [10792960, 10792960, 10936320]}
+{"kind": "add_team_member", "step": "do", "wall": [0.145334, 0.129254, 0.152679], "cpu": [0.073308, 0.072384, 0.085535], "bytes": [1822720, 1822720, 14589952], "settle_bytes": 7577600}
+{"kind": "add_team_member", "step": "undo", "wall": [0.141477, 0.11583, 0.156947], "cpu": [0.07522, 0.074102, 0.077734], "bytes": [1822720, 1818624, 9392128]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.003682, 0.001109, 0.006311], "cpu": [0.001027, 0.000971, 0.001291], "bytes": [24576, 24576, 24576], "settle_bytes": 20480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.001302, 0.001105, 0.002289], "cpu": [0.00103, 0.000936, 0.001136], "bytes": [24576, 24576, 24576]}
+{"kind": "set_level", "step": "do", "wall": [0.100632, 0.091886, 0.110528], "cpu": [0.050424, 0.048323, 0.053661], "bytes": [2162688, 2162688, 2252800], "settle_bytes": 3502080}
+{"kind": "set_level", "step": "undo", "wall": [0.096974, 0.06489, 0.101083], "cpu": [0.048297, 0.047804, 0.051255], "bytes": [5685248, 5685248, 5898240]}
+-- load 1000i pg:host=127.0.0.1 port=55931 user=postgres dbname=setb 15:02:44 6.57
+{"db": "pg", "size": {"total": 672653312, "pair": 670171136, "names": 2482176}}
+-- writes 1000i pg:host=127.0.0.1 port=55931 user=postgres dbname=setb 15:03:13 5.88
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.48898, 0.331605, 0.902115], "cpu": [0.322566, 0.295551, 0.46918], "bytes": [1911384, 1887920, 1926400], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.596328, 0.342392, 0.696636], "cpu": [0.346264, 0.305547, 0.500928], "bytes": [2924840, 2907640, 2990776]}
+{"kind": "add_team_member", "step": "do", "wall": [0.681073, 0.583402, 0.769662], "cpu": [0.451353, 0.437704, 0.529322], "bytes": [303944, 298200, 307032], "settle_bytes": 0}
+{"kind": "add_team_member", "step": "undo", "wall": [0.673124, 0.554866, 0.752651], "cpu": [0.453367, 0.43585, 0.487607], "bytes": [410208, 408680, 417272]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.009053, 0.007792, 0.01006], "cpu": [0.010561, 0.001345, 0.011335], "bytes": [10552, 9960, 12688], "settle_bytes": 0}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.013284, 0.00882, 0.01817], "cpu": [0.001422, 0.00065, 0.011343], "bytes": [10008, 9928, 10288]}
+{"kind": "set_level", "step": "do", "wall": [0.259165, 0.138368, 0.27209], "cpu": [0.129843, 0.103185, 0.140123], "bytes": [484792, 483776, 509512], "settle_bytes": 0}
+{"kind": "set_level", "step": "undo", "wall": [0.219516, 0.106988, 0.233614], "cpu": [0.119615, 0.103035, 0.129984], "bytes": [345760, 343584, 379104]}
+-- load 1000i duckdb 15:03:32 5.68
+{"db": "duckdb", "size": {"total": 18886656}}
+-- writes 1000i duckdb 15:03:52 5.53
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.47581, 0.396849, 0.570304], "cpu": [0.34318, 0.32377, 0.515861], "bytes": [204800, 196608, 212992], "settle_bytes": 532480}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.459701, 0.403365, 0.722402], "cpu": [0.352543, 0.33083, 0.649085], "bytes": [196608, 196608, 196608]}
+{"kind": "add_team_member", "step": "do", "wall": [0.395572, 0.327062, 0.549349], "cpu": [0.306556, 0.288356, 0.415861], "bytes": [24576, 24576, 36864], "settle_bytes": 532480}
+{"kind": "add_team_member", "step": "undo", "wall": [0.38483, 0.324021, 0.55598], "cpu": [0.299824, 0.293162, 0.398143], "bytes": [24576, 24576, 28672]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.027627, 0.019861, 0.03779], "cpu": [0.020292, 0.019276, 0.020604], "bytes": [4096, 4096, 4096], "settle_bytes": 532480}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.03856, 0.024297, 0.044116], "cpu": [0.020242, 0.018818, 0.020843], "bytes": [4096, 4096, 4096]}
+{"kind": "set_level", "step": "do", "wall": [0.288896, 0.260048, 0.3035], "cpu": [0.228081, 0.222998, 0.231904], "bytes": [32768, 32768, 40960], "settle_bytes": 532480}
+{"kind": "set_level", "step": "undo", "wall": [0.273193, 0.251931, 0.420227], "cpu": [0.22806, 0.221586, 0.298114], "bytes": [32768, 32768, 45056]}
+-- load 1000i ch:55941:10353:w1000 15:04:07 5.41
+{"db": "ch", "size": {"total": 2876569, "pair": 2804679, "names": 71890, "parts": 1}}
+-- writes 1000i ch:55941:10353:w1000 15:04:23 5.47
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.804991, 0.781276, 1.891178], "cpu": [0.790632, 0.76771, 1.248179], "bytes": [307200, 221184, 1314816], "settle_bytes": 3174400}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.822892, 0.79814, 1.039278], "cpu": [0.788101, 0.766659, 0.793972], "bytes": [229376, 217088, 401408]}
+{"kind": "add_team_member", "step": "do", "wall": [0.652638, 0.642196, 0.672625], "cpu": [0.661001, 0.650022, 0.671969], "bytes": [204800, 188416, 311296], "settle_bytes": 3198976}
+{"kind": "add_team_member", "step": "undo", "wall": [0.673808, 0.648673, 0.734191], "cpu": [0.67334, 0.65083, 0.731694], "bytes": [208896, 188416, 307200]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.04143, 0.040916, 0.044279], "cpu": [0.038743, 0.038551, 0.048833], "bytes": [69632, 61440, 114688], "settle_bytes": 3039232}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.040782, 0.039981, 0.045186], "cpu": [0.038683, 0.038607, 0.048694], "bytes": [69632, 65536, 114688]}
+{"kind": "set_level", "step": "do", "wall": [0.471608, 0.450911, 0.566902], "cpu": [0.470071, 0.447701, 0.471445], "bytes": [204800, 167936, 335872], "settle_bytes": 3203072}
+{"kind": "set_level", "step": "undo", "wall": [0.456428, 0.451935, 0.617412], "cpu": [0.459217, 0.458451, 0.498144], "bytes": [159744, 151552, 253952]}
+-- churn 1000i sqlite 15:04:57 5.55
+{"before": {"total": 109293568, "pair": 107896832, "names": 1392640}, "wall": 17.69, "cpu": 16.32, "wrote": 1307168768, "after": {"total": 118104064, "pair": 116465664, "names": 1634304}, "statements": 33288, "settled": {"total": 118104064, "pair": 116465664, "names": 1634304}, "compact_s": 0.61, "compacted": {"total": 112181248, "pair": 110637056, "names": 1540096}}
+-- churn 1000i pg:host=127.0.0.1 port=55931 user=postgres dbname=setb 15:05:16 5.11
+{"before": {"total": 680198144, "pair": 677715968, "names": 2482176}, "wall": 44.9, "cpu": 43.9, "wrote": 180096544, "after": {"total": 740884480, "pair": 738181120, "names": 2703360}, "statements": 24558, "settled": {"total": 740884480, "pair": 738181120, "names": 2703360}, "compact_s": 5.72, "compacted": {"total": 726163456, "pair": 723427328, "names": 2736128}}
+-- churn 1000i duckdb 15:06:06 4.62
+{"before": {"total": 22556672}, "wall": 69.14, "cpu": 63.95, "wrote": 15142912, "after": {"total": 36679947}, "statements": 33088, "settled": {"total": 27013120}, "compact_s": 3.31, "compacted": {"total": 20459520}}
+-- churn 1000i ch:55941:10353:w1000 15:07:19 4.83
+{"before": {"total": 2881402, "pair": 2809322, "names": 72080, "parts": 2}, "wall": 201.94, "cpu": 136.91, "wrote": 120193024, "after": {"total": 3355285, "pair": 3275643, "names": 79642, "parts": 3}, "statements": 33088, "settled": {"total": 3407324, "pair": 3329540, "names": 77784, "parts": 1}, "compact_s": 1.64, "compacted": {"total": 3407324, "pair": 3329540, "names": 77784, "parts": 1}}
+-- today-writes 300i postgresql+psycopg2://postgres@127.0.0.1:55931/todaya 15:11:23 6.80
+{"kind": "add_ordinary_issue", "step": "do", "wall": [23.020658, 23.020658, 23.020658], "cpu": [22.548741, 22.548741, 22.548741], "bytes": [3263656, 3263656, 3263656], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [21.498564, 21.498564, 21.498564], "cpu": [18.74097, 18.74097, 18.74097], "bytes": [1861448, 1861448, 1861448]}
+{"kind": "add_team_member", "step": "do", "wall": [119.985915, 119.985915, 119.985915], "cpu": [95.029464, 95.029464, 95.029464], "bytes": [164416, 164416, 164416], "settle_bytes": 0}
+{"kind": "add_team_member", "step": "undo", "wall": [100.812313, 100.812313, 100.812313], "cpu": [89.862253, 89.862253, 89.862253], "bytes": [207128, 207128, 207128]}
+{"kind": "revoke_team_member", "step": "do", "wall": [0.008819, 0.008819, 0.008819], "cpu": [0.006624, 0.006624, 0.006624], "bytes": [19384, 19384, 19384], "settle_bytes": 0}
+{"kind": "revoke_team_member", "step": "undo", "wall": [0.009417, 0.009417, 0.009417], "cpu": [0.00702, 0.00702, 0.00702], "bytes": [27672, 27672, 27672]}
+{"kind": "set_level", "step": "do", "wall": [4.248137, 4.248137, 4.248137], "cpu": [4.200174, 4.200174, 4.200174], "bytes": [4096344, 4096344, 4096344], "settle_bytes": 0}
+{"kind": "set_level", "step": "undo", "wall": [5.376816, 5.376816, 5.376816], "cpu": [5.24302, 5.24302, 5.24302], "bytes": [3370376, 3370376, 3370376]}
+ALLDONE
