@@ -1,0 +1,904 @@
+{
+ "note": "bytes and counts only; 1,000 people in every world; both = (subject, object) plus (object, subject)",
+ "sizes": {
+  "scoped-1000u-100i": {
+   "counts": { "issues": 100, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 2, "subtasks": 7, "users": 1000 },
+   "closure_rows": 429629,
+   "nodes": 3568,
+   "sqlite_edge_bytes": 26611712,
+   "sqlite_node_bytes": 344064,
+   "files": { "parquet.dict.rg10240.stored.so": 326303, "parquet.delta.rg10240.stored.so": 153113, "parquet.dict.rg122880.stored.so": 222976, "parquet.delta.rg122880.stored.so": 115243, "duckdb.stored.so": 1323008, "parquet.dict.rg10240.stored.os": 295066, "parquet.delta.rg10240.stored.os": 108172, "parquet.dict.rg122880.stored.os": 153611, "parquet.delta.rg122880.stored.os": 75242, "duckdb.stored.os": 1060864, "parquet.dict.rg10240.project.so": 317459, "parquet.delta.rg10240.project.so": 176551, "parquet.dict.rg122880.project.so": 206141, "parquet.delta.rg122880.project.so": 136656, "duckdb.project.so": 1323008, "parquet.dict.rg10240.project.os": 303381, "parquet.delta.rg10240.project.os": 91058, "parquet.dict.rg122880.project.os": 191040, "parquet.delta.rg122880.project.os": 60699, "duckdb.project.os": 1060864 },
+   "delta_columns": {
+    "parquet.delta.rg122880.stored.so": { "subject_id": 6303, "object_id": 81247, "direct": 11942, "paths": 2448, "derived": 10749 },
+    "parquet.delta.rg122880.stored.os": { "subject_id": 60712, "object_id": 5267, "direct": 2771, "paths": 2490, "derived": 1449 }
+   },
+   "roaring": {
+    "stored": {
+     "blobs": 7398,
+     "payload": 779839,
+     "by_kind": { "s2o.exist": 237548, "o2s.exist": 196328, "s2o.direct": 173988, "o2s.direct": 170087, "s2o.count.0": 592, "o2s.count.0": 1296 },
+     "distinct_payload": { "s2o.exist": 200695, "o2s.exist": 50486, "s2o.direct": 147663, "o2s.direct": 45871, "s2o.count.0": 320, "o2s.count.0": 204 },
+     "distinct_blobs": { "s2o.exist": 880, "o2s.exist": 450, "s2o.direct": 880, "o2s.direct": 450, "s2o.count.0": 10, "o2s.count.0": 10 },
+     "stored_in_sqlite": 1216512
+    },
+    "project": {
+     "blobs": 7398,
+     "payload": 642014,
+     "by_kind": { "s2o.exist": 176767, "o2s.exist": 196328, "s2o.direct": 97035, "o2s.direct": 170087, "s2o.count.0": 501, "o2s.count.0": 1296 },
+     "distinct_payload": { "s2o.exist": 139830, "o2s.exist": 50486, "s2o.direct": 79462, "o2s.direct": 45871, "s2o.count.0": 259, "o2s.count.0": 204 },
+     "distinct_blobs": { "s2o.exist": 880, "o2s.exist": 450, "s2o.direct": 880, "o2s.direct": 450, "s2o.count.0": 10, "o2s.count.0": 10 },
+     "stored_in_sqlite": 1077248
+    }
+   },
+   "total_groups": { "100": 4297, "1000": 430, "10240": 42, "122880": 4, "1048576": 1 },
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "changed": 3999,
+     "distinct_subjects": 1015,
+     "distinct_objects": 21,
+     "sqlite_pages": 1055,
+     "groups": { "stored.so.10240": 42, "stored.so.122880": 4, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 42, "project.so.122880": 4, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "changed": 38,
+     "distinct_subjects": 1,
+     "distinct_objects": 38,
+     "sqlite_pages": 47,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 10, "stored.os.122880": 3, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 5, "project.os.122880": 2 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "changed": 345,
+     "distinct_subjects": 175,
+     "distinct_objects": 10,
+     "sqlite_pages": 494,
+     "groups": { "stored.so.10240": 41, "stored.so.122880": 4, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 41, "project.so.122880": 4, "project.os.10240": 3, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "changed": 3757,
+     "distinct_subjects": 1016,
+     "distinct_objects": 21,
+     "sqlite_pages": 1053,
+     "groups": { "stored.so.10240": 42, "stored.so.122880": 4, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 42, "project.so.122880": 4, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "changed": 1,
+     "distinct_subjects": 1,
+     "distinct_objects": 1,
+     "sqlite_pages": 3,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "changed": 347,
+     "distinct_subjects": 176,
+     "distinct_objects": 10,
+     "sqlite_pages": 486,
+     "groups": { "stored.so.10240": 41, "stored.so.122880": 4, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 41, "project.so.122880": 4, "project.os.10240": 3, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 2,
+     "changed": 3845,
+     "distinct_subjects": 1015,
+     "distinct_objects": 21,
+     "sqlite_pages": 1053,
+     "groups": { "stored.so.10240": 42, "stored.so.122880": 4, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 42, "project.so.122880": 4, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 2,
+     "changed": 37,
+     "distinct_subjects": 1,
+     "distinct_objects": 37,
+     "sqlite_pages": 44,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 13, "stored.os.122880": 3, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 4, "project.os.122880": 2 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 2,
+     "changed": 1,
+     "distinct_subjects": 1,
+     "distinct_objects": 1,
+     "sqlite_pages": 3,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 2,
+     "changed": 451,
+     "distinct_subjects": 228,
+     "distinct_objects": 10,
+     "sqlite_pages": 552,
+     "groups": { "stored.so.10240": 42, "stored.so.122880": 4, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 42, "project.so.122880": 4, "project.os.10240": 2, "project.os.122880": 1 }
+    }
+   ]
+  },
+  "scoped-1000u-300i": {
+   "counts": { "issues": 300, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 7, "subtasks": 40, "users": 1000 },
+   "closure_rows": 1146632,
+   "nodes": 7763,
+   "sqlite_edge_bytes": 71372800,
+   "sqlite_node_bytes": 753664,
+   "files": { "parquet.dict.rg10240.stored.so": 1542080, "parquet.delta.rg10240.stored.so": 346873, "parquet.dict.rg122880.stored.so": 602267, "parquet.delta.rg122880.stored.so": 257326, "duckdb.stored.so": 2895872, "parquet.dict.rg10240.stored.os": 723998, "parquet.delta.rg10240.stored.os": 284917, "parquet.dict.rg122880.stored.os": 339932, "parquet.delta.rg122880.stored.os": 186459, "duckdb.stored.os": 2633728, "parquet.dict.rg10240.project.so": 1576906, "parquet.delta.rg10240.project.so": 278222, "parquet.dict.rg122880.project.so": 575721, "parquet.delta.rg122880.project.so": 183768, "duckdb.project.so": 3158016, "parquet.dict.rg10240.project.os": 680202, "parquet.delta.rg10240.project.os": 203693, "parquet.dict.rg122880.project.os": 370813, "parquet.delta.rg122880.project.os": 119922, "duckdb.project.os": 2633728 },
+   "delta_columns": {
+    "parquet.delta.rg122880.stored.so": { "subject_id": 11647, "object_id": 197216, "direct": 19325, "paths": 6032, "derived": 17671 },
+    "parquet.delta.rg122880.stored.os": { "subject_id": 151462, "object_id": 13197, "direct": 6458, "paths": 6195, "derived": 3722 }
+   },
+   "roaring": {
+    "stored": {
+     "blobs": 15876,
+     "payload": 2073543,
+     "by_kind": { "s2o.exist": 580259, "o2s.exist": 539835, "s2o.direct": 473075, "o2s.direct": 476298, "s2o.count.0": 950, "o2s.count.0": 3126 },
+     "distinct_payload": { "s2o.exist": 534554, "o2s.exist": 114140, "s2o.direct": 434254, "o2s.direct": 109473, "s2o.count.0": 562, "o2s.count.0": 204 },
+     "distinct_blobs": { "s2o.exist": 1014, "o2s.exist": 920, "s2o.direct": 1014, "o2s.direct": 920, "s2o.count.0": 10, "o2s.count.0": 10 },
+     "stored_in_sqlite": 3100672
+    },
+    "project": {
+     "blobs": 15876,
+     "payload": 1326523,
+     "by_kind": { "s2o.exist": 193387, "o2s.exist": 539835, "s2o.direct": 113383, "o2s.direct": 476298, "s2o.count.0": 494, "o2s.count.0": 3126 },
+     "distinct_payload": { "s2o.exist": 170942, "o2s.exist": 114140, "s2o.direct": 102642, "o2s.direct": 109473, "s2o.count.0": 252, "o2s.count.0": 204 },
+     "distinct_blobs": { "s2o.exist": 1014, "o2s.exist": 920, "s2o.direct": 1014, "o2s.direct": 920, "s2o.count.0": 10, "o2s.count.0": 10 },
+     "stored_in_sqlite": 2256896
+    }
+   },
+   "total_groups": { "100": 11467, "1000": 1147, "10240": 112, "122880": 10, "1048576": 2 },
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "changed": 3999,
+     "distinct_subjects": 1015,
+     "distinct_objects": 21,
+     "sqlite_pages": 1064,
+     "groups": { "stored.so.10240": 112, "stored.so.122880": 10, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 112, "project.so.122880": 10, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "changed": 123,
+     "distinct_subjects": 1,
+     "distinct_objects": 123,
+     "sqlite_pages": 145,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 21, "stored.os.122880": 4, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 7, "project.os.122880": 2 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "changed": 505,
+     "distinct_subjects": 255,
+     "distinct_objects": 10,
+     "sqlite_pages": 872,
+     "groups": { "stored.so.10240": 109, "stored.so.122880": 10, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 103, "project.so.122880": 10, "project.os.10240": 3, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "changed": 3757,
+     "distinct_subjects": 1016,
+     "distinct_objects": 21,
+     "sqlite_pages": 1063,
+     "groups": { "stored.so.10240": 112, "stored.so.122880": 10, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 112, "project.so.122880": 10, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "changed": 1,
+     "distinct_subjects": 1,
+     "distinct_objects": 1,
+     "sqlite_pages": 3,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "changed": 585,
+     "distinct_subjects": 295,
+     "distinct_objects": 10,
+     "sqlite_pages": 853,
+     "groups": { "stored.so.10240": 107, "stored.so.122880": 10, "stored.os.10240": 4, "stored.os.122880": 2, "project.so.10240": 104, "project.so.122880": 10, "project.os.10240": 3, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 2,
+     "changed": 3845,
+     "distinct_subjects": 1015,
+     "distinct_objects": 21,
+     "sqlite_pages": 1063,
+     "groups": { "stored.so.10240": 112, "stored.so.122880": 10, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 112, "project.so.122880": 10, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 2,
+     "changed": 107,
+     "distinct_subjects": 1,
+     "distinct_objects": 107,
+     "sqlite_pages": 127,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 26, "stored.os.122880": 6, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 2,
+     "changed": 1,
+     "distinct_subjects": 1,
+     "distinct_objects": 1,
+     "sqlite_pages": 3,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 2,
+     "changed": 346,
+     "distinct_subjects": 175,
+     "distinct_objects": 10,
+     "sqlite_pages": 675,
+     "groups": { "stored.so.10240": 94, "stored.so.122880": 10, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 94, "project.so.122880": 10, "project.os.10240": 3, "project.os.122880": 2 }
+    }
+   ]
+  },
+  "scoped-1000u-1000i": {
+   "counts": { "issues": 1000, "projects": 5, "schemes": 25, "levels": 5, "leveled_issues": 30, "subtasks": 114, "users": 1000 },
+   "closure_rows": 3642500,
+   "nodes": 22368,
+   "sqlite_edge_bytes": 228847616,
+   "sqlite_node_bytes": 2199552,
+   "files": { "parquet.dict.rg10240.stored.so": 8828478, "parquet.delta.rg10240.stored.so": 877764, "parquet.dict.rg122880.stored.so": 5548005, "parquet.delta.rg122880.stored.so": 618373, "duckdb.stored.so": 8138752, "parquet.dict.rg10240.stored.os": 2220093, "parquet.delta.rg10240.stored.os": 887535, "parquet.dict.rg122880.stored.os": 1002215, "parquet.delta.rg122880.stored.os": 580197, "duckdb.stored.os": 8138752, "parquet.dict.rg10240.project.so": 8906214, "parquet.delta.rg10240.project.so": 626378, "parquet.dict.rg122880.project.so": 5480063, "parquet.delta.rg122880.project.so": 360366, "duckdb.project.so": 8663040, "parquet.dict.rg10240.project.os": 1955219, "parquet.delta.rg10240.project.os": 603795, "parquet.dict.rg122880.project.os": 885119, "parquet.delta.rg122880.project.os": 324454, "duckdb.project.os": 8138752 },
+   "delta_columns": {
+    "parquet.delta.rg122880.stored.so": { "subject_id": 25446, "object_id": 486827, "direct": 37983, "paths": 18303, "derived": 34778 },
+    "parquet.delta.rg122880.stored.os": { "subject_id": 474178, "object_id": 41481, "direct": 18961, "paths": 19043, "derived": 11541 }
+   },
+   "roaring": {
+    "stored": {
+     "blobs": 45377,
+     "payload": 6678209,
+     "by_kind": { "s2o.exist": 1820486, "o2s.exist": 1741334, "s2o.direct": 1558938, "o2s.direct": 1545563, "s2o.count.0": 2352, "o2s.count.0": 9536 },
+     "distinct_payload": { "s2o.exist": 1797811, "o2s.exist": 324154, "s2o.direct": 1537863, "o2s.direct": 318695, "s2o.count.0": 1424, "o2s.count.0": 230 },
+     "distinct_blobs": { "s2o.exist": 1206, "o2s.exist": 1964, "s2o.direct": 1206, "o2s.direct": 1964, "s2o.count.0": 11, "o2s.count.0": 11 },
+     "stored_in_sqlite": 10346496
+    },
+    "project": {
+     "blobs": 45377,
+     "payload": 3719515,
+     "by_kind": { "s2o.exist": 253652, "o2s.exist": 1741334, "s2o.direct": 168786, "o2s.direct": 1545563, "s2o.count.0": 644, "o2s.count.0": 9536 },
+     "distinct_payload": { "s2o.exist": 248625, "o2s.exist": 324154, "s2o.direct": 166395, "o2s.direct": 318695, "s2o.count.0": 282, "o2s.count.0": 230 },
+     "distinct_blobs": { "s2o.exist": 1206, "o2s.exist": 1964, "s2o.direct": 1206, "o2s.direct": 1964, "s2o.count.0": 11, "o2s.count.0": 11 },
+     "stored_in_sqlite": 6479872
+    }
+   },
+   "total_groups": { "100": 36425, "1000": 3643, "10240": 356, "122880": 30, "1048576": 4 },
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "changed": 3999,
+     "distinct_subjects": 1015,
+     "distinct_objects": 21,
+     "sqlite_pages": 1062,
+     "groups": { "stored.so.10240": 356, "stored.so.122880": 30, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 356, "project.so.122880": 30, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "changed": 432,
+     "distinct_subjects": 1,
+     "distinct_objects": 432,
+     "sqlite_pages": 504,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 61, "stored.os.122880": 7, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 16, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "changed": 589,
+     "distinct_subjects": 297,
+     "distinct_objects": 10,
+     "sqlite_pages": 1118,
+     "groups": { "stored.so.10240": 230, "stored.so.122880": 30, "stored.os.10240": 3, "stored.os.122880": 3, "project.so.10240": 229, "project.so.122880": 29, "project.os.10240": 3, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "changed": 3757,
+     "distinct_subjects": 1016,
+     "distinct_objects": 21,
+     "sqlite_pages": 1063,
+     "groups": { "stored.so.10240": 356, "stored.so.122880": 30, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 356, "project.so.122880": 30, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "changed": 1,
+     "distinct_subjects": 1,
+     "distinct_objects": 1,
+     "sqlite_pages": 3,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "changed": 2,
+     "distinct_subjects": 1,
+     "distinct_objects": 2,
+     "sqlite_pages": 6,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "changed": 505,
+     "distinct_subjects": 255,
+     "distinct_objects": 10,
+     "sqlite_pages": 1001,
+     "groups": { "stored.so.10240": 211, "stored.so.122880": 30, "stored.os.10240": 3, "stored.os.122880": 3, "project.so.10240": 210, "project.so.122880": 30, "project.os.10240": 3, "project.os.122880": 2 }
+    }
+   ],
+   "churn_bytes_per_row": { "stored.dict.so": 1.5231310912834592, "stored.delta.so": 0.16976609471516815, "stored.duckdb.so": 2.2343862731640356, "stored.dict.os": 0.2751448181194235, "stored.delta.os": 0.15928538091969802, "stored.duckdb.os": 2.2343862731640356, "shuffled10.dict.so": 1.5739945092656142, "shuffled10.delta.so": 0.3583895676046671, "shuffled10.duckdb.so": 2.2343862731640356, "shuffled10.dict.os": 0.41337213452299243, "shuffled10.delta.os": 0.3690731640356898, "shuffled10.duckdb.os": 2.3063544269045986, "shuffled.dict.so": 1.8792043925875086, "shuffled.delta.so": 0.8495563486616335, "shuffled.duckdb.so": 2.2343862731640356, "shuffled.dict.os": 0.8238006863417983, "shuffled.delta.os": 0.8960908716540837, "shuffled.duckdb.os": 2.378322580645161 },
+   "roaring_all_kinds_zlib": { "rows": 3642500, "raw_per_row": 1.8334135895676047, "zlib_per_row": 0.21710528483184627, "blobs": 45377 },
+   "codecs_ids_only_bytes_per_row": { "rows": 3642500, "varint_zlib_65536": 0.0802, "roaring_exist": 0.9779, "roaring_exist_zlib_per_blob": 0.7367, "roaring_exist_zlib_joined_1MiB": 0.1209, "distinct_exist_blobs_only": 0.5826, "blobs": 22438 }
+  },
+  "team-1000u-m0.003": {
+   "counts": { "issues": 738, "projects": 181, "ordinary_projects": 179, "teams": 139, "schemes": 24, "users": 1000, "helpdesk_issues": 33, "public_issues": 9, "helpdesk_agents": 8, "helpdesk_participants": 103, "issues_per_ordinary_project_median": 2, "issues_per_ordinary_project_max": 18, "issue_mult": 0.003, "mean_team_size": 10.21, "mean_teams_per_person": 1.419 },
+   "closure_rows": 2162262,
+   "nodes": 21922,
+   "sqlite_edge_bytes": 135364608,
+   "sqlite_node_bytes": 2158592,
+   "files": { "parquet.dict.rg10240.stored.so": 2910085, "parquet.delta.rg10240.stored.so": 458718, "parquet.dict.rg122880.stored.so": 1937258, "parquet.delta.rg122880.stored.so": 302168, "duckdb.stored.so": 5255168, "parquet.dict.rg10240.stored.os": 1546741, "parquet.delta.rg10240.stored.os": 370858, "parquet.dict.rg122880.stored.os": 925993, "parquet.delta.rg122880.stored.os": 221165, "duckdb.stored.os": 5255168, "parquet.dict.rg10240.project.so": 2996707, "parquet.delta.rg10240.project.so": 944435, "parquet.dict.rg122880.project.so": 1988786, "parquet.delta.rg122880.project.so": 707489, "duckdb.project.so": 5517312, "parquet.dict.rg10240.project.os": 2144729, "parquet.delta.rg10240.project.os": 410453, "parquet.dict.rg122880.project.os": 1289318, "parquet.delta.rg122880.project.os": 260698, "duckdb.project.os": 5255168 },
+   "delta_columns": {
+    "parquet.delta.rg122880.stored.so": { "subject_id": 18199, "object_id": 200681, "direct": 33406, "paths": 10531, "derived": 30075 },
+    "parquet.delta.rg122880.stored.os": { "subject_id": 154890, "object_id": 25811, "direct": 13747, "paths": 10585, "derived": 6878 }
+   },
+   "roaring": {
+    "stored": {
+     "blobs": 46454,
+     "payload": 1545440,
+     "by_kind": { "s2o.exist": 333964, "o2s.exist": 522489, "s2o.direct": 225580, "o2s.direct": 462680, "s2o.count.0": 97, "o2s.count.0": 630 },
+     "distinct_payload": { "s2o.exist": 298497, "o2s.exist": 68192, "s2o.direct": 203627, "o2s.direct": 54887, "s2o.count.0": 97, "o2s.count.0": 54 },
+     "distinct_blobs": { "s2o.exist": 2588, "o2s.exist": 2694, "s2o.direct": 2588, "o2s.direct": 2694, "s2o.count.0": 3, "o2s.count.0": 3 },
+     "stored_in_sqlite": 4055040
+    },
+    "project": {
+     "blobs": 46454,
+     "payload": 4956818,
+     "by_kind": { "s2o.exist": 3791706, "o2s.exist": 522489, "s2o.direct": 179224, "o2s.direct": 462680, "s2o.count.0": 89, "o2s.count.0": 630 },
+     "distinct_payload": { "s2o.exist": 3123899, "o2s.exist": 68192, "s2o.direct": 163985, "o2s.direct": 54887, "s2o.count.0": 89, "o2s.count.0": 54 },
+     "distinct_blobs": { "s2o.exist": 2588, "o2s.exist": 2694, "s2o.direct": 2588, "o2s.direct": 2694, "s2o.count.0": 3, "o2s.count.0": 3 },
+     "stored_in_sqlite": 7786496
+    }
+   },
+   "total_groups": { "100": 21623, "1000": 2163, "10240": 212, "122880": 18, "1048576": 3 },
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "changed": 2057,
+     "distinct_subjects": 1014,
+     "distinct_objects": 21,
+     "sqlite_pages": 1041,
+     "groups": { "stored.so.10240": 212, "stored.so.122880": 18, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 212, "project.so.122880": 18, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "changed": 54,
+     "distinct_subjects": 1,
+     "distinct_objects": 54,
+     "sqlite_pages": 45,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 12, "stored.os.122880": 6, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "changed": 42,
+     "distinct_subjects": 1,
+     "distinct_objects": 42,
+     "sqlite_pages": 38,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 11, "stored.os.122880": 6, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 4, "project.os.122880": 3 }
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "changed": 21,
+     "distinct_subjects": 13,
+     "distinct_objects": 9,
+     "sqlite_pages": 23,
+     "groups": { "stored.so.10240": 8, "stored.so.122880": 7, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 8, "project.so.122880": 7, "project.os.10240": 2, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "changed": 2196,
+     "distinct_subjects": 1015,
+     "distinct_objects": 20,
+     "sqlite_pages": 1043,
+     "groups": { "stored.so.10240": 212, "stored.so.122880": 18, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 212, "project.so.122880": 18, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "changed": 39,
+     "distinct_subjects": 1,
+     "distinct_objects": 39,
+     "sqlite_pages": 43,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 15, "stored.os.122880": 6, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 4, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "changed": 35,
+     "distinct_subjects": 1,
+     "distinct_objects": 35,
+     "sqlite_pages": 40,
+     "groups": { "stored.so.10240": 2, "stored.so.122880": 1, "stored.os.10240": 11, "stored.os.122880": 6, "project.so.10240": 2, "project.so.122880": 1, "project.os.10240": 4, "project.os.122880": 3 }
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "changed": 27,
+     "distinct_subjects": 16,
+     "distinct_objects": 9,
+     "sqlite_pages": 30,
+     "groups": { "stored.so.10240": 11, "stored.so.122880": 8, "stored.os.10240": 3, "stored.os.122880": 3, "project.so.10240": 11, "project.so.122880": 8, "project.os.10240": 2, "project.os.122880": 2 }
+    }
+   ]
+  },
+  "team-1000u-m0.01": {
+   "counts": { "issues": 2408, "projects": 181, "ordinary_projects": 179, "teams": 139, "schemes": 24, "users": 1000, "helpdesk_issues": 110, "public_issues": 30, "helpdesk_agents": 8, "helpdesk_participants": 258, "issues_per_ordinary_project_median": 7, "issues_per_ordinary_project_max": 60, "issue_mult": 0.01, "mean_team_size": 10.21, "mean_teams_per_person": 1.419 },
+   "closure_rows": 5737787,
+   "nodes": 55717,
+   "sqlite_edge_bytes": 364728320,
+   "sqlite_node_bytes": 5632000,
+   "files": { "parquet.dict.rg10240.stored.so": 17126350, "parquet.delta.rg10240.stored.so": 891243, "parquet.dict.rg122880.stored.so": 9526494, "parquet.delta.rg122880.stored.so": 506681, "duckdb.stored.so": 12595200, "parquet.dict.rg10240.stored.os": 3686321, "parquet.delta.rg10240.stored.os": 930313, "parquet.dict.rg122880.stored.os": 1749877, "parquet.delta.rg122880.stored.os": 532171, "duckdb.stored.os": 12857344, "parquet.dict.rg10240.project.so": 18119307, "parquet.delta.rg10240.project.so": 1968562, "parquet.dict.rg122880.project.so": 9520826, "parquet.delta.rg122880.project.so": 1411041, "duckdb.project.so": 12595200, "parquet.dict.rg10240.project.os": 4405001, "parquet.delta.rg10240.project.os": 928293, "parquet.dict.rg122880.project.os": 2798936, "parquet.delta.rg122880.project.os": 528196, "duckdb.project.os": 13119488 },
+   "delta_columns": {
+    "parquet.delta.rg122880.stored.so": { "subject_id": 37279, "object_id": 310085, "direct": 57894, "paths": 27835, "derived": 50437 },
+    "parquet.delta.rg122880.stored.os": { "subject_id": 366758, "object_id": 63190, "direct": 33013, "paths": 27904, "derived": 18184 }
+   },
+   "roaring": {
+    "stored": {
+     "blobs": 114097,
+     "payload": 3506415,
+     "by_kind": { "s2o.exist": 514419, "o2s.exist": 1376195, "s2o.direct": 383431, "o2s.direct": 1230668, "s2o.count.0": 118, "o2s.count.0": 1584 },
+     "distinct_payload": { "s2o.exist": 500574, "o2s.exist": 77528, "s2o.direct": 374050, "o2s.direct": 64223, "s2o.count.0": 118, "o2s.count.0": 54 },
+     "distinct_blobs": { "s2o.exist": 2706, "o2s.exist": 3081, "s2o.direct": 2706, "o2s.direct": 3081, "s2o.count.0": 3, "o2s.count.0": 3 },
+     "stored_in_sqlite": 9826304
+    },
+    "project": {
+     "blobs": 121242,
+     "payload": 6792528,
+     "by_kind": { "s2o.exist": 3863916, "o2s.exist": 1446827, "s2o.direct": 249443, "o2s.direct": 1230668, "s2o.count.0": 90, "o2s.count.0": 1584 },
+     "distinct_payload": { "s2o.exist": 2882753, "o2s.exist": 71090, "s2o.direct": 232635, "o2s.direct": 62765, "s2o.count.0": 90, "o2s.count.0": 54 },
+     "distinct_blobs": { "s2o.exist": 3620, "o2s.exist": 3051, "s2o.direct": 3616, "o2s.direct": 3000, "s2o.count.0": 3, "o2s.count.0": 3 },
+     "stored_in_sqlite": 14237696
+    }
+   },
+   "total_groups": { "100": 57378, "1000": 5738, "10240": 561, "122880": 47, "1048576": 6 },
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "changed": 2057,
+     "distinct_subjects": 1014,
+     "distinct_objects": 21,
+     "sqlite_pages": 1045,
+     "groups": { "stored.so.10240": 561, "stored.so.122880": 47, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 560, "project.so.122880": 47, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "changed": 129,
+     "distinct_subjects": 1,
+     "distinct_objects": 129,
+     "sqlite_pages": 101,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 13, "stored.os.122880": 7, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "changed": 82,
+     "distinct_subjects": 1,
+     "distinct_objects": 82,
+     "sqlite_pages": 43,
+     "groups": { "stored.so.10240": 2, "stored.so.122880": 1, "stored.os.10240": 13, "stored.os.122880": 6, "project.so.10240": 2, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "changed": 17,
+     "distinct_subjects": 15,
+     "distinct_objects": 8,
+     "sqlite_pages": 24,
+     "groups": { "stored.so.10240": 10, "stored.so.122880": 9, "stored.os.10240": 2, "stored.os.122880": 2, "project.so.10240": 10, "project.so.122880": 9, "project.os.10240": 2, "project.os.122880": 2 }
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "changed": 2196,
+     "distinct_subjects": 1015,
+     "distinct_objects": 20,
+     "sqlite_pages": 1048,
+     "groups": { "stored.so.10240": 561, "stored.so.122880": 47, "stored.os.10240": 1, "stored.os.122880": 1, "project.so.10240": 560, "project.so.122880": 47, "project.os.10240": 1, "project.os.122880": 1 }
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "changed": 84,
+     "distinct_subjects": 1,
+     "distinct_objects": 84,
+     "sqlite_pages": 70,
+     "groups": { "stored.so.10240": 2, "stored.so.122880": 1, "stored.os.10240": 23, "stored.os.122880": 7, "project.so.10240": 2, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "changed": 64,
+     "distinct_subjects": 1,
+     "distinct_objects": 64,
+     "sqlite_pages": 46,
+     "groups": { "stored.so.10240": 1, "stored.so.122880": 1, "stored.os.10240": 18, "stored.os.122880": 7, "project.so.10240": 1, "project.so.122880": 1, "project.os.10240": 6, "project.os.122880": 3 }
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "changed": 25,
+     "distinct_subjects": 15,
+     "distinct_objects": 9,
+     "sqlite_pages": 31,
+     "groups": { "stored.so.10240": 10, "stored.so.122880": 10, "stored.os.10240": 3, "stored.os.122880": 2, "project.so.10240": 10, "project.so.122880": 9, "project.os.10240": 2, "project.os.122880": 2 }
+    }
+   ],
+   "churn_bytes_per_row": { "stored.dict.so": 1.6603080595358455, "stored.delta.so": 0.08830599671964122, "stored.duckdb.so": 2.1951320256398503, "stored.dict.os": 0.3049741999833734, "stored.delta.os": 0.09274847602394443, "stored.duckdb.os": 2.2408193263360943, "shuffled10.dict.so": 1.6633827641214287, "shuffled10.delta.so": 0.2808608963699768, "shuffled10.duckdb.so": 2.1951320256398503, "shuffled10.dict.os": 0.4402087424995037, "shuffled10.delta.os": 0.24278524106942276, "shuffled10.duckdb.os": 2.2865066270323386, "shuffled.dict.so": 1.7974780172216223, "shuffled.delta.so": 0.7917005284441545, "shuffled.duckdb.so": 2.1951320256398503, "shuffled.dict.os": 0.7310851727329718, "shuffled.delta.os": 0.6445796959698922, "shuffled.duckdb.os": 2.3778812284248265 },
+   "roaring_all_kinds_zlib": { "rows": 5737787, "raw_per_row": 0.6111093005020926, "zlib_per_row": 0.09392018211899465, "blobs": 114097 },
+   "codecs_ids_only_bytes_per_row": { "rows": 5737787, "varint_zlib_65536": 0.0518, "roaring_exist": 0.3295, "roaring_exist_zlib_per_blob": 0.3082, "roaring_exist_zlib_joined_1MiB": 0.0512, "distinct_exist_blobs_only": 0.1008, "blobs": 57003 }
+  }
+ },
+ "statements": {
+  "o200": {
+   "world": "o200",
+   "tuples": 4354,
+   "counts": { "issues": 200, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 2, "subtasks": 28, "users": 1000 },
+   "pairs": 1047301,
+   "counts_di": { "(1, 1)": 531959, "(0, 1)": 512127, "(0, 2)": 3107, "(1, 2)": 10, "(0, 3)": 98 },
+   "by_kind": { "direct": 7047, "indirect-only": 515332, "derived-direct": 524922 },
+   "col_s2o": { "segments": 16, "varint_bytes": 2101691, "zlib_bytes": 39276 },
+   "col_o2s": { "segments": 16, "varint_bytes": 2100764, "zlib_bytes": 22019 },
+   "post_s2o": { "keys": 1176, "roaring_bytes": 430692, "distinct": 985, "distinct_bytes": 371335 },
+   "post_o2s": { "keys": 4557, "roaring_bytes": 326365, "distinct": 704, "distinct_bytes": 84157 },
+   "can_view": { "tickets": 200, "pairs": 198166, "distinct_audiences": 3 },
+   "row_bytes": 65273856,
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "rows": { "inserted": 4128, "deleted": 0, "updated": 0, "changed": 4128, "gross": 4128 },
+     "into_derived_public": 2069,
+     "flips": 4128,
+     "outbox": 4128,
+     "reconcile": 6040,
+     "statements": 53855,
+     "outside": 24701,
+     "n_subj": 1014,
+     "n_obj": 21
+    },
+    {
+     "kind": "add_public_issue",
+     "target": 0,
+     "rows": { "inserted": 4103, "deleted": 0, "updated": 0, "changed": 4103, "gross": 4103 },
+     "into_derived_public": 2053,
+     "flips": 4103,
+     "outbox": 4103,
+     "reconcile": 6033,
+     "statements": 53569,
+     "outside": 24632,
+     "n_subj": 1014,
+     "n_obj": 21
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "rows": { "inserted": 1, "deleted": 0, "updated": 0, "changed": 1, "gross": 1 },
+     "into_derived_public": 0,
+     "flips": 1,
+     "outbox": 1,
+     "reconcile": 0,
+     "statements": 24,
+     "outside": 11,
+     "n_subj": 1,
+     "n_obj": 1
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "rows": { "inserted": 0, "deleted": 3, "updated": 0, "changed": 3, "gross": 3 },
+     "into_derived_public": 0,
+     "flips": 3,
+     "outbox": 3,
+     "reconcile": 1,
+     "statements": 30,
+     "outside": 18,
+     "n_subj": 1,
+     "n_obj": 3
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "rows": { "inserted": 333, "deleted": 680, "updated": 0, "changed": 1013, "gross": 1013 },
+     "into_derived_public": 1001,
+     "flips": 1013,
+     "outbox": 1013,
+     "reconcile": 2286,
+     "statements": 24098,
+     "outside": 13005,
+     "n_subj": 1007,
+     "n_obj": 10
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 1,
+     "rows": { "inserted": 6380, "deleted": 0, "updated": 0, "changed": 6380, "gross": 6380 },
+     "into_derived_public": 4002,
+     "flips": 6380,
+     "outbox": 6380,
+     "reconcile": 6358,
+     "statements": 85014,
+     "outside": 30412,
+     "n_subj": 1015,
+     "n_obj": 22
+    },
+    {
+     "kind": "add_public_issue",
+     "target": 1,
+     "rows": { "inserted": 4993, "deleted": 0, "updated": 0, "changed": 4993, "gross": 4993 },
+     "into_derived_public": 2645,
+     "flips": 4993,
+     "outbox": 4993,
+     "reconcile": 6330,
+     "statements": 65120,
+     "outside": 28189,
+     "n_subj": 1016,
+     "n_obj": 21
+    },
+    {
+     "kind": "add_team_member",
+     "target": 1,
+     "rows": { "inserted": 26, "deleted": 0, "updated": 0, "changed": 26, "gross": 26 },
+     "into_derived_public": 0,
+     "flips": 26,
+     "outbox": 26,
+     "reconcile": 23,
+     "statements": 239,
+     "outside": 201,
+     "n_subj": 1,
+     "n_obj": 26
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 1,
+     "rows": { "inserted": 0, "deleted": 3, "updated": 2, "changed": 5, "gross": 5 },
+     "into_derived_public": 0,
+     "flips": 3,
+     "outbox": 3,
+     "reconcile": 1,
+     "statements": 31,
+     "outside": 18,
+     "n_subj": 1,
+     "n_obj": 5
+    },
+    {
+     "kind": "set_level",
+     "target": 1,
+     "rows": { "inserted": 39, "deleted": 973, "updated": 0, "changed": 1012, "gross": 1012 },
+     "into_derived_public": 1000,
+     "flips": 1012,
+     "outbox": 1012,
+     "reconcile": 1109,
+     "statements": 17894,
+     "outside": 7693,
+     "n_subj": 1007,
+     "n_obj": 9
+    },
+    {
+     "kind": "add_ordinary_issue",
+     "target": 2,
+     "rows": { "inserted": 4304, "deleted": 0, "updated": 0, "changed": 4304, "gross": 4304 },
+     "into_derived_public": 2186,
+     "flips": 4304,
+     "outbox": 4304,
+     "reconcile": 5103,
+     "statements": 54135,
+     "outside": 23401,
+     "n_subj": 1016,
+     "n_obj": 20
+    },
+    {
+     "kind": "add_public_issue",
+     "target": 2,
+     "rows": { "inserted": 6380, "deleted": 0, "updated": 0, "changed": 6380, "gross": 6380 },
+     "into_derived_public": 4002,
+     "flips": 6380,
+     "outbox": 6380,
+     "reconcile": 6357,
+     "statements": 85011,
+     "outside": 30409,
+     "n_subj": 1015,
+     "n_obj": 22
+    },
+    {
+     "kind": "add_team_member",
+     "target": 2,
+     "rows": { "inserted": 307, "deleted": 0, "updated": 0, "changed": 307, "gross": 307 },
+     "into_derived_public": 187,
+     "flips": 307,
+     "outbox": 307,
+     "reconcile": 185117,
+     "statements": 616081,
+     "outside": 613518,
+     "n_subj": 1,
+     "n_obj": 307
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 2,
+     "rows": { "inserted": 0, "deleted": 3, "updated": 0, "changed": 3, "gross": 3 },
+     "into_derived_public": 0,
+     "flips": 3,
+     "outbox": 3,
+     "reconcile": 1,
+     "statements": 30,
+     "outside": 18,
+     "n_subj": 1,
+     "n_obj": 3
+    },
+    {
+     "kind": "set_level",
+     "target": 2,
+     "rows": { "inserted": 39, "deleted": 973, "updated": 0, "changed": 1012, "gross": 1012 },
+     "into_derived_public": 1000,
+     "flips": 1012,
+     "outbox": 1012,
+     "reconcile": 1109,
+     "statements": 17894,
+     "outside": 7693,
+     "n_subj": 1007,
+     "n_obj": 9
+    }
+   ]
+  },
+  "s200": {
+   "world": "s200",
+   "tuples": 4348,
+   "counts": { "issues": 200, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 3, "subtasks": 28, "users": 1000 },
+   "pairs": 790404,
+   "counts_di": { "(1, 1)": 319756, "(0, 1)": 470445, "(0, 2)": 199, "(1, 2)": 4 },
+   "by_kind": { "direct": 7065, "indirect-only": 470644, "derived-direct": 312695 },
+   "col_s2o": { "segments": 13, "varint_bytes": 1588444, "zlib_bytes": 46015 },
+   "col_o2s": { "segments": 13, "varint_bytes": 1586662, "zlib_bytes": 22017 },
+   "post_s2o": { "keys": 1148, "roaring_bytes": 401272, "distinct": 955, "distinct_bytes": 357516 },
+   "post_o2s": { "keys": 4584, "roaring_bytes": 369219, "distinct": 690, "distinct_bytes": 82536 },
+   "can_view": { "tickets": 200, "pairs": 39482, "distinct_audiences": 156 },
+   "row_bytes": 49111040,
+   "writes": [
+    {
+     "kind": "add_ordinary_issue",
+     "target": 0,
+     "rows": { "inserted": 3999, "deleted": 0, "updated": 0, "changed": 3999, "gross": 3999 },
+     "into_derived_public": 1856,
+     "flips": 3999,
+     "outbox": 3999,
+     "reconcile": 5410,
+     "statements": 48849,
+     "outside": 22380,
+     "n_subj": 1015,
+     "n_obj": 21
+    },
+    {
+     "kind": "add_team_member",
+     "target": 0,
+     "rows": { "inserted": 65, "deleted": 0, "updated": 0, "changed": 65, "gross": 65 },
+     "into_derived_public": 62,
+     "flips": 65,
+     "outbox": 65,
+     "reconcile": 46734,
+     "statements": 117636,
+     "outside": 116815,
+     "n_subj": 1,
+     "n_obj": 65
+    },
+    {
+     "kind": "revoke_team_member",
+     "target": 0,
+     "rows": { "inserted": 0, "deleted": 2, "updated": 0, "changed": 2, "gross": 2 },
+     "into_derived_public": 0,
+     "flips": 2,
+     "outbox": 2,
+     "reconcile": 0,
+     "statements": 23,
+     "outside": 11,
+     "n_subj": 1,
+     "n_obj": 2
+    },
+    {
+     "kind": "set_level",
+     "target": 0,
+     "rows": { "inserted": 17, "deleted": 488, "updated": 0, "changed": 505, "gross": 505 },
+     "into_derived_public": 492,
+     "flips": 505,
+     "outbox": 505,
+     "reconcile": 1343,
+     "statements": 11526,
+     "outside": 6473,
+     "n_subj": 255,
+     "n_obj": 10
+    }
+   ]
+  },
+  "o1000": {
+   "world": "o1000",
+   "tuples": 6825,
+   "counts": { "issues": 1000, "projects": 5, "schemes": 25, "levels": 5, "leveled_issues": 29, "subtasks": 122, "users": 1000 },
+   "pairs": 4825706,
+   "counts_di": { "(1, 1)": 2541855, "(0, 1)": 2270765, "(0, 2)": 12628, "(1, 2)": 10, "(0, 3)": 448 },
+   "by_kind": { "direct": 19744, "indirect-only": 2283841, "derived-direct": 2522121 },
+   "col_s2o": { "segments": 74, "varint_bytes": 9666076, "zlib_bytes": 179973 },
+   "col_o2s": { "segments": 74, "varint_bytes": 9690287, "zlib_bytes": 85336 },
+   "post_s2o": { "keys": 1277, "roaring_bytes": 1787309, "distinct": 1239, "distinct_bytes": 1757903 },
+   "post_o2s": { "keys": 21115, "roaring_bytes": 1521188, "distinct": 1995, "distinct_bytes": 335989 },
+   "can_view": { "tickets": 1000, "pairs": 977502, "distinct_audiences": 25 },
+   "row_bytes": 304619520
+  }
+ },
+ "fan_out": {"what": "o200, add_team_member target 2 (u989 joins g0): keys scheduled for a full-object reconcile, by the kind of dependency in _fan_out", "full_keys": 185, "by_via": {"computed": 93, "ttu": 92}, "by_relation": {"ticket#edit_grantee (ttu)": 92, "ticket#can_edit (computed)": 92, "project#can_create (computed)": 1}, "subject_keys": 117, "reconcile_subject_calls": {"ticket#edit_grantee": 92000, "ticket#can_edit": 92000, "project#can_create": 1000, "ticket#level_member": 111, "other": 6}}
+}
