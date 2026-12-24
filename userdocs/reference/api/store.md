@@ -154,7 +154,8 @@ does not maintain a graph index.
    ``source_store_id``, the index a :py:class:`~zanzibar.Store` on that id serves.
    Raises :py:exc:`~zanzibar.IndexExists` if that index already has state; use
    :py:func:`rebuild_index` to replace one in place. A connection in autocommit mode is
-   refused with :py:exc:`~zanzibar.WriteLockUnsafe` before anything is written.
+   refused with :py:exc:`~zanzibar.WriteLockUnsafe` before anything is written. Writers of
+   the store wait until the build is done.
 
    ``bulk=True`` (the default) builds the index state in one in-memory pass and writes it
    with bulk inserts. ``bulk=False`` replays the tuples one at a time through the
@@ -183,7 +184,7 @@ does not maintain a graph index.
    stall marker remain. A connection in autocommit mode, where they could not, is refused with
    :py:exc:`~zanzibar.WriteLockUnsafe` before anything is deleted.
    Stop the store's async worker first; a write committed during the rebuild makes it
-   refuse with "concurrent writes", as :py:func:`build_index` does. Returns a
+   refuse with "concurrent writes". Returns a
    :py:class:`BuildReport`.
 ```
 

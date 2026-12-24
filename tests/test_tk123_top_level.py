@@ -248,6 +248,7 @@ _BUILTIN_BASE = {
     'InterruptedWrite': RuntimeError,     # TK-347
     'ForeignToken': RuntimeError,    # TK166 (a StaleRead)
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
+    'GraphIndexOwnsWrites': RuntimeError,   # TK-332
 }
 _OUTSIDE_THE_ROOT = {'InvariantViolation', 'UnprovenExtensionWarning'}
 

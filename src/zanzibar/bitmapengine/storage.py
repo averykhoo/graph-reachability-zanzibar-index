@@ -1,11 +1,12 @@
 """
-The bitmap engine's storage layer (TK-332, design stage 1): ``BitmapView``.
+The bitmap engine's storage layer: ``BitmapView``.
 
 It owns the ``zanzibar_bm_*`` tables of one store and nothing else: per-type never-reused
 entity ordinals with mention counts, the two L0 adjacency tables (subject to objects and
 object to subjects) with star flags, transactional add and remove of ONE raw tuple,
 ``rebuild()`` from ``RelationTuple``, and the invariant checker. It does no admission
-and writes no ``RelationTuple`` (``BitmapEngine`` does both, through a ``SetEngine``).
+(``admission.py``) and writes no ``RelationTuple`` or log row
+(``zanzibar.store.bitmap.BitmapStore`` does).
 
 Honest limits of this layer (see the package docstring for the API):
 
@@ -14,14 +15,18 @@ Honest limits of this layer (see the package docstring for the API):
   commits.
 * A write reads the WHOLE stored bitmap of the two keys it touches and writes back only the
   rows whose bytes changed. Segments keep a bit flip from rewriting a large blob; they do
-  not keep it from READING one. A 300k-object marker family costs one read of its blob per
-  write (design 4.2 expected this; it is measured nowhere yet).
-* No lock row, no isolation handling, no snapshot of its own: one writer per store is
-  the caller's job in this round. The reads take any session: inside
-  ``zanzibar.store.source.snapshot_read`` all their statements see one database state.
+  not keep it from READING one.
+* One writer at a time per store is the caller's job: hold ``lock()``, and for a rebuild also
+  what keeps ``RelationTuple`` still. Isolation is the caller's too: inside
+  ``zanzibar.store.source.snapshot_read`` all statements of a read see one database state.
 * A write or a rebuild that an interrupt cuts off is never committed half done: the session
   refuses the commit until it is rolled back.
+* An ordinal is never reused within a generation, as far as COMMITTED states go. One that was
+  allocated in a transaction that is then ROLLED BACK goes to the next new name, which can be
+  another one. So an ordinal read inside a write transaction means nothing until that commits.
 """
+# Provenance: TK-332, design stage 1 (docs/tk332-bitmap-engine-design-2026-12-12.md 4.2, 7.2); the locks,
+# the streaming rebuild and the watermark: docs/tk332-finish-plan-2026-12-23.md D6 and D7.
 
 from __future__ import annotations
 
@@ -29,15 +34,17 @@ import functools
 import hashlib
 import secrets
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, NamedTuple, TypeVar, cast
 
-from sqlalchemy import and_, delete, func, insert, inspect, null, select, text, update
-from sqlmodel import Session, col
-from sqlmodel import select as sm_select
+from sqlalchemy import (BigInteger, and_, delete, func, insert, inspect, literal, null, select,
+                        union_all, update)
+from sqlalchemy import cast as sql_cast
+from sqlmodel import Session
 
 from zanzibar._interrupt import run_marked
-from zanzibar.graphindex.core import is_sqlite
+from zanzibar.graphindex.core import analyze_table, take_row_write_lock, try_row_write_lock
+from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
 from .models import MAX_ORDINAL, STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
@@ -53,11 +60,13 @@ SEGMENT_THRESHOLD = 8192
 _FINGERPRINT_MOD = 1 << 256
 
 _REMEDY = ('Rebuild it; nothing is lost, the view is derived from the stored tuples: drop the four '
-           'zanzibar_bm_* tables, create them again (SQLModel.metadata.create_all) and open the '
-           'store')
+           'zanzibar_bm_* tables, create them again (SQLModel.metadata.create_all) and call '
+           'zanzibar.store.bitmap.build_bitmap_view(session, store_id)')
 
 _IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
 _INSERT_CHUNK = 5000
+_INSERT_BYTES = 4 << 20             # ... or this many bytes of bitmaps, whichever comes first
+_READ_CHUNK = 5000                  # rows a rebuild holds at a time, of any table it reads
 _ANALYZE_MIN = 1000                 # entity rows of a rebuild from which their statistics matter
 
 F = TypeVar('F', bound=Callable[..., Any])
@@ -202,30 +211,25 @@ class BitmapView:
         self.segment_threshold = segment_threshold
 
     # ------------------------------------------------------------------ #
-    # Open, header
+    # Lock, header
     # ------------------------------------------------------------------ #
 
-    @marked
-    def open(self) -> bool:
-        """Make the view usable: REBUILD it from ``RelationTuple`` if the store has no
-        ``zanzibar_bm_store`` row, or one whose fingerprint is not that of the stored tuples
-        (they were changed by something that does not maintain this view). Returns True when it
-        rebuilt. Raises ``RuntimeError`` for a view of another format or encoding, and changes
-        nothing. Reads every tuple of the store. A matching fingerprint says the view was built
-        from these tuples, not that its bitmaps are intact: ``check_invariants`` audits those."""
-        # Pending tuples of a Session(autoflush=False) are part of the truth it compares with.
-        # BitmapEngine has flushed by now; a caller of this class alone has not.
-        self.session.flush()
+    def lock(self, *, wait: bool = True) -> bool:
+        """Keep every other writer of this view out until the transaction ends. ``wait=False``
+        asks once, and False means that someone else has the lock or that there is no view.
+
+        A view that does not exist yet has no row to lock (on SQLite the whole database is
+        locked all the same): look at ``header()`` afterwards. The order everywhere: the lock on
+        the store's source tables first (``zanzibar.store.source.lock_source``), then this."""
         t = _table(BmStore)
-        row = self.session.execute(
-            select(t.c.format_version, t.c.encoding)      # an old table has these two
-            .where(t.c.store_id == self.store_id)).first()
-        if row is not None:
-            self._require_format(row.format_version, row.encoding)
-        if row is None or self.fingerprint() != self._truth_fingerprint():
-            self.rebuild()
+        mine = t.c.store_id == self.store_id
+        # A column that every format has had: a view of an old format is told by its header.
+        ask, touch = select(t.c.store_id).where(mine), update(t).where(mine).values(
+            format_version=t.c.format_version)
+        if wait:
+            take_row_write_lock(self.session, ask.with_for_update(), touch)
             return True
-        return False
+        return try_row_write_lock(self.session, ask, touch)
 
     def _require_format(self, version: int, encoding: str) -> None:
         if (version, encoding) != (FORMAT_VERSION, ENCODING):
@@ -236,7 +240,8 @@ class BitmapView:
     def header(self, log_head: Any = None) -> Header | None:
         """Everything a read must know about the view's state, in ONE statement, or None when
         there is no view (see ``fingerprint``). As the first statement of a snapshot read it
-        describes the very state the rest of the read sees.
+        describes the very state the rest of the read sees. Every write starts with it too, so
+        nothing is ever written into a view of another format.
 
         ``log_head`` is an optional scalar SELECT, for the newest id of whatever log feeds the
         view: read in the same statement, it can be compared with ``watermark``. Raises
@@ -254,18 +259,10 @@ class BitmapView:
 
     def fingerprint(self) -> str | None:
         """Which set of tuples the view holds, or None when there is no view: it was never
-        opened, or the transaction that created it was rolled back."""
+        built, or the transaction that created it was rolled back."""
         t = _table(BmStore)
         return self.session.execute(
             select(t.c.fingerprint).where(t.c.store_id == self.store_id)).scalar()
-
-    def _truth_fingerprint(self) -> str:
-        """The fingerprint of ``RelationTuple`` as it is now (reads every tuple)."""
-        t = _table(RelationTuple)
-        rows = self.session.execute(
-            select(t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
-                   t.c.object_type, t.c.object_name).where(t.c.store_id == self.store_id))
-        return _hex(sum(tuple_digest(*r) for r in rows))
 
     def stamp(self) -> int | None:
         """The random number of the view's present state, or None when there is no view."""
@@ -277,15 +274,35 @@ class BitmapView:
         header = self.header()
         return None if header is None else header.generation
 
-    def _advance(self, digest: int) -> None:
-        """Record one applied write: a new stamp, and the fingerprint moved by ``digest``."""
+    def _require_view(self) -> Header:
+        header = self.header()
+        if header is None:
+            raise RuntimeError(f'store {self.store_id!r} has no bitmap view: rebuild() it first')
+        return header
+
+    def _advance(self, old: Header, digest: int, watermark: int | None) -> None:
+        """Record one applied write: a new stamp, the fingerprint moved by ``digest``, and the
+        log row it came from."""
+        state: dict[str, Any] = dict(stamp=_token(),
+                                     fingerprint=_hex(int(old.fingerprint, 16) + digest))
+        if watermark is not None:
+            state.update(watermark=watermark, stalled_after=None, stall_error=None)
+        self._set(**state)
+
+    def _set(self, **state: Any) -> int:
         t = _table(BmStore)
-        old = self.fingerprint()
-        if old is None:
-            raise RuntimeError(f'store {self.store_id!r} has no bitmap view: open() it first')
-        self.session.execute(update(t).where(t.c.store_id == self.store_id)
-                             .values(stamp=_token(),
-                                     fingerprint=_hex(int(old, 16) + digest)))
+        got = self.session.execute(
+            update(t).where(t.c.store_id == self.store_id).values(**state))
+        return cast(Any, got).rowcount
+
+    def record_stall(self, error: str) -> None:
+        """Note that the log row after ``watermark`` could not be applied. The next applied row
+        ends the stall."""
+        self._set(stalled_after=self._require_view().watermark, stall_error=error)
+
+    def clear_stall(self) -> None:
+        """End a stall whose cause is gone although no row was applied since."""
+        self._set(stalled_after=None, stall_error=None)
 
     # ------------------------------------------------------------------ #
     # Entities
@@ -532,20 +549,14 @@ class BitmapView:
         """Is the raw tuple in L0 (read from the subject-side table)?"""
         return self._present(s_pred, s_type, s_name, relation, o_type, o_name)
 
-    def is_stored(self, s_pred, s_type, s_name, relation, o_type, o_name) -> bool:
-        """Is the raw tuple a ``RelationTuple`` row (one read by its unique key)?"""
-        t = _table(RelationTuple)
-        return self.session.execute(select(t.c.id).where(
-            t.c.store_id == self.store_id, t.c.subject_predicate == s_pred,
-            t.c.subject_type == s_type, t.c.subject_name == s_name, t.c.relation == relation,
-            t.c.object_type == o_type, t.c.object_name == o_name)).first() is not None
-
     @marked
     def apply_add(self, s_pred: str, s_type: str, s_name: str, relation: str,
-                  o_type: str, o_name: str) -> bool:
+                  o_type: str, o_name: str, *, watermark: int | None = None) -> bool:
         """Add one raw tuple to L0. True if applied; False, with NOTHING changed (no
-        count, no row, no new stamp), when it is already there. ``s_pred`` is ``'...'`` for a
-        bare entity. No admission, no ``RelationTuple`` write."""
+        count, no row, no new stamp, the watermark neither), when it is already there.
+        ``s_pred`` is ``'...'`` for a bare entity. ``watermark`` is the id of the log row this
+        tuple comes from. No admission, no ``RelationTuple`` write."""
+        header = self._require_view()
         ends = {(t, n): self.ordinal(t, n) for t, n in ((s_type, s_name), (o_type, o_name))}
         if None not in ends.values():
             if self._present(s_pred, s_type, s_name, relation, o_type, o_name):
@@ -560,14 +571,17 @@ class BitmapView:
         o_ord = STAR if o_name == '*' else self._acquire(o_type, o_name)
         self._flip(SUBJ, (o_type, relation, s_type, s_pred, s_ord), o_ord, add=True)
         self._flip(OBJ, (o_type, relation, o_ord, s_type, s_pred), s_ord, add=True)
-        self._advance(tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name))
+        self._advance(header, tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name),
+                      watermark)
         return True
 
     @marked
     def apply_remove(self, s_pred: str, s_type: str, s_name: str, relation: str,
-                     o_type: str, o_name: str) -> bool:
+                     o_type: str, o_name: str, *, watermark: int | None = None) -> bool:
         """Remove one raw tuple from L0. True if applied; False, with nothing changed,
-        when it is not there. Entity rows stay (ghosts) so ordinals are never reused."""
+        when it is not there. Entity rows stay (ghosts) so ordinals are never reused.
+        ``watermark`` as in ``apply_add``."""
+        header = self._require_view()
         if not self._present(s_pred, s_type, s_name, relation, o_type, o_name):
             return False
         s_ord = self.ordinal(s_type, s_name)
@@ -579,7 +593,8 @@ class BitmapView:
             self._release(s_type, s_name)
         if o_name != '*':
             self._release(o_type, o_name)
-        self._advance(-tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name))
+        self._advance(header, -tuple_digest(s_pred, s_type, s_name, relation, o_type, o_name),
+                      watermark)
         return True
 
     def _flip(self, fam: _Family, key: Key, member: int, *, add: bool) -> None:
@@ -600,91 +615,147 @@ class BitmapView:
     # ------------------------------------------------------------------ #
 
     @marked
-    def rebuild(self) -> None:
-        """Drop every ``zanzibar_bm_*`` row of the store and rebuild it from
-        ``RelationTuple`` in one pass: ordinals are allocated per type in first-mention
-        order over ``RelationTuple.id`` (subject before object within a tuple, the order an
-        incremental add acquires them), so ordinals are COMPACT, and a group is built in
-        memory and written once. The view gets a new stamp and a new generation, and any
-        format or encoding is replaced by this version's. Refuses, with ``RuntimeError``,
-        tables that an older version created (``create_all`` does not change a table)."""
+    def rebuild(self, watermark: int | None = None) -> None:
+        """Drop every ``zanzibar_bm_*`` row of the store and build the view again from
+        ``RelationTuple``: ordinals are allocated per type in first-mention order over
+        ``RelationTuple.id`` (subject before object within a tuple, the order an incremental add
+        acquires them), so ordinals are COMPACT, and a group is written once. The view gets a
+        new stamp and a new generation, and any format or encoding is replaced by this
+        version's. ``watermark`` is the id of the last log row that ``RelationTuple`` reflects;
+        None leaves it as it was (0 for a new view).
+
+        The caller keeps ``RelationTuple`` and this view still while it runs, by holding both
+        write locks (see ``lock``): it reads the tuples three times.
+
+        In memory: the name and ordinal of every entity, one group, and a batch of rows. The
+        tuples are streamed, through a server-side cursor on PostgreSQL. Refuses, with
+        ``RuntimeError``, tables that an older version created (``create_all`` does not change a
+        table)."""
         self.session.flush()            # the tuples of a Session(autoflush=False) too
         sid = self.store_id
         self._require_tables()
         for model in (BmSubj, BmObj, BmEntity):
             self.session.execute(delete(_table(model)).where(_table(model).c.store_id == sid))
-        tuples = self.session.exec(
-            sm_select(RelationTuple).where(RelationTuple.store_id == sid)
-            .order_by(col(RelationTuple.id))).all()
-        ords: dict[str, dict[str, int]] = defaultdict(dict)
-        mentions: dict[tuple[str, str], int] = defaultdict(int)
-
-        def acquire(entity_type: str, name: str) -> int:
-            if name == '*':
-                return STAR
-            by_name = ords[entity_type]
-            if name not in by_name:
-                if len(by_name) > MAX_ORDINAL:
-                    raise OverflowError(f'entity type {entity_type!r} exceeds '
-                                        f'{MAX_ORDINAL + 1} ordinals')
-                by_name[name] = len(by_name)
-            mentions[(entity_type, name)] += 1
-            return by_name[name]
-
-        groups: dict[tuple[str, Key], list] = {}
-
-        def group(fam: _Family, key: Key) -> list:
-            g = groups.get((fam.label, key))
-            if g is None:
-                g = groups[(fam.label, key)] = [set(), False]
-            return g
-
-        total = 0
-        for row in tuples:
-            total += tuple_digest(row.subject_predicate, row.subject_type, row.subject_name,
-                                  row.relation, row.object_type, row.object_name)
-            s_ord = acquire(row.subject_type, row.subject_name)
-            o_ord = acquire(row.object_type, row.object_name)
-            gs = group(SUBJ, (row.object_type, row.relation, row.subject_type,
-                              row.subject_predicate, s_ord))
-            go = group(OBJ, (row.object_type, row.relation, o_ord, row.subject_type,
-                             row.subject_predicate))
-            if o_ord == STAR:
-                gs[1] = True
-            else:
-                gs[0].add(o_ord)
-            if s_ord == STAR:
-                go[1] = True
-            else:
-                go[0].add(s_ord)
-
-        nonce = _token()
-        entity_rows = [dict(store_id=sid, type=t, name=n, ordinal=o, mentions=mentions[(t, n)],
-                            nonce=nonce)
-                       for t, by_name in ords.items() for n, o in by_name.items()]
-        self._bulk(_table(BmEntity), entity_rows)
-        fams = {SUBJ.label: SUBJ, OBJ.label: OBJ}
-        rows_by_table: dict[str, list[dict]] = {SUBJ.label: [], OBJ.label: []}
-        for (label, key), (members, star) in groups.items():
-            fam = fams[label]
-            for seg, (flag, blob) in _layout(self.ops, sorted(members), star,
-                                             self.segment_threshold).items():
-                rows_by_table[label].append(dict(
-                    store_id=sid, **dict(zip(fam.key_cols, key, strict=True)), seg=seg,
-                    star=flag, blob=blob))
-        self._bulk(SUBJ.table, rows_by_table[SUBJ.label])
-        self._bulk(OBJ.table, rows_by_table[OBJ.label])
-        t = _table(BmStore)
+        ords = self._allocate()
+        total = self._build_side(SUBJ, ords)
+        if self._build_side(OBJ, ords) != total:
+            raise self._moved()
         state: dict[str, Any] = dict(
             format_version=FORMAT_VERSION, encoding=ENCODING, stamp=_token(),
             generation=_token(), fingerprint=_hex(total), stalled_after=None, stall_error=None)
+        if watermark is not None:
+            state['watermark'] = watermark
         # Updated in place, not deleted: a row lock that somebody waits for must survive.
-        changed = self.session.execute(update(t).where(t.c.store_id == sid).values(**state))
-        if cast(Any, changed).rowcount == 0:
-            self.session.execute(insert(t).values(store_id=sid, watermark=0, **state))
-        if len(entity_rows) >= _ANALYZE_MIN and not is_sqlite(self.session):
+        if self._set(**state) == 0:
+            self.session.execute(insert(_table(BmStore)).values(
+                {'store_id': sid, 'watermark': 0, **state}))
+        if sum(map(len, ords.values())) >= _ANALYZE_MIN:
             # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed".
-            self.session.execute(text(f'ANALYZE {_table(BmEntity).name}'))
+            analyze_table(self.session, _table(BmEntity).name)
+
+    def one_tuple_of_each_kind(self) -> Iterator[tuple[str, str, str, str, str, str]]:
+        """A stored tuple for every combination of types, relation, predicate and ``*`` in use:
+        what a schema's type restrictions can tell apart. From ``RelationTuple``, not the view."""
+        t = _table(RelationTuple)
+        kinds = select(func.min(t.c.id)).where(t.c.store_id == self.store_id).group_by(
+            t.c.object_type, t.c.relation, t.c.subject_type, t.c.subject_predicate,
+            t.c.subject_name == '*', t.c.object_name == '*')
+        for r in self._stream(select(
+                t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                t.c.object_type, t.c.object_name).where(t.c.id.in_(kinds)).order_by(t.c.id)):
+            yield tuple(r)
+
+    def _stream(self, statement: Any) -> Iterator[Any]:
+        """The rows of a SELECT, never more than a batch of them in memory."""
+        return iter(self.session.execute(
+            statement, execution_options={'yield_per': _READ_CHUNK}))
+
+    def _moved(self) -> RuntimeError:
+        return RuntimeError(f'the tuples of store {self.store_id!r} changed while its bitmap view '
+                            f'was built: something writes them without the write lock. Stop it, '
+                            f'roll back and rebuild again')
+
+    def _allocate(self) -> dict[str, dict[str, int]]:
+        """Write the entity rows; ``{type: {name: ordinal}}``."""
+        t = _table(RelationTuple)
+        # Twice the id, in 64 bits: the subject of a tuple comes before its object.
+        place = sql_cast(t.c.id, BigInteger) * 2
+        sides = union_all(*(
+            select(kind.label('type'), name.label('name'), (place + literal(side)).label('place'))
+            .where(t.c.store_id == self.store_id, name != '*')
+            for side, kind, name in ((0, t.c.subject_type, t.c.subject_name),
+                                     (1, t.c.object_type, t.c.object_name)))).subquery()
+        first = func.min(sides.c.place)
+        ords: dict[str, dict[str, int]] = defaultdict(dict)
+        nonce = _token()
+        rows: list[dict] = []
+        for r in self._stream(select(sides.c.type, sides.c.name, func.count().label('mentions'))
+                              .group_by(sides.c.type, sides.c.name).order_by(first)):
+            by_name = ords[r.type]
+            if len(by_name) > MAX_ORDINAL:
+                raise OverflowError(f'entity type {r.type!r} exceeds {MAX_ORDINAL + 1} ordinals')
+            by_name[r.name] = len(by_name)
+            rows.append(dict(store_id=self.store_id, type=r.type, name=r.name,
+                             ordinal=by_name[r.name], mentions=r.mentions, nonce=nonce))
+            if len(rows) >= _INSERT_CHUNK:
+                self._bulk(_table(BmEntity), rows)
+        self._bulk(_table(BmEntity), rows)
+        return ords
+
+    def _build_side(self, fam: _Family, ords: dict[str, dict[str, int]]) -> int:
+        """Write one adjacency table from the tuples read in its key order; the sum of their
+        digests."""
+        t = _table(RelationTuple)
+        # The name stands in for its ordinal: it groups the same rows.
+        by = {'obj_type': t.c.object_type, 'relation': t.c.relation,
+              'subj_type': t.c.subject_type, 'subj_pred': t.c.subject_predicate,
+              'subj_ord': t.c.subject_name, 'obj_ord': t.c.object_name}
+        total = 0
+        rows: list[dict] = []
+        size = 0
+        key: Key | None = None
+        members: list[int] = []
+        star = False
+
+        def write() -> None:
+            nonlocal size
+            assert key is not None
+            for seg, (flag, blob) in _layout(self.ops, sorted(members), star,
+                                             self.segment_threshold).items():
+                rows.append(dict(store_id=self.store_id, seg=seg, star=flag, blob=blob,
+                                 **dict(zip(fam.key_cols, key, strict=True))))
+                size += len(blob)
+            if len(rows) >= _INSERT_CHUNK or size >= _INSERT_BYTES:
+                self._bulk(fam.table, rows)
+                size = 0
+
+        for r in self._stream(
+                select(t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                       t.c.object_type, t.c.object_name)
+                .where(t.c.store_id == self.store_id).order_by(*(by[c] for c in fam.key_cols))):
+            s_pred, s_type, s_name, relation, o_type, o_name = r
+            total += tuple_digest(*r)
+            try:
+                s_ord = STAR if s_name == '*' else ords[s_type][s_name]
+                o_ord = STAR if o_name == '*' else ords[o_type][o_name]
+            except KeyError:
+                raise self._moved() from None
+            if fam is SUBJ:
+                now, member = (o_type, relation, s_type, s_pred, s_ord), o_ord
+            else:
+                now, member = (o_type, relation, o_ord, s_type, s_pred), s_ord
+            if now != key:
+                if key is not None:
+                    write()
+                key, members, star = now, [], False
+            if member == STAR:
+                star = True
+            else:
+                members.append(member)
+        if key is not None:
+            write()
+        self._bulk(fam.table, rows)
+        return total
 
     def _require_tables(self) -> None:
         """Refuse tables of format 1, before anything is deleted from them."""
@@ -696,8 +767,10 @@ class BitmapView:
                                f'older format than {FORMAT_VERSION}. {_REMEDY}')
 
     def _bulk(self, table, rows: list[dict]) -> None:
-        for i in range(0, len(rows), _INSERT_CHUNK):
-            self.session.execute(insert(table), rows[i:i + _INSERT_CHUNK])
+        """Insert ``rows`` and empty the list."""
+        if rows:
+            self.session.execute(insert(table), rows)
+            rows.clear()
 
     # ------------------------------------------------------------------ #
     # Invariants
@@ -715,10 +788,12 @@ class BitmapView:
         return out
 
     def check_invariants(self) -> None:
-        """Raise ``AssertionError`` on a violation of BI1 or BI4 (design 7.2), else return.
+        """Raise ``InvariantViolation`` (an ``AssertionError``) on a violation of BI1 or BI4,
+        else return. Reads the whole store, into memory.
 
-        BI1: the stored fingerprint is that of ``RelationTuple``; both L0 tables decode to exactly the tuples of ``RelationTuple`` (so they are
-        exact transposes of each other), and every group is stored in its CANONICAL layout
+        BI1: the stored fingerprint is that of ``RelationTuple``; both L0 tables decode to exactly
+        the tuples of ``RelationTuple`` (so they are exact transposes of each other), and every
+        group is stored in its CANONICAL layout
         (so a wrong container split, a misplaced star flag or a leftover empty row is caught;
         the check compares VALUES per row, not bytes, so it holds across ``SetOps``).
         BI4: every entity's ``mentions`` equals a recount of ``RelationTuple``; no stored
@@ -742,10 +817,12 @@ class BitmapView:
         # Truth.
         truth = set()
         recount: dict[tuple[str, str], int] = defaultdict(int)
-        for row in self.session.exec(
-                sm_select(RelationTuple).where(RelationTuple.store_id == sid)).all():
-            truth.add((row.subject_predicate, row.subject_type, row.subject_name,
-                       row.relation, row.object_type, row.object_name))
+        rt = _table(RelationTuple)
+        for row in self._stream(
+                select(rt.c.subject_predicate, rt.c.subject_type, rt.c.subject_name,
+                       rt.c.relation, rt.c.object_type, rt.c.object_name)
+                .where(rt.c.store_id == sid)):
+            truth.add(tuple(row))
             for t, n in ((row.subject_type, row.subject_name), (row.object_type, row.object_name)):
                 if n != '*':
                     recount[(t, n)] += 1
@@ -820,5 +897,5 @@ class BitmapView:
         if problems:
             shown = problems[:20]
             more = f'\n... and {len(problems) - 20} more' if len(problems) > 20 else ''
-            raise AssertionError(f'{len(problems)} bitmap-store invariant violation(s):\n'
-                                 + '\n'.join(shown) + more)
+            raise InvariantViolation(f'{len(problems)} bitmap-store invariant violation(s):\n'
+                                     + '\n'.join(shown) + more)

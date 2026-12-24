@@ -135,9 +135,9 @@ again = Store(Session(engine), "my-app")
 print(again.check("user:u2", "viewer", "doc:handbook"))  # -> True
 ```
 
-`Store.adopt` also refuses, committing nothing, if a write to the store commits while the
-index is being built (a `RuntimeError` saying "concurrent writes"; retry when the store is
-quiet), and on any of the checks a `Store` makes when it opens: the isolation level, the
+Writes to the store wait while the index is being built. `Store.adopt` also refuses, committing
+nothing, if SQL of your own changes the store meanwhile (a `RuntimeError` saying "concurrent
+writes"; retry when the store is quiet), and on any of the checks a `Store` makes when it opens: the isolation level, the
 tables, the session having no pending changes.
 
 ## Keep one write path per store id

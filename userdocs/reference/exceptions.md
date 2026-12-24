@@ -46,6 +46,7 @@ Exception
 │   │   └── ForeignToken
 │   ├── WatermarkGap                 [RuntimeError]
 │   ├── InterruptedWrite             [RuntimeError]
+│   ├── GraphIndexOwnsWrites         [RuntimeError]
 │   ├── SetEngineStateLost           [RuntimeError]
 │   ├── UnsafeIsolationLevel         [RuntimeError]
 │   ├── WriteLockUnsafe              [RuntimeError]
@@ -111,6 +112,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
 | {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session was cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`. Nothing of it is stored. Call `session.rollback()` and make the write again. A `Store` rolls its own interrupted writes back by itself. |
+| {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a store kept as bitmaps in the database (not part of a release yet) is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
@@ -485,6 +487,25 @@ print(missing_id)  # -> 'no-such-store'
       :type: str
 
       The call that was cut off, such as ``'TupleSource.add'``.
+
+.. py:exception:: zanzibar.GraphIndexOwnsWrites
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
+
+   A store kept as bitmaps in the database, which is not part of a release yet, refused a
+   write because a graph index follows the same store id in this database. The index would
+   not see the write, so a revoked user could stay allowed there. Nothing was changed. Write
+   through the ``Store`` that has the index.
+
+   .. py:attribute:: store_id
+      :type: str
+
+      The store the write was for.
+
+   .. py:attribute:: index_store_id
+      :type: str
+
+      The graph index that follows it.
 
 .. py:exception:: zanzibar.SetEngineStateLost
 

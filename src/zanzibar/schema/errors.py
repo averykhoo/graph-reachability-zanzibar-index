@@ -65,6 +65,28 @@ class InterruptedWrite(ZanzibarError, RuntimeError):
             f'Call session.rollback(), then make the write again')
 
 
+class GraphIndexOwnsWrites(ZanzibarError, RuntimeError):
+    """A ``BitmapStore`` refused to write because a graph index follows the same store id, in
+    this database. Nothing was changed.
+
+    That index would not see the write, and the ``Store`` that serves it answers untokened reads
+    without looking at how far behind it is: a revoked user would stay allowed there. Write
+    through that ``Store`` instead. The ``BitmapStore`` keeps answering, and follows the
+    ``Store``'s log by itself. ``store_id`` and ``index_store_id`` name the two."""
+    # Provenance: TK-332, docs/tk332-finish-plan-2026-12-23.md D3.
+
+    def __init__(self, store_id: str, index_store_id: str):
+        self.store_id = store_id
+        self.index_store_id = index_store_id
+        super().__init__(
+            f'store {store_id!r} has a graph index ({index_store_id!r}), which would not see a '
+            f'BitmapStore write: its reads could go on allowing what this write revokes. Write '
+            f'through Store(session, {store_id!r}); this BitmapStore follows its log')
+
+    def __reduce__(self):
+        return type(self), (self.store_id, self.index_store_id)
+
+
 class SchemaError(ZanzibarError, ValueError):
     """A schema text (DSL or OpenFGA JSON) was refused by the parser.
 

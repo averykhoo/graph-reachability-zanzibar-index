@@ -2,7 +2,7 @@
 Persistence for the bitmap engine.
 
 Everything here is a VIEW rebuildable from ``zanzibar_relation_tuple``; the source of truth
-stays ``RelationTuple`` (+ ``TupleLog`` under a ``Store``). Every table is named
+stays ``RelationTuple`` and its ``TupleLog``. Every table is named
 ``zanzibar_bm_*`` and sets no ``extend_existing``, so a clash fails loudly.
 
 Rows of ``zanzibar_bm_subj`` and ``zanzibar_bm_obj`` are one logical bitmap per key, stored
@@ -47,12 +47,12 @@ class BmStore(SQLModel, table=True):
 
     ``fingerprint`` identifies the SET OF TUPLES the view holds (``storage.tuple_digest``): it
     moves in the transaction of the write, so it goes back with a rollback, and comparing it is
-    how a view (or an in-memory admission engine) that is out of step is found. It says nothing
+    how an audit finds a view that is out of step; no read and no write compares it. It says nothing
     about ordinals: one tuple set can be numbered in many ways.
 
     ``watermark`` is the last tuple-log id the view holds; ``stalled_after`` and
     ``stall_error`` record a log row that could not be applied. A stall is live only while
-    ``stalled_after == watermark``. Nothing writes these three yet: no view is fed by a log."""
+    ``stalled_after == watermark``."""
     __tablename__ = "zanzibar_bm_store"
 
     store_id: str = Field(primary_key=True)
@@ -82,7 +82,7 @@ class BmEntity(SQLModel, table=True):
 
     ``nonce`` is a random number drawn when the row is allocated (one per ``rebuild()``).
     "Never reused" cannot hold across a ROLLBACK: the row disappears and its ordinal goes
-    to the next name. The nonce tells the two allocations apart."""
+    to the next name, which can be another one. The nonce tells the two allocations apart."""
     __tablename__ = "zanzibar_bm_entity"
     __table_args__ = (
         UniqueConstraint('store_id', 'type', 'name', name='zanzibar_bm_entity_name_unique'),
