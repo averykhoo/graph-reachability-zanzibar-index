@@ -1,5 +1,7 @@
 # Independent check of docs/graph-index-redesign-2026-12-24.md (2026-12-24): notes and scripts
 
+FROZEN: evidence, as recorded on 2026-12-24.
+
 Copied unchanged from the checking agent's scratch folder; the paths inside are of that machine.
 
 # Independent check of docs/graph-index-redesign-2026-12-24.md at 1bc117c
