@@ -60,6 +60,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -75,6 +76,13 @@ from zanzibar.setengine import RoaringSets, SetEngine
 pytestmark = pytest.mark.filterwarnings('ignore::zanzibar.UnprovenExtensionWarning')
 
 SMALL = {'jira': '0.0002', 'confluence': '0.0002'}
+
+
+@pytest.fixture(autouse=True)
+def _no_watchdog_outlives_its_test():
+    """A test that builds a cell itself has no ``main`` to stop its watchdog."""
+    yield
+    bench.Watchdog.stop_all()
 
 
 def _argv(tmp_path, *more) -> list:
@@ -266,6 +274,20 @@ def _small_cell(monkeypatch, tmp_path, world: str):
     bench.fill_app_table(cell.eng, world, cell.n_objects)
     cell.sigs = {}
     return cell, (gen.jira_queries if world == 'jira' else gen.confluence_queries)(w, n_checks=a.checks)
+
+
+def test_a_run_that_raises_leaves_no_watchdog(monkeypatch, tmp_path):
+    """A left watchdog keeps its last deadline and ends the whole test process with ``os._exit(3)`` and
+    no message (gate run 51650215457: ``tests (3)`` and ``postgres``, about 15 minutes later).
+
+    Sabotage (RUN 2026-12-24): ``main`` without its ``finally`` -> ``assert [<Watchdog(...)>] == []``."""
+    def broken(self, *_a, **_k):
+        self.wd.set_phase('fresh', 900.0)
+        raise RuntimeError('broken cell')
+    monkeypatch.setattr(bench.BitmapCell, 'seed', broken)
+    with pytest.raises(RuntimeError, match='broken cell'):
+        _main(monkeypatch, tmp_path, '--backend', 'bitmap', '--world', 'jira', '--scale', SMALL['jira'])
+    assert [x for x in threading.enumerate() if isinstance(x, bench.Watchdog)] == []
 
 
 def test_a_cell_sees_wrong_answers_and_answers_from_memory(monkeypatch, tmp_path):

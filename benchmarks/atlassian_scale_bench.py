@@ -178,7 +178,12 @@ class Log:
 
 class Watchdog(threading.Thread):
     """Polls RSS, DB size and a per-phase deadline every second; on a breach appends a
-    ``wall`` record and ``os._exit(3)``. The caller sets the phase with ``set_phase``."""
+    ``wall`` record and ``os._exit(3)``. The caller sets the phase with ``set_phase``.
+
+    ``main`` ends with ``stop_all``: a run that raises leaves its last deadline set, and in a
+    process that lives on (pytest calls ``main``) that deadline would kill it minutes later."""
+
+    running: 'list[Watchdog]' = []
 
     def __init__(self, log: Log, rss_cap_mb: float, db_cap_mb: float, db_path: Path | None,
                  cell_limit: float = float('inf')):
@@ -188,14 +193,22 @@ class Watchdog(threading.Thread):
         self.cell_deadline = time.monotonic() + cell_limit      # TK-325: a wall-clock limit for the WHOLE cell
         self.free_floor_mb = self.disk_floor_mb = 0.0           # BitmapStore cells: what must stay free
         self.disk_dir = '.'
+        self.halt = threading.Event()
+        self.running.append(self)
         self.start()
+
+    @classmethod
+    def stop_all(cls) -> None:
+        while cls.running:
+            wd = cls.running.pop()
+            wd.halt.set()
+            wd.join()
 
     def set_phase(self, name: str, seconds: float = float('inf'), **extra) -> None:
         self.phase, self.deadline, self.extra = name, time.monotonic() + seconds, extra
 
     def run(self) -> None:
-        while True:
-            time.sleep(1.0)
+        while not self.halt.wait(1.0):
             rss = rss_mb('current') or 0.0
             db = file_mb(self.db_path) if self.db_path else 0.0
             why = None
@@ -2179,6 +2192,13 @@ def _bitmap_controls_of(a, world: str) -> int:
 
 
 def main() -> int:
+    try:
+        return _main()
+    finally:
+        Watchdog.stop_all()
+
+
+def _main() -> int:
     p = argparse.ArgumentParser(description='TK-314 Atlassian-tenant scale benchmark (one cell per process)')
     p.add_argument('--mode', choices=['cell', 'controls', 'controls-team', 'controls-bitmap', 'report-bitmap', 'busy-writer'],
                    default='cell', help='controls-bitmap, report-bitmap: see "BitmapStore cells" in the module text; busy-writer is a child of a cell')
