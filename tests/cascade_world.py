@@ -106,3 +106,26 @@ class World:
 
     def close(self):
         self.session.close()
+
+
+def record_scopes(proc):
+    """Record what the cascades of ``proc`` schedule from now on, as ``key -> scope`` merged
+    over the rounds (None, everyone, wins). Reads ``_tier_schedule``, which sees every
+    round's final map, residue bumps included."""
+    seen = {}
+    real = proc._tier_schedule
+
+    def spy(keys):
+        for key, scope in keys.items():
+            was = seen.get(key, set())
+            seen[key] = None if scope is None or was is None else was | scope
+        return real(keys)
+
+    proc._tier_schedule = spy
+    return seen
+
+
+def whole_object(proc):
+    """Make ``proc`` the reference cascade: every scope that crosses to a dependent key is
+    EVERYONE, as before TK-349."""
+    proc._schedule = lambda keys, key, scope: keys.__setitem__(key, None)

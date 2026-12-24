@@ -9,6 +9,13 @@
 > (2) Its per-key scope definition was unsound for the model (not for Python); a counter-example was RUN and the definition replaced. (3) 24 stability theorems, 14 to twin, not 6. (4) "SQLite recycles node ids" was
 > false; the dead-node barrier needs the opposite, now stated in section 5. (5) The joint table of section 4 was re-tested with other generators and held (section 7).
 
+> **Built, 2026-12-24: build order 1 and 2 (the barrier and step 1), on `wt/glue`.** Python only; the Lean stage is open and logged in `formal/CORRESPONDENCE.md` §7.1.
+> Two choices differ from the text below. (1) The names of a key's OWN changed leaf are not limited (section 6 limited every scope): the shipped code never limited them, and
+> a batch that adds 65 people to an object 10,000 can see would have become 10,000 evaluations. Only what crosses to another key is limited, at 64. RUN: no measured write
+> costs more than one statement and one reconcile call above the shipped figures. (2) A dead bare person is named everywhere, the own leaf included (section 4, rule (b)).
+> Counts before and after, RUN: `docs/evidence/tk349-step1-counts-2026-12-24.json`. Widest team add 616,081 / 185,117 to 6,003 / 302. Tests: `tests/test_tk349_*.py`.
+> Steps 2, 3 and 4 are not built. A person who moves inside a recursive component (every Confluence page tree) still re-solves it for everyone.
+
 ## 1. Problem and answer
 
 When one person joins a team, `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` keeps the person's name only for

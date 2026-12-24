@@ -16,6 +16,8 @@ Literal output:
     (leftover keys: [('doc', 'zz', 'd')])
 
 ``test_without_the_barrier_the_write_is_refused`` keeps that sabotage permanent.
+It also holds the round budget: with one round more than the strata (RUN 2026-12-24) the same
+world commits, "no raise", because the extra round repairs what the settle pass must report.
 """
 
 import pytest

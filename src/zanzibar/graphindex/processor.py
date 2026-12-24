@@ -43,6 +43,17 @@ from .wildcard import WildcardIndex
 
 SubjectKey = tuple[str, str, str]      # (predicate, type, name); predicate '...' for bare
 Key = tuple[str, str, str]             # (object_type, relation, object_name)
+# Whom one key must be re-evaluated for: the subjects NAMED in the set, or everyone (None).
+# Names, never node ids: a node can die mid-round while its person still has to be looked at.
+Scope = set[SubjectKey] | None
+
+# A scope of more names than this becomes "everyone" when it crosses to a dependent key: past
+# some size one whole-object pass is cheaper than so many per-subject ones. A limit on COST
+# only, every value is correct. The names of a key's OWN leaf are not limited: a batch that
+# adds 100 people to an object 10,000 can see must not re-evaluate the 10,000.
+# Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md section 6 (its set-read step
+# makes the limit unnecessary).
+SCOPE_LIMIT = 64
 
 
 class SettlePass(NamedTuple):
@@ -274,8 +285,9 @@ class DeltaProcessor:
         }
         # residue bumps of the current round, consumed by the cascade as extra
         # invalidations for the next round (spec §5.2: version bumps enqueue the same
-        # dependent keys; they emit no outbox rows).
-        self._bumped: list[tuple[str, str, str]] = []
+        # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
+        # answer changed there, unioned over the round's bumps of that key.
+        self._bumped: dict[Key, Scope] = {}
         # Last cascade's settle pass, or None if it drained without one (TK73). This is
         # the ONLY way to observe that the fixpoint assertion actually ran and what it
         # concluded: ``reconcile`` is a REPAIRING mutator, so a test that calls it after
@@ -1294,9 +1306,10 @@ class DeltaProcessor:
         node_id = persisted_id(node)
         row = self._residue_row(node_id)
         empty = not stars and not neg and not upos
+        if row is None and empty:
+            return
+        self._bump((object_type, rel, obj_name), row, stars, neg, upos)
         if row is None:
-            if empty:
-                return
             self.session.add(Residue(
                 store_id=self.store_id, object_node_id=node_id, relation=rel,
                 stars=json.dumps(sorted([list(s) for s in stars])),
@@ -1314,7 +1327,31 @@ class DeltaProcessor:
         # place the index can go stale. (The early return above is safe -- no row
         # existed and none was written, so there is nothing to index.)
         self._sync_residue_refs(persisted_id(node), set() if empty else (neg | upos))
-        self._bumped.append((object_type, rel, obj_name))
+
+    def _bump(self, key: Key, row: Residue | None, stars: frozenset, neg: set[int],
+              upos: set[int]) -> None:
+        """Record, for the next round, whose answer this residue write changes on ``key``.
+
+        Called BEFORE the row is overwritten, and compares against the STORED row: the
+        callers edit the sets they were handed in place, so any other "old" value may
+        already be the new one. Ids become names here and now, because a later key of the
+        same round may collect a node.
+
+        Everyone when the stars changed (that moves people no set lists, including people
+        without a node), when a changed id has no node left, hence no name, or when more
+        than ``SCOPE_LIMIT`` ids changed."""
+        if not self.compiled.dependents.get((key[0], key[1])):
+            return                                      # nobody reads this relation
+        old_stars, old_neg, old_upos = (frozenset(), set(), set()) if row is None else (
+            frozenset(tuple(x) for x in json.loads(row.stars)),
+            set(json.loads(row.neg)), set(json.loads(row.upos)))
+        changed = (neg ^ old_neg) | (upos ^ old_upos)
+        names: Scope = None
+        if stars == old_stars and len(changed) <= SCOPE_LIMIT:
+            nodes = self._nodes_by_ids(changed)
+            if len(nodes) == len(changed):
+                names = {(n.predicate, n.type, n.name) for n in nodes.values()}
+        self._schedule(self._bumped, key, names)
 
     def _sync_residue_refs(self, object_node_id: int, subjects: set[int]) -> None:
         """Bring one residue's ``ResidueRef`` rows to exactly ``subjects``.
@@ -1342,30 +1379,28 @@ class DeltaProcessor:
     # Delta → key mapping (§5.2) + cascade loop (§5.1)
     # ------------------------------------------------------------------ #
 
-    def _map_deltas_to_keys(self, rows) -> dict[Key, set[SubjectKey] | None]:
-        """Coalesced invalidation map: key -> None (full-object reconcile) or the set
-        of concrete subjects for the cheap path."""
-        keys: dict[Key, set[SubjectKey] | None] = {}
+    def _map_deltas_to_keys(self, rows) -> dict[Key, Scope]:
+        """Coalesced invalidation map: key -> the subjects to re-evaluate there, or None
+        for everyone (a full-object reconcile).
 
-        def full(key: Key) -> None:
-            keys[key] = None
+        WHY NAMES ARE ENOUGH. A plan reads its operands pointwise: with the structure of a
+        key (its stored parents and grants) and the stars of its operands unchanged, the
+        answer for ``s`` depends only on the operands' answers for the same ``s``. The
+        closure emits one row per (subject, object) pair that flipped, while it flips, so
+        the rows on an object name everyone whose reach of it changed. Where a premise
+        fails, or a change has no name, the scope is EVERYONE; that is always correct, so
+        it is also the answer to any doubt. A name that is MISSED stays stale for good (no
+        later write heals it): do not narrow an arm below without a witness in
+        ``tests/test_tk349_named_scopes.py``."""
+        # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md sections 2 to 4.
+        keys: dict[Key, Scope] = {}
 
-        def subject(key: Key, s: SubjectKey) -> None:
-            if keys.get(key, set()) is not None:
-                # non-None: the guard above just read a set (or nothing) at ``key``
-                cast('set[SubjectKey]', keys.setdefault(key, set())).add(s)
-
-        # P6: P2's closure expansion emits O(ancestors x descendants) outbox rows,
-        # and the pre-coalescing loop redid the per-row work (a subject_node SELECT,
-        # a residue scan for GC'd subjects, and the whole dependent/tupleset/target
-        # fan-out) once PER ROW. Two facts let us collapse it: (1) the subject-GC
-        # residue scan depends only on ``subject_node_id``; (2) all the dependent
-        # fan-out (DerivedFamily ``_fan_out``, tupleset and target feeders; leaf
-        # tupleset-ttu dependents too, until TK107) depends only on
-        # ``(o_type, o_name, o_pred)`` -- never on the subject. Only the leaf's OWN-key full/subject decision is subject-shaped.
-        # ``_map_deltas_to_keys`` mutates no node/residue state, so a per-call
-        # ``session.get`` memo is exact; ``full``/``subject`` merge order-independently
-        # and idempotently, so running each object's fan-out once is equivalent.
+        # P6: the closure emits O(ancestors x descendants) rows, so the per-row work is
+        # kept to naming the subject, and every lookup is memoized for this call (it
+        # mutates no node or residue state, so the memo is exact). The dependents of an
+        # object are found ONCE, in the second pass, with the UNION of its rows' subjects.
+        # ⚠ Two passes, never one: fanning an object out at its first row would drop every
+        # later row's subject.
         node_by_id: dict[int, Node | None] = {}
 
         def get_by_id(nid: int) -> Node | None:
@@ -1373,13 +1408,12 @@ class DeltaProcessor:
                 node_by_id[nid] = self.session.get(Node, nid)
             return node_by_id[nid]
 
-        node_by_key: dict[SubjectKey, Node | None] = {}
+        named_ok: dict[SubjectKey, bool] = {}
 
-        def get_by_key(pred: str, e_type: str, name: str) -> Node | None:
-            k = (pred, e_type, name)
-            if k not in node_by_key:
-                node_by_key[k] = self._node(pred, e_type, name)
-            return node_by_key[k]
+        def nameable(s: SubjectKey) -> bool:
+            if s not in named_ok:
+                named_ok[s] = self._nameable(s)
+            return named_ok[s]
 
         # (A) subject-GC residue scan, deduped by subject_node_id: the subject node
         # was GC'd in this transaction, so its recordings (from-chain / lifted userset
@@ -1389,17 +1423,16 @@ class DeltaProcessor:
         for nid in {r.subject_node_id for r in rows}:
             if get_by_id(nid) is None:
                 for ref_key in self._keys_referencing(nid):
-                    full(ref_key)
+                    self._schedule(keys, ref_key, None)
 
-        processed_objects: set[tuple[str, str, str]] = set()
+        # -- pass 1, per row: the leaf's own key, and whose reach of the object changed --
+        changed: dict[Key, Scope] = {}
         for r in rows:
             # endpoints come from the row's denormalized columns: the node rows may
             # already be GC'd within this transaction, and the mapping must survive that
             o_type, o_name, o_pred = r.object_type, r.object_name, r.object_predicate
-            s_name, s_pred, s_type = r.subject_name, r.subject_predicate, r.subject_type
+            s = (r.subject_predicate, r.subject_type, r.subject_name)
             fam = self.compiled.namespace.get((o_type, o_pred))
-
-            # -- subject-shaped: the leaf's own-key full/subject decision (per row) --
             if isinstance(fam, LeafFamily):
                 # `raise`, not `assert`: survives `python -O` (ZT-P1-2, 2026-07-26).
                 if o_name == '*':
@@ -1408,34 +1441,39 @@ class DeltaProcessor:
                         'wildcard-object delta mapped to a derived key (a wildcard-object '
                         'shape the compiler should have refused reached the cascade)')
                 key = (o_type, fam.owner_relation, o_name)
-                if s_name == '*':
-                    full(key)              # symbolic delta: §5.4 full-object rule
-                elif fam.kind == 'userset-storage' and s_pred != '...':
+                if fam.kind == 'userset-storage' and s[0] != '...':
                     # a stored userset tuple arrived/left: the dependent's stars
                     # (userset_stars) and neg candidates change, and star-covered
                     # members of the userset hold no edges to invalidate them --
                     # the cheap path left order-dependent stale state (blind-audit
                     # P3: symbolic in effect, so full-object like §5.4)
-                    full(key)
-                elif get_by_key(s_pred, s_type, s_name) is None:
-                    # subject node GC'd within this transaction: its id may linger in
-                    # the residue's neg; a full reconcile recomputes neg from live
-                    # candidates and prunes it (id-reuse hazard otherwise)
-                    full(key)
+                    keys[key] = None
+                elif not nameable(s):
+                    keys[key] = None       # symbolic delta: §5.4 full-object rule
                 else:
-                    subject(key, (s_pred, s_type, s_name))
+                    named = keys.setdefault(key, set())
+                    if named is not None:
+                        named.add(s)
+            obj = (o_type, o_pred, o_name)
+            on_obj = changed.setdefault(obj, set())    # tupleset feeders need no names
+            if on_obj is not None and (
+                    isinstance(fam, DerivedFamily)
+                    or (o_type, o_pred) in self.compiled.target_feeders):
+                if nameable(s):
+                    on_obj.add(s)
+                else:
+                    changed[obj] = None
 
-            # -- object-shaped fan-out: identical for every row of this (type, name,
-            #    predicate), so run it exactly once (idempotent full/subject merges) --
-            obj_ident = (o_type, o_name, o_pred)
-            if obj_ident in processed_objects:
-                continue
-            processed_objects.add(obj_ident)
-            if isinstance(fam, DerivedFamily):
-                self._fan_out((o_type, o_pred), o_name, keys, full)
-            # a tupleset tuple appeared/vanished: the dependent on the SAME object
+        # -- pass 2, once per object: its dependents, for everybody pass 1 collected --
+        for (o_type, o_pred, o_name), scope in changed.items():
+            if isinstance(self.compiled.namespace.get((o_type, o_pred)), DerivedFamily):
+                self._fan_out((o_type, o_pred), o_name, keys, scope)
+            # a tupleset tuple appeared/vanished: the dependent on the SAME object, always
+            # for EVERYONE -- the row's subject is the PARENT, and a changed parent moves
+            # whoever the old or the new one admits (a Confluence page that stops
+            # inheriting is this arm).
             for edge in self.compiled.tupleset_feeders.get((o_type, o_pred), []):
-                full((edge.dependent[0], edge.dependent[1], o_name))
+                self._schedule(keys, (edge.dependent[0], edge.dependent[1], o_name), None)
             for edge in self.compiled.target_feeders.get((o_type, o_pred), []):
                 # delta on an (untainted) TTU target relation
                 dep_t, dep_r = edge.dependent
@@ -1446,45 +1484,80 @@ class DeltaProcessor:
                 # invisible from the entity alone (RC2). Omitting the star source is a
                 # silent STALENESS bug, not a missing feature: a later delta on some
                 # ``T:x`` would invalidate nothing, and the dependent would stay stale
-                # until an unrelated write happened to reconcile it.
-                srcs = [n for n in (self._node('...', o_type, o_name),
-                                    self.widx._w_node(o_type, '...', 'any',
-                                                      create=False))
-                        if n is not None]
-                for src in srcs:
-                    for oid in self.idx.lookup_reachable(persisted_id(src)):
-                        o2 = self.session.get(Node, oid)
-                        if o2 is not None and (o2.type, o2.predicate) == (dep_t, edge.tupleset_rel):
-                            full((dep_t, dep_r, o2.name))
+                # until an unrelated write happened to reconcile it. Through a star
+                # parent it is EVERYONE: this very write may be what makes the entity one
+                # of the parents, and no row reports that.
+                for src, scope_there in (
+                        (self._node('...', o_type, o_name), scope),
+                        (self.widx._w_node(o_type, '...', 'any', create=False), None)):
+                    for name in self._objects_reached(
+                            src, dep_t, cast(str, edge.tupleset_rel)):
+                        self._schedule(keys, (dep_t, dep_r, name), scope_there)
         return keys
 
+    def _nameable(self, s: SubjectKey) -> bool:
+        """Whether a change for ``s`` can be handed on under its name. Not for a STAR
+        (tested by name: both of its bridge nodes emit rows), which moves people no row
+        lists; nor for a USERSET whose node is gone. A bare person without a node is fine:
+        evaluation is by name, and the recordings of the dead id are found by arm (A) of
+        ``_map_deltas_to_keys`` or by the barrier in ``_reconcile_subject``."""
+        if s[2] == '*':
+            return False
+        return s[0] == '...' or self._node(*s) is not None
+
+    def _schedule(self, keys: dict[Key, Scope], key: Key, scope: Scope) -> None:
+        """Merge ``scope`` into ``keys[key]``: everyone wins, names are unioned, an empty
+        scope schedules nothing, and a union past ``SCOPE_LIMIT`` becomes everyone. Every
+        scope that crosses from one key to another comes through here, so patching this
+        ONE method to store None gives the whole-object cascade the tests compare with."""
+        if scope is None:
+            keys[key] = None
+            return
+        if not scope:
+            return
+        have = keys.get(key, set())
+        if have is None or scope <= have:
+            return
+        both = have | scope                # a new set: one scope is shared by many keys
+        keys[key] = None if len(both) > SCOPE_LIMIT else both
+
+    def _objects_reached(self, src: Node | None, object_type: str, predicate: str
+                         ) -> list[str]:
+        """Names of the ``(object_type, predicate)`` nodes reachable from ``src``."""
+        if src is None:
+            return []
+        return list(self.session.exec(
+            select(Node.name)
+            .join(Edge, col(Edge.object_id) == col(Node.id))
+            .where(Edge.store_id == self.store_id)
+            .where(Edge.subject_id == persisted_id(src))
+            .where(Edge.indirect_edge_count > 0)
+            .where(Node.type == object_type).where(Node.predicate == predicate)
+        ).all())
+
     def _fan_out(self, source: tuple[str, str], obj_name: str,
-                 keys: dict, full) -> None:
-        """Dependent invalidations for a change of derived (source) @ obj (§5.2)."""
+                 keys: dict[Key, Scope], scope: Scope) -> None:
+        """Dependent invalidations for a change of derived (source) @ obj (§5.2), for the
+        same ``scope``: every arm reads the source pointwise.
+
+        ⚠ Through a userset grant (``doc#leaf <- folder:f#viewer``) the grant is only the
+        ADDRESS of the dependent. The scope stays the changed MEMBERS of
+        ``folder:f#viewer``; never replace them by that userset."""
         for edge in self.compiled.dependents.get(source, []):
             dep_t, dep_r = edge.dependent
             if edge.via == 'computed':
-                full((dep_t, dep_r, obj_name))
-            elif edge.via == 'ttu':
+                self._schedule(keys, (dep_t, dep_r, obj_name), scope)
+                continue
+            if edge.via == 'ttu':
                 # dependents = objects holding a tupleset tuple FROM this object
-                ent = self._node('...', source[0], obj_name)
-                if ent is None:
-                    continue
-                for oid in self.idx.lookup_reachable(persisted_id(ent)):
-                    o = self.session.get(Node, oid)
-                    if o is not None and (o.type, o.predicate) == (dep_t, edge.tupleset_rel):
-                        full((dep_t, dep_r, o.name))
+                src, predicate = self._node('...', source[0], obj_name), edge.tupleset_rel
             elif edge.via == 'userset':
                 # dependents = objects granted-to by this userset node's stored tuples
-                us_node = self._node(source[1], source[0], obj_name)
-                if us_node is None:
-                    continue
-                for oid in self.idx.lookup_reachable(persisted_id(us_node)):
-                    o = self.session.get(Node, oid)
-                    if o is not None and (o.type, o.predicate) == (dep_t, edge.leaf):
-                        full((dep_t, dep_r, o.name))
+                src, predicate = self._node(source[1], source[0], obj_name), edge.leaf
             else:
                 raise AssertionError(f'unknown dependency via {edge.via!r}')
+            for name in self._objects_reached(src, dep_t, cast(str, predicate)):
+                self._schedule(keys, (dep_t, dep_r, name), scope)
 
     @own_autoflush(lambda self: self.session)
     def run_cascade(self, txn_start_watermark: int) -> None:
@@ -1539,6 +1612,12 @@ class DeltaProcessor:
         # that raised leaves the store's cascade-owed mark armed, so the commit refuses.
         _clear_cascade_owed(self.session, self.store_id)
 
+    def _fan_out_bumped(self, keys: dict[Key, Scope]) -> None:
+        """Merge the dependents of the pending residue bumps into ``keys``, and clear them."""
+        bumped, self._bumped = self._bumped, {}
+        for (b_type, b_rel, b_name), scope in bumped.items():
+            self._fan_out((b_type, b_rel), b_name, keys, scope)
+
     def _run_cascade(self, txn_start_watermark: int) -> None:
         self.session.flush()
         frontier_start = txn_start_watermark
@@ -1559,10 +1638,7 @@ class DeltaProcessor:
                 frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)
 
                 keys = self._map_deltas_to_keys(rows)
-                bumped, self._bumped = self._bumped, []
-                for (b_type, b_rel, b_name) in bumped:
-                    self._fan_out((b_type, b_rel), b_name,
-                                  keys, lambda k, keys=keys: keys.__setitem__(k, None))
+                self._fan_out_bumped(keys)
                 self._tier_schedule(keys)
 
                 self._park_scc_keys(keys, parked, settled)
@@ -1631,10 +1707,7 @@ class DeltaProcessor:
         # Evidence and the rejected alternatives: docs/tk73-cascade-quiesce-gc-2026-09-17.md.
         rows = outbox_rows(self.session, self.store_id, frontier_start)
         leftover = self._map_deltas_to_keys(rows)
-        for (b_type, b_rel, b_name) in self._bumped:
-            self._fan_out((b_type, b_rel), b_name,
-                          leftover, lambda k: leftover.__setitem__(k, None))
-        self._bumped = []
+        self._fan_out_bumped(leftover)
         self._settle = None
         self._tier_schedule(leftover)
         if not leftover:
@@ -1643,7 +1716,8 @@ class DeltaProcessor:
         settle_start = max((persisted_id(r) for r in rows), default=frontier_start)
         settle_keys = tuple(sorted(leftover))
         # Full-object reconcile even for subject-scoped leftovers: it recomputes
-        # neg/upos wholesale, so it is the strictly stronger fixpoint question.
+        # neg/upos wholesale, so it is the strictly stronger fixpoint question. Never run
+        # it scoped: here it JUDGES the scopes, and a missed name must raise.
         changed = tuple(k for k in settle_keys if self.reconcile(*k))
         self._settle = SettlePass(keys=settle_keys, changed=changed)
         if changed:
@@ -1655,10 +1729,7 @@ class DeltaProcessor:
         self.session.flush()
         tail = self._map_deltas_to_keys(
             outbox_rows(self.session, self.store_id, settle_start))
-        for (b_type, b_rel, b_name) in self._bumped:
-            self._fan_out((b_type, b_rel), b_name,
-                          tail, lambda k: tail.__setitem__(k, None))
-        self._bumped = []
+        self._fan_out_bumped(tail)
         if tail:
             # Unobserved in practice: a fixpoint reconcile writes nothing, so it emits
             # nothing. Raise rather than loop -- an unbounded drain has no termination
@@ -1742,7 +1813,7 @@ class DeltaProcessor:
         # A fixpoint reconcile writes nothing, so it bumps nothing; on the changed path
         # we raise and the transaction is dead either way. Clearing keeps a caller that
         # swallows the violation from carrying this cascade's bumps into the next one.
-        self._bumped = []
+        self._bumped = {}
         if changed:
             raise InvariantViolation(
                 f'I9: the cascade left derived state STALE at {list(changed)} -- '
@@ -1756,9 +1827,8 @@ class DeltaProcessor:
     def _scc_dependents(self, key: Key, sid: int) -> list[Key]:
         """The keys that read ``key`` and sit in the SAME recursive SCC ``sid``:
         ``_fan_out``'s invalidations, filtered to the SCC. Sorted (deterministic)."""
-        out: dict[Key, None] = {}
-        self._fan_out((key[0], key[1]), key[2], out,
-                      lambda k: out.__setitem__(k, None))
+        out: dict[Key, Scope] = {}
+        self._fan_out((key[0], key[1]), key[2], out, None)
         return sorted(k for k in out
                       if self.compiled.plans[(k[0], k[1])].scc == sid)
 
@@ -1971,7 +2041,7 @@ class DeltaProcessor:
             for sid in sorted(sids):
                 self._solve_scc(sid, self._scc_live_keys(sid))
                 self.session.flush()
-        self._bumped = []
+        self._bumped = {}
         _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 
     # ------------------------------------------------------------------ #
@@ -2029,4 +2099,4 @@ class DeltaProcessor:
                             f'not a fixpoint -- derived state was stale')
             for sid in sorted(sids):
                 self._audit_scc(sid)
-        self._bumped = []
+        self._bumped = {}
