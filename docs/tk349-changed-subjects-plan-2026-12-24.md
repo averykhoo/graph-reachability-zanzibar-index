@@ -5,6 +5,10 @@
 > **REASONED** (argued, not executed). The prototype was private monkeypatching of the shipped processor on branch `wt/glue` at `6594593`,
 > SQLite only; nothing here was run on PostgreSQL, and no time is quoted as evidence.
 
+> **Corrections, 2026-12-24, after an independent check.** (1) Section 9 left out the Lean driver `TtuDriver.lean`, which the command-line tool runs and which models two of the joints; rewritten, estimate raised.
+> (2) Its per-key scope definition was unsound for the model (not for Python); a counter-example was RUN and the definition replaced. (3) 24 stability theorems, 14 to twin, not 6. (4) "SQLite recycles node ids" was
+> false; the dead-node barrier needs the opposite, now stated in section 5. (5) The joint table of section 4 was re-tested with other generators and held (section 7).
+
 ## 1. Problem and answer
 
 When one person joins a team, `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` keeps the person's name only for
@@ -75,7 +79,8 @@ stale answer, not one that heals at the next write: hence section 7.
 
 ## 3. Names, not node ids; two passes, not one
 
-- A scope holds `(predicate, type, name)`. SQLite recycles node ids, and a node can die in the middle of a round (READ).
+- A scope holds `(predicate, type, name)`, not a node id: a node can die in the middle of a round, and a person who leaves and comes back gets a new id, so an id in a pending scope can name nobody while the person
+  still has to be evaluated (READ). Ids are never reused, on SQLite or PostgreSQL (section 5), so the danger is a lost person, not a mistaken one.
 - `processed_objects` in `_map_deltas_to_keys` runs the fan-out ONCE per changed object, at its first row. With names that would drop every
   later person. So: pass 1 walks ALL rows and unions the names per `(type, name, predicate)` of the object; pass 2 fans each object
   out once with its union. RUN: keeping only the first row's name gives stale ALLOWs (section 8, `first row only`).
@@ -121,7 +126,7 @@ Details that decide correctness:
   run `::DeltaProcessor._gc_public_node` on every region key: without it the prototype left rows the shipped processor removes (RUN, 3 of 15 schemas; fixed).
 - **Several writes in one cascade** (async `Store.catch_up`, a batch). Every flip of every write is a row, also one undone later, so
   the union over the batch is a superset of the net change. Structure rows in the batch force EVERYONE for their keys. The evaluation reads the
-  final state only. REASONED for `catch_up`; RUN for batches of 1 to 5 mixed adds and removes in one cascade (section 7).
+  final state only. RUN for `catch_up` and for batches of 1 to 5 mixed adds and removes in one cascade (section 7).
 - **The settle pass stays a judge, not a repairer.** The rounds are bounded by the strata; after them, what is still scheduled is reconciled
   WHOLE and any change raises (`InvariantViolation: ... the settle pass CHANGED derived state`). Do not add a round, do not run it scoped, do
   not turn the raise into a repair. It only sees keys that ARE scheduled; a key nobody scheduled is seen by `::DeltaProcessor.audit_fixpoint`.
@@ -165,6 +170,11 @@ node, skips the `neg` upkeep and leaves the dead id. With the two relation names
 refused, an async index stalls; no wrong answer. Scopes make the per-subject path far more common, so the build must add the
 **dead-node barrier** first: in `_reconcile_subject`, a bare subject without a node, on a key whose residue holds an id without a node, goes to
 `_reconcile` (EVERYONE). RUN: with the barrier the case passes; without it, it raises again. This deserves its own commit and test.
+
+⚠ **Premise: node ids are never reused.** The barrier recognises a dead subject as a residue id WITHOUT a node. If a later node got that id, the barrier would see nothing wrong, and the new person would be excluded under the
+star by a stranger's `neg` entry (or admitted by a stranger's `upos` entry). The premise holds: `src/zanzibar/graphindex/models.py::Node` sets `sqlite_autoincrement`, PostgreSQL's identity column does not go back, `Store` refuses an
+old SQLite table without it (`src/zanzibar/store/schema_io.py::TablesOutdated`), and `tests/test_tk154_stale_lookup_ids.py::test_graph_node_ids_are_never_reused_on_sqlite` pins it (READ). RUN by the independent check: one batch
+removes `x`'s last tuple and adds a new `y`; `x` had id 8, `y` got 12. Two duties for the build: name the premise in the barrier's comment, and note that a bare `WildcardIndex` on such an old table, without `Store`, is not covered.
 
 ## 6. Step 2 and step 3, and the size limits
 
@@ -218,11 +228,18 @@ Schemas from the generators of `tests/test_hypothesis.py` (`gen`: general boolea
 ⚠ These worlds have two or three people and objects. Batched adds were at most a handful of edges here; the large ones are only covered by the row digests of section 1.
 
 Also RUN, prototype at step 1 and at steps 1+2+3: `tests/test_matrix.py`, `tests/test_processor.py`, `tests/test_blind_audit_regressions.py`: 49 passed each.
-Not run: PostgreSQL, `Store` sync/async, the hypothesis campaign, bulk build, the bigger scale worlds.
+Not run: PostgreSQL, the hypothesis campaign, bulk build, the bigger scale worlds.
+
+**Independent check** (RUN by another agent, same prototype, its own generators; each batch also row for row against a shipped twin unless noted; **0 differences**):
+
+- general schemas (groups in groups, derived members, stars under `but not`, `from` chains, `org:*` parents, grants of derived relations, remove and re-add in one batch, a person or group leaving everything): 170 seeds, 1,895 accepted batches, at steps 1+4 and 1+2+3+4;
+- recursive schemas: 300 batches at steps 1+4 and 250 at 1+2+3+4, with 709 named component solves;
+- `Store(sync=False)` with several writes before `catch_up`: 350 catch-ups against the oracle, `audit_fixpoint` clean (no twin store). This covers the asynchronous case of section 4 on SQLite;
+- section 5 reproduced; nine sabotages reproduced, every one but the barrier's giving stale ALLOWs; the counts 6,004 / 302, 239 / 23, 6,662 and 10,440 reproduced.
 
 ## 8. Tests and sabotages the build owes
 
-**Tests.** (1) The 14 witnesses below, permanent, each asserting the oracle AND the scope the mapper returned (a test that only checks answers
+**Tests.** (1) The 14 witnesses below and the two-edge removal of section 9 item 3, permanent, each asserting the oracle AND the scope the mapper returned (a test that only checks answers
 stays green when everything silently goes EVERYONE). (2) A seeded twin fuzz as in section 7, shipped-style whole reconcile as the reference, kept behind a
 private switch. (3) A count pin on a small world: one person joins, `n` objects, reconcile calls `≤ c·n` and independent of the number of people. (4) The section 5 case.
 (5) `Store.catch_up` over several log rows, and the postgres leg. (6) In `fixpoint` paranoia the whole-object reconcile of every scheduled key must RAISE on a
@@ -255,41 +272,100 @@ Sabotages still to add in the build: `scoped settle pass` and `extra round` (mus
 
 ## 9. The Lean change
 
-Today the model only has whole-object jobs, and `formal/CORRESPONDENCE.md` §7.1 already lists as unmodelled: the per-subject path, the GC rescan, the residue bump, the tupleset and
-target feeders, the userset arm, recursive components (READ). So the change can be proved for: own leaf, same-object computed, residue rows. The other joints stay §7.1 gaps, each named there.
+⚠ Rewritten 2026-12-24 after an independent check; the first version left out the driver the command-line tool runs and had an unsound scope definition (item 3).
+
+**What is modelled today** (READ). There are two drivers:
+
+- The proved chain, `Exec.lean::graphRun`: jobs for whole objects; channels own leaf, same-object computed, reconcile rows.
+- `TtuDriver.lean::graphRunT` / `::graphRunOpsT`, which `Cli.lean` runs and the conformance tests compare with Python. `::ttuKeysOf` adds the leaf-cone own key, the **tupleset feeder**
+  and the **target feeder / `ttu` fan-out**. It is proved equal to the first driver where every derived definition is `ComputedOrDirect` (so inside `W4Fragment`), and only tested outside.
+
+`formal/CORRESPONDENCE.md` §7.7 says this; its §7.1 still counts those channels as unmodelled, which is out of date and misled the first version. Not modelled by either: the per-subject path, the `userset` fan-out, the GC rescan,
+the residue bump, star tupleset parents, recursive components.
+
+| joint | after this change |
+|---|---|
+| own leaf, same-object computed, reconcile rows | proved |
+| pure `from` (leaf cone), tupleset feeder (`none`), target feeder and `ttu` fan-out (names) | in the `T` driver; proved inside the fragment, where they are empty; **tested only** outside |
+| `userset` grant, residue bump, GC rescan, dead-node barrier, step 4 | not modelled; one §7.1 line each |
 
 **Redefined** (`formal/lean/ZanzibarProofs/GraphIndex/`):
 
-1. `State.lean::Delta` gets `scope : Option (List SubjectRef)`. For a user write it is the edge's subject; for a job it is the job's scope. A job may
-   announce its whole scope where Python announces the difference: larger, so sound, and the recorded state is the same. `none` is EVERYONE.
-2. `affectedSubjects σ d`: the scope and everything that reaches it, the model's stand-in for one row per flipped pair; `none` if any is a star.
-3. `scopeOf S σ n k : Option (List SubjectRef)`: the join over the frontier rows that affect `k`. **`affectedKeys` and `cascadeKeysAbove` keep their definitions**: the KEY set does not
-   change, only the work per key. So the cover, scope, drain and no-abort theorems stand.
-4. `W3cJob` gets `scope`. For `some S`, `reconcileResidueKeyR` becomes a patch: keep stars and the entries outside `S`, recompute inside; the edge fold runs over `S`. For `none`, both are what they are now.
-5. `CascadeStrataEnum.lean::enumJob2D` filters its candidate lists by the scope and adds the scope's names.
+1. `State.lean::Delta` gets `scope : Option (List SubjectRef)`; `none` is EVERYONE. For a user write it is the edge's subject; for a job, the job's scope. A job may announce its whole scope where Python announces the
+   difference: larger, so sound, and the recorded state is the same.
+2. `roundScope σ n`: the scopes of **all** frontier rows of the round and everything that reaches them; `none` if any row's scope is `none` or any member is a star.
+3. `scopeOf σ n k := roundScope σ n` for every key. ⚠ NOT "the join over the rows that affect `k`", as the first version said. The model rebuilds the flipped pairs from the state AFTER the write, and one tuple removal can cut two edges
+   of one path. Then the row next to the key no longer sees who stood behind the other edge. RUN, one tuple removed (`f parent d`; `r1: t1 from parent`, `r2: t2 from parent`, `t2: [doc#r1]`, `can: r2 but not blk`; `a t1 f`): the premises
+   `graphAdmissionB` and `w4FragmentB` hold, `check` and `semR` for `a` go from true to false, the only dirty key is `can(d)`, and the per-key join names `folder:f#t2` and `doc:d#r1` but **not `a`**: a stale ALLOW. The round-wide join
+   names `a`. Reason: follow a lost path from the person to its FIRST removed edge; that part survives, so the person still reaches that row's subject. **Python does not have this trap** (RUN on the same case:
+   the prototype's scope names `a`), because the closure writes one row per flipped pair while it changes. A mapper that rebuilds pairs from the final graph would have it.
+4. `W3cJob.restrict : scope → job → job` filters the three finished candidate lists. **`enumJob2D` and `enumJob2DT` stay untouched**, so their equality and coverage lemmas stand. No need to add the scope's names: a person who
+   is no candidate has no edge to delete and no entry to write.
+5. `W3cJob` gets `scope`. For `some A`, `CascadeStrata.lean::GraphState.reconcileResidueKeyR` becomes a patch: keep stars and the entries outside `A`, recompute inside. For `none` it is what it is now.
+6. `CascadeStrataAssemble.lean::enumJobs2At` takes the round's scope and restricts each job; `::enumJobs2R1` / `::enumJobs2R2` pass it.
+7. `TtuDriver.lean`: `tuplesetRow S σ n k` (arm (b) of `ttuKeysOf`) and `scopeOfT := if tuplesetRow then none else scopeOf`. `::enumJobs2AtT`, `::enumJobs2R1T`, `::enumJobs2R2T` take it. Arms (a) and (c) need nothing: the round names the people.
+
+`affectedKeys`, `affectedKeysT`, `cascadeKeysAbove` and `cascadeKeysAboveT` keep their definitions: the KEY set does not change, only the work per key. So the cover, drain and no-abort theorems stand.
 
 **The new spine, pointwise.** Split settledness by subject: `StarsAt`, and `SettledAt S T σ dt on R s` (its edge, `neg`, `upos` entries say `sem`).
 
 - `settledComplete_iff`: `SettledKey ∧ CompleteKey ↔ StarsAt ∧ ∀ s, SettledAt s`.
 - `checkFnR_congr_at` (Lemma 1): operands `StarsAt` and `SettledAt s` give `checkFnR s = sem s`. The proof of `checkFnR_eq_sem_settled_d` with `s` fixed from the start.
-- `writeLeg_checkFnR_stable_at`, and the remove twin: `s ∉ scopeOf` replaces `key ∉ cascadeKeys`. This is the only new mathematics: a pair `(s, leaf)` flips only if `s` reaches the written subject.
-- `scopedJob_settles` (Lemma 2): outside `S` untouched, inside `S` as `settledComplete_jobsLR_targeted_d` does it now.
+- the stability twins: `s ∉ roundScope` replaces `key ∉ cascadeKeys`. The new mathematics is the path lemma of item 3: if `(s, leaf)` flips, `s` reaches the subject of some edge of the leg in the final state (first removed edge; for an add, any added edge).
+- pointwise coverage: `w3dJobCoverage_enumJob2D` assumes operands settled for everyone. In a scoped round they are settled only for the people concerned, so it needs a version with `s` fixed.
+- `scopedJob_settles` (Lemma 2): outside `A` untouched, inside `A` as `settledComplete_jobsLR_targeted_d` does it now.
 - the chain invariant `reachedByW3d2C_settled_d`, restated per `s`: in a pending scope, or a derived operand has `s` pending, or `SettledAt s`.
 
-**What breaks** (READ, by counting statements that name the definition; proofs that only unfold it are extra):
+**The `T` driver was prototyped (RUN).** A private file on the built tree (Lean 4.31, no `sorry`, axioms `propext, Classical.choice, Quot.sound`) defines items 2, 3, 4, 6 and 7 with the row scope as a parameter, since the built `Delta` has no such field, and with
+today's `reconcileJobsLR` in place of item 5, which both drivers share. It proves:
 
-| definition | statements | fate |
-|---|---|---|
-| `W3dJobCoverage` | 21 | restated relative to the scope; the `none` case is the old text |
-| `applyDR` / `reconcileKeyDR` / `reconcileResidueKeyR` / `applyLoggedR` | 54 | the edge-fold ones hold for any candidate list and should stand; the residue and hygiene ones need a patch case, about 15 |
-| `SettledKey` | 39 | stand as corollaries through `settledComplete_iff`; about 12 on the schedule-to-settled path are restated |
-| `writeLeg_…_stable*`, `removeLeg_…_stable*` | 6 | gain a per-subject twin |
+- `restrict` keeps the key, `W3cJobValid`, and `negCands ⊆ cands`;
+- `scopeOfT = scopeOf` on derived keys of a `ComputedOrDirect` schema (`tuplesetRow` is false there);
+- the scoped twins of `enumJobs2AtT_eq_enumJobs2At`, `enumJobs2R1T_eq`, `enumJobs2R2T_eq`, using the existing `enumJob2DT_eq_enumJob2D` as it stands;
+- the scoped `cascadeLegT_eq`, with today's three rewrites. `runCascade2T_eq` is used unchanged.
 
-Estimate (REASONED): 7 definitions, **30 to 40 new lemmas, 35 to 45 restated**, in `CascadeStrata`, `CascadeStrataSettle`, `CascadeStrataResettle`, `CascadeStrataEnum`, `CascadeStrataAssemble` (12620 lines, 295 theorems today).
-Estimates in this repo come in low; take the top. The headline statements (`graph_correct_w3d2E_d`, `backend_equivalence`) do not change.
+So of the theorems in that file, those three are restated. `enumJob2DT_eq_enumJob2D` does NOT break, because of item 4 (it would, if the scope went inside `enumJob2D`). `cascadeLegT_eq`, `graphRunAuxT_eq`, `graphRunOpsAuxT_eq` and the capstones `graphRunT_check_eq_semR`,
+`graphRunOpsT_check_eq_semR`, `graphModeAnswersRT_eq_semR` keep statement and proof text; the last five only rewrite with the leg equality (READ), so they fall only if that falls.
 
-Order: land `settledComplete_iff` and `checkFnR_congr_at` first; they are useful alone and show early whether the pointwise split holds. Step 2 needs no Lean change (same `F`, evaluated as sets);
-step 3 is the fold of `writeDirect` over a list, which the model already is; step 4 has no model to change (recursive components are unmodelled). If the Python lands first, §7.1 gets one row: "the model reconciles whole objects; Python reconciles scopes; Lemmas 1 and 2 are argued and fuzzed, not proved".
+**What breaks.** RUN: a script over the sources, comments removed, matching declaration names as words; "live" means in the dependency cone of a headline of `formal/conformance/statement_pin.py`. Counts are statements that name the definition;
+proofs that only unfold it are extra.
+
+| definition | all | live | fate |
+|---|---|---|---|
+| `W3dJobCoverage` | 13 | 6 | restated relative to the scope |
+| `applyDR` / `reconcileKeyDR` / `reconcileStarsKeyDR` / `reconcileResidueKeyR` / `applyLoggedR` | 65 | 54 | the edge-fold ones hold for any candidate list and stand; about 15 residue and hygiene ones need a patch case |
+| `SettledKey` | 36 | 16 | stand as corollaries through `settledComplete_iff`; about 12 on the path from schedule to settled are restated |
+| `enumJobs2At` / `R1` / `R2`, statement or proof | 16 | 13 | get the scope argument; three are the `T` ones above; the others in `CascadeStrataAssemble`, `CascadeStrataEdge`, `CascadeStrataInv`, `RemoveOccCount` |
+| hypothesis `∉ cascadeKeys…` | 30 | 19 | the live ones gain a per-subject version, next line |
+
+**The stability theorems are 24, not 6** (17 in `CascadeStrataSettle.lean`, 7 in `CascadeStable.lean`). Ten of them, all without the `_d` ending, are in no headline's cone and need nothing. **14 are live and need a twin**, seven for each of write and remove: `reach_stable`, `graphRec_stable`,
+`checkFn_stable`, `probeDerived_stable_d`, `checkFnR_stable_d`, `sem_stable_sh_d`, `sem_stable2_d`. The four `settledKey_…` / `completeKey_…Leg_sem_d` transports become two about `SettledAt`; `write_node_ne_of_unmapped` stands.
+
+**Estimate** (REASONED from the counts above):
+
+| new lemmas | |
+|---|---|
+| split, congruence, Lemma 1 | 6 |
+| path lemmas (add, remove, bridges) | 3 to 5 |
+| stability twins and the two transports | 16 |
+| `restrict` (key, valid, `negCands`; RUN) | 3 |
+| residue patch: outside untouched, inside recomputed, hygiene | 12 to 16 |
+| pointwise coverage | 3 to 5 |
+| `T` driver (`tuplesetRow` false, `scopeOfT = scopeOf`; RUN) | 2 |
+| **together** | **45 to 55** |
+
+Restated: 6 + 15 + 12 + 13 and the chain invariant with its callers, **45 to 55**. Redefined: 3 records or functions changed in place (`Delta`, `W3cJob`, `reconcileResidueKeyR`), 6 job lists given a scope, 5 new definitions and the two predicates `StarsAt`, `SettledAt`. Files: `State`, `CascadeStable`, `CascadeStrata`, `CascadeStrataSettle`,
+`CascadeStrataResettle`, `CascadeStrataEnum`, `CascadeStrataAssemble`, `CascadeStrataEdge`, `CascadeStrataInv`, `RemoveOccCount`, `TtuDriver`. Estimates in this repo come in low; take the top. The first version said 30 to 40 and 35 to 45: too low.
+
+**Gate pins.** The headline STATEMENTS do not change (`formal/headline_statements.txt`). Their DEFINITIONS do: `formal/headline_definitions.txt` holds the text of `Delta`, `W3cJob`, `reconcileResidueKeyR`, `enumJobs2At` and `enumJobs2AtT`, among others, so it needs a reviewed
+regeneration. `formal/audited_theorems.txt` keeps its names and gains the new audited ones.
+
+**Outside the fragment nothing here is proved**, and two of the joints this design changes most are there. So the same change owes `formal/conformance/test_conformance_tk149_ttu_derived.py` a full run on the scoped driver, and new shapes: a parent tuple added and
+removed over a derived target, one of several readers of the parent leaving, and the two-edge case of item 3. Sabotage in Lean and watch each go red: `scopeOfT` without `tuplesetRow`, and the per-key join.
+
+Order: `settledComplete_iff`, `checkFnR_congr_at` and the path lemma first; they are useful alone and show early whether the pointwise split holds. The `T` driver goes with item 6, or the command-line tool does not build. Step 2 needs no Lean change (same `F`,
+evaluated as sets); step 3 is the fold of `writeDirect` over a list, which the model already is; step 4 has no model to change. If the Python lands first, `CORRESPONDENCE.md` §7.1 and §7.7 get one row: "both drivers reconcile whole objects; Python reconciles scopes; Lemmas 1
+and 2 are argued and fuzzed, not proved". The recorded state is the same either way, so the conformance goldens hold (REASONED). Correct §7.1's stale channel count in the same commit.
 
 **Rejected:** a theorem "scoped run = whole run" beside the present chain. It looks shorter, but the two runs write different outboxes and different edge multiplicities, so it needs a bisimulation over
 every later round, and it would still need the per-subject invariant.
@@ -301,6 +377,6 @@ every later round, and it would still need the per-subject invariant.
 3. Step 2: the evaluator, for scopes and for EVERYONE. Same nets; drop `CAP`.
 4. Step 4: the named recursive component, with the cycle witness. Independent of steps 2 and 3, so it may go before them.
 5. Step 3: the batched add, then the batched remove, then multi-row inserts. It touches `core.py`, so it owes the closure nets and the postgres leg too.
-6. Lean, in the order of section 9, or the §7.1 row the same day as step 2.
+6. Lean, in the order of section 9, both drivers in one change, or the §7.1 / §7.7 row the same day as step 2.
 
 Stop rule: if step 2's build shows any answer that differs from the oracle and the cause is a joint missing from section 4, that joint goes EVERYONE at once, and only then is it studied.
