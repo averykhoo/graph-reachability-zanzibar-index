@@ -12,7 +12,7 @@ worst witness (no witness is red without a sabotage):
     drop_the_last_dependent: 17 of 20 red                    10 0 everyone is withdrawn
     drop_the_from_dependents: 12 of 20 red                   10 0 everyone is withdrawn
     fan_out_the_first_row_only: 4 of 20 red                   2 0 two people leave in one batch
-    drop_one_name_of_a_residue_difference: 3 of 20 red        6 0 two of everyone are blocked
+    drop_one_name_of_a_residue_difference: 3 of 20 red        4 0 two of everyone are blocked
     hand_on_the_userset_instead_of_its_member: 14 of 20 red   6 0 two of everyone are blocked
     treat_a_star_as_a_person: 3 of 20 red                    20 0 everyone is withdrawn
     treat_a_star_change_as_its_exceptions: 2 of 20 red       15 0 everyone is withdrawn
@@ -31,7 +31,6 @@ import pytest
 
 from tests.cascade_world import World, bare, engine_for, record_scopes
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.processor import SCOPE_LIMIT
 
 SCHEMA = '''model
   schema 1.1
@@ -308,7 +307,7 @@ SABOTAGES = {
     drop_the_last_dependent: ('two people leave in one batch', (4, 0)),
     drop_the_from_dependents: ('two people leave in one batch', (4, 0)),
     fan_out_the_first_row_only: ('two people leave in one batch', (2, 0)),
-    drop_one_name_of_a_residue_difference: ('two of everyone are blocked', (6, 0)),
+    drop_one_name_of_a_residue_difference: ('two of everyone are blocked', (4, 0)),
     hand_on_the_userset_instead_of_its_member: ('two of everyone are blocked', (6, 0)),
     treat_a_star_as_a_person: ('everyone is withdrawn', (20, 0)),
     treat_a_star_change_as_its_exceptions: ('everyone is withdrawn', (15, 0)),
@@ -335,19 +334,16 @@ def test_the_fixpoint_tier_judges_the_scopes(tmp_path):
                  sabotage=fan_out_the_first_row_only)
 
 
-@pytest.mark.parametrize('people, crossed', [(SCOPE_LIMIT, 'named'), (SCOPE_LIMIT + 1, ALL)])
-def test_a_scope_over_the_limit_crosses_as_everyone(tmp_path, people, crossed):
-    """The limit is on what CROSSES. The key that owns the changed leaf keeps its names at
-    any number: a batch must not cost more there than the people in it."""
-    crowd = [f'p{i}' for i in range(people)]
+def test_a_crowd_crosses_by_name(tmp_path):
+    """No number of names becomes EVERYONE: a set costs a dependent key a few reads."""
+    crowd = [f'p{i}' for i in range(70)]
     w = World(engine_for(tmp_path), SCHEMA)
     w.run(('add', IN_F))
     seen = record_scopes(w.proc)
     w.run(*adds(*sees_f(*crowd)))
     names = {('...', 'user', p) for p in crowd}
-    assert seen == {('folder', 'viewer', 'f'): names,
-                    ('doc', 'viewer', 'd'): names if crossed == 'named' else None,
-                    ('doc', 'alias', 'd'): names if crossed == 'named' else None}
+    assert seen == {('folder', 'viewer', 'f'): names, ('doc', 'viewer', 'd'): names,
+                    ('doc', 'alias', 'd'): names}
     assert w.diffs([('...', 'user', p, r, 'doc', 'd') for p in (*crowd, 'ghost')
                     for r in ('viewer', 'alias')]) == ([], [])
     w.close()

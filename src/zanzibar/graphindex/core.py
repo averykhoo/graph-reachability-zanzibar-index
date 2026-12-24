@@ -2,7 +2,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
@@ -51,6 +51,11 @@ class _CacheSentinel(Enum):
 
 _UNCACHED: Final = _CacheSentinel.UNCACHED
 _MISSING: Final = _CacheSentinel.MISSING
+
+
+# At most this many ids or key parts go into one ``IN`` list (or pair of lists): with the store
+# id and the rest of the statement that stays under 999, SQLite's oldest parameter limit.
+IDS_PER_STATEMENT = 900
 
 
 class _HasRowId(Protocol):
@@ -656,11 +661,10 @@ class ReachabilityIndex:
         this map into ``_emit`` never changes the denormalized endpoint identity."""
         want = [i for i in dict.fromkeys(ids) if i is not None]
         out: dict[int, Node] = {}
-        _CHUNK = 900  # single-column IN: stay under SQLite's 999 bind-param default
-        for start in range(0, len(want), _CHUNK):
+        for start in range(0, len(want), IDS_PER_STATEMENT):
             rows = self.session.exec(
                 select(Node).where(Node.store_id == self.store_id)
-                .where(col(Node.id).in_(want[start:start + _CHUNK]))
+                .where(col(Node.id).in_(want[start:start + IDS_PER_STATEMENT]))
             ).all()
             for n in rows:
                 out[persisted_id(n)] = n
@@ -1377,7 +1381,7 @@ class ReachabilityIndex:
     def resolve_node_ids(self, keys: list[tuple[str, str, str, str]]
                          ) -> dict[tuple[str, str, str, str], int]:
         """Resolve a SET of node identity tuples ``(predicate, type, name, wildcard)``
-        to ids in ONE statement; read-only.
+        to ids, a bounded number per statement; read-only.
 
         A ``check`` resolves several independent identities (subject, object, and
         their wildcard variants) before it can probe an edge; this resolves them with
@@ -1393,35 +1397,48 @@ class ReachabilityIndex:
         non-empty wildcard) does not apply here."""
         # Provenance (moved out of the docstring, TK123 item 14): perf R6-6.
         # Provenance (moved out of the docstring, TK123 item 14): N15.
+        return {key: persisted_id(node) for key, node in self._resolve_nodes(keys).items()}
+
+    def _resolve_nodes(self, keys) -> dict[tuple[str, str, str, str], Node]:
+        """``resolve_node_ids``, with the node rows themselves."""
         cache = self._node_cache
-        out: dict[tuple[str, str, str, str], int] = {}
+        out: dict[tuple[str, str, str, str], Node] = {}
         misses: list[tuple[str, str, str, str]] = []
         for key in dict.fromkeys(keys):     # dedupe (subject and object can coincide)
             if cache is not None:
                 entry = cache.get(key, _UNCACHED)
                 if entry is not _UNCACHED:
                     if entry is not _MISSING:
-                        out[key] = persisted_id(entry)
+                        out[key] = entry
                     continue
             misses.append(key)
-        if not misses:
-            return out
-        rows = self.session.exec(
-            select(Node)
-            .where(Node.store_id == self.store_id)
-            .where(tuple_(col(Node.predicate), col(Node.type),
-                          col(Node.name), col(Node.wildcard)).in_(misses))
-        ).all()
-        found = {(n.predicate, n.type, n.name, n.wildcard): n for n in rows}
-        for key in misses:
-            node = found.get(key)
-            if node is not None:
-                out[key] = persisted_id(node)
-            # negative entries too: same honesty contract as ``cached_concrete_node``
-            # (``node``'s creation choke point overwrites them)
-            if cache is not None:
-                cache[key] = node if node is not None else _MISSING
+        _CHUNK = IDS_PER_STATEMENT // 4                 # four parameters a key
+        for start in range(0, len(misses), _CHUNK):
+            chunk = misses[start:start + _CHUNK]
+            rows = self.session.exec(
+                select(Node)
+                .where(Node.store_id == self.store_id)
+                .where(tuple_(col(Node.predicate), col(Node.type),
+                              col(Node.name), col(Node.wildcard)).in_(chunk))
+            ).all()
+            found = {(n.predicate, n.type, n.name, n.wildcard): n for n in rows}
+            for key in chunk:
+                node = found.get(key)
+                if node is not None:
+                    out[key] = node
+                # negative entries too: same honesty contract as ``cached_concrete_node``
+                # (``node``'s creation choke point overwrites them)
+                if cache is not None:
+                    cache[key] = node if node is not None else _MISSING
         return out
+
+    def _remember_nodes(self, nodes) -> None:
+        """Put rows just read by id into the per-batch cache, so that the writes that follow
+        do not look each of them up by name. No-op when no batch cache is installed."""
+        cache = self._node_cache
+        if cache is not None:
+            for n in nodes:
+                cache.setdefault((n.predicate, n.type, n.name, n.wildcard), n)
 
     def _require_live_nodes(self, *node_ids: int) -> None:
         """Both endpoints must still exist (checked INSIDE the store lock): a stale
@@ -1615,6 +1632,25 @@ class ReachabilityIndex:
             return False
 
         return self.check_reachable_by_id(persisted_id(_subject), persisted_id(_object))
+
+    def _closure_rows(self, object_ids: Iterable[int], subject_ids: Iterable[int] | None
+                      ) -> Iterator[tuple[int, int, int]]:
+        """``(object id, subject id, direct count)`` of every closure row on ``object_ids``,
+        from any subject or only from ``subject_ids``. The ids go out in bounded chunks."""
+        objects = sorted(object_ids)
+        subjects = None if subject_ids is None else sorted(subject_ids)
+        n_objects, n_subjects = IDS_PER_STATEMENT // 3, IDS_PER_STATEMENT // 2
+        for i in range(0, len(objects), n_objects):
+            on_these = (select(Edge.object_id, Edge.subject_id, Edge.direct_edge_count)
+                        .where(Edge.store_id == self.store_id)
+                        .where(Edge.indirect_edge_count > 0)
+                        .where(col(Edge.object_id).in_(objects[i:i + n_objects])))
+            if subjects is None:
+                yield from self.session.exec(on_these).all()
+                continue
+            for j in range(0, len(subjects), n_subjects):
+                yield from self.session.exec(on_these.where(
+                    col(Edge.subject_id).in_(subjects[j:j + n_subjects]))).all()
 
     def lookup_reachable(self, subject_id: int) -> set[int]:
         """Ids of every node reachable from node ``subject_id``."""

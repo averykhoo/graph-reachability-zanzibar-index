@@ -562,16 +562,16 @@ def test_every_line_of_a_write(world, write):
 def test_a_real_ctrl_c(world, monkeypatch):
     """A real SIGINT with Python's own handler, sent from inside the cascade: no timer."""
     world.open('block')
-    real = DeltaProcessor.reconcile_subject
+    real = DeltaProcessor.reconcile_subjects
     old = signal.signal(signal.SIGINT, signal.default_int_handler)
 
-    def reconcile_subject(self, *args):
+    def reconcile_subjects(self, *args):
         result = real(self, *args)
         signal.raise_signal(signal.SIGINT)
         return result
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(DeltaProcessor, 'reconcile_subject', reconcile_subject)
+            patch.setattr(DeltaProcessor, 'reconcile_subjects', reconcile_subjects)
             with pytest.raises(KeyboardInterrupt):
                 world.write()
     finally:
@@ -948,11 +948,12 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
                       lambda session, name, fn, args, kwargs: fn(*args, **kwargs))
         assert statements() == marked
     # ... and the number 5884cdb, before TK-347, sent for the same calls, plus (TK-318) one per
-    # node made: this write makes two, and each asks for the number of its name
+    # node made: this write makes two, and each asks for the number of its name;
+    # less the ones TK-349 saves by evaluating a set of subjects with one read of each kind
     assert len(marked) == STATEMENTS_BEFORE[world.engine.dialect.name]
 
 
-STATEMENTS_BEFORE = {'sqlite': 72 + 2, 'postgresql': 70 + 2}
+STATEMENTS_BEFORE = {'sqlite': 72 + 2 - 3, 'postgresql': 70 + 2 - 3}
 
 
 def test_every_public_store_method_settles_first():

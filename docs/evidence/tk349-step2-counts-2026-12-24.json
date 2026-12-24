@@ -1,0 +1,413 @@
+{
+ "note": "TK-349 step 2 (one evaluation for a set of subjects). SQLite, 1,000 people, 200 issues. statements: SQL statements of the write, commit included; shipped = before TK-349, step1 = 35fc5cb, both copied from tk349-step1-counts-2026-12-24.json; step2 = this code, same worlds and the meter of benchmarks/tk345_closure_blobs.py. people: whose membership was evaluated. changed_pairs is equal in all three. rows: sha256 prefix over every node, edge and residue row by name; RUN 2026-12-24: equal to the shipped digest for all 12 open-200i writes and to the digest of 35fc5cb for all 12 scoped-200i writes. Statements made while a set is evaluated: 31 of the 34,492 of open-200i add_ordinary_issue 0 (9 sets, 4,071 people), 1,071 of the 4,581 of add_team_member 2 (302 sets of one person); the rest is the user's own edge, scheduling and above all the edge writes, one person at a time.",
+ "writes": [
+  {
+   "world": "open-200i",
+   "kind": "add_ordinary_issue",
+   "target": 0,
+   "changed_pairs": 4128,
+   "statements": {
+    "shipped": 53855,
+    "step1": 48990,
+    "step2": 34492
+   },
+   "people": {
+    "shipped": 6040,
+    "step1": 4075,
+    "step2": 4071
+   },
+   "rows": "eec4814388e4"
+  },
+  {
+   "world": "open-200i",
+   "kind": "add_team_member",
+   "target": 0,
+   "changed_pairs": 1,
+   "statements": {
+    "shipped": 24,
+    "step1": 24,
+    "step2": 24
+   },
+   "people": {
+    "shipped": 0,
+    "step1": 0,
+    "step2": 0
+   },
+   "rows": "84721fec55ac"
+  },
+  {
+   "world": "open-200i",
+   "kind": "revoke_team_member",
+   "target": 0,
+   "changed_pairs": 3,
+   "statements": {
+    "shipped": 30,
+    "step1": 29,
+    "step2": 27
+   },
+   "people": {
+    "shipped": 1,
+    "step1": 1,
+    "step2": 1
+   },
+   "rows": "1ec5df9143de"
+  },
+  {
+   "world": "open-200i",
+   "kind": "set_level",
+   "target": 0,
+   "changed_pairs": 1013,
+   "statements": {
+    "shipped": 24098,
+    "step1": 24099,
+    "step2": 13524
+   },
+   "people": {
+    "shipped": 2286,
+    "step1": 2286,
+    "step2": 2643
+   },
+   "rows": "611b8a7519c9"
+  },
+  {
+   "world": "open-200i",
+   "kind": "add_ordinary_issue",
+   "target": 1,
+   "changed_pairs": 6380,
+   "statements": {
+    "shipped": 85014,
+    "step1": 83004,
+    "step2": 63822
+   },
+   "people": {
+    "shipped": 6358,
+    "step1": 5360,
+    "step2": 5357
+   },
+   "rows": "181476520cfa"
+  },
+  {
+   "world": "open-200i",
+   "kind": "add_team_member",
+   "target": 1,
+   "changed_pairs": 26,
+   "statements": {
+    "shipped": 239,
+    "step1": 238,
+    "step2": 100
+   },
+   "people": {
+    "shipped": 23,
+    "step1": 23,
+    "step2": 23
+   },
+   "rows": "fa23b87cafc6"
+  },
+  {
+   "world": "open-200i",
+   "kind": "revoke_team_member",
+   "target": 1,
+   "changed_pairs": 5,
+   "statements": {
+    "shipped": 31,
+    "step1": 30,
+    "step2": 28
+   },
+   "people": {
+    "shipped": 1,
+    "step1": 1,
+    "step2": 1
+   },
+   "rows": "56ac431adc3b"
+  },
+  {
+   "world": "open-200i",
+   "kind": "set_level",
+   "target": 1,
+   "changed_pairs": 1012,
+   "statements": {
+    "shipped": 17894,
+    "step1": 17859,
+    "step2": 12334
+   },
+   "people": {
+    "shipped": 1109,
+    "step1": 1110,
+    "step2": 2055
+   },
+   "rows": "8be8844220d9"
+  },
+  {
+   "world": "open-200i",
+   "kind": "add_ordinary_issue",
+   "target": 2,
+   "changed_pairs": 4304,
+   "statements": {
+    "shipped": 54135,
+    "step1": 54135,
+    "step2": 36302
+   },
+   "people": {
+    "shipped": 5103,
+    "step1": 5103,
+    "step2": 4188
+   },
+   "rows": "771500fd1d00"
+  },
+  {
+   "world": "open-200i",
+   "kind": "add_team_member",
+   "target": 2,
+   "changed_pairs": 307,
+   "statements": {
+    "shipped": 616081,
+    "step1": 6003,
+    "step2": 4581
+   },
+   "people": {
+    "shipped": 185117,
+    "step1": 302,
+    "step2": 302
+   },
+   "rows": "1c36421734cb"
+  },
+  {
+   "world": "open-200i",
+   "kind": "revoke_team_member",
+   "target": 2,
+   "changed_pairs": 3,
+   "statements": {
+    "shipped": 30,
+    "step1": 29,
+    "step2": 27
+   },
+   "people": {
+    "shipped": 1,
+    "step1": 1,
+    "step2": 1
+   },
+   "rows": "245d8d3bdba1"
+  },
+  {
+   "world": "open-200i",
+   "kind": "set_level",
+   "target": 2,
+   "changed_pairs": 1012,
+   "statements": {
+    "shipped": 17894,
+    "step1": 17859,
+    "step2": 12334
+   },
+   "people": {
+    "shipped": 1109,
+    "step1": 1110,
+    "step2": 2055
+   },
+   "rows": "d400ce749c95"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_ordinary_issue",
+   "target": 0,
+   "changed_pairs": 3999,
+   "statements": {
+    "shipped": 48849,
+    "step1": 46123,
+    "step2": 31382
+   },
+   "people": {
+    "shipped": 5410,
+    "step1": 4411,
+    "step2": 3691
+   },
+   "rows": "8fa24b895d07"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_team_member",
+   "target": 0,
+   "changed_pairs": 65,
+   "statements": {
+    "shipped": 117636,
+    "step1": 1459,
+    "step2": 1310
+   },
+   "people": {
+    "shipped": 46734,
+    "step1": 62,
+    "step2": 62
+   },
+   "rows": "95931ba1b46e"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "revoke_team_member",
+   "target": 0,
+   "changed_pairs": 2,
+   "statements": {
+    "shipped": 23,
+    "step1": 23,
+    "step2": 23
+   },
+   "people": {
+    "shipped": 0,
+    "step1": 0,
+    "step2": 0
+   },
+   "rows": "97c5cd4ad2f9"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "set_level",
+   "target": 0,
+   "changed_pairs": 505,
+   "statements": {
+    "shipped": 11526,
+    "step1": 11514,
+    "step2": 6149
+   },
+   "people": {
+    "shipped": 1343,
+    "step1": 1344,
+    "step2": 587
+   },
+   "rows": "878324657bd1"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_ordinary_issue",
+   "target": 1,
+   "changed_pairs": 3757,
+   "statements": {
+    "shipped": 45208,
+    "step1": 42417,
+    "step2": 28328
+   },
+   "people": {
+    "shipped": 5302,
+    "step1": 4303,
+    "step2": 3515
+   },
+   "rows": "8b6568159a8f"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_team_member",
+   "target": 1,
+   "changed_pairs": 1,
+   "statements": {
+    "shipped": 24,
+    "step1": 24,
+    "step2": 24
+   },
+   "people": {
+    "shipped": 0,
+    "step1": 0,
+    "step2": 0
+   },
+   "rows": "3d5716a01c72"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "revoke_team_member",
+   "target": 1,
+   "changed_pairs": 2,
+   "statements": {
+    "shipped": 23,
+    "step1": 23,
+    "step2": 23
+   },
+   "people": {
+    "shipped": 0,
+    "step1": 0,
+    "step2": 0
+   },
+   "rows": "5494c17e8513"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "set_level",
+   "target": 1,
+   "changed_pairs": 346,
+   "statements": {
+    "shipped": 8080,
+    "step1": 8069,
+    "step2": 4238
+   },
+   "people": {
+    "shipped": 1254,
+    "step1": 1255,
+    "step2": 419
+   },
+   "rows": "ca97e55ca980"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_ordinary_issue",
+   "target": 2,
+   "changed_pairs": 3845,
+   "statements": {
+    "shipped": 46638,
+    "step1": 43874,
+    "step2": 29548
+   },
+   "people": {
+    "shipped": 5336,
+    "step1": 4337,
+    "step2": 3577
+   },
+   "rows": "17fe7085228e"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "add_team_member",
+   "target": 2,
+   "changed_pairs": 81,
+   "statements": {
+    "shipped": 104586,
+    "step1": 1557,
+    "step2": 1285
+   },
+   "people": {
+    "shipped": 41957,
+    "step1": 77,
+    "step2": 77
+   },
+   "rows": "67595c89ffdb"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "revoke_team_member",
+   "target": 2,
+   "changed_pairs": 1,
+   "statements": {
+    "shipped": 21,
+    "step1": 21,
+    "step2": 21
+   },
+   "people": {
+    "shipped": 0,
+    "step1": 0,
+    "step2": 0
+   },
+   "rows": "560f64aba91f"
+  },
+  {
+   "world": "scoped-200i",
+   "kind": "set_level",
+   "target": 2,
+   "changed_pairs": 156,
+   "statements": {
+    "shipped": 3068,
+    "step1": 3056,
+    "step2": 1961
+   },
+   "people": {
+    "shipped": 197,
+    "step1": 198,
+    "step2": 332
+   },
+   "rows": "9a52ff9784ea"
+  }
+ ]
+}

@@ -14,7 +14,17 @@
 > a batch that adds 65 people to an object 10,000 can see would have become 10,000 evaluations. Only what crosses to another key is limited, at 64. RUN: no measured write
 > costs more than one statement and one reconcile call above the shipped figures. (2) A dead bare person is named everywhere, the own leaf included (section 4, rule (b)).
 > Counts before and after, RUN: `docs/evidence/tk349-step1-counts-2026-12-24.json`. Widest team add 616,081 / 185,117 to 6,003 / 302. Tests: `tests/test_tk349_*.py`.
-> Steps 2, 3 and 4 are not built. A person who moves inside a recursive component (every Confluence page tree) still re-solves it for everyone.
+> A person who moves inside a recursive component (every Confluence page tree) still re-solves it for everyone.
+
+> **Built, 2026-12-24: build order 3 (step 2), on `wt/glue`.** `src/zanzibar/graphindex/processor.py::_SetContext` reads what one object needs for all its subjects in at most a
+> handful of statements, then the plan's own compiled function answers per subject in memory; `::DeltaProcessor._record_answers` writes the differences. Named sets and whole objects share it.
+> Three choices differ from the text below. (1) No set algebra: the one compiled plan runs per subject over the prefetched reads, so `and` / `or` / `but not` keep one definition; statements are
+> what a set saves, and those are the same. (2) No "at most 3 names one by one" path (section 6): a set of ONE is cheaper than the old path (RUN: 6,003 to 4,581), because leaves are read
+> together. (3) `SCOPE_LIMIT` is gone; every read goes out in pieces of at most `src/zanzibar/graphindex/core.py::IDS_PER_STATEMENT` ids.
+> Statements, step 1 to step 2, RUN on SQLite, rows identical (`docs/evidence/tk349-step2-counts-2026-12-24.json`, 24 writes): widest team add 6,003 to 4,581; new issue 0 / 1 / 2 48,990 / 83,004 / 54,135 to
+> 34,492 / 63,822 / 36,302; security level 24,099 / 17,859 / 17,859 to 13,524 / 12,334 / 12,334. **That is a gain of a quarter to a third for new issues and the widest team add, not more**, as section 1 said.
+> The evaluation itself is no longer the cost: 31 of the 34,492 statements of new issue 0. The rest is one edge write per person, about 8 to 10 statements per changed pair, which is step 3.
+> Tests: `tests/test_tk349_set_evaluation.py` against the old one-at-a-time code (`tests/one_at_a_time.py`): state, outbox rows, changed flags, answers. Steps 3 and 4 are not built.
 
 ## 1. Problem and answer
 

@@ -245,7 +245,7 @@ def test_the_strip_arm_emits_from_inside_a_reconcile_time_gc():
     widx._strip_bridges = strip
     proc.run_cascade = _counted('cascade', proc.run_cascade)
     proc.reconcile = _counted('reconcile', proc.reconcile)
-    proc.reconcile_subject = _counted('reconcile', proc.reconcile_subject)
+    proc.reconcile_subjects = _counted('reconcile', proc.reconcile_subjects)
     proc._gc_subject_node = _counted('gc', proc._gc_subject_node)
     proc._gc_public_node = _counted('gc', proc._gc_public_node)
 

@@ -1,21 +1,25 @@
-"""How much a write re-evaluates: counts of reconcile calls and SQL statements, never times.
+"""How much a write re-evaluates: counts of people and SQL statements, never times.
 
 ``test_a_team_add_re_evaluates_only_the_person_who_joined`` is the net against a SILENT return
 to whole-object work: every answer stays right then, so only a count can see it. One person
 joins a team that sees a folder with ``n`` documents, each read through three joints. Measured
-2026-12-24 (SQLite), reconcile calls / statements of that one write, with 6 and with 24 people
+2026-12-24 (SQLite), people evaluated / statements of that one write, with 6 and with 24 people
 already in the team:
 
                                    5 documents            10 documents
-    named people                   16 / 402, 16 / 402     31 / 752, 31 / 752
-    whole-object (the reference)   121 / 710, 391 / 1268  241 / 1360, 781 / 2458
+    named people                   16 / 369, 16 / 369     31 / 689, 31 / 689
+    everyone, as a set             136 / 384, 406 / 384   271 / 719, 811 / 719
+    everyone, one at a time        121 / 710, 391 / 1268  241 / 1360, 781 / 2458
 
-SABOTAGE, permanent in ``test_the_count_sees_whole_object_scopes``: the reference cascade
-(``tests/cascade_world.py::whole_object``), the second line above, breaks both bounds.
+SABOTAGES, permanent in ``test_the_count_sees_whole_object_scopes``: the second line above
+(``tests/cascade_world.py::whole_object``) breaks the bounds on people, and hardly shows in the
+statements, since a set reads as often for one person as for all. The third line (the same
+scopes with ``tests/one_at_a_time.py``) breaks the bound on statements.
 
 THE REAL SIZE (docs/evidence/graph-columnar-measure-2026-12-24.py, worlds of 1,000 people and
-200 issues): the widest team add went from 616,081 statements and 185,117 reconcile calls to
-6,003 and 302. All rows: docs/evidence/tk349-step1-counts-2026-12-24.json.
+200 issues): the widest team add went from 616,081 statements to 6,003 with named people and
+4,581 with sets, a new issue from 53,855 to 48,990 and 34,492. All rows: docs/evidence/tk349-step1-counts-2026-12-24.json and
+docs/evidence/tk349-step2-counts-2026-12-24.json.
 """
 
 from collections import Counter
@@ -24,33 +28,38 @@ from pathlib import Path
 from sqlalchemy import event
 
 from tests.cascade_world import World, bare, engine_for, record_scopes, whole_object
+from tests.one_at_a_time import OneAtATime
 from tests.test_tk349_named_scopes import GROUP_SEES_F, SCHEMA
+from zanzibar.graphindex.processor import DeltaProcessor
 
 # A page tree in the shape of Confluence: view restrictions, and pages that inherit them.
 CONFLUENCE = (Path(__file__).parent / 'fga_schemas' / 'confluence.fga').read_text(encoding='utf-8')
 
 
 def count(world, *ops):
-    """``(reconcile calls, statements)`` of one batch, commit included."""
-    n, calls = Counter(), []
+    """``(people evaluated, statements)`` of one batch, commit included."""
+    n = Counter()
     proc = world.proc
-    subject, whole = proc._reconcile_subject, proc._reconcile
+    record = proc._record_answers
+
+    def evaluated(key, ctx, stars):
+        n['people'] += len(ctx.subjects)
+        return record(key, ctx, stars)
 
     def seen(_conn, _cur, _sql, _params, _ctx, many):
         n['sql'] += 1
-    proc._reconcile_subject = lambda *a: (calls.append(a), subject(*a))[1]
-    proc._reconcile = lambda *a: (calls.append(a), whole(*a))[1]
+    proc._record_answers = evaluated
     event.listen(world.engine, 'before_cursor_execute', seen)
     try:
         world.run(*ops)
     finally:
         event.remove(world.engine, 'before_cursor_execute', seen)
-        del proc._reconcile_subject, proc._reconcile
-    return len(calls), n['sql']
+        del proc._record_answers
+    return n['people'], n['sql']
 
 
-def _team_world(engine, people, docs, store_id):
-    w = World(engine, SCHEMA, store_id=store_id, paranoia='off')
+def _team_world(engine, people, docs, store_id, processor=DeltaProcessor):
+    w = World(engine, SCHEMA, store_id=store_id, paranoia='off', processor=processor)
     w.run(('add', GROUP_SEES_F), *[('add', bare(f'p{i}', 'member', 'group:g')) for i in range(people)])
     for i in range(docs):
         w.run(('add', ('...', 'folder', 'f', 'parent', 'doc', f'd{i}')),
@@ -61,12 +70,12 @@ def _team_world(engine, people, docs, store_id):
 JOIN = ('add', bare('new', 'member', 'group:g'))
 
 
-def _joins(engine, *, reference=False):
-    """``{(people, docs): (calls, statements)}`` of the same join in four worlds."""
+def _joins(engine, *, everyone=False, processor=DeltaProcessor):
+    """``{(people, docs): (people evaluated, statements)}`` of the same join in four worlds."""
     out = {}
     for people, docs in ((6, 5), (24, 5), (6, 10), (24, 10)):
-        w = _team_world(engine, people, docs, f'w{people}x{docs}')
-        if reference:
+        w = _team_world(engine, people, docs, f'w{people}x{docs}', processor)
+        if everyone:
             whole_object(w.proc)
         out[people, docs] = count(w, JOIN)
         grid = [('...', 'user', u, r, 'doc', f'd{i}') for u in ('new', 'p0', 'ghost')
@@ -83,9 +92,9 @@ def _bounds(got):
         if got[6, docs] != got[24, docs]:
             broken.append(f'{docs} documents: the count depends on who is already there')
         if got[24, docs][0] != 1 + 3 * docs:       # the folder, and 3 relations per document
-            broken.append(f'{docs} documents: not one call per key')
-        if got[24, docs][1] > 60 + 75 * docs:
-            broken.append(f'{docs} documents: more than 75 statements per document')
+            broken.append(f'{docs} documents: not one person per key')
+        if got[24, docs][1] > 60 + 70 * docs:
+            broken.append(f'{docs} documents: more than 70 statements per document')
     return broken
 
 
@@ -93,9 +102,17 @@ def test_a_team_add_re_evaluates_only_the_person_who_joined(tmp_path):
     assert _bounds(_joins(engine_for(tmp_path))) == []
 
 
+def test_the_count_sees_one_subject_at_a_time(tmp_path):
+    broken = _bounds(_joins(engine_for(tmp_path), everyone=True, processor=OneAtATime))
+    assert [b for b in broken if 'statements' in b] == [
+        f'{docs} documents: more than 70 statements per document' for docs in (5, 10)]
+
+
 def test_the_count_sees_whole_object_scopes(tmp_path):
-    broken = _bounds(_joins(engine_for(tmp_path), reference=True))
-    assert len(broken) == 6, broken                # every bound, at both sizes
+    engine = engine_for(tmp_path)
+    assert _bounds(_joins(engine, everyone=True)) == [
+        f'{docs} documents: {what}' for docs in (5, 10) for what in
+        ('the count depends on who is already there', 'not one person per key')]
 
 
 # --------------------------------------------------------------------------- #

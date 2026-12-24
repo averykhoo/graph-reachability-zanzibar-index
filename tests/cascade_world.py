@@ -17,7 +17,7 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import install_paranoia, snapshot_rows
 from zanzibar.graphindex.models import Edge, Node, Residue
-from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 
@@ -40,7 +40,8 @@ def bare(name, rel, obj, s_type='user'):
 
 
 class World:
-    def __init__(self, engine, schema, store_id='g', paranoia='residue'):
+    def __init__(self, engine, schema, store_id='g', paranoia='residue',
+                 processor=DeltaProcessor):
         self.schema, self.engine, self.store_id = schema, engine, store_id
         self.rs = parse_openfga_schema(schema)
         self.session = Session(engine)
@@ -49,7 +50,7 @@ class World:
         install_paranoia(self.session, store_id, self.rs.schema_info, level=paranoia)
         self.widx = WildcardIndex(ReachabilityIndex(self.session, store_id=store_id),
                                   self.rs.schema_info)
-        self.proc = DeltaProcessor(self.widx, self.rs.compiled)
+        self.proc = processor(self.widx, self.rs.compiled)
         self.stored = set()
 
     def run(self, *ops):
@@ -96,6 +97,13 @@ class World:
             for r in self.session.exec(
                 select(Residue).where(Residue.store_id == self.store_id)).all()}
         return snapshot_rows(self.session, self.store_id)[0], edges, residues
+
+    def outbox(self, after=0):
+        """How often each reachability flip was reported, by name, above row id ``after``."""
+        return Counter(
+            (r.action, r.subject_type, r.subject_name, r.subject_predicate,
+             r.object_type, r.object_name, r.object_predicate)
+            for r in outbox_rows(self.session, self.store_id, after))
 
     def audit(self):
         """I9 over every live key, then undo (the audit repairs as it detects)."""
