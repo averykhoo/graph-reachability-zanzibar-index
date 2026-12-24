@@ -7,14 +7,18 @@ engine, so a shared misreading cannot hide in both. The referee is the brute-for
 reference. After EVERY op of every script / seeded walk, under BOTH ``SetOps``:
 
   * accept / refuse outcome (return value, or the exception CLASS) equals ``SetEngine``'s;
-  * ``check`` over the full candidate grid (every declared (type, relation) as a userset
-    subject too, plus ghost names and ``*``) equals the oracle AND ``SetEngine``, or both
-    refuse alike (DEC-16 undeclared reads);
+  * ``check_many`` over the full candidate grid (every declared (type, relation) as a userset
+    subject too, plus ghost names and ``*``) equals the oracle AND ``SetEngine``; ``check``
+    does on a third of it, another third after each op; both refuse alike (DEC-16
+    undeclared reads);
   * ``lookup`` coverage (concrete keys + markers minus exclusions) equals the oracle over
     every candidate object, markers and exclusions are oracle-sound;
   * ``lookup_ordinals`` agrees with ``lookup`` (cardinality, and pairwise intersection and
     union cardinalities across subjects -- name-free, so it needs no ordinal->name API);
-  * ``check_invariants()`` (BI1, BI4) does not raise.
+  * ``lookup_reverse`` and ``expand`` of every object equal the oracle over every candidate
+    subject, and equal ``SetEngine``'s keys, markers and exclusions exactly; both refuse alike;
+  * ``lookup`` narrowed to one type and relation equals the matching part of the full one;
+  * ``check_invariants()`` (BI1, BI4) and ``check_agreement()`` (BI3) do not raise.
 
 Assumptions about the pinned interface the builder must honour (each is a place a test
 here goes red if the engine differs; none was read from the engine):
@@ -52,6 +56,14 @@ comparator that compares nothing, is caught):
 Sabotage record: see the module's report ``.scratch/tk332/parity-tests.md`` (every
 expectation was validated by running this module with ``SetEngine`` standing in for the
 engine; literal output there). The engine-side sabotage entries are for the coordinator.
+
+Of the object side (2026-12-23, three of the scripted tests under both ``SetOps``, control
+``6 passed``); the mutants of its evaluator are in ``test_bitmap_objects.py``:
+
+    exclusions dropped from the reverse result -> 2 failed: lookup_reverse(viewer, doc, d1):
+      bitmap (..., {('user', '...')}, set()) after add ('...', 'user', 'u1', 'blocked', 'doc', 'd1')
+    ``lookup`` ignores its filter -> result_keys ('viewer', 'doc', 'zz-ghost')
+      {'object_type': 'doc', 'relation': 'owner'}: assert {('doc', 'zz-...t', 'viewer')} == set()
 """
 from __future__ import annotations
 
@@ -197,6 +209,7 @@ class _World:
         self.checks_compared = 0
         self.lookups_compared = 0
         self.ordinals_compared = 0
+        self.reverses_compared = 0
 
     def close(self):
         self.set.session.close()
@@ -231,17 +244,28 @@ class _World:
             return memo[q]
 
         where = f'[{self.ops.name}] {ctx}\n{self._hist()}'
-        # --- check over the full grid
+        # --- check over the full grid, one call at a time on a third of it, another at each op
+        turn = len(self.history)
         for (sp, st_, sn) in self.subjects:
             for (rel, ot, on) in self.objects:
                 q = (sp, st_, sn, rel, ot, on)
+                turn += 1
                 s = _outcome(self.set.eng.check, *q)
+                if s[0] == 'ok' and turn % 3:           # ``check_many`` asks these, below
+                    assert s[1] == oc(*q), f'check{q} set={s[1]} ORACLE={oc(*q)} {where}'
+                    continue
                 b = _outcome(self.bm.eng.check, *q)
                 assert s == b, f'check{q} set={s} bitmap={b} {where}'
                 if b[0] == 'ok':
                     assert b[1] == oc(*q), (
                         f'check{q} bitmap={b[1]} ORACLE={oc(*q)} (set={s[1]}) {where}')
                 self.checks_compared += 1
+        asked = [(*subj, rel, ot, on) for subj in self.subjects if subj[0] == '...'
+                 or (subj[1], subj[0]) in self.ast for (rel, ot, on) in self.objects]
+        for q, b in zip(asked, self.bm.eng.check_many(asked), strict=True):
+            assert b == oc(*q), f'check_many{q} bitmap={b} ORACLE={oc(*q)} {where}'
+            self.checks_compared += 1
+        self._assert_reverse(oc, where)
         # --- lookup coverage
         mentioned = _mentioned(self.present)
         covers = {}
@@ -269,10 +293,47 @@ class _World:
                 assert (t, p) in res.markers and n != '*' and not oc(sp, st_, sn, p, t, n), (
                     f'lookup{subj} exclusion {t}:{n}#{p} unsound {where}')
             self.lookups_compared += 1
+            if self.lookups_compared % 5 == 0:
+                t, rel = sorted(self.ast)[self.lookups_compared % len(self.ast)]
+                for kw in ({'object_type': t, 'relation': rel}, {'object_type': t},
+                           {'relation': rel}):
+                    part = self.bm.eng.lookup(*subj, **kw)
+
+                    def keep(k, kw=kw):         # (type, relation), kept by the filter
+                        return k == (kw.get('object_type', k[0]), kw.get('relation', k[1]))
+                    for what in ('result_keys', 'excluded_keys'):
+                        full = getattr(self.bm.eng, what)(res)
+                        assert getattr(self.bm.eng, what)(part) == {
+                            k for k in full if keep((k[0], k[2]))}, f'{what} {subj} {kw} {where}'
+                    assert part.markers == {m for m in res.markers if keep(m)}, where
         # --- lookup_ordinals agrees with lookup (name-free)
         self._assert_ordinals(covers, mentioned, where)
         # --- invariants BI1 / BI4
         self.bm.eng.check_invariants()
+        if len(self.history) % 4 == 0:
+            assert self.bm.eng.check_agreement(sample=1) > 0
+
+    def _assert_reverse(self, oc, where):
+        for (rel, ot, on) in self.objects:
+            a = self.set.eng.lookup_reverse(rel, ot, on)
+            b = self.bm.eng.lookup_reverse(rel, ot, on)
+            keys, excl = self.bm.eng.result_keys(b), self.bm.eng.excluded_keys(b)
+            assert (keys, b.markers, excl) == (
+                self.set.eng.result_keys(a), a.markers, self.set.eng.excluded_keys(a)), (
+                f'lookup_reverse({rel}, {ot}, {on}): bitmap {(keys, b.markers, excl)} {where}')
+            assert self.bm.eng.expand(rel, ot, on) == (keys, b.markers, excl), where
+            for (sp, st_, sn) in self.subjects:
+                if sp != '...' and (st_, sp) not in self.ast:
+                    assert (st_, sp) not in b.markers and not any(
+                        k[0] == st_ and k[2] == sp for k in keys | excl), where
+                    continue
+                star = (st_, sp) in b.markers
+                got = star if sn == '*' else ((st_, sn, sp) in keys
+                                              or (star and (st_, sn, sp) not in excl))
+                assert got == oc(sp, st_, sn, rel, ot, on), (
+                    f'lookup_reverse({rel}, {ot}, {on}) covers {(sp, st_, sn)} = {got} '
+                    f'ORACLE={not got} {where}')
+            self.reverses_compared += 1
 
     def _assert_ordinals(self, covers, mentioned, where):
         bare = [s for s in self.subjects if s[0] == '...' and s[2] != '*' and s in covers]
@@ -722,15 +783,42 @@ def test_undeclared_reads_are_refused_alike(ops):
         w.close()
 
 
-def test_expand_and_lookup_reverse_name_design_stage_3(ops):
+def test_object_bound_reads_of_an_empty_store_and_their_refusals(ops):
+    """Nothing is stored, so the only member is the object's own userset; an undeclared type or
+    relation is refused as ``SetEngine`` refuses it, message included."""
     w = _World(UNION_SCHEMA, frozenset(), ops, [])
     try:
-        with pytest.raises(NotImplementedError, match=r'(?i)stage\s*3'):
-            w.bm.eng.expand('viewer', 'doc', 'd1')
-        with pytest.raises(NotImplementedError, match=r'(?i)stage\s*3'):
-            w.bm.eng.lookup_reverse('viewer', 'doc', 'd1')
+        w.assert_state('empty')
+        for eng in (w.set.eng, w.bm.eng):
+            res = eng.lookup_reverse('viewer', 'doc', 'd1')
+            assert (eng.result_keys(res), res.markers, eng.excluded_keys(res)) == (
+                {('doc', 'd1', 'viewer'), ('doc', 'd1', 'editor'), ('doc', 'd1', 'owner')},
+                set(), set())
+        assert w.bm.eng.check('owner', 'doc', 'd1', 'viewer', 'doc', 'd1') is True
+        assert w.bm.eng.check('owner', 'doc', 'd1', 'viewer', 'doc', 'd2') is False
+        for method in ('lookup_reverse', 'expand'):
+            for args in (('nosuch', 'doc', 'd1'), ('viewer', 'nosuch', 'd1'),
+                         ('viewer', 'user', 'u1'), ('viewer', 'doc', 7), ('...', 'doc', 'd1')):
+                kind, words = _refusal(getattr(w.set.eng, method), *args)
+                want = (kind, words.replace(' o_name', ' object_name'))     # its parameter
+                assert _refusal(getattr(w.bm.eng, method), *args) == want, (method, args)
+        for args in (('...', 'user', 'u', 'nosuch', 'doc', 'd1'), ('...', 'user', 'u'),
+                     ('...', 'user', 3, 'viewer', 'doc', 'd1'),
+                     ('x', 'group', 'g', 'viewer', 'doc', 'd1')):
+            for batch in ([args], [('...', 'user', 'u', 'viewer', 'doc', 'd1'), args]):
+                a, b = (_refusal(e.check_many, batch) for e in (w.set.eng, w.bm.eng))
+                assert a[0] is b[0] and (len(args) != 6 or a == b), (args, a, b)
+        for bad in ('abc', 5, ['abc'], [{}]):
+            assert (_refusal(w.bm.eng.check_many, bad) == _refusal(w.set.eng.check_many, bad))
+        assert w.bm.eng.check_many([]) == []
     finally:
         w.close()
+
+
+def _refusal(fn, *args):
+    with pytest.raises(Exception) as err:
+        fn(*args)
+    return type(err.value), str(err.value)
 
 
 def test_rebuild_preserves_every_answer(ops):
@@ -904,7 +992,7 @@ def test_seeded_walk_drained_to_empty(scenarios, ops, name, walk_seed):
             w.apply('remove', raw)
         assert w.present == set()
         assert accepted >= 6, f'only {accepted} ops accepted: the walk compared the empty store'
-        assert w.checks_compared > 500 and w.lookups_compared > 50
+        assert w.checks_compared > 500 and w.lookups_compared > 50 and w.reverses_compared > 50
     finally:
         w.close()
 

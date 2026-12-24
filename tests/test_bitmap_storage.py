@@ -711,19 +711,19 @@ def test_the_independent_dump_agrees_with_the_store_reads(db, ops):
 
 
 # ---------------------------------------------------------------------------------------
-# 6. The stage-3 stubs and the namespace rule
+# 6. The object-bound reads and the namespace rule
 # ---------------------------------------------------------------------------------------
 
-def test_object_bound_reads_are_stubs_and_name_their_stage(db):
-    """``check`` / ``lookup`` / ``lookup_ordinals`` were stubs too until design stage 2; their
-    gates are ``test_bitmap_engine_parity.py`` and ``test_bitmap_evaluator.py``."""
+def test_object_bound_reads_answer_from_the_view(db):
+    """They were stubs until ``bitmapengine/objects.py``; their gates are
+    ``test_bitmap_objects.py`` and ``test_bitmap_engine_parity.py``."""
     eng = BitmapEngine(db, 'z', SCHEMA)
     eng.add('...', 'user', 'a', 'member', 'group', 'g')
     assert eng.check('...', 'user', 'a', 'member', 'group', 'g') is True
-    for call in (lambda: eng.expand('member', 'group', 'g'),
-                 lambda: eng.lookup_reverse('member', 'group', 'g')):
-        with pytest.raises(NotImplementedError, match='stage 3'):
-            call()
+    # ``a``, and the group's own userset
+    want = {('user', 'a', '...'), ('group', 'g', 'member')}
+    assert eng.expand('member', 'group', 'g') == (want, set(), set())
+    assert eng.result_keys(eng.lookup_reverse('member', 'group', 'g')) == want
 
 
 def test_the_tables_follow_the_namespace_rule():
