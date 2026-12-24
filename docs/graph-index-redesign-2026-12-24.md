@@ -6,6 +6,28 @@
 > machine was shared (load 10 to 20). Scripts and raw output: `docs/evidence/graph-index-redesign-*-2026-12-24.{py,json}`; below
 > `audiences.py`, `signatures.py` and `hubcut.py` are those files without the prefix and the date.
 > Related: `docs/graph-columnar-2026-12-24.md`, `docs/tk345-closure-blobs-2026-12-23.md`, `docs/roaring-build-plan-2026-12-23.md`.
+>
+> **Corrected 2026-12-24 after an independent check** (another agent, own evaluator; notes and scripts: `docs/evidence/graph-index-redesign-check-2026-12-24.md`).
+> The text below stands as first written; where it differs, this wins.
+>
+> - **Leaf sinks (section 5, item 3) are sound only with conditions, and `TK-349` alone does not make them safe.** Counterexample (RUN, mapping
+>   simulation): `viewer: [user, group#member] but not banned`, then remove the group's grant. The only row left is `group:g#member -> viewer.0`,
+>   nothing names the member, and the member keeps a stale ALLOW. Conditions: any direct edge change into a leaf reconciles the whole object; any
+>   change to a node with a direct edge into a leaf, `w_any` included, maps to that leaf's key; `_fan_out` for usersets follows the wildcard
+>   bridge; the invariant checker, delta verifier, bulk build and backfill get the exemption.
+> - No closure row starts at a leaf: 0 of 574,055 and 0 of 1,222,223 (RUN). But "only the processor reads them" is wrong: public `check` for userset
+>   subjects and public `lookup_reverse` on derived relations read leaves too (READ). A leaf check becomes 1 + k probes, k = 1 to 6 on Jira,
+>   unbounded with many direct grants. Rows fall, re-checks do not: a new team issue still re-checks about 1,000 people (REASONED).
+> - Team tenant after leaf sinks: about 108 rows per issue and 28 million rows, not 91 and 22 million (REASONED; the four answer relations alone are 24,343,712).
+> - The team world's fall at full size is 67x (7,144 sets, RUN), not "about 100 times larger". Other full-size falls (RUN): Jira open 481x by key; Confluence
+>   47x by key, 87x by content.
+> - **The fall depends on guessed parameters.** Jira open: 260x as generated, 27x with 30% of issues on 8 shared levels, 1.0x if every issue has its own
+>   level. Confluence: 240x, 65x, 51x, 3.9x at 5, 20, 50, 80% restricted pages (RUN). Only the team profile is backed by the distributions document.
+> - **The Confluence world hides pages from everybody:** 3,617 of 6,080 (59%), at full size 420,534 of 600,800 (70%) (RUN), because the restriction lists along
+>   a path do not intersect. That explains the write that changed 0 answers, and it makes Confluence lookups look smaller than a real site's may be.
+> - The roaring figures are predictions on SQLite. "55 MB" is one side of the open 1M-issue Jira, payload only, not the team tenant.
+> - Outbox rows of the bulk build: no consumer in the tree needs them (12 of 76 targeted tests pin the rows themselves), but an external `drain_deltas`
+>   replica that starts at 0, or lives through `rebuild_index`, would silently see nothing. It needs a snapshot rule.
 
 ## 1. Answer
 
