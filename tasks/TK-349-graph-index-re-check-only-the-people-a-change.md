@@ -1,0 +1,31 @@
+---
+type: Task
+id: TK-349
+title: 'Graph index: re-check only the people a change touched, not everyone on each object'
+brief: A missed subject is a stale ALLOW; the Lean model moves with it
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-23a
+created: 2026-12-24
+moved: 2026-12-23a
+updated: 2026-12-23a
+---
+
+A wide team change re-derives every person on every affected object, though only one person changed. Tell dependents WHO changed.
+
+Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement, RUN 2026-12-24, docs/graph-columnar-2026-12-24.md sections 3 and 6: the widest team add (1,000 people, 200 issues) issued 616,081 statements; 606,853 are single closure reads, of which 882 concern the person who joined. 185,117 reconcile calls, about 187 answers really change. Such a change took 719 s on SQLite and 1,188 s on PostgreSQL at 1,000 issues (benchmarks/results/tk335-report.txt).
+
+## Scope
+- `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out` and `_run_cascade`: carry `(key, changed subjects or None)`; None stays a whole-object reconcile.
+- Dependents through a `from` count too: 92 of the 185 keys there. TK-26's sketch covered only the same object.
+- Does NOT help a new issue (8 to 27 s), where about 1,000 people really change.
+
+## Traps
+- Changes the modelled algorithm: Lean and formal/CORRESPONDENCE.md move with it.
+- Star, userset and wildcard changes must stay whole-object. A missed subject is a stale ALLOW: sabotage by dropping one dependent.
+
+## Read first
+- docs/graph-columnar-2026-12-24.md; TK-26; docs/perf-round6-audit-2026-08.md
+
+## Log

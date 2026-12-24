@@ -1,6 +1,8 @@
 # A columnar store for the graph index closure: would it scale? (2026-12-24)
 
-> **ACTIVE-PLAN.** Row: none yet; the coordinator files one or freezes this. Related: `docs/tk345-closure-blobs-2026-12-23.md` (NO-GO),
+FROZEN 2026-12-24 (session 2026-12-23a): TK-349 closed; below, the plan as it stood
+
+> **ACTIVE-PLAN.** Row for what came out of it: `TK-349`. Related: `docs/tk345-closure-blobs-2026-12-23.md` (NO-GO),
 > `docs/tk314-scale-results-2026-12-06.md`, `docs/roaring-build-plan-2026-12-23.md`. Nothing was built and no source changed.
 > Labels: RUN (executed, literal numbers), READ, REASONED. No times were measured here.
 
