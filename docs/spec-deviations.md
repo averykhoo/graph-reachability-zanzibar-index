@@ -35,8 +35,8 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 now writes ONE row with the action `SNAPSHOT` for the whole build instead of an `ADDED` row per closure pair, and
 `src/zanzibar/graphindex/outbox.py::outbox_rows` / `::drain_deltas` raise `SnapshotRequired` when such a row lies above the
 position they are given. `::prune_outbox` keeps the newest such row beside the head row. A rebuild through the incremental
-constructor writes the row too (`src/zanzibar/store/build.py::_materialise`); a first incremental build does not, because its
-stream is complete.
+constructor always writes the row too (`src/zanzibar/store/build.py::_materialise`), also when somebody emptied the outbox by
+hand; a first incremental build into an empty outbox does not, because its stream is complete.
 
 **Who read those rows (READ, 2026-12-24).** Nobody in the package. The cascade starts from a watermark taken under the store lock in
 its own transaction; the paranoia verifier starts from the last commit; bitmap lookups and the id maps do not read the
@@ -51,8 +51,14 @@ claims below it, so a guard raised from `residue` to full after a rebuild no lon
 **Measured (RUN, 182,030 closure pairs, table plus indexes).** Outbox after one build: PostgreSQL 26,673,152 -> 49,152 bytes, SQLite
 15,638,528 -> 8,192; after a rebuild on top: 53,264,384 -> 49,152 and 31,485,952 -> 8,192. Rows: 182,030 -> 1, 364,060 -> 2.
 
+**Upgrading.** Upgrade every process that uses the store before the next build or rebuild, the ones that only follow the outbox
+included. An older version does not know the row: its `drain_deltas` returns it as an ordinary delta, its full paranoia check
+refuses commits, and its `prune_outbox` can delete the row. A rebuild made by an older version left no such row and cannot be
+recognised, so anyone who follows the outbox takes a new copy once after upgrading.
+
 **Limits.** Code that reads the table with its own SQL is not refused; it must stop at a `SNAPSHOT` row itself (`userdocs/how-to/prune-outbox.md`).
-A rebuild made by an older version left no such row and cannot be recognised. Pins, with the sabotages: `tests/test_outbox_snapshot.py`.
+On SQLite, emptying the outbox by hand makes its ids start at 1 again, so a copy from before that is not refused even though the
+rebuild writes its row; `prune_outbox` keeps the head row for this reason. Pins, with the sabotages: `tests/test_outbox_snapshot.py`.
 
 ---
 

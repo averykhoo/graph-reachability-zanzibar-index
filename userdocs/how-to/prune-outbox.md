@@ -101,6 +101,19 @@ such a build lies ahead of the position you pass: throw the copy away and start 
 new snapshot. Code that reads the table with its own SQL must do the same when it meets a row
 whose `action` is `SNAPSHOT`; if it skips the row, its copy keeps pairs that were revoked.
 
+Delete rows only with `prune_outbox`. If you empty the table yourself on SQLite, its ids start
+at 1 again, and a copy from before that misses changes without an error.
+
+### When you upgrade
+
+The `SNAPSHOT` row is new. An older version of the library does not know it: `drain_deltas`
+returns it as an ordinary change, the full paranoia check refuses commits, and `prune_outbox`
+can delete the row. So upgrade every process that uses the store before you next build or
+rebuild an index. This includes a process that only follows the outbox.
+
+A rebuild done by an older version left no `SNAPSHOT` row, and nothing can tell you that it
+happened. If you follow the outbox, take a new copy once after you upgrade.
+
 ## See also
 
 - [Database tables](../reference/tables.md): what each table holds and how it grows.

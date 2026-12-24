@@ -35,6 +35,11 @@ it was added because S10 was GREEN (``17 passed``). ``+`` marks a run with test_
       ``assert {'ADDED', 'SNAPSHOT'} == {'ADDED'}``
   S10 ``outbox_rows`` looks at the first row of the range only -> ``2 failed, 17 passed``:
       ``test_a_build_between_ordinary_changes_is_found``, ``DID NOT RAISE SnapshotRequired``
+  S11 ``_materialise`` writes the row for an incremental rebuild only when the outbox has rows
+      (the old condition; 23 tests by then) -> ``2 failed, 21 passed`` on SQLite and on
+      PostgreSQL: ``..._over_an_emptied_outbox_writes_its_row[before-incremental]`` and
+      ``[after-incremental]``, ``AssertionError: assert 0 == 1``, ``where ['ADDED', 'ADDED',
+      'ADDED', 'ADDED', 'ADDED', 'ADDED', ...] = _actions(...)``
 """
 from __future__ import annotations
 
@@ -250,6 +255,41 @@ def test_a_build_between_ordinary_changes_is_found(engine, bulk):
     assert OUTBOX_SNAPSHOT in actions and OUTBOX_SNAPSHOT not in (actions[0], actions[-1])
     with pytest.raises(SnapshotRequired):
         copy.catch_up(session)
+
+
+@CONSTRUCTORS
+@pytest.mark.parametrize('copied', ['before', 'after'])
+def test_a_rebuild_over_an_emptied_outbox_writes_its_row(engine, bulk, copied):
+    """Somebody deleted the outbox's rows with SQL of their own, and a copy was taken
+    ``before`` or ``after`` that. The rebuild must still say that it replaced the index.
+
+    THE LIMIT, pinned: SQLite hands out ids from 1 again, so there a copy from ``before`` is
+    not refused. ``prune_outbox`` keeps the head row for this reason."""
+    store, session = _built(engine)
+    if copied == 'before':
+        copy = _Copy(session)
+    session.execute(delete(DeltaOutbox))
+    session.commit()
+    if copied == 'after':
+        copy = _Copy(session)
+        assert copy.cursor == 0
+    assert copy.reads(session, 'ann')
+    _write(store, 'remove', ANN)
+    session.rollback()
+    rebuild_index(session, 's', index_store_id='x', bulk=bulk)
+
+    assert _actions(session).count(OUTBOX_SNAPSHOT) == 1
+    built_at = session.exec(select(DeltaOutbox.id).where(
+        DeltaOutbox.action == OUTBOX_SNAPSHOT)).one()
+    if copied == 'before' and session.get_bind().dialect.name == 'sqlite':
+        assert built_at == 1 <= copy.cursor, 'SQLite kept the ids: drop THE LIMIT above'
+        copy.catch_up(session)
+        assert copy.pairs != _pairs(session)
+        return
+    with pytest.raises(SnapshotRequired):
+        copy.catch_up(session)
+    copy.snapshot(session)
+    assert copy.pairs == _pairs(session) and not copy.reads(session, 'ann')
 
 
 def test_a_fresh_incremental_build_still_lists_every_pair(engine):
