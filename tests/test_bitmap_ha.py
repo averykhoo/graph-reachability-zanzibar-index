@@ -47,6 +47,18 @@ SQLite has one lock, the database, and a session of ``tests/dbengine.py`` always
          rows out one by one, is red by the lower bound only: assert 100 < 9
     p  a write takes no lock at all -> 7 / 8, the processes among them:
          (sqlite3.OperationalError) database is locked;  BI4: mentions of doc:e is 3, recount is 2
+
+Added when the bitmap lookups, the pages and the grouped build were merged in (same day; the tests
+named, on SQLite / PostgreSQL 16; control ``45 passed`` / ``45 passed``):
+
+    q  a write looks for a graph index BEFORE it takes the lock ->
+       test_a_write_looks_for_a_graph_index_once_it_has_the_lock, 6 / 6: the write goes in beside
+         the index, AssertionError: 2;  on SQLite (sqlite3.OperationalError) database is locked
+    r  ``lookup_page`` is served from a view behind the log -> test_the_first_read_after_a_
+       revocation_has_it, 1 / 1: assert True is False;  the two bitmap lookups -> 2 / 2
+    s  a page does not look at the cursor's generation -> test_rebuilds_under_readers, 1 / 1:
+         assert ['d', 'd'] == ['d', 'e']
+    c  again, with ``group_by``: - / 2, the same deadlock
 """
 # TK-332; docs/tk332-finish-plan-2026-12-23.md D6 and build step 6.
 from __future__ import annotations
@@ -56,6 +68,7 @@ import random
 import sqlite3
 import threading
 import time
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 
 import pytest
@@ -67,23 +80,32 @@ from tests.dbengine import another_engine, rdbms_dsn, shared_engine
 from tests.oracle import Oracle, OracleTuple
 from tests.test_bitmap_read_isolation import (AST, G_VIEWS_D, SCHEMA, U_BLOCKED, U_IN_G,
                                               U_VIEWS_D, X_VIEWS_D, _tuples)
-from zanzibar import (AdmissionRejected, GraphIndexOwnsWrites, IndexStalled, LookupNotFresh,
-                      StaleLookupIds)
-from zanzibar.bitmapengine import BitmapView, BmStore
+from zanzibar import (AdmissionRejected, BitmapIds, GraphIndexOwnsWrites, IndexStalled,
+                      LookupNotFresh, StaleCursor, StaleLookupIds, join_allowed)
+from zanzibar.bitmapengine import BitmapView, BmEntity, BmStore
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import Store, TupleSource, bitmap as bitmap_mod, build_index, save_schema
+from zanzibar.store.apply import ensure_cursor
 from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 from zanzibar.store.models import SchemaRecord, TupleLog
 
 SERVER = bool(rdbms_dsn())
 OK = U_VIEWS_D[:3] + ('ok', 'doc', 'd')
 LOG, TUPLE, VIEW = TupleLog.__table__, RelationTuple.__table__, BmStore.__table__
+ENTITY = BmEntity.__table__
 PARTS = ('subject_predicate', 'subject_type', 'subject_name', 'relation', 'object_type',
          'object_name')
 
 
 def user(name, relation, doc):
     return '...', 'user', name, relation, 'doc', doc
+
+
+def number(name):
+    return zlib.crc32(name.encode())
+
+
+IDS = BitmapIds('crc', lambda names: {n: number(n) for n in names})     # any process's own ids
 
 
 @pytest.fixture
@@ -122,6 +144,13 @@ def right(db, store_id='s'):
         asked = [('...', 'user', u, relation, t, n) for kind, u in sorted(names) if kind == 'user'
                  for t, relation in sorted(AST) for k, n in sorted(names) if k == t]
         assert store.check_many(asked) == [truth.check(*q) for q in asked]
+        docs = sorted(n for t, n in names if t == 'doc')
+        for u in sorted(n for t, n in names if t == 'user'):
+            ask = {'object_type': 'doc', 'relation': 'ok'}
+            want = [d for d in docs if truth.check(*user(u, 'ok', d))]
+            assert sorted(store.lookup_page('...', 'user', u, **ask, limit=99).names) == want
+            assert sorted(store.lookup_bitmap('...', 'user', u, ids=IDS, **ask).bitmap()) == \
+                sorted(map(number, want))
         s.rollback()
         return tuples
 
@@ -243,7 +272,8 @@ def test_a_rebuild_and_a_writer_take_the_two_locks_in_one_order(db, order):
     """The first stops between its two locks. In the other order each would hold one and wait
     for the other's."""
     _lagging(db)
-    acts = [lambda s: BitmapStore(s, 's').rebuild(), _block_u][::1 if 'rebuild' in order else -1]
+    acts = [lambda s: BitmapStore(s, 's').rebuild(group_by={'doc': 'viewer'}),
+            _block_u][::1 if order == 'rebuild first' else -1]
     at = 'FOR UPDATE' if SERVER else f'UPDATE {SchemaRecord.__tablename__} SET created_at'
     *got, waited = race(db, acts[0], at, acts[1])
     built, token = got if order == 'rebuild first' else got[::-1]
@@ -323,6 +353,35 @@ def test_first_opens_of_one_store_take_turns(db, n):
         for t in threads:
             t.join(60)
         assert out == ['ok'] * n
+
+
+@pytest.mark.parametrize('how', ['build_index', 'a first Store open', 'ensure_cursor'])
+@pytest.mark.parametrize('op', ['add', 'remove'])
+def test_a_write_looks_for_a_graph_index_once_it_has_the_lock(db, how, op):
+    """The index's maker has the source lock and has made its cursor, not committed. A write that
+    looked before it waited for the lock would see no index and go in beside it."""
+    with Session(db) as s:
+        token = BitmapStore(s, 's', schema=SCHEMA).add_tuple(*U_VIEWS_D)
+
+    def make(s):
+        if how == 'build_index':
+            build_index(s, 's')
+        elif how == 'ensure_cursor':
+            ensure_cursor(s, 's', 's')
+            s.commit()
+        else:
+            Store(s, 's')
+
+    def write(s):
+        store = BitmapStore(s, 's')
+        return store.add_tuple(*U_BLOCKED) if op == 'add' else store.remove_tuple(*U_VIEWS_D)
+    made, refused, waited = race(db, make, 'INSERT INTO zanzibar_index_cursor ', write)
+    assert isinstance(refused, tuple) and refused[0] == 'GraphIndexOwnsWrites', refused
+    assert (made, waited) == (None, True)
+    with Session(db) as s:
+        assert BitmapStore(s, 's').watermark() == token
+        assert _tuples(s, 's') == {U_VIEWS_D}
+        s.rollback()
 
 
 # --------------------------------------------------------------------------- #
@@ -519,12 +578,37 @@ def _rounds(stop, n, seen):
         i += 1
 
 
+#: Does this surface say that ``u`` has the relation on ``doc:d``?
+SURFACES = {
+    'check': lambda store, r: store.check(*user('u', r, 'd')),
+    'check_many': lambda store, r: store.check_many([user('u', r, 'd')])[0],
+    'lookup': lambda store, r: ('doc', 'd', r) in store.result_keys(store.lookup('user:u')),
+    'expand': lambda store, r: ('user', 'u', '...') in store.expand(r, 'doc:d').keys,
+    'lookup_page': lambda store, r: 'd' in store.lookup_page(
+        'user:u', object_type='doc', relation=r, limit=99).names,
+    'lookup_bitmap': lambda store, r: number('d') in store.lookup_bitmap(
+        'user:u', object_type='doc', relation=r, ids=IDS).bitmap(),
+    'lookup_reverse_bitmap': lambda store, r: number('u') in store.lookup_reverse_bitmap(
+        r, 'doc:d', subject_type='user', ids=IDS).bitmap(),
+}
+
+
 def _asks(store, relation='viewer'):
-    """Does any surface say that ``u`` has ``doc:d``?"""
-    ask = ('...', 'user', 'u', relation, 'doc', 'd')
-    return [store.check(*ask), store.check_many([ask])[0],
-            ('doc', 'd', relation) in store.result_keys(store.lookup('user:u')),
-            ('user', 'u', '...') in store.expand(relation, 'doc:d').keys]
+    return [says(store, relation) for says in SURFACES.values()]
+
+
+@pytest.mark.parametrize('surface', SURFACES)
+def test_the_first_read_after_a_revocation_has_it(db, instance, surface):
+    """Whichever surface it is: the graph ``Store`` took the document back, and nobody has caught
+    the bitmaps up yet."""
+    graph, follower = _pair(instance)
+    says = SURFACES[surface]
+    assert says(follower, 'viewer') is True
+    graph.remove_tuple(*U_VIEWS_D)
+    assert follower.lag() == 1
+    assert says(follower, 'viewer') is False
+    graph.add_tuple(*U_VIEWS_D)
+    assert says(follower, 'viewer') is True
 
 
 def test_readers_beside_a_writer_never_see_an_allow_nobody_gave(db, instance):
@@ -569,11 +653,11 @@ def test_a_follower_is_never_behind_a_revocation_that_was_committed(db, instance
             graph.remove_tuple(*user('u', 'viewer', f'd{i}'))
             taken[0] = i
 
-    def patiently(call, *args):
+    def patiently(call, *args, **kwargs):
         """The moment, not the view: a lock that somebody else had for too long."""
         for _ in range(50):
             try:
-                return call(*args)
+                return call(*args, **kwargs)
             except IndexStalled:
                 raise
             except LookupNotFresh:
@@ -587,6 +671,11 @@ def test_a_follower_is_never_behind_a_revocation_that_was_committed(db, instance
                 if gone is not None:
                     ask = user('u', 'viewer', f'd{gone}')
                     assert patiently(others[k].check, *ask) is False, gone
+                    shape = {'object_type': 'doc', 'relation': 'viewer'}
+                    page = patiently(others[k].lookup_page, 'user:u', limit=99, **shape)
+                    assert f'd{gone}' not in page.names
+                    seen_as = patiently(others[k].lookup_bitmap, 'user:u', ids=IDS, **shape)
+                    assert number(f'd{gone}') not in seen_as.bitmap()
                 assert patiently(others[k].check, *U_VIEWS_D) is True
                 seen[k] += 1
         return work
@@ -614,14 +703,15 @@ def test_rebuilds_under_readers(db, instance):
     names = {('doc', 'd', 'viewer'), ('doc', 'd', 'ok'), ('doc', 'e', 'viewer'),
              ('doc', 'e', 'blocked'), ('group', 'g', 'member')}
     readers = [BitmapStore(instance(), 's') for _ in range(2)]
-    seen = [0, 0]
+    seen, whole = [0, 0], [0, 0]
     held = readers[0].lookup('user:u')
+    shape = {'object_type': 'doc', 'relation': 'viewer'}
 
     def rebuild(stop):
         for i in _rounds(stop, 12, seen):
             # the first name of the order goes, or comes back as the last
             (writer.add_tuple if i % 2 else writer.remove_tuple)(*user('x', 'viewer', 'gone'))
-            writer.rebuild()
+            writer.rebuild(group_by=[None, {'doc': 'viewer'}, {'group': 'member'}][i % 3])
 
     def read(k):
         def work(stop):
@@ -633,9 +723,32 @@ def test_rebuilds_under_readers(db, instance):
                     assert readers[k].result_keys(found) == names
                 except StaleLookupIds:
                     pass                                # rebuilt between the two calls
+                # Our own numbers, joined in a later statement: the same names, or none.
+                ours = readers[k].lookup_bitmap('user:u', **shape)
+                session = readers[k].session
+                rows = session.execute(select(ENTITY.c.name).where(
+                    ENTITY.c.store_id == 's', ENTITY.c.type == 'doc',
+                    join_allowed(ENTITY.c.name, ours, session.get_bind()))).scalars().all()
+                session.rollback()
+                assert sorted(rows) in ([], ['d', 'e'])
+                assert set(readers[k].lookup_bitmap('user:u', ids=IDS, **shape).bitmap()) == {
+                    number('d'), number('e')}
+                listed, cursor = [], None
+                try:
+                    while True:
+                        page = readers[k].lookup_page('user:u', limit=1, cursor=cursor, **shape)
+                        listed += page.names
+                        cursor = page.cursor
+                        if cursor is None:
+                            break
+                    assert sorted(listed) == ['d', 'e']
+                    whole[k] += 1
+                except StaleCursor:
+                    assert listed in (['d'], ['e'])
                 seen[k] += 1
         return work
     _together(rebuild, read(0), read(1))
+    assert all(whole), 'no listing got through'
     with pytest.raises(StaleLookupIds):
         readers[0].result_keys(held)
     right(db)

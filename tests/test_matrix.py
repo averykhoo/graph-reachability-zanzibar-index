@@ -152,17 +152,33 @@ class SetBackend:
 
 class BitmapBackend(_BitmapSide):
     """The bitmap store on a SQLite file. ``ask`` reads a whole grid with ``check_many``, and a
-    random tenth of it again with ``check`` (one query, one snapshot); ``post_op`` audits."""
+    random tenth of it again with ``check`` (one query, one snapshot); ``post_op`` audits.
+
+    ``ask(..., rebuild=True)`` then builds the view again (``BitmapStore.rebuild``), asks the grid
+    once more, and later writes go on from there. In the walks each of the two ``SetOps`` does so
+    at every third step, not the same one: what a build and what single writes leave behind stand
+    side by side.
+
+    Sabotage of the build (2026-12-24, ``BitmapStore.verify`` OFF): it loses the object side ->
+    ``15 failed, 3 passed``, ``bitmap:py q=('...', 'user', 'u1', 'viewer', 'folder', 'f1'): True
+    before a rebuild, False after it``; it loses the last member of every group of two or more ->
+    ``3 failed, 15 passed``, ``accept/reject disagreement on remove ('...', 'user', 'u1',
+    'member', 'group', 'g1'): {'graph': True, ... 'bitmap:py': True, 'bitmap:roaring': False}``."""
 
     def __init__(self, schema, object_wc, ops):
         super().__init__(schema, object_wc, ops, file=True)
         self._rng = random.Random(0)
 
-    def ask(self, grid) -> dict:
+    def ask(self, grid, rebuild=False) -> dict:
         answers = dict(zip(grid, self.check_many(grid), strict=True))
         for q in self._rng.sample(grid, max(1, len(grid) // 10)):
             got = self.check(q)
             assert got == answers[q], f'{self.name} q={q} check={got} check_many={answers[q]}'
+        if rebuild:
+            self.store.rebuild()
+            for q, got in zip(grid, self.check_many(grid), strict=True):
+                assert got == answers[q], (f'{self.name} q={q}: {answers[q]} before a rebuild, '
+                                           f'{got} after it')
         return answers
 
 
@@ -263,7 +279,7 @@ def test_matrix_4way_union_wildcard(load_fga_schema, seed):
     rng = random.Random(seed)
     present, history = set(), []
 
-    for _ in range(14):
+    for step in range(14):
         if not present or rng.random() < 0.6:
             cands = [r for r in pool if r not in present]
             op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
@@ -277,7 +293,7 @@ def test_matrix_4way_union_wildcard(load_fga_schema, seed):
 
         oracle.bind(present)
         all_backends = [graph, connected, oracle] + set_backends
-        asked = [(b.name, b.ask(grid)) for b in bitmaps]
+        asked = [(b.name, b.ask(grid, step % 3 == i)) for i, b in enumerate(bitmaps)]
         for q in grid:
             answers = {b.name: b.check(q) for b in all_backends}
             answers.update((name, got[q]) for name, got in asked)
@@ -379,7 +395,7 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
     rng = random.Random(seed)
     present, history = set(), []
 
-    for _ in range(16):
+    for step in range(16):
         if not present or rng.random() < 0.6:
             cands = [r for r in pool if r not in present]
             op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
@@ -393,7 +409,7 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
 
         oracle.bind(present)
         all_backends = [graph, connected, oracle] + set_backends
-        asked = [(b.name, b.ask(declared)) for b in bitmaps]
+        asked = [(b.name, b.ask(declared, step % 3 == i)) for i, b in enumerate(bitmaps)]
         for q in grid:
             if (q[4], q[3]) in graph.ruleset.compiled.leaf_families:
                 # TK185 step 4 (DEC-16, owner 2026-11-01): a leaf target is undeclared, so
@@ -475,7 +491,7 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
     present, history = set(), []
 
     with record_middle_syncs(graph.widx) as rec:
-        for _ in range(14):
+        for step in range(14):
             if not present or rng.random() < 0.55:
                 cands = [r for r in pool if r not in present]
                 op, raw = ('add', rng.choice(cands)) if cands \
@@ -490,7 +506,7 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
 
             oracle.bind(present)
             all_backends = [graph, connected, oracle] + set_backends
-            asked = [(b.name, b.ask(grid)) for b in bitmaps]
+            asked = [(b.name, b.ask(grid, step % 3 == i)) for i, b in enumerate(bitmaps)]
             for q in grid:
                 answers = {b.name: b.check(q) for b in all_backends}
                 answers.update((name, got[q]) for name, got in asked)
@@ -507,6 +523,57 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
 
     for b in [graph, connected] + set_backends + bitmaps:
         b.close()
+
+
+def test_matrix_star_parents(load_fga_schema):
+    """``folder:*`` as the parent of a doc, dense enough that it DECIDES answers: whoever views
+    any stored folder views the doc, until the grant, or the star, is gone. The random walks above
+    never hold it: 0 of the 42 states of the crossable seeds (counted 2026-12-24).
+
+    Sabotage (2026-12-24, ``BitmapStore.verify`` OFF, every other test here green): a star parent
+    stands for nobody in the bitmap store -> ``AssertionError: (2, 'add', ('...', 'user', '*',
+    'viewer', 'folder', 'f2'), ('...', 'user', 'u1', 'viewer', 'doc', 'd1'), {'graph': Tru...``"""
+    schema = load_fga_schema('owc_star_ttu.fga')
+    graph = GraphBackend(schema, CROSSABLE_WC)
+    connected = ConnectedBackend(schema, CROSSABLE_WC)
+    sets = [SetBackend(schema, CROSSABLE_WC, ops) for ops in ALL_SETOPS]
+    oracle = OracleBackend(schema)
+    bitmaps = [BitmapBackend(schema, CROSSABLE_WC, ops) for ops in ALL_SETOPS]
+    mb = MultiBackend([graph, connected] + sets + bitmaps, decider=graph)
+    star = ('...', 'folder', '*', 'parent', 'doc', 'd1')
+    pool = [star, ('...', 'folder', 'f1', 'parent', 'doc', 'd2'),
+            ('...', 'folder', 'f1', 'parent', 'folder', 'f2'),
+            ('...', 'user', 'u1', 'viewer', 'folder', 'f1'),
+            ('...', 'user', '*', 'viewer', 'folder', 'f2'),
+            ('member', 'group', 'g1', 'viewer', 'folder', 'f2'),
+            ('...', 'user', 'u1', 'member', 'group', 'g1'),
+            ('...', 'user', 'u2', 'editor', 'folder', 'f1')]
+    grid = [(*s, 'viewer', *o) for s in [
+        ('...', 'user', 'u1'), ('...', 'user', 'ghostU'), ('...', 'user', '*'),
+        ('member', 'group', 'g1'), ('viewer', 'folder', 'f1'), ('viewer', 'folder', 'ghostF')]
+        for o in [('doc', 'd1'), ('doc', 'd2'), ('doc', 'ghostD'), ('folder', 'f2')]]
+    rng = random.Random(0)
+    present, by_star, given, taken = set(), set(), 0, 0
+    for step in range(30):
+        # The star is there two thirds of the time; the rest goes in and out.
+        raw = star if step % 10 in (1, 8) else rng.choice(pool[1:])
+        op = 'remove' if raw in present else 'add'
+        assert mb.apply(raw, op), (op, raw)
+        (present.add if op == 'add' else present.discard)(raw)
+        oracle.bind(present)
+        asked = [(b.name, b.ask(grid, step % 3 == i)) for i, b in enumerate(bitmaps)]
+        for q in grid:
+            answers = {b.name: b.check(q) for b in [graph, connected, oracle] + sets}
+            answers.update((name, got[q]) for name, got in asked)
+            assert len(set(answers.values())) == 1, (step, op, raw, q, answers, sorted(present))
+        without = Oracle(schema, [OracleTuple(*r) for r in present if r != star])
+        now = {q for q in grid if asked[0][1][q] and not without.check(*q)}
+        given, taken = given + len(now), taken + len(by_star - now)
+        by_star = now
+    assert given >= 20 and taken >= 5, f'the star decided {given} answers and lost {taken}'
+    for b in [graph, connected] + sets + bitmaps:
+        b.close()
+
 
 # ---------------------------------------------------------------------------
 # De Morgan equivalence (§7.3): the property the retired xfail was gesturing at
@@ -626,7 +693,7 @@ def test_demorgan_oracle_equals_setengine_equals_graph(load_fga_schema, fixture,
 
         objects = ['dc1', 'ghost', '*', 'r1', 'c1', 'at1']
         asked = bitmap.ask([(*subject, rel, ot, on) for (ot, rel) in rels
-                            for subject in subjects for on in objects])
+                            for subject in subjects for on in objects], rebuild=True)
         for (ot, rel) in rels:
             for (sp, st, sn) in subjects:
                 for on in objects:

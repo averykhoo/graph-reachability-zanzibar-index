@@ -49,6 +49,14 @@ Sabotage (2026-12-24; one edit at a time in a copy of the tree, on SQLite; contr
        tuple and refuses it with the same words. The refusal stays: it costs nothing there.
     q  ``[user:*]`` counts as something to group by -> 1 red: DID NOT RAISE ValueError
     r  ``mentions`` written in the new order, names in the old -> 6 red: BI4: mentions of page:a is 3, recount is 2
+
+Three more, the same on SQLite and PostgreSQL 16 (control ``24 passed``), 1 red each:
+
+    s  a grant on ``page:*`` is not left out of the extra read ->
+         RuntimeError: the tuples of store 's0' changed while its bitmap view was built
+    t  the extra read sees every store -> assert ['p1', 'p3', ...', 'p4', 'p6'] == ['p6', 'p1', ...
+    u  groups of every type are numbered from 0 ->
+         AssertionError: assert ['t0', 'o0', ...0', 'o0', ...] == ['t0', 't1', 'o0', 'o1']
 """
 # TK-332; docs/tk332-finish-plan-2026-12-23.md D10 and build step 8, and the update on M-P in
 # docs/roaring-build-plan-2026-12-23.md.
@@ -112,11 +120,11 @@ def db(tmp_path):
     made.dispose()
 
 
-def fill(db, schema, raws, store_id='s', **options):
+def fill(db, schema, raws, store_id='s', shapes=frozenset(), **options):
     """A store with these tuples and a view built over them."""
     with Session(db) as s, warnings.catch_warnings():
         warnings.simplefilter('ignore')                         # UnprovenExtensionWarning
-        save_schema(s, store_id, schema)
+        save_schema(s, store_id, schema, shapes)
         rows = (dict(zip(FIELDS, raw, strict=True), store_id=store_id, created_at=0)
                 for raw in raws)
         while batch := list(itertools.islice(rows, 5000)):
@@ -268,6 +276,81 @@ type page
     with opened(db) as store:
         assert store.verify() > 0
         assert store.check('user:u', 'near', 'page:two') is True
+
+
+def test_a_grant_on_every_object_puts_no_object_anywhere(db):
+    """``page:*`` is no page, so what is stored on it, in the relation of the group, of the tree or
+    of ``apart``, orders nothing and is no reason to refuse the build."""
+    schema = '''
+type user
+type space
+  relations
+    define viewer: [user]
+type page
+  relations
+    define space: [space]
+    define parent: [page]
+    define listed: [user]
+    define can_view: listed or viewer from space or can_view from parent
+'''
+    assert BitmapSchema(schema).order() == {
+        'page': Order('space', 'parent', frozenset({'listed'}))}
+    raws = [*on('p1', 'space', 'space:B'), *on('p2', 'space', 'space:A'),
+            *on('p3', 'space', 'space:B'),
+            *on('p4', 'parent', 'page:p1'), *on('p5', 'parent', 'page:p1')]
+    stars = [*on('*', 'space', 'space:A'), *on('*', 'listed', 'user:u'),
+             *on('*', 'parent', 'page:p2')]
+    fill(db, schema, raws)
+    want = line(db, 'page')
+    assert want == ['p1', 'p3', 'p4', 'p5', 'p2']
+    for k, star in enumerate(stars):
+        fill(db, schema, [star, *raws, *on('A', 'viewer', 'user:u', 'space')], f's{k}',
+             frozenset({('page', star[3])}))
+        got = line(db, 'page', f's{k}')
+        # Its space is mentioned first, by the star, so the pages of that space are.
+        assert got == (['p2', 'p1', 'p3', 'p4', 'p5'] if star[3] == 'space' else want), star
+        with opened(db, f's{k}') as store:
+            assert store.verify() > 0
+            assert store.check(*star[:5], 'p3') is store.check(*star[:5], 'ghost') is True
+
+
+def test_another_store_with_the_same_names_changes_nothing(db):
+    """Its tuples came first and put every page elsewhere."""
+    mine = [*on('p1', 'space', 'space:B'), *on('p2', 'space', 'space:A'),
+            *on('p3', 'space', 'space:B'), *on('p4', 'space', 'space:A'),
+            *on('p5', 'parent', 'page:p1'), *on('p6', 'listed', 'user:u')]
+    theirs = [*on('p1 p4 p6', 'space', 'space:A'), *on('p2 p3', 'space', 'space:B'),
+              *on('p5', 'parent', 'page:p2'), *on('p1', 'listed', 'user:u')]
+    fill(db, WIKI, mine, 'alone')
+    want = line(db, 'page', 'alone')
+    assert want == ['p6', 'p1', 'p3', 'p5', 'p2', 'p4']
+    fill(db, WIKI, theirs, 'before')
+    fill(db, WIKI, mine)
+    assert line(db, 'page') == want
+    assert line(db, 'page', 'before') != want
+
+
+def test_groups_of_two_types_are_not_mixed(db):
+    """``team:t0`` and ``org:o0`` both have the number 0, as ``t1`` and ``o1`` both have 1."""
+    schema = '''
+type user
+type team
+  relations
+    define seen: [user]
+type org
+  relations
+    define seen: [user]
+type doc
+  relations
+    define in: [team, org]
+    define seen: seen from in
+'''
+    raws = [(E, of, f'{of[0]}{i % 2}', 'in', 'doc', f'd{i}{of[0]}')
+            for i in range(8) for of in ('team', 'org')]
+    fill(db, schema, raws)
+    of = {o: s for _, _, s, _, _, o in raws}
+    assert [k for k, _ in itertools.groupby(of[d] for d in line(db, 'doc'))] == [
+        't0', 't1', 'o0', 'o1']
 
 
 # --------------------------------------------------------------------------- #
