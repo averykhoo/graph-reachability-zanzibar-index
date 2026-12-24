@@ -36,6 +36,7 @@ Exception
 │   │   └── IndexResourceLimit
 │   │       ├── ClosureFanoutExceeded
 │   │       └── PathCountExceeded
+│   ├── StaleCursor                  [ValueError]
 │   ├── MissingDeltaProcessor        [ValueError]
 │   ├── IndexExists                  [ValueError]
 │   ├── StoreNotFound                [KeyError]
@@ -113,6 +114,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
 | {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session was cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`. Nothing of it is stored. Call `session.rollback()` and make the write again. A `Store` rolls its own interrupted writes back by itself. |
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a store kept as bitmaps in the database (not part of a release yet) is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. |
+| {py:exc}`~zanzibar.StaleCursor` | the next page of a listing is asked of a store kept as bitmaps in the database (not part of a release yet), and that store was rebuilt since the page before. Start the listing again, without a cursor. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
@@ -506,6 +508,19 @@ print(missing_id)  # -> 'no-such-store'
       :type: str
 
       The graph index that follows it.
+
+.. py:exception:: zanzibar.StaleCursor
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`ValueError`
+
+   A store kept as bitmaps in the database, which is not part of a release yet, was asked
+   for the next page of a listing with a cursor from before a rebuild. The rebuild changed
+   the order of the listing. Start it again, without a cursor.
+
+   .. py:attribute:: store_id
+      :type: str
+
+      The store that was rebuilt.
 
 .. py:exception:: zanzibar.SetEngineStateLost
 
