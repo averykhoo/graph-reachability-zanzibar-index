@@ -3,12 +3,14 @@ type: Task
 id: TK-345
 title: 'Graph index closure as counting bitmaps: measure rows and bytes per write'
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-23a
 created: 2026-12-23
 moved: 2026-12-23a
 updated: 2026-12-23a
+status: deprecated
+closed: 2026-12-23a
 ---
 
 Would the graph index scale further if its path counts lived in roaring bitmaps instead of one row per link?
@@ -36,3 +38,4 @@ Owner, 2026-12-23 (verbatim): "Is there any data type like a roaring bit counter
 - 2026-12-23a (claude-code/cloud): Id layout, discussed with the owner 2026-12-23 (verbatim: "So we need IP addresses and defrag"). All REASONED, nothing run. (1) Reserve an aligned power-of-two id range per grouping object (project, space), sized to it, another range when full; the range is a HINT only, no answer depends on it. (2) No renumbering in place; defrag is a full rebuild with a new ordinal generation (BitmapEngine.rebuild() already re-allots ids, without grouping), added only if measured decay is worth it. (3) Never reuse an id within a generation: a leftover bit would grant access to the new entity. (4) One bitmap per count digit, separate rows per block. Also to measure in step 1: space lost to scattering as documents move and ranges spill. Split: counts are for the graph index (this task); the id ranges and the rebuild serve the roaring engine too (TK-332).
 - 2026-12-23a (claude-code/cloud): Owner 2026-12-23: finish the roaring engine and index after 0.1.4 is pushed (DEC-43 amendment 2026-12-23). Design round started by workflow, read-only.
 - 2026-12-23a (claude-code/cloud): Design finished for the engine and the index, attacked by two other agents (24 findings, 10 of them on stale or wrong answers or on tests that would prove nothing), all reconciled. Order, ownership and measurements: docs/roaring-build-plan-2026-12-23.md. Nothing built. Builds start after 0.1.4 is pushed (TK-347). Next: S1 and C1, the TK-333 probe at f=1.0 on the idle machine, then S2.
+- 2026-12-23a (claude-code/cloud): closed: NO-GO, measured by stage C1 (docs/tk345-closure-blobs-2026-12-23.md): the best routine write packs 2.83 closure rows per blob where 10 were needed, changed bytes and statements outside the closure fail too. Nothing from I-plan section 4.3 is built.

@@ -1,5 +1,7 @@
 # Counting bitmaps for the graph index closure: the count and the verdict (TK-345, stage C1)
 
+FROZEN 2026-12-24 (session 2026-12-23a): TK-345 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, opened 2026-12-23. Row: `TK-345`. Freeze when it closes. Corrections are appended dated at the top.
 > Design and thresholds: `docs/tk335-roaring-index-plan-2026-12-23.md` section 4.2, not changed after a number was seen.
 > Script: `benchmarks/tk345_closure_blobs.py`; its controls: `tests/test_tk345_closure_blobs.py`. Counts and bytes only, no times.
