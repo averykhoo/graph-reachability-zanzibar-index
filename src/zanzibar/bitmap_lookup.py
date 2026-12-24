@@ -229,8 +229,11 @@ class BitmapLookup:
     * ``unmapped``: allowed names that have no id. They are missing from ``ids``, so unless
       ``covers_all`` is set, a filter made from this answer LEAVES THEIR ROWS OUT without a
       word: the subject may see them and does not. Look at it before you trust the answer to
-      be complete. Your own ids: give the names one. Library ordinals: open the ``Store``
-      again, which numbers every name in its index.
+      be complete. Your own ids: give the names one. Library ordinals: a name gets its number
+      when the store applies a tuple that mentions it, so run ``catch_up()`` on a store that
+      is behind its log. A ``Store`` written to by a version without these numbers: open it
+      again, which numbers every name in its index. What is left is a userset's own object
+      that no tuple mentions (``group:g`` for ``group:g#member``): allow its row by hand.
     * ``space``: the name of your id space, or ``None`` for library ordinals.
     * ``scope``: for library ordinals, the map, store, type and generation they belong to;
       otherwise ``None``.
@@ -338,9 +341,11 @@ def resolve_lookup(names: Iterable[str], source: IdSource, codec: Codec, *,
                     'allow it. ' + (
                         'Give it an id, or remove the tuples that mention it'
                         if resolved.scope is None else
-                        "The ids are the library's own numbers: open the Store again on a "
-                        'connection that can write, which gives every name in its index a '
-                        'number'))
+                        "The ids are the library's own numbers, given when a tuple that "
+                        'mentions the name is applied. If the store is behind its log (a Store '
+                        'with sync=False), run catch_up() on it. If it is not, an older version '
+                        'of this library wrote the name: open the Store again on a connection '
+                        'that can write, which gives every name in its index a number'))
             unmapped.append(name)
             continue
         number = _checked_id(value, name)

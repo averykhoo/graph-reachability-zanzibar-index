@@ -37,6 +37,7 @@ _LAZY = {
     'SchemaError': 'zanzibar.schema.errors',
     'InterruptedWrite': 'zanzibar.schema.errors',
     'GraphIndexOwnsWrites': 'zanzibar.schema.errors',
+    'StaleCursor': 'zanzibar.schema.errors',
     'ShapeNoLongerAccepted': 'zanzibar.schema.errors',
     'AdmissionRejected': 'zanzibar.schema.errors',
     'IndexResourceLimit': 'zanzibar.schema.errors',
@@ -105,7 +106,7 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
                                         GraphIndexOwnsWrites, IndexResourceLimit,
                                         InterruptedWrite, PathCountExceeded,
                                         PersistedSchemaRefused, SchemaError,
-                                        SchemaMismatch, ShapeNoLongerAccepted,
+                                        SchemaMismatch, ShapeNoLongerAccepted, StaleCursor,
                                         UndeclaredTypeOrRelation, UnprovenSchemaRefused,
                                         UnsupportedByGraphIndex, ZanzibarError)
     from zanzibar.schema.tuplestr import MalformedTupleString

@@ -1,6 +1,6 @@
 """
 ParityEngine (boolean spec §8.4): one façade over oracle + set engine (both SetOps) +
-graph backend simultaneously, asserting semantic lockstep after every operation.
+graph backend + bitmap store simultaneously, asserting semantic lockstep after every operation.
 
 Per op:
   * identical accept/reject on every stateful backend (same error family:
@@ -22,6 +22,13 @@ runs the I9 fixpoint audit). A schema the graph refuses -- decision-15 scope, cy
 derived dependencies -- is refused by ParityEngine too (TK-320: both backends refuse the
 same schemas; there is no 3-way degrade).
 
+The bitmap store (``_BitmapSide``, TK-332 stage E5, 2026-12-24) is a further independent side:
+its own admission, its own evaluators, stored bitmaps only. It takes part in every rule above. Its
+grid goes through ONE ``check_many`` (a snapshot of its own), plus the op's own tuple and a random
+tenth through ``check``; it refuses undeclared reads like the set engines; and after every op it
+runs its own audit, ``BitmapStore.verify``. What proves that the GRID reads the stored bitmaps,
+without that audit: ``tests/test_matrix.py::test_the_parity_grid_reads_the_stored_bitmaps``.
+
 Paranoia mode (spec §8.1) defaults ON: the graph store gets pre/post-commit invariant
 checking (zanzibar.graphindex.invariants.install_paranoia) plus the per-op I12 snapshots here.
 """
@@ -29,9 +36,12 @@ checking (zanzibar.graphindex.invariants.install_paranoia) plus the per-op I12 s
 from __future__ import annotations
 
 import random
+import tempfile
 from types import EllipsisType
 from collections import Counter
 
+from sqlalchemy import event
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from zanzibar import UndeclaredTypeOrRelation
@@ -39,6 +49,10 @@ from zanzibar.schema import AdmissionRejected
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.setengine import SetEngine, ALL_SETOPS
 from zanzibar.setengine.models import RelationTuple
+from zanzibar.setengine.setops import DEFAULT_SETOPS
+from zanzibar.bitmapengine.models import BmEntity, BmObj, BmStore, BmSubj
+from zanzibar.store.bitmap import BitmapStore
+from zanzibar.store.models import TupleLog
 from zanzibar.schema import (Entity, RelationalTriple, parse_openfga_schema,
                                parse_schema_ast, _iter_directs)
 from tests.oracle import Oracle, OracleTuple
@@ -140,6 +154,72 @@ class _SetSide:
         self.session.close()
 
 
+def _file_session() -> tuple[Session, tempfile.TemporaryDirectory]:
+    """A session on a new SQLite FILE in WAL mode, and its directory (clean it up last). There a
+    ``BitmapStore`` read has a connection and a snapshot of its own; in memory it has neither."""
+    where = tempfile.TemporaryDirectory(prefix='bm-side-')
+    engine = create_engine(f'sqlite:///{where.name}/side.db')
+
+    @event.listens_for(engine, 'connect')
+    def _pragmas(connection, _record):
+        connection.execute('PRAGMA journal_mode=WAL')
+        connection.execute('PRAGMA synchronous=OFF')        # no test here loses power
+    SQLModel.metadata.create_all(engine)
+    return Session(engine), where
+
+
+class _BitmapSide:
+    """The bitmap store, through its front door ``BitmapStore`` (TK-332). ``file``: on a SQLite
+    file instead of in memory."""
+    STORE_ID = 'bm'
+
+    def __init__(self, schema: str, object_wc, ops=DEFAULT_SETOPS, *, file: bool = False):
+        self.name = f'bitmap:{ops.name}'
+        self._where = None
+        if file:
+            self.session, self._where = _file_session()
+        else:
+            self.session = _fresh_session()
+        self.store = BitmapStore(self.session, self.STORE_ID, schema=schema,
+                                 object_wildcard_shapes=object_wc, ops=ops)
+
+    def apply(self, raw: RawTuple, op: str) -> bool:
+        before = self.store.watermark()
+        try:
+            token = (self.store.add_tuple if op == 'add' else self.store.remove_tuple)(*raw)
+        except AdmissionRejected:
+            return False                    # the store has rolled back
+        assert token >= before
+        return True
+
+    def check(self, q) -> bool:
+        return self.store.check(*q)
+
+    def check_many(self, requests) -> list[bool]:
+        return self.store.check_many(requests)
+
+    def snapshot(self) -> Counter:
+        """Every row there is: tuples, log and view, the view's stamp and ordinals included."""
+        rows: Counter = Counter()
+        for model in (RelationTuple, TupleLog, BmStore, BmEntity, BmSubj, BmObj):
+            table = model.__table__
+            rows.update((table.name, *row) for row in self.session.execute(
+                sa_select(table).where(table.c.store_id == self.STORE_ID)))
+        self.session.rollback()
+        return rows
+
+    def post_op(self) -> None:
+        # The lag before any other read: an untokened one would catch the view up.
+        assert self.store.lag() == 0, f'{self.name}: the view is behind its own write'
+        self.store.verify()
+
+    def close(self) -> None:
+        self.session.close()
+        if self._where is not None:
+            self.session.get_bind().dispose()
+            self._where.cleanup()
+
+
 class ParityEngine:
     """The default integration engine (spec §8.4): all backends in lockstep."""
 
@@ -171,7 +251,12 @@ class ParityEngine:
         self.graph_drop_reason: str | None = None
 
         self.set_sides = [_SetSide(schema, object_wildcard_shapes, ops) for ops in ALL_SETOPS]
-        self.stateful = ([self.graph] if self.graph else []) + self.set_sides
+        self.bitmap = _BitmapSide(schema, object_wildcard_shapes)
+        self.stateful = ([self.graph] if self.graph else []) + self.set_sides + [self.bitmap]
+        #: the sides that REFUSE a read of an undeclared type or relation
+        self.strict_sides = self.set_sides + [self.bitmap]
+        # its own stream: drawing from ``_rng`` would move every sampled grid
+        self._bitmap_rng = random.Random(f'bitmap {seed}')
 
         # BL-2: compiled leaf-predicate families ((object_type, '<rel>.<idx>')) and
         # derived families join the query grid (see `_grid`). Read off the facade's
@@ -202,7 +287,7 @@ class ParityEngine:
 
     def check(self, *q) -> bool:
         """Unanimous check across every backend + the oracle. A read naming an undeclared
-        type or relation is refused by the set engines (``UndeclaredTypeOrRelation``,
+        type or relation is refused by the set engines and the bitmap store (``UndeclaredTypeOrRelation``,
         raised from here too); the lenient graph index and the oracle must still agree."""
         if self._undeclared(q):
             answers = {'oracle': self._oracle().check(*q)}
@@ -224,7 +309,7 @@ class ParityEngine:
         reqs = [tuple(q) for q in requests]
         expected = [self.check(*q) for q in reqs]
         for b in self.stateful:
-            got = (b.widx if b is self.graph else b.se).check_many(reqs)
+            got = (b.widx if b is self.graph else b if b is self.bitmap else b.se).check_many(reqs)
             assert got == expected, f'check_many disagreement on {b.name}: {got} != {expected}'
         return expected
 
@@ -287,9 +372,9 @@ class ParityEngine:
                 or (sp not in (None, '...') and (st, sp) not in self.ast))
 
     def _assert_refused(self, q, context: str) -> None:
-        """Every set side refuses the undeclared read ``q``, with one message."""
+        """Every strict side refuses the undeclared read ``q``, with one message."""
         messages = set()
-        for b in self.set_sides:
+        for b in self.strict_sides:
             try:
                 got = b.check(q)
             except UndeclaredTypeOrRelation as e:
@@ -297,7 +382,7 @@ class ParityEngine:
                 continue
             raise AssertionError(f'{b.name} answered {got} to the undeclared read {q} after '
                                  f'{context}; it must raise UndeclaredTypeOrRelation')
-        assert len(messages) == 1, f'set sides refuse {q} differently: {messages}'
+        assert len(messages) == 1, f'the strict sides refuse {q} differently: {messages}'
 
     def _note_names(self, raw: RawTuple) -> None:
         _, s_type, s_name, _, o_type, o_name = raw
@@ -480,18 +565,28 @@ class ParityEngine:
         # `_grid`. Fail instead of passing silently.
         assert grid, (f'parity grid is EMPTY after {context}: nothing was '
                       f'compared, so this check passed vacuously')
+        declared = [q for q in grid if not self._undeclared(q)]
+        batch = dict(zip(declared, self.bitmap.check_many(declared), strict=True)) \
+            if declared else {}
+        single = {q for q in declared if q == last or self._bitmap_rng.random() < 0.1}
         for q in grid:
             expected = oracle.check(*q)
             # TK185 step 4 (DEC-16, owner 2026-11-01): a read naming an undeclared relation
             # (the BL-2 leaf targets `viewer.0`, the `.zz-junk` control) is REFUSED by the set
             # engine. The cell stays in the grid: the graph index is lenient and must still
-            # answer as the oracle does (the BL-2 fence), and every set side must refuse it.
+            # answer as the oracle does (the BL-2 fence), and every strict side must refuse it.
             undeclared = self._undeclared(q)
             if undeclared:
                 self._assert_refused(q, context)
             for b in self.stateful:
                 if undeclared and b is not self.graph:
                     continue
+                if b is self.bitmap:
+                    assert batch[q] == expected, (
+                        f'check parity broken after {context}: q={q} '
+                        f'{b.name} check_many={batch[q]} oracle={expected}')
+                    if q not in single:
+                        continue
                 got = b.check(q)
                 assert got == expected, (
                     f'check parity broken after {context}: q={q} '

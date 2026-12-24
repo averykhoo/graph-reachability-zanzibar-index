@@ -87,6 +87,22 @@ class GraphIndexOwnsWrites(ZanzibarError, RuntimeError):
         return type(self), (self.store_id, self.index_store_id)
 
 
+class StaleCursor(ZanzibarError, ValueError):
+    """``BitmapStore.lookup_page`` got a cursor from before the store was rebuilt. A rebuild
+    numbers the objects afresh, so the cursor no longer says which of them were listed already.
+
+    Start the listing again, without a cursor. ``store_id`` is the store."""
+    # Provenance: TK-332, docs/tk332-finish-plan-2026-12-23.md D14.
+
+    def __init__(self, store_id: str):
+        self.store_id = store_id
+        super().__init__(f'store {store_id!r} was rebuilt since this cursor was made, and lists '
+                         f'its objects in another order now. Start again without a cursor')
+
+    def __reduce__(self):
+        return type(self), (self.store_id,)
+
+
 class SchemaError(ZanzibarError, ValueError):
     """A schema text (DSL or OpenFGA JSON) was refused by the parser.
 

@@ -25,16 +25,35 @@ bitmaps (the ``zanzibar_bm_*`` tables) are a VIEW of them that knows its place i
 With a graph index on the id, that ``Store`` does the writing and this class follows:
 ``GraphIndexOwnsWrites``.
 
+``lookup_bitmap`` and ``lookup_reverse_bitmap`` give an answer as one compressed set of integers
+instead of names. To show only the rows a user may see, with your rows keyed by the names your
+tuples use::
+
+    seen = store.lookup_bitmap("user:alice", object_type="ticket", relation="can_view")
+    allowed = join_allowed(Ticket.key, seen, session.get_bind())        # zanzibar.join_allowed
+    newest = select(Ticket).where(allowed).order_by(Ticket.created.desc()).limit(50)
+    rows = session.exec(newest).all()
+    still = store.check_many([("user:alice", "can_view", f"ticket:{t.key}") for t in rows])
+    rows = [t for t, ok in zip(rows, still) if ok]
+
+The last two lines are the recipe for a revoke made since the lookup: ask again for the few rows
+you are about to show. ``lookup_page`` lists the names themselves, a page at a time.
+
 Importing this module registers four more tables; run ``SQLModel.metadata.create_all`` after it.
 On SQLite use WAL mode: without it a writer waits for every read to end.
 """
-# Provenance: TK-332; docs/tk332-finish-plan-2026-12-23.md D1 to D7 (build step 4).
+# Provenance: TK-332; docs/tk332-finish-plan-2026-12-23.md D1 to D7 (build step 4), D11 to D14
+# (step 7). That step's answer cache is not built: docs/roaring-build-plan-2026-12-23.md, the
+# update on M-G.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import hashlib
+import json
+import re
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any, TypeVar, cast
+from typing import Any, NamedTuple, TypeVar, cast
 
 from sqlalchemy import delete, func, literal
 from sqlalchemy import select as sa_select
@@ -44,12 +63,16 @@ from sqlmodel import Session
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned, settle, standing
-from zanzibar.bitmapengine import BitmapEngine, BitmapSchema, BitmapView, Header
+from zanzibar.bitmap_lookup import (BitmapLookup, IdMapTable, IdSource, OrdinalScope,
+                                    require_id_source, resolve_lookup)
+from zanzibar.bitmapengine import (VIRTUAL, BitmapEngine, BitmapSchema, BitmapView, BmEntity,
+                                   BmStore, Header)
 from zanzibar.bitmapengine.engine import BitmapLookupResult
 from zanzibar.graphindex.core import is_read_only, is_sqlite, side_session
-from zanzibar.schema import RuleSet, validate_store_id
-from zanzibar.schema.argcheck import require_shapes
-from zanzibar.schema.errors import AdmissionRejected, GraphIndexOwnsWrites, reject_ellipsis_predicate
+from zanzibar.schema import RuleSet, norm_pred, validate_store_id
+from zanzibar.schema.argcheck import require_shapes, require_str
+from zanzibar.schema.errors import (AdmissionRejected, GraphIndexOwnsWrites, StaleCursor,
+                                    reject_ellipsis_predicate)
 from zanzibar.schema.readcheck import (refuse_undeclared_filter, refuse_undeclared_object,
                                        refuse_undeclared_subject)
 from zanzibar.schema.syntax import tuple_text
@@ -69,11 +92,12 @@ from .source import (WatermarkGap, _require_clean_session, assert_read_isolation
                      log_gap, log_rows, log_watermark, refuse_foreign_token, snapshot_read,
                      token_diagnosis, validate_token)
 
-__all__ = ['BitmapStore', 'build_bitmap_view']
+__all__ = ['BitmapStore', 'LookupPage', 'build_bitmap_view']
 
 T = TypeVar('T')
 
 _LOG_CHUNK = 1000                       # log rows read at a time while catching up
+_AUDIT_TRIES = 20                       # how often ``verify`` looks for a moment without a lag
 
 
 def _table(model) -> Any:
@@ -81,6 +105,12 @@ def _table(model) -> Any:
 
 
 _LOG, _TUPLE, _CURSOR = _table(TupleLog), _table(RelationTuple), _table(IndexCursor)
+
+#: What the integers of a ``BitmapLookup`` made here mean. ``BmEntity`` says how the map's
+#: contract is kept.
+_ID_MAP = IdMapTable(_table(BmEntity), _table(BmStore))
+
+_CURSOR_FORM = re.compile('1[.]([0-9a-f]{1,16})[.]([0-9a-f]{1,8})[.]([0-9a-f]{16})')
 
 
 def _log_head(store_id: str) -> Any:
@@ -112,8 +142,53 @@ def _require_count(name: str, value: object) -> None:
         raise ValueError(f'{name} must be an int >= 1, got {value}')
 
 
+def _require_group_by(value: object) -> None:
+    if value is not None and not (isinstance(value, Mapping) and all(
+            isinstance(part, str) for pair in value.items() for part in pair)):
+        raise TypeError(f"group_by must be None or a dict of type to relation, like "
+                        f"{{'ticket': 'project'}}, got {value!r}")
+
+
+class _Shape(NamedTuple):
+    """What a subject has of one shape, or who has a relation in one shape, in ordinals."""
+    covers_all: bool
+    listed: Any
+    excluded: Any       # under ``covers_all``
+    own: str            # the name ``VIRTUAL`` stands for
+
+
+class LookupPage(NamedTuple):
+    """One page of ``BitmapStore.lookup_page``.
+
+    * ``names``: the names of the objects, without their type.
+    * ``cursor``: pass it to the next call; ``None`` when this was the last page.
+    * ``covers_all``: the subject has the relation on EVERY object of the type, through a grant
+      on ``type:*``. The pages then list only the objects that some tuple mentions.
+    * ``watermark``: the log id this page reflects. Another page can reflect a later one."""
+    names: tuple[str, ...]
+    cursor: str | None
+    covers_all: bool
+    watermark: int
+
+
+def _read_cursor(cursor: str | None, question: str) -> tuple[int | None, int]:
+    """``(generation, last ordinal shown)`` of a cursor for this question; ``(None, -1)`` for
+    the first page."""
+    if cursor is None:
+        return None, -1
+    match = _CURSOR_FORM.fullmatch(require_str('lookup_page', 'cursor', cursor))
+    if match is None:
+        raise ValueError(f'lookup_page(): not a cursor of this method: {cursor[:80]!r}')
+    if match[3] != question:
+        raise ValueError('lookup_page(): this cursor belongs to another question. Pass the same '
+                         'store, subject, object_type and relation as for the page it came from, '
+                         'or leave the cursor out')
+    return int(match[1], 16), int(match[2], 16)
+
+
 @own_autoflush(owns=True)
-def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS) -> None:
+def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS,
+                      group_by: Mapping[str, str] | None = None) -> None:
     """Build, or build again, the bitmap view of a store from its stored tuples, and commit.
 
     For a store that has tuples and no view (one a ``Store`` or a plain ``SetEngine`` filled), for
@@ -123,12 +198,22 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
     elsewhere can have, raises ``AdmissionRejected``, as in ``build_index``: the reads would not
     agree about it.
 
+    ``group_by={'ticket': 'project'}`` says which objects belong together: the build numbers those
+    with the same subject under that relation one after the other. That makes answers smaller and
+    gives the rows one lookup reads neighbouring keys; no answer depends on it. Without it, or for
+    the types it leaves out, the schema decides: a ticket with ``can_view from project`` is
+    grouped by ``project``, and the children of a page with ``can_view from parent`` lie together,
+    those that the same people may see next to each other. An unknown type or relation raises
+    ``UndeclaredTypeOrRelation``. It is not saved: pass it to every build. What is written after a
+    build goes to the end until the next one.
+
     Writers of the store wait until it is done; readers go on with the old view. Ids in lookup
     results from before are refused afterwards with ``StaleLookupIds``. It keeps the name of every
-    entity in memory, but not the tuples. Raises before it changes anything when the session has
-    pending changes."""
+    entity in memory, and a few numbers for each, but not the tuples. Raises before it changes
+    anything when the session has pending changes."""
     validate_store_id(store_id)
     require_setops(ops)
+    _require_group_by(group_by)
     _require_clean_session(session, 'build_bitmap_view')
     try:
         assert_read_isolation(session)
@@ -140,7 +225,8 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
         view.lock()
         saved = load_schema(session, store_id)      # no row, no lock: StoreNotFound
         with _persisted_schema_parse(store_id):
-            rules = BitmapSchema(*saved).admission
+            schema = BitmapSchema(*saved)
+        rules, order = schema.admission, schema.order(group_by, 'build_bitmap_view')
         for raw in view.one_tuple_of_each_kind():
             try:
                 rules.admit_kind(*raw)
@@ -149,7 +235,7 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
                     f'the bitmap view of store {store_id!r} cannot be built: the store holds '
                     f'{tuple_text(*raw)}, which its saved schema does not admit. Nothing was '
                     f'changed. {exc}') from exc
-        view.rebuild(log_watermark(session, store_id))
+        view.rebuild(log_watermark(session, store_id), order)
         commit_owned(session)
     except Exception as exc:
         session.rollback()
@@ -507,10 +593,11 @@ class BitmapStore:
         self.session.rollback()
 
     @own_autoflush(lambda self: self.session, stages=False)
-    def rebuild(self) -> None:
+    def rebuild(self, *, group_by: Mapping[str, str] | None = None) -> None:
         """Build the view again from the stored tuples: ``build_bitmap_view`` for this store.
-        Never needed to get right answers; it closes the gaps that removed names leave."""
-        build_bitmap_view(self.session, self.store_id, ops=self.ops)
+        Never needed to get right answers; it closes the gaps that removed names leave, and puts
+        what was written since the last build beside what it belongs to (``group_by``)."""
+        build_bitmap_view(self.session, self.store_id, ops=self.ops, group_by=group_by)
 
     # ------------------------------------------------------------------ #
     # Reads: one snapshot each
@@ -641,6 +728,167 @@ class BitmapStore:
         with self._snapshot() as (view, header):
             return BitmapEngine(view, self._schema, header).excluded_keys(res)
 
+    # ------------------------------------------------------------------ #
+    # Lookups of one shape: as a bitmap, and in pages
+    # ------------------------------------------------------------------ #
+
+    def _forward(self, method: str, args: tuple, kwargs: dict, object_type: str, relation: str
+                 ) -> tuple[tuple[str, str, str], Callable[[BitmapEngine], _Shape]]:
+        """The subject, and how to read which objects it has the relation on; refused as in
+        ``check``."""
+        predicate, s_type, s_name = lookup_args(method, args, kwargs)
+        reject_ellipsis_predicate(predicate, method, write=False)
+        require_str(method, 'object_type', object_type)
+        require_str(method, 'relation', relation)
+        refuse_undeclared_subject(self._schema.declared, method, predicate, s_type, s_name)
+        refuse_undeclared_object(self._schema.declared, method, object_type, relation)
+        subject, key = (norm_pred(predicate), s_type, s_name), (object_type, relation)
+
+        def answer(engine: BitmapEngine) -> _Shape:
+            got = engine.evaluator.lookup(*subject, [key]).sets[key]
+            return _Shape(bool(got.stars), got.pos, got.neg, s_name)
+        return subject, answer
+
+    def _as_bitmap(self, method: str, at_least: int | None, ids: IdSource | None,
+                   entity_type: str, answer: Callable[[BitmapEngine], _Shape]) -> BitmapLookup:
+        def read(engine: BitmapEngine) -> BitmapLookup | tuple[_Shape, dict[int, str], int]:
+            got, header = answer(engine), engine._header()
+            if ids is None:
+                return self._numbered(got, entity_type, header)
+            wanted = self.ops.new(got.listed) | self.ops.new(got.excluded)
+            return got, self._names(engine.store, entity_type, wanted, got.own), header.watermark
+        found = self._read(method, at_least, read)
+        if isinstance(found, BitmapLookup):
+            return found
+        # The caller's resolver runs here, after the snapshot: it can take its time, use the
+        # same session, and need a connection of its own.
+        got, names, watermark = found
+        return resolve_lookup((names[o] for o in got.listed), cast(IdSource, ids), self.ops,
+                              covers_all=got.covers_all, watermark=watermark,
+                              excluded=(names[o] for o in got.excluded))
+
+    def _numbered(self, got: _Shape, entity_type: str, header: Header) -> BitmapLookup:
+        """The answer in our own ordinals, which it is made of already: no name is read."""
+        if VIRTUAL in got.excluded:
+            raise ValueError(
+                f'excluded name {got.own!r} has no id, because no tuple mentions '
+                f'{entity_type}:{got.own}. A result that leaves it out would allow it. Look up '
+                f'with your own ids: ids=BitmapIds(...)')
+        listed = self.ops.new(got.listed)
+        unmapped: tuple[str, ...] = ()
+        if VIRTUAL in listed:
+            listed.remove(VIRTUAL)
+            unmapped = (got.own,)
+        return BitmapLookup(
+            ids=self.ops.serialize(listed), codec=self.ops, covers_all=got.covers_all,
+            excluded=self.ops.serialize(self.ops.new(got.excluded)) if got.excluded else None,
+            unmapped=unmapped, watermark=header.watermark,
+            scope=OrdinalScope(_ID_MAP, self.store_id, entity_type, header.generation))
+
+    def _names(self, view: BitmapView, entity_type: str, ordinals: Any, own: str
+               ) -> dict[int, str]:
+        names = view.names(entity_type, (o for o in ordinals if o != VIRTUAL))
+        if VIRTUAL in ordinals:
+            names[VIRTUAL] = own
+        if len(names) != len(ordinals):
+            raise RuntimeError(f'the bitmap view of store {self.store_id!r} lists objects it has '
+                               f'no name for: rebuild it with build_bitmap_view')
+        return names
+
+    def lookup_bitmap(self, *args, object_type: str, relation: str, ids: IdSource | None = None,
+                      at_least: int | None = None, **kwargs) -> BitmapLookup:
+        """Which objects of one type may the subject see? As one compressed set of integers, to
+        filter a query or a search index with::
+
+            seen = store.lookup_bitmap("user:alice", object_type="ticket", relation="can_view")
+            select(Ticket).where(join_allowed(Ticket.key, seen, session.get_bind()))
+
+        The subject is written as in ``lookup``, and refusals and ``at_least`` are as there. The
+        integers are this store's own unless ``ids`` is a ``BitmapIds``, which turns names into
+        yours. Read ``BitmapLookup`` before you use ``.bitmap()`` directly: under ``covers_all``
+        it is not the whole answer.
+
+        With this store's own integers ``unmapped`` is nearly always empty: every object that a
+        tuple ever mentioned has one. The exception is a userset asked about its own object
+        (``"group:g#member"`` has ``member`` on ``group:g``) when no tuple mentions that object.
+
+        The answer is right as of its ``watermark`` and is not updated: call ``check_many`` on
+        the rows you are about to show. A rebuild numbers the names afresh; ``join_allowed`` then
+        shows nothing, so look up again."""
+        require_id_source('lookup_bitmap', ids)
+        _, answer = self._forward('lookup_bitmap', args, kwargs, object_type, relation)
+        return self._as_bitmap('lookup_bitmap', at_least, ids, object_type, answer)
+
+    def lookup_reverse_bitmap(self, *args, subject_type: str, subject_predicate: str = '...',
+                              ids: IdSource | None = None, at_least: int | None = None,
+                              **kwargs) -> BitmapLookup:
+        """Which subjects of one type have the relation on the object? The object is written as
+        in ``lookup_reverse``: ``lookup_reverse_bitmap("can_view", "ticket:T-1",
+        subject_type="user")``.
+
+        ``subject_predicate="member"`` asks for usersets instead (``group:eng#member``); the
+        integers then stand for the groups. ``covers_all`` with ``excluded`` is common here:
+        ``[user:*] but not blocked`` is everyone except those blocked. ``ids``, ``at_least``
+        and the rest are as in ``lookup_bitmap``."""
+        method = 'lookup_reverse_bitmap'
+        relation, o_type, o_name = raw = lookup_reverse_args(method, args, kwargs)
+        require_str(method, 'subject_type', subject_type)
+        require_str(method, 'subject_predicate', subject_predicate)
+        require_id_source(method, ids)
+        refuse_undeclared_object(self._schema.declared, method, o_type, relation)
+        refuse_undeclared_filter(self._schema.declared, method, 'subject_type', subject_type,
+                                 'subject_predicate', subject_predicate, bare=True)
+
+        def answer(engine: BitmapEngine) -> _Shape:
+            part = engine.objects.members(*raw).get((subject_type, subject_predicate))
+            if part is None:
+                return _Shape(False, (), (), o_name)
+            return _Shape(part.star, () if part.star else part.ids,
+                          part.ids if part.star else (), o_name)
+        return self._as_bitmap(method, at_least, ids, subject_type, answer)
+
+    def lookup_page(self, *args, object_type: str, relation: str, limit: int,
+                    cursor: str | None = None, at_least: int | None = None, **kwargs
+                    ) -> LookupPage:
+        """The names of at most ``limit`` objects of one type that the subject has the relation
+        on, in an order of this store's own. For the next page pass the ``cursor`` of the last
+        one with the same subject, ``object_type`` and ``relation``::
+
+            page = store.lookup_page("user:alice", object_type="ticket", relation="can_view",
+                                     limit=50)
+            page.names, page.cursor
+
+        Every page is worked out from the database as it is then. So an object revoked meanwhile
+        is on no later page; one granted meanwhile is on a later page or is missed until the
+        next listing; none comes twice. Each page costs a whole lookup.
+
+        A rebuild of the store changes the order: the cursor then raises ``StaleCursor``; start
+        again without one. A cursor grants nothing, it only says where to go on, so a web client
+        can hold it. One that is damaged, or belongs to another question or store, raises
+        ``ValueError``."""
+        _require_count('limit', limit)
+        subject, answer = self._forward('lookup_page', args, kwargs, object_type, relation)
+        question = hashlib.sha256(json.dumps(
+            [self.store_id, *subject, object_type, relation]).encode()).hexdigest()[:16]
+        generation, last = _read_cursor(cursor, question)
+
+        def read(engine: BitmapEngine) -> LookupPage:
+            header = engine._header()
+            if generation is not None and generation != header.generation:
+                raise StaleCursor(self.store_id)
+            got = answer(engine)
+            # A listing names what exists as far as we know. ``VIRTUAL`` sorts last.
+            listed = (engine.store.population(object_type) - self.ops.new(got.excluded)
+                      if got.covers_all else got.listed)
+            ahead = sorted(o for o in listed if o > last)
+            page = ahead[:limit]
+            names = self._names(engine.store, object_type, page, got.own)
+            return LookupPage(
+                tuple(names[o] for o in page),
+                f'1.{header.generation:x}.{page[-1]:x}.{question}' if len(ahead) > limit else None,
+                got.covers_all, header.watermark)
+        return self._read('lookup_page', at_least, read)
+
     def watermark(self) -> int:
         """The newest freshness token in this store's log (0 for an empty log)."""
         with self._snapshot() as (_view, header):
@@ -658,10 +906,25 @@ class BitmapStore:
         Compares it with every stored tuple, then asks ``check``, ``lookup`` and
         ``lookup_reverse``, which work differently, the same questions and returns how many: about
         the first and last ``sample`` entities of every type. Reads the whole store, into memory,
-        in one snapshot; writers go on. ``build_bitmap_view`` repairs what it finds."""
+        in one snapshot; writers go on. ``build_bitmap_view`` repairs what it finds.
+
+        Beside a graph ``Store`` that writes without a pause it can find no moment at which the
+        view has the whole log; it then raises ``LookupNotFresh``, which says nothing about the
+        view."""
         _require_count('sample', sample)
 
-        def audit(engine: BitmapEngine) -> int:
+        def audit(engine: BitmapEngine) -> int | None:
+            header = engine._header()
+            # A read is content with the log as it was when it began. The tuples are those of
+            # this very snapshot, so here every row of its log has to be in the view.
+            if header.watermark < cast(int, header.log_head):
+                return None
             engine.check_invariants()
             return engine.check_agreement(sample)
-        return self._read('verify', None, audit)
+        for _ in range(_AUDIT_TRIES):
+            questions = self._read('verify', None, audit)
+            if questions is not None:
+                return questions
+        raise LookupNotFresh(
+            f'verify() found no moment at which the bitmap view of store {self.store_id!r} had '
+            f'the whole log: another writer commits all the time. Retry, or stop it first')
