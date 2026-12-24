@@ -5,6 +5,10 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-24 (M-P): the probe ran at full size** (`docs/tk333-probe-2026-12-23.md`, top). Predicted bitmap lookup, SQLite, warm: Jira 0.02 to
+0.04 s; Confluence typical 0.16 to 0.24 s, heavy 0.27 to 0.40 s, worst 0.52 s. No pins now. **E8 also builds an order in which a parent's children
+get neighbouring ordinals** (one range run per visible page today). M-E must time PostgreSQL too: its round trips, one per tree level, are unmeasured.
+
 **Update 2026-12-24 (E4): the front door is built, checked by two other agents (PASS after one fix round) and merged** (`b110c43`, `fed0d07`).
 Their first round found two stale ALLOWs, both a graph index built beside a `BitmapStore` revocation; fixed, 0 stale in 360 and 400 rounds.
 One checker compared 1.14 million facts on both databases, 0 wrong.
