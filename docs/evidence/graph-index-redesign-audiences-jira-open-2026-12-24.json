@@ -1,0 +1,84 @@
+{
+ "world": "jira",
+ "profile": "open",
+ "f": 0.003,
+ "users": 1000,
+ "tuples": 12959,
+ "counts": {
+  "issues": 3000,
+  "projects": 5,
+  "schemes": 25,
+  "levels": 8,
+  "leveled_issues": 85,
+  "subtasks": 358,
+  "users": 1000
+ },
+ "can_view": {
+  "objects": 3000,
+  "distinct": 78,
+  "singletons": 73,
+  "top10_share": 0.9773,
+  "member_pairs": 2927804,
+  "members_stored_once": 11238,
+  "with_star": 0,
+  "with_neg": 0,
+  "groups": 38,
+  "base_members": 9458,
+  "exception_entries": 112,
+  "exception_hist": {
+   "0": 2955,
+   "1": 7,
+   "2": 19,
+   "3": 9,
+   "4": 10
+  }
+ },
+ "can_edit": {
+  "objects": 3000,
+  "distinct": 2241,
+  "singletons": 2045,
+  "top10_share": 0.1797,
+  "member_pairs": 767183,
+  "members_stored_once": 382584,
+  "with_star": 0,
+  "with_neg": 0,
+  "groups": 38,
+  "base_members": 5347,
+  "exception_entries": 4195,
+  "exception_hist": {
+   "0": 541,
+   "1": 1053,
+   "2": 1086,
+   "3": 310,
+   "4": 10
+  }
+ },
+ "writes": {
+  "add_member_smallest_group": {
+   "objects_changed": 9,
+   "distinct_old_audiences_changed": 8,
+   "distinct_new_audiences": 8,
+   "pairs_changed": 9
+  },
+  "add_member_median_group": {
+   "objects_changed": 0,
+   "distinct_old_audiences_changed": 0,
+   "distinct_new_audiences": 0,
+   "pairs_changed": 0
+  },
+  "add_member_largest_group": {
+   "objects_changed": 29,
+   "distinct_old_audiences_changed": 22,
+   "distinct_new_audiences": 22,
+   "pairs_changed": 29
+  },
+  "share_project_with_group": {
+   "objects_changed": 0,
+   "distinct_old_audiences_changed": 0,
+   "distinct_new_audiences": 0,
+   "pairs_changed": 0,
+   "group_size": 17
+  },
+  "new_issue_audience_already_exists": "50 of 50"
+ }
+}

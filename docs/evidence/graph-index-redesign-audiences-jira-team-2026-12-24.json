@@ -1,0 +1,93 @@
+{
+ "world": "jira",
+ "profile": "team",
+ "f": 1.0,
+ "users": 1000,
+ "tuples": 10447,
+ "counts": {
+  "issues": 2408,
+  "projects": 181,
+  "ordinary_projects": 179,
+  "teams": 139,
+  "schemes": 24,
+  "users": 1000,
+  "helpdesk_issues": 110,
+  "public_issues": 30,
+  "helpdesk_agents": 8,
+  "helpdesk_participants": 258,
+  "issues_per_ordinary_project_median": 7,
+  "issues_per_ordinary_project_max": 60,
+  "issue_mult": 0.01,
+  "mean_team_size": 10.21,
+  "mean_teams_per_person": 1.419
+ },
+ "can_view": {
+  "objects": 2408,
+  "distinct": 269,
+  "singletons": 118,
+  "top10_share": 0.2517,
+  "member_pairs": 61945,
+  "members_stored_once": 4484,
+  "with_star": 0,
+  "with_neg": 0,
+  "groups": 181,
+  "base_members": 3443,
+  "exception_entries": 468,
+  "exception_hist": {
+   "0": 2300,
+   "1": 1,
+   "2": 46,
+   "3": 10,
+   "4": 12,
+   "5": 39
+  }
+ },
+ "can_edit": {
+  "objects": 2408,
+  "distinct": 300,
+  "singletons": 144,
+  "top10_share": 0.2845,
+  "member_pairs": 59839,
+  "members_stored_once": 4058,
+  "with_star": 0,
+  "with_neg": 0,
+  "groups": 181,
+  "base_members": 3235,
+  "exception_entries": 336,
+  "exception_hist": {
+   "0": 2248,
+   "1": 7,
+   "2": 135,
+   "3": 13,
+   "4": 5
+  }
+ },
+ "writes": {
+  "add_member_smallest_group": {
+   "objects_changed": 9,
+   "distinct_old_audiences_changed": 2,
+   "distinct_new_audiences": 2,
+   "pairs_changed": 9
+  },
+  "add_member_median_group": {
+   "objects_changed": 3,
+   "distinct_old_audiences_changed": 1,
+   "distinct_new_audiences": 1,
+   "pairs_changed": 3
+  },
+  "add_member_largest_group": {
+   "objects_changed": 10,
+   "distinct_old_audiences_changed": 2,
+   "distinct_new_audiences": 2,
+   "pairs_changed": 10
+  },
+  "share_project_with_group": {
+   "objects_changed": 0,
+   "distinct_old_audiences_changed": 0,
+   "distinct_new_audiences": 0,
+   "pairs_changed": 0,
+   "group_size": 9
+  },
+  "new_issue_audience_already_exists": "10 of 50"
+ }
+}
