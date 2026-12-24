@@ -74,6 +74,7 @@ __all__ = ['BitmapStore', 'build_bitmap_view']
 T = TypeVar('T')
 
 _LOG_CHUNK = 1000                       # log rows read at a time while catching up
+_AUDIT_TRIES = 20                       # how often ``verify`` looks for a moment without a lag
 
 
 def _table(model) -> Any:
@@ -658,10 +659,25 @@ class BitmapStore:
         Compares it with every stored tuple, then asks ``check``, ``lookup`` and
         ``lookup_reverse``, which work differently, the same questions and returns how many: about
         the first and last ``sample`` entities of every type. Reads the whole store, into memory,
-        in one snapshot; writers go on. ``build_bitmap_view`` repairs what it finds."""
+        in one snapshot; writers go on. ``build_bitmap_view`` repairs what it finds.
+
+        Beside a graph ``Store`` that writes without a pause it can find no moment at which the
+        view has the whole log; it then raises ``LookupNotFresh``, which says nothing about the
+        view."""
         _require_count('sample', sample)
 
-        def audit(engine: BitmapEngine) -> int:
+        def audit(engine: BitmapEngine) -> int | None:
+            header = engine._header()
+            # A read is content with the log as it was when it began. The tuples are those of
+            # this very snapshot, so here every row of its log has to be in the view.
+            if header.watermark < cast(int, header.log_head):
+                return None
             engine.check_invariants()
             return engine.check_agreement(sample)
-        return self._read('verify', None, audit)
+        for _ in range(_AUDIT_TRIES):
+            questions = self._read('verify', None, audit)
+            if questions is not None:
+                return questions
+        raise LookupNotFresh(
+            f'verify() found no moment at which the bitmap view of store {self.store_id!r} had '
+            f'the whole log: another writer commits all the time. Retry, or stop it first')
