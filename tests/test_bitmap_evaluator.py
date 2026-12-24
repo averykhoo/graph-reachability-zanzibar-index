@@ -47,15 +47,15 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 
+from tests.bitmap_local import LocalBitmap, unchecked
 from tests.genswarm import enumerate_configs, swarm_op_pool, witness
 from tests.oracle import Oracle, OracleTuple
 from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import _names_by_type, _subject_candidates
 from zanzibar import UndeclaredTypeOrRelation
-from zanzibar.bitmapengine import BitmapEngine, BitmapView, evaluator as evaluator_mod
+from zanzibar.bitmapengine import evaluator as evaluator_mod
 from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency,
                              UnsupportedByGraphIndex, parse_schema_ast, unparse_schema_ast)
-from zanzibar.schema.syntax import declared_relations
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from zanzibar.setengine.engine import StaleLookupIds
 
@@ -70,7 +70,7 @@ def _open(schema, ops=None, owc=frozenset(), store_id='e'):
     session = Session(engine)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')                 # UnprovenExtensionWarning
-        eng = BitmapEngine(session, store_id, schema, set_ops=ops, object_wildcard_shapes=owc)
+        eng = LocalBitmap(session, store_id, schema, set_ops=ops, object_wildcard_shapes=owc)
     return session, eng
 
 
@@ -246,16 +246,6 @@ type doc
 '''
 
 
-def _by_hand(session, store_id, ops, ast):
-    """A ``BitmapEngine`` without its admission engine, for a schema the compiler refuses."""
-    eng = BitmapEngine.__new__(BitmapEngine)
-    eng.session, eng.store_id, eng.ops, eng.ast = session, store_id, ops, ast
-    eng.store = BitmapView(session, store_id, ops)
-    eng.store.open()
-    eng._prepare_reads(declared_relations(ast, frozenset(t for t, _rel in ast)))
-    return eng
-
-
 @OPS
 def test_exclusions_under_an_object_wildcard(ops):
     """``a but not b`` with ``a`` granted on ``doc:*``: a marker WITH exclusions. The compiler
@@ -274,7 +264,7 @@ def test_exclusions_under_an_object_wildcard(ops):
     excluded = 0
     with Session(engine) as session:
         for i in range(12):
-            eng = _by_hand(session, f'x{i}', ops, ast)
+            eng = unchecked(session, f'x{i}', ops, ast)
             present = set(rng.sample(pool, 9)) | {('...', 'user', '*', 'a', 'doc', '*'),
                                                   ('b', 'doc', '*', 'a', 'doc', '*')}
             for raw in sorted(present):
@@ -307,7 +297,7 @@ def test_a_rolled_back_exclusion_is_refused(ops):
     engine = create_engine('sqlite:///:memory:')
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
-        eng = _by_hand(session, 'x', ops, parse_schema_ast(EXCLUDED_ONLY))
+        eng = unchecked(session, 'x', ops, parse_schema_ast(EXCLUDED_ONLY))
         add = eng.store.apply_add
         assert add('...', 'user', 'u', 'a', 'doc', '*')
         assert add('...', 'user', 'u', 'b', 'folder', 'f')
@@ -488,10 +478,9 @@ def test_no_read_asks_the_set_engine(monkeypatch):
     def refuse(*_a, **_k):
         raise AssertionError('a bitmap read asked the set engine')
 
-    for name in ('check', '_check_eval', 'expand', 'lookup', '_lookup', 'lookup_reverse',
+    for name in ('__init__', 'check', '_check_eval', 'expand', 'lookup', '_lookup', 'lookup_reverse',
                  'population', '_object_ids', '_reverse_neighbors_key'):
         monkeypatch.setattr(SetEngine, name, refuse)
-    eng.set_engine.node_sets = eng.set_engine.member_of = eng.set_engine.interner = None
     after = (eng.check('...', 'user', 'u', 'viewer', 'doc', 'd1'),
              eng.check('...', 'user', 'u', 'viewer', 'doc', 'd0'),
              eng.result_keys(eng.lookup('...', 'user', 'u')),
@@ -509,8 +498,8 @@ def test_lookup_ids_survive_writes_and_are_refused_after_a_rebuild():
     eng.add('...', 'user', 'new', 'member', 'group', 'other')
     assert eng.result_keys(res) == keys                             # ordinals not reused
     session.commit()
-    second = BitmapEngine(session, 'e', SCALE_SCHEMA)
-    with pytest.raises(StaleLookupIds, match='another engine instance'):
+    second = LocalBitmap(session, 'e', SCALE_SCHEMA)
+    with pytest.raises(StaleLookupIds, match='another store object'):
         second.result_keys(res)
     second.rebuild()                                                # by ANOTHER instance
     with pytest.raises(StaleLookupIds, match='rebuilt'):

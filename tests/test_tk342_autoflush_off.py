@@ -721,6 +721,13 @@ UNDECORATED = {
         READS: 'lag check check_many lookup lookup_reverse lookup_bitmap '
                'lookup_reverse_bitmap expand result_keys '
                'excluded_keys watermark'},
+    'store.bitmap.BitmapStore': {
+        '__init__ and the two writes run their staging in a decorated method':
+            '__init__ add_tuple remove_tuple',
+        'refuses a session with pending changes, then rolls back': 'refresh',
+        'reads on a session of its own':
+            'check check_many lookup lookup_reverse expand result_keys excluded_keys '
+            'watermark lag verify'},
     'store.schema_io': {
         CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},
     'store.source': {

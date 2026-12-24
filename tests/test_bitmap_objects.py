@@ -75,6 +75,7 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import Session
 
+from tests.bitmap_local import LocalBitmap, unchecked
 from tests.dbengine import shared_engine
 from tests.genswarm import enumerate_configs, swarm_op_pool, witness
 from tests.oracle import Oracle, OracleTuple
@@ -85,11 +86,10 @@ from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import (_UNDECLARED_FROM_CHAIN_SCHEMA, OWC_STAR_TTU_SHAPES,
                                       _names_by_type, _owc_star_ttu_pool, _subject_candidates)
 from tests.test_wildcard_property import CROSSABLE_WC, _crossable_raw_tuples
-from zanzibar.bitmapengine import (BitmapEngine, BitmapView, BmObj, ObjectEvaluator,
+from zanzibar.bitmapengine import (BitmapView, BmObj, ObjectEvaluator,
                                    evaluator as evaluator_mod)
 from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency, UnsupportedByGraphIndex,
                              parse_schema_ast, unparse_schema_ast)
-from zanzibar.schema.syntax import declared_relations
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.store.source import snapshot_read
@@ -110,7 +110,7 @@ def db(tmp_path):
 def _open(session, schema, ops=None, owc=frozenset(), store_id='o'):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')                 # UnprovenExtensionWarning
-        return BitmapEngine(session, store_id, schema, set_ops=ops, object_wildcard_shapes=owc)
+        return LocalBitmap(session, store_id, schema, set_ops=ops, object_wildcard_shapes=owc)
 
 
 def _u(name, rel, t, o):
@@ -119,16 +119,6 @@ def _u(name, rel, t, o):
 
 def _g(name, rel, t, o):
     return ('member', 'group', name, rel, t, o)
-
-
-def _by_hand(session, store_id, ops, ast):
-    """An engine without its admission, for a schema the compiler refuses."""
-    eng = BitmapEngine.__new__(BitmapEngine)
-    eng.session, eng.store_id, eng.ops, eng.ast = session, store_id, ops, ast
-    eng.store = BitmapView(session, store_id, ops)
-    eng.store.open()
-    eng._prepare_reads(declared_relations(ast, frozenset(t for t, _rel in ast) | {'user'}))
-    return eng
 
 
 # --------------------------------------------------------------------------- #
@@ -292,7 +282,7 @@ def test_operators_over_wildcards_on_both_sides(db, ops):
         ('...', 'user', [], 'e'), ('...', 'doc', [], 'parent'))
         for s in names[t] + stars for o in names['doc'] + ['*']})
     for i in range(10):
-        eng = _by_hand(db, f'x{i}', ops, ast)
+        eng = unchecked(db, f'x{i}', ops, ast)
         present = set(rng.sample(pool, 10)) | {('...', 'user', '*', 'a', 'doc', rng.choice('*1'))}
         for raw in sorted(present):
             assert eng.store.apply_add(*raw)
@@ -623,10 +613,9 @@ def test_no_object_side_read_asks_the_set_engine(db, monkeypatch):
 
     def refuse(*_a, **_k):
         raise AssertionError('a bitmap read asked the set engine')
-    for name in ('check', '_check_eval', 'expand', 'lookup', '_lookup', 'lookup_reverse',
+    for name in ('__init__', 'check', '_check_eval', 'expand', 'lookup', '_lookup', 'lookup_reverse',
                  'population', '_object_ids', '_reverse_neighbors_key'):
         monkeypatch.setattr(SetEngine, name, refuse)
-    eng.set_engine.node_sets = eng.set_engine.member_of = eng.set_engine.interner = None
     assert read() == before
 
 

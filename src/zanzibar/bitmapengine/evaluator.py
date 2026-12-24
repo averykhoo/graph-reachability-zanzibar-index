@@ -444,9 +444,9 @@ class Evaluator:
     """The reads of one ``BitmapEngine``. Arguments are validated by the engine;
     ``s_pred`` is ``'...'`` for a bare subject. Reads the ``zanzibar_bm_*`` tables only."""
 
-    def __init__(self, store: BitmapView, ast) -> None:
+    def __init__(self, store: BitmapView, plan: Plan) -> None:
         self.store = store
-        self.plan = Plan(ast)
+        self.plan = plan
 
     def check(self, s_pred: str, s_type: str, s_name: str, relation: str, o_type: str,
               o_name: str) -> bool:

@@ -46,17 +46,20 @@ import warnings
 
 import pytest
 from pyroaring import BitMap
-from sqlalchemy import delete, event, insert, text, update
+from sqlalchemy import delete, insert, text, update
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-from zanzibar.bitmapengine import (STAR, WHOLE, BitmapEngine, BitmapView, BmEntity, BmObj,
-                                   BmStore, BmSubj, SEGMENT_THRESHOLD)
+from tests.bitmap_local import LocalBitmap
+from zanzibar.bitmapengine import (STAR, WHOLE, BitmapView, BmEntity, BmObj, BmStore, BmSubj,
+                                   SEGMENT_THRESHOLD)
 from zanzibar.bitmapengine import storage as storage_mod
 from zanzibar.schema import AdmissionRejected
 from zanzibar.setengine import ALL_SETOPS, PySets, RoaringSets, SetEngine
-from zanzibar.setengine.engine import StaleLookupIds
+from zanzibar.setengine.engine import StaleLookupIds, UnloggedWriteRefused
 from zanzibar.setengine.models import RelationTuple
+from zanzibar.store import StoreNotFound, save_schema
+from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 
 SCHEMA = """
 model
@@ -160,7 +163,7 @@ class Harness:
     def __init__(self, session, ops, *, threshold=SEGMENT_THRESHOLD, store_id='h'):
         self.session, self.store_id = session, store_id
         self.store = BitmapView(session, store_id, ops, segment_threshold=threshold)
-        self.store.open()
+        self.store.rebuild()
 
     def add(self, t):
         s_pred, s_type, s_name, rel, o_type, o_name = t
@@ -285,9 +288,8 @@ def test_a_duplicate_add_and_an_absent_remove_change_nothing(db, ops):
 
 @OPS
 def test_engine_level_noops_and_refusals_change_nothing(db, ops):
-    """The engine's refusals are the set engine's (admission is delegated) and are raised
-    before any L0 write; a duplicate add returns False and moves no count."""
-    eng = BitmapEngine(db, 'e', SCHEMA, set_ops=ops)
+    """The refusals of ``Admission`` are the set engine's and are raised before any L0 write; a duplicate add returns False and moves no count."""
+    eng = LocalBitmap(db, 'e', SCHEMA, set_ops=ops)
     assert eng.add('...', 'user', 'a', 'member', 'group', 'g') is True
     eng.add('member', 'group', 'a', 'member', 'group', 'b')
     before = (dump(db, 'e'), eng.store.header())
@@ -354,7 +356,7 @@ def test_ghosts_are_not_population_and_stars_have_no_entity_row(db, ops):
 
 @OPS
 def test_star_flags_in_both_directions(db, ops):
-    eng = BitmapEngine(db, 's', SCHEMA, set_ops=ops,
+    eng = LocalBitmap(db, 's', SCHEMA, set_ops=ops,
                        object_wildcard_shapes=frozenset({('doc', 'viewer')}))
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')                        # UnprovenExtensionWarning
@@ -607,19 +609,19 @@ def test_a_store_written_under_one_setops_audits_clean_under_the_other(db, ops):
 
 
 @OPS
-def test_reopen_trusts_an_existing_view_and_rebuilds_a_missing_one(db, ops):
-    eng = BitmapEngine(db, 'r', SCHEMA, set_ops=ops)
+def test_every_build_of_one_tuple_set_has_its_own_stamp_and_generation(db, ops):
+    eng = LocalBitmap(db, 'r', SCHEMA, set_ops=ops)
     for t in BASE[:6]:
         eng.add(*t)
     db.commit()
     view, header = names_view(db, 'r'), eng.store.header()
-    again = BitmapEngine(db, 'r', SCHEMA, set_ops=ops)
+    again = LocalBitmap(db, 'r', SCHEMA, set_ops=ops)
     assert again.store.header() == header                      # trusted, not rebuilt
     db.execute(delete(BmStore.__table__).where(BmStore.__table__.c.store_id == 'r'))
     db.execute(delete(BmSubj.__table__))
     db.execute(delete(BmObj.__table__))
     db.execute(delete(BmEntity.__table__))
-    rebuilt = BitmapEngine(db, 'r', SCHEMA, set_ops=ops)       # no store row: rebuild
+    rebuilt = LocalBitmap(db, 'r', SCHEMA, set_ops=ops)       # no store row: built anew
     assert names_view(db, 'r') == view
     rebuilt.check_invariants()
     headers = [header, rebuilt.store.header()]
@@ -637,7 +639,7 @@ def test_reopen_trusts_an_existing_view_and_rebuilds_a_missing_one(db, ops):
 
 @OPS
 def test_read_api_single_range_in_and_shapes(db, ops):
-    eng = BitmapEngine(db, 'q', SCHEMA, set_ops=ops)
+    eng = LocalBitmap(db, 'q', SCHEMA, set_ops=ops)
     for i in range(6):
         eng.add('...', 'user', f'u{i}', 'member', 'group', f'g{i % 2}')
     eng.add('member', 'group', 'g0', 'viewer', 'doc', 'd1')
@@ -717,7 +719,7 @@ def test_the_independent_dump_agrees_with_the_store_reads(db, ops):
 def test_object_bound_reads_answer_from_the_view(db):
     """They were stubs until ``bitmapengine/objects.py``; their gates are
     ``test_bitmap_objects.py`` and ``test_bitmap_engine_parity.py``."""
-    eng = BitmapEngine(db, 'z', SCHEMA)
+    eng = LocalBitmap(db, 'z', SCHEMA)
     eng.add('...', 'user', 'a', 'member', 'group', 'g')
     assert eng.check('...', 'user', 'a', 'member', 'group', 'g') is True
     # ``a``, and the group's own userset
@@ -936,11 +938,9 @@ def stored(session):
 
 @OPS
 def test_a_write_retried_after_a_rollback_is_applied(db, ops):
-    """The admission engine is in memory and does not roll back; the next write must notice.
-    REDS (before): ``assert False is True`` (the retried add called itself a duplicate).
-    REDS (mutant): no fingerprint comparison before a write: the same line; a replay on
-    every write: ``assert [1, 1] == []``."""
-    eng = BitmapEngine(db, 'rb', BUT_NOT, set_ops=ops)
+    """REDS (before, with an admission engine that held the tuples in memory): ``assert False is
+    True`` (the retried add called itself a duplicate)."""
+    eng = LocalBitmap(db, 'rb', BUT_NOT, set_ops=ops)
     db.commit()
     eng.add(*VIEW)
     db.rollback()
@@ -961,19 +961,15 @@ def test_a_write_retried_after_a_rollback_is_applied(db, ops):
     assert eng.check(*OK) is False
     eng.remove(*BLOCK)
     assert eng.check(*OK) is True
-    # control: with no rollback a duplicate is still a duplicate, and nothing replays
-    replays = []
-    real = eng.set_engine.rebuild
-    eng.set_engine.rebuild = lambda: (replays.append(1), real())
+    # control: with no rollback a duplicate is still a duplicate
     assert eng.add(*VIEW) is False and eng.add(*T('b', 'viewer', 'doc', 'd')) is True
-    assert replays == []
     eng.check_invariants()
 
 
 @OPS
 def test_a_savepoint_rollback_is_noticed_too(db, ops):
     """REDS (before): ``assert False is True``."""
-    eng = BitmapEngine(db, 'sp', BUT_NOT, set_ops=ops)
+    eng = LocalBitmap(db, 'sp', BUT_NOT, set_ops=ops)
     eng.add(*VIEW)
     db.flush()
     point = db.begin_nested()
@@ -987,23 +983,25 @@ def test_a_savepoint_rollback_is_noticed_too(db, ops):
 
 
 @OPS
-def test_a_rolled_back_view_is_refused_by_reads_and_restored_by_a_write(db, ops):
+def test_a_rolled_back_view_is_refused_by_every_call(db, ops):
     """The view's own creation can be rolled back while the tuples were committed earlier;
-    empty tables would answer False to everything.
-    REDS (before, and the mutant without the refusal): ``Failed: DID NOT RAISE
-    RuntimeError``. REDS (mutant): the write does not reopen the view: ``RuntimeError: store
-    'cr' has no bitmap view: open() it first``."""
+    empty tables would answer False to everything, and a write into them would lose every
+    tuple before it.
+    REDS (mutant without the refusal in reads): ``Failed: DID NOT RAISE RuntimeError``."""
     SetEngine(db, 'cr', BUT_NOT).add_tuple(*VIEW)
     db.commit()
-    eng = BitmapEngine(db, 'cr', BUT_NOT, set_ops=ops)
+    eng = LocalBitmap(db, 'cr', BUT_NOT, set_ops=ops)
     assert eng.check(*VIEW) is True
     db.rollback()
-    for read in (lambda: eng.check(*VIEW), lambda: eng.lookup('...', 'user', 'a'),
-                 lambda: eng.lookup_ordinals('...', 'user', 'a', 'doc', 'viewer')):
-        with pytest.raises(RuntimeError, match='no bitmap view any more'):
-            read()
-    assert eng.add(*BLOCK) is True
-    assert eng.check(*VIEW) is True and eng.check(*OK) is False
+    for call in (lambda: eng.check(*VIEW), lambda: eng.lookup('...', 'user', 'a'),
+                 lambda: eng.lookup_ordinals('...', 'user', 'a', 'doc', 'viewer'),
+                 lambda: eng.expand('viewer', 'doc', 'd'),
+                 lambda: eng.store.apply_add(*BLOCK), lambda: eng.store.apply_remove(*VIEW),
+                 lambda: eng.store.record_stall('x')):
+        with pytest.raises(RuntimeError, match='has no bitmap view'):
+            call()
+    eng.rebuild()
+    assert eng.check(*VIEW) is True and eng.check(*BLOCK) is False
     eng.check_invariants()
 
 
@@ -1011,8 +1009,8 @@ def test_a_rolled_back_view_is_refused_by_reads_and_restored_by_a_write(db, ops)
 def test_two_live_instances_see_each_others_writes_at_admission(db, ops):
     """REDS (before): ``AdmissionRejected: non-existent tuple cannot be removed: user:a
     viewer doc:d is not stored`` (B removing what A added)."""
-    a = BitmapEngine(db, 'two', BUT_NOT, set_ops=ops)
-    b = BitmapEngine(db, 'two', BUT_NOT, set_ops=ops)
+    a = LocalBitmap(db, 'two', BUT_NOT, set_ops=ops)
+    b = LocalBitmap(db, 'two', BUT_NOT, set_ops=ops)
     a.add(*VIEW)
     b.remove(*VIEW)
     assert a.check(*VIEW) is False
@@ -1023,12 +1021,12 @@ def test_two_live_instances_see_each_others_writes_at_admission(db, ops):
 
 
 @OPS
-def test_reopening_rebuilds_a_view_the_tuples_moved_past(db, ops):
-    """A revocation by a plain ``SetEngine`` must not survive as an ALLOW in a view opened
-    after it, not even when the tuple COUNT and the highest row id are back where they were.
-    REDS (before, and the mutant whose ``open()`` compares no fingerprint): ``assert True is
-    False`` (the reopened engine still allowed)."""
-    eng = BitmapEngine(db, 'mv', BUT_NOT, set_ops=ops)
+def test_a_view_the_tuples_moved_past_is_reported_and_never_rebuilt_in_silence(db, ops):
+    """Whoever moved them wrote no log row, so something else is wrong too, and a silent rebuild
+    would hide it and make every held lookup result stale. The audit says so, not even fooled
+    when the tuple COUNT and the highest row id are back where they were. That a plain
+    ``SetEngine`` cannot do this to a ``BitmapStore`` is the next test."""
+    eng = LocalBitmap(db, 'mv', BUT_NOT, set_ops=ops)
     eng.add(*T('z', 'viewer', 'doc', 'd'))
     eng.add(*VIEW)
     db.commit()
@@ -1039,170 +1037,65 @@ def test_reopening_rebuilds_a_view_the_tuples_moved_past(db, ops):
     other.add_tuple(*T('b', 'viewer', 'doc', 'd'))
     db.commit()
     assert db.execute(text(shape)).one() == before              # the case is the hard one
-    again = BitmapEngine(db, 'mv', BUT_NOT, set_ops=ops)
-    assert again.check(*VIEW) is False
-    assert again.check(*T('b', 'viewer', 'doc', 'd')) is True
-    again.check_invariants()
-
-
-def test_a_store_owned_by_a_store_is_refused(db):
-    """``Store`` / ``TupleSource`` writes do not maintain this view.
-    REDS (before): ``DID NOT RAISE NotImplementedError``."""
-    from zanzibar.store import Store
-    SQLModel.metadata.create_all(db.get_bind())                 # the log's tables too
-    owner = Store(db, 'own', schema=BUT_NOT)
-    owner.source.add(*VIEW)
-    db.commit()
-    with pytest.raises(NotImplementedError, match='design stage 4'):
-        BitmapEngine(db, 'own', BUT_NOT)
-    assert db.execute(text('select count(*) from zanzibar_bm_store')).scalar() == 0
-
-
-def _public_calls(eng, held):
-    """Every public read, write and rebuild of the engine; ``held`` is an earlier lookup."""
-    return {'check': lambda: eng.check(*VIEW),
-            'lookup': lambda: eng.lookup('...', 'user', 'a'),
-            'lookup_ordinals': lambda: eng.lookup_ordinals('...', 'user', 'a', 'doc', 'viewer'),
-            'result_keys': lambda: eng.result_keys(held),
-            'excluded_keys': lambda: eng.excluded_keys(held),
-            'add': lambda: eng.add(*VIEW),
-            'remove': lambda: eng.remove(*VIEW),
-            'check_invariants': eng.check_invariants,
-            'rebuild': eng.rebuild}
-
-
-@OPS
-def test_a_store_that_takes_the_id_later_is_refused_everywhere(db, ops):
-    """The constructor sees an empty, unowned id; a ``Store`` takes it afterwards. Before the
-    guard, a ``rebuild()`` and then a revocation through the ``Store`` left ``check`` True
-    (``docs/evidence/tk332-check-2026-12-23/store_takeover.py``).
-    REDS (mutant), the ownership question taken out of one place at a time:
-    the subject reads:   ``AssertionError: assert [('check', 'n...'no refusal')] == []``
-    id translation:      ``AssertionError: assert [('result_key...'no refusal')] == []``
-    ``rebuild()``:       ``AssertionError: assert [('rebuild', 'no refusal')] == []``
-    the audit:           ``AssertionError: assert [('check_inva...ertionError')] == []``
-    the writes:          ``AssertionError: assert [('add', 'Unl...riteRefused')] == []`` (the
-                         admission engine still refuses, with ``SetEngine``'s own error)
-    asked once for ever: ``AssertionError: assert [('check', 'n...efused'), ...] == []``"""
-    from zanzibar.store import Store
-    SQLModel.metadata.create_all(db.get_bind())
-    eng = BitmapEngine(db, 'late', BUT_NOT, set_ops=ops)
-    held = eng.lookup('...', 'user', 'a')
-    db.commit()
-    owner = Store(db, 'late', schema=BUT_NOT)
-    assert owner.source.add(*VIEW)
-    db.commit()
-    before = dump(db, 'late')
-    for revoked in (False, True):
-        if revoked:
-            owner.source.remove(*VIEW)
-            db.commit()
-        let_through = []
-        for name, call in _public_calls(eng, held).items():
-            db.commit()                                         # each call asks for itself
-            try:
-                call()
-            except NotImplementedError as e:
-                assert 'design stage 4' in str(e)
-            except Exception as e:                              # refused, but for another reason
-                let_through.append((name, type(e).__name__))
-            else:
-                let_through.append((name, 'no refusal'))
-        assert let_through == []
-    assert dump(db, 'late') == before                           # and nothing was written
-
-
-@OPS
-def test_ownership_is_asked_once_per_transaction(db, ops):
-    """And what that leaves, pinned so that the docstring's residual stays true: a claim made
-    later in the SAME transaction is refused only from the next one on.
-    REDS (mutant): no memo: ``assert [7, 7] == [1, 1]``; a memo that outlives its transaction:
-    ``assert [0, 0] == [1, 1]``."""
-    from zanzibar.store import TupleSource, save_schema
-    SQLModel.metadata.create_all(db.get_bind())
-    eng = BitmapEngine(db, 'once', BUT_NOT, set_ops=ops)
-    db.commit()
-    asked = []
-
-    def on(_conn, _cursor, statement, *_rest):
-        if 'from zanzibar_schema_record' in ' '.join(statement.lower().split()):
-            asked.append(statement)
-
-    event.listen(db.get_bind(), 'before_cursor_execute', on)
-    counts = []
-    for _ in range(2):
-        asked.clear()
-        held = eng.lookup('...', 'user', 'a')
-        for _again in range(3):
-            eng.check(*VIEW)
-            eng.result_keys(held)
-        counts.append(len(asked))
-        db.commit()
-    event.remove(db.get_bind(), 'before_cursor_execute', on)
-    assert counts == [1, 1]
-    # a claim that is rolled back stops refusing
-    save_schema(db, 'once', BUT_NOT)
-    with pytest.raises(NotImplementedError, match='design stage 4'):
-        eng.check(*VIEW)
-    db.rollback()
-    assert eng.add(*VIEW) is True
-    eng.remove(*VIEW)
-    db.commit()
-    # the residual: asked, then claimed and granted, all in one transaction
-    assert eng.check(*VIEW) is False
-    save_schema(db, 'once', BUT_NOT)
-    owner = TupleSource(db, 'once')
-    owner.add(*VIEW)
-    assert owner.engine.check(*VIEW) is True and eng.check(*VIEW) is False
-    db.commit()
-    with pytest.raises(NotImplementedError, match='design stage 4'):
-        eng.check(*VIEW)
-
-
-@OPS
-def test_a_plain_set_engine_writing_behind_a_live_engine_is_a_known_limit(db, ops):
-    """KNOWN LIMIT, pinned as it is and not as it should be: the ``BitmapEngine`` docstring
-    forbids a plain ``SetEngine`` from writing the store meanwhile, and no read can see it
-    cheaply. If the first group of asserts goes red because the stale ALLOW is gone, the
-    limit was lifted: change the docstring with it.
-    What IS loud is the re-add, which used to answer False and store nothing.
-    REDS (mutant), the re-add's row not looked up: ``Failed: DID NOT RAISE RuntimeError``."""
-    eng = BitmapEngine(db, 'bh', BUT_NOT, set_ops=ops)
-    eng.add(*VIEW)
-    db.commit()
-    SetEngine(db, 'bh', BUT_NOT).remove_tuple(*VIEW)
-    db.commit()
-    # the limit: a stale ALLOW, on every read, for as long as the engine stays open
-    assert stored(db) == 0
-    assert eng.check(*VIEW) is True
-    assert eng.result_keys(eng.lookup('...', 'user', 'a')) == {('doc', 'd', 'viewer'),
-                                                               ('doc', 'd', 'ok')}
-    # the audit sees it (it reads the whole store)
+    header = eng.store.header()
+    again = LocalBitmap(db, 'mv', BUT_NOT, set_ops=ops)
+    assert again.store.header() == header
     with pytest.raises(AssertionError, match='BI1: the fingerprint of the view'):
-        eng.check_invariants()
-    # the re-add is refused, not lost
-    for _ in range(2):
-        with pytest.raises(RuntimeError, match='no longer stored, so answers may be stale'):
-            eng.add(*VIEW)
-    # both ways out: a reopen, and rebuild()
-    assert BitmapEngine(db, 'bh', BUT_NOT, set_ops=ops).check(*VIEW) is False
-    eng.rebuild()
-    assert eng.check(*VIEW) is False
-    assert eng.add(*VIEW) is True and eng.check(*VIEW) is True and stored(db) == 1
-    eng.check_invariants()
+        again.check_invariants()
+    save_schema(db, 'mv', BUT_NOT)
+    db.commit()
+    store = BitmapStore(db, 'mv', ops=ops)                      # nor does the front door
+    assert eng.store.header() == header
+    with pytest.raises(AssertionError, match='BI1: the fingerprint of the view'):
+        store.verify()
+    build_bitmap_view(db, 'mv', ops=ops)
+    assert store.verify() > 0
+    assert store.check(*VIEW) is False and store.check(*T('b', 'viewer', 'doc', 'd')) is True
+
+
+@OPS
+def test_a_plain_set_engine_is_refused(db, ops):
+    """Its write would leave no log row, so the view could not follow: a revocation would stay an
+    ALLOW. It was a KNOWN LIMIT of the first bitmap engine, which had no saved schema."""
+    store = BitmapStore(db, 'bh', schema=BUT_NOT, ops=ops)
+    store.add_tuple(*VIEW)
+    for write in ('remove_tuple', 'add_tuple'):
+        with pytest.raises(UnloggedWriteRefused):
+            getattr(SetEngine(db, 'bh', BUT_NOT), write)(*(VIEW if write[0] == 'r' else BLOCK))
+        db.rollback()
+    assert stored(db) == 1 and store.check(*VIEW) is store.check(*OK) is True
+    assert store.verify() > 0
+
+
+@OPS
+def test_an_unowned_id_is_refused(db, ops):
+    """Tuples of a plain ``SetEngine`` and no saved schema: no log, and nothing that keeps such a
+    writer out. The way in is named: save the schema, then build the view."""
+    SetEngine(db, 'un', BUT_NOT).add_tuple(*BLOCK)
+    db.commit()
+    with pytest.raises(StoreNotFound):
+        BitmapStore(db, 'un', ops=ops)
+    with pytest.raises(StoreNotFound):
+        build_bitmap_view(db, 'un', ops=ops)
+    for _ in range(2):                                          # and nothing is left behind
+        with pytest.raises(RuntimeError, match=r'build_bitmap_view\(session, .un.\)'):
+            BitmapStore(db, 'un', schema=BUT_NOT, ops=ops)
+        assert db.execute(text('select count(*) from zanzibar_schema_record')).scalar() == 0
+        assert db.execute(text('select count(*) from zanzibar_bm_store')).scalar() == 0
+    save_schema(db, 'un', BUT_NOT)
+    db.commit()
+    build_bitmap_view(db, 'un', ops=ops)
+    store = BitmapStore(db, 'un', schema=BUT_NOT, ops=ops)
+    store.add_tuple(*VIEW)
+    assert store.check(*VIEW) is True and store.check(*OK) is False
+    assert store.verify() > 0
 
 
 @OPS
 def test_a_write_that_fails_half_way_is_not_remembered(db, ops, monkeypatch):
-    """The admission engine has taken the write, the bitmap view fails on it, the caller rolls
-    back and retries. The view is back where it was, so only ``_admitted = None`` says that
-    the admission engine is not.
-    REDS (mutant), the line taken out of ``add_tuple``: ``RuntimeError: store 'half' was written
-    by something that does not maintain the bitmap view (a plain SetEngine?): a tuple the view
-    holds is no longer stored, so answers may be stale; rebuild() it``; out of ``remove_tuple``
-    (a lost revocation): ``AdmissionRejected: non-existent tuple cannot be removed: user:a
-    blocked doc:d is not stored``."""
-    eng = BitmapEngine(db, 'half', BUT_NOT, set_ops=ops)
+    """The view fails on a tuple whose row is staged, the caller rolls back and retries. (An
+    admission engine that held tuples in memory lost the retried revocation here.)"""
+    eng = LocalBitmap(db, 'half', BUT_NOT, set_ops=ops)
     eng.add(*VIEW)
     db.commit()
 
@@ -1224,60 +1117,22 @@ def test_a_write_that_fails_half_way_is_not_remembered(db, ops, monkeypatch):
 
 
 @OPS
-def test_add_then_remove_without_autoflush(ops):
-    """``remove`` deletes the ORM row it finds, so ``add`` must have flushed it.
-    REDS (mutant), no flush in ``add_tuple``: ``sqlalchemy.orm.exc.UnmappedInstanceError: Class
-    'builtins.NoneType' is not mapped``."""
-    engine = create_engine('sqlite://', poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine)
-    with Session(engine, autoflush=False) as s:
-        eng = BitmapEngine(s, 'ar', BUT_NOT, set_ops=ops)
-        assert eng.add(*VIEW) is True
-        eng.remove(*VIEW)
-        assert eng.check(*VIEW) is False and stored(s) == 0
-        assert eng.add(*VIEW) is True
-        s.commit()
-        assert eng.check(*VIEW) is True and stored(s) == 1
-        eng.check_invariants()
-    engine.dispose()
-
-
-@OPS
-def test_opening_a_view_sees_pending_tuples(ops):
-    """``BitmapView.open`` on its own (``BitmapEngine`` has flushed by then): it is the check
-    for a view the tuples moved past, and a pending ``but not`` tuple is such a move.
-    REDS (mutant), no flush in ``open()``: ``assert False is True`` (it trusted the view)."""
-    engine = create_engine('sqlite://', poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine)
-    with Session(engine, autoflush=False) as s:
-        store = BitmapView(s, 'op', ops)
-        assert store.open() is True
-        SetEngine(s, 'op', BUT_NOT).add_tuple(*BLOCK)           # pending, not flushed
-        assert store.open() is True
-        assert store.has(*BLOCK) is True
-        assert store.open() is False                            # control: nothing pending
-        store.check_invariants()
-    engine.dispose()
-
-
-@OPS
 def test_a_session_without_autoflush(ops):
-    """A pending tuple must be in the view that ``rebuild()`` or the constructor builds.
+    """A pending tuple must be in the view that ``rebuild()`` builds.
     REDS (before): ``assert (False is True)``. REDS (mutant): ``rebuild()`` does not flush:
-    ``assert (True is True and True is False)``; the constructor does not: ``UNIQUE constraint
-    failed: zanzibar_relation_tuple...``."""
+    ``assert (True is True and True is False)``."""
     engine = create_engine('sqlite://', poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
     with Session(engine, autoflush=False) as s:
         SetEngine(s, 'af', BUT_NOT).add_tuple(*VIEW)            # pending, not flushed
-        eng = BitmapEngine(s, 'af', BUT_NOT, set_ops=ops)
+        eng = LocalBitmap(s, 'af', BUT_NOT, set_ops=ops)
         assert eng.check(*VIEW) is True and eng.add(*VIEW) is False
         SetEngine(s, 'af', BUT_NOT).add_tuple(*BLOCK)           # pending again
         eng.rebuild()
         assert eng.check(*VIEW) is True and eng.check(*OK) is False
         s.commit()
         assert eng.check(*OK) is False
-        assert BitmapEngine(s, 'af', BUT_NOT, set_ops=ops).check(*OK) is False
+        assert LocalBitmap(s, 'af', BUT_NOT, set_ops=ops).check(*OK) is False
         eng.check_invariants()
     engine.dispose()
 
@@ -1287,7 +1142,7 @@ def test_a_lookup_result_does_not_survive_the_rollback_of_what_it_names(db, ops)
     """REDS (before): ``DID NOT RAISE StaleLookupIds``, both times: the old result translated
     to ``doc:other``, and after the rolled-back ``rebuild()`` (whose generation number was
     then a counter, and came back) to ``doc:d2``."""
-    eng = BitmapEngine(db, 'lk', BUT_NOT, set_ops=ops)
+    eng = LocalBitmap(db, 'lk', BUT_NOT, set_ops=ops)
     eng.add(*T('a', 'viewer', 'doc', 'gone'))
     eng.add(*T('a', 'viewer', 'doc', 'd1'))
     db.commit()
@@ -1324,9 +1179,8 @@ def test_the_top_of_the_ordinal_range(db, ops):
     """The highest ordinal is allocated, the next name is refused with nothing staged, and a
     never-mentioned userset subject can still be read.
     REDS (mutant): the top uint32 is allocated, as it was before: ``OverflowError: Python int
-    too large to convert to C unsigned long`` (roaring only); the refused tuple stays staged:
-    ``assert (2 == 1)``; room checked one name at a time: ``DID NOT RAISE OverflowError``."""
-    eng = BitmapEngine(db, 'top', BUT_NOT, set_ops=ops)
+    too large to convert to C unsigned long`` (roaring only); room checked one name at a time: ``DID NOT RAISE OverflowError``."""
+    eng = LocalBitmap(db, 'top', BUT_NOT, set_ops=ops)
     db.execute(insert(BmEntity.__table__).values(
         store_id='top', type='group', name='pad', ordinal=storage_mod.MAX_ORDINAL - 1,
         mentions=0, nonce=0))
@@ -1337,10 +1191,13 @@ def test_the_top_of_the_ordinal_range(db, ops):
     assert eng.check('member', 'group', 'zz', 'member', 'group', 'last') is False
     assert eng.check('member', 'group', 'zz', 'member', 'group', 'zz') is True
     assert eng.result_keys(eng.lookup('member', 'group', 'zz')) == {('group', 'zz', 'member')}
+    db.commit()
+    before = dump(db, 'top'), eng.store.header()
     for _ in range(2):                                          # and the retry says the same
         with pytest.raises(OverflowError, match='has used all its ordinals'):
             eng.add(*over)
-        db.commit()
+        assert (dump(db, 'top'), eng.store.header()) == before
+        db.rollback()
         assert stored(db) == 1 and eng.check(*over) is False
         eng.check_invariants()
     # two new names of one type, room for one
@@ -1362,8 +1219,8 @@ def test_two_stores_in_one_database_do_not_touch_each_other(db, ops):
     one, two = [], []
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')                         # UnprovenExtensionWarning
-        a = BitmapEngine(db, 'A', SCHEMA, set_ops=ops, object_wildcard_shapes=owc)
-        b = BitmapEngine(db, 'B', SCHEMA, set_ops=ops, object_wildcard_shapes=owc)
+        a = LocalBitmap(db, 'A', SCHEMA, set_ops=ops, object_wildcard_shapes=owc)
+        b = LocalBitmap(db, 'B', SCHEMA, set_ops=ops, object_wildcard_shapes=owc)
     for eng, out, docs in ((a, one, ('x', 'a1', 'a2')), (b, two, ('b0', 'x'))):
         out += [T('u', 'viewer', 'doc', d) for d in docs] + [T('all', 'viewer', 'doc', '*')]
         for t in out:
@@ -1395,15 +1252,13 @@ def test_two_stores_in_one_database_do_not_touch_each_other(db, ops):
 
 
 @OPS
-def test_a_view_is_opened_and_its_nonces_read_within_its_own_store(db, ops):
-    """Two stores, the same ordinals. Reading another store's tuples would make every open a
-    rebuild (new ids, every held result stale); reading its nonces would compare an ordinal
-    with another store's allocation, the one thing that tells a reused ordinal apart.
+def test_nonces_are_read_within_their_own_store(db, ops):
+    """Two stores, the same ordinals. Reading another store's nonces would compare an ordinal with
+    another store's allocation, the one thing that tells a reused ordinal apart.
     REDS (mutant), the ``store_id`` filter taken out of ``nonces()``: ``AssertionError: assert
-    {'A': {0: 639...720537259391}} == {'A': {0: 680...720537259391}}``; out of
-    ``_truth_fingerprint()``: ``assert [True, True] == [False, False]``."""
-    a = BitmapEngine(db, 'A', BUT_NOT, set_ops=ops)
-    b = BitmapEngine(db, 'B', BUT_NOT, set_ops=ops)
+    {'A': {0: 639...720537259391}} == {'A': {0: 680...720537259391}}``."""
+    a = LocalBitmap(db, 'A', BUT_NOT, set_ops=ops)
+    b = LocalBitmap(db, 'B', BUT_NOT, set_ops=ops)
     for eng in (a, b):
         eng.add(*VIEW)
     db.commit()
@@ -1412,11 +1267,6 @@ def test_a_view_is_opened_and_its_nonces_read_within_its_own_store(db, ops):
     assert len(want) == 2 and want['A'] != want['B']
     assert {e.store_id: e.store.nonces('doc', [0]) for e in (a, b)} == {
         'A': {0: want['A']}, 'B': {0: want['B']}}
-    generation = a.store.generation()
-    assert [e.store.open() for e in (a, b)] == [False, False]
-    b.add(*BLOCK)                                               # and past a write next door
-    db.commit()
-    assert a.store.open() is False and a.store.generation() == generation
 
 
 @OPS

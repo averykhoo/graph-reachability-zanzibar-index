@@ -1,11 +1,12 @@
 """
 bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 
-STATUS: a prototype. ``BitmapEngine`` writes, rebuilds and audits its view (``storage.py``)
-and answers from it: ``lookup`` / ``lookup_ordinals`` ("what can this subject reach") with the
-subject-bound evaluator (``evaluator.py``), ``check`` / ``check_many`` / ``lookup_reverse`` /
-``expand`` ("who can") with the object-bound one (``objects.py``). Each module says how, and its
-limits. ``check_agreement()`` audits the two against each other.
+STATUS: unfinished, and not part of a release yet. An application uses
+``zanzibar.store.bitmap.BitmapStore``, which owns the transactions, the locks, the tuple log and
+the snapshots. This package is what it is made of: the view and its upkeep (``storage.py``), which
+writes are accepted (``admission.py``), "what can this subject reach" (``lookup``, in
+``evaluator.py``), "who can" and ``check`` (``objects.py``), and ``BitmapEngine``, which puts the
+reads behind one door (``engine.py``). Each module says how, and its limits.
 
 What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 ``zanzibar_relation_tuple``, which stays the source of truth)
@@ -29,17 +30,11 @@ What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 
 Writes
 ------
-``BitmapEngine.add_tuple`` / ``remove_tuple`` (aliases ``add`` / ``remove``) have
-``SetEngine``'s signatures and refusals, because an internal ``SetEngine`` admits the
-write and stages the ``RelationTuple`` row; the engine then applies the tuple to L0. The
-CALLER commits. A duplicate add changes nothing, counts included; a remove of an absent
-tuple raises ``AdmissionRejected``. ``BitmapView.apply_add`` / ``apply_remove`` are the
-admission-free L0 writes (return False with nothing changed on a no-op).
-
-A rollback (whole or to a savepoint) is safe: the view rolls back with the tuples, and the
-next write notices by the fingerprint and replays the admission engine. Opening an engine
-compares the fingerprint with ``RelationTuple`` and rebuilds a view that something else has
-written past; both cost a read of every tuple.
+``BitmapView.apply_add`` / ``apply_remove`` put one raw tuple in or take it out, in the caller's
+transaction, with the id of the log row it comes from. They return False, with nothing changed,
+on a no-op, and ask no question about the schema: ``Admission`` does that, from the same tables.
+``rebuild()`` makes the view again from ``RelationTuple``. No memory of the tuples is kept
+between calls, so a rollback, whole or to a savepoint, leaves nothing to repair.
 
 A write or rebuild that an interrupt (``KeyboardInterrupt`` and the like) cuts off makes the
 caller's commit raise ``InterruptedWrite`` until the session is rolled back.
@@ -71,33 +66,30 @@ in the caller's session; a missing key reads as an empty bitmap. ``Row`` is
 * ``header(log_head=None) -> Header | None``: the ``BmStore`` row in one statement, and with
   it the head of a log the caller names; ``stamp()``, ``generation()``, ``fingerprint()``.
 
-Invariants: ``check_invariants()`` (on the engine and the store) raises ``AssertionError``
+Invariants: ``check_invariants()`` (on the engine and the view) raises ``InvariantViolation``
 on a BI1 violation (L0 is exactly ``RelationTuple``, both tables transposes, every group in
 its canonical layout) or a BI4 violation (``mentions`` equals a recount; no ordinal without
 an entity row).
 
 Limits, stated plainly
 ----------------------
-No lock row and no isolation handling: one writer per store, the caller's job. A write
-reads the whole stored bitmap of the keys it touches. No ``TupleLog`` / ``Store``
-integration (a store id a ``Store`` owns is refused, asked once per transaction: see
-``BitmapEngine`` for what that leaves), no async apply, no pins.
-A read runs in the caller's session and is not a snapshot: beside a concurrent writer it can
-mix two states. ``BitmapView`` with ``Evaluator`` or ``ObjectEvaluator`` on the session of
-``zanzibar.store.source.snapshot_read`` do not.
-What a plain ``SetEngine`` writes to a store while a ``BitmapEngine`` is open on it is not
-seen until ``rebuild()`` or a reopen, a revocation included, and no read notices. Admission is the set
-engine's, so a writing process holds it in memory. Ordinals never shrink until
-``rebuild()``. SQLite and PostgreSQL.
+A write reads the whole stored bitmap of the keys it touches. Nothing in here takes a lock or a
+snapshot unasked: ``BitmapEngine`` on a view in an ordinary session can mix two states beside a
+concurrent writer. Ordinals never shrink until ``rebuild()``. An ordinal seen inside a
+transaction that is then rolled back can go to another name. No answer is kept between reads.
+SQLite and PostgreSQL.
 """
 # Provenance: TK-332. Design: docs/tk332-bitmap-engine-design-2026-12-12.md (sections 4, 5.1, 7.2);
-# docs/tk332-finish-plan-2026-12-23.md (D5: view format 2; D8: the object side).
+# docs/tk332-finish-plan-2026-12-23.md (D5: view format 2; D8: the object side;
+# D1 to D7: the front door).
 
-from .engine import BitmapEngine, ObjectMembers
+from .admission import Admission
+from .engine import BitmapEngine, BitmapSchema, ObjectMembers
 from .models import MAX_ORDINAL, STAR, VIRTUAL, WHOLE, BmEntity, BmObj, BmStore, BmSubj
 from .objects import ObjectEvaluator
 from .storage import BitmapView, Header, Row, SEGMENT_THRESHOLD
 
-__all__ = ['BitmapEngine', 'ObjectMembers', 'ObjectEvaluator', 'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL',
-           'MAX_ORDINAL', 'SEGMENT_THRESHOLD',
+__all__ = ['Admission', 'BitmapEngine', 'BitmapSchema', 'ObjectMembers', 'ObjectEvaluator',
+           'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL', 'MAX_ORDINAL',
+           'SEGMENT_THRESHOLD',
            'BmEntity', 'BmObj', 'BmStore', 'BmSubj']

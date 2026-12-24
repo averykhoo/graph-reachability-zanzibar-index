@@ -54,6 +54,10 @@ import zanzibar
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 UNRELEASED = "bitmapengine"
+#: The front door of the bitmap engine, finished before the rest of it. It ships as a file and
+#: cannot be imported without the prototype; nothing that ships imports it or names it. The stage
+#: that releases the engine empties this set and lifts the two exclusions.
+WAITING = {"zanzibar/store/bitmap.py"}
 #: What the build reads besides ``src/``. ``README.md`` is here because setuptools adds one to
 #: an sdist on its own.
 BUILD_INPUTS = ("pyproject.toml", "MANIFEST.in", "LICENSE", "PYPI_README.md", "README.md",
@@ -120,15 +124,26 @@ def test_the_sdist_is_the_package_without_the_prototype(built):
 
 
 def test_what_ships_works_without_the_prototype(built, tmp_path):
-    """No shipped module names it, and every shipped module imports from the wheel alone."""
+    """No shipped module names it but those that wait for it, every other shipped module imports
+    from the wheel alone, and one that waits says what is missing."""
     with zipfile.ZipFile(built["WHEEL"]) as z:
         z.extractall(tmp_path / "site")
         naming = [n for n in z.namelist() if n.endswith(".py") and UNRELEASED.encode() in z.read(n)]
         modules = sorted(n.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
                          for n in z.namelist() if n.endswith(".py"))
-    assert not naming, f"shipped modules name the prototype: {naming}"
-    code = ("import importlib, importlib.util, zanzibar\n"
+    assert set(naming) == WAITING, f"shipped modules name the prototype: {naming}"
+    waiting = sorted(n.removesuffix(".py").replace("/", ".") for n in WAITING)
+    modules = [m for m in modules if m not in waiting]
+    code = ("import importlib, importlib.util, sys, zanzibar\n"
             f"for m in {modules!r}: importlib.import_module(m)\n"
+            f"for m in {waiting!r}:\n"
+            "    assert m not in sys.modules, m\n"
+            "    try:\n"
+            "        importlib.import_module(m)\n"
+            "    except ModuleNotFoundError as e:\n"
+            f"        assert e.name == 'zanzibar.{UNRELEASED}', e\n"
+            "    else:\n"
+            "        raise AssertionError(m + ' imports: take it out of WAITING')\n"
             f"assert importlib.util.find_spec('zanzibar.{UNRELEASED}') is None\n"
             "print('FROM', zanzibar.__file__)\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,

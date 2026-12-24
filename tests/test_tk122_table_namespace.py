@@ -96,8 +96,8 @@ def _run(code: str) -> subprocess.CompletedProcess:
 
 
 def test_a_store_user_still_gets_exactly_twelve_tables():
-    """The bitmap engine is opt-in: no other module imports it, so `create_all` in an
-    application that never does makes no `zanzibar_bm_*` table."""
+    """The bitmap engine is opt-in: only `zanzibar.store.bitmap` imports it, and nothing imports
+    that, so `create_all` in an application that never does makes no `zanzibar_bm_*` table."""
     r = _run("""
         from sqlmodel import SQLModel
         import zanzibar, zanzibar.graphindex, zanzibar.setengine, zanzibar.store

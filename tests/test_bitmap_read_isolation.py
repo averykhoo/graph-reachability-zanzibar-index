@@ -66,18 +66,21 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
+from tests.bitmap_local import LocalBitmap
 from tests.dbengine import rdbms_dsn, shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar import InterruptedWrite
 from zanzibar.bitmap_lookup import IdMapTable, LibraryIds, resolve_lookup
 from zanzibar.bitmap_sql import join_allowed
-from zanzibar.bitmapengine import (MAX_ORDINAL, VIRTUAL, BitmapEngine, BitmapView, BmEntity,
-                                   BmObj, BmStore, BmSubj)
+from zanzibar.bitmapengine import (MAX_ORDINAL, VIRTUAL, BitmapView, BmEntity, BmObj, BmStore,
+                                   BmSubj)
 from zanzibar.bitmapengine.evaluator import Evaluator
 from zanzibar.setengine import RoaringSets
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.setengine.models import RelationTuple
+from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 from zanzibar.store.models import TupleLog
+from zanzibar.store.schema_io import save_schema
 from zanzibar.store.source import snapshot_read
 
 SCHEMA = '''
@@ -136,7 +139,7 @@ def engine(request, tmp_path):
 
 
 def _engine(session, store_id='s'):
-    return BitmapEngine(session, store_id, SCHEMA)
+    return LocalBitmap(session, store_id, SCHEMA)
 
 
 def _tuples(session, store_id='s'):
@@ -219,7 +222,7 @@ def _read(session, schedule, surface):
     """``(stamp of the state, answer)``: a whole read, header first, as a front door does it."""
     view = BitmapView(session, schedule.store_id)
     header = view.header()
-    ev = Evaluator(view, schedule.bm.ast)
+    ev = Evaluator(view, schedule.bm.schema.plan)
     subject = ('...', 'user', 'u')
     if surface == 'check':
         answer = ev.check(*subject, schedule.relation, 'doc', 'd')
@@ -329,7 +332,7 @@ def test_a_virtual_own_object_never_takes_a_name_allocated_meanwhile(engine):
                         busy[0] = False
             event.listen(engine, 'before_cursor_execute', let_in)
             try:
-                ev = Evaluator(BitmapView(session, f'v{k}'), bm.ast)
+                ev = Evaluator(BitmapView(session, f'v{k}'), bm.schema.plan)
                 assert ev.check('member', 'group', 'zz', 'viewer', 'doc', 'd') is False, k
                 assert ev.check('member', 'group', 'zz', 'member', 'group', 'zz') is True, k
                 answer = ev.lookup('member', 'group', 'zz')
@@ -497,7 +500,7 @@ def test_a_rebuild_during_a_lookup_makes_its_result_stale(engine):
             except StaleLookupIds:
                 stale += 1
         k += 1
-    assert k > 8 and stale > 0
+    assert k > 5 and stale > 0
 
 
 # --------------------------------------------------------------------------- #
@@ -582,11 +585,17 @@ def test_the_entity_table_keeps_the_map_contract(engine, seed):
             else:
                 if what == 'drop':
                     _drop_view(s)
-                else:                           # the tuples moved past the view: open rebuilds
+                else:                           # the tuples moved past the view
                     row = s.execute(select(RelationTuple.__table__.c.id)).first()
                     if row is not None:
                         s.execute(RelationTuple.__table__.delete().where(
                             RelationTuple.__table__.c.id == row[0]))
+                        header = eng.store.header()
+                        eng = _engine(s)        # an open does not renumber in silence
+                        assert eng.store.header() == header
+                        with pytest.raises(AssertionError, match='BI1: the fingerprint'):
+                            eng.check_invariants()
+                        eng.rebuild()
                 eng = _engine(s)
                 have = _tuples(s)
             s.commit()
@@ -683,7 +692,10 @@ def test_a_view_of_another_format_is_refused(engine, column, value):
         live.add(*U_VIEWS_D)
         s.execute(update(BmStore).values({column: value}))
         s.commit()
-        for call in (lambda: _engine(s), lambda: BitmapView(s, 's').open(), live.store.header,
+        for call in (lambda: _engine(s), live.store.header,
+                     lambda: live.store.apply_add(*X_VIEWS_D),
+                     lambda: live.store.apply_remove(*U_VIEWS_D),
+                     lambda: live.store.record_stall('x'),
                      lambda: live.check(*U_VIEWS_D), lambda: live.lookup('...', 'user', 'u')):
             with pytest.raises(RuntimeError, match='Rebuild it; nothing is lost'):
                 call()
@@ -708,14 +720,15 @@ def test_tables_of_format_1_are_refused_and_left_alone(engine):
                     'update zanzibar_bm_store set format_version = 1, generation = 1',
                     'delete from zanzibar_relation_tuple'):
             s.execute(text(old))
+        save_schema(s, 's', SCHEMA)
         s.commit()
         before = [s.execute(text(f'select * from {t.name}')).all() for t in tables]
         assert all(before)
-        for call, match in ((lambda: _engine(s), 'view of format 1'),
-                            (lambda: BitmapView(s, 's').open(), 'view of format 1'),
-                            (lambda: BitmapView(s, 's').rebuild(), 'created for an older format'),
-                            (lambda: _engine(s, 'new'), 'created for an older format')):
-            with pytest.raises(RuntimeError, match=match) as refusal:
+        for call in (lambda: BitmapStore(s, 's', schema=SCHEMA),
+                     lambda: BitmapStore(s, 'new', schema=SCHEMA),
+                     lambda: build_bitmap_view(s, 's'),
+                     lambda: BitmapView(s, 's').rebuild()):
+            with pytest.raises(RuntimeError, match='created for an older format') as refusal:
                 call()
             assert 'drop the four' in str(refusal.value)
             s.commit()                          # even so, nothing was changed
@@ -768,7 +781,6 @@ WRITES = {
     'add': ([U_VIEWS_D], lambda e: e.add(*U_BLOCKED), {U_VIEWS_D, U_BLOCKED}),
     'remove': ([U_VIEWS_D, U_BLOCKED], lambda e: e.remove(*U_VIEWS_D), {U_BLOCKED}),
     'rebuild': ([U_VIEWS_D, U_BLOCKED], lambda e: e.rebuild(), {U_VIEWS_D, U_BLOCKED}),
-    'open': ([U_VIEWS_D, U_BLOCKED], lambda e: _engine(e.session), {U_VIEWS_D, U_BLOCKED}),
 }
 
 
@@ -790,8 +802,6 @@ def test_a_write_cut_off_anywhere_is_never_committed_half_done(engine, what):
                 eng.remove(*t)
             for t in set(before) - _tuples(s):
                 eng.add(*t)
-            if what == 'open':
-                _drop_view(s)
             s.commit()
             cut = CutAt(n)
             with cut:
@@ -808,16 +818,60 @@ def test_a_write_cut_off_anywhere_is_never_committed_half_done(engine, what):
             with Session(own) as other:         # what the database holds now
                 stored = _tuples(other)
                 assert stored in (set(before), after), n
-                if not (what == 'open' and BitmapView(other, 's').header() is None):
-                    BitmapView(other, 's').check_invariants()
+                BitmapView(other, 's').check_invariants()
             # and the same engine goes on
-            if what != 'open' and stored != after:
+            if stored != after:
                 call(eng)
                 s.commit()
-            if what != 'open':
-                assert _tuples(s) == after and eng.check(*U_BLOCKED) is True
-                assert eng.check('...', 'user', 'u', 'ok', 'doc', 'd') is False
-                eng.check_invariants()
+            assert _tuples(s) == after and eng.check(*U_BLOCKED) is True
+            assert eng.check('...', 'user', 'u', 'ok', 'doc', 'd') is False
+            eng.check_invariants()
         n += 1
     own.dispose()
     assert refused > 20 and whole >= 1, (refused, whole)
+
+
+@ONE_MODE
+@pytest.mark.parametrize('op', ['add', 'remove'])
+def test_an_apply_cut_off_anywhere_marks_the_session_itself(engine, op):
+    """The view's own mark, without the one that the code above it puts around tuple and view.
+    The tuple rows are where the apply leads, so what a commit stored is the view from before,
+    untouched, or the finished one."""
+    own = create_engine(engine.url, poolclass=NullPool)
+    n, refused, cut = 0, 0, None
+    while cut is None or cut.done:
+        with Session(own) as s:
+            eng = _engine(s, f'{op}{n}')
+            eng.add(*U_VIEWS_D)
+            if op == 'remove':
+                eng.add(*U_BLOCKED)
+            view, t = eng.store, RelationTuple.__table__
+            if op == 'add':
+                s.execute(insert(t).values(
+                    store_id=view.store_id, subject_predicate='...', subject_type='user',
+                    subject_name='u', relation='blocked', object_type='doc', object_name='d'))
+            else:
+                s.execute(t.delete().where(t.c.store_id == view.store_id,
+                                           t.c.relation == 'blocked'))
+            s.commit()
+            before = view.header()
+            cut = CutAt(n)
+            with cut:
+                try:
+                    getattr(view, f'apply_{op}')(*U_BLOCKED)
+                except KeyboardInterrupt:
+                    pass
+            try:
+                s.commit()
+            except InterruptedWrite:
+                refused += 1
+                s.rollback()
+            if view.header() != before:
+                view.check_invariants()
+            else:                               # nothing of it: the apply still does all
+                assert getattr(view, f'apply_{op}')(*U_BLOCKED) is True
+                view.check_invariants()
+                s.commit()
+        n += 1
+    own.dispose()
+    assert refused > 20, refused

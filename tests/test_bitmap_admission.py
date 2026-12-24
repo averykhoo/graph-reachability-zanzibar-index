@@ -219,7 +219,7 @@ class World:
                                         ops=ops)
         self.rules = Admission(parse_schema_ast(schema), ruleset)
         self.view = BitmapView(session, store_id, ops)
-        self.view.open()
+        self.view.rebuild()
         self.context = context or schema
         self.present: set[tuple] = set()
         self.counts: Counter = Counter()

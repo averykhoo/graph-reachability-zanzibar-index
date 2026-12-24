@@ -1,4 +1,6 @@
-"""TK-332 parity gate for the bitmap engine (``zanzibar.bitmapengine.BitmapEngine``).
+"""TK-332 parity gate for the bitmap engine (``zanzibar.bitmapengine.BitmapEngine``), written to
+through ``tests/bitmap_local.py`` (``Admission`` and the view in the test's own transaction). The
+front door, ``BitmapStore``, has its own worlds in ``test_bitmap_store.py``.
 
 Written from the SEMANTICS and the pinned interface alone (design
 ``docs/tk332-bitmap-engine-design-2026-12-12.md`` sections 5.1 and 7), WITHOUT reading the
@@ -23,8 +25,6 @@ reference. After EVERY op of every script / seeded walk, under BOTH ``SetOps``:
 Assumptions about the pinned interface the builder must honour (each is a place a test
 here goes red if the engine differs; none was read from the engine):
 
-  A1 constructor keyword for the set-ops is ``set_ops`` (pinned text) or ``ops`` (SetEngine's
-     name); whichever the signature has is used.
   A2 write methods are ``add_tuple`` / ``remove_tuple`` (SetEngine's) or ``add`` / ``remove``
      (pinned text); the first present is used. Positional ``(pred, stype, sname, rel,
      otype, oname)``.
@@ -67,7 +67,6 @@ Of the object side (2026-12-23, three of the scripted tests under both ``SetOps`
 """
 from __future__ import annotations
 
-import inspect
 import random
 import warnings
 
@@ -79,6 +78,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from zanzibar import UndeclaredTypeOrRelation
 from zanzibar.schema import parse_schema_ast
 from zanzibar.setengine import ALL_SETOPS, SetEngine
+from tests.bitmap_local import LocalBitmap
 from tests.oracle import Oracle, OracleTuple
 from tests.parity import GHOST_NAME
 from tests.test_lookup_oracle import (_STAR_PARENT_SCHEMA, OWC_STAR_TTU_SHAPES,
@@ -99,32 +99,14 @@ def ops(request):
 # Engine construction through the pinned interface
 # ---------------------------------------------------------------------------
 
-def _bitmap_cls():
-    try:
-        from zanzibar.bitmapengine import BitmapEngine
-    except ImportError as e:                         # red, never a skip
-        pytest.fail(f'zanzibar.bitmapengine.BitmapEngine does not import: {e!r}')
-    return BitmapEngine
-
-
 def _new_session() -> Session:
-    _bitmap_cls()                                    # import first: its tables join the metadata
     engine = create_engine('sqlite:///:memory:')
     SQLModel.metadata.create_all(engine)
     return Session(engine)
 
 
 def _open_bitmap(session, store_id, schema, owc, ops):
-    cls = _bitmap_cls()
-    params = inspect.signature(cls.__init__).parameters
-    kw = {'object_wildcard_shapes': owc}
-    if 'set_ops' in params:
-        kw['set_ops'] = ops
-    elif 'ops' in params:
-        kw['ops'] = ops
-    else:
-        pytest.fail('BitmapEngine.__init__ takes neither set_ops nor ops (assumption A1)')
-    return cls(session, store_id, schema, **kw)
+    return LocalBitmap(session, store_id, schema, object_wildcard_shapes=owc, set_ops=ops)
 
 
 def _write_fn(eng, op):
@@ -195,7 +177,7 @@ class _World:
     def __init__(self, schema, owc, ops, universe, *, store_id='w'):
         self.schema, self.owc, self.ops = schema, frozenset(owc), ops
         self.set = _Side('set', schema, self.owc, ops, store_id)
-        self.bm = _Side('bitmap', schema, self.owc, ops, store_id)
+        self.bm = self._bitmap_side(store_id)
         self.present: set = set()
         ast = parse_schema_ast(schema)
         names = _names_by_type(list(universe))
@@ -210,6 +192,9 @@ class _World:
         self.lookups_compared = 0
         self.ordinals_compared = 0
         self.reverses_compared = 0
+
+    def _bitmap_side(self, store_id):               # ``test_bitmap_store.py`` has another
+        return _Side('bitmap', self.schema, self.owc, self.ops, store_id)
 
     def close(self):
         self.set.session.close()
