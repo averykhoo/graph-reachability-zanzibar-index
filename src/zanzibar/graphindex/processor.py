@@ -846,6 +846,23 @@ class DeltaProcessor:
                 self._gc_public_node(object_type, rel, obj_name)
             return changed
 
+        if s_node is None and (neg or upos) and self._residue_records_dead_id(
+                object_type, rel, obj_name):
+            # THE DEAD-NODE BARRIER (the bare twin of the escalation above). A bare
+            # subject's node can be collected by an EARLIER key of the same round, after
+            # the keys were mapped, while this residue still records its id. Nothing here
+            # can tell WHICH dead id was this subject's, so the whole object is
+            # recomputed, which keeps live candidates only.
+            #
+            # ⚠ PREMISE: node ids are never reused (``models.py::Node`` sets
+            # ``sqlite_autoincrement``; a PostgreSQL identity column does not go back;
+            # pinned by tests/test_tk154_stale_lookup_ids.py). If a later node could get
+            # the dead id, the id would look live here and a stranger would inherit the
+            # exclusion or the membership. ``Store`` refuses an old SQLite table without
+            # AUTOINCREMENT (``TablesOutdated``); a bare ``WildcardIndex`` over one is not
+            # covered. Docs: docs/tk349-changed-subjects-plan-2026-12-24.md section 5.
+            return self._reconcile(object_type, rel, obj_name)
+
         want_edge = should and not covered
         obj_node = self._node(rel, object_type, obj_name)
         has_edge = (s_node is not None and obj_node is not None
@@ -868,6 +885,19 @@ class DeltaProcessor:
         if changed:
             self._gc_public_node(object_type, rel, obj_name)
         return changed
+
+    def _residue_records_dead_id(self, object_type: str, rel: str, obj_name: str) -> bool:
+        """Whether this object's residue records a subject id whose node is gone. One
+        indexed probe, whatever the size of the residue."""
+        obj_node = self._node(rel, object_type, obj_name)
+        if obj_node is None:
+            return False
+        return self.session.exec(
+            select(ResidueRef.subject_node_id)
+            .where(ResidueRef.store_id == self.store_id)
+            .where(ResidueRef.object_node_id == persisted_id(obj_node))
+            .where(~select(Node.id).where(Node.id == ResidueRef.subject_node_id).exists())
+        ).first() is not None
 
     @own_autoflush(lambda self: self.session)
     def reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
