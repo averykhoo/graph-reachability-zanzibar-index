@@ -167,16 +167,29 @@ class Admission:
                 f'non-existent tuple cannot be removed: {subject} {relation} '
                 f'{object_type}:{object_name} is not stored')
 
-    def _validate(self, view: BitmapView, s_pred: str, s_type: str, s_name: str,
-                  relation: str, o_type: str, o_name: str, s_ord: int | None,
-                  o_ord: int | None) -> None:
-        """The three refusals of an add, in the order ``SetEngine`` raises them: the type
-        restrictions come first, because it expands the tuple before it validates it."""
+    def admit_kind(self, subject_predicate: str, subject_type: str, subject_name: str,
+                   relation: str, object_type: str, object_name: str) -> None:
+        """Raise ``AdmissionRejected`` when the schema admits no tuple like this one, whatever else
+        is stored: the first two refusals of an add. The answer is the same for every tuple with
+        the same types, relation and predicate and with ``*`` in the same places."""
+        self._kind_edges(subject_predicate, subject_type, subject_name, relation, object_type,
+                         object_name)
+
+    def _kind_edges(self, s_pred: str, s_type: str, s_name: str, relation: str, o_type: str,
+                    o_name: str) -> Pairs:
         pairs = self._edges_of(s_pred, s_type, s_name, relation, o_type, o_name)
         if o_name == '*' and (o_type, relation) not in self._object_wildcards:
             raise AdmissionRejected(
                 f"object wildcard {o_type}:* (relation {relation!r}) is not a declared "
                 f"object-wildcard shape")
+        return pairs
+
+    def _validate(self, view: BitmapView, s_pred: str, s_type: str, s_name: str,
+                  relation: str, o_type: str, o_name: str, s_ord: int | None,
+                  o_ord: int | None) -> None:
+        """The three refusals of an add, in the order ``SetEngine`` raises them: the type
+        restrictions come first, because it expands the tuple before it validates it."""
+        pairs = self._kind_edges(s_pred, s_type, s_name, relation, o_type, o_name)
         if self._would_cycle(view, pairs, s_pred, s_type, s_name, relation, o_type, o_name,
                              s_ord, o_ord):
             raise AdmissionRejected(

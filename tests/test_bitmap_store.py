@@ -53,6 +53,34 @@ first steps of each world are there for them:
 
     r  ``excluded_keys`` returns nothing -> 2: At index 2 diff: set() != {('user', 'u1', '...')}
     s  admission is not asked -> 8: accept/refuse disagreement on add ('...', 'user', '*', ...
+
+A second round the same day, for what independent checks of the first one found. SQLite /
+PostgreSQL, of the 53 / 47 that are not the oracle worlds, the signals or the two-state schedules;
+control ``53 passed`` / ``47 passed``. ``-``: that database is not affected.
+
+    t  ``build_index`` does not take the source lock -> 1 / 1:
+         assert (True, 1, False) == (False, 0, False)      (the graph index ALLOWS what is revoked)
+         ["OperationalError('(sqlite3.OperationalError) database is locked')"]
+    u  ``ensure_cursor`` does not take it (a first ``Store`` open) -> - / 2:
+         assert (True, 1, False) == (False, 0, False)
+    u2 ``Store.adopt`` reads before it locks -> 1 / -:
+         ["OperationalError('(sqlite3.OperationalError) database is locked')"]
+    v  a build does not look for tuples the schema refuses -> 2 / 2: DID NOT RAISE AdmissionRejected
+    w  the loser of a creation is not retried -> - / 1:
+         assert [(0, 'IntegrityError'), (1, 'IntegrityError'), (2, 'IntegrityError'), (3, 'ok')] in
+    w2 a creation reads before it locks -> 1 / -:
+         assert [(0, 'OperationalError'), (1, 'OperationalError'), (2, 'OperationalError'), ...
+    x  a failure of the moment is recorded as a stall -> 1 / 1: assert not True
+    y  a stall is recorded without looking at the watermark -> 1 / 1:
+         IndexStalled: check() cannot be served: the bitmap view of store 's' is stalled at log id 2
+    z  catching up stops after one chunk -> 2 / 2: DID NOT RAISE OverflowError; LookupNotFresh:
+         ... holds the log through 2, and the read needs 5.
+    aa a write does not apply what the view lacks -> 3 / 3: assert ((4, 4) == (4, 4) and False is True)
+    bb a build reads the log head before the locks -> 1 / 1: assert (('...', 'user', 'u',
+         'blocked', 'doc', 'd') in {...} and 2 == 1);  sqlite3: database is locked
+    cc a foreign token below the head is served -> 1 / 1: DID NOT RAISE ForeignToken
+    dd an open keeps its first connection -> 1 / 1: QueuePool limit of size 1 overflow 0 reached
+    ee ``verify`` takes any ``sample`` -> 1 / 1: InvariantViolation: 5 bitmap-store ...
 """
 # TK-332; docs/tk332-finish-plan-2026-12-23.md D1 to D7 and build step 4.
 from __future__ import annotations
@@ -61,13 +89,14 @@ import random
 import signal
 import sys
 import threading
+import time
 import warnings
 from collections import Counter
 from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import Column, MetaData, String, Table, delete, event, func, insert, select, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -84,12 +113,14 @@ from zanzibar import (AdmissionRejected, ExpandResult, ForeignToken, GraphIndexO
                       UnsafeIsolationLevel, WatermarkGap)
 from zanzibar.bitmapengine import (BitmapView, BmEntity, BmObj, BmStore, BmSubj,
                                    objects as objects_mod)
-from zanzibar.graphindex import core
+from zanzibar.graphindex import DeltaProcessor, core
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from zanzibar.setengine.models import RelationTuple
-from zanzibar.store import Store, bitmap as bitmap_mod, build_index, save_schema
+from zanzibar.store import Store, TupleSource, bitmap as bitmap_mod, build_index, save_schema
+from zanzibar.store.apply import advance_index, ensure_cursor
 from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 from zanzibar.store.models import TupleLog
+from zanzibar.store.schema_io import open_graph_index
 
 SERVER = bool(rdbms_dsn())
 OK = U_VIEWS_D[:3] + ('ok', 'doc', 'd')
@@ -389,6 +420,17 @@ def test_tokens(db, no_catch_up):
             other.result_keys(held)
 
 
+def test_a_token_of_another_store_is_refused_below_the_head_too(db):
+    """Above the head it is refused as too new; below it, only its owner tells."""
+    with Session(db) as s:
+        store = BitmapStore(s, 's', schema=SCHEMA)
+        foreign = BitmapStore(s, 't', schema=SCHEMA).add_tuple(*U_BLOCKED)
+        assert store.add_tuple(*U_VIEWS_D) > foreign
+        for read in (store.check, lambda *a, **k: store.lookup('user:u', **k)):
+            with pytest.raises(ForeignToken):
+                read(*OK, at_least=foreign)
+
+
 def test_a_view_of_another_format_is_not_written_into(db):
     with Session(db) as s:
         store = BitmapStore(s, 's', schema=SCHEMA)
@@ -480,6 +522,91 @@ def test_a_store_whose_log_outlived_its_tuples_needs_a_build_too(db):
         assert BitmapStore(s, 's').check(*OK, at_least=token) is False
 
 
+def test_a_build_refuses_tuples_the_schema_does_not_admit(db):
+    """``lookup`` would leave out what ``check`` grants through them. ``build_index`` refuses them
+    as well. A view that was there stays."""
+    other = '''
+type user
+type doc
+  relations
+    define viewer: [user, user:*, doc]
+'''
+    for sid, (bad, words) in enumerate((
+            (('...', 'doc', 'e', 'viewer', 'doc', 'd'), 'doc:e viewer doc:d'),
+            (('...', 'user', '*', 'viewer', 'doc', 'd'), r'user:\* viewer doc:d'),
+            (('...', 'user', 'u', 'viewer', 'doc', '*'), r'user:u viewer doc:\*.*object wildcard'))):
+        with Session(db) as s:
+            SetEngine(s, f's{sid}', other, object_wildcard_shapes=frozenset({('doc', 'viewer')})
+                      ).add_tuple(*bad)
+            save_schema(s, f's{sid}', SCHEMA)
+            s.commit()
+            with pytest.raises(AdmissionRejected, match=f'cannot be built: .* {words}'):
+                build_bitmap_view(s, f's{sid}')
+            assert not s.in_transaction() and raw_view(db) == [[], [], [], []]
+            with pytest.raises(ValueError):
+                build_index(s, f's{sid}')
+
+
+def test_processes_that_create_the_same_store_at_once_all_open_it(db):
+    """The losers find the winner's schema: the same one opens, another one is a mismatch."""
+    out = []
+
+    def work(sid, i, start):
+        with Session(db) as s:
+            start.wait(30)
+            try:
+                BitmapStore(s, sid, schema=SCHEMA if i else SCHEMA + '\n    define more: [user]\n')
+                out.append((i, 'ok'))
+            except Exception as exc:                    # noqa: BLE001 - compared below
+                out.append((i, type(exc).__name__))
+    for n in range(8):
+        start = threading.Barrier(4)
+        threads = [threading.Thread(target=work, args=(f's{n}', i, start)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        got = sorted(out)
+        out.clear()
+        assert got in ([(0, 'SchemaMismatch')] + [(i, 'ok') for i in (1, 2, 3)],
+                       [(0, 'ok')] + [(i, 'SchemaMismatch') for i in (1, 2, 3)])
+        with Session(db) as s:
+            assert BitmapStore(s, f's{n}').verify() > 0
+
+
+def test_one_connection_is_enough_for_an_idle_session(db):
+    one = create_engine(db.url, pool_size=1, max_overflow=0, pool_timeout=0.5)
+    with Session(one) as s:
+        store = BitmapStore(s, 's', schema=SCHEMA)
+        store = BitmapStore(s, 's')
+        store.add_tuple(*U_VIEWS_D)
+        with Session(db) as other:                      # a lag, for the read to catch up
+            _graph(other).add_tuple(*U_BLOCKED)
+        assert store.check(*OK) is False and store.lag() == 0
+        store.rebuild()
+        assert store.verify() > 0
+    one.dispose()
+
+
+def test_a_build_reads_the_log_after_it_has_the_locks(db, monkeypatch):
+    """A write commits while the build waits for its first lock: the tuple is in the view, so the
+    watermark must be past its log row."""
+    with Session(db) as s, Session(db) as other:
+        writer = BitmapStore(other, 's', schema=SCHEMA)
+        writer.add_tuple(*U_VIEWS_D)
+        real, late = bitmap_mod.lock_source, [U_BLOCKED]
+
+        def lock_source(*a):
+            if late:
+                writer.add_tuple(*late.pop())
+            return real(*a)
+        monkeypatch.setattr(bitmap_mod, 'lock_source', lock_source)
+        build_bitmap_view(s, 's')
+        tuples, head, watermark = state(db)
+        assert U_BLOCKED in tuples and head == watermark
+        assert writer.check(*OK) is False and writer.verify() > 0
+
+
 def test_a_build_streams_the_tuples(db):
     """At most a batch of tuples in memory: every SELECT of a build asks the driver for its rows
     in batches, which on the server is a named cursor."""
@@ -492,7 +619,7 @@ def test_a_build_streams_the_tuples(db):
         reads = [(context.execution_options.get('yield_per'), getattr(cursor, 'name', None))
                  for q, context, cursor in sent
                  if q.startswith('SELECT') and 'zanzibar_relation_tuple' in q]
-        assert len(reads) == 3 and all(0 < (size or 0) <= 5000 for size, _ in reads), reads
+        assert len(reads) == 4 and all(0 < (size or 0) <= 5000 for size, _ in reads), reads
         assert all(bool(name) is SERVER for _, name in reads), reads
         assert store.verify() > 0
 
@@ -547,6 +674,58 @@ def test_a_bitmap_store_does_not_write_beside_a_graph_index(db, pair):
         assert refusal.value.store_id == 's' and state(db) == before
     graph.remove_tuple(*U_VIEWS_D)
     assert graph.check(*OK) is bitmap.check(*OK) is False
+
+
+def _by_hand(session):
+    while True:
+        try:
+            cursor = ensure_cursor(session, 's', 's')
+            break
+        except OperationalError as exc:     # SQLite: here the caller retries a busy database
+            assert not SERVER and 'locked' in str(exc)
+            session.rollback()
+            time.sleep(0.05)
+    widx, ruleset = open_graph_index(session, 's')
+    advance_index(session, cursor, widx, ruleset, DeltaProcessor(widx, ruleset.compiled))
+    session.commit()
+
+
+@pytest.mark.parametrize('how', ['build_index', 'adopt', 'open', 'by hand'])
+def test_a_graph_index_made_beside_a_write_does_not_miss_it(db, monkeypatch, how):
+    """A revocation is about to commit when another session makes a graph index for the id. That
+    session waits for it, so the index never starts out with an ALLOW nobody will take back."""
+    made, errors, done = [], [], threading.Event()
+
+    def make():
+        try:
+            with Session(db) as s:
+                {'build_index': lambda: build_index(s, 's'), 'adopt': lambda: Store.adopt(s, 's'),
+                 'open': lambda: Store(s, 's').catch_up(), 'by hand': lambda: _by_hand(s)}[how]()
+        except Exception as exc:                        # noqa: BLE001 - reported below
+            errors.append(repr(exc))
+        done.set()
+    with Session(db) as s:
+        store = BitmapStore(s, 's', schema=SCHEMA)
+        store.add_tuple(*U_VIEWS_D)
+        real = bitmap_mod.commit_owned
+
+        def commit(session):
+            if session is s and not made:
+                made.append(threading.Thread(target=make))
+                made[0].start()
+                done.wait(2)                            # without the lock it is through by now
+            real(session)
+        with monkeypatch.context() as m:
+            m.setattr(bitmap_mod, 'commit_owned', commit)
+            token = store.remove_tuple(*U_VIEWS_D)
+        made[0].join(60)
+        assert not errors, errors
+        with Session(db) as other:
+            graph = Store(other, 's')
+            assert (graph.check(*OK), graph.lag(), store.check(*OK)) == (False, 0, False)
+        with pytest.raises(GraphIndexOwnsWrites):
+            store.add_tuple(*U_VIEWS_D)
+        assert state(db)[1] == token
 
 
 READS = {
@@ -611,6 +790,75 @@ def test_a_row_that_cannot_be_applied_stalls_the_reads_and_names_itself(db, pair
         bitmap.check(*OK)
     assert bitmap.catch_up() == 1
     assert bitmap.check(*OK, at_least=token) is False and bitmap.verify() > 0
+
+
+def test_a_failure_of_the_moment_is_not_recorded(db, pair, monkeypatch):
+    """The next read tries again by itself. Nothing is served meanwhile."""
+    graph, bitmap = pair
+    token = graph.add_tuple(*U_BLOCKED)
+    for failure in (OperationalError('INSERT', {}, Exception('statement timeout')),
+                    DBAPIError('INSERT', {}, Exception('gone'), connection_invalidated=True),
+                    WatermarkGap('not visible yet')):
+        def fail(*_a, failure=failure, **_k):
+            raise failure
+        with monkeypatch.context() as m:
+            m.setattr(BitmapView, 'apply_add', fail)
+            with pytest.raises(LookupNotFresh, match='just now; retry') as refusal:
+                bitmap.check(*OK)
+            assert type(refusal.value) is LookupNotFresh
+            with pytest.raises(type(failure)):
+                bitmap.catch_up()
+        with Session(db) as s:
+            assert not BitmapView(s, 's').header().stalled
+    assert bitmap.check(*OK) is False and state(db)[2] == token
+
+
+def test_a_stall_is_not_recorded_on_a_view_that_moved_on(db, pair, monkeypatch):
+    """Another process applied the row between our failure and the record of it."""
+    graph, bitmap = pair
+    graph.add_tuple(*U_BLOCKED)
+    real = BitmapStore._record_stall
+    with monkeypatch.context() as m:
+        _refuse_blocks(m)
+
+        def late(self, *a):
+            m.undo()
+            with Session(db) as s:
+                assert BitmapStore(s, 's').catch_up() == 1
+            real(self, *a)
+        m.setattr(BitmapStore, '_record_stall', late)
+        with pytest.raises(OverflowError, match='planted'):
+            bitmap.catch_up()
+    graph.add_tuple(*X_VIEWS_D)
+    assert bitmap.check(*X_VIEWS_D) is True and bitmap.verify() > 0
+
+
+@pytest.mark.parametrize('lag', [1, 2, 5])
+def test_a_lag_longer_than_a_chunk(db, monkeypatch, lag):
+    """By a read, by ``catch_up``, and by a write: a ``TupleSource`` writes the same id in turn
+    with the store."""
+    monkeypatch.setattr(bitmap_mod, '_LOG_CHUNK', 2)
+    with Session(db) as a, Session(db) as b:
+        store = BitmapStore(b, 's', schema=SCHEMA)
+        source = TupleSource(a, 's')
+
+        def behind(n):
+            for i in range(lag):
+                source.add('...', 'user', f'u{n}', 'viewer', 'doc', f'd{i}')
+            a.commit()
+            assert store.lag() == lag
+            return '...', 'user', f'u{n}', 'ok', 'doc', f'd{lag - 1}'
+        assert store.check(*behind(0)) is True
+        last = behind(1)
+        assert store.catch_up() == lag and store.check(*last) is True
+        last = behind(2)
+        token = store.add_tuple(*U_VIEWS_D)
+        assert state(db)[1:] == (token, token) and store.check(*last, at_least=token) is True
+        behind(3)
+        assert store.add_tuple(*U_VIEWS_D) == store.watermark() > token     # a no-op, caught up
+        behind(4)
+        store.remove_tuple('...', 'user', 'u4', 'viewer', 'doc', f'd{lag - 1}')
+        assert store.lag() == 0 and store.verify() > 0
 
 
 def test_a_view_that_did_not_move_is_never_taken_for_a_fresh_one(db, pair, monkeypatch):
@@ -1057,6 +1305,12 @@ def test_verify_sees_a_view_that_is_wrong(db):
         s.commit()
         with pytest.raises(InvariantViolation, match='BI1: the fingerprint of the view'):
             store.verify()
+        for bad, error in ((0, ValueError), (-1, ValueError), (True, TypeError), ('a', TypeError)):
+            with pytest.raises(error, match='sample must be an int >= 1'):
+                store.verify(sample=bad)
+        for translate in ('result_keys', 'excluded_keys'):
+            with pytest.raises(TypeError, match=rf'^{translate}\(\)'):
+                getattr(store, translate)({1})
         with pytest.raises(RuntimeError, match='is not stored: rebuild the view'):
             store.remove_tuple(*U_VIEWS_D)
         store.rebuild()

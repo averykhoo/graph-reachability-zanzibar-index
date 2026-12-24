@@ -67,7 +67,7 @@ from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
 # StaleRead lives with the evaluator that raises it first (TupleSource.check);
 # re-exported here for backward compatibility.
 from .source import (StaleRead, TupleSource, _require_clean_session, assert_read_isolation,
-                     log_rows, refuse_foreign_token, token_diagnosis, validate_token)
+                     lock_source, log_rows, refuse_foreign_token, token_diagnosis, validate_token)
 
 
 #: How often a userset's bitmap lookup is read again when writes keep changing the index.
@@ -593,8 +593,8 @@ class Store:
         The schema and the index commit TOGETHER. Each refusal below commits nothing:
         a bad ``paranoia`` (``ValueError``) or ``ops`` (``TypeError``), an id that
         already has an index (``IndexExists``; open it with ``Store(session, id)``),
-        writes to the store while the index is built (a ``RuntimeError``; retry when it is
-        quiescent), an isolation level other than READ COMMITTED
+        SQL of your own that changes the store while the index is built (a ``RuntimeError``;
+        other writers wait), an isolation level other than READ COMMITTED
         (``UnsafeIsolationLevel``), an outdated SQLite database (``TablesOutdated``),
         missing tables (``TablesNotCreated``), and a stored object-wildcard tuple
         (``doc:*``) whose shape is not declared in ``object_wildcard_shapes``
@@ -618,6 +618,8 @@ class Store:
                 # D3: refuse before building. build_index checks neither, so without these an
                 # index would be committed and only the Store open below would refuse.
                 assert_read_isolation(session)
+                # First: once a transaction has read, SQLite does not wait for another writer.
+                lock_source(session, store_id)
                 refuse_reusable_node_ids(session)
                 if schema is not None:
                     # D2: flushed, not committed. build_index's clean-session guard ignores a

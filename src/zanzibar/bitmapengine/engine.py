@@ -296,14 +296,14 @@ class BitmapEngine:
         another store object's result, and when the result names an object whose allocation
         was ROLLED BACK (its ordinal goes to another name). A plain write does not make a
         result stale: ordinals are not otherwise reused."""
-        require_instance('BitmapEngine.result_keys', 'res', res, SetLookupResult,
+        require_instance('result_keys', 'res', res, SetLookupResult,
                          what="lookup() or lookup_reverse()'s result")
         return self._translate(res, res.node_ids, 'node_ids') | set(res.implicit_keys)
 
     def excluded_keys(self, res: SetLookupResult) -> set[tuple[str, str, str]]:
         """The keys ``res.markers`` cover but ``check`` refuses; a caller expanding a marker
         must subtract them (``SetEngine.excluded_keys``)."""
-        require_instance('BitmapEngine.excluded_keys', 'res', res, SetLookupResult,
+        require_instance('excluded_keys', 'res', res, SetLookupResult,
                          what="lookup() or lookup_reverse()'s result")
         return (self._translate(res, res.excluded_node_ids, 'excluded_node_ids')
                 | set(res.implicit_excluded_keys))

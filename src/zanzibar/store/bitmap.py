@@ -38,7 +38,8 @@ from typing import Any, TypeVar, cast
 
 from sqlalchemy import delete, func, literal
 from sqlalchemy import select as sa_select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import (DataError, DBAPIError, IntegrityError, NotSupportedError,
+                            ProgrammingError)
 from sqlmodel import Session
 
 from zanzibar._autoflush import own_autoflush
@@ -48,9 +49,10 @@ from zanzibar.bitmapengine.engine import BitmapLookupResult
 from zanzibar.graphindex.core import is_read_only, is_sqlite, side_session
 from zanzibar.schema import RuleSet, validate_store_id
 from zanzibar.schema.argcheck import require_shapes
-from zanzibar.schema.errors import GraphIndexOwnsWrites, reject_ellipsis_predicate
+from zanzibar.schema.errors import AdmissionRejected, GraphIndexOwnsWrites, reject_ellipsis_predicate
 from zanzibar.schema.readcheck import (refuse_undeclared_filter, refuse_undeclared_object,
                                        refuse_undeclared_subject)
+from zanzibar.schema.syntax import tuple_text
 from zanzibar.schema.tuplestr import (check_many_args, lookup_args, lookup_reverse_args,
                                       shape_filter, tuple_args)
 from zanzibar.setengine.engine import SetLookupResult
@@ -95,13 +97,31 @@ def _no_view(store_id: str) -> RuntimeError:
         f'zanzibar.store.save_schema(session, {store_id!r}, schema) and session.commit() first')
 
 
+def _transient(exc: Exception) -> bool:
+    """Whether a failed catch-up says something about the moment (a timeout, a lost connection, a
+    deadlock, a row not visible yet) and not about the row it was at."""
+    return isinstance(exc, WatermarkGap) or isinstance(exc, DBAPIError) and (
+        exc.connection_invalidated or not isinstance(
+            exc, (DataError, IntegrityError, NotSupportedError, ProgrammingError)))
+
+
+def _require_count(name: str, value: object) -> None:
+    if type(value) is bool or not isinstance(value, int):
+        raise TypeError(f'{name} must be an int >= 1, got {value!r}')
+    if value < 1:
+        raise ValueError(f'{name} must be an int >= 1, got {value}')
+
+
 @own_autoflush(owns=True)
 def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS) -> None:
     """Build, or build again, the bitmap view of a store from its stored tuples, and commit.
 
     For a store that has tuples and no view (one a ``Store`` or a plain ``SetEngine`` filled), for
     a view of an older format, and for one that ``BitmapStore.verify`` found wrong. The store
-    needs a saved schema (``save_schema``); without one this raises ``StoreNotFound``.
+    needs a saved schema (``save_schema``); without one this raises ``StoreNotFound``. A stored
+    tuple that no type restriction of the schema admits, which only a store adopted from
+    elsewhere can have, raises ``AdmissionRejected``, as in ``build_index``: the reads would not
+    agree about it.
 
     Writers of the store wait until it is done; readers go on with the old view. Ids in lookup
     results from before are refused afterwards with ``StaleLookupIds``. It keeps the name of every
@@ -118,7 +138,17 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
         lock_source(session, store_id)
         view = BitmapView(session, store_id, ops)
         view.lock()
-        load_schema(session, store_id)              # no row, no lock: StoreNotFound
+        saved = load_schema(session, store_id)      # no row, no lock: StoreNotFound
+        with _persisted_schema_parse(store_id):
+            rules = BitmapSchema(*saved).admission
+        for raw in view.one_tuple_of_each_kind():
+            try:
+                rules.admit_kind(*raw)
+            except AdmissionRejected as exc:
+                raise AdmissionRejected(
+                    f'the bitmap view of store {store_id!r} cannot be built: the store holds '
+                    f'{tuple_text(*raw)}, which its saved schema does not admit. Nothing was '
+                    f'changed. {exc}') from exc
         view.rebuild(log_watermark(session, store_id))
         commit_owned(session)
     except Exception as exc:
@@ -142,7 +172,10 @@ class BitmapStore:
     Give it a ``Session`` on an ``Engine``. A write needs a session without pending changes and
     commits (or, when it is refused, rolls back) the session's transaction, like ``Store``; a read
     leaves the session's transaction alone. Reads do not see what that transaction has not
-    committed. Use one object, like one session, per thread."""
+    committed. Use one object, like one session, per thread.
+
+    A read beside an open transaction of the session holds a second pooled connection. With an
+    idle session, one connection is enough for everything here."""
 
     def __init__(self, session: Session, store_id: str, *, schema: str | dict | None = None,
                  object_wildcard_shapes: frozenset[tuple[str, str]] = frozenset(),
@@ -167,6 +200,8 @@ class BitmapStore:
         mine = not session.in_transaction()
         try:
             assert_read_isolation(session)
+            if mine:
+                session.rollback()      # its connection: a pool of one has to do for an open
             ruleset = saved = None
             with snapshot_read(session) as snap:
                 header = BitmapView(snap, store_id, ops).header()
@@ -176,7 +211,10 @@ class BitmapStore:
                     if text is None:
                         raise
             if saved is None or header is None:
-                ruleset = self._create(text, shapes)
+                try:
+                    ruleset = self._create(text, shapes)
+                except IntegrityError:          # PostgreSQL: another process just created it
+                    ruleset = self._create(text, shapes)
                 saved = load_schema(session, store_id)
             elif text is not None:
                 ensure_schema(session, store_id, text, shapes)      # only compares
@@ -197,10 +235,12 @@ class BitmapStore:
         """Save the schema if the store has none, and make the view of an empty store."""
         session, store_id = self.session, self.store_id
         try:
+            # First, for SQLite: it waits here for another creator, and would not after a read.
+            lock_source(session, store_id)
             ruleset = None
             if text is not None:
                 ruleset = ensure_schema(session, store_id, text, shapes)[1]
-            lock_source(session, store_id)
+            lock_source(session, store_id)      # the row can be another creator's, just committed
             view = self._view(session)
             view.lock()
             if view.header() is None:
@@ -269,8 +309,9 @@ class BitmapStore:
             raise
 
     def _refuse_beside_a_graph_index(self) -> None:
-        """Asked on EVERY write, under the source lock: a graph ``Store`` can be opened on the
-        same id at any time."""
+        """Asked on EVERY write, under the source lock, which whoever creates a graph index for
+        the id takes as well (``build_index``, a first ``Store`` open, ``ensure_cursor``). So this
+        write is committed before that index reads the log, or it finds the index here."""
         index = self.session.execute(
             sa_select(_CURSOR.c.index_store_id)
             .where(_CURSOR.c.source_store_id == self.store_id).limit(1)).scalar()
@@ -345,7 +386,9 @@ class BitmapStore:
 
     def _follow(self, view: BitmapView, header: Header, limit: int | None = None) -> int:
         """One transaction of catching up, on a view whose lock is held: apply, commit, and
-        return how many rows it was. A failure is recorded on the view, for every reader."""
+        return how many rows it was. A row that cannot be applied is recorded on the view, for
+        every reader. A failure of the moment is not: the watermark has not moved, so whoever
+        reads next sees the lag and tries again."""
         session = view.session
         try:
             done = self._apply_log(view, header.watermark, limit)[1]
@@ -359,7 +402,8 @@ class BitmapStore:
             return done
         except Exception as exc:
             session.rollback()
-            self._record_stall(view, header, exc)
+            if not _transient(exc):
+                self._record_stall(view, header, exc)
             raise
 
     def _record_stall(self, view: BitmapView, header: Header, exc: Exception) -> None:
@@ -385,12 +429,10 @@ class BitmapStore:
         a read does it when it has to.
 
         A row that cannot be applied stays where it is, is recorded for every reader, and raises.
-        Reads then raise ``IndexStalled`` until a ``catch_up`` or a ``build_bitmap_view`` works."""
+        Reads then raise ``IndexStalled`` until a ``catch_up`` or a ``build_bitmap_view`` works. A
+        timeout or a lost connection is not recorded: retry, or let the next read do it."""
         if batch is not None:
-            if type(batch) is bool or not isinstance(batch, int):
-                raise TypeError(f'batch must be None or an int >= 1, got {batch!r}')
-            if batch < 1:
-                raise ValueError(f'batch must be None or an int >= 1, got {batch}')
+            _require_count('batch', batch)
         _require_clean_session(self.session, 'BitmapStore.catch_up')
         total = 0
         while True:
@@ -434,6 +476,11 @@ class BitmapStore:
             try:
                 self._follow(*at)
             except Exception as exc:
+                if _transient(exc):
+                    raise LookupNotFresh(
+                        f'{surface}() cannot be served: the bitmap view of store '
+                        f'{self.store_id!r} is behind its log and could not catch up just now; '
+                        f'retry: {type(exc).__name__}: {exc}') from exc
                 raise IndexStalled(
                     f'{surface}() cannot be served: the bitmap view of store {self.store_id!r} is '
                     f'behind its log and could not catch up: {type(exc).__name__}: {exc}') from exc
@@ -612,6 +659,8 @@ class BitmapStore:
         ``lookup_reverse``, which work differently, the same questions and returns how many: about
         the first and last ``sample`` entities of every type. Reads the whole store, into memory,
         in one snapshot; writers go on. ``build_bitmap_view`` repairs what it finds."""
+        _require_count('sample', sample)
+
         def audit(engine: BitmapEngine) -> int:
             engine.check_invariants()
             return engine.check_agreement(sample)

@@ -653,6 +653,18 @@ class BitmapView:
             # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed".
             analyze_table(self.session, _table(BmEntity).name)
 
+    def one_tuple_of_each_kind(self) -> Iterator[tuple[str, str, str, str, str, str]]:
+        """A stored tuple for every combination of types, relation, predicate and ``*`` in use:
+        what a schema's type restrictions can tell apart. From ``RelationTuple``, not the view."""
+        t = _table(RelationTuple)
+        kinds = select(func.min(t.c.id)).where(t.c.store_id == self.store_id).group_by(
+            t.c.object_type, t.c.relation, t.c.subject_type, t.c.subject_predicate,
+            t.c.subject_name == '*', t.c.object_name == '*')
+        for r in self._stream(select(
+                t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                t.c.object_type, t.c.object_name).where(t.c.id.in_(kinds)).order_by(t.c.id)):
+            yield tuple(r)
+
     def _stream(self, statement: Any) -> Iterator[Any]:
         """The rows of a SELECT, never more than a batch of them in memory."""
         return iter(self.session.execute(

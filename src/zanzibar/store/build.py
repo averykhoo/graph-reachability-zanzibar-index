@@ -41,7 +41,7 @@ from zanzibar.schema.errors import ZanzibarError
 from .apply import ensure_cursor, _norm
 from .models import IndexCursor
 from .schema_io import _persisted_schema_parse, ensure_schema, load_schema, open_graph_index
-from .source import _require_clean_session, log_watermark, refuse_autocommit
+from .source import _require_clean_session, lock_source, log_watermark, refuse_autocommit
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_bool, require_session
 
@@ -146,6 +146,9 @@ def build_index(session: Session, source_store_id: str, *,
     store; ``rebuild_index`` replaces an existing index in place. A connection in autocommit
     mode, where nothing can be rolled back, is refused with ``WriteLockUnsafe``.
 
+    Writers of the store wait until it is done. One that writes without the store's lock (SQL of
+    your own) makes it refuse with "concurrent writes".
+
     ``bulk`` (default True) constructs the final pre-backfill state directly via
     ``zanzibar.graphindex.bulk_build`` -- one in-memory pass + bulk INSERTs -- instead of replaying
     every routed triple through the incremental ``widx.add_tuple``. ``bulk=False`` keeps
@@ -172,6 +175,10 @@ def _build_index(session: Session, source_store_id: str, *,
     try:
         # TK-344: on autocommit a build that fails halfway cannot be rolled back.
         refuse_autocommit(session)
+        # Before the log is read. Without it a write in flight is in neither the snapshot nor
+        # the watermark, and a front door that writes only while the id has no graph index
+        # (``BitmapStore``) does not see this one: a revocation then never reaches the index.
+        lock_source(session, source_store_id)
         watermark = log_watermark(session, source_store_id)
         schema_text, shapes = load_schema(session, source_store_id)
         boot_ruleset = None
@@ -251,7 +258,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
     ``WriteLockUnsafe`` before anything is deleted.
 
     Stop every writer and any ``catch_up`` loop first: a write committed during the
-    rebuild makes it refuse with "concurrent writes", as ``build_index`` does.
+    rebuild makes it refuse with "concurrent writes".
     """
     # Provenance (moved out of the docstring, TK123 item 14): procedure and decision:
     # docs/tk121-stall-recovery-2026-10-04.md.

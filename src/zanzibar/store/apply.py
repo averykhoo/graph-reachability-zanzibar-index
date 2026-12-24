@@ -34,17 +34,22 @@ from zanzibar.schema import (Entity, IndexResourceLimit, RelationalTriple,
                                RuleSet, norm_pred as _norm)
 
 from .models import IndexCursor, TupleLog
-from .source import WatermarkGap, log_gap, log_rows
+from .source import WatermarkGap, lock_source, log_gap, log_rows
 
 
 @own_autoflush()
 def ensure_cursor(session: Session, index_store_id: str,
                   source_store_id: str) -> IndexCursor:
-    """Fetch-or-create the index's cursor row ("reflects the source through N")."""
+    """Fetch-or-create the index's cursor row ("reflects the source through N"). Creating it
+    waits for the writers of the source: see ``lock_source``."""
     row = session.exec(
         select(IndexCursor).where(IndexCursor.index_store_id == index_store_id)
     ).first()
     if row is None:
+        # A ``BitmapStore`` writes to an id only while no index follows it, and asks for this row
+        # under the source lock. So its write is committed before we go on, and the log we read
+        # next has it, or it finds this row. Without the lock a revocation could miss both.
+        lock_source(session, source_store_id)
         row = IndexCursor(index_store_id=index_store_id,
                             source_store_id=source_store_id, applied_log_id=0)
         session.add(row)
