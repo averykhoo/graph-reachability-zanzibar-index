@@ -56,6 +56,20 @@ others were run before S22 to S26 were added: control ``79 passed`` / ``31 passe
           Failed: DID NOT RAISE WriteLockUnsafe
     S26 the timeout is put back once, not again after an interrupt -> 2 / 2 failed:
           assert (17, 0) == (17, 3000)
+
+Stage X1, the same day; control ``96 passed`` / ``40 passed``:
+
+    S27 the question waits (``skip_locked`` out), against an engine in autocommit -> not on SQLite
+          / 1 failed: canceling statement due to lock timeout
+          Before that engine had a ``lock_timeout`` the test hung: killed after 25 s.
+    S28 ``side_session`` yields the caller's session -> 1 / 1 failed: DID NOT RAISE TimeoutError
+    S29 ``snapshot_read`` yields it -> 4 / 2 failed: DID NOT RAISE TimeoutError,
+          assert [7] == [] / DID NOT RAISE DBAPIError
+    S30 the guard refuses ``WITH`` as well -> 3 failed / green (the server refuses the write):
+          RuntimeError: a snapshot read cannot write: "WITH q AS (SELECT 1) INSERT ...
+          Then the docstring of ``snapshot_read`` says too little: correct it with the test.
+    S31 the other side takes no lock (the listener sends ``BEGIN``, ``LOCK TABLE`` in ROW SHARE
+          mode) -> 2 / 1 failed: DID NOT RAISE OperationalError
 """
 # docs/roaring-build-plan-2026-12-23.md stage S2; docs/tk332-finish-plan-2026-12-23.md P7, D5, D6;
 # docs/tk335-roaring-index-plan-2026-12-23.md 3.4.
@@ -63,10 +77,12 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+from contextlib import nullcontext
 
 import pytest
 from sqlalchemy import Column, Connection, Integer, MetaData, String, Table, event, insert, text
 from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.pool import QueuePool, SingletonThreadPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -316,7 +332,8 @@ def test_the_block_cannot_move_to_a_second_state(engine):
 def test_an_engine_in_autocommit(tmp_path):
     """Refused, on both: there is no transaction to pin, and no lock outlives its statement.
     Red for the lock on PostgreSQL when first asked: both sessions were told True."""
-    engine = (server_engine(clean=True, isolation_level='AUTOCOMMIT') if SERVER else
+    engine = (server_engine(clean=True, isolation_level='AUTOCOMMIT',      # a wait is an error
+                            connect_args={'options': '-c lock_timeout=3s'}) if SERVER else
               _sqlite(tmp_path / 'a.db', 'WAL', isolation_level='AUTOCOMMIT'))
     with Session(engine) as s:
         s.add(IndexStore(id='s'))
@@ -336,6 +353,83 @@ def test_an_engine_in_autocommit(tmp_path):
             else:
                 with pytest.raises(WriteLockUnsafe):
                     try_row_write_lock(side, *store_lock_statements('s'))
+
+
+def _begin_immediate(engine):
+    event.listen(engine, 'connect', lambda raw, _rec: raw.execute('PRAGMA busy_timeout=50'))
+    event.listen(engine, 'begin', lambda conn: conn.exec_driver_sql('BEGIN IMMEDIATE'))
+    engine.dispose()
+
+
+def test_what_still_makes_the_question_wait(tmp_path):
+    """As the docstring of ``try_row_write_lock`` says: on the server a lock on the table, since
+    ``SKIP LOCKED`` skips locked rows only; on SQLite a ``BEGIN IMMEDIATE`` listener."""
+    engine = (server_engine(clean=True, connect_args={'options': '-c lock_timeout=1s'})
+              if SERVER else _sqlite(tmp_path / 't.db', 'WAL'))
+    with Session(engine) as s:
+        s.add(IndexStore(id='s'))
+        s.commit()
+    if not SERVER:
+        _begin_immediate(engine)
+    with Session(engine) as s, Session(engine) as other:
+        other.execute(text(
+            f'LOCK TABLE {IndexStore.__tablename__} IN ACCESS EXCLUSIVE MODE' if SERVER else
+            'SELECT 1'))
+        with pytest.raises(OperationalError, match='lock timeout' if SERVER else 'is locked'):
+            try_row_write_lock(s, *store_lock_statements('s'))
+        s.rollback()
+        other.rollback()
+        assert try_row_write_lock(s, *store_lock_statements('s'))
+
+
+def test_a_side_session_needs_a_second_pooled_connection(tmp_path):
+    """As its docstring says. It takes the only one when the caller holds none."""
+    small = {'pool_size': 1, 'max_overflow': 0, 'pool_timeout': 0.2}
+    engine = (server_engine(clean=True, **small) if SERVER else
+              _sqlite(tmp_path / 'p.db', 'WAL', **small))
+    with Session(engine) as s:
+        with side_session(s) as side:
+            assert side.execute(text('SELECT 1')).scalar() == 1
+        s.execute(text('SELECT 1'))
+        with side_session(s) as side, pytest.raises(PoolTimeout, match='QueuePool limit'):
+            side.execute(text('SELECT 1'))
+        with pytest.raises(PoolTimeout, match='QueuePool limit'), snapshot_read(s):
+            pass
+
+
+def test_a_write_in_raw_text_inside_a_snapshot_read(engine):
+    """As its docstring says: the server refuses it; SQLite takes it, since the first word reads,
+    and rolls it back."""
+    raw = text("WITH q AS (SELECT 1) INSERT INTO s2_app SELECT 7, 'x' FROM q")
+    with Session(engine) as s:
+        with snapshot_read(s) as snap:
+            if SERVER:
+                with pytest.raises(DBAPIError, match='read-only transaction'):
+                    snap.execute(raw)
+            else:
+                snap.execute(raw)
+                assert _app(snap) == [7]
+        assert _app(s) == []
+
+
+def test_who_waits_for_a_snapshot_read(tmp_path):
+    """On the server nobody does, in either direction. On SQLite with a ``BEGIN IMMEDIATE``
+    listener the read waits for a writer and a writer for the read, as its docstring says."""
+    engine = (server_engine(clean=True, connect_args={'options': '-c lock_timeout=1s'})
+              if SERVER else _sqlite(tmp_path / 'i.db', 'WAL'))
+    META.create_all(engine)
+    if not SERVER:
+        _begin_immediate(engine)
+    waits = nullcontext if SERVER else lambda: pytest.raises(OperationalError, match='is locked')
+    with Session(engine) as reader, Session(engine) as writer:
+        _note(writer, 1)
+        with waits(), snapshot_read(reader) as snap:
+            assert _app(snap) == []
+        writer.commit()
+        with snapshot_read(reader) as snap:
+            assert _app(snap) == [1]
+            with waits():
+                _note(writer, 2)
 
 
 def test_an_engine_whose_begin_listener_sends_a_query(engine):
