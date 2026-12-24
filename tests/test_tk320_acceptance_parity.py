@@ -2,12 +2,15 @@
 
 Property guarded
 ----------------
-For any schema text and object-wildcard shapes, the three entry points agree on accept versus
+For any schema text and object-wildcard shapes, the four entry points agree on accept versus
 refuse, and on the refusal (exception type and message):
 
 * ``zanzibar.schema.parse_openfga_schema`` (the graph compile),
 * a standalone ``SetEngine`` (it used to swallow the graph's refusals and run ruleset-less),
-* ``Store`` (it compiles both sides).
+* ``Store`` (it compiles both sides),
+* the bitmap engine's admission without a set engine (``bitmapengine/admission.py``, TK-332
+  stage E3): it compiles the text and must then be able to build its rules for every schema
+  the others serve.
 
 Corpora: every ``tests/fga_schemas/*.fga`` fixture; the ``WITNESSES`` of
 ``tests/test_tk116_oracle_only_setengine.py`` (census rows D3-D8, one per refusal family);
@@ -24,6 +27,12 @@ swallow (``except (UnsupportedByGraphIndex, CyclicDerivedDependency): raise`` re
 edit to ``engine.py``. The permanent form of that mutant is
 ``test_parity_comparator_sees_a_set_engine_that_swallows`` (an in-process patch); the
 observed output of both is in the plan doc's section 6.
+
+Sabotage of the fourth entry point (2026-12-23), in a copy of the tree: ``Admission`` works
+out the edges of a star restriction with a plain name -> 12 failed, 23 passed:
+    AssertionError: ACCEPTANCE DIVERGENCE boolean_wildcards.fga: {'graph': ('accepted',),
+    'setengine': ('accepted',), 'store': ('accepted',), 'bitmap': ('refused',
+    'AdmissionRejected', 'tuple user:x public doc:y matches no declared type restriction ...
 """
 from __future__ import annotations
 
@@ -33,7 +42,8 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 
 from zanzibar.schema import unparse_schema_ast
-from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
+from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema, parse_schema_ast
+from zanzibar.bitmapengine.admission import Admission
 from zanzibar.setengine import SetEngine
 from zanzibar.store import Store
 from tests.genswarm import swarm_configs
@@ -72,8 +82,13 @@ def outcomes(text: str, owc: frozenset = frozenset()) -> dict[str, tuple]:
         finally:
             s.close()
 
+    def bitmap():
+        ruleset = parse_openfga_schema(text, object_wildcard_shapes=owc)
+        Admission(parse_schema_ast(text), ruleset)
+
     return {'graph': _outcome(lambda: parse_openfga_schema(text, object_wildcard_shapes=owc)),
-            'setengine': _outcome(se), 'store': _outcome(store)}
+            'setengine': _outcome(se), 'store': _outcome(store),
+            'bitmap': _outcome(bitmap)}
 
 
 def assert_same_acceptance(text: str, owc: frozenset = frozenset(), *, context: str = '') -> str:
