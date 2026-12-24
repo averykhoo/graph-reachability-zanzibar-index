@@ -5,6 +5,18 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-24 (E4): the front door is built, checked by two other agents (PASS after one fix round) and merged** (`b110c43`, `fed0d07`).
+Their first round found two stale ALLOWs, both a graph index built beside a `BitmapStore` revocation; fixed, 0 stale in 360 and 400 rounds.
+One checker compared 1.14 million facts on both databases, 0 wrong.
+
+- **Next: M-P, the probe at f=1.0, on the idle machine, BEFORE E5 to E9** (the owner asked on 2026-12-24 whether the engine will scale).
+- **E6 also owes, from the last check:** `verify()` can call a healthy view corrupt while another writer commits (require watermark = log head in
+  the audited snapshot, or retry); `build_index` / `Store.adopt` against a first `Store` open deadlocks on PostgreSQL (source lock and `zanzibar_store`
+  row taken in opposite orders; nothing wrong is stored); tests for three rules that have none (`lag()` counts one store only, a `*` beside a
+  named subject in `one_tuple_of_each_kind`, an `IntegrityError` in a catch-up recorded as a stall).
+- **D1 also owes:** the `GraphIndexOwnsWrites` text and docs must say to build the index first: a graph `Store` opened on a
+  `BitmapStore`'s id denies everything until `catch_up()` or its next write.
+
 **Update 2026-12-24 (later): M-G ran, and the cache (G3 to G6) is not built.** Agent's call, PROVISIONAL. RUN on an otherwise idle 4-core cloud
 machine, both databases; report `benchmarks/results/tk335-report.txt`, raw files `benchmarks/results/tk335-sqlite/` and `tk335-pg/`.
 
