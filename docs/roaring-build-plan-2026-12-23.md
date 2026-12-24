@@ -5,6 +5,16 @@
 > Designs: `docs/tk332-finish-plan-2026-12-23.md` ("E-plan"), `docs/tk335-roaring-index-plan-2026-12-23.md` ("I-plan").
 > This file holds order, ownership and gates only; what to build is in those two.
 
+**Update 2026-12-24: E2, E3, X1 and G2 are built, checked by another agent (PASS) and merged.** G2 failed its first check and passed the recheck.
+
+- E2 `96329b1` (its checker: 536,640 facts against the oracle, 0 wrong), E3 `c009000` (its checker: about 170,000 writes on SQLite plus a
+  PostgreSQL run against `SetEngine`, 0 disagreements by exception type and message), X1 `9ae654a`, G2 `1d54ac7`.
+- E-plan D4 is corrected by E3: `SetEngine` refuses on type restrictions before the object-wildcard gate, and admission follows it. The two-ended
+  cycle walk ships; its statement count is flat for ordinary writes and grows by about one per 500 nodes when both ends are wide.
+- **E4 also owes:** the snapshot for every engine read (`expand` and `result_keys` included); `subject_type` / `subject_predicate` on
+  `lookup_reverse`; `check_agreement()` called by `verify()`; admission wired in under the write locks; admission and engine built from one text.
+- **Order:** M-G runs next, alone on this machine, while GitHub runs the gate and the fuzz sweep on the merge. E4 starts after it.
+
 **Update 2026-12-24 (owner): what is built here ships in 0.1.4.** Owner: "everything we build will just ride along on 0.1.4 for free, let's
 just keep going". So § 1's first rule and the `a44417f` line below no longer hold. The tag goes on a later commit, which needs its own gate,
 fuzz sweep, dry run and independent release check, and release notes that cover the new tables. The owner pushes the tag from the laptop.
