@@ -566,8 +566,8 @@ src/zanzibar/store/_store.py::Store._recover	py:function	aeba91b691a54127
 src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	5ce78ea7ff223167
 src/zanzibar/store/apply.py::advance_index	py:function	b8ac5c25388cc7a3
-src/zanzibar/store/build.py::_materialise	py:function	95c8b289ff26c7b9
-src/zanzibar/store/build.py::rebuild_index	py:function	93fadb49c7feb959
+src/zanzibar/store/build.py::_materialise	py:function	b47dc2c95ada2239
+src/zanzibar/store/build.py::rebuild_index	py:function	e56c23460355bdd1
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50

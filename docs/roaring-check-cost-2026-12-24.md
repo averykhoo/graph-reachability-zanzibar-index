@@ -30,7 +30,7 @@ Scripts and raw results: `docs/evidence/roaring-check-cost-2026-12-24/`. Everyth
 - The machine was shared (load 2 to 6 on 4 cores), so times are high and p99 most of all. Compare within a row, or by statements.
 - PostgreSQL ran on the same machine. BEGIN and ROLLBACK are two more round trips. **Over a network** each statement adds one: at 0.5 ms each, about 15 ms for Jira and 50 ms for a page at level 14 (REASONED). That makes fewer statements worth more, not less.
 
-**What was warm:** one store and its connection pool reused, SQLAlchemy's cache of compiled statements filled (30 checks before the first timed one), the database's pages in memory. A kept store holds the compiled schema and no permission data (READ). The cost without it, full size, medians in ms:
+**What was warm:** one store and its connection pool reused, SQLAlchemy's cache of compiled statements filled (30 calls of `check` before the first timed one), the database's pages in memory. A kept store holds the compiled schema and no permission data (READ). The cost without it, full size, medians in ms:
 
 | store kept / opened per check / engine and connection per check too | PostgreSQL | trial | SQLite | trial |
 |---|---|---|---|---|

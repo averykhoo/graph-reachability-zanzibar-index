@@ -28,18 +28,18 @@ number INTO it over restating it.
 | quantity | value |
 |---|---|
 | `formal/conformance/` collected | **1291** |
-| `tests/` collected | **6423** |
-| whole-repo suite | **7714** |
+| `tests/` collected | **6515** |
+| whole-repo suite | **7806** |
 | differential conformance tests | **1205** across **20** files |
 | gate-tooling conformance tests | **86** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **765** |
 | audit identity pin (`audited_theorems.txt`) | **765** |
 | headline definition pin | **329** rows (**316** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **944** (**523** Python + **421** Lean) |
+| `CORRESPONDENCE.md` anchors | **948** (**525** Python + **423** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1291 (=150+1141), `MIN_TESTS_ALL`=6423, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1291 (=150+1141), `MIN_TESTS_ALL`=6515, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
