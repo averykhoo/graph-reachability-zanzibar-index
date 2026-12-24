@@ -6,6 +6,7 @@ Evidence for docs/graph-columnar-2026-12-24.md. Run 2026-12-24 at 3bb9e3e's code
   python measure.py pack WORLD DIR     needs duckdb 2.0.1, pyarrow 27, numpy: Parquet and DuckDB sizes, row groups per write
   python measure.py churn WORLD DIR    the same tools: sizes with 10% and with all node ids shuffled
   python measure.py codecs WORLD DIR   needs numpy and pyroaring: one closure, ids only, one codec at a time
+  python measure.py reads WORLD DIR    what the statements of each write read (WORLD from READ_WORLDS, DIR new for each)
 
 `build` and `pack` are the script as it ran; `churn` and `codecs` were separate files and are folded in. The keys `statements`
 in the json come from a third script, which drove benchmarks/tk345_closure_blobs.py::open_meter over the worlds
@@ -24,6 +25,7 @@ WORLDS = {
     'team-f0.003-m0.3': ('team', 0.003, 1000, 0.3),       # tk345's judged shape: a cross check
     'open-u40': ('open', 1e-5, 40, None),                 # tiny, for the check by hand
 }
+READ_WORLDS = {'open-200i': ('open', 2e-4, 1000, None), 'scoped-200i': ('scoped', 2e-4, 1000, None)}
 KINDS = ('add_ordinary_issue', 'set_level', 'add_team_member', 'revoke_team_member')
 SIZES = (100, 1_000, 10_240, 122_880, 1_048_576)          # rows per row group
 
@@ -297,5 +299,73 @@ def codecs(name, d):
     save(d, 'codecs.json', out); print(name, json.dumps(out))
 
 
+def reads(name, d):
+    """What the statements of a write are, which part of the closure they read, and the write as one record per key.
+
+    In SQLite, on a copy per write. `closure_reads` counts SELECTs on zanzibar_edge outside `_add_direct_edge_unsafe`."""
+    import re
+    from collections import Counter
+    from pyroaring import BitMap
+    from sqlalchemy import event
+    from benchmarks import tk345_closure_blobs as tk
+    d = Path(d); d.mkdir(parents=True, exist_ok=True)
+    tk.EXTRA_WORLDS[name] = READ_WORLDS[name]
+    w, tuples, base, ruleset = tk.build_world(name, d)
+    edge_sql = "select subject_id, object_id, direct_edge_count, indirect_edge_count, derived from zanzibar_edge where store_id='gidx'"
+    con = sqlite3.connect(base); before = set(con.execute(edge_sql)); con.close()
+    out = []
+    for kind, target, ops, _ in tk.write_plan(w, tuples):
+        if kind not in KINDS:
+            continue
+        work = d / 'work.sqlite'; shutil.copyfile(base, work)
+        eng, sess, meter, writer = tk.open_meter(work, ruleset)
+        by, pairs, one_sided = Counter(), Counter(), Counter()
+
+        @event.listens_for(eng, 'before_cursor_execute')
+        def seen(_c, _cur, sql, params, _ctx, _many):
+            verb = sql.lstrip().split(None, 1)[0].upper(); t = re.search(r'(?:from|into|update)\s+"?(zanzibar_\w+)', sql, re.I)
+            t = t.group(1) if t else ''
+            where = 'inside' if meter.inside else 'outside'; by[f'{where} {verb} {t}'] += 1
+            if where == 'outside' and verb == 'SELECT' and t == 'zanzibar_edge':
+                cond = sql[sql.upper().index('WHERE'):]
+                m = re.search(r'\(zanzibar_edge\.subject_id, zanzibar_edge\.object_id\) IN \(VALUES ((?:\(\?, \?\)(?:, )?)+)\)', cond)
+                if m:
+                    k = m.group(1).count('('); ids = params[1:1 + 2 * k]
+                    pairs[tuple(zip(ids[::2], ids[1::2]))] += 1
+                elif 'subject_id = ?' in cond and 'object_id = ?' in cond:
+                    pairs[((params[1], params[2]),)] += 1
+                else:
+                    one_sided[re.sub(r'\s+', ' ', cond)[:160]] += 1
+        meter.reset(); by.clear(); writer.apply(ops)
+        st, outside = meter.statements, meter.outside
+        sess.close(); eng.dispose()
+        con = sqlite3.connect(work); after = set(con.execute(edge_sql))
+        people = {n for n, in con.execute("select id from zanzibar_node where store_id='gidx' and type='user' and predicate='...'")}
+        con.close()
+        b = {r[:2]: r[2:] for r in before - after}; a = {r[:2]: r[2:] for r in after - before}
+        changed = set(a) | set(b); subj = {s for s, _ in changed}; obj = {o for _, o in changed}
+        side = 0 if len(subj) <= len(obj) else 1
+        # one record per key of the narrow side; one bitmap for each different (direct, paths, derived) change
+        recs = {}
+        for p in changed:
+            x, y = a.get(p, (0, 0, 0)), b.get(p, (0, 0, 0))
+            recs.setdefault((p[side], x[0] - y[0], x[1] - y[1], x[2] - y[2]), []).append(p[1 - side])
+        size = 0
+        for v in recs.values():
+            m = BitMap(v); m.run_optimize(); size += len(m.serialize())
+        touched = set(subj) & people if kind.endswith('team_member') else set()
+        r = dict(kind=kind, target=target, statements=st, outside=outside, reconciles=meter.reconciles,
+                 closure_reads=by['outside SELECT zanzibar_edge'], all_closure=sum(v for k, v in by.items() if k.endswith(' zanzibar_edge')),
+                 by=dict(by.most_common()),
+                 point_reads=sum(pairs.values()), distinct_point_reads=len(pairs), one_sided_reads=sum(one_sided.values()),
+                 distinct_objects_probed=len({o for k in pairs for _, o in k}), distinct_subjects_probed=len({s for k in pairs for s, _ in k}),
+                 point_reads_about_changed_person=sum(n for k, n in pairs.items() if any(s in touched for s, _ in k)) if touched else None,
+                 changed_pairs=len(changed), n_subj=len(subj), n_obj=len(obj), narrow_side='subject' if side == 0 else 'object',
+                 narrow_keys=min(len(subj), len(obj)), narrow_bitmaps=len(recs), narrow_bytes=size)
+        out.append(r); save(d, f'reads-{name}.json', out)
+        print(name, json.dumps({k: v for k, v in r.items() if k != 'by'}), flush=True)
+    (d / 'work.sqlite').unlink()
+
+
 if __name__ == '__main__':
-    {'build': build, 'pack': pack, 'churn': churn, 'codecs': codecs}[sys.argv[1]](*sys.argv[2:4])
+    {'build': build, 'pack': pack, 'churn': churn, 'codecs': codecs, 'reads': reads}[sys.argv[1]](*sys.argv[2:4])

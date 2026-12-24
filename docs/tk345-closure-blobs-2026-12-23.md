@@ -2,6 +2,10 @@
 
 FROZEN 2026-12-24 (session 2026-12-23a): TK-345 closed; below, the plan as it stood
 
+**Correction 2026-12-24.** Section 1's "the third test settles it alone" is wrong. Most statements outside the closure update are reads OF the
+closure (RUN: 608,220 of 613,518 in the widest team add at 200 issues), so a closure that cost nothing would remove them. New storage under
+unchanged code would not. The NO-GO stands: GO needed all three tests, and the first two failed as well. See `docs/graph-columnar-2026-12-24.md`.
+
 > **ACTIVE-PLAN**, opened 2026-12-23. Row: `TK-345`. Freeze when it closes. Corrections are appended dated at the top.
 > Design and thresholds: `docs/tk335-roaring-index-plan-2026-12-23.md` section 4.2, not changed after a number was seen.
 > Script: `benchmarks/tk345_closure_blobs.py`; its controls: `tests/test_tk345_closure_blobs.py`. Counts and bytes only, no times.
