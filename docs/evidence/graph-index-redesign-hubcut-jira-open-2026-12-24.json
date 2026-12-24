@@ -1,0 +1,148 @@
+{
+ "rows": 574055,
+ "direct_rows": 279849,
+ "processor_written_rows": 274352,
+ "share_processor_written": 0.4779,
+ "nodes": 3573,
+ "rows_by_object_class": {
+  "ticket: leaf of a boolean rule": 223974,
+  "ticket#browse (and / but not result)": 100000,
+  "ticket#can_view (and / but not result)": 97807,
+  "ticket#edit_grantee (and / but not result)": 28748,
+  "ticket#can_edit (and / but not result)": 28746,
+  "project: leaf of a boolean rule": 22208,
+  "permission_scheme#browse_grant": 22030,
+  "permission_scheme#create_grant": 11011,
+  "permission_scheme#edit_grant": 10010,
+  "project#licensed": 5005,
+  "project#browse_named (and / but not result)": 5000,
+  "project#viewer (and / but not result)": 5000,
+  "project#can_create (and / but not result)": 3345,
+  "project#create_named (and / but not result)": 3345,
+  "group#member": 2399,
+  "project#edit_named (and / but not result)": 1469,
+  "organization#member": 1000,
+  "project#role_developers": 830,
+  "ticket#level_member (and / but not result)": 807,
+  "project#role_users": 418,
+  "project#role_administrators": 197,
+  "ticket#project": 100,
+  "ticket#reporter": 100,
+  "ticket#assignee": 78,
+  "ticket#reporter_browse (and / but not result)": 69,
+  "security_level#member": 56,
+  "permission_scheme#create_to_developers": 24,
+  "permission_scheme#edit_to_assignee": 24,
+  "permission_scheme#browse_to_users": 23,
+  "permission_scheme#edit_to_developers": 23,
+  "permission_scheme#browse_to_administrators": 22,
+  "permission_scheme#browse_to_lead": 21,
+  "permission_scheme#edit_to_reporter": 19,
+  "permission_scheme#browse_to_reporter": 18,
+  "permission_scheme#browse_to_assignee": 17,
+  "permission_scheme#browse_to_developers": 17,
+  "ticket#assignee_browse (and / but not result)": 16,
+  "project#edit_to_assignee": 10,
+  "ticket#parent": 9,
+  "project#browse_to_reporter": 8,
+  "project#edit_to_reporter": 8,
+  "project#browse_to_assignee": 7,
+  "permission_scheme#browse_public": 6,
+  "ticket#has_level": 6,
+  "project#lead": 5,
+  "project#organization": 5,
+  "project#scheme": 5,
+  "ticket#security_level": 3,
+  "security_level#to_assignee": 3,
+  "security_level#to_developers": 3,
+  "security_level#to_reporter": 1
+ },
+ "bytes": {
+  "ix_zanzibar_delta_outbox_store_id_id": 11137024,
+  "ix_zanzibar_edge_store_object": 10735616,
+  "sqlite_autoindex_zanzibar_edge_1": 12357632,
+  "zanzibar_delta_outbox": 35540992,
+  "zanzibar_edge": 12668928
+ },
+ "outbox_rows": 574055,
+ "cut_steps": [
+  {
+   "cuts": 1,
+   "rows_kept": 307405,
+   "share_kept": 0.5355,
+   "last_cut": "organization#member",
+   "last_cut_in_x_out": 267000,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 267
+   }
+  },
+  {
+   "cuts": 2,
+   "rows_kept": 290500,
+   "share_kept": 0.506,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 18348,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 333
+   }
+  },
+  {
+   "cuts": 4,
+   "rows_kept": 285778,
+   "share_kept": 0.4978,
+   "last_cut": "project#role_developers",
+   "last_cut_in_x_out": 2068,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 2,
+    "max": 2,
+    "objects_with_a_cut": 354
+   }
+  },
+  {
+   "cuts": 8,
+   "rows_kept": 283113,
+   "share_kept": 0.4932,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 189,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 3,
+    "max": 3,
+    "objects_with_a_cut": 388
+   }
+  },
+  {
+   "cuts": 16,
+   "rows_kept": 282176,
+   "share_kept": 0.4915,
+   "last_cut": "project#browse_to_reporter",
+   "last_cut_in_x_out": 94,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 4,
+    "max": 4,
+    "objects_with_a_cut": 446
+   }
+  },
+  {
+   "cuts": 32,
+   "rows_kept": 281255,
+   "share_kept": 0.4899,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 34,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 4,
+    "max": 4,
+    "objects_with_a_cut": 639
+   }
+  }
+ ]
+}

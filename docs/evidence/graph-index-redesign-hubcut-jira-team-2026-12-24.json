@@ -1,0 +1,134 @@
+{
+ "rows": 1222223,
+ "direct_rows": 55728,
+ "processor_written_rows": 43778,
+ "share_processor_written": 0.0358,
+ "nodes": 13075,
+ "rows_by_object_class": {
+  "ticket: leaf of a boolean rule": 610608,
+  "project: leaf of a boolean rule": 375895,
+  "project#licensed": 181181,
+  "ticket#browse (and / but not result)": 6986,
+  "ticket#can_view (and / but not result)": 6986,
+  "ticket#can_edit (and / but not result)": 6710,
+  "ticket#edit_grantee (and / but not result)": 6710,
+  "project#browse_named (and / but not result)": 3442,
+  "project#viewer (and / but not result)": 3442,
+  "project#edit_named (and / but not result)": 3218,
+  "project#can_create (and / but not result)": 3005,
+  "project#create_named (and / but not result)": 3005,
+  "project#role_developers": 2685,
+  "group#member": 1419,
+  "permission_scheme#browse_grant": 1001,
+  "permission_scheme#create_grant": 1001,
+  "permission_scheme#edit_grant": 1001,
+  "organization#member": 1000,
+  "project#edit_to_assignee": 306,
+  "project#edit_to_reporter": 306,
+  "ticket#project": 300,
+  "ticket#reporter": 300,
+  "project#browse_to_assignee": 280,
+  "ticket#assignee": 260,
+  "project#browse_to_reporter": 244,
+  "project#lead": 181,
+  "project#organization": 181,
+  "project#scheme": 181,
+  "ticket#assignee_browse (and / but not result)": 165,
+  "ticket#reporter_browse (and / but not result)": 109,
+  "permission_scheme#browse_to_developers": 24,
+  "permission_scheme#edit_to_developers": 20,
+  "permission_scheme#create_to_developers": 19,
+  "permission_scheme#edit_to_reporter": 17,
+  "permission_scheme#edit_to_assignee": 14,
+  "permission_scheme#browse_to_assignee": 12,
+  "permission_scheme#browse_to_reporter": 9
+ },
+ "bytes": {
+  "ix_zanzibar_delta_outbox_store_id_id": 23793664,
+  "ix_zanzibar_edge_store_object": 22880256,
+  "sqlite_autoindex_zanzibar_edge_1": 26484736,
+  "zanzibar_delta_outbox": 76910592,
+  "zanzibar_edge": 27119616
+ },
+ "outbox_rows": 1222223,
+ "cut_steps": [
+  {
+   "cuts": 1,
+   "rows_kept": 73223,
+   "share_kept": 0.0599,
+   "last_cut": "organization#member",
+   "last_cut_in_x_out": 1149000,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 1149
+   }
+  },
+  {
+   "cuts": 2,
+   "rows_kept": 72748,
+   "share_kept": 0.0595,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 475,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 1174
+   }
+  },
+  {
+   "cuts": 4,
+   "rows_kept": 72033,
+   "share_kept": 0.0589,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 320,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 1210
+   }
+  },
+  {
+   "cuts": 8,
+   "rows_kept": 71027,
+   "share_kept": 0.0581,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 240,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 1,
+    "objects_with_a_cut": 1288
+   }
+  },
+  {
+   "cuts": 16,
+   "rows_kept": 69320,
+   "share_kept": 0.0567,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 192,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 2,
+    "objects_with_a_cut": 1392
+   }
+  },
+  {
+   "cuts": 32,
+   "rows_kept": 66751,
+   "share_kept": 0.0546,
+   "last_cut": "group#member",
+   "last_cut_in_x_out": 130,
+   "cuts_per_object": {
+    "median": 0,
+    "p99": 1,
+    "max": 2,
+    "objects_with_a_cut": 1539
+   }
+  }
+ ]
+}
