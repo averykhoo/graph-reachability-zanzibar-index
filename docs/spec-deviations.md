@@ -29,6 +29,33 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-24 — a build of the whole index writes one outbox row, and a reader that crosses it is refused
+
+**What changed.** The boolean spec's outbox (§4) has a row for every reachability flip. `src/zanzibar/graphindex/bulk_build.py::bulk_build`
+now writes ONE row with the action `SNAPSHOT` for the whole build instead of an `ADDED` row per closure pair, and
+`src/zanzibar/graphindex/outbox.py::outbox_rows` / `::drain_deltas` raise `SnapshotRequired` when such a row lies above the
+position they are given. `::prune_outbox` keeps the newest such row beside the head row. A rebuild through the incremental
+constructor writes the row too (`src/zanzibar/store/build.py::_materialise`); a first incremental build does not, because its
+stream is complete.
+
+**Who read those rows (READ, 2026-12-24).** Nobody in the package. The cascade starts from a watermark taken under the store lock in
+its own transaction; the paranoia verifier starts from the last commit; bitmap lookups and the id maps do not read the
+outbox. Only an outside copy that follows the outbox could, and it was already wrong across a rebuild: the rebuild listed what it stored and
+no `REMOVED` for what it threw away, so a pair revoked in between stayed in the copy (a stale ALLOW; blocker 4 of the 2026-07-29c
+entry). It now fails and says what to do.
+
+**Also changed.** `src/zanzibar/graphindex/invariants.py::verify_outbox_deltas` checks EVERY pair when its range holds a build and ignores the
+claims below it, so a guard raised from `residue` to full after a rebuild no longer refuses a healthy commit.
+`DeltaProcessor.run_cascade(0)` on a bulk-built store used to derive everything again; it is now refused with a pointer to `backfill()`.
+
+**Measured (RUN, 182,030 closure pairs, table plus indexes).** Outbox after one build: PostgreSQL 26,673,152 -> 49,152 bytes, SQLite
+15,638,528 -> 8,192; after a rebuild on top: 53,264,384 -> 49,152 and 31,485,952 -> 8,192. Rows: 182,030 -> 1, 364,060 -> 2.
+
+**Limits.** Code that reads the table with its own SQL is not refused; it must stop at a `SNAPSHOT` row itself (`userdocs/how-to/prune-outbox.md`).
+A rebuild made by an older version left no such row and cannot be recognised. Pins, with the sabotages: `tests/test_outbox_snapshot.py`.
+
+---
+
 ## 2026-12-09 — `TK-320` (`DEC-29`): the two backends accept the same schemas; the set engine no longer serves what the graph refuses
 
 **What changed.** `src/zanzibar/setengine/engine.py::SetEngine.__init__` used to catch `UnsupportedByGraphIndex` /

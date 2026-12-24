@@ -400,9 +400,8 @@ def python_bulk_graph_state(schema_text: str, tuples, object_wildcards=()) -> di
     Lean model directly under the usual projections.
 
     Out of scope here, by design: the outbox. The bulk path writes exactly one
-    `ADDED` row per final closure pair (`bulk_build.py` Phase W (3)), whereas
-    the incremental path's outbox is a per-write delta history; the two are
-    equal as multisets only for an add-only load, and neither is part of the
+    `SNAPSHOT` row for the whole build, whereas the incremental path's outbox is
+    a per-write delta history; neither is part of the
     canonical state this gate compares (Lean's `graph-state` dump has no outbox
     channel).
     """

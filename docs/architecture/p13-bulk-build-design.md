@@ -118,6 +118,11 @@ construction mechanism differs.
   non-boolean schemas still have the "everything after Phase W is unchanged"
   property stated in the Bulk algorithm intro. See the sibling
   `docs/architecture/r4bf-bulk-backfill-design.md` and `index_v4/bulk_backfill.py`.
+- **One outbox row (2026-12-24):** step 3 of Phase W is gone. The build writes ONE
+  row with the action `SNAPSHOT` instead of an ADDED row per pair, so the outbox bullet of
+  the identity gate below now compares the incremental side with the bulk-built PAIRS. "Their
+  content set is state" (§5 above) no longer holds. Why and measured sizes:
+  `docs/spec-deviations.md`, 2026-12-24.
 - **N18 streaming Phase W:** Phase W now STREAMS its writes in batches (generate +
   execute + free row dicts in chunks) rather than holding all rows in memory and
   doing one monolithic flush / bulk-INSERT, for a RAM ceiling. Same

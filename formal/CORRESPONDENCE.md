@@ -430,7 +430,7 @@ Python runs. The omissions are now listed in §7 rather than left implicit.
 | **`GraphIndex/LeafRules.lean::rewriteClosureL` / `::rewriteClosureRawL` / `::rewriteClosureAuxL` / `::rewriteStepL`** (2026-08-16) | the rewrite closure over the FULL rule set, generalised from one seed to the seed LIST the fan-out produces; `GraphIndex/LeafRules.lean::rewriteClosureRawL_singleton` collapses it to `GraphIndex/RulesWrite.lean::rewriteClosureRaw` on an untainted schema | `src/zanzibar/schema/rules.py::RuleSet.apply`, read as two stages: the `RewriteFilter` fan-in expansion builds `seeds`, then the `processed`-deduped worklist fires every matching `Rule` to a fixpoint. The dedup is per-`apply` and therefore spans the whole seed list |
 | **`GraphIndex/LeafRules.lean::GraphState.writeRulesRaw`** (2026-08-16; **"NO CALLER YET" until 2026-09-05** — it is now the evalEq twin of the re-pointed logged write path, cell 3) | the leaf-routed rule write: fan-out, then closure under the leaf-aware rules, then today's `writeDirect` per triple. `GraphIndex/LeafRules.lean::writeRulesRaw_untaintedSchema` proves it IS `writeRules` on any schema with no derived key | `src/zanzibar/schema/rules.py::RuleSet.apply` + `src/zanzibar/graphindex/wildcard.py::WildcardIndex.add_tuple` per expanded triple. ★ **THE FLIP LANDED 2026-09-05 (step 4c-ii + step 7), and it corrects this row's own prediction.** The row said re-pointing `GraphIndex/Cascade.lean::GraphState.writeLoggedOne` / `GraphIndex/RulesWrite.lean::GraphState.writeRules` at this def was step **4c-ii**. What actually landed: `GraphState.writeLoggedRules` (`GraphIndex/Cascade.lean`) now folds `rewriteClosureL S (rawWriteTuples S t)` — the leaf-routed closure — instead of `rewriteClosure S t` over public relation names, and this def is its evalEq twin. `writeRules`, `rewriteClosure` and `reachedByRules_edge_sound` are UNCHANGED. Step 7 co-landed: P6 is retired (next row) |
 | **projection `P6`** — `formal/conformance/extractor.py::_edge_projection` — ★ **RETIRED 2026-09-05** | the leaf-family copy the model did **not** have until the flip; leg 7 step 7 retired the projection. The branch is DELETED from the cascade and the `"P6"` ledger key with it (option (a): key removed, not kept at 0 — a retired filter must not publish a permanent zero). P7 is **NOT** renumbered | Was Python-side ONLY: the filter dropped leaf edges before comparison. Since the flip the model emits them, so leaf rows reach the compare arm of `diff_states`. Landing criterion MET, measured 2026-09-05 over the 25 in-fragment corpora — pre-retire `{'corpora': 25, 'raw': 498, 'P1': 233, 'P2': 0, 'P6': 76, 'compared': 189}`, post-retire `{'corpora': 25, 'raw': 498, 'P1': 233, 'P2': 0, 'compared': 265}`, i.e. `compared` is exactly the old `compared + P6`; conformance collected count unchanged at 515. Replacement positive pin: `test_leaf_rows_reach_the_compare_arm` in `formal/conformance/test_conformance_state.py`, floor `_MIN_LEAF_COMPARED = 76` (sabotage 2026-09-05: re-inserting the P6 branch reddens it with `76 leaf-family row(s) are dropped by a projection other than P1`) |
-| `GraphIndex/Cascade.lean::GraphState.nextDeltaId` / `::GraphState.pushDelta` / `::GraphState.maxOutboxId` | outbox append / autoincrement cursor | `src/zanzibar/graphindex/models.py::DeltaOutbox` + `src/zanzibar/graphindex/outbox.py::outbox_watermark` / `::outbox_rows` / `::drain_deltas` |
+| `GraphIndex/Cascade.lean::GraphState.nextDeltaId` / `::GraphState.pushDelta` / `::GraphState.maxOutboxId` | outbox append / autoincrement cursor | `src/zanzibar/graphindex/models.py::DeltaOutbox` + `src/zanzibar/graphindex/outbox.py::outbox_watermark` / `::outbox_rows` / `::drain_deltas`. The stream is modeled for WRITES only: a build of the whole index in one step puts one `SNAPSHOT` row in it, which no Lean definition has, and the readers raise `SnapshotRequired` on a range that holds one (§8, 2026-12-24 entry) |
 | **`GraphIndex/CascadeStrata.lean::untOccCount`** (`:687`) and its shrink law `::count_removeLoggedRules` (`:716`) — ★ **RE-POINTED 2026-09-05 by step R5** | the R3 ref-count RHS: `Σ_{t ∈ T}` occurrences of edge `(a,b)` among **`rewriteClosureL S (rawWriteTuples S t)`** (was: the plain `GraphIndex/RulesWrite.lean::rewriteClosure S t`). With both logged legs folding the L closure, THIS is the `(S,T)` function of the reachable state — at a minted-leaf target the state count and the sum are both `1`, where the plain sum gave `0`; at a public derived target R3's own `isDerived` guard excludes the edge. Summing the plain closure while the legs fold the L closure is precisely what made R3 false on a write-only flip, so the two had to move together; forking `untOccCount` per leg was explicitly refused (the legs are symmetric, one function suffices). The shrink law needed no structural rework — it is list-generic, opening with `generalize rewriteClosureL S (rawWriteTuples S t) = us` (`:722`) | no direct twin: this is the model-internal statement of the ref-counted edge representation `src/zanzibar/graphindex/core.py::ReachabilityIndex` maintains (`Edge.direct_edge_count`); the empirical counterpart is the untainted-arm multiplicity compare in `formal/conformance/extractor.py::diff_states` |
 
 *Renames/moves found in this section:* `_add_edge_locked` was cited at
@@ -2243,7 +2243,7 @@ no-Lean-impact change, not perf only.)*
   the tuple snapshot to a natural-key direct multigraph, topo-sort, compute
   per-pair path counts by sparse integer DP (`P(a,b) = m(a,b) + Σ_v
   m(a,v)·P(v,b)` — **T4's closed form computed directly**), bulk-write
-  nodes/edges/outbox. The modeled algorithm (incremental `pathCount_addEdge`
+  nodes/edges (and, since 2026-12-24, one outbox row for the whole build). The modeled algorithm (incremental `pathCount_addEdge`
   maintenance) is unchanged and remains the default for every online write; the
   bulk path is an **alternative constructor of the same state** behind
   `build_index(..., bulk=True)`. **The net is the differential identity gate**
@@ -2296,13 +2296,24 @@ no-Lean-impact change, not perf only.)*
   `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`
   reads back, so a chunking bug that dropped or duplicated a row would now show
   as a state diff against the write-by-write side). The Phase-P DP is untouched. What changed is *how* the
-  already-computed rows reach the DB: (a) Phase W builds/executes/frees the edge,
-  residue and outbox row dicts in bounded `_WRITE_CHUNK` chunks in the identical
+  already-computed rows reach the DB: (a) Phase W builds/executes/frees the edge
+  and residue row dicts (and, until 2026-12-24, the outbox ones) in bounded `_WRITE_CHUNK` chunks in the identical
   order, so per-table auto-increment ids are assigned exactly as the old single
   INSERT; (b) Phase R streams the snapshot with `yield_per` over the six routed
   columns in the same `order_by(RelationTuple.id)` order; (c) flushed `Node`
   instances are expunged after `node_id` capture. The written multiset is
   byte-identical — pinned by the same differential identity gate.
+* **One outbox row for a whole build (`src/zanzibar/graphindex/bulk_build.py`,
+  `src/zanzibar/graphindex/outbox.py`, `src/zanzibar/store/build.py`, 2026-12-24).** `bulk_build` wrote
+  one `ADDED` row per closure pair; it now writes one `SNAPSHOT` row. **No Lean change.** No Lean
+  definition describes the bulk constructor or its outbox rows; the modeled outbox
+  (`GraphIndex/Cascade.lean::GraphState.pushDelta` in the logged write legs, read by
+  `::GraphState.frontierRows` above the watermark) belongs to one write and its cascade, and that code
+  is unchanged. A cascade never reads a build's rows: `src/zanzibar/store/apply.py::advance_index`
+  takes its watermark under the store lock, above them. The new behaviour is a REFUSAL:
+  `src/zanzibar/graphindex/outbox.py::outbox_rows` raises on a range that crosses a build, so a cascade from an older
+  position fails instead of finding nothing to do. An empty modeled outbox and a real one that
+  holds only a `SNAPSHOT` row are the same state for the cascade. Net: `tests/test_outbox_snapshot.py`.
 
 ---
 

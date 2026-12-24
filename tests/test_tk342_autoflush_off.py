@@ -702,7 +702,8 @@ UNDECORATED = {
         'reads on a session of its own': 'after_commit'},
     'graphindex.outbox': {
         'outbox rows are Core inserts, never pending':
-            'outbox_watermark outbox_rows drain_deltas'},
+            'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
+            'write_snapshot_marker'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '

@@ -554,7 +554,7 @@ def test_a_release_keeps_the_worklist_for_the_root_commit(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# T17: a bulk build is verified, with its own outbox rows removed
+# T17: a bulk build is verified, with its own outbox row removed
 # --------------------------------------------------------------------------- #
 
 def _bulk_store():
@@ -581,7 +581,8 @@ def _node_id(session, predicate, type_, name) -> int:
 @pytest.mark.parametrize('corruption', ['none', 'ghost', 'missing'])
 def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
     """``bulk_build`` writes ``Edge`` through Core, which fires no flush record. After the
-    build, its own outbox rows are deleted and one closure row is corrupted by a
+    build, its own outbox row (one ``SNAPSHOT`` row since 2026-12-24, which turns
+    ``verify_all`` on by itself) is deleted and one closure row is corrupted by a
     CONNECTION-level statement (invisible to the listener too), so only the bulk write's
     own ``verify_all`` can catch it: a ghost row (no path) and a MISSING row (alice -> d1,
     which only the "direct edge then closure row" half of the worklist enumerates).
@@ -592,7 +593,8 @@ def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
     def corrupt(sess, src_id, idx_id, widx, ruleset, *, bulk):
         out = real(sess, src_id, idx_id, widx, ruleset, bulk=bulk)
         seen['edges'] = len(sess.exec(select(Edge).where(Edge.store_id == idx_id)).all())
-        seen['rows_before'] = len(outbox_rows(sess, idx_id))
+        seen['rows_before'] = len(sess.exec(select(DeltaOutbox)
+                                            .where(DeltaOutbox.store_id == idx_id)).all())
         conn = sess.connection()
         conn.execute(delete(DeltaOutbox.__table__)
                      .where(DeltaOutbox.__table__.c.store_id == idx_id))

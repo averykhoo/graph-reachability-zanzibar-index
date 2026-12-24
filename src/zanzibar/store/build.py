@@ -33,6 +33,7 @@ from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import ResidueRef, Residue
+from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.schema import Entity, RelationalTriple, RuleSet
@@ -249,7 +250,9 @@ def rebuild_index(session: Session, source_store_id: str, *,
     row is reused, not recreated, so other instances that hold it see the rebuild after their
     next ``refresh()``. ``DeltaOutbox`` is left alone: its ids are a consumer cursor domain
     (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it is unsafe on SQLite),
-    the old rows are drained, and the build appends above them.
+    the old rows are drained, and the build appends above them. It does not list the pairs it
+    threw away, so anything of yours that follows the outbox gets ``SnapshotRequired`` at its
+    next read and must take a new copy.
 
     **A rebuild that fails before its commit changes nothing**: the old index and its stall
     marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a
@@ -329,6 +332,11 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
     # Every build numbers the names afresh, under a new generation: bitmaps made before it are
     # refused by the join, and whatever was wrong with the old map is gone.
     restart_id_map(widx.idx)
+    if not bulk and outbox_watermark(session, index_store_id):
+        # A rebuild through the incremental constructor lists what it adds, not what was
+        # thrown away. Without the marker an outbox reader would keep every pair the
+        # rebuild dropped, a revoked one included. ``bulk_build`` writes its own.
+        write_snapshot_marker(session, index_store_id)
     if bulk:
         # P13 + R4-BF: construct the final state directly (one in-memory pass + bulk
         # INSERTs) -- including, on a boolean schema, the derived state that the

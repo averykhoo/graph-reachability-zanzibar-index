@@ -231,11 +231,21 @@ class IndexGeneration(SQLModel, table=True):
     generation: int = Field(sa_column=Column(BigInteger, nullable=False))
 
 
+#: ``DeltaOutbox.action`` of the one row that stands for a whole build of the closure. It
+#: names no pair: its node ids are 0 and its endpoint columns are empty.
+OUTBOX_SNAPSHOT = 'SNAPSHOT'
+
+
 class DeltaOutbox(SQLModel, table=True):
     """The delta stream: every reachability flip inserts a row
     inside the writing transaction. The autoincrement id is the cursor; the cascade
     reads by keyset pagination from its starting watermark. Replayable, memory-flat,
     and the seam for a future async worker.
+
+    A build of the whole index in one step is the exception: it writes ONE row with the
+    action ``'SNAPSHOT'`` instead of a row per pair. Everything the stream said before that
+    row is void, and what the build stored is not listed, so a reader that starts before it
+    must take a snapshot (``outbox_rows`` and ``drain_deltas`` raise ``SnapshotRequired``).
 
     Endpoints are denormalized (type/name/predicate captured at emission): implicit-
     node GC can delete an endpoint's node row inside the same transaction, and the
@@ -255,7 +265,7 @@ class DeltaOutbox(SQLModel, table=True):
     store_id: str
     subject_node_id: int
     object_node_id: int
-    action: str                          # 'ADDED' | 'REMOVED'
+    action: str                          # 'ADDED' | 'REMOVED' | OUTBOX_SNAPSHOT
     subject_type: str = Field(default='')
     subject_name: str = Field(default='')
     subject_predicate: str = Field(default='')

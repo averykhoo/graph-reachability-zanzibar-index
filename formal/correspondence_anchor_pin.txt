@@ -344,7 +344,7 @@ src/zanzibar/_autoflush.py::own_autoflush	py:function	e47359fbb8ffb520
 src/zanzibar/_interrupt.py::run_marked	py:function	c44174c0b6fe9c6e
 src/zanzibar/_interrupt.py::run_owned	py:function	6b364f08c77d1418
 src/zanzibar/graphindex/bulk_backfill.py::_BulkBackfill._stored_tupleset_subjects	py:function	6a7221ad0173cf7d
-src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	018881a34768ddd4
+src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	fb5916af4bb3ea6a
 src/zanzibar/graphindex/cascade_mark.py::CascadeNotRun	py:class-shell	0069c1c3e6ed0b14
 src/zanzibar/graphindex/cascade_mark.py::_cascade_check_waived	py:function	1ee0095e6db991ff
 src/zanzibar/graphindex/cascade_mark.py::clear	py:function	8705c132e7b84525
@@ -372,7 +372,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reachable	py:function	
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reverse	py:function	7683c040e1c34011
 src/zanzibar/graphindex/core.py::ReachabilityIndex.remove_node	py:function	eed7ef099f333324
 src/zanzibar/graphindex/invariants.py::_check_derived_invariants	py:function	ebd5000debe1eb69
-src/zanzibar/graphindex/invariants.py::_check_outbox_sanity	py:function	a5f3721548e45bd9
+src/zanzibar/graphindex/invariants.py::_check_outbox_sanity	py:function	bc27417a96d51667
 src/zanzibar/graphindex/invariants.py::_check_residue_rows	py:function	98e5fc9fde041bcf
 src/zanzibar/graphindex/invariants.py::check_invariants	py:function	d64b85bd9f37ed89
 src/zanzibar/graphindex/models.py::DeltaOutbox	py:class-shell	9fdcd3a205cd3c4e
@@ -381,7 +381,7 @@ src/zanzibar/graphindex/models.py::Node	py:class-shell	29e2498d1d27f327
 src/zanzibar/graphindex/models.py::Residue	py:class-shell	9a14108ea48fb557
 src/zanzibar/graphindex/models.py::ResidueRef	py:class-shell	dc2ad859ac35c0ad
 src/zanzibar/graphindex/outbox.py::drain_deltas	py:function	698465c012a62486
-src/zanzibar/graphindex/outbox.py::outbox_rows	py:function	bf78c4ddac2bab71
+src/zanzibar/graphindex/outbox.py::outbox_rows	py:function	c211c3adc4b1aba3
 src/zanzibar/graphindex/outbox.py::outbox_watermark	py:function	b1cf76ad7df43ff6
 src/zanzibar/graphindex/processor.py::DeltaProcessor	py:class-shell	f678d6653dd2702e
 src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	23354b41c81dc1f0
@@ -566,7 +566,7 @@ src/zanzibar/store/_store.py::Store._recover	py:function	aeba91b691a54127
 src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	5ce78ea7ff223167
 src/zanzibar/store/apply.py::advance_index	py:function	b8ac5c25388cc7a3
-src/zanzibar/store/build.py::_materialise	py:function	ef86ac52e57e5ea6
+src/zanzibar/store/build.py::_materialise	py:function	95c8b289ff26c7b9
 src/zanzibar/store/build.py::rebuild_index	py:function	93fadb49c7feb959
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c

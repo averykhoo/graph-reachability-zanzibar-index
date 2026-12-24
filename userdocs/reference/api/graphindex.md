@@ -175,7 +175,8 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 ## Outbox retention
 
 Every change in reachability writes a row to the `zanzibar_delta_outbox` table, which the
-delta processor reads. Nothing deletes those rows for you.
+delta processor reads. Nothing deletes those rows for you. A build of the whole index in one
+step writes one `SNAPSHOT` row instead.
 
 ```{eval-rst}
 .. autofunction:: zanzibar.graphindex.outbox_watermark
@@ -190,6 +191,7 @@ delta processor reads. Nothing deletes those rows for you.
    :py:func:`outbox_watermark` read after the last commit. Rows above
    ``before_watermark`` are never touched. The newest row is always kept, so outbox ids
    keep increasing and :py:func:`outbox_watermark` returns the same value after a prune.
+   The newest ``SNAPSHOT`` row is kept too.
    A negative ``before_watermark`` raises :py:exc:`ValueError`. The library never calls
    this. It does not commit: run it in its own transaction and commit.
 ```
