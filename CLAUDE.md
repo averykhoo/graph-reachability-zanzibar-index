@@ -202,7 +202,9 @@ the format its header gives; owner words go in verbatim, with their date. The en
   the release recipe and `workflow_dispatch` is a dry run. ⚠ The file name `publish.yml` and
   the environment `pypi` are registered on PyPI as the trusted publisher, so renaming either
   breaks the upload at its last step. A tag is a RELEASE: push one only on the user's
-  explicit word. Every push gets a CI-babysitter subagent (`~/.claude/CLAUDE.md` § Git).
+  explicit word. **Once that word is given, the agent does every step itself with the user's GitHub
+  access (user, 2026-12-24); do not hand steps back.** ⚠ A cloud session's proxy refuses tags
+  (403 on `git push` and `gh api`): say so early, never work around it. Every push gets a CI-babysitter subagent (`~/.claude/CLAUDE.md` § Git).
 - **The PostgreSQL leg is `verify.sh pg`: CI's `postgres` job on every push, optional locally.**
   It runs every module that reaches `tests/dbengine.py` (derived, `scripts/pg_leg.py`) and is
   red unless they really used the server. Locally: `bash scripts/pg_local.sh start` prints a
