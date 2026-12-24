@@ -7,8 +7,8 @@ from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
 from typing import Final, Protocol, cast
-from sqlalchemy import (CursorResult, Engine, Integer, String, func, insert, literal, tuple_,
-                        update)
+from sqlalchemy import (CursorResult, Engine, Integer, String, func, insert, literal,
+                        literal_column, tuple_, update)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
@@ -182,6 +182,18 @@ def is_sqlite(session: Session) -> bool:
         return session.get_bind().dialect.name == 'sqlite'
     except Exception:                                   # pragma: no cover - no bind
         return False
+
+
+def blob_byte(sqlite: bool, blob, offset: int):
+    """The byte at ``offset`` (from 0) of a binary column, as a SQL number. Only inside a test
+    that the value is long enough: past its end PostgreSQL raises an error."""
+    if not sqlite:
+        return func.get_byte(blob, offset)
+    digits = func.hex(func.substr(blob, offset + 1, 1))         # SQLite has no ``get_byte``
+
+    def digit(at: int):
+        return func.instr(literal_column("'0123456789ABCDEF'"), func.substr(digits, at, 1)) - 1
+    return digit(1) * 16 + digit(2)
 
 
 def _sqlite_raw_connection(session: Session):

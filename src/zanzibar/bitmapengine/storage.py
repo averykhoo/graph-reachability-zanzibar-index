@@ -36,17 +36,18 @@ import hashlib
 import secrets
 from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from itertools import groupby
 from typing import Any, NamedTuple, TypeVar, cast
 
-from sqlalchemy import (BigInteger, and_, delete, func, insert, inspect, literal, null, select,
-                        union_all, update)
+from sqlalchemy import (BigInteger, and_, bindparam, case, delete, func, insert, inspect,
+                        literal, null, select, union_all, update)
 from sqlalchemy import cast as sql_cast
 from sqlmodel import Session
 
 from zanzibar._interrupt import run_marked
-from zanzibar.graphindex.core import analyze_table, take_row_write_lock, try_row_write_lock
+from zanzibar.graphindex.core import (analyze_table, blob_byte, is_sqlite, take_row_write_lock,
+                                      try_row_write_lock)
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
@@ -67,6 +68,10 @@ _REMEDY = ('Rebuild it; nothing is lost, the view is derived from the stored tup
            'zanzibar.store.bitmap.build_bitmap_view(session, store_id)')
 
 _IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
+_PARAMS = 900                       # ... and per statement that has several lists
+_ARM_RELATIONS = 200                # ... of which relations of one object, at most
+_FEW_NAMES = 50                     # names and types asked for in one statement at most
+_ANCESTORS = 1000                   # ordinals one ``ancestors`` returns at most
 _INSERT_CHUNK = 5000
 _INSERT_BYTES = 4 << 20             # ... or this many bytes of bitmaps, whichever comes first
 _READ_CHUNK = 5000                  # rows a rebuild holds at a time, of any table it reads
@@ -164,6 +169,8 @@ SUBJ = _Family('subj', BmSubj, ('obj_type', 'relation', 'subj_type', 'subj_pred'
 OBJ = _Family('obj', BmObj, ('obj_type', 'relation', 'obj_ord', 'subj_type', 'subj_pred'))
 
 Key = tuple[Any, Any, Any, Any, Any]
+Arm = tuple[str, Sequence[str], Sequence[int]]  # (type, relations, object ordinals)
+Shapes = dict[tuple[str, str], Row]             # what one object key grants, by subject shape
 Stored = dict[int, tuple[bool, bytes]]          # seg -> (star, blob)
 
 
@@ -219,6 +226,73 @@ def _layout(ops: SetOps, values: list[int], star: bool, threshold: int) -> Store
             for seg, (flag, vals) in _plan(values, star, threshold).items()}
 
 
+# The statements of the reads. Putting a statement together costs more than running it, so each
+# exists ONCE per shape, with a named parameter wherever a value goes, and the store's id is one
+# of those. Text only: nothing that was read is kept here.
+
+@functools.lru_cache(maxsize=8)
+def _header_statement(log_head: Any) -> Any:
+    t = _table(BmStore)
+    return select(
+        t.c.format_version, t.c.encoding, t.c.stamp, t.c.generation, t.c.watermark,
+        t.c.fingerprint, t.c.stalled_after, t.c.stall_error,
+        (null() if log_head is None else log_head).label('log_head')
+    ).where(t.c.store_id == bindparam('store'))
+
+
+@functools.lru_cache(maxsize=64)                # 12 shapes today
+def _scan_statement(label: str, fixed: tuple[str, ...], in_col: str | None) -> Any:
+    fam = SUBJ if label == SUBJ.label else OBJ
+    t = fam.table
+    order = [t.c[c] for c in fam.key_cols]
+    q = select(*order, t.c.seg, t.c.star, t.c.blob).where(
+        t.c.store_id == bindparam('store'), *[t.c[c] == bindparam(f'is_{c}') for c in fixed])
+    if in_col is not None:
+        q = q.where(t.c[in_col].in_(bindparam('wanted', expanding=True)))
+    return q.order_by(*order, t.c.seg)
+
+
+@functools.lru_cache(maxsize=64)
+def _arms_statement(n: int) -> Any:
+    """``BitmapView.obj_many`` for ``n`` arms."""
+    c = OBJ.table.c
+    arms = [select(c.obj_type, c.relation, c.obj_ord, c.subj_type, c.subj_pred, c.star, c.blob)
+            .where(c.store_id == bindparam('store'), c.obj_type == bindparam(f'type_{i}'),
+                   c.relation.in_(bindparam(f'relations_{i}', expanding=True)),
+                   c.obj_ord.in_(bindparam(f'objects_{i}', expanding=True))) for i in range(n)]
+    return arms[0] if n == 1 else union_all(*arms)
+
+
+@functools.lru_cache(maxsize=2)
+def _ancestors_statement(sqlite: bool) -> Any:
+    """``BitmapView.ancestors``. A blob of 18 bytes is a bitmap of ONE value in a single array
+    container: its high 16 bits are bytes 8 and 9, its low 16 bits bytes 16 and 17."""
+    def parent(t: Any) -> Any:
+        def byte(i: int) -> Any:
+            return sql_cast(blob_byte(sqlite, t.c.blob, i), BigInteger)
+        value = byte(8) * 65536 + byte(9) * 16777216 + byte(16) + byte(17) * 256
+        return case((func.length(t.c.blob) == 18, value), else_=None)
+
+    def stored(t: Any) -> Any:
+        return and_(t.c.store_id == bindparam('store'), t.c.obj_type == bindparam('type'),
+                    t.c.relation.in_(bindparam('relations', expanding=True)),
+                    t.c.subj_type == bindparam('type'), t.c.subj_pred == '...')
+    first, more = OBJ.table.alias('first'), OBJ.table.alias('more')
+    up = select(parent(first).label('ordinal')).where(
+        stored(first), first.c.obj_ord.in_(bindparam('wanted', expanding=True))
+    ).cte('up', recursive=True)
+    up = up.union(select(parent(more)).where(stored(more), more.c.obj_ord == up.c.ordinal))
+    return select(up.c.ordinal).limit(bindparam('most'))
+
+
+@functools.lru_cache(maxsize=1)
+def _ordinals_statement() -> Any:
+    t = _table(BmEntity)
+    return select(t.c.type, t.c.name, t.c.ordinal).where(
+        t.c.store_id == bindparam('store'), t.c.type.in_(bindparam('types', expanding=True)),
+        t.c.name.in_(bindparam('names', expanding=True)))
+
+
 class BitmapView:
     """The L0 view of one store. ``session`` is the caller's, ``ops`` the ``SetOps`` used
     for every bitmap; ``segment_threshold`` is the whole-versus-segments cut in bytes
@@ -265,14 +339,11 @@ class BitmapView:
         nothing is ever written into a view of another format.
 
         ``log_head`` is an optional scalar SELECT, for the newest id of whatever log feeds the
-        view: read in the same statement, it can be compared with ``watermark``. Raises
-        ``RuntimeError`` for a view of another format or encoding."""
-        t = _table(BmStore)
-        head = null() if log_head is None else log_head
-        row = self.session.execute(select(
-            t.c.format_version, t.c.encoding, t.c.stamp, t.c.generation, t.c.watermark,
-            t.c.fingerprint, t.c.stalled_after, t.c.stall_error, head.label('log_head'))
-            .where(t.c.store_id == self.store_id)).first()
+        view: read in the same statement, it can be compared with ``watermark``. It may name the
+        store by the parameter ``store``; the statement is kept per expression object, so pass
+        the same one every time. Raises ``RuntimeError`` for a view of another format or
+        encoding."""
+        row = self.session.execute(_header_statement(log_head), {'store': self.store_id}).first()
         if row is None:
             return None
         self._require_format(row.format_version, row.encoding)
@@ -350,6 +421,19 @@ class BitmapView:
                 t.c.name.in_(wanted[i:i + _IN_CHUNK]))
             out.update((r.name, r.ordinal) for r in self.session.execute(q))
         return out
+
+    def ordinals_of(self, names: Mapping[str, Iterable[str]]) -> dict[tuple[str, str], int]:
+        """``ordinals`` over several types, ``{(type, name): ordinal}``: in one statement when
+        few names are asked for."""
+        wanted = {t: set(of_type) for t, of_type in names.items() if of_type}
+        every = set().union(*wanted.values()) if wanted else set()
+        if len(wanted) < 2 or len(wanted) + len(every) > _FEW_NAMES:
+            return {(t, n): o for t, of_type in wanted.items()
+                    for n, o in self.ordinals(t, of_type).items()}
+        # every name under every type: at worst a few rows more than were asked for
+        rows = self.session.execute(_ordinals_statement(), dict(
+            store=self.store_id, types=sorted(wanted), names=sorted(every)))
+        return {(t, n): o for t, n, o in rows if n in wanted[t]}
 
     def names(self, entity_type: str, ordinals: Iterable[int]) -> dict[int, str]:
         """IN read: ordinal to name for the ordinals that have an entity row."""
@@ -480,22 +564,17 @@ class BitmapView:
               in_values: Iterable[Any] | None = None) -> dict[tuple, Row]:
         """Rows whose key matches ``fixed`` (and, if given, ``in_col`` in ``in_values``),
         keyed by the key columns that are NOT fixed, in key order."""
-        t = fam.table
         free = [c for c in fam.key_cols if c not in fixed]
-        chunks: list[list[Any] | None]
-        if in_col is None:
-            chunks = [None]
-        else:
+        q = _scan_statement(fam.label, tuple(fixed), in_col)
+        params = {'store': self.store_id, **{f'is_{c}': v for c, v in fixed.items()}}
+        chunks: list[dict[str, Any]] = [params]
+        if in_col is not None:
             wanted = sorted(set(in_values or ()))
-            chunks = [wanted[i:i + _IN_CHUNK] for i in range(0, len(wanted), _IN_CHUNK)]
+            chunks = [{**params, 'wanted': wanted[i:i + _IN_CHUNK]}
+                      for i in range(0, len(wanted), _IN_CHUNK)]
         acc: dict[tuple, list] = {}
-        order = [t.c[c] for c in fam.key_cols]
         for chunk in chunks:
-            cond = self._cond(fam, fixed)
-            if chunk is not None:
-                cond = and_(cond, t.c[in_col].in_(chunk))
-            q = select(*order, t.c.seg, t.c.star, t.c.blob).where(cond).order_by(*order, t.c.seg)
-            for r in self.session.execute(q):
+            for r in self.session.execute(q, chunk):
                 full = dict(zip(fam.key_cols, r[:len(fam.key_cols)], strict=True))
                 k = tuple(full[c] for c in free)
                 ent = acc.get(k)
@@ -553,6 +632,52 @@ class BitmapView:
         not ``'...'``."""
         got = self._scan(OBJ, {'obj_type': obj_type, 'relation': relation, 'obj_ord': obj_ord})
         return dict(got)
+
+    def obj_many(self, arms: Iterable[Arm]) -> dict[tuple[str, str, int], Shapes]:
+        """``obj_shapes`` for many object keys at once: for every arm ``(type, relations,
+        ordinals)`` each of its relations on each of its objects (``STAR`` is one). Keyed by
+        ``(type, relation, ordinal)``; a key that grants nothing is absent.
+
+        ONE statement, unless the arms need more than ``_PARAMS`` parameters. Give an arm with
+        many objects a call of its own: a large UNION ALL gets parallel workers on PostgreSQL,
+        which take longer to start than the read takes."""
+        todo = [(t, tuple(relations[i:i + _ARM_RELATIONS]), tuple(ordinals[k:k + _IN_CHUNK]))
+                for t, relations, ordinals in arms
+                for i in range(0, len(relations), _ARM_RELATIONS)
+                for k in range(0, len(ordinals), _IN_CHUNK)]
+        acc: dict[tuple[str, str, int], dict[tuple[str, str], list]] = {}
+        while todo:
+            size, n = 0, 0
+            while n < len(todo) and (size := size + 2 + sum(map(len, todo[n][1:]))) <= _PARAMS:
+                n += 1
+            now, todo = todo[:n], todo[n:]
+            params: dict[str, Any] = {'store': self.store_id}
+            for i, (t, relations, ordinals) in enumerate(now):
+                params |= {f'type_{i}': t, f'relations_{i}': relations, f'objects_{i}': ordinals}
+            for t, rel, o, st, sp, star, blob in self.session.execute(_arms_statement(n), params):
+                ent = acc.setdefault((t, rel, o), {}).setdefault((st, sp), [self.ops.new(), False])
+                self.ops.update(ent[0], self.ops.deserialize(bytes(blob)))
+                ent[1] = ent[1] or bool(star)
+        return {key: {shape: Row(*ent) for shape, ent in shapes.items()}
+                for key, shapes in acc.items()}
+
+    def ancestors(self, entity_type: str, relations: Iterable[str],
+                  ordinals: Iterable[int]) -> list[int]:
+        """The ordinals above ``ordinals`` in the tree that ``relations`` store (they name a
+        parent of the SAME type), all levels in one statement. The start is not among them.
+
+        A HINT about what to read next, never an answer: SQL cannot look into a compressed
+        bitmap, except into one that holds a single value, so the climb ends at an object with
+        two parents or a wildcard one, and after ``_ANCESTORS`` objects. What it returns is what
+        the view's own rows say in this very snapshot."""
+        wanted = sorted(set(ordinals))
+        out: set[int] = set()
+        for i in range(0, len(wanted), _IN_CHUNK):
+            rows = self.session.execute(_ancestors_statement(is_sqlite(self.session)), dict(
+                store=self.store_id, type=entity_type, relations=sorted(relations),
+                wanted=wanted[i:i + _IN_CHUNK], most=_ANCESTORS))
+            out.update(o for (o,) in rows if o is not None)
+        return sorted(out)
 
     # ------------------------------------------------------------------ #
     # Writes
@@ -677,8 +802,10 @@ class BitmapView:
             self.session.execute(insert(_table(BmStore)).values(
                 {'store_id': sid, 'watermark': 0, **state}))
         if sum(map(len, ords.values())) >= _ANALYZE_MIN:
-            # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed".
-            analyze_table(self.session, _table(BmEntity).name)
+            # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed", and
+            # every row of a type for the few that one object has.
+            for model in (BmEntity, BmSubj, BmObj):
+                analyze_table(self.session, _table(model).name)
 
     def one_tuple_of_each_kind(self) -> Iterator[tuple[str, str, str, str, str, str]]:
         """A stored tuple for every combination of types, relation, predicate and ``*`` in use:

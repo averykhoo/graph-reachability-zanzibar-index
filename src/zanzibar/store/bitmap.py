@@ -55,7 +55,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, NamedTuple, TypeVar, cast
 
-from sqlalchemy import delete, func, literal
+from sqlalchemy import bindparam, delete, func, literal
 from sqlalchemy import select as sa_select
 from sqlalchemy.exc import (DataError, DBAPIError, IntegrityError, NotSupportedError,
                             ProgrammingError)
@@ -113,10 +113,11 @@ _ID_MAP = IdMapTable(_table(BmEntity), _table(BmStore))
 _CURSOR_FORM = re.compile('1[.]([0-9a-f]{1,16})[.]([0-9a-f]{1,8})[.]([0-9a-f]{16})')
 
 
-def _log_head(store_id: str) -> Any:
-    """The newest log id of the store, as a scalar subquery (0 for an empty log)."""
-    return sa_select(func.coalesce(func.max(_LOG.c.id), 0)).where(
-        _LOG.c.store_id == store_id).scalar_subquery()
+#: The newest log id of the store, as a scalar subquery (0 for an empty log), for
+#: ``BitmapView.header``, which gives ``store`` its value. One object, so that the statement it
+#: goes into is put together once and not for every read.
+_LOG_HEAD: Any = sa_select(func.coalesce(func.max(_LOG.c.id), 0)).where(
+    _LOG.c.store_id == bindparam('store')).scalar_subquery()
 
 
 def _no_view(store_id: str) -> RuntimeError:
@@ -612,7 +613,7 @@ class BitmapStore:
         try:
             with snapshot_read(self.session) as snap:
                 view = self._view(snap)
-                header = view.header(_log_head(self.store_id))      # first: it fixes the state
+                header = view.header(_LOG_HEAD)      # first: it fixes the state
                 if header is None:
                     raise _no_view(self.store_id)
                 yield view, header

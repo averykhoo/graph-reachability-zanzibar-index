@@ -61,8 +61,11 @@ in the caller's session; a missing key reads as an empty bitmap. ``Row`` is
   entities, chunked, and returns only keys that have rows.
 * ``obj_shapes(obj_type, relation, obj_ord) -> {(subj_type, subj_pred): Row}``: everything
   granted on one object key (the usersets stored at a leaf are the non-``'...'`` shapes).
+* ``obj_many([(obj_type, relations, obj_ords), ...]) -> {(obj_type, relation, obj_ord): shapes}``:
+  the same for many keys in one statement. ``ancestors(type, relations, ordinals)``: the ordinals
+  above some in a tree, all levels in one statement; a hint, which can miss some.
 * ``ordinal(type, name)`` (``STAR`` for ``'*'``, None if never mentioned),
-  ``ordinals(type, names)``, ``names(type, ordinals)`` and ``nonces(type, ordinals)`` (IN
+  ``ordinals(type, names)``, ``ordinals_of({type: names})``, ``names(type, ordinals)`` and ``nonces(type, ordinals)`` (IN
   reads), ``mentions``,
   ``population(type)`` (``POP[T]``), ``next_ordinal(type)``.
 * ``header(log_head=None) -> Header | None``: the ``BmStore`` row in one statement, and with

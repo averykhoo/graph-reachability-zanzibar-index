@@ -81,7 +81,7 @@ from tests.genswarm import enumerate_configs, swarm_op_pool, witness
 from tests.oracle import Oracle, OracleTuple
 # ``engine`` is that module's fixture: SQLite in three modes, or the server.
 from tests import test_bitmap_read_isolation as isolation
-from tests.test_bitmap_read_isolation import G_VIEWS_D, U_IN_G, engine  # noqa: F401
+from tests.test_bitmap_read_isolation import G_VIEWS_D, U_IN_G, U_VIEWS_D, engine  # noqa: F401
 from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import (_UNDECLARED_FROM_CHAIN_SCHEMA, OWC_STAR_TTU_SHAPES,
                                       _names_by_type, _owc_star_ttu_pool, _subject_candidates)
@@ -522,9 +522,9 @@ class _Statements:
         return sum('FROM zanzibar_bm_obj' in s for s in self.seen)
 
 
-def test_one_query_per_relation_and_level(db):
+def test_one_query_per_step(db):
     """5 or 60 groups on one document, each with a group in it: the same statements. (From 64 on
-    a range scan of the relation may replace them: fewer still.)"""
+    a range scan of the relation may replace them.)"""
     for n in (5, 60):
         eng = _open(db, SCHEMA, store_id=f'n{n}')
         for i in range(n):
@@ -533,15 +533,15 @@ def test_one_query_per_relation_and_level(db):
         eng.add(*_u('u', 'member', 'group', f'h{n - 1}'))
         with _Statements(db) as got:
             assert ('user', 'u', '...') in eng.expand('viewer', 'doc', 'd').keys
-        # ``viewer`` stores nothing; then blocked, seen and parent; public and member; member
-        assert got.rows == 6, got.seen
+        # all of the document; the groups on it; the groups in those
+        assert got.rows == 3, got.seen
         with _Statements(db) as got:
             assert eng.check(*_u('u', 'viewer', 'doc', 'd')) is True
-        assert got.rows == 6
+        assert got.rows == 3
         with _Statements(db) as got:
             assert eng.check_many([_u(w, 'viewer', 'doc', d) for w in ('u', 'v')
                                    for d in ('d', GHOST)]) == [True, False, False, False]
-        assert got.rows == 6
+        assert got.rows == 3
 
 
 def test_check_stops_at_the_first_grant_only_where_nothing_can_revoke_it(db):
@@ -567,8 +567,9 @@ def test_in_lists_and_range_scans_agree(db, monkeypatch, ops):
         eng.add(*_u(f'u{i}', 'member', 'group', f'g{i}'))
         eng.add(*_g(f'g{i}', rng.choice(('seen', 'seen', 'blocked')), 'doc', 'd'))
     scans = []
-    real = eng.store._scan
-    eng.store._scan = lambda *a: (scans.append(len(a) == 2), real(*a))[1]
+    scan, lists = eng.store._scan, eng.store.obj_many
+    eng.store._scan = lambda *a: (scans.append(len(a) == 2), scan(*a))[1]
+    eng.store.obj_many = lambda arms: (scans.extend(False for _ in arms), lists(arms))[1]
     answers = []
     for least, fraction in ((10 ** 9, 1.0), (1, 0.0)):
         monkeypatch.setattr(evaluator_mod, '_SCAN_MIN', least)
@@ -662,9 +663,14 @@ def _object_side(session, schedule, surface):
 #: the document, then the subject joins the group.
 UNGRANT_THEN_JOIN = ([G_VIEWS_D, _u('u', 'viewer', 'doc', 'e')], ('remove', G_VIEWS_D),
                      ('add', U_IN_G), 'viewer')
+#: The same under ``but not``: the subject loses the document, then leaves the group that is
+#: blocked on it. (That module's "block, then grant" cannot go wrong here even without a snapshot:
+#: both rows are the document's, and those come in one statement.)
+UNVIEW_THEN_LEAVE = ([U_VIEWS_D, U_IN_G, ('member', 'group', 'g', 'blocked', 'doc', 'd')],
+                     ('remove', U_VIEWS_D), ('remove', U_IN_G), 'ok')
 
 
-@pytest.mark.parametrize('name', ['ungrant, then join', 'block, then grant'])
+@pytest.mark.parametrize('name', ['ungrant, then join', 'unview, then leave'])
 @pytest.mark.parametrize('surface', ['check', 'lookup_reverse'])
 @pytest.mark.parametrize('in_snapshot', [True, False], ids=['snapshot', 'control'])
 def test_an_object_side_read_needs_a_snapshot(engine, monkeypatch, name, surface,  # noqa: F811
@@ -674,6 +680,7 @@ def test_an_object_side_read_needs_a_snapshot(engine, monkeypatch, name, surface
     ``BitmapEngine``, which reads in the caller's session, can give a false one too; only a
     ``begin`` listener that opens a real transaction (``wal-begin``) prevents it there."""
     monkeypatch.setitem(isolation.SCHEDULES, 'ungrant, then join', UNGRANT_THEN_JOIN)
+    monkeypatch.setitem(isolation.SCHEDULES, 'unview, then leave', UNVIEW_THEN_LEAVE)
 
     def reader(session, schedule, surface):
         if not in_snapshot:

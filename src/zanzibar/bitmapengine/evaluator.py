@@ -127,6 +127,38 @@ class Plan:
         self._allowed: dict[int, frozenset[tuple[str, str, bool]]] = {}
         for key, expr in ast.items():
             self._read_leaves(key, expr)
+        #: each relation with those it takes in by name (``Computed``) on the same object
+        self.same_object: dict[RelKey, tuple[str, ...]] = {
+            key: self._same_object(key) for key in ast}
+        steps = {key: self._to_own_type(key) for key in ast}
+        #: the relations that lead up a tree: (its tuplesets, the relations asked of a parent),
+        #: where the parent, of the same type, asks ITS parent in the same way
+        self.climbs: dict[RelKey, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+        for key, by in steps.items():
+            again = [(ts, target) for ts, target in sorted(by)
+                     if any(ts == other for other, _ in steps[(key[0], target)])]
+            if again:
+                self.climbs[key] = (tuple(sorted({ts for ts, _ in again})),
+                                    tuple(sorted({target for _, target in again})))
+
+    def _same_object(self, key: RelKey) -> tuple[str, ...]:
+        seen: dict[str, None] = {}
+        stack = [key[1]]
+        while stack:
+            relation = stack.pop()
+            if relation not in seen:
+                seen[relation] = None
+                stack += [n.relation for n in self.leaves[(key[0], relation)]
+                          if isinstance(n, Computed)]
+        return tuple(seen)
+
+    def _to_own_type(self, key: RelKey) -> set[tuple[str, str]]:
+        """``(tupleset, target)`` of every ``from`` on the object that can lead to an object of
+        its own type."""
+        t = key[0]
+        return {(n.tupleset_rel, n.target_rel) for relation in self.same_object[key]
+                for n in self.leaves[(t, relation)] if isinstance(n, TTU)
+                and t in self.parent_types(t, n.tupleset_rel) and (t, n.target_rel) in self.ast}
 
     def _read_leaves(self, key: RelKey, expr) -> None:
         leaves = self.leaves[key] = []

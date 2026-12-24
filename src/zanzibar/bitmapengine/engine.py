@@ -194,9 +194,9 @@ class BitmapEngine:
     def check(self, subject_predicate, subject_type: str, subject_name: str,
               relation: str, object_type: str, object_name: str) -> bool:
         """Is the subject related to the object? Same arguments, answers and refusals as
-        ``SetEngine.check``. Reads the object's side: about one query per relation and level of
-        what the answer depends on, and it stops at the first grant when the relation has no
-        ``and`` or ``but not`` under it."""
+        ``SetEngine.check``. Reads the object's side: about one statement for each step from
+        object to object (a tree of parents is one step, however deep), and it stops at the first
+        grant when the relation has no ``and`` or ``but not`` under it."""
         self._header()
         return self.objects.check_many([self._request((
             subject_predicate, subject_type, subject_name, relation, object_type,
