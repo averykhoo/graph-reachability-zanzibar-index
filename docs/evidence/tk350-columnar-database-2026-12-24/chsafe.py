@@ -63,3 +63,10 @@ try:
         except Exception as e: print(tb,'refused:',str(e)[:230])
         c.command('rollback')
 except Exception as e: print('tx',str(e)[:400])
+# how long a healthy pair stays apart
+b.command('system start fetches t'); a.command('truncate table t'); time.sleep(1); w,r=cl(55961),cl(55971)
+for wait in (0,.02,.1,.5):
+    s=0; n0=a.query('select count() from t').result_rows[0][0]; time.sleep(.5)
+    for i in range(40):
+        w.command(f'insert into t values ({n0+i+1},1)'); time.sleep(wait); s+=r.query('select sum(v) from t').result_rows[0][0]<n0+i+1
+    print(f'healthy pair, other replica asked {int(wait*1000)} ms after the write: stale',s,'of 40')

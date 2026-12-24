@@ -18,44 +18,44 @@
 Traceback (most recent call last):
   File "<frozen runpy>", line 203, in _run_module_as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 1070, in <module>
+  File "wtduck/benchmarks/columnar_db_probe.py", line 1070, in <module>
     main(sys.argv[1:])
     ~~~~^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 977, in main
+  File "wtduck/benchmarks/columnar_db_probe.py", line 977, in main
     print(json.dumps(read_report(jobs, reopen, lambda: box[0].cpu())))
                      ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 1057, in read_report
+  File "wtduck/benchmarks/columnar_db_probe.py", line 1057, in read_report
     job = reopen()[name]
           ~~~~~~^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 975, in reopen
+  File "wtduck/benchmarks/columnar_db_probe.py", line 975, in reopen
     box[0] = open_db(db, d, rules)
              ~~~~~~~^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 634, in open_db
+  File "wtduck/benchmarks/columnar_db_probe.py", line 634, in open_db
     return Click(port, ruleset, int(pid), database=name)
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 561, in __init__
+  File "wtduck/benchmarks/columnar_db_probe.py", line 561, in __init__
     super().__init__(ruleset)
     ~~~~~~~~~~~~~~~~^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 95, in __init__
+  File "wtduck/benchmarks/columnar_db_probe.py", line 95, in __init__
     self.temp(name, cols.split())
     ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 578, in temp
+  File "wtduck/benchmarks/columnar_db_probe.py", line 578, in temp
     self.raw(f"create temporary table {name} ({', '.join(f'{c} Int64' for c in cols)}) engine = Memory")
     ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/benchmarks/columnar_db_probe.py", line 574, in raw
+  File "wtduck/benchmarks/columnar_db_probe.py", line 574, in raw
     self.con.command(q)
     ~~~~~~~~~~~~~~~~^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backendclient.py", line 147, in command
+  File "duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backendclient.py", line 147, in command
     execution = self._backend.execute_command(bound_cmd, bind_params, data, external_data, runtime, transport_settings)
-  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 282, in execute_command
+  File "duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 282, in execute_command
     response = self.request(
         plan.payload,
     ...<5 lines>...
         retryable=_read_request_retryable(runtime.retryable, plan.payload, plan.params, self.params, plan.form_files),
     )
-  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 419, in request
+  File "duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 419, in request
     self.error_handler(response)
     ~~~~~~~~~~~~~~~~~~^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 133, in error_handler
+  File "duck/venv/lib/python3.13/site-packages/clickhouse_connect/driver/_backend/http_sync.py", line 133, in error_handler
     raise build_http_error(
     ...<6 lines>...
     ) from None

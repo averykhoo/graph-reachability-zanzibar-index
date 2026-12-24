@@ -1,0 +1,10 @@
+<clickhouse><logger><level>warning</level><log>/var/tmp/duckf/ch/r1/log</log><errorlog>/var/tmp/duckf/ch/r1/err</errorlog></logger>
+<listen_host>127.0.0.1</listen_host><http_port>55961</http_port><tcp_port>55962</tcp_port><interserver_http_port>55963</interserver_http_port><interserver_http_host>127.0.0.1</interserver_http_host>
+<path>/var/tmp/duckf/ch/r1/data/</path><tmp_path>/var/tmp/duckf/ch/r1/tmp/</tmp_path><user_files_path>/var/tmp/duckf/ch/r1/uf/</user_files_path><format_schema_path>/var/tmp/duckf/ch/r1/fs/</format_schema_path>
+<max_server_memory_usage>2000000000</max_server_memory_usage><mark_cache_size>268435456</mark_cache_size><max_concurrent_queries>20</max_concurrent_queries>
+<users><default><password></password><networks><ip>127.0.0.1</ip></networks><profile>default</profile><quota>default</quota><access_management>1</access_management></default></users>
+<profiles><default><max_threads>1</max_threads></default></profiles><quotas><default/></quotas>
+<allow_experimental_transactions>1</allow_experimental_transactions><macros><replica>r1</replica><shard>1</shard></macros>
+<zookeeper><node><host>127.0.0.1</host><port>55965</port></node></zookeeper>
+<keeper_server><tcp_port>55965</tcp_port><server_id>1</server_id><log_storage_path>/var/tmp/duckf/ch/r1/klog</log_storage_path><snapshot_storage_path>/var/tmp/duckf/ch/r1/ksnap</snapshot_storage_path><coordination_settings><operation_timeout_ms>10000</operation_timeout_ms></coordination_settings><raft_configuration><server><id>1</id><hostname>127.0.0.1</hostname><port>55966</port></server></raft_configuration></keeper_server>
+</clickhouse>

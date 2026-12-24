@@ -1,0 +1,11 @@
+== source 15:46:28 load 5.77 
+source tuple and index in one transaction: REFUSED: TransactionContext Error: Attempting to write to database "lake" in a transaction that has already modified database "src" - a single transaction can only write to a single attached database.
+== race 15:46:29 load 5.77 
+{"run": "u0 leaves g0 while g0 gets access to p0, in two processes at once", "guarded": false, "races": 10, "closures_wrong": 10, "u0_still_allowed": 10, "commits_retried": 0}
+{"run": "u0 leaves g0 while g0 gets access to p0, in two processes at once", "guarded": true, "races": 10, "closures_wrong": 0, "u0_still_allowed": 0, "commits_retried": 10}
+== readers 15:48:04 load 6.57 
+{"run": "another process asks right after each write", "stale": 0, "of": 40, "write_wall_median": 0.146}
+== busy 15:53:10 load 7.46 
+['{"writes": 24, "retries": 10, "wall_median": 2.42}', '{"writes": 16, "retries": 12, "wall_median": 3.063}']
+{"run": "two writer processes, 40 random writes, Jira world", "facts": 28596, "differ": 0}
+rc done 15:55:00

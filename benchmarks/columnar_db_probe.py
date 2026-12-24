@@ -28,7 +28,10 @@ Usage (this repo on PYTHONPATH, root and ``src``; ``duckdb`` and ``clickhouse-co
     python -m benchmarks.columnar_db_probe history DB SEED N              random history against the shipped index
     python -m benchmarks.columnar_db_probe today-reads | today-writes BASE.sqlite DIR sqlite|DSN    the shipped index
 
-DB is ``duckdb``, ``sqlite``, ``pg:DSN`` or ``ch:PORT:SERVERPID:DATABASE`` (the database must exist).
+    python -m benchmarks.columnar_db_probe turns  BASE.sqlite DIR DB DB ...   the databases in turn, 5 rounds, in the same minutes
+
+DB is ``duckdb``, ``sqlite``, ``pg:DSN``, ``lake:DSN`` (DuckLake) or ``ch:PORT:SERVERPID:DATABASE`` (the database must exist). In ``turns``
+``today`` and ``today:DSN`` are the shipped index, reads only.
 """
 # Provenance: TK-350; results in docs/tk350-columnar-database-2026-12-24.md, controls in tests/test_tk350_columnar_db.py.
 from __future__ import annotations
@@ -465,6 +468,136 @@ class Duck(SetIndex):
         self.con.unregister('src')
 
 
+class Lake(Duck):
+    """DuckLake: pairs in Parquet files, the list of files (and very small inserts) in a PostgreSQL catalog. Many processes may write.
+
+    Two inserts never conflict there, so two writers would each add pairs from an old picture of the graph. ``guarded``: every
+    write also updates one row of ``turn``, which makes the second commit fail; ``write`` then starts again."""
+
+    def __init__(self, dsn, files, ruleset=None, threads=1, guarded=True):
+        self.dsn, self.files, self.guarded, self.retries = dsn, Path(files), guarded, 0
+        super().__init__(files, ruleset, threads)
+
+    def connect(self):
+        import duckdb
+        self.files.mkdir(parents=True, exist_ok=True)
+        self.con = duckdb.connect(config=dict(threads=self.threads, memory_limit='2GB'))
+        self.raw('load ducklake')
+        self.raw('load postgres')
+        self.raw(f"attach 'ducklake:postgres:{self.dsn}' as lake (data_path '{self.files}/')")
+        self.raw('use lake')
+
+    def create(self):
+        self.raw("call lake.set_option('parquet_compression', 'zstd')")
+        super().create()
+        self.raw('create or replace table turn (n bigint)')
+        self.raw('insert into turn values (0)')
+
+    def index_names(self): ...              # DuckLake has no unique indexes
+
+    def write(self, ops):
+        import duckdb
+        for _ in range(100):
+            try:
+                self.begin()
+                if self.guarded:
+                    self.open()             # ids another process gave out since
+                    self.raw('update turn set n = n + 1')
+                self.apply(ops)
+                self.hook('before commit')
+                return self.commit()
+            except duckdb.TransactionException:
+                self.retries += 1
+                try:
+                    self.rollback()
+                except duckdb.TransactionException:
+                    pass                    # the failed commit already ended it
+            except BaseException:
+                self.rollback()
+                raise
+        raise RuntimeError('100 conflicts in a row')
+
+    def cpu(self):
+        return time.process_time() + server_cpu(self.dsn)
+
+    def io_mark(self):
+        return SetIndex.io_mark(self) + server_written(self.dsn)
+
+    def settle(self):
+        self.raw("call ducklake_flush_inlined_data('lake')")
+        self.raw("call ducklake_merge_adjacent_files('lake')")
+        self.raw("call ducklake_expire_snapshots('lake', older_than => now())")
+        self.raw("call ducklake_cleanup_old_files('lake', cleanup_all => true)")
+        server_checkpoint(self.dsn)
+
+    def compact(self):
+        """Sorted again and summed."""
+        self.begin()
+        self.raw('create table fresh as select way,a,b,sum(d)::integer as d,sum(p)::bigint as p,sum(v)::smallint as v from pair '
+                 'group by way,a,b having sum(p)<>0 order by way,a,b')
+        self.raw('drop table pair')
+        self.raw('alter table fresh rename to pair')
+        self.commit()
+        self.settle()
+
+    def size(self):
+        import psycopg2
+        con = psycopg2.connect(self.dsn)
+        cur = con.cursor()
+        cur.execute("select sum(pg_total_relation_size(oid)) from pg_class where relkind='r' and relname like 'ducklake%'")
+        catalog = int(cur.fetchone()[0])
+        con.close()
+        files = [f.stat().st_size for f in self.files.rglob('*.parquet')]
+        return dict(total=sum(files) + catalog, files=sum(files), n_files=len(files), catalog=catalog)
+
+
+def server_pids(dsn) -> list[int]:
+    """The processes of a PostgreSQL server on this machine."""
+    if dsn not in server_pids.top:
+        import psycopg2
+        con = psycopg2.connect(dsn)
+        server_pids.top[dsn] = int(Path(f'/proc/{con.get_backend_pid()}/stat').read_text().rsplit(')', 1)[1].split()[1])
+        con.close()
+    top = server_pids.top[dsn]
+    return [top] + [int(x) for x in Path(f'/proc/{top}/task/{top}/children').read_text().split()]
+
+
+server_pids.top = {}
+
+
+def server_written(dsn) -> int:
+    """Bytes every process of the server sent to disk: log and data files, as ``write_bytes`` counts them for the others."""
+    out = 0
+    for pid in server_pids(dsn):
+        try:
+            out += int(Path(f'/proc/{pid}/io').read_text().split('write_bytes: ')[1].split()[0])
+        except FileNotFoundError:
+            pass
+    return out
+
+
+def server_cpu(dsn) -> float:
+    """CPU of every client connection's process and the parent, ended ones included."""
+    top, *rest = server_pids(dsn)
+    f = Path(f'/proc/{top}/stat').read_text().rsplit(')', 1)[1].split()
+    ticks = sum(map(int, f[11:15]))
+    for pid in rest:
+        try:
+            f = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        except FileNotFoundError:
+            continue
+        ticks += int(f[11]) + int(f[12])
+    return ticks / os.sysconf('SC_CLK_TCK')
+
+
+def server_checkpoint(dsn) -> None:
+    import psycopg2
+    con = psycopg2.connect(dsn)
+    con.autocommit = True
+    con.cursor().execute('checkpoint')
+    con.close()
+
+
 class Lite(SetIndex):
     pair_tail = ', primary key (way, a, b)) without rowid'
 
@@ -533,7 +666,7 @@ class Pg(Lite):
         return time.process_time() + (int(f[11]) + int(f[12])) / os.sysconf('SC_CLK_TCK')
 
     def io_mark(self):
-        return int(self.raw("select pg_current_wal_insert_lsn() - '0/0'")[0][0])
+        return server_written(self.dsn)
 
     def run(self, q):
         out = super().run(q)
@@ -545,7 +678,8 @@ class Pg(Lite):
     def clear(self, *names):
         self.run(f"truncate {', '.join(names)}")
 
-    def settle(self): ...
+    def settle(self):
+        server_checkpoint(self.dsn)
 
     def compact(self):
         for t in self.sizes_of:
@@ -641,6 +775,8 @@ def open_db(db: str, d: Path, ruleset=None) -> SetIndex:
         return Lite(d / 'set.sqlite', ruleset)
     if db.startswith('pg:'):
         return Pg(db[3:], ruleset)
+    if db.startswith('lake:'):
+        return Lake(db[5:], d / 'lake', ruleset)
     _, port, pid, name = db.split(':')
     return Click(port, ruleset, int(pid), database=name)
 
@@ -937,10 +1073,12 @@ def pg_copy(base: Path, dsn: str) -> None:
     eng.dispose()
 
 
-def run_writes(apply, cpu, io, settle, base: Path, reps: int = 5) -> list:
+def run_writes(apply, cpu, io, settle, base: Path, reps: int = 5, kinds=()) -> list:
     """Each write and then its reverse, ``reps`` times, so that every write starts from the same state."""
     out = []
     for kind, ops in write_plan(base)[:4]:
+        if kinds and kind not in kinds:
+            continue
         got: dict = {'do': ([], [], []), 'undo': ([], [], [])}
         for _ in range(reps):
             for step, todo in (('do', ops), ('undo', back(ops))):
@@ -962,6 +1100,59 @@ def run_writes(apply, cpu, io, settle, base: Path, reps: int = 5) -> list:
     return out
 
 
+def plain(url: str) -> str:
+    return url.replace('+psycopg2', '')
+
+
+def turns(base: Path, d: Path, dbs: list, rounds: int = 5) -> dict:
+    """CPU and wall seconds, ``[median, lowest, highest]``: every database answers every question once per round."""
+    rules, q, jobs, undo = jira_rules(), questions(base), {}, {}
+    plan = write_plan(base)[:4]
+    for db in dbs:
+        if db.startswith('today'):
+            url = db[6:]
+            path = d / 'today.sqlite'
+            if not url:
+                shutil.copyfile(base, path)
+            w, sess, _ = shipped_writer(url or path, rules)
+            pid = sess.connection().connection.driver_connection.get_backend_pid() if url else None
+            cpu = (lambda pid=pid: Pg.cpu(type('x', (), dict(pid=pid)))) if url else time.process_time
+            job = dict(check_1=lambda k, w=w: [w.be.check(*a) for a in q['asks'][20 * k:][:20]],
+                       check_100=lambda k, w=w: [w.be.check(*a) for a in q['asks'][100 * k:][:100]],
+                       check_1000=lambda k, w=w: [w.be.check(*a) for a in q['asks']],
+                       see=lambda k, w=w: w.be._forward_names('...', 'user', q['users'][k % 7], 'ticket', 'can_view'),
+                       who=lambda k, w=w: w.be._reverse_names('can_view', 'ticket', q['tickets'][k % 7], 'user', '...'))
+        else:
+            ix = open_db(db, d, rules)
+            ix.open()
+            cpu = ix.cpu
+            job = dict(check_1=lambda k, i=ix: [i.check_many([a]) for a in q['asks'][20 * k:][:20]],
+                       check_100=lambda k, i=ix: i.check_many(q['asks'][100 * k:][:100]),
+                       check_1000=lambda k, i=ix: i.check_many(q['asks']), see=lambda k, i=ix: i.see('user', q['users'][k % 7], 'ticket', 'can_view'),
+                       who=lambda k, i=ix: i.who('can_view', 'ticket', q['tickets'][k % 7], 'user'))
+            for kind, ops in plan:
+                job[kind] = lambda k, i=ix, ops=ops: i.write(ops)
+                undo[kind, db] = lambda i=ix, ops=ops: i.write(back(ops))       # at once, or the next round adds what is there
+        jobs[db] = job, cpu
+    out: dict = {}
+    for name in jobs[dbs[-1]][0]:
+        for k in range(rounds + 1):         # round 0 warms up
+            for db, (job, cpu) in jobs.items():
+                if name in job:
+                    c, t = cpu(), time.perf_counter()
+                    job[name](k)
+                    n = 20 if name == 'check_1' else 1
+                    took = (cpu() - c) / n, (time.perf_counter() - t) / n
+                    if k:
+                        out.setdefault((name, db), []).append(took)
+                    if (name, db) in undo:
+                        undo[name, db]()
+    for (name, db), xs in out.items():
+        print(json.dumps(dict(what=name, db=db.split(':')[0] + ('-pg' if db.startswith('today:') else ''), cpu=spread_of([x[0] for x in xs]),
+                              wall=spread_of([x[1] for x in xs]))), flush=True)
+    return out
+
+
 def main(argv) -> None:
     cmd, *rest = argv
     if cmd == 'history':
@@ -974,7 +1165,9 @@ def main(argv) -> None:
     base, d, db = Path(rest[0]), Path(rest[1]), rest[2]
     d.mkdir(parents=True, exist_ok=True)
     rules = jira_rules()
-    if cmd == 'load':
+    if cmd == 'turns':
+        turns(base, d, rest[2:])
+    elif cmd == 'load':
         ix = open_db(db, d, rules)
         load(ix, base)
         print(json.dumps(dict(db=db.split(':')[0], size=ix.size())))
@@ -1000,7 +1193,7 @@ def main(argv) -> None:
     elif cmd == 'writes':
         ix = open_db(db, d, rules)
         ix.open()
-        run_writes(ix.write, ix.cpu, ix.io_mark, ix.settle, base)
+        run_writes(ix.write, ix.cpu, ix.io_mark, ix.settle, base, reps=int(rest[3]) if len(rest) > 3 else 5, kinds=rest[4:])
     elif cmd == 'churn':
         ix = open_db(db, d, rules)
         ix.open()
@@ -1051,9 +1244,15 @@ def main(argv) -> None:
                                                          [sorted(w._forward_names('...', 'user', u, 'ticket', 'can_view')[0]) for u in q['users']]))))
         elif cmd == 'today-writes':
             def io():
-                from sqlalchemy import text
-                return (int(sess.execute(text("select pg_current_wal_insert_lsn() - '0/0'")).scalar_one()) if pg else SetIndex.io_mark(None))
-            run_writes(writer.apply, cpu, io, lambda: None, base, reps=int(rest[3]) if len(rest) > 3 else 5)
+                return server_written(plain(db)) if pg else SetIndex.io_mark(None)
+
+            def settle():
+                if pg:
+                    return server_checkpoint(plain(db))
+                sess.commit()
+                with eng.connect() as c:
+                    c.exec_driver_sql('pragma wal_checkpoint(truncate)')
+            run_writes(writer.apply, cpu, io, settle, base, reps=int(rest[3]) if len(rest) > 3 else 5, kinds=rest[4:])
         else:
             t, c = time.perf_counter(), cpu()
             for ops in small_writes(base):

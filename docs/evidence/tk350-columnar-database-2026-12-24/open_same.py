@@ -1,7 +1,7 @@
 import shutil, time
 from pathlib import Path
 from benchmarks import columnar_db_probe as c
-W=Path('/var/tmp/duckw/open200'); base=W/'base.sqlite'; D=W/'cmp'; shutil.rmtree(D,ignore_errors=True); D.mkdir()
+W=Path('/var/tmp/duckf/open200'); base=W/'base.sqlite'; D=W/'cmp'; shutil.rmtree(D,ignore_errors=True); D.mkdir()
 rules=c.jira_rules(); shutil.copyfile(base,D/'s.sqlite'); wr,sess,eng=c.shipped_writer(D/'s.sqlite',rules,'FULL')
 ixs=[c.open_db(d,D,rules) for d in ('sqlite','duckdb')]; [c.load(i,base) for i in ixs]
 old=c.state_of(ixs[0])

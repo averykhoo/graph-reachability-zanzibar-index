@@ -62,21 +62,21 @@
 {"check_1": {"wall": [0.003945, 0.003856, 0.004907], "cpu": [0.002013, 0.001913, 0.002468], "reopened": [0.009233, 0.007697, 0.013316]}, "check_100": {"wall": [0.220447, 0.132, 0.376064], "cpu": [0.141015, 0.129669, 0.187592], "reopened": [0.265445, 0.182574, 0.277179]}, "check_1000": {"wall": [3.659417, 2.959394, 4.071321], "cpu": [1.868823, 1.601539, 2.023446], "reopened": [2.047606, 1.394688, 3.284437]}, "see": {"wall": [0.015776, 0.011578, 0.021486], "cpu": [0.007769, 0.007146, 0.009462], "reopened": [0.022396, 0.018246, 0.025233]}, "who": {"wall": [0.006872, 0.002585, 0.007376], "cpu": [0.002945, 0.002588, 0.003606], "reopened": [0.016388, 0.015553, 0.021129]}}
 {"answers": "178 of 1000 allowed, 1652 seen, abae468fe1a4"}
 -- today-writes 300i sqlite 14:40:20 9.53
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/_interrupt.py", line 165, in run_marked
+  File "wtduck/src/zanzibar/_interrupt.py", line 165, in run_marked
     result = fn(*args, **kwargs)
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/graphindex/wildcard.py", line 733, in remove_tuple
+  File "wtduck/src/zanzibar/graphindex/wildcard.py", line 733, in remove_tuple
     self._remove_tuple_trusted(subject_predicate, s_type, s_name, relation, o_type, o_name)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/graphindex/wildcard.py", line 750, in _remove_tuple_trusted
+  File "wtduck/src/zanzibar/graphindex/wildcard.py", line 750, in _remove_tuple_trusted
     raise AdmissionRejected('Non-existent edge cannot be removed') from e
 zanzibar.schema.errors.AdmissionRejected: Non-existent edge cannot be removed
 -- today-writes 300i postgresql+psycopg2://postgres@127.0.0.1:55931/todaya 14:41:07 8.02
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/_interrupt.py", line 165, in run_marked
+  File "wtduck/src/zanzibar/_interrupt.py", line 165, in run_marked
     result = fn(*args, **kwargs)
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/graphindex/wildcard.py", line 733, in remove_tuple
+  File "wtduck/src/zanzibar/graphindex/wildcard.py", line 733, in remove_tuple
     self._remove_tuple_trusted(subject_predicate, s_type, s_name, relation, o_type, o_name)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/tmp/claude-0/s/625499367457/scratchpad/wtduck/src/zanzibar/graphindex/wildcard.py", line 750, in _remove_tuple_trusted
+  File "wtduck/src/zanzibar/graphindex/wildcard.py", line 750, in _remove_tuple_trusted
     raise AdmissionRejected('Non-existent edge cannot be removed') from e
 zanzibar.schema.errors.AdmissionRejected: Non-existent edge cannot be removed
 -- today-reads 1000i postgresql+psycopg2://postgres@127.0.0.1:55931/todayb 14:43:03 8.62

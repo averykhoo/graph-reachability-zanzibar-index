@@ -1,6 +1,6 @@
 
 import urllib.request
-H=open('/tmp/claude-0/s/625499367457/scratchpad/duck/chdir').read().strip(); CHB='/tmp/claude-0/s/625499367457/scratchpad/duck/ch/x/usr/bin/clickhouse'
+H=os.environ['TK350_CH']; CHB=os.environ['TK350_CHBIN']      # directory with r1/config.xml, the clickhouse binary
 def start():
     subprocess.Popen(['taskset','-c','2,3',CHB,'server',f'--config-file={H}/r1/config.xml'],stdout=open(f'{H}/r1/out','w'),stderr=subprocess.STDOUT,cwd=f'{H}/r1',start_new_session=True)
     for _ in range(200):
@@ -15,7 +15,7 @@ name=lambda: f'ch:55961:{pids()[-1]}:default'
 ix=c.open_db(name(),W,rules); c.load(ix,BASE)
 r=random.Random(3); kills=facts=unacked=0; t0=time.time()
 while at<len(OPS) and time.time()-t0<85:
-    p=subprocess.Popen([sys.executable,'/tmp/claude-0/s/625499367457/scratchpad/duck/crash.py','child',name()],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+    p=subprocess.Popen([sys.executable,__file__,'child',name()],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
     line=p.stdout.readline(); time.sleep(r.random()*2.0)
     for x in pids(): os.kill(x,signal.SIGKILL)
     rest=p.stdout.read(); p.wait(); kills+=1; start()

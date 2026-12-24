@@ -1,0 +1,73 @@
+== safety.py lock | 15:55:32 load 5.04 
+second process, writer open, read_only True : _duckdb.IOException: IO Error: Could not set lock on file "/var/tmp/duckf/safe/x.duckdb": Conflicting lock is held in /usr/local/bin/python3.13 (PID 11964). See also https://duckdb.org/docs/current/connect/concurrency
+second process, writer open, read_only False : _duckdb.IOException: IO Error: Could not set lock on file "/var/tmp/duckf/safe/x.duckdb": Conflicting lock is held in /usr/local/bin/python3.13 (PID 11964). See also https://duckdb.org/docs/current/connect/concurrency
+second process, reader open, read_only True : [(1,)]
+second process, reader open, read_only False : _duckdb.IOException: IO Error: Could not set lock on file "/var/tmp/duckf/safe/x.duckdb": Conflicting lock is held in /usr/local/bin/python3.13 (PID 11964). However, you would be able to open this database in read-only m
+quack [] []
+== quack.py server | 15:55:33 load 5.04 
+('quack:127.0.0.1:55951', 'http://127.0.0.1:55951')
+client 1 read-own-write or torn-read failures 0 write ms median 15.45
+client 2 read-own-write or torn-read failures 0 write ms median 15.81
+[(100,)]
+== crash.py run duckdb | 15:55:35 load 5.12 
+{"db": "duckdb", "kills": 30, "writes": 60, "facts": 801716, "committed_but_not_acknowledged": 0}
+== crash.py run lake:host=127.0.0.1 port=55931 user=postgres dbname=lk_crash | 15:56:04 load 4.39 
+{"db": "lake", "kills": 40, "writes": 49, "facts": 1027740, "committed_but_not_acknowledged": 0}
+== chsafe.py | 15:57:53 load 3.15 
+default : stale reads on the other replica right after the write 40 of 40 median write ms 6.8 
+insert_quorum=2 + select_sequential_consistency : stale reads on the other replica right after the write 0 of 40 median write ms 14.1 
+insert_quorum=2 only : stale reads on the other replica right after the write 0 of 40 median write ms 16.6 
+same server: stale 0 of 40
+replica that stopped fetching: rows [(0,)] no error;
+ with select_sequential_consistency (write without quorum): [(0,)]
+two inserts, two tables: torn reads 30 of 130
+one insert, one table: torn reads 0 of 115
+one insert of 3,000,000 rows (over one block): torn reads 19 of 85
+experimental transaction works; outside reader without a transaction before commit saw [(1,)]
+x ok
+t refused: Received ClickHouse exception, code: 48, server response: Code: 48. DB::Exception: Storage ReplicatedSummingMergeTree (table default.t (dd0f7e88-494c-46ff-b87e-9296be3b6100)) does not support transactions. (NOT_IMPLEMENTED) (for u
+== crash.py run ch | 15:58:04 load 4.15 
+{"db": "ch", "kills": 18, "writes": 42, "facts": 444234, "committed_but_not_acknowledged": 0}
+== sab.py | 15:59:32 load 5.15 
+none 3 3022
+none 11 1542
+none 12 2578
+exclusion ignored 3 6 of 120 facts differ; first (0, ('user', 'u0', '...'), ('project', 'p1', 'viewer')): set form (1, 1, 1), shipped None
+exclusion ignored 11 2 of 58 facts differ; first (0, ('user', 'u0', '...'), ('project', 'p0', 'viewer')): set form (1, 1, 1), shipped None
+exclusion ignored 12 4 of 120 facts differ; first (3, ('ticket', 't1', 'can_edit'), ('user', 'u3', '...')): set form None, shipped (0, 1, 0)
+one relation never re-evaluated 3 2 of 18 facts differ; first (0, ('user', 'u4', '...'), ('ticket', 't0', 'can_edit')): set form None, shipped (1, 1, 1)
+one relation never re-evaluated 11 2 of 110 facts differ; first (2, ('ticket', 't1', 'can_edit'), ('user', '*', '...')): set form None, shipped (0, 1, 0)
+one relation never re-evaluated 12 4 of 120 facts differ; first (2, ('ticket', 't1', 'can_edit'), ('user', '*', '...')): set form None, shipped (0, 1, 0)
+dependents through from forgotten 3 3022
+dependents through from forgotten 11 4 of 52 facts differ; first (0, ('user', 'u1', '...'), ('ticket', 't1', 'can_view')): set form (1, 1, 1), shipped None
+dependents through from forgotten 12 2578
+paths through two new edges forgotten 3 10 of 120 facts differ; first (0, ('group', 'g3', 'member'), ('project', 'p1', 'dev')): set form (0, 1, 0), shipped (0, 2, 0)
+paths through two new edges forgotten 11 14 of 30 facts differ; first (0, ('group', 'g0', 'member'), ('project', 'p0', 'dev')): set form None, shipped (0, 1, 0)
+paths through two new edges forgotten 12 10 of 20 facts differ; first (0, ('group', 'g3', 'member'), ('project', 'p1', 'dev')): set form None, shipped (0, 1, 0)
+== -m benchmarks.columnar_db_probe history sqlite 1 20 | 15:59:41 load 4.82 
+{"db": "sqlite", "seed": "1", "writes": 20, "facts_compared": 2052}
+== -m benchmarks.columnar_db_probe history duckdb 1 20 | 15:59:42 load 4.82 
+{"db": "duckdb", "seed": "1", "writes": 20, "facts_compared": 2052}
+== -m benchmarks.columnar_db_probe history sqlite 2 20 | 15:59:46 load 4.60 
+{"db": "sqlite", "seed": "2", "writes": 20, "facts_compared": 1974}
+== -m benchmarks.columnar_db_probe history duckdb 2 20 | 15:59:47 load 4.60 
+{"db": "duckdb", "seed": "2", "writes": 20, "facts_compared": 1974}
+== -m benchmarks.columnar_db_probe history sqlite 3 20 | 15:59:51 load 4.55 
+{"db": "sqlite", "seed": "3", "writes": 20, "facts_compared": 3022}
+== -m benchmarks.columnar_db_probe history duckdb 3 20 | 15:59:53 load 4.55 
+{"db": "duckdb", "seed": "3", "writes": 20, "facts_compared": 3022}
+== -m benchmarks.columnar_db_probe history lake:host=127.0.0.1 port=55931 user=postgres dbname=lk_h 1 20 | 16:00:00 load 4.50 
+{"db": "lake", "seed": "1", "writes": 20, "facts_compared": 2052}
+== -m benchmarks.columnar_db_probe history pg:host=127.0.0.1 port=55931 user=postgres dbname=lk_p 1 20 | 16:00:10 load 4.39 
+{"db": "pg", "seed": "1", "writes": 20, "facts_compared": 2052}
+== -m benchmarks.columnar_db_probe history lake:host=127.0.0.1 port=55931 user=postgres dbname=lk_h 2 20 | 16:00:12 load 4.39 
+{"db": "lake", "seed": "2", "writes": 20, "facts_compared": 1974}
+== -m benchmarks.columnar_db_probe history pg:host=127.0.0.1 port=55931 user=postgres dbname=lk_p 2 20 | 16:00:21 load 4.33 
+{"db": "pg", "seed": "2", "writes": 20, "facts_compared": 1974}
+== chsafe.py again, with the last test added | 16:03:08 load 4.95 
+healthy pair, other replica asked 0 ms after the write: stale 40 of 40
+healthy pair, other replica asked 20 ms after the write: stale 13 of 40
+healthy pair, other replica asked 100 ms after the write: stale 0 of 40
+healthy pair, other replica asked 500 ms after the write: stale 0 of 40
+{"db": "ch", "seed": "1", "writes": 20, "facts_compared": 2052}
+{"db": "ch", "seed": "2", "writes": 20, "facts_compared": 1974}

@@ -1,0 +1,6 @@
+== again with the old files removed first (a dropped catalog leaves its files on disk) | 16:39:15 load 3.62 
+{"db": "lake", "size": {"total": 4454851, "files": 4053443, "n_files": 4, "catalog": 401408}}
+{"db": "lake", "size": {"total": 6513867, "files": 6079691, "n_files": 4, "catalog": 434176}}
+{"db": "duckdb", "size": {"total": 6828032}}
+{"before": {"total": 4454851, "files": 4053443, "n_files": 4, "catalog": 401408}, "wall": 366.05, "cpu": 317.16, "wrote": 11632640, "after": {"total": 6544321, "files": 5626817, "n_files": 218, "catalog": 917504}, "statements": 33088, "settled": {"total": 13698151, "files": 12715111, "n_files": 5, "catalog": 983040}, "compact_s": 3.05, "compacted": {"total": 5631949, "files": 4698061, "n_files": 5, "catalog": 933888}}
+pairs after the 200 small writes (counted in the database): 3932163; before: 3642500

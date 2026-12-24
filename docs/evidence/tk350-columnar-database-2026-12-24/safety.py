@@ -3,7 +3,7 @@ import subprocess, sys, time, os, signal, random, json
 from pathlib import Path
 import shutil
 from benchmarks import columnar_db_probe as c
-W=Path('/var/tmp/duckw/safe'); 
+W=Path('/var/tmp/duckf/safe'); 
 def child(code): return subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,timeout=60)
 if sys.argv[1]=='lock':
     shutil.rmtree(W,ignore_errors=True); W.mkdir()

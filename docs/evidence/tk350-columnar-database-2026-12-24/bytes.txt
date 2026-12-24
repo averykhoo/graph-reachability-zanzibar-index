@@ -1,0 +1,32 @@
+== duck/venv/bin/python -m benchmarks.columnar_db_probe writes columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i sqlite 3 add_ordinary_issue | 16:27:20 load 6.82 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.352394, 0.266995, 0.427085], "cpu": [0.166351, 0.16578, 0.182418], "bytes": [9969664, 9965568, 9973760], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [0.325726, 0.276818, 0.380908], "cpu": [0.19298, 0.181893, 0.204878], "bytes": [9957376, 9957376, 9957376]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe writes columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i pg:host=127.0.0.1 port=55931 user=postgres dbname=setb 3 add_ordinary_issue | 16:27:23 load 6.83 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [0.937697, 0.81742, 0.990435], "cpu": [0.458201, 0.386673, 0.474189], "bytes": [7426048, 7409664, 15851520], "settle_bytes": 9916416}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [1.031416, 0.754242, 1.076874], "cpu": [0.508735, 0.490113, 0.539249], "bytes": [8892416, 7888896, 25321472]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe writes columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i duckdb 3 add_ordinary_issue | 16:27:31 load 6.76 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [1.207778, 1.125271, 1.429662], "cpu": [0.653795, 0.640378, 0.679778], "bytes": [196608, 196608, 212992], "settle_bytes": 532480}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [1.115806, 0.858074, 1.173779], "cpu": [0.65449, 0.588904, 0.744385], "bytes": [208896, 196608, 208896]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe writes columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i ch:55961:20386:w1000 3 add_ordinary_issue | 16:27:40 load 6.80 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [2.089074, 1.16773, 2.35549], "cpu": [1.178375, 0.792735, 1.239193], "bytes": [262144, 225280, 278528], "settle_bytes": 3047424}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [2.106507, 1.48435, 2.520572], "cpu": [1.165633, 0.899397, 1.264567], "bytes": [274432, 237568, 864256]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe writes columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i lake:host=127.0.0.1 port=55931 user=postgres dbname=lake 3 add_ordinary_issue | 16:28:02 load 8.33 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [4.016231, 3.358463, 4.451647], "cpu": [1.761039, 1.530777, 1.835093], "bytes": [81920, 65536, 102400], "settle_bytes": 12345344}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [4.245248, 3.911415, 4.335915], "cpu": [1.658226, 1.556582, 1.862033], "bytes": [65536, 61440, 110592]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe load columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i duckdb | 16:28:36 load 9.10 
+{"db": "duckdb", "size": {"total": 18886656}}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe churn columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i duckdb | 16:29:11 load 9.00 
+{"before": {"total": 18886656}, "wall": 99.16, "cpu": 76.77, "wrote": 15200256, "after": {"total": 33009970}, "statements": 33088, "settled": {"total": 24391680}, "compact_s": 2.78, "compacted": {"total": 20459520}}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe load columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i lake:host=127.0.0.1 port=55931 user=postgres dbname=lake | 16:30:53 load 6.08 
+{"db": "lake", "size": {"total": 8858459, "files": 8227675, "n_files": 35, "catalog": 630784}}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe churn columnar/scoped-1000u-1000i/base.sqlite /var/tmp/duckf/1000i lake:host=127.0.0.1 port=55931 user=postgres dbname=lake | 16:31:12 load 5.76 
+{"before": {"total": 8858459, "files": 8227675, "n_files": 35, "catalog": 630784}, "wall": 315.2, "cpu": 320.6, "wrote": 10924032, "after": {"total": 10817151, "files": 9801343, "n_files": 249, "catalog": 1015808}, "statements": 33088, "settled": {"total": 17940044, "files": 16891468, "n_files": 36, "catalog": 1048576}, "compact_s": 2.16, "compacted": {"total": 9865213, "files": 8873981, "n_files": 36, "catalog": 991232}} <- the same
+== duck/venv/bin/python -m benchmarks.columnar_db_probe today-writes columnar/scoped-1000u-300i/base.sqlite /var/tmp/duckf/300i sqlite 1 add_ordinary_issue | 16:37:07 load 5.12 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [13.208551, 13.208551, 13.208551], "cpu": [13.164426, 13.164426, 13.164426], "bytes": [67764224, 67764224, 67764224], "settle_bytes": 0}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [13.360906, 13.360906, 13.360906], "cpu": [13.211052, 13.211052, 13.211052], "bytes": [67104768, 67104768, 67104768]}
+== duck/venv/bin/python -m benchmarks.columnar_db_probe today-writes columnar/scoped-1000u-300i/base.sqlite /var/tmp/duckf/300i postgresql+psycopg2://postgres@127.0.0.1:55931/today 1 add_ordinary_issue | 16:37:58 load 3.93 
+{"kind": "add_ordinary_issue", "step": "do", "wall": [18.642792, 18.642792, 18.642792], "cpu": [18.300517, 18.300517, 18.300517], "bytes": [4341760, 4341760, 4341760], "settle_bytes": 10125312}
+{"kind": "add_ordinary_issue", "step": "undo", "wall": [17.017653, 17.017653, 17.017653], "cpu": [16.715426, 16.715426, 16.715426], "bytes": [2940928, 2940928, 2940928]}
+== duck/venv/bin/python dsize.py | 16:39:13 load 3.62 
+1000i nodes,ents (24869, 2175) [('pair only', 17051648), ('+names', 17575936)] file 20459520
+ALLDONE

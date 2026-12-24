@@ -1,0 +1,10 @@
+== DuckDB pair table alone, freshly loaded | 16:47:03
+300i nodes,ents (7763, 1396) [('pair only', 5255168), ('+names', 5779456)] file 6828032
+1000i nodes,ents (22368, 2098) [('pair only', 15740928), ('+names', 16265216)] file 18886656
+team nodes,ents (55717, 3754) [('pair only', 24915968), ('+names', 25440256)] file 31207424
+== tuples | 16:47:06
+166368 {'issues': 50000, 'projects': 40, 'schemes': 25, 'levels': 34, 'leveled_issues': 1422, 'subtasks': 6088, 'users': 10000}
+duckdb tuples+log 3158016
+duckdb with unique index 29110272
+clickhouse [('tup', 1376178), ('tlog', 1056423)]
+sqlite [('zanzibar_relation_tuple', 9842688), ('sqlite_autoindex_zanzibar_relation_tuple_1', 9179136), ('ix_zanzibar_relation_tuple_store_id', 2256896), ('sqlite_schema', 12288), ('zanzibar_schema_record', 8192), ('zanzibar_tuple_log', 4096)]
