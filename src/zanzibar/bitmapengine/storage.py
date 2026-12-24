@@ -26,15 +26,18 @@ Honest limits of this layer (see the package docstring for the API):
   another one. So an ordinal read inside a write transaction means nothing until that commits.
 """
 # Provenance: TK-332, design stage 1 (docs/tk332-bitmap-engine-design-2026-12-12.md 4.2, 7.2); the locks,
-# the streaming rebuild and the watermark: docs/tk332-finish-plan-2026-12-23.md D6 and D7.
+# the streaming rebuild and the watermark: docs/tk332-finish-plan-2026-12-23.md D6 and D7; the order of
+# a rebuild: D10 there and the update on M-P in docs/roaring-build-plan-2026-12-23.md.
 
 from __future__ import annotations
 
 import functools
 import hashlib
 import secrets
+from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from itertools import groupby
 from typing import Any, NamedTuple, TypeVar, cast
 
 from sqlalchemy import (BigInteger, and_, delete, func, insert, inspect, literal, null, select,
@@ -110,6 +113,24 @@ class Row(NamedTuple):
     A key with no stored row reads as an empty bitmap and ``star=False``."""
     bitmap: Any
     star: bool
+
+
+class Order(NamedTuple):
+    """How ``rebuild`` numbers the entities of one type. No answer depends on it; it decides
+    which rows lie next to each other.
+
+    ``group`` names a relation of the type: entities whose stored subject of ANOTHER type under it
+    is the same get one unbroken stretch of ordinals (the tickets of a project).
+
+    ``tree`` names a relation that stores a parent of the SAME type (the parent of a page). Inside
+    a group, the children of a stretch of parents are then a stretch themselves, siblings side by
+    side, and so on down. ``apart`` names relations that can let a subject see one child and not
+    its sibling (the restrictions of a page): each such stretch is ordered by what is stored
+    under them, so that children the same subjects see lie together, and so do THEIR children. An
+    entity without a group of its own is in its parent's."""
+    group: str | None = None
+    tree: str | None = None
+    apart: frozenset[str] = frozenset()
 
 
 class Header(NamedTuple):
@@ -615,7 +636,8 @@ class BitmapView:
     # ------------------------------------------------------------------ #
 
     @marked
-    def rebuild(self, watermark: int | None = None) -> None:
+    def rebuild(self, watermark: int | None = None,
+                order: Mapping[str, Order] | None = None) -> None:
         """Drop every ``zanzibar_bm_*`` row of the store and build the view again from
         ``RelationTuple``: ordinals are allocated per type in first-mention order over
         ``RelationTuple.id`` (subject before object within a tuple, the order an incremental add
@@ -624,10 +646,15 @@ class BitmapView:
         version's. ``watermark`` is the id of the last log row that ``RelationTuple`` reflects;
         None leaves it as it was (0 for a new view).
 
-        The caller keeps ``RelationTuple`` and this view still while it runs, by holding both
-        write locks (see ``lock``): it reads the tuples three times.
+        ``order`` numbers the types it names otherwise (see ``Order``), one after the other as it
+        lists them; list a type after the one its ``group`` relation points at, so that groups
+        with neighbouring ordinals have neighbouring stretches. ``BitmapSchema.order`` makes one.
 
-        In memory: the name and ordinal of every entity, one group, and a batch of rows. The
+        The caller keeps ``RelationTuple`` and this view still while it runs, by holding both
+        write locks (see ``lock``): it reads the tuples three times, and those that ``order`` names
+        once more.
+
+        In memory: the name and a few numbers of every entity, one group, and a batch of rows. The
         tuples are streamed, through a server-side cursor on PostgreSQL. Refuses, with
         ``RuntimeError``, tables that an older version created (``create_all`` does not change a
         table)."""
@@ -636,7 +663,7 @@ class BitmapView:
         self._require_tables()
         for model in (BmSubj, BmObj, BmEntity):
             self.session.execute(delete(_table(model)).where(_table(model).c.store_id == sid))
-        ords = self._allocate()
+        ords = self._allocate(order or {})
         total = self._build_side(SUBJ, ords)
         if self._build_side(OBJ, ords) != total:
             raise self._moved()
@@ -675,7 +702,7 @@ class BitmapView:
                             f'was built: something writes them without the write lock. Stop it, '
                             f'roll back and rebuild again')
 
-    def _allocate(self) -> dict[str, dict[str, int]]:
+    def _allocate(self, order: Mapping[str, Order]) -> dict[str, dict[str, int]]:
         """Write the entity rows; ``{type: {name: ordinal}}``."""
         t = _table(RelationTuple)
         # Twice the id, in 64 bits: the subject of a tuple comes before its object.
@@ -687,20 +714,111 @@ class BitmapView:
                                      (1, t.c.object_type, t.c.object_name)))).subquery()
         first = func.min(sides.c.place)
         ords: dict[str, dict[str, int]] = defaultdict(dict)
-        nonce = _token()
-        rows: list[dict] = []
+        mentions: dict[str, array] = defaultdict(lambda: array('q'))
         for r in self._stream(select(sides.c.type, sides.c.name, func.count().label('mentions'))
                               .group_by(sides.c.type, sides.c.name).order_by(first)):
             by_name = ords[r.type]
             if len(by_name) > MAX_ORDINAL:
                 raise OverflowError(f'entity type {r.type!r} exceeds {MAX_ORDINAL + 1} ordinals')
             by_name[r.name] = len(by_name)
-            rows.append(dict(store_id=self.store_id, type=r.type, name=r.name,
-                             ordinal=by_name[r.name], mentions=r.mentions, nonce=nonce))
-            if len(rows) >= _INSERT_CHUNK:
-                self._bulk(_table(BmEntity), rows)
+            mentions[r.type].append(r.mentions)
+        for entity_type, how in order.items():
+            if entity_type in ords:
+                self._reorder(entity_type, how, ords)
+        nonce = _token()
+        rows: list[dict] = []
+        for entity_type, by_name in ords.items():
+            for (name, ordinal), count in zip(by_name.items(), mentions[entity_type], strict=True):
+                rows.append(dict(store_id=self.store_id, type=entity_type, name=name,
+                                 ordinal=ordinal, mentions=count, nonce=nonce))
+                if len(rows) >= _INSERT_CHUNK:
+                    self._bulk(_table(BmEntity), rows)
         self._bulk(_table(BmEntity), rows)
         return ords
+
+    def _reorder(self, entity_type: str, how: Order, ords: dict[str, dict[str, int]]) -> None:
+        """Give the entities of the type, numbered by first mention, the ordinals of ``how``. Of
+        several groups or parents of one entity the first stored counts."""
+        by_name = ords[entity_type]
+        n = len(by_name)
+        offset: dict[str, int] = {}                     # one number line for groups of any type
+        end = 0
+        for of, names in ords.items():
+            offset[of], end = end, end + len(names)
+        # -1: none. Entities without a group come first. ``grants``: what is stored under
+        # ``how.apart``, as one number; two that are equal by chance only lie side by side.
+        group, parent, grants = (array('q', [-1]) * n for _ in range(3))
+        t = _table(RelationTuple)
+        for r in self._stream(
+                select(t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                       t.c.object_name)
+                .where(t.c.store_id == self.store_id, t.c.object_type == entity_type,
+                       t.c.relation.in_({how.group, how.tree, *how.apart} - {None}),
+                       t.c.object_name != '*').order_by(t.c.id)):
+            same = r.subject_type == entity_type
+            try:
+                child = by_name[r.object_name]
+                if r.relation in how.apart:
+                    grants[child] = (grants[child] + tuple_digest(
+                        r.subject_predicate, r.subject_type, r.subject_name, r.relation, '', '')
+                                     ) % (1 << 63)
+                if r.subject_name == '*' or r.relation != (how.tree if same else how.group):
+                    continue
+                above = ords[r.subject_type][r.subject_name]
+            except KeyError:
+                raise self._moved() from None
+            if same:
+                if parent[child] < 0 and above != child:
+                    parent[child] = above
+            elif group[child] < 0:
+                group[child] = offset[r.subject_type] + above
+        # The children of an entity as a chain, the first mentioned first.
+        child_of, next_of = (array('q', [-1]) * n for _ in range(2))
+        for i in range(n - 1, -1, -1):
+            if parent[i] >= 0:
+                next_of[i], child_of[parent[i]] = child_of[parent[i]], i
+        # Breadth first, one stretch of parents at a time: a lookup that follows the tree reads one
+        # level at a time. ``line`` is the new order, ``ends`` where its stretches end.
+        line, ends, placed = array('q'), array('q'), bytearray(n)
+
+        def lay(entities: Iterable[int]) -> None:
+            stretches: dict[int, array] = {}
+            for i in entities:
+                if not placed[i]:
+                    placed[i] = 1
+                    stretches.setdefault(grants[i], array('q')).append(i)
+            for stretch in stretches.values():
+                line.extend(stretch)
+                ends.append(len(line))
+
+        def children(parents: Iterable[int]) -> Iterator[int]:
+            for above in parents:
+                child = child_of[above]
+                while child >= 0:
+                    if not placed[child] and group[child] < 0:
+                        group[child] = group[above]
+                    yield child
+                    child = next_of[child]
+
+        def walk(roots: Iterable[int]) -> None:
+            at, start = len(ends), len(line)
+            lay(roots)
+            while at < len(ends):
+                lay(children(line[start:ends[at]]))
+                at, start = at + 1, ends[at]
+
+        for _, roots in groupby(sorted((i for i in range(n) if parent[i] < 0),
+                                       key=group.__getitem__), key=group.__getitem__):
+            walk(roots)
+        for i in range(n):
+            if not placed[i]:                           # its parents form a circle
+                walk((i,))
+        # Stable, so that neighbours in one group stay neighbours.
+        ordinal = array('q', [0]) * n
+        for new, i in enumerate(sorted(line, key=group.__getitem__)):
+            ordinal[i] = new
+        for i, name in enumerate(by_name):
+            by_name[name] = ordinal[i]
 
     def _build_side(self, fam: _Family, ords: dict[str, dict[str, int]]) -> int:
         """Write one adjacency table from the tuples read in its key order; the sum of their

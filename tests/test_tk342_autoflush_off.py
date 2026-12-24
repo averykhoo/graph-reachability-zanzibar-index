@@ -727,7 +727,7 @@ UNDECORATED = {
         'refuses a session with pending changes, then rolls back': 'refresh',
         'reads on a session of its own':
             'check check_many lookup lookup_reverse expand result_keys excluded_keys '
-            'watermark lag verify'},
+            'lookup_bitmap lookup_reverse_bitmap lookup_page watermark lag verify'},
     'store.schema_io': {
         CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},
     'store.source': {

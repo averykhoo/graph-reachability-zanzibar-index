@@ -18,11 +18,12 @@ them. ``BitmapStore`` gives every call a view in a snapshot of its own.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.schema import RuleSet, compile_ruleset, norm_pred
+from zanzibar.schema import TTU, Direct, RuleSet, compile_ruleset, norm_pred
 from zanzibar.schema.argcheck import require_instance
 from zanzibar.schema.compiler import _validate_object_wildcard_shapes, derive_schema_info
 from zanzibar.schema.errors import reject_ellipsis_predicate
@@ -34,10 +35,10 @@ from zanzibar.schema.tuplestr import (_LOOKUP_LONG, _REVERSE_LONG, _TUPLE_LONG, 
                                       shape_filter)
 from zanzibar.setengine.engine import SetLookupResult, StaleLookupIds
 from .admission import Admission
-from .evaluator import Evaluator, Plan
+from .evaluator import Evaluator, Plan, components
 from .models import VIRTUAL
 from .objects import ObjectEvaluator
-from .storage import BitmapView, Header
+from .storage import BitmapView, Header, Order
 
 _ORDINALS_ARGS = ('subject_predicate', 'subject_type', 'subject_name', 'object_type',
                   'relation')
@@ -94,6 +95,56 @@ class BitmapSchema:
         self.numbers = {key: i for i, key in enumerate(self.keys)}
         #: results of one compiled schema are not translated by another
         self.serial = secrets.randbits(64)
+
+    def order(self, group_by: Mapping[str, str] | None = None,
+              method: str = 'BitmapSchema.order') -> dict[str, Order]:
+        """How a rebuild numbers the entities of each type, for ``BitmapView.rebuild``.
+
+        From the relations that a ``from`` of the type follows: the first one, in the order they
+        are declared, that can store a parent of another type gives the groups (the project of a
+        ticket), and the first one that can store a parent of the type itself gives the tree (the
+        parent of a page), with the relations that decide, beside the parent, who gets down it.
+
+        ``group_by``, ``{type: relation}``, names the relation to use instead, for both where it
+        can store both; its definition needs a ``[...]`` list with more than ``type:*`` in it. An
+        unknown type or relation raises ``UndeclaredTypeOrRelation``. ``method`` is the caller's
+        name in a refusal. Types come after those they are grouped by."""
+        chosen: dict[str, Order] = {}
+        group_by = {} if group_by is None else group_by
+        for t, relation in group_by.items():
+            refuse_undeclared_object(self.declared, method, t, relation)
+            if not self._stores(t, relation):
+                raise ValueError(f'{method}() group_by: no tuple can name a subject under '
+                                 f'{t}#{relation} (its definition has no [...] list with '
+                                 f'something other than type:*), so it groups nothing')
+        deps: dict[str, set[str]] = {t: set() for t in self.declared.types}
+        for t in deps:
+            followed = {leaf.tupleset_rel for key, leaves in self.plan.leaves.items()
+                        for leaf in leaves if key[0] == t and isinstance(leaf, TTU)}
+            group = tree = None
+            for of, relation in self.ast:
+                if of == t and relation in followed:
+                    stored = self._stores(t, relation)
+                    group = relation if group is None and stored - {t} else group
+                    tree = relation if tree is None and t in stored else tree
+            if t in group_by:
+                group = group_by[t]
+                tree = group if t in self._stores(t, group) else tree
+            if group is not None:
+                deps[t] = self._stores(t, group) - {t}
+            if group is not None or tree is not None:
+                down = [key for key, leaves in self.plan.leaves.items() if key[0] == t and any(
+                    isinstance(leaf, TTU) and leaf.tupleset_rel == tree for leaf in leaves)]
+                apart = {relation for key in self.plan.needed(down) if key[0] == t
+                         for relation in self.plan.reads[key]} - followed
+                chosen[t] = Order(group, tree, frozenset(apart))
+        return {t: chosen[t] for types, _ in components(deps, sorted(deps)) for t in types
+                if t in chosen}
+
+    def _stores(self, t: str, relation: str) -> set[str]:
+        """The types of the subjects that tuples of the relation can name, ``*`` aside."""
+        return {r.type for leaf in self.plan.leaves[(t, relation)] if isinstance(leaf, Direct)
+                for r in leaf.restrictions if not r.wildcard}
 
 
 class BitmapEngine:
