@@ -520,16 +520,18 @@ def build(name: str, d: Path) -> None:
     w, tuples = make_tuples(name)
     eng = make_engine(tmp)
     seed(eng, 'src', gen.schema_text(w.world), tuples)
-    cpu = time.process_time()
+    before, cpu = peak_mb(), time.process_time()
     with Session(eng) as s:
         build_index(s, 'src', index_store_id='gidx', bulk=True)
     eng.dispose()
+    cpu, after = time.process_time() - cpu, peak_mb()
     tmp.rename(d / 'base.sqlite')
     con = sqlite3.connect(d / 'base.sqlite')
     n = con.execute('select count(*) from zanzibar_edge').fetchone()[0]
     con.close()
     (d / 'build.json').write_text(json.dumps(dict(world=name, counts=w.counts, tuples=len(tuples), pairs=n,
-                                                  build_cpu_s=round(time.process_time() - cpu, 1))))
+                                                  build_cpu_s=round(cpu, 1),
+                                                  peak_mb_before=before, peak_mb=after)))
     print(name, n, 'pairs', flush=True)
 
 
@@ -811,6 +813,26 @@ def measure(world: str, d: Path, name: str, target: str) -> dict:
     return rec
 
 
+def outbox_bytes(d: Path, target: str) -> int:
+    """The delta outbox as the bulk build leaves it, in the shipped table: one row per pair, kept until somebody prunes it."""
+    from sqlalchemy.dialects import postgresql, sqlite
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from zanzibar.graphindex.models import DeltaOutbox
+    path = d / 'shape-outbox.sqlite'
+    path.unlink(missing_ok=True)
+    db, table = Db(target, path), DeltaOutbox.__table__
+    db.run(f'drop table if exists {table.name}')
+    for ddl in (CreateTable(table), *map(CreateIndex, table.indexes)):
+        db.run(str(ddl.compile(dialect=(postgresql if db.pg else sqlite).dialect())))
+    con = sqlite3.connect(d / 'base.sqlite')
+    names = ', '.join(c.name for c in table.columns)
+    db.begin()
+    db.many(f'insert into {table.name} ({names}) values ?', con.execute(f'select {names} from {table.name} order by id'))
+    db.tidy([table.name])
+    return sum(db.size([table.name]).values())
+
+
 def sizes(world: str, d: Path, target: str) -> dict:
     """Bytes per pair of the layout variants, and of blocks whose node ids were handed out in random order."""
     con = sqlite3.connect(d / 'base.sqlite')
@@ -836,6 +858,8 @@ def sizes(world: str, d: Path, target: str) -> dict:
         out[label] = round(sum(shape.db.size(shape.tables).values()) / pairs, 3)
         shape.db.con.close()
         print(world, label, out[label], flush=True)
+    out['outbox'] = round(outbox_bytes(d, target) / pairs, 3)
+    print(world, 'outbox', out['outbox'], flush=True)
     (d / f"sizes-{out['db']}.json").write_text(json.dumps(out))
     return out
 
