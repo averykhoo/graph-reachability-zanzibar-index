@@ -36,14 +36,20 @@ Every record is on disk before the next part starts, and holds the statements se
 load since the record before (``load_max``), and ``decides``: what the number is for. ``bitmap_verdicts`` turns them into the rows of
 E-plan section 6. It decides nothing below f=1.0, on a busy machine, or when the run failed a check of its own.
 
-Checks inside a cell (exit 1): the SQL count equals the bitmap's; ``check_many``, which reads the object side, agrees with the lookup on
-50 random rows and allows every row shown; the order of names, the way of reading and writes taken back change no answer; and the
-number of objects each person sees equals what the set engine (TK-314) and the probe (TK-333) found over the same tuples.
-``--mode controls-bitmap`` compares every surface by name with ``SetEngine`` and the oracle, and must see two damaged views.
+Checks inside a cell (exit 1), none of them inside a time: the SQL count equals the bitmap's; ``check_many``, which reads the object side,
+agrees with the lookup on 50 random rows, with every ``check`` and with "who can see this" for 200 people, and allows every row shown; two
+pages repeat and miss nothing; the order of names, the way of reading and writes taken back change no answer; every repeated read sends
+statements; and the number of objects each person sees equals what the set engine (TK-314) and the probe (TK-333) found over the same tuples.
+After EVERY write and every revert another connection finds the tuple, its log row and both bitmaps as they should be, and the view at
+the end of the log. (That read leaves the pages it touched in memory, for the revert mostly.) One person then leaves the organization
+and comes back, and every surface has to notice (``bitmap_fresh``; also under ``--pass reads``).
+``--mode controls-bitmap`` compares every surface by name with ``SetEngine`` and the oracle, also while one write of every kind is
+applied, and must see two damaged views.
 
 What it does not say: ``first_s`` is the first call in this process, but the operating system may have the pages in memory. PostgreSQL is
-vacuumed and analyzed after the seed and each build (``settle_s``), which autovacuum would do later. Statements leave out BEGIN and
-ROLLBACK, two more round trips per read. The store starts without log rows, as one that was adopted.
+vacuumed and analyzed after the seed and each build (``settle_s``), which autovacuum would do later. Statements leave out
+what opens and closes the snapshot of a read: three more round trips on PostgreSQL (BEGIN, SET TRANSACTION, ROLLBACK).
+The store starts without log rows, as one that was adopted.
 
 Full size, on an idle machine, one line at a time (delete nothing by hand: a cell removes its database, unless a limit killed it)::
 
@@ -154,6 +160,7 @@ class Log:
         # BitmapStore cells only: the machine's state for every record, and the statement counter.
         self.live = None
         self.stmts: Stmts | None = None
+        self.landed = None              # called after every timed write, outside its time
 
     def emit(self, phase: str, **kw) -> None:
         rec = dict(cell=self.cell['id'], phase=phase, date=self.cell.get('date', TODAY))
@@ -425,13 +432,16 @@ def phase_checks(be, qs: list, w: gen.World, log: Log, wd: Watchdog, expect: dic
         ans.append(a)
         sent.append(log.stmts.n - n0 if log.stmts else 0)
     warm_runs = []
+    moved, n1 = 0, log.stmts.n if log.stmts else 0
     for _ in range(rounds):
         run = []
-        for q in queries:
+        for q, first in zip(queries, ans, strict=True):
             t0 = time.perf_counter_ns()
-            be.check(*q)
+            a = be.check(*q)
             run.append(time.perf_counter_ns() - t0)
+            moved += bool(a) != first
         warm_runs.append(run)
+    n2 = log.stmts.n if log.stmts else 0
     warm = [int(statistics.median(x)) for x in zip(*warm_runs, strict=True)]
     real = [i for i, c in enumerate(classes) if c != 'ghost']
     trues = sum(ans[i] for i in real)
@@ -463,6 +473,8 @@ def phase_checks(be, qs: list, w: gen.World, log: Log, wd: Watchdog, expect: dic
                              for c in sorted(set(classes))})
     if log.stmts:
         rec['statements'] = {b: count_stats([sent[i] for i in ix]) for b, ix in dict(all=real, **buckets).items()}
+        rec['warm_answers_that_differ'] = moved
+        rec['warm_statements_per_check'] = round((n2 - n1) / max(1, rounds * len(queries)), 2)
     log.emit('checks', **rec)
     assert not bad_expect, f'answers contradict the by-construction expectation (class -> wrong answers): {bad_expect}'
     if w.world == 'confluence' or w.profile == 'team':      # jira (TK-314 worlds): a public scheme (user:* browse_public) legitimately shows a ghost user those tickets
@@ -562,6 +574,7 @@ def phase_reverse(be, rev: list, w: gen.World, log: Log, wd: Watchdog, args) -> 
 def timed_ops(name: str, add_fn, rem_fn, reps: int, log: Log, wd: Watchdog, box: float = 60.0) -> None:
     wd.set_phase(f'write:{name}', box * 4)
     add_ns, rem_ns, sent = [], [], []
+    there = log.stmts.already if log.stmts else 0
     t_start = time.perf_counter()
     for i in range(reps):
         n0 = (log.stmts.n, log.stmts.tuples) if log.stmts else (0, 0)
@@ -570,14 +583,20 @@ def timed_ops(name: str, add_fn, rem_fn, reps: int, log: Log, wd: Watchdog, box:
         add_ns.append(time.perf_counter_ns() - t0)
         if log.stmts:
             sent.append((log.stmts.n - n0[0], log.stmts.tuples - n0[1]))
+        if log.landed:
+            log.landed(name, sent[-1][0])
+        n1 = log.stmts.n if log.stmts else 0
         t0 = time.perf_counter_ns()
         rem_fn(i)
         rem_ns.append(time.perf_counter_ns() - t0)
+        if log.landed:
+            log.landed(f'{name}, taken back', log.stmts.n - n1)
         if time.perf_counter() - t_start > box:
             break
     log.emit('write', op=name, reps=len(add_ns), apply=lat_stats(add_ns), revert=lat_stats(rem_ns),
              boxed=len(add_ns) < reps,
-             **(dict(statements=count_stats([n for n, _ in sent]), tuples=count_stats([t for _, t in sent]))
+             **(dict(statements=count_stats([n for n, _ in sent]), tuples=count_stats([t for _, t in sent]),
+                     adds_that_were_there=log.stmts.already - there)
                 if sent else {}))
 
 
@@ -589,20 +608,27 @@ class Writer:
         self.stmts: Stmts | None = None         # bitmap: counts the tuples written
         self.token = be.watermark() if backend == 'bitmap' else 0
         self.noops: list = []                   # adds of a tuple that was there; its revert is skipped
+        self.last: list = []                    # what the last ``apply`` asked for: (op, raw, its token or None)
 
     def apply(self, ops: list) -> None:
         if self.backend == 'bitmap':            # one transaction per TUPLE: its front door commits each
+            self.last = []
             for op, raw in ops:
                 if op == 'add':
                     token = self.be.add_tuple(*raw)
-                    if token == self.token:
+                    if token == self.token:     # no log row: it changed nothing, so it is no write
                         self.noops.append(raw)
+                        self.last.append((op, raw, None))
+                        if self.stmts:
+                            self.stmts.already += 1
+                        continue
                 elif raw in self.noops:         # a revert must not remove a tuple of the world
                     self.noops.remove(raw)
                     continue
                 else:
                     token = self.be.remove_tuple(*raw)
                 self.token = token
+                self.last.append((op, raw, token))
                 if self.stmts:
                     self.stmts.tuples += 1
             return
@@ -624,6 +650,40 @@ class Writer:
         if self.proc is not None:
             self.proc.run_cascade(wm)
         self.sess.commit()
+
+
+def not_landed(eng, last: list, token: int) -> list:
+    """What the database lacks of the writes in ``Writer.last``: read over ANOTHER connection, so only
+    what is committed counts, and from the tables themselves, because a read of the store would first
+    bring a view up to date that the write left behind. An engine that skips a part of its
+    work would otherwise be timed as a fast one."""
+    from sqlalchemy import func, select
+    from zanzibar.bitmapengine import BmStore
+    from zanzibar.bitmapengine.storage import BitmapView
+    from zanzibar.store.models import TupleLog
+    cols = ('subject_predicate', 'subject_type', 'subject_name', 'relation', 'object_type', 'object_name')
+    bad = []
+    with Session(eng) as s:
+        view = BitmapView(s, STORE)
+        for op, raw, own in last:
+            at = [getattr(RelationTuple, c) == v for c, v in zip(cols, raw, strict=True)]
+            here = [s.execute(select(func.count()).select_from(RelationTuple).where(RelationTuple.store_id == STORE, *at)).scalar_one(),
+                    view.has(*raw)]
+            o_ord, s_ord = view.ordinal(raw[4], raw[5]), view.ordinal(raw[1], raw[2])
+            row = None if None in (o_ord, s_ord) else view.obj_row(raw[4], raw[3], o_ord, raw[1], raw[0])
+            here.append(row is not None and (row.star if raw[2] == '*' else s_ord in row.bitmap))
+            bad += [f'{op}: {part}' for part, is_in in zip(('the tuple', 'the bitmap by subject', 'the bitmap by object'), here, strict=True)
+                    if bool(is_in) != (op == 'add')]
+            if own is not None:
+                logged = s.execute(select(TupleLog.op, *(getattr(TupleLog, c) for c in cols)).where(
+                    TupleLog.store_id == STORE, TupleLog.id == own)).first()
+                if logged is None or tuple(logged) != (op.upper(), *raw):
+                    bad.append(f'{op}: the log row of its token')
+        head = s.execute(select(func.max(TupleLog.id)).where(TupleLog.store_id == STORE)).scalar() or 0
+        mark = s.execute(select(BmStore.watermark).where(BmStore.store_id == STORE)).scalar()
+        if not head == mark == token:
+            bad.append(f'the log ends at {head}, the view at {mark}, the token is {token}')
+    return bad
 
 
 def phase_writes(wr: Writer, w: gen.World, log: Log, wd: Watchdog, reps: int, seed: int) -> None:
@@ -1201,15 +1261,16 @@ DECIDES = {
 
 
 class Stmts:
-    """How many statements the engine sent. BEGIN, COMMIT and ROLLBACK are not in it, nor the
-    fetches of a server-side cursor (a build); an ``executemany`` counts once."""
+    """How many statements the engine sent. What opens and closes a transaction is not in it (BEGIN,
+    SET TRANSACTION, COMMIT, ROLLBACK), nor the fetches of a server-side cursor (a build); an
+    ``executemany`` counts once. ``tuples``: those written; ``already``: adds of a tuple that was there."""
 
     def __init__(self, eng):
-        self.n = self.tuples = 0
+        self.n = self.tuples = self.already = 0
         event.listen(eng, 'before_cursor_execute', self._sent)
 
-    def _sent(self, *_a) -> None:
-        self.n += 1
+    def _sent(self, _conn, _cursor, statement: str, *_a) -> None:
+        self.n += not statement.lstrip().upper().startswith(('BEGIN', 'SET TRANSACTION'))
 
 
 def load1() -> float | None:
@@ -1293,14 +1354,14 @@ def fill_app_table(eng, world: str, n: int) -> None:
 
 def settle_db(eng) -> float:
     """What the server does by itself a little later, done now so that no timing falls into it:
-    VACUUM ANALYZE on PostgreSQL, a full checkpoint of the log on SQLite. Returns seconds."""
+    VACUUM ANALYZE on PostgreSQL, ANALYZE and then a full checkpoint of the log on SQLite. Returns seconds."""
     t0 = time.perf_counter()
     with eng.connect().execution_options(isolation_level='AUTOCOMMIT') as c:
         if eng.dialect.name == 'postgresql':
             c.execute(text('vacuum analyze'))
         else:
-            c.execute(text('pragma wal_checkpoint(truncate)')).all()
             c.execute(text('analyze'))
+            c.execute(text('pragma wal_checkpoint(truncate)')).all()
     return round(time.perf_counter() - t0, 2)
 
 
@@ -1354,6 +1415,7 @@ class BitmapCell:
         target.wal = True
         self.obj, self.prefix = SUBJECT[w.world]
         self.max_load = 0.0
+        self.numbers: dict = {}         # the app's own number of a person: see can_see
         wd.free_floor_mb, wd.disk_floor_mb, wd.disk_dir = a.free_floor_mb, a.disk_floor_mb, a.dbdir
         log.live = self._live
         self.wrong: list = []
@@ -1439,6 +1501,7 @@ class BitmapCell:
         """The same call again and again. ``first_s`` is the first one in this process; the operating
         system may hold the pages already."""
         runs = [self.call(fn) for _ in range(reps or self.a.lookup_reps)]
+        self.expect(min(n for _, n, _ in runs) > 0, 'a timed read sent no statement: its answer is not from the database')
         times = [t for t, _, _ in runs]
         return dict(first_s=round(times[0], 5), p50_s=round(statistics.median(times), 5), max_s=round(max(times), 5),
                     reps=len(times), statements=runs[-1][1]), runs[-1][2]
@@ -1496,7 +1559,10 @@ class BitmapCell:
             page = lambda cursor=None, user=user: self.store.lookup_page(  # noqa: E731
                 f'user:{user}', object_type=self.obj, relation='can_view', limit=PAGE, cursor=cursor)
             t_page, first = self.repeat(page)
-            t_next = self.repeat(lambda page=page, first=first: page(first.cursor))[0] if first.cursor else None
+            t_next, second = self.repeat(lambda page=page, first=first: page(first.cursor)) if first.cursor else (None, None)
+            both = [*first.names, *(second.names if second else ())]
+            self.expect(len(both) == len(set(both)) == min(2 * PAGE, visible) and len(first.names) == min(PAGE, visible),
+                        'the first two pages miss a name or repeat one', user=user, visible=visible, names=len(both), different=len(set(both)))
             self.log.emit('bitmap_page', **who, **t_page, result_size=len(first.names), visible=visible, second_page=t_next)
             # The recipe, and a referee: check walks the other table, from the object.
             some = [f'{self.prefix}{i}' for i in rnd.sample(range(self.n_objects), min(PAGE, self.n_objects))]
@@ -1505,7 +1571,7 @@ class BitmapCell:
             allowed = {k for k, ok in zip(some, verdicts, strict=True) if ok}
             self.log.emit('bitmap_check_many', **who, **t_many, result_size=len(some), true=len(allowed))
             self.expect(allowed == self.sql(seen, some), 'check_many and the SQL filter disagree', user=user)
-            shown = [*newest, *first.names]
+            shown = [*newest, *both]
             self.expect(not shown or all(self.store.check_many([(f'user:{user}', 'can_view', f'{self.obj}:{k}') for k in shown])),
                         'a row is shown that check refuses', user=user)
         return answers
@@ -1554,6 +1620,74 @@ class BitmapCell:
         done = [x for xs in by.values() for x in xs]
         self.log.emit('bitmap_reverse', completed=len(done) == len(questions), n=len(done), **self._spread(done),
                       by_label={k: dict(n=len(v), **self._spread(v)) for k, v in by.items()})
+        # check_many as the referee, on two objects of every kind.
+        people = self.w.index.users
+        some = random.Random(self.a.seed + 5).sample(range(len(people)), min(200, len(people)))
+        for label, answers in by.items():
+            asked = [q for of, q in questions if of == label]
+            for (relation, o_type, name), (_, _, size) in list(zip(asked, answers))[:2]:  # noqa: B905  the box may cut it short
+                o = f'{o_type}:{name}'
+                got, everyone = self.can_see(relation, o)
+                self.expect((self.w.n_users if everyone else len(got)) == size, 'the same "who can see this" twice, two answers', object=o)
+                says = self.store.check_many([(f'user:{people[i]}', relation, o) for i in some])
+                self.expect([(people[i] in got) != everyone for i in some] == says, 'check_many and "who can see this" disagree', object=o)
+
+    def can_see(self, relation: str, o: str) -> tuple[set, bool]:
+        """``(names, False)``, or ``(names, True)``: everyone but these."""
+        from zanzibar import BitmapIds
+        number = self.numbers
+        got = self.store.lookup_reverse_bitmap(relation, o, subject_type='user', ids=BitmapIds(
+            'people', lambda names: {n: number.setdefault(n, len(number)) for n in names}))
+        name = {i: n for n, i in number.items()}
+        return {name[i] for i in (got.excluded_bitmap() if got.covers_all else got.bitmap())}, got.covers_all
+
+    def fresh(self, user: str) -> None:
+        """No surface may answer from memory. Takes ``user`` out of the organization, in one tuple that
+        is then written back, and asks every surface before, while it is gone, and after."""
+        from zanzibar import BitmapIds
+        self.wd.set_phase('fresh', self.a.call_cap)
+        ids = BitmapIds('bench', lambda names: {n: int(n[len(self.prefix):]) for n in names})
+        writer = Writer('bitmap', self.store, self.sess)
+        gone = ('...', 'user', user, 'member', 'organization', 'J' if self.w.world == 'jira' else 'org1')
+
+        def change(op: str) -> None:
+            writer.apply([(op, gone)])
+            self.landed(writer, f'{op} the membership of {user}')
+
+        def seen() -> set:
+            return set(self.lookup(user, ids=ids).bitmap())
+        full = seen()
+        change('remove')
+        less = seen()
+        change('add')
+        lost = sorted(full - less)
+        self.expect(less < full, 'a lookup did not notice that the person left the organization', user=user, before=len(full), after=len(less))
+        if not lost:
+            return
+        o = f'{self.obj}:{self.prefix}{lost[len(lost) // 2]}'
+        question = (f'user:{user}', 'can_view', o)
+
+        def ask() -> dict:
+            page = self.store.lookup_page(f'user:{user}', object_type=self.obj, relation='can_view', limit=len(full))
+            names, everyone = self.can_see('can_view', o)
+            return dict(check=self.store.check(*question), check_many=self.store.check_many([question]) == [True],
+                        reverse=(user in names) != everyone, page={int(n[len(self.prefix):]) for n in page.names}, lookup=seen())
+        yes = dict(check=True, check_many=True, reverse=True, page=full, lookup=full)
+        no = dict(check=False, check_many=False, reverse=False, page=less, lookup=less)
+        stale: list = []
+        for when, change_first, want in (('before', None, yes), ('while gone', 'remove', no), ('back again', 'add', yes)):
+            if change_first:
+                change(change_first)
+            got = ask()
+            stale += [f'{surface} {when}' for surface in want if got[surface] != want[surface]]
+        self.expect(not stale, 'a surface answers wrongly around a change', user=user, object=o, surfaces=stale)
+        self.log.emit('bitmap_fresh', user=user, visible=len(full), visible_while_gone=len(less), object=o)
+
+    def landed(self, writer: Writer, name: str, sent: int | None = None) -> None:
+        bad = not_landed(self.eng, writer.last, writer.token)
+        if sent == 0 and writer.last:
+            bad.append('it sent no statement')
+        self.expect(not bad, 'a write is not all in the database when it returns', op=name, missing=bad)
 
     @staticmethod
     def _spread(xs: list) -> dict:
@@ -1595,6 +1729,14 @@ class BitmapCell:
         a, w = self.a, self.w
         writer = Writer('bitmap', self.store, self.sess)
         writer.stmts = self.stmts
+        self.first_ops: dict = {}               # what each kind of write did first, for the controls
+        there = self.stmts.already
+
+        def landed(name: str, sent: int) -> None:
+            if not name.endswith(', taken back'):
+                self.first_ops.setdefault(name, [(op, raw) for op, raw, _ in writer.last])
+            self.landed(writer, name, sent)
+        self.log.landed = landed
         if w.profile == 'team':
             phase_writes_team(writer, w, self.log, self.wd, a.write_reps, a.seed, a.write_box)
         else:
@@ -1611,7 +1753,8 @@ class BitmapCell:
             ops = ('remove', 'add')
         timed_ops('one tuple of a user:* family', lambda i: writer.apply([(ops[0], raw(i))]),
                   lambda i: writer.apply([(ops[1], raw(i))]), len(free), self.log, self.wd)
-        self.log.emit('bitmap_writes_done', adds_that_were_there=len(writer.noops))
+        self.log.landed = None
+        self.log.emit('bitmap_writes_done', adds_that_were_there=self.stmts.already - there)
 
     # -- the whole ---------------------------------------------------------- #
 
@@ -1636,11 +1779,12 @@ class BitmapCell:
                 self.names(pair)
                 try:
                     checked = phase_checks(self.store, qs['checks'], w, self.log, self.wd, qs.get('expect'), a.check_rounds)
-                    self.compare_checks(checked)
+                    self.compare_checks(checked, qs['checks'])
                 except AssertionError as e:
                     self.expect(False, f'checks: {str(e)[:60]}', error=str(e))
                 self.reverse(qs['reverses'])
                 self.beside_writer(pair)
+                self.fresh(pair[0][1])
                 self.build('rebuild_first_mention')
                 self.idle()
                 self.same(before, self.lookups(main, more=False), 'the order of names changes an answer')
@@ -1671,7 +1815,17 @@ class BitmapCell:
                         now=answers[user][0], then=sorted(sizes[user]))
         self.log.emit('bitmap_reference', subjects_compared=len(both), of=len(answers), check_digests=len(self.sigs.get(self.a.checks, ())))
 
-    def compare_checks(self, checked: dict) -> None:
+    def compare_checks(self, checked: dict, questions: list) -> None:
+        """``check`` against ``check_many``, itself held against the lookups, on the same questions; and
+        against earlier runs over the same tuples."""
+        self.wd.set_phase('checks again', 1800)
+        many: list = []
+        for i in range(0, len(questions), 200):
+            many += self.store.check_many([q for _, q in questions[i:i + 200]])
+        self.expect(checked['answers_sha256_all'] == answers_sha(many) and not checked['warm_answers_that_differ'], 'check and check_many disagree',
+                    warm=checked['warm_answers_that_differ'])
+        self.expect(checked['warm_statements_per_check'] >= 1 or not self.a.check_rounds, 'check answers without asking the database',
+                    statements=checked['warm_statements_per_check'])
         then = self.sigs.get(checked['n_checks'], set())
         self.expect(not then or then == {checked['answers_sig500']}, 'earlier runs answered the first 500 checks otherwise')
 
@@ -1819,20 +1973,21 @@ def bitmap_report(path: Path, only: str | None = None) -> str:
 
 # -- controls ---------------------------------------------------------------- #
 
-def bitmap_answers(cell: BitmapCell, qs: dict, n_reverse: int) -> dict:
-    """Every surface's full answers, by name."""
+def bitmap_answers(cell: BitmapCell, qs: dict, n_reverse: int, more: tuple = ()) -> dict:
+    """Every surface's full answers, by name. ``more``: objects that are not in the world itself."""
     from zanzibar import BitmapIds
     checks = [q for _, q in qs['checks']]
-    ids = BitmapIds('bench', lambda names: {n: int(n[len(cell.prefix):]) for n in names})
+    everything = [*(f'{cell.prefix}{i}' for i in range(cell.n_objects)), *more]
+    key = {n: i for i, n in enumerate(everything)}
+    ids = BitmapIds('bench', lambda names: {n: key[n] for n in names})
     people = sorted({f'u{i}' for i in range(cell.w.n_users)} | {q[2] for q in checks})
     number = {n: i for i, n in enumerate(people)}
     users = BitmapIds('users', lambda names: {n: number[n] for n in names})
     out: dict = dict(check=[cell.store.check(*q) for q in checks], check_many=[], lookup={}, page={}, sql={}, reverse={})
     for i in range(0, len(checks), 200):
         out['check_many'] += cell.store.check_many(checks[i:i + 200])
-    everything = [f'{cell.prefix}{i}' for i in range(cell.n_objects)]
     for _, user in one_of_each(qs['lookups']):
-        out['lookup'][user] = {f'{cell.prefix}{i}' for i in cell.lookup(user, ids=ids).bitmap()}
+        out['lookup'][user] = {everything[i] for i in cell.lookup(user, ids=ids).bitmap()}
         listed: list = []
         cursor = None
         while cursor is not None or not listed:
@@ -1872,6 +2027,54 @@ def set_engine_answers(cell: BitmapCell, qs: dict, n_reverse: int) -> dict:
     return out
 
 
+def stored_tuples(eng) -> set:
+    from sqlalchemy import select
+    cols = ('subject_predicate', 'subject_type', 'subject_name', 'relation', 'object_type', 'object_name')
+    with eng.connect() as c:
+        return {tuple(t) for t in c.execute(select(*(getattr(RelationTuple, x) for x in cols)).where(RelationTuple.store_id == STORE))}
+
+
+def judge_applied_writes(cell: BitmapCell, qs: dict) -> dict:
+    """One write of every kind, all applied at once, then the questions they bear on: to the store and to
+    a new ``SetEngine`` over the stored tuples, before, while they are applied and after. A write that
+    is taken back before anyone asks could as well have done nothing. Returns what is wrong."""
+    ops = list(dict.fromkeys(op for first in cell.first_ops.values() for op in first))
+    objects = list(dict.fromkeys(raw[5] for _, raw in ops if raw[4] == cell.obj))
+    users = list(dict.fromkeys(raw[2] for _, raw in ops if raw[1] == 'user' and raw[2] != '*'))
+    for o in objects:                   # and one who can see it: closing it takes it off their list
+        names, everyone = cell.can_see('can_view', f'{cell.obj}:{o}')
+        users += [] if everyone else sorted(names - set(users))[:1]
+    new = tuple(o for o in objects if not o[len(cell.prefix):].isdigit())       # a new issue: the app has a row for it too
+    if new:
+        with cell.eng.begin() as c:
+            c.execute(app_table().insert(), [dict(key=o, created=-1 - i) for i, o in enumerate(new)])
+    asked = dict(checks=[('held', q) for q in [*(raw for _, raw in ops if raw[2] != '*'),
+                                               *(('...', 'user', u, 'can_view', cell.obj, o) for u in users for o in objects)]] + qs['checks'][:200],
+                 lookups=[*((f'held{i}', u) for i, u in enumerate(users)), *(x for x in qs['lookups'] if x[0] in ('heavy', 'ghost'))],
+                 reverses=[('held', ('can_view', cell.obj, o)) for o in objects])
+    n = len(objects)
+    writer = Writer('bitmap', cell.store, cell.sess)
+    wrong: dict = {}
+    truth, stored, changed = {}, {}, {}
+
+    def look(when: str) -> None:
+        stored[when], truth[when] = stored_tuples(cell.eng), set_engine_answers(cell, asked, n)
+        if bad := differences(truth[when], bitmap_answers(cell, asked, n, new)):
+            wrong[when] = bad
+    look('before')
+    writer.apply(ops)
+    changed = dict(added={raw for op, raw, t in writer.last if op == 'add' and t}, removed={raw for op, raw, _ in writer.last if op == 'remove'})
+    look('applied')
+    writer.apply([('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)])
+    look('after')
+    if stored['applied'] != (stored['before'] - changed['removed']) | changed['added'] or stored['after'] != stored['before']:
+        wrong['the stored tuples are not the ones written'] = len(stored['applied'] ^ stored['before'])
+    still = [s for s in truth['before'] if s not in differences(truth['before'], truth['applied'])]
+    if still or differences(truth['before'], truth['after']):
+        wrong['the writes change no answer of'] = still
+    return wrong
+
+
 def differences(one: dict, other: dict) -> dict:
     """``{surface: how many of its answers differ}``."""
     def n(x, y) -> int:
@@ -1881,7 +2084,7 @@ def differences(one: dict, other: dict) -> dict:
 
 def run_bitmap_controls(a) -> int:
     """For each world (``--world``, or both) at ``--scale`` (0.001): the answers of every surface against
-    ``SetEngine``, under both orders of names and after the routine writes; checks against the oracle
+    ``SetEngine``, under both orders of names, while the routine writes are applied and after; checks against the oracle
     at f <= 0.001; two damaged views that must be seen; a delay that must show in every time. Exit 1
     when anything is wrong or a damage goes unseen."""
     Path(a.dbdir).mkdir(parents=True, exist_ok=True)
@@ -1934,6 +2137,9 @@ def _bitmap_controls_of(a, world: str) -> int:
         cell.build('rebuild_schema_order')
         cell.writes()
         judge('equals the set engine, after writes that were taken back')
+        wd.set_phase('applied writes', 3600)
+        wrong = judge_applied_writes(cell, qs)
+        control('equals the set engine, while writes are applied', not wrong, wrong=wrong, kinds=list(cell.first_ops))
 
         # Damage: the instrument has to see a wrong view.
         from zanzibar.bitmapengine import BmObj, BmSubj
