@@ -21,12 +21,31 @@ on SQLite and on PostgreSQL 16. P1, P2, P3 and P6 were red with the same output 
 - P9 a row gone when the write begins, not when it commits: 8 failed, ``assert 0.4332447131469798 == 0.511565080074215 +- 0.01``.
 - P10 OR for AND in the flip rule: 5 failed, ``At index 0 diff: 'KEEP AND RECHECK' != 'DELETE'``.
 - P11 the faster tier: 1 failed, ``assert 'DELETE' == 'KEEP AND RECHECK'``.
-- P12 stale rows do not void a world, P13 a stopped world judged: 1 and 2 failed, ``assert ('DELETE' == 'YES'``.
-- P14 the smallest world judged: 1 failed, ``assert 'KEEP AND RECHECK' == 'DELETE'``.
+- P13 a stopped world judged: 3 failed, ``assert False`` / ``where False = any(``. P14 the smallest world judged: 18 failed,
+  ``At index 1 diff: 'NOT DECIDED' != 'YES'``. Both run again after the verdict changed; P12 became Q4.
 - P15 the file written only at the end: 1 failed, ``assert (-9 == -<Signals.SIGKILL: 9> and False)``.
 - P16 ``--dsn`` ignored, on PostgreSQL: at first ``36 passed``, because the file repeated what was asked for. Since the dialect is
   read off the live connection: 2 failed, ``At index 1 diff: 'sqlite' != 'postgresql'``.
 - P17 the timed answer not compared with the index: 1 failed, ``Regex pattern did not match``.
+
+Second round, after an independent check found gaps (RUN 2026-12-24; control ``62 passed`` on both databases; Q1 to Q3 were
+red with the same output on PostgreSQL 16; each run left out the four slowest tests, 10 cases):
+
+- Q1 the file records only the people whose answer changed: 1 failed, ``P3 closes; d sees T5 as before and is dropped all the same``,
+  ``assert ['a', 'b', 'c', 'z'] == ['a', 'b', 'c', 'd', 'z']``. Q14 the reverse, all deleted rows counted as changed: 1 failed,
+  ``assert (5, []) == (4, [])``.
+- Q2 a stale row never recorded: 1 failed, ``At index 0 diff: [] != ['a']``.
+- Q3 watching time added: 1 failed, ``assert (2.0, 170.0) == (2, 100)``. Q3b not subtracted: ``assert (2.0, 135.0) == (2, 100)``.
+- Q4 a stale row does not block the verdict: 14 failed; Q5 only in its own database: 13 failed, both ``assert ('**RULE UNSOUND**' in``;
+  Q6 only in finished worlds: 3 failed, ``assert 'NOT DECIDED' == 'RULE UNSOUND'``.
+- Q7 a smaller world gives a final verdict: 9 failed, ``At index 0 diff: 'DELETE' != 'NOT DECIDED'``.
+- Q8 M1 judged only in a world whose writes finished: 7 failed; Q9 load after M1 held against M1: 2 failed, both
+  ``At index 1 diff: 'NOT DECIDED' != 'YES'``.
+- Q10 load during M1 ignored: 6 failed; Q10b only the last M1 step's ignored: 2 failed, both ``At index 1 diff: 'YES' != 'NOT DECIDED'``.
+- Q11 an unfinished file preferred to the finished one: 1 failed, ``At index 1 diff: 'NO' != 'YES'``.
+- Q12 no note when one kind of write decides otherwise: 1 failed, ``DELETE and [] == ['open-1000: ...he other one']``.
+- Q13 the page after ``--all`` leaves out the files put aside: 1 failed, ``assert '**RULE UNSOUND**' in``.
+- Q15 the page does not pass on the other database's stale row: 12 failed, ``assert (1 == 2)``.
 """
 import json
 import math
@@ -35,6 +54,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -96,6 +116,8 @@ BY_HAND = [
     ('c leaves g', 'remove', _u('c', 'member', 'group:g'), {'c': {'T1', 'T2'}}, {'c': {'P1'}}),
     ('a is unblocked', 'remove', _u('a', 'blocked', 'ticket:T3'), {'a': {'T3'}}, {}),
     ('T3 leaves P2', 'remove', _in('T3', 'P2'), _all('T3'), {}),
+    ('an issue in P3, which is open', 'add', _in('T5', 'P3'), _all('T5'), {}),
+    ('P3 closes; d sees T5 as before and is dropped all the same', 'remove', _u('*', 'viewer', 'project:P3'), _all('T5'), _all('P3')),
 ]
 
 
@@ -157,6 +179,71 @@ def test_an_id_that_names_no_node_deletes_every_row_of_the_shape(hand):
     subjects = [('user', p, '...') for p in PEOPLE]
     assert len(hand.dropped(subjects, TICKET)) == len(PEOPLE) and not hand.dropped(subjects, PROJECT)
     hand.store.session.rollback()
+
+
+def _run_by_hand(tmp_path, monkeypatch) -> dict:
+    """The hand-made world through ``run_world``: only the generator is replaced. The result is read back from the file."""
+    monkeypatch.setattr(probe.gen, 'make_world', lambda *a, **kw: SimpleNamespace(index=SimpleNamespace(users=PEOPLE), counts=dict(issues=1)))
+    monkeypatch.setattr(probe.gen, 'generate', lambda w: iter(START))
+    monkeypatch.setattr(probe.gen, 'schema_text', lambda app: SCHEMA)
+    monkeypatch.setattr(probe, 'write_plan', lambda w, live: [(what, 0, [(op, raw)], []) for what, op, raw, *_ in BY_HAND])
+    probe.run_world('open-u40', tmp_path / 'hand.json', tmp_path, rdbms_dsn(), all_kinds=True)
+    return json.loads((tmp_path / 'hand.json').read_text())
+
+
+def _changed_by_hand() -> list[set]:
+    live, out = list(START), []
+    before = _oracle(live, TICKET)
+    for _, op, raw, *_ in BY_HAND:
+        live.append(raw) if op == 'add' else live.remove(raw)
+        now = _oracle(live, TICKET)
+        out.append({p for p in PEOPLE if now[p] != before[p]})
+        before = now
+    return out
+
+
+def test_the_result_file_holds_the_rows_written_out_by_hand(tmp_path, monkeypatch):
+    """Not only the meter: what ``run_world`` writes down for M2 is every deleted row, also of a person whose answer stays."""
+    w, changed = _run_by_hand(tmp_path, monkeypatch), _changed_by_hand()
+    assert w['status'] == 'complete' and [x['kind'] for x in w['writes']] == [row[0] for row in BY_HAND]
+    for x, (what, _, _, tickets, _), who in zip(w['writes'], BY_HAND, changed, strict=True):
+        assert [PEOPLE[i] for i in x['dropped']] == [p for p in PEOPLE if p in tickets], what
+        assert (x['changed'], x['missed']) == (len(who), []), what
+        sizes = sorted(map(len, tickets.values()))
+        assert x['objects_per_row'] == ([sizes[len(sizes) // 2], sizes[-1]] if sizes else [0, 0]), what
+    assert (len(w['writes'][-1]['dropped']), w['writes'][-1]['changed']) == (5, 4)
+
+
+def test_sabotage_a_rule_that_forgets_one_person_is_written_down_as_stale(tmp_path, monkeypatch):
+    """PERMANENT. The meter loses a's row: every write that changed a's answer names a in the file, no other write does, and
+    the page gives no verdict that builds on the rule."""
+    class Forgets(probe.DropMeter):
+        def dropped(self, *a, **kw):
+            return {s: o for s, o in super().dropped(*a, **kw).items() if s[1] != 'a'}
+    monkeypatch.setattr(probe, 'DropMeter', Forgets)
+    w = _run_by_hand(tmp_path, monkeypatch)
+    expected = [sorted({'a'} & who) for who in _changed_by_hand()]
+    assert [x['missed'] for x in w['writes']] == expected and ['a'] in expected and [] in expected
+    assert '**RULE UNSOUND**' in probe.report([w]) and probe.decide(_pair(), [w])['cache'] == 'RULE UNSOUND'
+
+
+def test_the_time_spent_watching_is_not_the_writes(hand, monkeypatch):
+    """A clock that only this test moves: 2 s to log a tuple, 100 s to apply it, 7 s for each note the meter takes."""
+    now, notes, store = [0.0], [], hand.store
+
+    def slow(f, seconds, seen=None):
+        def g(*a, **kw):
+            now[0] += seconds
+            if seen is not None:
+                seen.append(a)
+            return f(*a, **kw)
+        return g
+    monkeypatch.setattr(probe, 'time', SimpleNamespace(perf_counter=lambda: now[0]))
+    monkeypatch.setattr(hand, '_note', slow(hand._note, 7, notes))
+    monkeypatch.setattr(store, 'add_tuple', slow(store.add_tuple, 2))
+    monkeypatch.setattr(store, 'catch_up', slow(store.catch_up, 100))
+    assert hand.write([('add', _in('T3', 'P2'))]) == (2, 100)
+    assert hand.hook_s == 7 * len(notes) and {a[0] is hand.residue for a in notes} == {True, False}, 'both hooks took notes'
 
 
 def test_a_fill_that_is_not_the_indexs_answer_stops_the_run(hand):
@@ -258,7 +345,7 @@ def _world(name, profile, issues, *, fill=.05, seconds=100.0, load=.5, **over):
     """A finished world of 100 people where every write deletes every row. With 100 s writes about 90% of the reads hit at
     a 10% writer share, with 1 s writes about 8%."""
     return dict(name=name, profile=profile, extra=False, status='complete', dialect='sqlite', write_tier='residue', people=100,
-                world=dict(issues=issues), closure_rows=1, build_s=1.0, load=[('starting', load), ('complete', load + 1)],
+                world=dict(issues=issues), closure_rows=1, build_s=1.0, load=[('starting', load), ('M1: median person, paranoia residue', load + 1), ('M2: write 1 of 6', load + 1), ('complete', load + 1)],
                 planned=[(k, 0) for k in probe.ROUTINE],
                 m1=[dict(who=who, person='u', tier=t, visible=1, fill_s=fill, fills=[fill], newest50_s=.1, lookup_s=.1)
                     for who in ('widest', 'median') for t in probe.TIERS],
@@ -267,7 +354,7 @@ def _world(name, profile, issues, *, fill=.05, seconds=100.0, load=.5, **over):
 
 
 def _pair(**kw):
-    return [_world('o', 'open', 1000, **kw), _world('s', 'scoped', 2000)]
+    return [_world('open-1000', 'open', 1000, **kw), _world('scoped-2000', 'scoped', 2000)]
 
 
 def test_the_thresholds_are_the_plans_and_were_fixed_before_a_run():
@@ -286,7 +373,7 @@ def test_the_thresholds_are_the_plans_and_were_fixed_before_a_run():
 ])
 def test_what_each_number_decides(kw, cache, enough):
     got = probe.decide(_pair(**kw))
-    assert (got['cache'], got['enough'], got['judged'], got['skipped']) == (cache, enough, ['o', 's'], [])
+    assert (got['cache'], got['enough'], got['judged'], got['skipped']) == (cache, enough, ['open-1000', 'scoped-2000'], [])
     text_ = probe.report(_pair(**kw))
     assert f'**{cache}**. {probe.MEANING[cache]}' in text_ and f'**{enough}**. {probe.ENOUGH[enough]}' in text_
 
@@ -301,29 +388,100 @@ def test_the_slower_tier_and_the_median_person_count():
     assert got['cache'] == 'DELETE' and any('sees most' in n for n in got['notes'])
 
 
-@pytest.mark.parametrize('spoil, reason', [
-    (lambda w: w.update(status='STOPPED (time box) while M2'), 'STOPPED'),
-    (lambda w: w['writes'].pop(2), 'add_team_member is missing'),
-    (lambda w: w['m1'].pop(), 'M1 is missing'),
-    (lambda w: w['writes'][1].update(missed=['u7']), 'THE DROP RULE IS UNSOUND: add_public_issue 0 changed the answer of u7'),
-    (lambda w: w.update(load=[('starting', 1.6), ('complete', 1.6)]), 'busy'),
-    (lambda w: w.update(load=[('starting', .1), ('complete', 2.6)]), 'busy'),
-    (lambda w: w.update(load=[('starting', None)]), 'unknown'),
+def _stopped(w):
+    """The time box ended the writes after two of them; M1 is whole."""
+    w.update(status='STOPPED (time box) before write 3 of 15', writes=w['writes'][:2])
+    w['load'][-1] = (w['status'], 1.5)
+
+
+BUSY_FROM_THE_START = [('starting', 1.6), ('M1: x', 1.6), ('M2: x', 1.6), ('complete', 1.6)]
+BUSY_IN_M1 = [('starting', .1), ('M1: x', .1), ('M2: x', 2.6), ('complete', 1.0)]
+BUSY_IN_M2 = [('starting', .1), ('M1: x', .1), ('M2: x', .1), ('complete', 2.6)]
+
+
+@pytest.mark.parametrize('smaller', [False, True])
+@pytest.mark.parametrize('spoil, reason, m1_stands', [
+    (_stopped, 'STOPPED', True),
+    (lambda w: w['writes'].pop(2), 'add_team_member is missing', True),
+    (lambda w: w['m1'].pop(), 'M1 is missing', False),
+    (lambda w: w.update(load=BUSY_FROM_THE_START), 'busy', False),
+    (lambda w: w.update(load=BUSY_IN_M1), 'busy', False),
+    (lambda w: w.update(load=BUSY_IN_M2), 'busy', True),
+    (lambda w: w.update(load=[('starting', None)]), 'unknown', False),
 ])
-def test_sabotage_a_world_that_cannot_be_trusted_is_not_judged(spoil, reason):
-    """PERMANENT. The spoiled world is the only open one, so no verdict is left, and the reason is named."""
-    ws = _pair()
+def test_sabotage_a_world_that_cannot_be_trusted_is_not_judged(spoil, reason, m1_stands, smaller):
+    """PERMANENT. The largest open world is spoiled: no verdict is final, whether or not a smaller open world is finished,
+    the reason is named, and so is what is waited for. Its M1 still counts when only the writes are spoiled."""
+    ws = _pair() + [_world('open-200', 'open', 200)] * smaller
     spoil(ws[0])
     got = probe.decide(ws)
-    assert got['cache'] == got['enough'] == 'NOT DECIDED' and got['judged'] == ['s']
-    assert any(x.startswith('o: ') and reason in x for x in got['skipped']), got
+    assert (got['cache'], got['enough']) == ('NOT DECIDED', 'YES' if m1_stands else 'NOT DECIDED')
+    assert got['cache_so_far'] == ('DELETE' if smaller else 'NOT DECIDED')
+    assert got['judged'] == ['open-200'] * smaller + ['scoped-2000']
+    assert got['judged_m1'] == (['open-1000'] if m1_stands else ['open-200'] * smaller) + ['scoped-2000']
+    assert any(x.startswith('open-1000: ') and reason in x for x in got['skipped']), got
+    assert any('cache verdict waits for open-1000' in n for n in got['notes']), got
+    page = probe.report(ws)
+    assert ('not final: DELETE' in page) == smaller and probe.MEANING['DELETE'] not in page
 
 
-def test_the_largest_finished_world_is_judged_and_extra_ones_never():
-    small = _world('small', 'open', 200, fill=.2, seconds=1.0)
+def test_the_largest_world_with_a_whole_m1_says_whether_a_live_answer_is_fast_enough():
+    """Its writes ran into the time box. Its slow fill is the answer, not the fast one of the smaller world."""
+    ws = [_world('open-200', 'open', 200), *_pair(fill=.7, seconds=1.0)]
+    _stopped(ws[1])
+    got = probe.decide(ws)
+    assert (got['cache'], got['enough'], got['judged_m1']) == ('NOT DECIDED', 'NO', ['open-1000', 'scoped-2000'])
+    assert any('open-1000: cold fill 0.700 s' in x for x in got['why'])
+
+
+@pytest.mark.parametrize('where', ['largest', 'stopped', 'busy', 'smaller', 'extra', 'other database'])
+@pytest.mark.parametrize('kw', [dict(), dict(fill=.2, seconds=1.0)])
+def test_sabotage_one_stale_row_anywhere_leaves_no_cache_verdict(where, kw):
+    """PERMANENT. Both forms of the cache trust the rule, so neither is allowed, and every page says which write it was."""
+    ws = [*_pair(**kw), _world('open-200', 'open', 200), _world('extra-team', 'team', 300, extra=True)]
+    other = [dict(w, dialect='postgresql') for w in _pair(**kw)]
+    assert probe.decide(ws, ws + other)['cache'] == ('KEEP AND RECHECK' if kw else 'DELETE')
+    bad = {'smaller': ws[2], 'extra': ws[3], 'other database': other[1]}.get(where, ws[0])
+    bad['writes'][1]['missed'] = ['u7']
+    if where == 'stopped':
+        _stopped(bad)
+    if where == 'busy':
+        bad['load'] = BUSY_FROM_THE_START
+    got = probe.decide(ws, ws + other)
+    assert got['cache'] == 'RULE UNSOUND'
+    assert got['stale'] == [f'{bad["name"]}, {bad["dialect"]}: THE DROP RULE IS UNSOUND: add_public_issue 0 changed the answer of u7 '
+                            'and kept the row']
+    page = probe.report(ws + other)
+    assert page.count('**RULE UNSOUND**') == 2 and not any(probe.MEANING[x] in page for x in ('DELETE', 'KEEP AND RECHECK'))
+
+
+def test_only_the_largest_worlds_give_a_final_verdict_and_extra_ones_none():
+    small = _world('open-200', 'open', 200, fill=.2, seconds=1.0)
+    assert probe.LARGEST == {'open': 'open-1000', 'scoped': 'scoped-2000'}
     assert probe.decide([small, *_pair()])['cache'] == 'DELETE'
-    assert probe.decide([small, _world('o', 'open', 1000, status='building'), _pair()[1]])['cache'] == 'KEEP AND RECHECK'
+    for ws in ([small, _pair()[1]], [small, _world('open-1000', 'open', 1000, status='building'), _pair()[1]]):    # one not even begun
+        got = probe.decide(ws)
+        assert (got['cache'], got['cache_so_far']) == ('NOT DECIDED', 'KEEP AND RECHECK')
+    got = probe.decide(_pair(fill=.51, seconds=1.0)[:1])                # one profile that flips is enough
+    assert (got['cache'], got['enough']) == ('KEEP AND RECHECK', 'NO')
     assert probe.decide([small | dict(extra=True, world=dict(issues=9999)), *_pair()]) == probe.decide(_pair())
+
+
+def test_an_unfinished_file_put_aside_does_not_hide_the_finished_one():
+    """``--report DIR/*.json`` reads both."""
+    aside = _world('open-1000', 'open', 1000, fill=.7)
+    _stopped(aside)
+    got = probe.decide([aside, *_pair()])
+    assert (got['cache'], got['enough']) == ('DELETE', 'YES')
+
+
+def test_a_verdict_that_hangs_on_one_kind_of_write_says_so():
+    ws = _pair(fill=.2)                                                 # 100 s writes: about 90%
+    ws[0]['writes'][0]['seconds'] = 1.0
+    got = probe.decide(ws)
+    assert got['cache'] == 'DELETE' and [n for n in got['notes'] if ' alone ' in n] == [
+        'open-1000: with add_ordinary_issue alone (7%) the answer is the other one']
+    assert any('one kind of write alone: from 7% (add_ordinary_issue) to ' in x for x in got['why'])
 
 
 def test_a_verdict_that_hangs_on_how_often_people_search_says_so():
@@ -336,7 +494,7 @@ def test_a_kind_a_world_does_not_have_is_not_missing():
     ws = _pair()
     ws[0]['planned'] = [(k, 0) for k in probe.ROUTINE if k != 'add_public_issue']
     ws[0]['writes'] = [x for x in ws[0]['writes'] if x['kind'] != 'add_public_issue']
-    assert probe.decide(ws)['judged'] == ['o', 's']
+    assert probe.decide(ws)['judged'] == ['open-1000', 'scoped-2000']
 
 
 def test_every_kind_weighs_the_same_and_every_target_is_used():
@@ -415,3 +573,15 @@ def test_all_keeps_finished_worlds_and_puts_unfinished_ones_aside(tmp_path):
         assert not _schemas(dsn)
     with pytest.raises(SystemExit, match='use another --outdir'):
         probe.run_all(['scoped-u40'], tmp_path, None if dsn else 'postgresql://nowhere/x', 1, 1, 0)
+
+
+def test_the_page_after_all_covers_the_files_put_aside(tmp_path, monkeypatch, capsys):
+    """A stale row that a stopped run saw is still on the page after the world was run again and finished."""
+    aside = _world('open-1000', 'open', 1000)
+    _stopped(aside)
+    aside['writes'][1]['missed'] = ['u7']
+    for name, w in (('open-1000.partial-1', aside), *((w['name'], w) for w in _pair())):
+        (tmp_path / f'{name}.json').write_text(json.dumps(w))
+    monkeypatch.delenv('TK335_DSN', raising=False)
+    assert probe.main(['--all', '--worlds', 'open-1000', 'scoped-2000', '--outdir', str(tmp_path)]) == 0      # both kept: nothing runs
+    assert '**RULE UNSOUND**' in capsys.readouterr().out

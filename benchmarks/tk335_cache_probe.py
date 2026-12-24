@@ -15,7 +15,8 @@ timed there, and it must be exactly the answer read off the index tables, or the
 **M2, what a write costs the cache.** Every person has a cached row. Each write goes through ``Store.catch_up`` (one
 write, one index transaction); the two places where the cache would hook in are watched, and section 3.3's rule says
 which rows they would delete. All answers before and after are compared: a changed answer whose row the rule would have
-kept is a stale row, and voids the run. The time the watching takes is subtracted from the write's.
+kept is a stale row. One stale row, in any world on either database, finished or not, leaves no cache verdict but
+``RULE UNSOUND``: keeping the bitmap and rechecking uses the same rule to know what changed. The time the watching takes is subtracted from the write's.
 
 **The hit rate** is worked out from the measured write times and deleted rows (``hit_rate``), not from live readers:
 one writer busy a given share of the time, people searching at random moments, the rules of section 3.4. A read is a
@@ -32,8 +33,10 @@ person, so a real hit rate can only be lower.
   A scoped world has no project that everyone sees, so there that kind does not exist.
 - One write is all tuples of an issue in one ``catch_up``, as in the TK-314 bench. A store in the default ``sync`` mode takes one
   transaction per tuple, so it would delete at least as many rows. Writes run at paranoia ``residue``.
-- "Cold fill" in the M2 rule is the median person's, at the slower of the two tiers. The largest finished world of each
-  profile is judged, and one that flips is enough.
+- "Cold fill" in the M2 rule is the median person's, at the slower of the two tiers. The largest world of each profile
+  decides, and one that flips is enough. While it is not finished the verdict is ``NOT DECIDED``, with what the largest
+  finished world says so far beside it. M1 does not need the writes: "is a live answer fast enough" uses a world whose
+  M1 is complete on a quiet machine, even if its writes were stopped.
 
 **The full run** (an idle machine, 1-minute load under 1.5, nothing else running). The numbers come from
 docs/tk314-scale-results-2026-12-06.md (another machine, SQLite), so they are estimates:
@@ -50,7 +53,9 @@ docs/tk314-scale-results-2026-12-06.md (another machine, SQLite), so they are es
   So 1.5 to 4 hours is likely, PostgreSQL the longer. No write starts after ``--limit-s`` (2 hours a world), and a world is
   killed at 1.5 times that, so 15 hours is the most.
 - The result of a world is rewritten after every step, so a killed run keeps every finished step. Running ``--all`` again skips
-  finished worlds and keeps an unfinished file as ``NAME.partial-N.json``.
+  finished worlds and keeps an unfinished file as ``NAME.partial-N.json``; its page covers every file in the directory, those too.
+- A large world stopped by the time box leaves the cache verdict open. Run that world again with a longer one, for example
+  ``--all --worlds open-1000 --limit-s 21600`` and the same ``--outdir``; it starts from the beginning.
 """
 from __future__ import annotations
 
@@ -114,6 +119,7 @@ EXTRA_WORLDS: dict[str, tuple] = {
     'open-u40': ('open', 1e-5, 40, None),
     'scoped-u40': ('scoped', 1e-5, 40, None),
 }
+LARGEST = {profile: name for name, (profile, *_) in WORLDS.items()}         # a verdict is final only on these
 DEFAULT_RUN = ('open-200', 'scoped-200', 'extra-team', 'open-1000', 'scoped-2000')
 
 APP = MetaData()
@@ -483,8 +489,33 @@ def hits(world: dict, share: float = SHARE, every_s: float = SEARCH_EVERY_S, kin
     return hit_rate(writes, world['people'], share, every_s, fill) if writes and fill is not None else None
 
 
+def _busy(load: list) -> list[str]:
+    loads = [x for _, x in load]
+    if any(x is None for x in loads):
+        return ['the machine load is unknown']
+    if loads and (loads[0] > MAX_LOAD or max(loads) > MAX_LOAD + 1):
+        return [f'the machine was busy (load {loads[0]} at the start, up to {max(loads)})']
+    return []
+
+
+def unusable_m1(world: dict) -> list[str]:
+    """Why this world's M1 cannot be judged. What happened after M1, a time box or a stale row, does not matter to it."""
+    if fill_of(world) is None:
+        return ['M1 is missing']
+    last = max((i for i, (status, _) in enumerate(world['load']) if status.startswith('M1:')), default=len(world['load']))
+    return _busy(world['load'][:last + 2])          # the step after the last M1 step was logged when that one ended
+
+
+def stale_row(world: dict) -> str | None:
+    """The first write whose changed answer the drop rule would have kept. True of the rule whatever the load or the status."""
+    for x in world['writes']:
+        if x['missed']:
+            return f'THE DROP RULE IS UNSOUND: {x["kind"]} {x["target"]} changed the answer of {x["missed"][0]} and kept the row'
+    return None
+
+
 def unusable(world: dict) -> list[str]:
-    """Why this world cannot be judged; empty when it can."""
+    """Why this world's M2 cannot be judged; empty when all of the world can."""
     why = []
     if world['status'] != 'complete':
         why.append(world['status'])
@@ -494,56 +525,78 @@ def unusable(world: dict) -> list[str]:
             why.append(f'{kind} is missing')
     if fill_of(world) is None:
         why.append('M1 is missing')
-    stale = [x for x in world['writes'] if x['missed']]
-    if stale:
-        why.append(f'THE DROP RULE IS UNSOUND: {stale[0]["kind"]} {stale[0]["target"]} changed the answer of '
-                   f'{stale[0]["missed"][0]} and kept the row')
-    loads = [x for _, x in world['load']]
-    if any(x is None for x in loads):
-        why.append('the machine load is unknown')
-    elif loads and (loads[0] > MAX_LOAD or max(loads) > MAX_LOAD + 1):
-        why.append(f'the machine was busy (load {loads[0]} at the start, up to {max(loads)})')
-    return why
+    if stale := stale_row(world):
+        why.append(stale)
+    return why + _busy(world['load'])
 
 
-def decide(worlds: list) -> dict:
-    """The M-G row of the build plan and the M1 row of I-plan section 6, for worlds of ONE database."""
+def _verdict(largest: dict, bad, yes: str, no: str) -> tuple[str, str | None]:
+    """``(verdict, what it is so far)`` for ``{profile: largest judged world}``: ``bad`` in one profile is enough for ``no``,
+    ``yes`` needs both, and only a world in ``LARGEST`` counts. The second part is None when the first is final."""
+    def on(worlds: dict) -> str:
+        return no if any(map(bad, worlds.values())) else yes if len(worlds) == len(LARGEST) else 'NOT DECIDED'
+    final = on({p: w for p, w in largest.items() if w['name'] == LARGEST[p]})
+    return final, on(largest) if final == 'NOT DECIDED' else None
+
+
+def decide(worlds: list, every_run: list = ()) -> dict:
+    """The M-G row of the build plan and the M1 row of I-plan section 6, for worlds of ONE database. A stale row in any of
+    ``every_run`` (the other database, the smoke tests) counts as well: the rule is the same everywhere."""
     named = [w for w in worlds if not w['extra']]
     skipped = [f'{w["name"]}: {reason}' for w in named for reason in unusable(w)]
-    judged = {}
-    for profile in ('open', 'scoped'):
-        fit = [w for w in named if w['profile'] == profile and not unusable(w)]
-        if fit:
-            judged[profile] = max(fit, key=lambda w: w['world']['issues'])
-    why, notes, flips, slow = [], [], False, False
-    for w in judged.values():
-        fill, hit, wide = fill_of(w), hits(w), fill_of(w, 'widest')
-        flip = hit < MIN_HIT and fill > FILL_FLIPS
-        flips, slow = flips or flip, slow or fill > FILL_MAX
+    stale = list(dict.fromkeys(f'{w["name"]}, {w["dialect"]}: {x}' for w in [*worlds, *every_run] if (x := stale_row(w))))
+
+    def largest(reasons) -> dict:
+        out = {}
+        for profile in LARGEST:
+            fit = [w for w in named if w['profile'] == profile and not reasons(w)]
+            if fit:
+                out[profile] = max(fit, key=lambda w: (w['world']['issues'], w['status'] == 'complete'))
+        return out
+
+    def flips(w: dict, **kw) -> bool:
+        return hits(w, **kw) < MIN_HIT and fill_of(w) > FILL_FLIPS
+    m1, m2 = largest(unusable_m1), largest(unusable)
+    enough, enough_so_far = _verdict(m1, lambda w: fill_of(w) > FILL_MAX, 'YES', 'NO')
+    cache, cache_so_far = _verdict(m2, flips, 'DELETE', 'KEEP AND RECHECK')
+    if stale:
+        cache, cache_so_far = 'RULE UNSOUND', None
+    why = [f'{w["name"]}: cold fill {fill_of(w):.3f} s for the median person (too slow over {FILL_MAX:g} s)' for w in m1.values()]
+    notes = [f'the {what} waits for {name}, which has no result that can be judged' for what, got, verdict in
+             (('answer on live reads', m1, enough), ('cache verdict', m2, cache)) if verdict == 'NOT DECIDED'
+             for profile, name in LARGEST.items() if profile not in got or got[profile]['name'] != name]
+    for w in m2.values():
+        fill, hit, wide, flip = fill_of(w), hits(w), fill_of(w, 'widest'), flips(w)
+        alone = {k: hits(w, kinds=(k,)) for k in ROUTINE if any(x['kind'] == k for x in w['writes'])}
+        low, high = min(alone, key=alone.get), max(alone, key=alone.get)
         why.append(f'{w["name"]}: hit rate {hit:.0%} at a {SHARE:.0%} writer share (flips under {MIN_HIT:.0%}), cold fill '
-                   f'{fill:.3f} s for the median person (flips over {FILL_FLIPS:g} s)')
+                   f'{fill:.3f} s for the median person (flips over {FILL_FLIPS:g} s); one kind of write alone: from '
+                   f'{alone[low]:.0%} ({low}) to {alone[high]:.0%} ({high})')
         if not flip and hit < MIN_HIT and wide > FILL_FLIPS:
             notes.append(f'{w["name"]}: the person who sees most ({wide:.3f} s) would flip it')
         for every in SEARCHES:
-            if (hits(w, every_s=every) < MIN_HIT and fill > FILL_FLIPS) != flip:
+            if flips(w, every_s=every) != flip:
                 notes.append(f'{w["name"]}: with a search every {every:g} s the answer is the other one')
-    both = len(judged) == 2
-    return dict(cache='KEEP AND RECHECK' if flips else 'DELETE' if both else 'NOT DECIDED',
-                enough='NO' if slow else 'YES' if both else 'NOT DECIDED',
-                judged=[w['name'] for w in judged.values()], why=why, notes=notes, skipped=skipped)
+        for kind in alone:
+            if flips(w, kinds=(kind,)) != flip:
+                notes.append(f'{w["name"]}: with {kind} alone ({alone[kind]:.0%}) the answer is the other one')
+    return dict(cache=cache, cache_so_far=cache_so_far, enough=enough, enough_so_far=enough_so_far, stale=stale,
+                judged=[w['name'] for w in m2.values()], judged_m1=[w['name'] for w in m1.values()], why=why, notes=notes, skipped=skipped)
 
 
 MEANING = {
+    'RULE UNSOUND': 'build neither form of the cache on this rule: a write changed an answer and section 3.3 kept its row, which '
+                    'could be a stale ALLOW; correct the rule in the I-plan and run everything again',
     'KEEP AND RECHECK': 'G3 and G4 build "keep the bitmap, recheck changed objects" instead of delete; correct the I-plan and '
                         'attack it again first',
     'DELETE': 'G3 and G4 build the delete rule as designed (D3 stands)',
-    'NOT DECIDED': 'G3 waits: finish the worlds listed below on an idle machine',
+    'NOT DECIDED': 'G3 waits: finish the worlds named below on an idle machine',
 }
 ENOUGH = {
     'NO': f'over {FILL_MAX:g} s for the median person: the cache alone does not meet DEC-42, so build the D3 runner-up or serve '
           'this from the bitmap engine',
     'YES': f'at most {FILL_MAX:g} s for the median person: a miss answered live is within DEC-42',
-    'NOT DECIDED': 'not measured in both profiles yet',
+    'NOT DECIDED': 'the largest world of each profile has no M1 yet',
 }
 
 
@@ -589,11 +642,17 @@ def report(worlds: list) -> str:
         out.append(f'| {w["name"]} | {w["dialect"]} | routine mix | break-even at {SHARE:.0%}: '
                    + ('never' if even is None else 'always over 50%' if even == float('inf') else f'{even:.3g} s') + ' |' + ' |' * len(SHARES))
     for dialect in dict.fromkeys(w['dialect'] for w in worlds):
-        d = decide([w for w in worlds if w['dialect'] == dialect])
-        out += ['', f'**What the numbers decide, {dialect}** (judged on {", ".join(d["judged"]) or "nothing"})', '',
-                f'- M1 AND M2, hit rate at a {SHARE:.0%} writer share and cold fill: **{d["cache"]}**. {MEANING[d["cache"]]}.',
-                f'- M1, is a live answer fast enough: **{d["enough"]}**. {ENOUGH[d["enough"]]}.']
-        out += [f'- {x}' for x in d['why']] + [f'- NOTE {x}' for x in d['notes']] + [f'- NOT JUDGED {x}' for x in d['skipped']]
+        d = decide([w for w in worlds if w['dialect'] == dialect], worlds)
+
+        def so_far(x: str | None) -> str:
+            return '' if x in (None, 'NOT DECIDED') else f' So far, on smaller worlds or one profile, not final: {x}.'
+        out += ['', f'**What the numbers decide, {dialect}** (M1 judged on {", ".join(d["judged_m1"]) or "nothing"}; M2 on '
+                f'{", ".join(d["judged"]) or "nothing"})', '',
+                f'- M1 AND M2, hit rate at a {SHARE:.0%} writer share and cold fill: **{d["cache"]}**. {MEANING[d["cache"]]}.'
+                + so_far(d['cache_so_far']),
+                f'- M1, is a live answer fast enough: **{d["enough"]}**. {ENOUGH[d["enough"]]}.' + so_far(d['enough_so_far'])]
+        out += [f'- STALE {x}' for x in d['stale']] + [f'- {x}' for x in d['why']] + [f'- NOTE {x}' for x in d['notes']]
+        out += [f'- M2 NOT JUDGED {x}' for x in d['skipped']]
     return '\n'.join(out)
 
 
@@ -704,7 +763,9 @@ def main(argv=None) -> int:
             ap.error('--all needs --outdir')
         if a.all_kinds or a.write_tier != 'residue':
             ap.error('--all-kinds and --write-tier go with --world')
-        print(report(run_all(a.worlds or DEFAULT_RUN, a.outdir.resolve(), a.dsn, a.limit_s, a.rss_cap_mb, a.free_floor_gb)))
+        run_all(a.worlds or DEFAULT_RUN, a.outdir.resolve(), a.dsn, a.limit_s, a.rss_cap_mb, a.free_floor_gb)
+        # Every file there, the ones put aside too: a stale row an earlier run saw must not drop out of the verdict.
+        print(report([json.loads(p.read_text()) for p in sorted(a.outdir.glob('*.json'))]))
     elif a.world:
         if not a.out:
             ap.error('--world needs --out')
