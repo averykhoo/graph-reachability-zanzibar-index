@@ -12,6 +12,10 @@ P5 validation matrix (spec §7): the artifact that pins "same semantics".
 
 Runs under both SetOps implementations, which must be indistinguishable.
 
+The bitmap store (``BitmapBackend``, TK-332 stage E5, 2026-12-24) is in all of them, also under
+both SetOps: a fifth evaluator with its own admission, on a SQLite file, where each read has a
+snapshot of its own.
+
 Sabotage record (TK-309, 2026-12-07; this module claims AC-1 of docs/criteria.md). Mutant, in
 process (a pytest plugin, no source file edited): the set engine alone parses a copy of the
 schema in which every `but not <computed relation>` subtrahend is an empty union, so no
@@ -29,17 +33,22 @@ import random
 from types import EllipsisType
 
 import pytest
+from sqlalchemy import delete
 from sqlmodel import Session, SQLModel, create_engine
 
 from zanzibar import UndeclaredTypeOrRelation
+from zanzibar.bitmapengine.models import BmObj
 from zanzibar.schema import AdmissionRejected
+from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
 from tests.oracle import Oracle, OracleTuple
+from tests.parity import ParityEngine, _BitmapSide
 from tests.wildcard_helpers import (make_wildcard_index, assert_wildcard_invariants,
                                     record_middle_syncs)
 from zanzibar.setengine import SetEngine, PySets, RoaringSets, ALL_SETOPS
+from zanzibar.store.bitmap import BitmapStore
 from tests.test_wildcard_property import (_candidate_raw_tuples, _query_grid,
                                           OBJECT_WC, CROSSABLE_WC,
                                           _crossable_raw_tuples,
@@ -141,6 +150,22 @@ class SetBackend:
         self.session.close()
 
 
+class BitmapBackend(_BitmapSide):
+    """The bitmap store on a SQLite file. ``ask`` reads a whole grid with ``check_many``, and a
+    random tenth of it again with ``check`` (one query, one snapshot); ``post_op`` audits."""
+
+    def __init__(self, schema, object_wc, ops):
+        super().__init__(schema, object_wc, ops, file=True)
+        self._rng = random.Random(0)
+
+    def ask(self, grid) -> dict:
+        answers = dict(zip(grid, self.check_many(grid), strict=True))
+        for q in self._rng.sample(grid, max(1, len(grid) // 10)):
+            got = self.check(q)
+            assert got == answers[q], f'{self.name} q={q} check={got} check_many={answers[q]}'
+        return answers
+
+
 class OracleBackend:
     """The oracle has no write state; it re-reads `present` each grid comparison."""
     name = 'oracle'
@@ -230,7 +255,8 @@ def test_matrix_4way_union_wildcard(load_fga_schema, seed):
     set_py = SetBackend(schema, OBJECT_WC, PySets)
     set_backends = [set_py] + ([SetBackend(schema, OBJECT_WC, RoaringSets)] if RoaringSets else [])
     oracle = OracleBackend(schema)
-    mb = MultiBackend([graph, connected] + set_backends, decider=graph)
+    bitmaps = [BitmapBackend(schema, OBJECT_WC, ops) for ops in ALL_SETOPS]
+    mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
 
     pool = _candidate_raw_tuples()
     grid = _query_grid()
@@ -251,8 +277,10 @@ def test_matrix_4way_union_wildcard(load_fga_schema, seed):
 
         oracle.bind(present)
         all_backends = [graph, connected, oracle] + set_backends
+        asked = [(b.name, b.ask(grid)) for b in bitmaps]
         for q in grid:
             answers = {b.name: b.check(q) for b in all_backends}
+            answers.update((name, got[q]) for name, got in asked)
             if len(set(answers.values())) != 1:
                 pytest.fail(f'check disagreement seed={seed} q={q}: {answers}\n'
                             + '\n'.join(f'  {o} {r}' for o, r in history))
@@ -266,7 +294,7 @@ def test_matrix_4way_union_wildcard(load_fga_schema, seed):
         f'only {len(history)}/14 ops were accepted (seed={seed}) -- the '
         f'differential largely compared the empty store')
 
-    for b in [graph, connected] + set_backends:
+    for b in [graph, connected] + set_backends + bitmaps:
         b.close()
 
 
@@ -337,7 +365,8 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
     set_backends = [SetBackend(schema, frozenset(), PySets)] \
         + ([SetBackend(schema, frozenset(), RoaringSets)] if RoaringSets else [])
     oracle = OracleBackend(schema)
-    mb = MultiBackend([graph, connected] + set_backends, decider=graph)
+    bitmaps = [BitmapBackend(schema, frozenset(), ops) for ops in ALL_SETOPS]
+    mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
 
     pool = _boolean_pool()
     # BL-2: leaf predicates enter target position, derived from the compile.
@@ -346,6 +375,7 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
     assert graph.ruleset.compiled is not None and graph.ruleset.compiled.leaf_families, \
         'boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous'
     grid = _boolean_grid(graph.ruleset.compiled.leaf_families)
+    declared = [q for q in grid if (q[4], q[3]) not in graph.ruleset.compiled.leaf_families]
     rng = random.Random(seed)
     present, history = set(), []
 
@@ -363,16 +393,18 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
 
         oracle.bind(present)
         all_backends = [graph, connected, oracle] + set_backends
+        asked = [(b.name, b.ask(declared)) for b in bitmaps]
         for q in grid:
             if (q[4], q[3]) in graph.ruleset.compiled.leaf_families:
                 # TK185 step 4 (DEC-16, owner 2026-11-01): a leaf target is undeclared, so
-                # Store (connected) and the set engines REFUSE it, identically; the graph
-                # index stays lenient and must still answer as the oracle (the BL-2 fence).
-                refusals = {_refusal(b, q) for b in [connected] + set_backends}
+                # Store (connected), the set engines and the bitmaps REFUSE it, identically; the
+                # graph index stays lenient and must still answer as the oracle (the BL-2 fence).
+                refusals = {_refusal(b, q) for b in [connected] + set_backends + bitmaps}
                 assert len(refusals) == 1, (q, refusals)
                 answers = {b.name: b.check(q) for b in (graph, oracle)}
             else:
                 answers = {b.name: b.check(q) for b in all_backends}
+                answers.update((name, got[q]) for name, got in asked)
             if len(set(answers.values())) != 1:
                 pytest.fail(f'boolean check disagreement seed={seed} q={q}: {answers}\n'
                             + '\n'.join(f'  {o} {r}' for o, r in history))
@@ -385,7 +417,7 @@ def test_matrix_4way_boolean(load_fga_schema, seed):
         f'only {len(history)}/16 ops were accepted (seed={seed}) -- the boolean '
         f'differential largely compared the empty store')
 
-    for b in [graph, connected] + set_backends:
+    for b in [graph, connected] + set_backends + bitmaps:
         b.close()
 
 
@@ -433,7 +465,8 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
     set_backends = [SetBackend(schema, CROSSABLE_WC, PySets)] \
         + ([SetBackend(schema, CROSSABLE_WC, RoaringSets)] if RoaringSets else [])
     oracle = OracleBackend(schema)
-    mb = MultiBackend([graph, connected] + set_backends, decider=graph)
+    bitmaps = [BitmapBackend(schema, CROSSABLE_WC, ops) for ops in ALL_SETOPS]
+    mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
 
     pool = _crossable_raw_tuples()
     grid = _crossable_query_grid()
@@ -457,8 +490,10 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
 
             oracle.bind(present)
             all_backends = [graph, connected, oracle] + set_backends
+            asked = [(b.name, b.ask(grid)) for b in bitmaps]
             for q in grid:
                 answers = {b.name: b.check(q) for b in all_backends}
+                answers.update((name, got[q]) for name, got in asked)
                 if len(set(answers.values())) != 1:
                     pytest.fail(f'crossable check disagreement seed={seed} q={q}: '
                                 f'{answers}\n'
@@ -470,7 +505,7 @@ def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
         f'differential largely compared the empty store')
     assert_remove_path_reached(rec, f'crossable matrix arm (seed={seed})')
 
-    for b in [graph, connected] + set_backends:
+    for b in [graph, connected] + set_backends + bitmaps:
         b.close()
 
 # ---------------------------------------------------------------------------
@@ -551,8 +586,8 @@ def _demorgan_pool(schema_text):
                                      'star_admitting_intersection.fga'])
 @pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
 def test_demorgan_oracle_equals_setengine_equals_graph(load_fga_schema, fixture, ops):
-    """The operational De Morgan check, 3 evaluators since the P7 flip: oracle, set
-    engine, and the graph backend agree pointwise on every relation over randomized
+    """The operational De Morgan check, 4 evaluators since TK-332: oracle, set engine, the
+    graph backend and the bitmap store agree pointwise on every relation over randomized
     tuple sets."""
     schema = load_fga_schema(fixture)
     pool = _demorgan_pool(schema)
@@ -574,24 +609,124 @@ def test_demorgan_oracle_equals_setengine_equals_graph(load_fga_schema, fixture,
         session = _fresh_session()
         se = SetEngine(session, f't{trial}', schema, ops=ops)
         graph = GraphBackend(schema)
+        bitmap = BitmapBackend(schema, frozenset(), ops)
         for raw in sorted(present):
             try:
                 se.add_tuple(*raw)
             except AdmissionRejected:
                 present.discard(raw)
+                assert not bitmap.apply(raw, 'add'), f'only the bitmap store took {raw}'
                 continue
+            assert bitmap.apply(raw, 'add'), f'the bitmap store refused {raw}'
             assert graph.apply(raw, 'add'), f'graph rejected what the set engine took: {raw}'
         session.commit()
         graph.post_op()
+        bitmap.post_op()
         oracle = Oracle(schema, [OracleTuple(*r) for r in present])
 
+        objects = ['dc1', 'ghost', '*', 'r1', 'c1', 'at1']
+        asked = bitmap.ask([(*subject, rel, ot, on) for (ot, rel) in rels
+                            for subject in subjects for on in objects])
         for (ot, rel) in rels:
             for (sp, st, sn) in subjects:
-                for on in ['dc1', 'ghost', '*', 'r1', 'c1', 'at1']:
+                for on in objects:
                     q = (sp, st, sn, rel, ot, on)
                     got, exp, g = se.check(*q), oracle.check(*q), graph.check(q)
-                    assert got == exp == g, \
+                    bm = asked[q]
+                    assert got == exp == g == bm, \
                         f'{fixture} {ops.name} q={q} set={got} oracle={exp} graph={g} ' \
-                        f'present={sorted(present)}'
+                        f'bitmap={bm} present={sorted(present)}'
         graph.close()
+        bitmap.close()
         session.close()
+
+
+# ---------------------------------------------------------------------------
+# The bitmap side is really in the nets (TK-332 stage E5)
+# ---------------------------------------------------------------------------
+
+#: ``user:*`` may view ``doc:d1`` and ``u1`` is blocked there.
+_STAR_MINUS_U1 = [('...', 'user', '*', 'public', 'doc', 'd1'),
+                  ('...', 'user', 'u1', 'blocked', 'doc', 'd1')]
+_U1_VIEWS_D1 = ('...', 'user', 'u1', 'viewer', 'doc', 'd1')
+
+
+def _lose_the_block(side: _BitmapSide) -> None:
+    """Delete the stored bitmap that says who is blocked on ``doc:d1``: a stale ALLOW. The
+    tuple, the log and the header stay as they are."""
+    row = BmObj.__table__
+    gone = side.session.execute(delete(row).where(row.c.relation == 'blocked'))
+    assert gone.rowcount == 1
+    side.session.commit()
+
+
+def test_the_parity_grid_reads_the_stored_bitmaps(load_fga_schema, monkeypatch):
+    """A corrupt bitmap row turns ``ParityEngine``'s GRID red, with ``BitmapStore.verify`` off,
+    through ``check_many`` and through ``check``. ``verify`` alone would go red too and would
+    say nothing about the wiring.
+
+    Sabotage of the wiring (2026-12-24): ``_BitmapSide.check`` / ``check_many`` answer from a set
+    engine given the same writes. ``3 failed``, this test and the two below::
+
+        Failed: DID NOT RAISE AssertionError
+        AssertionError: assert {('...', 'use... 'd1'): False} == {('...', 'use..., 'd1'): True}
+
+    Sabotage of the bitmap store, ``verify`` OFF throughout, one mutant at a time, each module with
+    ``-x --hypothesis-seed=1`` and without these three tests (unmutated: green). First red of
+    test_matrix.py (M) and test_hypothesis.py (H); test_lookup_oracle.py has its own record::
+
+        ``but not`` subtracts nothing in ``check``
+          M  AssertionError: demorgans_law_2.fga py q=('...', 'user', 'a', 'missing_user', 'attr',
+             'at1') set=False oracle=False graph=False bitmap=True ...
+          H  check parity broken after add ('...', 'user', 'u1', 'r0', 'doc', 'd1'): q=('...',
+             'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=True oracle=False
+        an object forgets what is granted on ``T:*``
+          M  Failed: check disagreement seed=0 q=('member', 'group', 'g1', 'viewer', 'folder', 'f1'):
+             {'graph': True, ... 'bitmap:py': False, 'bitmap:roaring': False}
+        admission looks for no cycle
+          M  accept/reject disagreement on add ('member', 'group', 'g2', 'member', 'group', 'g1'):
+             {'graph': False, ... 'bitmap:py': True, 'bitmap:roaring': True}
+          H  accept/reject disagreement on add ('member', 'group', '*', 'member', 'group', 'g1'): ...
+        a removal leaves the object side's bit (a stale ALLOW)
+          M  Failed: check disagreement seed=0 q=('...', 'user', 'u1', 'viewer', 'folder', 'f1'):
+             {'graph': False, ... 'bitmap:py': True, 'bitmap:roaring': True}
+        ``check_many`` answers in the wrong order
+          M  AssertionError: bitmap:py q=('viewer', 'folder', 'f1', 'viewer', 'folder', 'f1')
+             check=True check_many=False
+
+    LIMIT: the three seeds of ``test_matrix_4way_boolean`` stayed green under the first one."""
+    pe = ParityEngine(load_fga_schema('boolean_wildcards.fga'))
+    try:
+        for raw in _STAR_MINUS_U1:
+            assert pe.add_tuple(*raw)
+        pe._assert_grid_parity('control', last=_U1_VIEWS_D1)
+        monkeypatch.setattr(BitmapStore, 'verify', lambda _self: 0)
+        _lose_the_block(pe.bitmap)
+        with pytest.raises(AssertionError, match=r'bitmap:roaring check_many='):
+            pe._assert_grid_parity('the block is lost')
+        # The batch right again: the single checks have to find it.
+        oracle = pe._oracle()
+        monkeypatch.setattr(pe.bitmap, 'check_many', lambda qs: [oracle.check(*q) for q in qs])
+        with pytest.raises(AssertionError, match=r'bitmap:roaring=(True|False) oracle='):
+            pe._assert_grid_parity('the block is lost', last=_U1_VIEWS_D1)
+        with pytest.raises(AssertionError, match=r"check disagreement .*'bitmap:roaring': True"):
+            pe.check(*_U1_VIEWS_D1)
+    finally:
+        pe.close()
+
+
+@pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
+def test_the_matrix_backend_reads_the_stored_bitmaps(load_fga_schema, ops):
+    """The same for this module's own backend; and its audit is not a no-op."""
+    b = BitmapBackend(load_fga_schema('boolean_wildcards.fga'), frozenset(), ops)
+    try:
+        for raw in _STAR_MINUS_U1:
+            assert b.apply(raw, 'add')
+        b.post_op()
+        assert b.ask([_U1_VIEWS_D1]) == {_U1_VIEWS_D1: False}
+        _lose_the_block(b)
+        assert b.ask([_U1_VIEWS_D1]) == {_U1_VIEWS_D1: True}
+        with pytest.raises(InvariantViolation):
+            b.post_op()
+    finally:
+        b.close()

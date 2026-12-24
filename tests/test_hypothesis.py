@@ -15,6 +15,11 @@ Property layer (stateless):
   * boundary: self-referential wildcard tuples (rejected shape and the accepted
     object-star self-containment) -- accept/reject parity + I12.
 
+The add-then-remove and permutation properties run on the bitmap store too (TK-332 stage E5,
+2026-12-24): the same rows after a removal, the same ANSWERS after another order (its ordinals
+follow the order of first mention, so its rows may differ). The stateful machines have it through
+ParityEngine, and rebuild it with the set engines.
+
 Stateful layer: a RuleBasedStateMachine drawing weighted add/remove/check ops against
 a ParityEngine over a GENERATED stratifiable schema; every accepted op already runs
 unanimity + I12 + full-grid oracle parity + paranoia + the graph's I9 audit inside
@@ -44,8 +49,10 @@ import warnings
 import pytest
 from hypothesis import assume, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, rule
+from sqlalchemy import select
 
 from zanzibar.schema import AdmissionRejected
+from zanzibar.bitmapengine.models import BmEntity, BmObj, BmStore, BmSubj
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
@@ -56,7 +63,7 @@ from zanzibar.schema import (Computed, CyclicDerivedDependency, Direct,
                                parse_openfga_schema, parse_schema_ast,
                                unparse_schema_ast)
 from zanzibar.setengine import SetEngine
-from tests.parity import ParityEngine, _fresh_session
+from tests.parity import ParityEngine, _BitmapSide, _fresh_session
 from tests.test_processor import build
 
 from tests.hypothesis_profiles import load_env_profile
@@ -1162,6 +1169,49 @@ def _build_in_fragment(schema):
         assume(False)
 
 
+def _bitmap_after(schema, writes, refused):
+    """A bitmap store that was given ``writes``, of which it refused ``refused``."""
+    side = _BitmapSide(schema, frozenset())
+    assert {raw for raw in writes if not side.apply(raw, 'add')} == set(refused)
+    side.post_op()
+    return side
+
+
+def _bitmap_rows(side):
+    """What a removal must give back: every bitmap row to the byte, the entities still mentioned
+    and the digest of the tuple set. A name nobody mentions any more keeps its row, by design."""
+    ent = BmEntity.__table__
+    rows = [sorted(map(tuple, side.session.execute(q))) for q in (
+        select(BmSubj.__table__), select(BmObj.__table__), select(BmStore.fingerprint),
+        select(ent.c.type, ent.c.name, ent.c.ordinal, ent.c.mentions).where(ent.c.mentions > 0))]
+    side.session.rollback()
+    return rows
+
+
+def _assert_bitmap_add_then_remove(ast, base, applied, extra, accepted):
+    """Sabotage (2026-12-24, ``BitmapStore.verify`` OFF, ``-x --hypothesis-seed=1``), both red in
+    ``test_add_then_remove_restores_row_multiset`` at the last comparison here:
+
+    * a removal leaves the object side's bit: ``assert ([[], [('bm',..., False, ...]) == ([[], [],
+      [('..., False, ...])``;
+    * a removal does not count the mention down: ``assert ([[], [], [('..., False, ...]) == ([[],
+      [], [('..., False, ...])``.
+
+    And ``rebuild`` losing the star flags is red in ``BoolStarBridgeParityMachine``: ``check parity
+    broken after add ('...', 'folder', '*', 'parent', 'folder', 'y'): q=('...', 'folder',
+    'zz-ghost', 'parent', 'folder', 'x') bitmap:roaring check_many=False oracle=True``."""
+    side = _bitmap_after(unparse_schema_ast(ast), base, set(base) - set(applied))
+    grid = _grid(ast)
+    before = _bitmap_rows(side), side.check_many(grid)
+    assert side.apply(extra, 'add') is accepted
+    if accepted:
+        side.post_op()
+        assert side.apply(extra, 'remove')
+        side.post_op()
+    assert (_bitmap_rows(side), side.check_many(grid)) == before
+    side.close()
+
+
 @given(ast=schema_asts(), data=st.data())
 def test_add_then_remove_restores_row_multiset(ast, data):
     pool = _op_pool(ast)
@@ -1184,7 +1234,9 @@ def test_add_then_remove_restores_row_multiset(ast, data):
         write('add', extra)
     except AdmissionRejected:
         session.rollback()
+        _assert_bitmap_add_then_remove(ast, base, applied, extra, False)
         assume(False)                      # rejected op: nothing to round-trip
+    _assert_bitmap_add_then_remove(ast, base, applied, extra, True)
     write('remove', extra)
     assert _state(session, widx) == before
     proc.audit_fixpoint()
@@ -1255,7 +1307,9 @@ def test_self_reference_add_then_remove_restores_row_multiset(ast, data):
         write('add', extra)
     except AdmissionRejected:
         session.rollback()
+        _assert_bitmap_add_then_remove(ast, [r for r in base if r != extra], applied, extra, False)
         assume(False)                      # rejected op: nothing to round-trip
+    _assert_bitmap_add_then_remove(ast, [r for r in base if r != extra], applied, extra, True)
     write('remove', extra)
     assert _state(session, widx) == before
     proc.audit_fixpoint()
@@ -1283,9 +1337,16 @@ def test_permutation_invariance(ast, data):
         states.append((_state(session, widx), frozenset(rejected)))
         proc.audit_fixpoint()
         session.close()
+    grid = _grid(ast)
+    answers = []
+    for sequence, state in zip((ops, perm), states, strict=True):
+        side = _bitmap_after(schema, sequence, state[1])
+        answers.append(side.check_many(grid))
+        side.close()
     # commuting op sets: if both orders accepted the same subset, states must match
     assume(states[0][1] == states[1][1])
     assert states[0][0] == states[1][0]
+    assert answers[0] == answers[1]
 
 
 # Draws include the G2 concrete-userset leaf (usersets ON by default): a derived object node
@@ -2422,17 +2483,18 @@ class StarBridgeParityMachine(RuleBasedStateMachine):
 
     @rule(data=st.data())
     def rebuild_sets(self, data):
-        """G5 (deviations 2026-07-17): rebuild each set engine from its RelationTuple log
-        (spec §6.5 replay) and assert the check grid is unchanged. Low frequency."""
+        """G5 (deviations 2026-07-17): rebuild each set engine, and the bitmap store, from its
+        RelationTuple log (spec §6.5 replay) and assert the check grid is unchanged. Low frequency."""
         if self.pe is None or data.draw(st.integers(min_value=0, max_value=3)) != 0:
             return
         qs = data.draw(st.lists(st.sampled_from(self.grid), min_size=1, max_size=6,
                                 unique=True))
-        for side in self.pe.set_sides:
-            before = [side.se.check(*q) for q in qs]
-            side.se.rebuild()
-            assert [side.se.check(*q) for q in qs] == before, \
-                f'{side.name} check grid changed after rebuild'
+        for name, eng in [(b.name, b.se) for b in self.pe.set_sides] + [
+                (self.pe.bitmap.name, self.pe.bitmap.store)]:
+            before = [eng.check(*q) for q in qs]
+            eng.rebuild()
+            assert [eng.check(*q) for q in qs] == before, \
+                f'{name} check grid changed after rebuild'
 
     def teardown(self):
         pe = getattr(self, 'pe', None)
@@ -2782,11 +2844,12 @@ class BoolStarBridgeParityMachine(RuleBasedStateMachine):
             return
         qs = data.draw(st.lists(st.sampled_from(self.grid), min_size=1, max_size=6,
                                 unique=True))
-        for side in self.pe.set_sides:
-            before = [side.se.check(*q) for q in qs]
-            side.se.rebuild()
-            assert [side.se.check(*q) for q in qs] == before, \
-                f'{side.name} check grid changed after rebuild'
+        for name, eng in [(b.name, b.se) for b in self.pe.set_sides] + [
+                (self.pe.bitmap.name, self.pe.bitmap.store)]:
+            before = [eng.check(*q) for q in qs]
+            eng.rebuild()
+            assert [eng.check(*q) for q in qs] == before, \
+                f'{name} check grid changed after rebuild'
 
     def teardown(self):
         pe = getattr(self, 'pe', None)
