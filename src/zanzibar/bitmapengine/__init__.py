@@ -33,8 +33,10 @@ Writes
 ``BitmapView.apply_add`` / ``apply_remove`` put one raw tuple in or take it out, in the caller's
 transaction, with the id of the log row it comes from. They return False, with nothing changed,
 on a no-op, and ask no question about the schema: ``Admission`` does that, from the same tables.
-``rebuild()`` makes the view again from ``RelationTuple``. No memory of the tuples is kept
-between calls, so a rollback, whole or to a savepoint, leaves nothing to repair.
+``rebuild()`` makes the view again from ``RelationTuple``; with an ``Order`` per type
+(``BitmapSchema.order``) it numbers the entities so that those of one group are neighbours, and
+the children of neighbours too. No answer depends on the numbering. No memory of the tuples is
+kept between calls, so a rollback, whole or to a savepoint, leaves nothing to repair.
 
 A write or rebuild that an interrupt (``KeyboardInterrupt`` and the like) cuts off makes the
 caller's commit raise ``InterruptedWrite`` until the session is rolled back.
@@ -87,9 +89,9 @@ from .admission import Admission
 from .engine import BitmapEngine, BitmapSchema, ObjectMembers
 from .models import MAX_ORDINAL, STAR, VIRTUAL, WHOLE, BmEntity, BmObj, BmStore, BmSubj
 from .objects import ObjectEvaluator
-from .storage import BitmapView, Header, Row, SEGMENT_THRESHOLD
+from .storage import BitmapView, Header, Order, Row, SEGMENT_THRESHOLD
 
 __all__ = ['Admission', 'BitmapEngine', 'BitmapSchema', 'ObjectMembers', 'ObjectEvaluator',
-           'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL', 'MAX_ORDINAL',
+           'BitmapView', 'Header', 'Order', 'Row', 'STAR', 'WHOLE', 'VIRTUAL', 'MAX_ORDINAL',
            'SEGMENT_THRESHOLD',
            'BmEntity', 'BmObj', 'BmStore', 'BmSubj']

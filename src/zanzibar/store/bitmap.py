@@ -51,7 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, NamedTuple, TypeVar, cast
 
@@ -141,6 +141,13 @@ def _require_count(name: str, value: object) -> None:
         raise ValueError(f'{name} must be an int >= 1, got {value}')
 
 
+def _require_group_by(value: object) -> None:
+    if value is not None and not (isinstance(value, Mapping) and all(
+            isinstance(part, str) for pair in value.items() for part in pair)):
+        raise TypeError(f"group_by must be None or a dict of type to relation, like "
+                        f"{{'ticket': 'project'}}, got {value!r}")
+
+
 class _Shape(NamedTuple):
     """What a subject has of one shape, or who has a relation in one shape, in ordinals."""
     covers_all: bool
@@ -179,7 +186,8 @@ def _read_cursor(cursor: str | None, question: str) -> tuple[int | None, int]:
 
 
 @own_autoflush(owns=True)
-def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS) -> None:
+def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_SETOPS,
+                      group_by: Mapping[str, str] | None = None) -> None:
     """Build, or build again, the bitmap view of a store from its stored tuples, and commit.
 
     For a store that has tuples and no view (one a ``Store`` or a plain ``SetEngine`` filled), for
@@ -189,12 +197,22 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
     elsewhere can have, raises ``AdmissionRejected``, as in ``build_index``: the reads would not
     agree about it.
 
+    ``group_by={'ticket': 'project'}`` says which objects belong together: the build numbers those
+    with the same subject under that relation one after the other. That makes answers smaller and
+    gives the rows one lookup reads neighbouring keys; no answer depends on it. Without it, or for
+    the types it leaves out, the schema decides: a ticket with ``can_view from project`` is
+    grouped by ``project``, and the children of a page with ``can_view from parent`` lie together,
+    those that the same people may see next to each other. An unknown type or relation raises
+    ``UndeclaredTypeOrRelation``. It is not saved: pass it to every build. What is written after a
+    build goes to the end until the next one.
+
     Writers of the store wait until it is done; readers go on with the old view. Ids in lookup
     results from before are refused afterwards with ``StaleLookupIds``. It keeps the name of every
-    entity in memory, but not the tuples. Raises before it changes anything when the session has
-    pending changes."""
+    entity in memory, and a few numbers for each, but not the tuples. Raises before it changes
+    anything when the session has pending changes."""
     validate_store_id(store_id)
     require_setops(ops)
+    _require_group_by(group_by)
     _require_clean_session(session, 'build_bitmap_view')
     try:
         assert_read_isolation(session)
@@ -206,7 +224,8 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
         view.lock()
         saved = load_schema(session, store_id)      # no row, no lock: StoreNotFound
         with _persisted_schema_parse(store_id):
-            rules = BitmapSchema(*saved).admission
+            schema = BitmapSchema(*saved)
+        rules, order = schema.admission, schema.order(group_by, 'build_bitmap_view')
         for raw in view.one_tuple_of_each_kind():
             try:
                 rules.admit_kind(*raw)
@@ -215,7 +234,7 @@ def build_bitmap_view(session: Session, store_id: str, *, ops: SetOps = DEFAULT_
                     f'the bitmap view of store {store_id!r} cannot be built: the store holds '
                     f'{tuple_text(*raw)}, which its saved schema does not admit. Nothing was '
                     f'changed. {exc}') from exc
-        view.rebuild(log_watermark(session, store_id))
+        view.rebuild(log_watermark(session, store_id), order)
         commit_owned(session)
     except Exception as exc:
         session.rollback()
@@ -573,10 +592,11 @@ class BitmapStore:
         self.session.rollback()
 
     @own_autoflush(lambda self: self.session, stages=False)
-    def rebuild(self) -> None:
+    def rebuild(self, *, group_by: Mapping[str, str] | None = None) -> None:
         """Build the view again from the stored tuples: ``build_bitmap_view`` for this store.
-        Never needed to get right answers; it closes the gaps that removed names leave."""
-        build_bitmap_view(self.session, self.store_id, ops=self.ops)
+        Never needed to get right answers; it closes the gaps that removed names leave, and puts
+        what was written since the last build beside what it belongs to (``group_by``)."""
+        build_bitmap_view(self.session, self.store_id, ops=self.ops, group_by=group_by)
 
     # ------------------------------------------------------------------ #
     # Reads: one snapshot each
