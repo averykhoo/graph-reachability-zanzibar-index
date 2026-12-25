@@ -9,3 +9,5 @@ Scripts and raw figures of `docs/tk349-seam-in-src-2026-12-25.md`. They ran from
 - `mut.py`: one rule at a time taken out of a copy of the package, the overlay tests run on it.
 - `lim.py BOUND N`: statements, pairs read, waiting and held for six large edges. `lockleft.py`: after which interrupts SQLite
   stays locked until the garbage is collected.
+- `large_group.py BOUND`: a group that opens 300 documents loses its person through `Store`, and below it several cascades from one old
+  watermark in one transaction. `equal-postgresql.txt`: what `cmp.py` said for the three PostgreSQL runs.
