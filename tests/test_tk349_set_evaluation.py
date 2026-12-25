@@ -439,10 +439,11 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
 
 
 def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):
-    """Adding a document to a folder ``n`` people see writes one edge a person. Their rows were
-    read together, so finding them again by name must not cost a statement each. Statements,
-    measured 2026-12-24 on SQLite with 10 and 30 people: 353 and 953, and 363 and 983 with
-    ``_remember_nodes`` doing nothing (the permanent sabotage here)."""
+    """Adding a document to a folder ``n`` people see writes their edges together (since
+    2026-12-25), and the keys after it find their nodes in memory. Statements, measured
+    2026-12-25 on SQLite with 10 and 30 people: 71 and 71, and 72 and 72 with
+    ``_remember_nodes`` doing nothing (the permanent sabotage here). Before the batches:
+    353 and 953, and 363 and 983."""
     got = {}
     engine = engine_for(tmp_path)
     for remembers in (True, False):
@@ -455,8 +456,7 @@ def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch
                 with _statements(engine) as seen:
                     w.run(*adds(IN_F))
                 got[remembers, n] = len(seen)
-    # one lookup a person is what the memory saves
-    assert (got[False, 30] - got[False, 10]) - (got[True, 30] - got[True, 10]) >= 20, got
+    assert got[True, 10] == got[True, 30] < got[False, 30] == got[False, 10], got
 
 
 # every relation of a schema with a plain, a grant, a derived and an ordinary operand

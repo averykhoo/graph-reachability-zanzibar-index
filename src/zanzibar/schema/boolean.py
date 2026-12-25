@@ -725,31 +725,39 @@ def _tarjan_sccs(keys: list, succ: dict) -> list[list]:
     out: list[list] = []
     keyset = set(keys)
 
-    def visit(v):
-        index[v] = low[v] = len(index)
-        stack.append(v)
-        on_stack.add(v)
-        for w in succ[v]:
-            if w not in keyset:
-                continue
-            if w not in index:
-                visit(w)
-                low[v] = min(low[v], low[w])
-            elif w in on_stack:
-                low[v] = min(low[v], index[w])
-        if low[v] == index[v]:
-            scc = []
-            while True:
-                w = stack.pop()
-                on_stack.discard(w)
-                scc.append(w)
-                if w == v:
+    # A loop, not a recursion: the processor also runs this over stored objects, and a chain of
+    # pages may be deeper than Python's call stack.
+    for root in sorted(keys):
+        if root in index:
+            continue
+        frames = [(root, iter(succ[root]))]
+        while frames:
+            v, rest = frames[-1]
+            if v not in index:
+                index[v] = low[v] = len(index)
+                stack.append(v)
+                on_stack.add(v)
+            for w in rest:
+                if w not in keyset:
+                    continue
+                if w not in index:
+                    frames.append((w, iter(succ[w])))
                     break
-            out.append(sorted(scc))
-
-    for v in sorted(keys):
-        if v not in index:
-            visit(v)
+                if w in on_stack:
+                    low[v] = min(low[v], index[w])
+            else:
+                frames.pop()
+                if frames:
+                    low[frames[-1][0]] = min(low[frames[-1][0]], low[v])
+                if low[v] == index[v]:
+                    scc = []
+                    while True:
+                        w = stack.pop()
+                        on_stack.discard(w)
+                        scc.append(w)
+                        if w == v:
+                            break
+                    out.append(sorted(scc))
     return out
 
 

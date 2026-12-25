@@ -950,10 +950,11 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
     # ... and the number 5884cdb, before TK-347, sent for the same calls, plus (TK-318) one per
     # node made: this write makes two, and each asks for the number of its name;
     # less the ones TK-349 saves by evaluating a set of subjects with one read of each kind
+    # (3) and by writing an object's edges as a batch and new closure rows as one insert (3)
     assert len(marked) == STATEMENTS_BEFORE[world.engine.dialect.name]
 
 
-STATEMENTS_BEFORE = {'sqlite': 72 + 2 - 3, 'postgresql': 70 + 2 - 3}
+STATEMENTS_BEFORE = {'sqlite': 72 + 2 - 3 - 3, 'postgresql': 70 + 2 - 3 - 3}
 
 
 def test_every_public_store_method_settles_first():

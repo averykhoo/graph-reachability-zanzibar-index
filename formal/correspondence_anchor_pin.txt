@@ -371,7 +371,9 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._add_db_edges_unsafe	py:funct
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe	py:function	d34e83cf83f6a020
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl	py:function	2d50598d9792064e
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	bd0c292d7c3fef4a
-src/zanzibar/graphindex/core.py::ReachabilityIndex._add_indirect_edges_batch_unsafe	py:function	975ae54bcce41791
+src/zanzibar/graphindex/core.py::ReachabilityIndex._add_indirect_edges_batch_unsafe	py:function	27818a3fae7fe002
+src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached	py:function	28c54d9dac8f7660
+src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_piece	py:function	2d730d0b8d0753e8
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_region_counts	py:function	afdc22b6711f20dd
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_rows	py:function	67da10f6484a4879
 src/zanzibar/graphindex/core.py::ReachabilityIndex._emit	py:function	177548dae37b1bdf
@@ -379,7 +381,8 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._evict_node	py:function	7962f
 src/zanzibar/graphindex/core.py::ReachabilityIndex._flush_outbox	py:function	1203bc83b4b19c55
 src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	4baa78390656ef4c
 src/zanzibar/graphindex/core.py::ReachabilityIndex._name_entity	py:function	de1d4dbab373627d
-src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	4f10e4c6e8f2b006
+src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	b1c4483fd5fb42cd
+src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	357297c97eb1fe5b
 src/zanzibar/graphindex/core.py::ReachabilityIndex._require_live_nodes	py:function	3cb88536a80d8637
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge	py:function	97c04dcd19dfa671
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge_by_id	py:function	0eb5f88c0808cad7
@@ -395,8 +398,8 @@ src/zanzibar/graphindex/invariants.py::_check_outbox_sanity	py:function	bc27417a
 src/zanzibar/graphindex/invariants.py::_check_residue_rows	py:function	98e5fc9fde041bcf
 src/zanzibar/graphindex/invariants.py::check_invariants	py:function	d64b85bd9f37ed89
 src/zanzibar/graphindex/models.py::DeltaOutbox	py:class-shell	9fdcd3a205cd3c4e
-src/zanzibar/graphindex/models.py::Edge	py:class-shell	ed0b08014eeb78cf
-src/zanzibar/graphindex/models.py::Node	py:class-shell	29e2498d1d27f327
+src/zanzibar/graphindex/models.py::Edge	py:class-shell	417c90c078503fac
+src/zanzibar/graphindex/models.py::Node	py:class-shell	655229154d006328
 src/zanzibar/graphindex/models.py::Residue	py:class-shell	9a14108ea48fb557
 src/zanzibar/graphindex/models.py::ResidueRef	py:class-shell	dc2ad859ac35c0ad
 src/zanzibar/graphindex/outbox.py::drain_deltas	py:function	698465c012a62486
@@ -413,15 +416,15 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys	py:functio
 src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_public_node	py:function	5d51cb37a8f0dc06
 src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node	py:function	7a364bd7578894a3
 src/zanzibar/graphindex/processor.py::DeltaProcessor._has_incoming_direct_edge	py:function	d5eadd664ff15841
-src/zanzibar/graphindex/processor.py::DeltaProcessor._keys_referencing	py:function	543a41da47ee45dd
+src/zanzibar/graphindex/processor.py::DeltaProcessor._keys_referencing	py:function	a4fde445a38cd4a8
 src/zanzibar/graphindex/processor.py::DeltaProcessor._live_keys_of	py:function	d78fe3401a39ca53
-src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys	py:function	ab377ea1274f32b1
+src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys	py:function	d94f1b80cc800a6d
 src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable	py:function	d7ff80a6ab33bc06
 src/zanzibar/graphindex/processor.py::DeltaProcessor._objects_reached	py:function	a1b20cf837696a29
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile	py:function	49b4ce96332a6301
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject	py:function	c82fbf9a639e2429
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects	py:function	d07c9c5bfb7fb60d
-src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	b9dfe2eba446299d
+src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	8c818942cb09d42b
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id	py:function	8888054f4959f5b6
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_references	py:function	b3e145a8d2e5c06a
 src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade	py:function	b9c91040a3834cc2
@@ -431,6 +434,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._stored_cache_scope	py:func
 src/zanzibar/graphindex/processor.py::DeltaProcessor._stored_tupleset_subjects	py:function	96bc099ae6e6375f
 src/zanzibar/graphindex/processor.py::DeltaProcessor._sync_residue_refs	py:function	e41fb2f60f9658fa
 src/zanzibar/graphindex/processor.py::DeltaProcessor._write_derived	py:function	774b1a2bd766ee87
+src/zanzibar/graphindex/processor.py::DeltaProcessor._write_derived_people	py:function	7d2d7417445a14ed
 src/zanzibar/graphindex/processor.py::DeltaProcessor.audit_fixpoint	py:function	b204724442b3e893
 src/zanzibar/graphindex/processor.py::DeltaProcessor.backfill	py:function	f788a43822f6a0dd
 src/zanzibar/graphindex/processor.py::DeltaProcessor.derived_check	py:function	de1d2d38142dc1e0
@@ -469,6 +473,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._remove_tuple_trusted	py:func
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._residue_state	py:function	093d833599b1bcfc
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._strip_bridges	py:function	38f2b6915d91da34
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._sync_entity_middles	py:function	c28b05abcab1f7fa
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._write_people	py:function	cc2466600653a0d9
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.add_tuple	py:function	bb124579080e15ac
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.check	py:function	7734dfb3b8da7a32
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.lookup	py:function	9fc9240c47d02904

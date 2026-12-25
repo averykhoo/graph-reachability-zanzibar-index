@@ -29,6 +29,18 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-25 — `TK-349`: a recursive component is solved inputs first; only a data cycle is cleared
+
+**Spec §1.9 amended in place** (a dated clause). `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc` cleared every
+key below the scheduled ones and derived them all again. It now reads up from the scheduled keys, takes the strongly connected
+parts inputs first, reconciles a key that is on no cycle once and in place, and goes on below it only if it changed. A data cycle
+(`a` parent `b`, `b` parent `a`) is cleared and iterated as before. Same rows, same answers; fewer outbox rows, because a pair that
+does not flip is no longer deleted and written again. What it gives up: the old solve also repaired damage below a scheduled key by
+accident. `audit_fixpoint` finds and `backfill` repairs such damage, as for every other relation. The argument is in the docstring;
+measurements and limits: `docs/tk349-ordered-solve-2026-12-25.md`.
+
+---
+
 ## 2026-12-25 — `TK-349`: the Lean model's derived-edge copies fall to one per ledger row
 
 **What moved.** The Lean cascade now re-evaluates only the subjects a round changed, as Python has
@@ -79,6 +91,8 @@ rebuild writes its row; `prune_outbox` keeps the head row for this reason. Pins,
 
 ---
 
+---
+
 ## 2026-12-09 — `TK-320` (`DEC-29`): the two backends accept the same schemas; the set engine no longer serves what the graph refuses
 
 **What changed.** `src/zanzibar/setengine/engine.py::SetEngine.__init__` used to catch `UnsupportedByGraphIndex` /
@@ -122,6 +136,7 @@ mirrors one reconcile per key per stratum with no fixpoint and would build a wro
 `BuildReport.constructor` says `'incremental'`, so the label stays honest. Cost: `build_index` is slower on exactly the
 recursive (Confluence-shaped) stores; an in-memory SCC solve for the bulk path is a later row. The write path is also
 O(downstream region) per scheduled SCC key (adds included); TK-316 decides whether a counting refinement is worth it.
+> **2026-12-25:** no longer: see the entry of that date.
 
 **`bulk_build` refuses a recursive schema (verifier fix, 2026-12-08).** `src/zanzibar/graphindex/bulk_build.py::bulk_build` raises
 `ValueError` when `compiled.sccs` is non-empty, so a direct caller (and `_BulkBackfill.run` through it) cannot build a wrong store

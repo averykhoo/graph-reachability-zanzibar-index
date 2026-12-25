@@ -403,8 +403,17 @@ def test_raw_writes_never_run_inside_a_stored_cache_scope(sync):
                 return fn(sp, st, sn, rel, ot, on, *a, **k)
             return spy
 
+        write_people = widx._write_people                     # the cascade's own batches
+
+        def spy_people(people, rel, ot, on, add):
+            seen['processor' if widx.processor_writes else 'raw'] += len(people)
+            if not widx.processor_writes and proc._stored_cache is not None:
+                seen['raw_inside_scope'].append((rel, ot, on))
+            return write_people(people, rel, ot, on, add)
+
         for n in names:
             setattr(widx, n, make_spy(real[n]))
+        widx._write_people = spy_people
         try:
             for op, raw in _CS_OPS:
                 (cs.add_tuple if op == 'add' else cs.remove_tuple)(*raw)
@@ -413,6 +422,7 @@ def test_raw_writes_never_run_inside_a_stored_cache_scope(sync):
         finally:
             for n in names:
                 setattr(widx, n, real[n])
+            widx._write_people = write_people
 
         # non-vacuity: the spy must have seen BOTH kinds, or it proves nothing
         assert seen['raw'] > 0, 'spy observed no raw writes — probe ran on nothing'
