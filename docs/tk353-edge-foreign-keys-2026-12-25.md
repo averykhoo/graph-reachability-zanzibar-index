@@ -94,8 +94,6 @@ each fixed and its module run again whole: the two body pins below, the test abo
 
 ## At the merge
 
-`formal/verify.sh` floors: `MIN_TESTS_ALL` may rise by 5 (`tests/test_tk353_edge_foreign_keys.py`); the `pg` leg gains those 5 and 5 in `tests/test_postgres_ha.py`. The counts block of
-`formal/FINAL_REVIEW.md` must be regenerated. No golden and no Lean
-definition changes. The body pins of `Node` and `Edge` in `formal/correspondence_anchor_pin.txt` were regenerated after re-reading their row of
+Floors and counts block: raised at the merge. No golden and no Lean definition changes. The body pins of `Node` and `Edge` in `formal/correspondence_anchor_pin.txt` were regenerated after re-reading their row of
 `formal/CORRESPONDENCE.md` (section 3): it speaks of the nodes, the edges and how they are keyed, which stay as they were (READ).
 The user page says "versions up to 0.1.3"; if 0.1.4 is released without this change, that must become 0.1.4.

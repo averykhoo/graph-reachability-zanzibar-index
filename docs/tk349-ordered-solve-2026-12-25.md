@@ -79,8 +79,7 @@ keys; PostgreSQL, 384 batches, 32 seeds, longest cycle 18. Data cycles solved in
 
 ## Not done, and limits
 
-- `formal/FINAL_REVIEW.md` and the floors in `formal/verify.sh` were not touched: 28 tests were added, so
-  `python -m formal.conformance.doc_counts --generate` is owed at the merge.
+- 28 tests were added; the floors and the counts block were raised at the merge.
 - Not run on a space larger than 121 pages. An object that reads a whole space inside its own component would make the upward read as wide as the space; the
   Confluence schema has none (READ).
 - `check` of a USERSET (`page:x#view`) on densely linked data cycles is slow, up to seconds on 6 pages with two kinds of links. Seen while fuzzing; it
