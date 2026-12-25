@@ -9,6 +9,7 @@
 > **2026-12-25, later still: an independent check of the prototype found five faults that section 10 had not said.** All five are fixed and measured again: **section 11**, which also corrects sections 3, 5 and 10 where they are marked.
 > No build decision is reversed; steps 3 and 5 each gain things they owe.
 > **2026-12-25, last: a second check found two of those repairs incomplete** (one read still grew with the site, one count was forgotten). Repaired and measured in **section 12**, which also replaces section 11's list of what is not bounded.
+> **2026-12-25, whole blocks:** the seam takes blocks and each change is evaluated once along its long side. The widest join at 1,000 issues falls from 233 to 130 ms on SQLite, under the limit of 150 by a thin margin; the hoped-for 95 was missed. **Section 13**, with the order to build it in.
 > Labels: **RUN** (executed; by the named report unless it says "here"), **READ** (first-hand in the code at `13ac403`, the head of `wt/glue3`, or in the named file), **REASONED** (argued, not run).
 > Inputs, all read whole: `docs/tk349-changed-subjects-plan-2026-12-24.md` ("the plan"; its section 11 has the timings and the order 3a, step 4, 3b);
 > `docs/tk350-full-size-plan-2026-12-25.md` on branch `wt/scale` ("the full-size plan"; its section 4 states the storage seam); and three independent reports of this session,
@@ -480,3 +481,121 @@ The fuzz does not see them: they change no answer. As permanent tests in step 3 
 **Changes to the seam's list of reads** (sections 10 and 11): `page` serves only "what this leads to"; `who(object)` is new, everybody on one object without order; `held` takes many objects. The full-size plan's packed form must answer them; the toy form does.
 
 **Not done:** nothing ran at 1,000,000 issues, and the 1,000-issue store was timed on SQLite only. By reference was fuzzed but not timed again. `limits.py` cannot see growth in a part of the write that this one world does not use.
+
+## 13. Whole blocks: the seam takes them, and each change is evaluated once (2026-12-25, last)
+
+Prototype only, in `docs/evidence/tk349-fastest-glue-2026-12-25/`: `seam.py` (674 lines), `glue.py` (626) and the new `sets.py` (245). "Before" is the prototype of section 12 (`8a32cb7`). Nothing in `src/` changed.
+
+### Verdict
+
+**B lives, with a thin margin.** No kill rule fired. The widest join at 1,000 issues on SQLite costs **130 ms CPU, its undo 128** (before: 233 and 227); the limit was 150. It is about 1.8 times as fast as before.
+**The hoped-for 28 ms (300 issues) and 95 ms (1,000) were not reached: 41 and 130.**
+
+How sure the 150 is (RUN):
+- Those figures are the medians of 12 processes in alternating order, 5 repeats each. The rule for reading them was written down before the run, because two earlier series disagreed: 137 ms, and **152 ms, over the limit**.
+- They are scaled to one machine speed by a fixed loop, as every figure of this plan is. **Unscaled, the medians are 146 and 136, and 6 of the 12 processes were over 150 for the write.** Scaled, 1 of 12 was (162).
+- The rule spoke of all repeats, but `bench.py` keeps one median per process; it was applied to those 12.
+- The kill rule names the widest join only. **The site join at 1,000 issues is at 145 to 166 ms, its undo at 151 or 152:** on the line or over it.
+
+| part | build? | what it gives by itself |
+|---|---|---|
+| A. blocks through the seam | yes, B needs it | no measurable time. Widest join at 1,000 issues 216 against 226 ms, at 300 issues 66 against 68; its rows are unchanged (RUN, 3 rounds) |
+| B. one evaluation per relation and change, along the long side | yes | all of the gain. A and B in one step would hide that A alone pays nothing |
+| C. undeclared reads are refused | yes | safety, not speed: 0 to 1 ms (RUN: the same code with the refusals off, 152.5 against 151.3 and 127.7 against 127.7) |
+
+### What was built
+
+- **A.** A change is a block: (people, objects, gained or lost). The seam applies it as one rectangle and reports what flipped as blocks. The outbox still gets one row per flip, since it is the replica's contract.
+- **B.** `sets.py::across` holds, for each person, the set of objects that admit them. `sets.py::down` holds, for each object, the set of people it admits. Both walk the compiled plan with union, intersection and difference. The longer side is chosen for each group.
+  "Once" means once per relation, per distinct set of changed people, per piece the bound cuts, and per depth of a recursive component. The rounds are kept, so a later round may visit a key again; how often was not measured.
+- **C.** Every plan states its reads before anything is evaluated; they are read together and the seam is closed. A read of anything else raises `UndeclaredRead`. A second check, when the schema is loaded, refuses a plan that reads a relation whose changes no table hands on to it. No node was cut out of the graph.
+- **Different from the study:** it wanted every object with a residue sent down the old per-object path, and dropped the design if that was more than a third of them. It would have been **531 of 926 keys of the widest join at 300 issues and 861 of 1,164 of the site join** (RUN). So residues are handled as sets too, and there is no second path.
+- Two savings are not part of the design and are in the "after" figures: rows are fetched in one call, and equal residue texts are parsed once. Their share was not measured apart.
+
+### All nine writes
+
+CPU ms, write; undo. Median of 3 alternating rounds of 3. PostgreSQL is client and server together, with driver text and the composite foreign keys. RUN on the code before three later edits (two sabotage switches, hooks for the test suite, the by-reference arm of the table check); the kill-line series above ran on the final code.
+
+| write | SQLite before | SQLite after | statements | PostgreSQL before | PostgreSQL after | statements |
+|---|---|---|---|---|---|---|
+| **300 issues:** new issue | 88; 80 | 65; 71 | 52/83 | 170; 125 | 148; 121 | 38/84 |
+| security level | 17; 20 | 17; 19 | 42/64 | 28; 41 | 26; 41 | 37/65 |
+| widest join | 75; 76 | 40; 42 | 58/60 | 120; 116 | 86; 72 | 59/61 |
+| narrow join | 14; 14 | 9; 9 | 48/48 | 29; 27 | 21; 21 | 49/49 |
+| site join | 82; 86 | 43; 43 | 51/58 -> 51/56 | 118; 127 | 90; 82 | 52/59 -> 52/57 |
+| **1,000 issues:** new issue | 90; 90 | 66; 71 | 52/83 | 191; 122 | 141; 110 | 38/84 |
+| security level | 23; 21 | 22; 21 | 44/64 | 32; 48 | 26; 40 | 39/65 |
+| widest join | 240; 242 | 136; 134 | 88/94 | 342; 311 | 284; 235 | 89/95 |
+| narrow join | 42; 37 | 24; 24 | 48/48 | 69; 61 | 47; 40 | 49/49 |
+| site join | 304; 281 | 166; 151 | 84/98 -> 84/96 | 406; 354 | 237; 230 | 85/99 -> 85/97 |
+| **Confluence:** site join | 19; 19 | 12; 12 | 74/75 | 42; 40 | 35; 31 | 75/76 |
+| restrict a page | 140; 164 | 105; 75 | 72/70 | 213; 301 | 122; 257 | 72/71 |
+| new page | 20; 19 | 16; 16 | 56/55 | 41; 37 | 36; 30 | 48/56 |
+| page moved | 6; 6 | 5; 5 | 27/25 | 10; 8 | 10; 10 | 28/26 |
+
+- Statements are the same but for the site join's undo, which sends two fewer.
+- **PostgreSQL gains less:** the widest join at 1,000 issues goes from 342 to 283 ms, since the server's own work is untouched. **A page move gains nothing there** (10; 8 before, 10; 10 after). A security level gains nothing on SQLite.
+- What is left of the widest join is mostly reading and writing rows, no longer deciding (RUN, one profile): looking up about 7,000 nodes, SQLAlchemy writing out lists of ids, and the commit.
+
+### Are the answers right?
+
+**0 wrong in 2,336,480 facts against the oracle**, over 541 random schemas (15 of them drawn twice, once with each side forced). The rows equalled those of c1128f0 after each of 4,791 writes compared (RUN).
+- 420,626 of the facts are on PostgreSQL and 537,306 by reference. The runs include wildcard usersets, stars with exceptions, recursion, data cycles, removals, a buffer bound of 1 to 8, fan-out limits of 4, path limits of 2, and each side forced. `fuzz2.py` (new) adds object wildcards.
+- 418,008 of the facts, on both databases and in both forms, are from the final code. The rest ran before the test hooks and two sabotage switches were added.
+- By reference the rows are not compared with c1128f0's: that form stores others. Answers and rebuilds are compared.
+- **Rows against 3a + 3b:** equal after each of the 10 states at 300 and at 1,000 issues and the 8 of Confluence on SQLite, and at 300 issues and Confluence on PostgreSQL; also at a bound of 700 on SQLite. The outbox is equal on Jira; on Confluence it differs from 3a + 3b's exactly as section 12's does. **Rows at 1,000 issues were not compared on PostgreSQL.**
+- **Limits:** every case of `limits.py` holds the same pairs as in section 12 and refuses with the same error, on SQLite. Peak memory for a person who gains 12,000 documents is 95 MB (118 before). It was not run again on PostgreSQL.
+- **Two writers on PostgreSQL:** clean at a bound of 50,000 and of 5.
+
+**One fault found on the way, in C.** The check of the tables first refused legal schemas in the by-reference form, because it did not know the arm where a plan reads an ordinary relation directly. No answer was wrong. All by-reference figures here are from after the repair.
+
+**The repo's own tests with the prototype plugged in:**
+- At a bound of 5, 442 of 443 pass (scope fuzz, hypothesis, Atlassian fixtures). At the default bound 208 of 234 pass in eleven modules.
+- The 26 red ones, sorted by their messages (READ), none by a wrong answer: 21 weaken a function the prototype no longer calls, so nothing breaks. One counts its park steps, one the lookups it saves.
+  One lowers `IDS_PER_STATEMENT` to 12 and finds 36 ids: the prototype has its own piece size, and the version in `src/` must use the shipped limit. One expects two people handed on where the prototype hands on the one who changed; its answers are right.
+  The last, the recursive seeds of `test_random_batches_leave_what_one_subject_at_a_time_leaves`, compares `changed` flags of calls a component no longer makes. 14 of the 26 were red with section 12's prototype too (RUN).
+- **When a test replaces `reconcile` to watch it, the prototype goes object by object.** So those tests do not see the long side; the fuzz and `witness.py` do.
+
+### Sabotage
+
+`witness.py` has 16 worlds, all green as built, and one that must be refused, and is. Each rule broken once (RUN, SQLite):
+
+| broken | result |
+|---|---|
+| a loss applied as a gain (`losssign`) | red, 4 stale ALLOW |
+| a flip reported with the wrong sign (`lostsign`) | red in the fuzz: the outbox does not replay |
+| a person's side used for an object (`side`) | red, 4 wrong denies |
+| an exception ignored on the long side (`negignored`) | red, 3 stale ALLOW, both ways round |
+| an undeclared read (`undeclared`, `unread`) | red: refused with `UndeclaredRead` |
+| the same, answered as empty | red, 1 wrong deny |
+| an entry missing from the change tables | red: refused. With that check off too: 1 stale ALLOW, and 2 by reference |
+| one of several people not handed on (`mapname`) | red, 3 stale ALLOW |
+| a change of exceptions not handed on (`nobump`) | red, 1 stale ALLOW |
+| only the first parent read (`oneparent`) | red, 1 wrong deny |
+| the dead-node barrier removed (`nobarrier`) | red: the write is refused |
+
+**The short fuzz (60 seeds) did not see `negignored`, `oneparent` or `nobarrier`.** As permanent tests they need directed worlds. `nobarrier` shows only when the bound cuts a stratum: within one piece everything is read before anything is written.
+
+### What must be built in `src/`, in which order
+
+This refines step 3 of section 4 and adds one step after it. Each is a commit that can be shipped alone.
+1. **Step 3 as sections 10 to 12 have it, with the seam's calls taking blocks from the start (A).** Building the one-pair form first would mean writing the seam twice. Its gain is step 3's.
+2. **C, before B.** The declared reads and the check of the change tables, on today's per-object evaluation. It is what turns a forgotten read in B into an error instead of a wrong answer. It must accept the by-reference form.
+3. **B.** `across`, `down` and the handling of residues as sets, replacing `_SetContext` for the cascade. Keep one-at-a-time evaluation in `tests/` as the twin. `witness.py`'s worlds become permanent tests, with both sides forced and a bound of 1 as permanent fuzz runs.
+4. **Only then the recursive component on the same evaluator** (plan step 2; `glue.py::solve` already uses it).
+
+If the site join must be under 150 ms with room to spare, the next thing to attack is reading: ids sent as one array on PostgreSQL, a temporary table or ready-made text on SQLite (REASONED, not measured).
+
+### What Lean would have to say
+
+No modelled definition changes (REASONED from the map and the scheduler's statement, no proof was opened): the same answers for each person and object, the same rows, the same rounds, the same keys.
+- **The rounds are kept**, so `CascadeStrata.lean::ReachedByW3d2` and its hypotheses `hcover1` and `hscope1` still describe the code. Dropping them is what would cost.
+- **Owed in `formal/CORRESPONDENCE.md`:** a dated note at the `reconcileResidueKey` row that one evaluation now serves many keys (the precedent is the note on `_SetContext`), and new anchors where a function is renamed or goes: the rows of `affectedKeys`, `frontierRows`, `cascadeKeysAbove`, `enumJobs2R1` and `enumJobs2R2`.
+- **What the model does not cover, as before:** it has two rounds, and Jira and Confluence need more. That many keys evaluated together equal the same keys one after another is not proved; it rests on keys of one stratum not reading each other, and on the tests above.
+
+### Limits of this section
+
+- Not bounded, besides section 12's list: the declared names of one piece (at most 2,000 keys), with all their stored parents (READ).
+- By reference was not timed. Nothing ran at 1,000,000 issues.
+- Three rounds on a shared machine at a load of about 3: differences under a tenth are noise.
+- PostgreSQL's data directory was under `/var/tmp`, not in the notes folder, since its user may not enter that folder.

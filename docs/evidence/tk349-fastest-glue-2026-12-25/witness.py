@@ -12,6 +12,7 @@ BOTH = HEAD + '    define view: (entry or view from parent) and ok\n    define f
 oks = [b(u, 'ok', f'page:{p}') for u in 'ab' for p in ('p0', 'p1', 'p2')]
 KIN = HEAD + '    define view: entry but not blocked\n    define final: view from parent but not hidden\n    define hidden: [user]\n'
 fan = [up('p0', 'p1'), up('p0', 'p2'), up('p0', 'p3')]
+DIES = 'model\n  schema 1.1\ntype user\ntype page\n  relations\n    define blocked: [user]\n    define other: [user]\n    define aa: [user] but not other\n    define zz: [user, user:*] but not blocked\n'
 KID = HEAD + '    define view: entry but not blocked\n    define final: view and ok\n'
 chain = [up('p0', 'p1'), up('p1', 'p2'), up('p2', 'p3')]
 CASES = {
@@ -27,11 +28,14 @@ CASES = {
     'one person loses three pages': (KIN, [*fan, b('a', 'entry', 'page:p0'), b('b', 'entry', 'page:p0')], [[('remove', b('a', 'entry', 'page:p0'))]], ['losssign', 'row_stale']),
     'one person gains three pages': (KIN, [*fan, b('b', 'entry', 'page:p0')], [[('add', b('a', 'entry', 'page:p0'))]], ['side', 'send_new']),
     'a page with two parents': (KIN, [up('p0', 'p2'), up('p1', 'p2'), b('a', 'entry', 'page:p0'), b('a', 'entry', 'page:p1')], [[('remove', b('a', 'entry', 'page:p0'))], [('remove', b('a', 'entry', 'page:p1')), ('add', b('b', 'entry', 'page:p1'))]], ['oneparent']),
+    'two people leave what three pages read': (KIN, [*fan, b('a', 'entry', 'page:p0'), b('b', 'entry', 'page:p0')], [[('remove', b('a', 'entry', 'page:p0')), ('remove', b('b', 'entry', 'page:p0'))]], ['mapname']),
+    'an exception is all that changes': (KIN, [fan[0], b('*', 'entry', 'page:p0')], [[('add', b('a', 'blocked', 'page:p0'))]], ['nobump']),
+    'a person dies in one piece and is recorded in the next (bound 1)': (DIES, [b('a', 'aa', 'page:p1'), b('*', 'zz', 'page:p0'), b('a', 'blocked', 'page:p0')], [[('remove', b('a', 'aa', 'page:p1')), ('remove', b('a', 'blocked', 'page:p0'))]], ['nobarrier']),
     'an operand nobody declared': (KID, [b('a', 'entry', 'page:p0'), b('b', 'entry', 'page:p0'), b('a', 'ok', 'page:p0')], [[('add', b('b', 'ok', 'page:p0'))]], ['undeclared', 'undeclared,blind', 'unread', 'unread,blind']),
 }
 def run(schema, first, steps, sab):
     seam.SAB.clear(); seam.SAB.update(sab); w = W.World(W._memory_engine(None), schema, paranoia='off'); out = []
-    grid = [('...', 'user', u, r, 'page', f'p{i}') for u in ('a', 'b', 'c', 'x', '*') for r in (('view', 'final') if 'final' in schema else ('view',)) for i in range(4)]
+    grid = [('...', 'user', u, r, 'page', f'p{i}') for u in ('a', 'b', 'c', 'x', '*') for r in (('aa', 'zz') if schema is DIES else ('view', 'final') if 'final' in schema else ('view',)) for i in range(4)]
     try:
         seam.SAB.clear()                                   # the world is built unbroken
         for ops in [[('add', t) for t in first], *steps]:
@@ -41,6 +45,7 @@ def run(schema, first, steps, sab):
     except Exception as e: out, ok = f'{type(e).__name__}: {str(e)[:70]}', False
     w.close(); return ('GREEN ' if ok else 'RED   ') + out
 for name, (schema, first, steps, sabs) in CASES.items():
+    seam.BOUND = 1 if 'bound 1' in name else 50000
     print(f'{name}: {run(schema, first, steps, ())}')
     for s in sabs: print(f'    {s}: {run(schema, first, steps, s.split(','))}')
 # the tables that say who hears of a change: one entry gone is refused at the next cascade, and without the refusal a change is not handed on

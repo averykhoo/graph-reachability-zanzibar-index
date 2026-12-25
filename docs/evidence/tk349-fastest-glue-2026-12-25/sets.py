@@ -51,7 +51,7 @@ def check_tables(self):
         for n in plan.leaf_nodes:
             k = key_of(n); told = lambda at, via: any(e.dependent == (t, rel) and e.via == via for e in c.dependents.get(at, ()))
             if k[0] == 'closure': f = c.namespace.get((t, k[1])); need(isinstance(f, LeafFamily) and f.owner_relation == rel, f'{t}#{k[1]}')
-            elif k[0] == 'computed': need(told((t, k[1]), 'computed'), f'{t}#{k[1]}')
+            elif k[0] == 'computed': need(told((t, k[1]), 'computed') if (t, k[1]) in c.tainted else any(e.dependent == (t, rel) and e.via == 'computed' for e in c.target_feeders.get((t, k[1]), ())), f'{t}#{k[1]}')      # the second: by reference, a plan reads the ordinary relation itself
             elif k[0] == 'userset': f = c.namespace.get((t, k[1])); need(told(k[2:], 'userset') and isinstance(f, LeafFamily) and f.owner_relation == rel, f'{k[2]}#{k[3]}')
             else:
                 need(any(e.dependent == (t, rel) for e in c.tupleset_feeders.get((t, k[2]), ())), f'{t}#{k[2]}')

@@ -401,3 +401,201 @@ fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 5.7
 fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 2.5
 fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.1
 fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.6
+
+
+SECTION 13 (2026-12-25): whole blocks
+
+witness.py, SQLite
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+one person is excepted from a star that three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+three people are excepted from a star that one page reads: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+one person loses three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    losssign: RED   4 stale ALLOW, 0 wrong deny of 40
+    row_stale: RED   4 stale ALLOW, 0 wrong deny of 40
+one person gains three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    side: RED   0 stale ALLOW, 4 wrong deny of 40
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 40
+a page with two parents: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    oneparent: RED   0 stale ALLOW, 1 wrong deny of 40
+two people leave what three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    mapname: RED   3 stale ALLOW, 0 wrong deny of 40
+an exception is all that changes: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobump: RED   1 stale ALLOW, 0 wrong deny of 40
+a person dies in one piece and is recorded in the next (bound 1): GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobarrier: RED   InvariantViolation: cascade failed to quiesce after 1 strata rounds; the settle pass CHANG
+an operand nobody declared: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    undeclared: RED   UndeclaredRead: page#final reads ('page', 'view') of p0: not looked up
+    undeclared,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+    unread: RED   UndeclaredRead: who reaches [7] was never read for node 4
+    unread,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+an entry of the change tables is missing: RED   UndeclaredRead: page#final reads page#view, and no table hands a change of it on to page#final
+    notables: RED   1 stale ALLOW
+
+witness_by_reference.py, SQLite; then with SEAM_SAB=notables
+as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
+dropped ttu RED  refused: doc#can_view reads org#member, and no table hands a change of it on to doc#can_view
+dropped computed RED  refused: doc#can_view reads doc#reader, and no table hands a change of it on to doc#can_view
+as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
+dropped ttu RED 2 stale ALLOW, 1 wrong deny over 7 writes
+dropped computed RED 1 stale ALLOW, 0 wrong deny over 7 writes
+
+limits.py paths ungrant direct bound fanout after climb, SQLite
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+ungrant, group named on 1 docs: statements {19} CPU ms 2.4 | grant again {17} 1.7
+ungrant, group named on 100 docs: statements {19} CPU ms 2.3 | grant again {17} 1.9
+ungrant, group named on 1000 docs: statements {19} CPU ms 3.6 | grant again {17} 2.8
+ungrant, group named on 8000 docs: statements {19} CPU ms 2.7 | grant again {17} 2.1
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 2.4
+direct, 1000 people on one object: statements {18, 20} CPU ms 2.4
+direct, 8000 people on one object: statements {18, 20} CPU ms 3.8
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 399 peak memory MB 5.2 statements 3786 CPU ms 781.6
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 18.4 statements 937 CPU ms 529.6
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 31.7 statements 72 CPU ms 347.9
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 16.7 statements 1111 CPU ms 2191.8
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 94.5 statements 379 CPU ms 1648.3
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 4.9
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 2.6
+fanout, limit 1000, 500 x 500: no count first accepted 149 2915.2
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 4.9
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 2.3
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 5.4
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 2.5
+after, bound 2000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 8 CPU ms 4.6
+after, bound 2000, limit none, large edge alone: accepted most pairs held: read 1800 pending 1800 statements 775 CPU ms 1235.2
+after, bound 2000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 17.0
+after, bound 2000, limit none, after one small edge: accepted most pairs held: read 1800 pending 1800 statements 784 CPU ms 1295.3
+after, bound 2000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 18 CPU ms 12.0
+after, bound 2000, limit none, small, large, small, large: accepted most pairs held: read 1800 pending 1800 statements 1503 CPU ms 2548.7
+after, bound 2000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 128.8
+after, bound 2000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 782 CPU ms 1413.6
+after, bound 2000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 150.5
+after, bound 2000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 1501 CPU ms 2703.0
+after, bound 50000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 6 CPU ms 9.0
+after, bound 50000, limit none, large edge alone: accepted most pairs held: read 49800 pending 49800 statements 671 CPU ms 1122.8
+after, bound 50000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 14 CPU ms 16.2
+after, bound 50000, limit none, after one small edge: accepted most pairs held: read 49800 pending 49800 statements 679 CPU ms 1128.1
+after, bound 50000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 15.7
+after, bound 50000, limit none, small, large, small, large: accepted most pairs held: read 49800 pending 49800 statements 1301 CPU ms 2071.2
+after, bound 50000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 139.9
+after, bound 50000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 679 CPU ms 1257.3
+after, bound 50000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 217.0
+after, bound 50000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 1301 CPU ms 3332.6
+after, bound 100, nine edges of one batch, each makes the next larger: most pairs pending 100
+after, bound 100, nine edges of one batch, each makes the next larger (not weighed again): most pairs pending 469
+after, bound 100, limit none, last person leaves an object that leads to 3,000: accepted most pairs held: read 201 pending 100 statements 1116 CPU ms 450.2
+after, bound 100, limit none, last person leaves an object that leads to 3,000 (read whole): accepted most pairs held: read 3000 pending 100 statements 1122 CPU ms 299.5
+climb, bound 100, one person gains 3000 pages below one accepted most pairs read 500 pending 25 statements 1958 CPU ms 494.8
+climb, bound 100, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 25 statements 1901 CPU ms 426.2
+climb, bound 50000, one person gains 3000 pages below one accepted most pairs read 3000 pending 3003 statements 68 CPU ms 357.1
+climb, bound 50000, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 3003 statements 66 CPU ms 274.4
+
+two_writers.py, PostgreSQL, 40 rounds, bound 50000 and 5: GREEN, 0 wrong of 63 facts each
+
+fuzz.py and fuzz2.py: every line that counted (0 wrong in all)
+  {'first': 0, 'db': 'sqlite', 'ref': False, 'cpu': 102, 'schemas': 17, 'recursive': 3, 'object star': 0, 'small bound': 10, 'write ok': 161, 'calls': 307, 'oracle facts': 84690, 'own facts': 59283, 'row states': 161, 'write PathCountExceeded': 5, 'rebuilds': 17, 'schema refused': 25, 'write AdmissionRejected': 2, 'write ClosureFanoutExceeded': 2} {'early': 469, 'wide': 17, 'spills': 38, 'cycles': 1, 'across': 490, 'down': 11, 'everyone': 324, 'keys': 997, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 10000, 'db': 'sqlite', 'ref': False, 'cpu': 80, 'schema refused': 35, 'schemas': 14, 'recursive': 1, 'object star': 0, 'small bound': 12, 'write ok': 133, 'calls': 282, 'oracle facts': 68050, 'own facts': 47635, 'row states': 133, 'rebuilds': 14, 'write AdmissionRejected': 2, 'write PathCountExceeded': 4} {'early': 934, 'wide': 28, 'spills': 87, 'cycles': 2, 'across': 537, 'down': 0, 'everyone': 365, 'keys': 1019, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 10000, 'db': 'sqlite', 'ref': False, 'cpu': 86, 'schema refused': 35, 'schemas': 15, 'recursive': 1, 'object star': 0, 'small bound': 13, 'write ok': 143, 'calls': 302, 'oracle facts': 72950, 'own facts': 51065, 'row states': 143, 'rebuilds': 15, 'write AdmissionRejected': 2, 'write PathCountExceeded': 4} {'early': 1084, 'wide': 52, 'spills': 106, 'cycles': 2, 'across': 0, 'down': 706, 'everyone': 395, 'keys': 1101, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 20000, 'db': 'sqlite', 'ref': False, 'cpu': 81, 'schema refused': 927, 'schemas': 20, 'recursive': 6, 'object star': 20, 'small bound': 14, 'write ok': 194, 'calls': 372, 'oracle facts': 98360, 'row states': 194, 'write AdmissionRejected': 5, 'rebuilds': 20, 'write PathCountExceeded': 1} {'early': 624, 'wide': 19, 'spills': 53, 'cycles': 11, 'across': 464, 'down': 14, 'everyone': 402, 'keys': 998, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 25000, 'db': 'sqlite', 'ref': False, 'cpu': 63, 'schema refused': 813, 'schemas': 16, 'recursive': 6, 'object star': 16, 'small bound': 16, 'write ok': 147, 'calls': 297, 'oracle facts': 74250, 'row states': 147, 'rebuilds': 16, 'write AdmissionRejected': 9, 'write ClosureFanoutExceeded': 1, 'write PathCountExceeded': 1} {'early': 1114, 'wide': 59, 'spills': 84, 'cycles': 4, 'across': 0, 'down': 475, 'everyone': 295, 'keys': 770, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 30000, 'db': 'sqlite', 'ref': False, 'cpu': 67, 'schemas': 11, 'recursive': 5, 'object star': 0, 'small bound': 6, 'write ok': 103, 'calls': 186, 'oracle facts': 53310, 'own facts': 37317, 'row states': 103, 'write AdmissionRejected': 5, 'rebuilds': 11, 'schema refused': 11} {'early': 443, 'wide': 16, 'spills': 45, 'cycles': 2, 'across': 358, 'down': 23, 'everyone': 202, 'keys': 663, 'twin_batches': 522, 'twin_reads': 3724}
+  {'first': 40000, 'db': 'pg', 'ref': False, 'cpu': 81, 'schemas': 10, 'recursive': 2, 'object star': 0, 'small bound': 8, 'write ok': 96, 'calls': 187, 'oracle facts': 49520, 'own facts': 34664, 'row states': 96, 'write AdmissionRejected': 3, 'rebuilds': 10, 'schema refused': 7, 'write PathCountExceeded': 1} {'early': 504, 'wide': 29, 'spills': 58, 'cycles': 2, 'across': 292, 'down': 21, 'everyone': 213, 'keys': 594, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 5000, 'n': 120, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 70, 'refused schemas': 86, 'no boolean relation': 22, 'schemas': 34, 'recursive schemas': 7, 'refused writes': 45, 'removals': 393, 'writes': 411, 'facts': 157290, 'row states compared': 426} {'calls': 456, 'keys': 275, 'everyone': 129, 'across': 89, 'down': 3, 'solves': 65, 'solve_keys': 150, 'cycles': 1}
+  {'first': 5200, 'n': 60, 'paranoia': 'full', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 81, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 13, 'writes': 349, 'removals': 328, 'facts': 130698, 'row states compared': 353, 'no boolean relation': 11, 'refused writes': 15} {'calls': 364, 'keys': 430, 'across': 127, 'everyone': 197, 'solves': 140, 'solve_keys': 279, 'cycles': 12, 'down': 3}
+  {'first': 5300, 'n': 90, 'paranoia': 'off', 'bound': '1', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 61, 'schemas': 32, 'recursive schemas': 11, 'writes': 386, 'removals': 346, 'facts': 112956, 'row states compared': 401, 'refused writes': 45, 'refused schemas': 58, 'no boolean relation': 16} {'calls': 431, 'early': 1700, 'spills': 202, 'solves': 124, 'solve_keys': 193, 'keys': 431, 'everyone': 253, 'cycles': 34, 'across': 113, 'wide': 261}
+  {'first': 5400, 'n': 90, 'paranoia': 'off', 'bound': '3', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 55, 'refused schemas': 59, 'schemas': 31, 'recursive schemas': 6, 'writes': 377, 'removals': 351, 'facts': 116466, 'row states compared': 391, 'refused writes': 37, 'no boolean relation': 16} {'calls': 414, 'early': 589, 'spills': 35, 'keys': 320, 'everyone': 168, 'down': 152, 'wide': 37, 'solves': 69, 'solve_keys': 97, 'cycles': 11}
+  {'first': 5500, 'n': 90, 'paranoia': 'residue', 'bound': '8', 'cap': 4, 'paths': '2', 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 92, 'refused schemas': 59, 'no boolean relation': 13, 'schemas': 31, 'recursive schemas': 11, 'writes': 382, 'removals': 361, 'facts': 132354, 'row states compared': 387, 'refused writes': 36} {'calls': 418, 'early': 112, 'solves': 129, 'solve_keys': 247, 'keys': 428, 'everyone': 181, 'across': 116, 'cycles': 15, 'down': 5}
+  {'first': 5600, 'n': 60, 'paranoia': 'off', 'bound': '5', 'cap': None, 'paths': None, 'back': 'Twin', 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 75, 'refused schemas': 36, 'no boolean relation': 8, 'schemas': 24, 'recursive schemas': 11, 'refused writes': 28, 'removals': 265, 'writes': 296, 'facts': 114744, 'row states compared': 305} {'calls': 324, 'early': 240, 'twin_batches': 470, 'twin_pairs': 3690, 'twin_reads': 3002, 'wide': 10, 'keys': 399, 'everyone': 140, 'across': 173, 'solves': 106, 'solve_keys': 186, 'cycles': 5, 'down': 8, 'spills': 3}
+  {'first': 5700, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 26, 'refused schemas': 48, 'schemas': 12, 'recursive schemas': 4, 'refused writes': 22, 'removals': 140, 'writes': 139, 'facts': 50142, 'row states compared': 143, 'no boolean relation': 3} {'calls': 161, 'keys': 137, 'across': 54, 'everyone': 49, 'solves': 29, 'solve_keys': 61, 'down': 6, 'cycles': 1}
+  {'first': 5800, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 55, 'no boolean relation': 14, 'schemas': 23, 'recursive schemas': 8, 'writes': 270, 'removals': 252, 'facts': 77658, 'row states compared': 276, 'refused schemas': 37, 'refused writes': 36} {'calls': 306, 'solves': 89, 'solve_keys': 166, 'keys': 258, 'everyone': 152, 'cycles': 8, 'across': 50, 'down': 1}
+  {'first': 5900, 'n': 40, 'paranoia': 'residue', 'bound': '2', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 43, 'refused schemas': 25, 'no boolean relation': 9, 'schemas': 15, 'recursive schemas': 3, 'writes': 197, 'removals': 191, 'facts': 59322, 'row states compared': 200, 'refused writes': 9} {'calls': 206, 'early': 474, 'spills': 36, 'wide': 34, 'keys': 169, 'across': 51, 'down': 6, 'everyone': 84, 'solves': 34, 'solve_keys': 52, 'cycles': 12}
+  {'first': 50000, 'db': 'sqlite', 'ref': True, 'cpu': 85, 'schema refused': 24, 'schemas': 19, 'recursive': 4, 'object star': 0, 'small bound': 14, 'write ok': 181, 'calls': 322, 'oracle facts': 92490, 'own facts': 64743, 'row states': 0, 'rebuilds': 19, 'write AdmissionRejected': 5, 'write ClosureFanoutExceeded': 1} {'early': 657, 'wide': 14, 'spills': 32, 'cycles': 8, 'across': 624, 'down': 27, 'everyone': 368, 'keys': 1179, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 55000, 'db': 'pg', 'ref': True, 'cpu': 64, 'schemas': 12, 'recursive': 6, 'object star': 0, 'small bound': 10, 'write ok': 111, 'calls': 218, 'oracle facts': 57250, 'own facts': 40075, 'row states': 0, 'write AdmissionRejected': 6, 'rebuilds': 12, 'schema refused': 17, 'write PathCountExceeded': 2} {'early': 465, 'wide': 17, 'spills': 32, 'cycles': 10, 'across': 444, 'down': 16, 'everyone': 231, 'keys': 808, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 6000, 'n': 100, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 67, 'refused schemas': 67, 'schemas': 33, 'recursive schemas': 12, 'writes': 406, 'removals': 374, 'facts': 132426, 'no boolean relation': 15, 'refused writes': 34} {'calls': 440, 'keys': 489, 'across': 117, 'solves': 133, 'solve_keys': 277, 'everyone': 252, 'down': 5, 'cycles': 16}
+  {'first': 6100, 'n': 80, 'paranoia': 'residue', 'bound': '4', 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 40, 'refused schemas': 52, 'schemas': 28, 'recursive schemas': 13, 'writes': 342, 'removals': 318, 'facts': 105894, 'refused writes': 37, 'no boolean relation': 10} {'calls': 379, 'early': 315, 'solves': 155, 'solve_keys': 240, 'spills': 6, 'keys': 355, 'everyone': 152, 'down': 203, 'cycles': 7, 'wide': 11}
+  {'first': 6200, 'n': 50, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'pg', 'cpu': 41, 'refused schemas': 29, 'no boolean relation': 13, 'schemas': 21, 'recursive schemas': 6, 'writes': 257, 'removals': 238, 'facts': 77652, 'refused writes': 28} {'calls': 285, 'solves': 66, 'solve_keys': 117, 'keys': 225, 'across': 50, 'everyone': 142, 'cycles': 15, 'down': 6}
+  {'first': 60000, 'db': 'sqlite', 'ref': False, 'cpu': 57, 'schemas': 7, 'recursive': 5, 'object star': 0, 'small bound': 5, 'write ok': 69, 'calls': 127, 'oracle facts': 34190, 'own facts': 23933, 'row states': 69, 'rebuilds': 7, 'schema refused': 8, 'write AdmissionRejected': 1} {'early': 260, 'wide': 10, 'spills': 17, 'cycles': 4, 'across': 223, 'down': 7, 'everyone': 173, 'keys': 463, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 61000, 'db': 'sqlite', 'ref': False, 'cpu': 43, 'schemas': 13, 'recursive': 7, 'object star': 13, 'small bound': 10, 'write ok': 122, 'calls': 246, 'oracle facts': 61800, 'row states': 122, 'write AdmissionRejected': 3, 'rebuilds': 13, 'schema refused': 663, 'write PathCountExceeded': 2, 'write ClosureFanoutExceeded': 3} {'early': 561, 'wide': 54, 'spills': 54, 'cycles': 8, 'across': 274, 'down': 5, 'everyone': 257, 'keys': 609, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 62000, 'db': 'pg', 'ref': False, 'cpu': 46, 'schema refused': 8, 'schemas': 6, 'recursive': 3, 'object star': 0, 'small bound': 4, 'write ok': 54, 'calls': 112, 'oracle facts': 28460, 'own facts': 19922, 'row states': 54, 'write PathCountExceeded': 1, 'rebuilds': 6, 'write AdmissionRejected': 3, 'write ClosureFanoutExceeded': 1} {'early': 463, 'wide': 47, 'spills': 56, 'cycles': 5, 'across': 190, 'down': 5, 'everyone': 133, 'keys': 386, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 6300, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 43, 'no boolean relation': 18, 'schemas': 26, 'recursive schemas': 5, 'refused writes': 37, 'removals': 287, 'writes': 313, 'facts': 83706, 'row states compared': 317, 'refused schemas': 34} {'calls': 350, 'keys': 174, 'across': 55, 'everyone': 85, 'solves': 71, 'solve_keys': 108, 'cycles': 3, 'down': 2}
+  {'first': 6400, 'n': 50, 'paranoia': 'residue', 'bound': '1', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 44, 'schemas': 20, 'recursive schemas': 9, 'writes': 262, 'removals': 252, 'facts': 95508, 'row states compared': 265, 'no boolean relation': 7, 'refused writes': 8, 'refused schemas': 30} {'calls': 270, 'early': 1046, 'spills': 146, 'solves': 105, 'solve_keys': 159, 'keys': 264, 'across': 101, 'everyone': 125, 'wide': 203, 'down': 12, 'cycles': 6}
+  {'first': 6500, 'n': 35, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 29, 'no boolean relation': 6, 'schemas': 8, 'recursive schemas': 2, 'writes': 105, 'removals': 92, 'facts': 42750, 'row states compared': 105, 'refused schemas': 27, 'refused writes': 2} {'calls': 107, 'solves': 28, 'solve_keys': 50, 'keys': 57, 'across': 28, 'down': 2, 'everyone': 23}
+  {'first': 63000, 'db': 'sqlite', 'ref': True, 'cpu': 43, 'schema refused': 18, 'schemas': 9, 'recursive': 4, 'object star': 0, 'small bound': 5, 'write ok': 84, 'calls': 171, 'oracle facts': 43580, 'own facts': 30506, 'row states': 0, 'write AdmissionRejected': 4, 'rebuilds': 9, 'write PathCountExceeded': 2} {'early': 141, 'wide': 4, 'spills': 9, 'cycles': 9, 'across': 231, 'down': 10, 'everyone': 304, 'keys': 629, 'twin_batches': 0, 'twin_reads': 0}
+  {'first': 6600, 'n': 30, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'pg', 'cpu': 18, 'refused schemas': 23, 'no boolean relation': 1, 'schemas': 7, 'recursive schemas': 4, 'refused writes': 6, 'removals': 89, 'writes': 87, 'facts': 28014} {'calls': 93, 'keys': 223, 'across': 76, 'solves': 52, 'solve_keys': 105, 'everyone': 110, 'down': 18, 'cycles': 13}
+  by reference, before the table check was corrected: every run ended in UndeclaredRead refusals, not counted above
+
+pytest with glueplugin, GLUE_WHOLE=1, SEAM_BOUND=5: scope fuzz, hypothesis, Atlassian fixtures
+  FAILED tests/test_tk349_scope_fuzz.py::test_the_fuzz_sees_a_missed_name - ass...
+  1 failed, 442 passed in 185.48s (0:03:05)
+
+pytest with glueplugin, GLUE_WHOLE=1, default bound: 11 modules
+  FAILED tests/test_tk349_scope_fuzz.py::test_the_fuzz_sees_a_missed_name - ass...
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[fan_out_the_first_row_only]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[drop_one_name_of_a_residue_difference]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[hand_on_the_userset_instead_of_its_member]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[treat_a_star_change_as_its_exceptions]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[compare_a_residue_with_the_argument]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[ignore_the_residue_bumps]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[name_the_parent_of_a_changed_parent_tuple]
+  FAILED tests/test_tk349_named_scopes.py::test_the_fixpoint_tier_judges_the_scopes
+  FAILED tests/test_tk349_named_scopes.py::test_a_recursive_component_hands_named_people_to_its_dependents
+  FAILED tests/test_tk312_scc_cascade.py::test_a_schema_without_a_recursive_scc_never_parks
+  FAILED tests/test_tk312_scc_cascade.py::test_sabotage_resolving_a_settled_scc_ends_in_a_violation
+  FAILED tests/test_tk312_scc_cascade.py::test_sabotage_group_nesting_without_the_clear_is_caught
+  FAILED tests/test_tk349_dead_node_barrier.py::test_without_the_barrier_the_write_is_refused
+  FAILED tests/test_tk349_set_evaluation.py::test_random_batches_leave_what_one_subject_at_a_time_leaves[recursive-seeds1-35-3]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[the star of a plain leaf is ignored]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[an operand's exceptions are ignored]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[the exceptions of one operand count for all]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[an operand's stars are ignored]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[a userset is looked up in the edges]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[only the first parent of a leaf is read]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[an edge holder nobody admits any more is not listed]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[a person only an operand excludes is not listed]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[the stored parent itself is no member]
+  FAILED tests/test_tk349_set_evaluation.py::test_no_statement_takes_more_ids_than_the_limit
+  FAILED tests/test_tk349_set_evaluation.py::test_the_writes_do_not_look_up_people_the_set_has_read
+  26 failed, 208 passed in 390.65s (0:06:30)
+
+pytest with glueplugin, GLUE_WHOLE=1, the prototype of 8a32cb7, four of these modules
+  FAILED tests/test_tk349_set_evaluation.py::test_random_batches_leave_what_one_subject_at_a_time_leaves[recursive-seeds1-35-3]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[an operand's exceptions are ignored]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[the exceptions of one operand count for all]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[an operand's stars are ignored]
+  FAILED tests/test_tk349_set_evaluation.py::test_each_weakened_set_is_seen[only the first parent of a leaf is read]
+  FAILED tests/test_tk349_set_evaluation.py::test_the_reads_do_not_grow_with_the_people
+  FAILED tests/test_tk349_set_evaluation.py::test_no_statement_takes_more_ids_than_the_limit
+  FAILED tests/test_tk349_set_evaluation.py::test_the_writes_do_not_look_up_people_the_set_has_read
+  FAILED tests/test_tk349_dead_node_barrier.py::test_without_the_barrier_the_write_is_refused
+  FAILED tests/test_tk312_scc_cascade.py::test_sabotage_group_nesting_without_the_clear_is_caught
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[drop_one_name_of_a_residue_difference]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[treat_a_star_change_as_its_exceptions]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[compare_a_residue_with_the_argument]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[ignore_the_residue_bumps]
+  FAILED tests/test_tk349_named_scopes.py::test_a_recursive_component_hands_named_people_to_its_dependents
+  15 failed, 85 passed in 53.42s
