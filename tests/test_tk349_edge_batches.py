@@ -66,8 +66,7 @@ from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
                                            sees_f)
 from tests.test_tk349_scope_fuzz import _batch, _draw
-from zanzibar.graphindex import core
-from zanzibar.graphindex import processor as processor_module
+from zanzibar.graphindex import core, overlay
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge, Node
@@ -493,7 +492,7 @@ def test_a_collected_node_is_not_served_again_in_the_same_batch(tmp_path):
     w = World(engine_for(tmp_path), SCHEMA)
     with closing(w):
         w.run(*adds(*[bare(x, 'member', 'group:z') for x in 'abc']))
-        with w.widx.idx._node_cache_scope():
+        with w.widx.idx._write_call():
             people = [w.widx.idx.node('...', 'user', x, create_if_missing=False) for x in 'abc']
             assert w.widx._write_people(people, 'member', 'group', 'z', False)
             for x in 'abc':
@@ -504,11 +503,11 @@ def test_a_collected_node_is_not_served_again_in_the_same_batch(tmp_path):
 def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
     """The guard sees a flush of ``Edge`` objects by itself, not this statement: the batch tells
     it. SABOTAGE, permanent: with ``note_edge_flips`` doing nothing the lost row goes unseen."""
-    real = core.ReachabilityIndex._flush_outbox
+    real = overlay.Overlay._send_flips
 
     def lose_one(self):
-        if len(self._outbox_buffer) == 4:                      # two people, two rows each
-            self._outbox_buffer.pop()
+        if len(self.flips) == 4:                               # two people, two rows each
+            self.flips.pop()
         real(self)
     engine = engine_for(tmp_path)
     for tells in (True, False):
@@ -517,9 +516,9 @@ def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
             w.run(*adds(GRANT, *KEPT))
             for ops in (adds(*sees_f('a', 'b')), removes(*sees_f('a', 'b'))):
                 with monkeypatch.context() as m:
-                    m.setattr(core.ReachabilityIndex, '_flush_outbox', lose_one)
+                    m.setattr(overlay.Overlay, '_send_flips', lose_one)
                     if not tells:
-                        m.setattr(core, 'note_edge_flips', lambda *a, **k: None)
+                        m.setattr(overlay, 'note_edge_flips', lambda *a, **k: None)
                     wrote = _run(w, *ops)
                 assert ('closure flip not in the outbox' in wrote) is tells, wrote
                 if tells:
@@ -593,7 +592,7 @@ def test_every_recorder_of_every_dead_node_is_found(tmp_path, monkeypatch):
         only_c = {k for k in want if k not in w.proc._keys_referencing(*ids[:2])}
         assert ('folder', 'viewer', 'g') in only_c and ('folder', 'viewer', 'f') in want - only_c
         for limit in (900, 1):
-            monkeypatch.setattr(processor_module, 'IDS_PER_STATEMENT', limit)
+            monkeypatch.setattr(core, 'IDS_PER_STATEMENT', limit)
             got = w.proc._keys_referencing(*ids)
             assert set(got) == want and len(got) == len(want)
 
@@ -607,14 +606,14 @@ def test_no_statement_takes_more_ids_than_the_limit(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     block = bare('*', 'blocked', 'folder:f')
     for tag, rows in (('wide', 10**6), ('narrow', 40)):
-        monkeypatch.setattr(core, 'EDGE_ROWS_PER_BATCH', rows)
+        monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', rows)
         new, old = _twins(engine, tag=tag)
-        pieces, piece = [], new.widx.idx._change_edges_piece
+        pieces, change = [], overlay.Overlay.change_direct
 
-        def spy(subject_ids, object_id, below, nodes, count, pieces=pieces, piece=piece):
-            pieces.append(len(subject_ids) * (len(below) + 1))
-            return piece(subject_ids, object_id, below, nodes, count)
-        new.widx.idx._change_edges_piece = spy
+        def spy(self, *a, pieces=pieces, change=change):
+            change(self, *a)
+            pieces.append(len(self.changed))
+        monkeypatch.setattr(overlay.Overlay, 'change_direct', spy)
         with closing(new), closing(old):
             assert _step(new, old, adds(IN_F, *_shared(15), *sees_f(*crowd), block), grid) == (None, 'ok')
             assert _step(new, old, removes(block), grid) == (None, 'ok')
@@ -624,6 +623,7 @@ def test_no_statement_takes_more_ids_than_the_limit(tmp_path, monkeypatch):
                 sent = _writes(new, _people(new, crowd), ('folder', 'viewer', 'h'), add)
                 assert 12 <= max(sent) <= 12 + 6, sent
             assert 20 < max(pieces) <= rows, max(pieces)
+            monkeypatch.setattr(overlay.Overlay, 'change_direct', change)
             new.session.rollback()
 
 

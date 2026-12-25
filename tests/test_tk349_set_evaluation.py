@@ -70,10 +70,11 @@ def _set_differs(w, subjects):
         plan = w.proc.compiled.plans[key[:2]]
         one = _EvalContext(w.proc, key[0], key[2])
         want = {s: bool(plan.check_fn(one, s)) for s in subjects}
-        named = _SetContext(w.proc, key, subjects)
+        with w.widx.idx._write_call(), w.proc._stored_cache_scope():
+            named = _SetContext(w.proc, key, subjects)
+            whole = _SetContext(w.proc, key, None)
         if {s: bool(plan.check_fn(named, s)) for s in subjects} != want:
             return key, 'named'
-        whole = _SetContext(w.proc, key, None, also=w.proc._from_chain_keys(key[0], key[2], plan))
         stars = plan.stars_fn(one)
         if plan.stars_fn(whole) != stars:
             return key, 'stars'
@@ -479,8 +480,9 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
         some = range(10**6, 10**6 + 1000)
         w.widx.idx._load_nodes(some)
         w.widx.idx._resolve_nodes([('...', 'user', f'x{i}', '') for i in some])
-        list(w.widx.idx._closure_rows(some, some))
-        list(w.widx.idx._closure_rows(some, None))
+        with w.widx.idx._write_call() as m:
+            m.read_block(some, some)
+            m.read_into(some)
         most = max(n for _, n in seen)
         assert 900 <= most <= 999, f'{most} parameters in one statement'
         assert len(seen) == 2 + 5 + 4 * 3 + 4

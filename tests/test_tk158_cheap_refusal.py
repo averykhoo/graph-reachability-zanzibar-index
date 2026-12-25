@@ -4,7 +4,7 @@ Before TK158 a refused grant through a 1M-member group cost 78.89 s and 3,827 MB
 SQLite (2026-10-22; ``docs/tk158-cheap-fanout-refusal-2026-10-22.md`` sec 1d), for two
 reasons this module pins away:
 
-  * D1 -- ``ReachabilityIndex._add_direct_edge_unsafe_impl`` loaded the whole closure
+  * D1 -- ``ReachabilityIndex._add_direct_edge_unsafe`` loaded the whole closure
     region (A = ancestors of the subject, D = descendants of the object) as ORM ``Edge``
     rows BEFORE counting it. It now takes two indexed ``count(*)`` queries
     (``_closure_region_counts``) and refuses before loading anything. The counts must be
@@ -370,7 +370,7 @@ def test_refusal_loads_no_region_rows(tmp_path):
 
 def _old_lengths(idx, s, o):
     """The pre-TK158 accounting, verbatim: load A and D as rows into ``MultiSet``s keyed
-    by node id with value ``indirect_edge_count`` (as ``_add_direct_edge_unsafe_impl``
+    by node id with value ``indirect_edge_count`` (as ``_add_direct_edge_unsafe``
     does), take len(). A MultiSet DROPS a zero-valued key, so this differs from
     ``count(*)`` exactly on a zero-count (I1-violating) row -- test 8 pins that case;
     a set of row keys would equal ``count(*)`` by the unique constraint and could not

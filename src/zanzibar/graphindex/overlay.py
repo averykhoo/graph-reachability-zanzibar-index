@@ -589,6 +589,7 @@ class Overlay:
 
     def change_direct(self, s: int, o: int, count: int, derived: bool) -> None:
         """``count`` more direct edges, each one path, on one pair."""
+        self.room(1)
         self.read_block((s,), (o,))
         self.torn = True
         p = self._get(s, o)

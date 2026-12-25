@@ -242,7 +242,7 @@ def instrument(cs, session: Session, ph: Phases):
     undo.append(ph.wrap(session, 'exec', 'sql_exec_s'))
     undo.append(ph.wrap(_store_mod, 'advance_index', 'apply_s'))
     # index layer (class attributes)
-    undo.append(ph.wrap(ReachabilityIndex, '_add_direct_edge_unsafe_impl', 'expand_s'))
+    undo.append(ph.wrap(ReachabilityIndex, '_add_direct_edge_unsafe', 'expand_s'))
     undo.append(ph.wrap(ReachabilityIndex, '_add_indirect_edges_batch_unsafe', 'batch_s'))
     if hasattr(ReachabilityIndex, '_closure_region_counts'):  # TK158
         undo.append(ph.wrap(ReachabilityIndex, '_closure_region_counts', 'region_count_s'))

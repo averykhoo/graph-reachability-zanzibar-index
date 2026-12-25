@@ -64,7 +64,7 @@ P = the production arm; every expected red was written down BEFORE the run::
     M0  CONTROL: pytest.raises(exc) -> pytest.raises(KeyError)      P x3 red        (named)
     M1  parity.py::_GraphSide.apply  rollback() -> commit()         G x2 red
     M2  parity.py::_GraphSide.apply  rollback() -> pass             G x2 red
-    M3  core.py::_node_cache_scope   teardown on success only       P x3 red
+    M3  overlay.py::write_call       teardown on success only       P x3 red
     M4  core.py::_add_direct_edge_unsafe  outbox-buffer reset gone  INERT, 5 passed
     M5  apply.py::advance_index      session.commit() per row       P x3 red
     M6  apply.py::_apply_row         skip a refused leaf, continue  P[self-loop], P[two-cycle]
@@ -74,7 +74,7 @@ P = the production arm; every expected red was written down BEFORE the run::
 
 M4 is INERT for a reason READ in the source, not a hole in this module: on the add path
 every refusal (both cycle checks in ``core.py::_add_edge_locked``, and the cap in
-``_add_direct_edge_unsafe_impl``, whose comment says so) raises BEFORE the first
+``_add_direct_edge_unsafe``, whose comment says so) raises BEFORE the first
 ``_emit``, so the buffer that guard clears is always empty when a refusal lands. The guard
 protects against a FAULT mid-expansion, which no refusal reaches. M6 leaves ``cap-fanout``
 green because the mutant re-raises ``ClosureFanoutExceeded`` exactly as ``_apply_row``
@@ -310,7 +310,7 @@ def test_advance_index_batch_rollback_is_order_independent(case, stored, refused
                 with pytest.raises(exc):
                     advance_index(session, cursor, widx, rs, None)
             session.rollback()
-            assert widx.idx._node_cache is None, 'the N15 batch cache survived the failure'
+            assert not session.info.get('zanzibar_overlays'), 'the overlay survived the failure'
             assert _dump(session) == before, (
                 f'{case}: the failed batch left a trace; order={order}, raised at '
                 f'position {f.raised_at}')

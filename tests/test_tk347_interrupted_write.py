@@ -70,6 +70,7 @@ import zanzibar
 from zanzibar import InterruptedWrite, SetEngineStateLost
 from zanzibar._interrupt import MARK_KEY, Mark
 from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.overlay import Overlay
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import AdmissionRejected, Entity, RelationalTriple
 from zanzibar.setengine.engine import SetEngine
@@ -787,8 +788,8 @@ def test_the_scoped_switches_are_reset(world):
     store, (widx, idx) = world.store, (world.store.widx, world.store.widx.idx)
 
     def leave_open(*_a, **_k):
-        idx._node_cache, widx._residue_cache, store.proc._stored_cache = {}, {}, {}
-        idx._outbox_buffer, store.proc._tier_union = [{'stale': 1}], set()
+        store.session.info['zanzibar_overlays'] = {'left': Overlay(store.session, 'left')}
+        store.proc._stored_cache, store.proc._tier_union = {}, set()
         idx._fanout_cap_suspended.on = idx._writing_derived_flag.on = True
         widx.processor_writes = True
         raise KeyboardInterrupt
@@ -797,8 +798,8 @@ def test_the_scoped_switches_are_reset(world):
         with pytest.raises(KeyboardInterrupt):
             world.write()
     store.check(*BOB)
-    assert (idx._node_cache, widx._residue_cache, store.proc._stored_cache,
-            store.proc._tier_union, idx._outbox_buffer) == (None, None, None, None, [])
+    assert not store.session.info.get('zanzibar_overlays')
+    assert (store.proc._stored_cache, store.proc._tier_union) == (None, None)
     assert not (idx._fanout_cap_suspended.on or idx._writing_derived_flag.on
                 or widx.processor_writes)
 

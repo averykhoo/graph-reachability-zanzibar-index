@@ -25,9 +25,9 @@ Sabotage (2026-10-15): appending a sentence naming an invented task id, with the
 ``scripts/handoff_lint.py::check_task_citations`` and
 ``tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`` refuse an
 unresolvable ticket-shaped token anywhere outside ``tasks/``) to the ``ClosureFanoutExceeded`` message
-in ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl`` turned
+in ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe`` turned
 ``test_runtime_strings_carry_no_internal_refs`` red (``graphindex/core.py ...
-_add_direct_edge_unsafe_impl [raise] '<the invented id>'``); adding ``(see docs/x.md)`` to the
+_add_direct_edge_unsafe [raise] '<the invented id>'``); adding ``(see docs/x.md)`` to the
 ``Store.check`` docstring turned ``test_public_docstrings_carry_no_internal_refs`` red
 (``store/_store.py Store.check [doc] 'docs/'``). Both restored green.
 
@@ -85,8 +85,8 @@ _CORRUPTION = (r'I\d+', 'an InvariantViolation is a corruption report, not a ref
                'invariant id is what the bug report must carry, and tests pin it '
                '(test_cascade_fixpoint_tier, test_invariants_derived, test_reg_tk91_*)')
 ALLOW_RUNTIME: dict[tuple[str, str], tuple[str, str]] = {
-    ('graphindex/core.py', 'ReachabilityIndex._add_db_edges_unsafe'): _CORRUPTION,
-    ('graphindex/core.py', 'ReachabilityIndex._add_indirect_edges_batch_unsafe'): _CORRUPTION,
+    ('graphindex/overlay.py', 'Overlay.change_direct'): _CORRUPTION,
+    ('graphindex/overlay.py', 'Overlay.change_block'): _CORRUPTION,
     ('graphindex/processor.py', 'DeltaProcessor._check_cascade_fixpoint'): _CORRUPTION,
     ('graphindex/processor.py', 'DeltaProcessor.audit_fixpoint'): _CORRUPTION,
 }

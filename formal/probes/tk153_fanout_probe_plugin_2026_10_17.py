@@ -13,7 +13,7 @@ cap comparison, 41,606 comparisons, max 440 (the control), next 93
 max under fanout_cap_suspended 92, 0 writes over 1,000.
 
 
-`core.py::ReachabilityIndex._add_direct_edge_unsafe_impl` compares `fanout >
+`core.py::ReachabilityIndex._add_direct_edge_unsafe` compares `fanout >
 self.max_closure_fanout`. Wrapping the cap in an int subclass whose reflected `__lt__`
 is overridden makes Python call it FIRST for `int > Rec`, so each comparison is recorded
 with no edit to src/. Writes one line per test with its max to $FANOUT_OUT, flushing as it goes.

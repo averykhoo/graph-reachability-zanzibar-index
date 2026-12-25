@@ -271,8 +271,10 @@ class _Operands:
 
 
 class _Reads:
-    """What evaluating one derived key reads: the ids of its operands' nodes, of their residues
-    and of the subjects. The one list both the declaration and the evaluation go by."""
+    """What evaluating one derived key reads, as ``DeltaProcessor._declare`` announces it: the
+    nodes of its operands and subjects, the operands' residues and closure rows. The evaluation
+    does NOT go by this list: it asks for the operands of each leaf itself, so that one missing
+    here raises ``UndeclaredRead``."""
 
     def __init__(self, proc: 'DeltaProcessor', key: Key,
                  names: Collection[SubjectKey] | None):
@@ -297,44 +299,49 @@ class _Reads:
         yield from ((p, t, '*', 'any') for t, p in self.shapes)
         yield from ((*s, '') for s in self.wanted)
 
-    @cached_property
-    def nodes(self) -> dict[tuple[str, str, str, str], Node]:
-        return self.proc._overlay().find(self.node_keys())
+    def node(self, key: tuple[str, str, str, str]) -> Node | None:
+        """The node with this key. Looked up one by one, never as "one of ``node_keys``": a key
+        missing there must be an ``UndeclaredRead``, not a node that does not exist."""
+        m = self.proc._overlay()
+        if key not in m.cache:
+            m.find((key,))
+        return m.cache[key]
 
-    @cached_property
-    def ids(self) -> dict[tuple[str, str, str, str], int]:
-        return {k: persisted_id(n) for k, n in self.nodes.items()}
+    def node_id(self, key: Key) -> int | None:
+        """The id of the node of one relation on one object."""
+        n = self.node((key[1], key[0], key[2], ''))
+        return None if n is None else persisted_id(n)
 
     @cached_property
     def star_ids(self) -> dict[int, tuple[str, str]]:
         """The star node of each subject shape."""
-        return {self.ids[p, t, '*', 'any']: (t, p) for t, p in sorted(self.shapes)
-                if (p, t, '*', 'any') in self.ids}
+        return {persisted_id(n): (t, p) for t, p in sorted(self.shapes)
+                if (n := self.node((p, t, '*', 'any'))) is not None}
 
     @cached_property
     def named(self) -> set[int] | None:
         """The ids of the subjects and of their stars; None: everyone."""
         return None if self.names is None else {
-            *(self.ids[(*s, '')] for s in self.names if (*s, '') in self.ids), *self.star_ids}
+            *(persisted_id(n) for s in self.names if (n := self.node((*s, ''))) is not None),
+            *self.star_ids}
+
+    @cached_property
+    def objects(self) -> dict[Key, int]:
+        """The node of every operand, and of the key itself."""
+        return {k: i for k in self.operands if (i := self.node_id(k)) is not None}
 
     @cached_property
     def records(self) -> dict[Key, int]:
-        """The node of every derived operand, and of the key itself."""
-        return {k: self.ids[k[1], k[0], k[2], ''] for k in self.operands
-                if (k[0], k[1]) in self.proc.compiled.tainted
-                and (k[1], k[0], k[2], '') in self.ids}
-
-    @cached_property
-    def objects(self) -> set[int]:
-        """The node of every operand, and of the key itself."""
-        return {self.ids[r, t, n, ''] for t, r, n in self.operands if (r, t, n, '') in self.ids}
+        """Those that are derived, so that a residue belongs to them."""
+        return {k: i for k, i in self.objects.items()
+                if (k[0], k[1]) in self.proc.compiled.tainted}
 
     def people(self) -> set[int]:
         """Everyone the rows and residues that were read name."""
         m, out = self.proc._overlay(), set[int]()
         for i in self.records.values():
             out |= m.record(i).neg | m.record(i).upos
-        for _o, s, _direct in m.holding(self.objects, None):
+        for _o, s, _direct in m.holding(self.objects.values(), None):
             out.add(s)
         return out - self.star_ids.keys()
 
@@ -365,17 +372,23 @@ class _SetContext(_EvalContext):
 
     def _gather(self, reads: '_Reads') -> None:
         """Who the subjects are and what holds for them, from the rows that were read."""
-        proc, key, names, ids = self.proc, reads.key, reads.names, reads.ids
+        proc, key, names = self.proc, reads.key, reads.names
         m, tainted = proc._overlay(), proc.compiled.tainted
-        self._leaves, nodes, star_ids = reads.leaves, reads.nodes, reads.star_ids
-        states = {k: (e.stars, e.neg, e.upos) for k, i in reads.records.items()
-                  for e in (m.record(i),)}
+        self._leaves, star_ids = reads.leaves, reads.star_ids
+        ids = {k: reads.node_id(k) for k in
+               dict.fromkeys((key, *(k for ops in self._leaves.values() for k in ops.keys)))}
         nothing: tuple[frozenset, frozenset, frozenset] = (frozenset(), frozenset(), frozenset())
-        self.own = states.get(key, nothing)
-        own_id = reads.records.get(key)
+        states = {}
+        for k, i in ids.items():
+            if (k[0], k[1]) in tainted:
+                r = None if i is None else m.record(i)
+                states[k] = nothing if r is None else (r.stars, r.neg, r.upos)
+        self.own = states[key]
+        own_id = ids[key]
         reaching: dict[int, set[int]] = {}
         self.edge_holders: set[int] = set()        # subject ids with a direct edge on the object
-        for o_id, s_id, direct in m.holding(reads.objects, reads.named):
+        for o_id, s_id, direct in m.holding([i for i in ids.values() if i is not None],
+                                               reads.named):
             reaching.setdefault(o_id, set()).add(s_id)
             if o_id == own_id and direct > 0:
                 self.edge_holders.add(s_id)
@@ -384,10 +397,10 @@ class _SetContext(_EvalContext):
         if names is None:
             recorded |= self.own[1] | self.own[2]
         for ops in self._leaves.values():
-            for t, r, n in ops.keys:
-                hit = reaching.get(ids.get((r, t, n, ''), -1), set())
-                if (t, r) in tainted:
-                    stars, neg, upos = states.get((t, r, n), nothing)
+            for k in ops.keys:
+                hit = reaching.get(cast(int, ids[k]), set())
+                if (k[0], k[1]) in tainted:
+                    stars, neg, upos = states[k]
                     ops.edges |= hit
                     ops.upos |= upos
                     if stars:
@@ -405,7 +418,7 @@ class _SetContext(_EvalContext):
             loaded = m.load_nodes(sorted(recorded - star_ids.keys())).values()
             found = {(n.predicate, n.type, n.name): n for n in loaded if n.wildcard == ''}
         for s in sorted(reads.wanted | found.keys()):
-            self.subjects[s] = found.get(s) or nodes.get((*s, ''))
+            self.subjects[s] = found.get(s) or reads.node((*s, ''))
         self._ids = {s: persisted_id(n) for s, n in self.subjects.items() if n is not None}
 
     def _member(self, ops: _Operands, s: SubjectKey) -> bool:
@@ -615,15 +628,15 @@ class DeltaProcessor:
         m.find(k for r in reads for k in r.node_keys())
         m.read_records(i for r in reads for i in r.records.values())
         everyone, some = [r for r in reads if r.named is None], [r for r in reads if r.named]
-        if not m.read_into({o for r in everyone for o in r.objects}, at_most):
+        if not m.read_into({o for r in everyone for o in r.objects.values()}, at_most):
             return False
         subjects = {i for r in some for i in cast(set, r.named)}
-        objects = {o for r in some for o in r.objects}
+        objects = {o for r in some for o in r.objects.values()}
         if len(subjects) * len(objects) <= m.bound:
             m.read_block(subjects, objects)
         else:
             for r in some:
-                m.read_block(cast(set, r.named), r.objects)
+                m.read_block(cast(set, r.named), r.objects.values())
         m.load_nodes(sorted({i for r in everyone for i in r.people()}))
         # -- for the writes: what the objects lead to, and the pairs there --
         public = {r.records[r.key] for r in reads if r.key in r.records}
@@ -1954,6 +1967,7 @@ class DeltaProcessor:
                         found[k] = self._scc_inputs(k, sid)
                         queue.extend(i for i in found[k] if i not in known)
                 known.update(found)
+                self._reach_dependents(m, sorted(found))
                 for part, cyclic in self._scc_parts(found):
                     if waiting.isdisjoint(part):
                         continue

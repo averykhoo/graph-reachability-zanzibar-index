@@ -70,9 +70,10 @@ from tests.test_tk347_interrupted_write import World
 from zanzibar import (BitmapIds, IndexStalled, InvariantViolation, PathCountExceeded,
                       StaleLookupIds, Store, TablesNotCreated, UndeclaredTypeOrRelation, join_allowed)
 from zanzibar.bitmap_lookup import LibraryIds
-from zanzibar.graphindex import Edge, Node, ReachabilityIndex
+from zanzibar.graphindex import Edge, Node
 from zanzibar.graphindex.id_map import GRAPH_ID_MAP
 from zanzibar.graphindex.models import IndexEntity, IndexGeneration, Residue, ResidueRef
+from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import AdmissionRejected, parse_schema_ast
 from zanzibar.schema.syntax import _iter_directs
 from zanzibar.setengine import PySets, RoaringSets
@@ -551,7 +552,7 @@ def test_names_an_older_version_wrote_are_caught_at_the_next_open(session, monke
     store.add_tuple('user:amy', 'viewer', 'doc:1')
     store.add_tuple('user:*', 'viewer', 'doc:1')
     with monkeypatch.context() as old:
-        old.setattr(ReachabilityIndex, '_name_entity', lambda self, t, n: None)
+        old.setattr(Overlay, '_name_entities', lambda self, entities: None)
         store.add_tuple('user:amy', 'viewer', 'doc:2')
         store.add_tuple('user:bob', 'blocked', 'doc:1')
     before = _numbers(session, 's')

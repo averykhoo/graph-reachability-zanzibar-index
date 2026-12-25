@@ -163,7 +163,7 @@ def test_reg15_direct_edge_delta_guard_survives_O():
         s.add(IndexStore(id='t')); s.commit()
         idx = ReachabilityIndex(s, 't')
         try:
-            idx._add_direct_edge_unsafe_impl(1, 2, 7)   # 7 is neither -1 nor +1
+            idx._add_direct_edge_unsafe(1, 2, 7)   # 7 is neither -1 nor +1
             print('NO_RAISE')
         except InvariantViolation:
             print('RAISED')

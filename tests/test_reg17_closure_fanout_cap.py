@@ -109,7 +109,7 @@ def test_refusal_message_names_only_the_env_var():
 
     Sabotage (2026-10-15): restoring the old ``Raise it with
     ReachabilityIndex(max_closure_fanout=...) or ZANZIBAR_MAX_CLOSURE_FANOUT`` wording in
-    ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl`` turned this test
+    ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe`` turned this test
     red: ``AssertionError: assert 'ReachabilityIndex(' not in 'closure fan-out cap
     exceeded: this write would add 24 ... Raise it with ReachabilityIndex(max_closure_fanout=...)
     or ZANZIBAR_MAX_CLOSURE_FANOUT ...'``.

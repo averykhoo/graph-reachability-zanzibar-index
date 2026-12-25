@@ -122,7 +122,7 @@ def test_untainted_check_is_one_edge_statement(load_fga_schema):
 #       pre-R6-6 shape, and nothing else about the change):
 #           2 failed, 23 passed in 52.67s
 #           FAILED ...::test_untainted_check_resolves_its_node_ids_in_one_statement
-#           FAILED ...::test_batched_resolution_serves_and_populates_the_n15_node_cache
+#           FAILED ...::test_batched_resolution_serves_and_fills_the_rows_of_a_write
 #       The second is that test's own non-vacuity assertion (`cold cache should still
 #       resolve once`) reading 4 instead of 1, not a second finding.
 #
@@ -156,7 +156,7 @@ def test_untainted_check_is_one_edge_statement(load_fga_schema):
 #
 #   S5  read the N15 cache but never populate it ("caching is the write path's job"):
 #           1 failed, 24 passed in 41.83s
-#           FAILED ...::test_batched_resolution_serves_and_populates_the_n15_node_cache
+#           FAILED ...::test_batched_resolution_serves_and_fills_the_rows_of_a_write
 #       Exactly one red, and it is the write-path regression this pin exists for.
 #
 #   S6  populate hits but not misses:  1 failed, 24 passed in 42.15s -- the same
@@ -295,11 +295,11 @@ def test_all_four_probe_keys_negative_control(label, grant, query):
     session.close()
 
 
-def test_batched_resolution_serves_and_populates_the_n15_node_cache():
+def test_batched_resolution_serves_and_fills_the_rows_of_a_write():
     """R6-6 must not regress the WRITE path, where `_check_internal` is also reached
-    (`processor.py::_EvalContext.leaf_check`) and the N15 batch cache IS installed.
+    (`processor.py::_EvalContext.leaf_check`) and an ``Overlay`` IS open.
 
-    `resolve_node_ids` reads and writes that cache exactly as `node` does, so a repeat
+    `resolve_node_ids` reads and fills it exactly as `node` does, so a repeat
     resolution inside one scope costs ZERO statements -- a fresh batched SELECT per
     call would have been strictly worse than the four cached point lookups it replaced.
     Both halves are asserted: the first call still pays one (non-vacuity -- a cache
@@ -311,28 +311,28 @@ def test_batched_resolution_serves_and_populates_the_n15_node_cache():
     session.commit()
     q = ('...', 'user', 'alice', 'viewer', 'doc', 'd1')
 
-    with widx.idx._node_cache_scope():
+    with widx.idx._write_call():
         with _count_statements(session) as first:
             assert widx.check(*q) is True
         assert len(_node_statements(first)) == 1, 'cold cache should still resolve once'
         with _count_statements(session) as second:
             assert widx.check(*q) is True
         assert len(_node_statements(second)) == 0, \
-            'the batched resolution bypassed the N15 cache -- write-path regression'
+            'the batched resolution bypassed the overlay -- write-path regression'
     session.close()
 
 
 def test_a_node_created_inside_the_scope_is_seen_by_the_next_resolution():
     """The negative-cache half of the same coherence contract.
 
-    A miss recorded by `resolve_node_ids` is stored as `_MISSING`, so it must be
+    A miss recorded by `resolve_node_ids` is stored as None, so it must be
     overwritten when that identity is created later in the SAME batch -- otherwise a
     read that ran before the write answers from a stale absence. `node` is the sole
-    creation choke point and overwrites the entry (N15); this pins that the entry
+    creation choke point and overwrites the entry (`Overlay.create`); this pins that the entry
     `resolve_node_ids` writes is subject to the same rule.
     """
     session, widx = _r66_index()
-    with widx.idx._node_cache_scope():
+    with widx.idx._write_call():
         assert widx.check('...', 'user', 'alice', 'viewer', 'doc', 'd1') is False
         widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
         assert widx.check('...', 'user', 'alice', 'viewer', 'doc', 'd1') is True, \

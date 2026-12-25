@@ -150,12 +150,13 @@ def test_the_schema_compiles_to_one_recursive_scc():
 
 def test_scc_dependents_is_fan_out_filtered_to_the_scc():
     w = World([U('alice', 'entry', 'a'), PARENT('b', 'a'), PARENT('c', 'a'), PARENT('a', 'c')])
-    assert w.proc._scc_dependents(('page', 'view', 'a'), 0) == [
-        ('page', 'view', 'b'), ('page', 'view', 'c')]
-    assert w.proc._scc_dependents(('page', 'view', 'c'), 0) == [('page', 'view', 'a')]
-    assert w.proc._scc_dependents(('page', 'view', 'b'), 0) == []
-    # filtered: asking about an SCC that does not hold the dependents finds none
-    assert w.proc._scc_dependents(('page', 'view', 'a'), 1) == []
+    with w.proc.idx._write_call():
+        assert w.proc._scc_dependents(('page', 'view', 'a'), 0) == [
+            ('page', 'view', 'b'), ('page', 'view', 'c')]
+        assert w.proc._scc_dependents(('page', 'view', 'c'), 0) == [('page', 'view', 'a')]
+        assert w.proc._scc_dependents(('page', 'view', 'b'), 0) == []
+        # filtered: asking about an SCC that does not hold the dependents finds none
+        assert w.proc._scc_dependents(('page', 'view', 'a'), 1) == []
 
 
 def test_data_cycle_with_an_entry_admits_both_and_without_one_admits_nobody():

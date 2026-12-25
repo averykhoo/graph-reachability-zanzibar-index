@@ -64,6 +64,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from zanzibar.store import Store
+from zanzibar.graphindex import overlay
 from zanzibar.graphindex.invariants import (InvariantViolation, PARANOIA_ENV_VAR,
                                  PARANOIA_FIXPOINT, PARANOIA_FULL,
                                  install_paranoia, paranoia_at_least)
@@ -169,7 +170,7 @@ class Arm:
             # The tier is the INSTRUMENT. Disarm before it runs, or it suppresses its
             # own re-reconcile of the skipped key and every arm comes back green.
             self._armed = False
-            self.cache_scope_open = self.graph.widx.idx._node_cache is not None
+            self.cache_scope_open = overlay.opened(self.graph.session, 'g') is not None
             return o_check()
 
         self.proc.reconcile = w_rec
@@ -338,7 +339,7 @@ def test_the_suppressed_reconcile_makes_the_store_oracle_wrong():
 
 
 def test_the_tier_runs_outside_the_cache_scopes(arm):
-    """``run_cascade`` runs the tier AFTER closing ``_node_cache_scope`` and
+    """``run_cascade`` runs the tier AFTER closing its write call and
     ``_stored_cache_scope``, and that placement is deliberate
     (``docs/tk82-cascade-fixpoint-tier-2026-09-19.md`` §2): a memoized node resolution
     or stored-tuple enumeration must not be able to mask a divergence the check exists
@@ -350,13 +351,13 @@ def test_the_tier_runs_outside_the_cache_scopes(arm):
     is a doc warning and the next refactor may quietly reverse it.
 
     ⚠ It pins that this method opens no scope the tier runs under -- NOT that no scope
-    is ever installed. Under ``store.advance_index`` an OUTER node-cache scope
+    is ever installed. Under ``store.advance_index`` an OUTER write call
     spans the whole apply loop, and ``run_cascade`` cannot close a caller's scope."""
     a = arm(PARANOIA_FIXPOINT)
     assert a.run() is None
     assert a.tier is not None, 'the tier never ran -- the assertion below is vacuous'
     assert a.cache_scope_open is False, (
-        'the fixpoint tier ran with the cascade node cache still installed -- it has '
+        'the fixpoint tier ran with the write call of the cascade still open -- it has '
         'been moved inside the cache scopes run_cascade opens')
 
 

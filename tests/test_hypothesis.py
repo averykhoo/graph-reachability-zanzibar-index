@@ -32,7 +32,7 @@ mutant); defined in tests/hypothesis_profiles.py.
 Sabotage record (TK-309, 2026-12-07; `TestParityMachine` and `TestBoolStarBridgeParityMachine`
 claim AC-6 of docs/criteria.md). Mutant, in process
 (a pytest plugin that recompiles one method; no source file edited, core.py sha256 45ceaf84d116...
-unchanged): `ReachabilityIndex._add_direct_edge_unsafe_impl` no longer debits a node's
+unchanged): `ReachabilityIndex._add_direct_edge_unsafe` no longer debits a node's
 `reference_count` on a removal (`+= count` becomes `+= max(count, 0)`). Control, `HYPOTHESIS_PROFILE=
 sabotage pytest tests/test_hypothesis.py -m criterion -q --hypothesis-seed=0`: `3 passed`. Mutated,
 same command, seeds 0..3 each its own run: seed 0 `1 failed, 2 passed` (TestParityMachine), seeds 1, 2

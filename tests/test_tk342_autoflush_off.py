@@ -694,7 +694,7 @@ UNDECORATED = {
                'check_reachable lookup_reachable lookup_reverse'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
-                 'note_edge_flips'),
+                 'note_edge_flips note_node_writes'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
         MEMORY: 'after_transaction_end note_flush raise_to',
