@@ -373,13 +373,13 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl	
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	bd0c292d7c3fef4a
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_indirect_edges_batch_unsafe	py:function	27818a3fae7fe002
 src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached	py:function	28c54d9dac8f7660
-src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_piece	py:function	2d730d0b8d0753e8
+src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_piece	py:function	0f68fab635b239dd
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_region_counts	py:function	afdc22b6711f20dd
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_rows	py:function	67da10f6484a4879
 src/zanzibar/graphindex/core.py::ReachabilityIndex._emit	py:function	177548dae37b1bdf
 src/zanzibar/graphindex/core.py::ReachabilityIndex._evict_node	py:function	7962fe87a1daf944
 src/zanzibar/graphindex/core.py::ReachabilityIndex._flush_outbox	py:function	1203bc83b4b19c55
-src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	4baa78390656ef4c
+src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	ff891cfb99e888e1
 src/zanzibar/graphindex/core.py::ReachabilityIndex._name_entity	py:function	de1d4dbab373627d
 src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	b1c4483fd5fb42cd
 src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	357297c97eb1fe5b

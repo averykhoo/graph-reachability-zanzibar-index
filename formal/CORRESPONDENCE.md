@@ -1296,7 +1296,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   the build body shared, since 2026-10-04f (`TK121`), by `build_index` and
   `src/zanzibar/store/build.py::rebuild_index`.
   - 2026-12-25: the batch writer (`src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below`,
-    `::ReachabilityIndex._change_edges_piece`) asks both bounds too, each as for one edge.
+    `::ReachabilityIndex._change_edges_piece`) asks both bounds too, each as for one edge (additions only).
   The arithmetic of every ADMITTED write is unchanged: the bound is a read-only pre-check
   over the region `_add_indirect_edges_batch_unsafe` already loads. **Corrected
   2026-10-22 (`TK158`):** on the sync path the bound is now two indexed `count(*)` queries
