@@ -24,6 +24,7 @@ from sqlalchemy import select as _select
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
+from . import core
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import Edge, Node, ResidueRef, Residue
@@ -1016,7 +1017,7 @@ class WildcardIndex:
         SELECT and JSON decode are memoized by ``(o_type, relation, o_name)``. The
         cache holds only immutable snapshots; every call reconstructs fresh mutable
         ``neg``/``upos`` sets, so callers that mutate the returned sets in place
-        (``reconcile_subject``) can never corrupt a cached entry."""
+        (``_record_answers``) can never corrupt a cached entry."""
         cache = self._residue_cache
         if cache is not None:
             hit = cache.get((o_type, relation, o_name))
@@ -1040,6 +1041,28 @@ class WildcardIndex:
         if cache is not None:
             cache[(o_type, relation, o_name)] = (stars, neg_ids, upos_ids)
         return stars, set(neg_ids), set(upos_ids)
+
+    def _residue_states(self, keys: list[tuple[str, str, str]]
+                        ) -> dict[tuple[str, str, str], tuple[frozenset, frozenset, frozenset]]:
+        """``_residue_state`` of many ``(object type, relation, object name)`` at once, in
+        bounded statements. Serves and fills the same per-reconcile cache."""
+        cache = {} if self._residue_cache is None else self._residue_cache
+        cold = [k for k in keys if k not in cache]
+        nodes = self.idx._resolve_nodes([(r, t, n, '') for t, r, n in cold])
+        owner = {persisted_id(node): (node.type, node.predicate, node.name)
+                 for node in nodes.values()}
+        rows = {}
+        ids = sorted(owner)
+        for i in range(0, len(ids), core.IDS_PER_STATEMENT):
+            for row in self.idx.session.exec(
+                    select(Residue).where(Residue.store_id == self.idx.store_id)
+                    .where(col(Residue.object_node_id).in_(ids[i:i + core.IDS_PER_STATEMENT]))).all():
+                rows[owner[row.object_node_id]] = (
+                    frozenset(tuple(s) for s in json.loads(row.stars)),
+                    tuple(json.loads(row.neg)), tuple(json.loads(row.upos)))
+        for k in cold:
+            cache[k] = rows.get(k, (frozenset(), (), ()))
+        return {k: (cache[k][0], frozenset(cache[k][1]), frozenset(cache[k][2])) for k in keys}
 
     def _residue_records_node(self, node_id: int) -> bool:
         """Does any residue in this store depend on ``node_id``? (TK80 admission guard)

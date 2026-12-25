@@ -61,7 +61,7 @@ outbox frontier to keys (§5.2), reconcile each, advance; assert quiescence afte
 `len(strata)` rounds.
 
 * **Deltas are invalidation signals, never state transfers.** Concrete leaf deltas
-  take the cheap path (`reconcile_subject`); symbolic (w-node) deltas, residue-version
+  take the cheap path (`reconcile_subjects`); symbolic (w-node) deltas, residue-version
   bumps, and dependency invalidations force **full-object reconcile** — the §5.4 rule:
   a symbolic flip must re-derive the concrete edge-holders on that object, not just
   the residue.

@@ -4,15 +4,19 @@
 # Enforced by formal/conformance/closure_split_pin.py (verify.sh lean step 4a2).
 # REGENERATE DELIBERATELY: python formal/conformance/closure_split_pin.py --generate
 # and say in the commit why the load-bearing set moved.
+ChgLogged.offEq
 GraphAdmission.noBridgedDerived
 GraphModel.probeNonDerived_iff
 GraphState.writeRulesRaw
+KeyOK.transfer
 LeafTtuTargetsUnderived
 MemberSet.containsShape_intersect_focus
 MemberSet.containsShape_subtract_focus
 MemberSet.containsShape_union_focus
 NReaches.mono_subset
+OffScopeOK.round2
 Schema.isStarTuplesetThrough
+W3dJobCovered.restrict
 acyclic_addEdge
 all_stable
 atomLeaves
@@ -20,6 +24,7 @@ backend_equivalence
 backend_equivalenceR
 bridgedInConcrete_elim
 cascade2_drains
+cascadeKeys_nil_of_quiescent
 cascadeKeys_writeLeg_mono
 checkFnR_eq_semStep_cd
 checkFnR_eq_sem_settled_d_filt
@@ -27,6 +32,8 @@ checkFn_eq_semStep_cd
 checkFn_eq_sem_bs_d
 checkFn_eq_sem_of_base_bs_d
 check_eq_probeNonDerived
+chgLogged_removeLoggedRules
+chgLogged_writeLoggedRules
 completeKey_jobsLR_untargeted
 computedRefs_ne_self
 coveredFn_declared_d
@@ -93,6 +100,10 @@ nreaches_factor
 nreaches_of_semAux_rulesBS
 nreaches_remove_terminal
 objNode_ne_derived_of_untainted
+offEq_reconcileJobsLR
+offScopeOK_of_drained
+offScopeOK_remove
+offScopeOK_write
 pathCount_addEdge
 pathCount_removeEdge
 pathsOfLength_card_vanish
@@ -129,6 +140,8 @@ reachedByW3d2E_residueDeclared
 reachedByW3d2E_residueHygienic
 reachedByW3d2E_structInv
 reachedByW3d2E_toC_d
+reachedByW3d2E_toC_offScope_d
+reachedByW3d2E_toW3d2_d
 reachedByW3d2_Rnode_not_source
 reachedByW3d2_Rnode_source_name_ne_star_d
 reachedByW3d2_edgesClosed
@@ -165,6 +178,7 @@ runCascade2_no_abort
 rwKey_rank_lt
 schemaRewritesL
 schemaRewrites_restrict
+scopeFor_roundScope
 semAux_fuel_stable_step
 semAux_lift_untainted_bs
 semAux_mono
@@ -181,6 +195,7 @@ sem_fuel_stable
 sem_untaintedFilter
 setEngine_correct
 setEngine_correctR
+settledComplete_jobsLR_targeted_d
 settledKey_jobsLR_untargeted
 shadow_admitEdge_agree
 shadow_graphRec_agree
@@ -213,7 +228,6 @@ untainted_stable
 w3cJobValid_enumJob2D
 w3d2_leg_context_d_filt
 w3dJobCoverage_enumJob2D
-w3dJobCoverage_enumJob2D_state
 wildcardShapes
 writeDirect_edges
 writeLeg_checkFn_stable

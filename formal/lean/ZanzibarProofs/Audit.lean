@@ -45,6 +45,7 @@ import ZanzibarProofs.GraphIndex.CascadeStrataAssemble
 import ZanzibarProofs.GraphIndex.Correct
 import ZanzibarProofs.GraphIndex.SelfWitness
 import ZanzibarProofs.GraphIndex.TtuDriver
+import ZanzibarProofs.GraphIndex.ScopeWitness
 
 /-!
 # Axiom audit (plan C4)
@@ -1741,6 +1742,10 @@ namespace Zanzibar
 -- successfully (1062 jobs)") and turns only `FullScope` RED, at both new witnesses.
 -- ⚠ This does NOT widen the headline `graph_correct`: `GraphAdmission.storeValid` is still
 -- plain `StoreValidRules`. That rebase is leg 5.
+-- ★ 2026-12-25 (`TK-349`): the scheduler is scoped, so each round's coverage is discharged by
+-- `w3dJobCovered_restrict_enumJob2D` (in scope) and `OffScopeOK` (outside it), not by
+-- `w3dJobCoverage_enumJob2D_state`, which left the headline closure; and `reachedByW3d2E_toC_d`
+-- takes `hNoUD` (the existing `W4Fragment.noUnionDirects`), so no headline assumes more.
 -- Standard axioms only:
 #print axioms reachedByW3d2E_toC_d
 #print axioms graph_correct_w3d2E_d
@@ -2374,5 +2379,35 @@ namespace Zanzibar
 #print axioms graphRunT_check_eq_semR
 #print axioms graphRunOpsT_check_eq_semR
 #print axioms graphModeAnswersRT_eq_semR
+
+/-! ## TK-349 -- the scoped cascade. Each round re-evaluates its changed subjects only
+    (`CascadeStrata.lean::GraphState.roundScope`), and the headline chain runs on it: the scope
+    holds everyone who could have changed (`scopeFor_roundScope`), a logged leg changes nothing
+    outside it (`chgLogged_*`, `ChgLogged.offEq`), so everyone outside is still right
+    (`OffScopeOK`, proved along the chain), which is what lets a scoped job be `covered`. The
+    `ScopeWitness` rows are the two traps (one scope per key; no exception for a changed
+    tupleset), each a decided stale ALLOW, and the fact that a scope is not everyone. -/
+#print axioms scopeFor_roundScope
+#print axioms mem_roundScope_reaches
+#print axioms chgLogged_writeLoggedRules
+#print axioms chgLogged_removeLoggedRules
+#print axioms ChgLogged.offEq
+#print axioms KeyOK.transfer
+#print axioms offEq_reconcileJobsLR
+#print axioms offScopeOK_write
+#print axioms offScopeOK_remove
+#print axioms offScopeOK_of_drained
+#print axioms OffScopeOK.round2
+#print axioms W3dJobCovered.restrict
+#print axioms settledComplete_jobsLR_targeted_d
+#print axioms reachedByW3d2E_toW3d2_d
+#print axioms reachedByW3d2E_toC_offScope_d
+#print axioms scopeOfT_eq
+#print axioms ScopeWitness.round_scope_revokes
+#print axioms ScopeWitness.per_key_is_unsound
+#print axioms ScopeWitness.trap_in_fragment
+#print axioms ScopeWitness.round_is_scoped
+#print axioms ScopeWitness.tupleset_scope_revokes
+#print axioms ScopeWitness.tupleset_needs_everyone
 
 end Zanzibar

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from collections.abc import Collection, Iterable
 from contextlib import contextmanager
 from typing import NamedTuple, cast
 
@@ -43,7 +44,9 @@ from .wildcard import WildcardIndex
 
 SubjectKey = tuple[str, str, str]      # (predicate, type, name); predicate '...' for bare
 Key = tuple[str, str, str]             # (object_type, relation, object_name)
-
+# Whom one key must be re-evaluated for: the subjects NAMED in the set, or everyone (None).
+# Names, never node ids: a node can die mid-round while its person still has to be looked at.
+Scope = set[SubjectKey] | None
 
 class SettlePass(NamedTuple):
     """What ``_run_cascade``'s terminal fixpoint assertion looked at and concluded.
@@ -97,17 +100,16 @@ class FixpointTier(NamedTuple):
 # treated the two as interchangeable. They are not, and (P) is the strictly stronger
 # one:
 #
-#   * ``closure`` VIOLATES (P). ``_leaf_concretes(kind='closure')`` resolves its
-#     candidates through ``_incoming_concretes`` -> ``idx.lookup_reverse`` -- the FULL
-#     TRANSITIVE CLOSURE, not the raw stored tuples the old comment claimed. A userset
-#     node reachable only transitively (``group:g1#member -> group:g2#member ->
+#   * ``closure`` VIOLATES (P). ``_SetContext`` finds its subjects in the closure rows on the
+#     leaf (``idx._closure_rows``) -- the FULL TRANSITIVE CLOSURE, not the raw stored tuples.
+#     A userset node reachable only transitively (``group:g1#member -> group:g2#member ->
 #     doc:y#a.0``) is therefore recorded on ``doc:y`` while holding no edge on it, and
 #     is deleted the moment its one real edge goes.
-#   * ``derived-computed`` VIOLATES (P) too, since the 2026-07-17 Fix A lift added
-#     ``_ttu_target_upos_nodes`` to its branch: it now records edge-FREE userset
-#     memberships lifted out of another residue. (There ``reference_count`` happens to
-#     still protect the node, but that is an accident of the current leaf set, not the
-#     stated reason -- so it cannot carry a GC-safety argument.)
+#   * ``derived-computed`` VIOLATES (P) too, since the 2026-07-17 Fix A lift made it read
+#     the operand's residue ``upos``: it now records edge-FREE userset memberships
+#     lifted out of another residue. (There ``reference_count`` happens to still protect
+#     the node, but that is an accident of the current leaf set, not the stated reason --
+#     so it cannot carry a GC-safety argument.)
 #
 # Every remaining kind (``derived-ttu`` / ``derived-userset``; ``derived-tupleset-ttu``
 # too, until TK107 deleted it) records from-chain (X4a) or lifted (X4b) usersets that are
@@ -246,6 +248,174 @@ class _EvalContext:
             out |= self.proc.member_stars(pt, target, pn)
         return out
 
+
+class _Operands:
+    """What one leaf of a plan reads: the relations in ``keys`` on their objects, and what
+    ``_SetContext`` read for all of them together. A subject is a member when it is one of
+    ANY of the keys."""
+
+    def __init__(self, keys: Iterable[Key], star_types: Iterable[str] = ()):
+        self.keys = tuple(keys)
+        self.names = {(t, n) for t, _rel, n in self.keys}
+        self.star_types = tuple(star_types)          # of a stored ``T:*`` parent
+        self.plain: set[int] = set()                 # ids reaching an ordinary relation
+        self.edges: set[int] = set()                 # ids reaching a derived relation
+        self.upos: set[int] = set()
+        self.plain_stars: set[tuple[str, str]] = set()
+        self.starred: list[tuple[frozenset, frozenset[int]]] = []   # (stars, neg) of a residue
+
+    def stars(self) -> frozenset:
+        return frozenset(self.plain_stars).union(*(stars for stars, _neg in self.starred))
+
+
+class _SetContext(_EvalContext):
+    """The evaluation context for MANY subjects of one object.
+
+    The constructor reads what every leaf of the plan needs, for all subjects together: the
+    stored parents and grants, then one read each for the nodes, the residues and the closure
+    rows. After that the plan's own ``check_fn`` / ``stars_fn`` run without SQL, so ``and`` /
+    ``or`` / ``but not`` are the same compiled closures as for one subject, and only the reads
+    of ``_EvalContext`` have a second form here. The answers are those of the moment of
+    construction: take them all before writing.
+
+    ``names`` are the subjects to evaluate. None is EVERYONE who can need a record: whoever is
+    a member of some leaf by name, whoever an operand's residue excludes by name, the
+    object's current edge holders and recorded subjects, and ``also``. Anybody else has the
+    star's answer at every leaf, hence the star's answer, and nothing is recorded for that."""
+    # Always NON-reflexive (the reconcile's reading), see ``_EvalContext``.
+
+    def __init__(self, proc: 'DeltaProcessor', key: Key, names: Collection[SubjectKey] | None,
+                 also: Iterable[SubjectKey] = ()):
+        super().__init__(proc, key[0], key[2])
+        idx, tainted = proc.idx, proc.compiled.tainted
+        plan = proc.compiled.plans[(key[0], key[1])]
+        self._leaves: dict[tuple, _Operands] = {}
+        identities: list[SubjectKey] = []
+        for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
+            if spec.kind == 'closure':
+                self._leaves[spec.kind, node.predicate] = _Operands(
+                    [(key[0], node.predicate, key[2])])
+            elif spec.kind == 'derived-computed':
+                self._leaves[spec.kind, node.relation] = _Operands(
+                    [(key[0], node.relation, key[2])])
+            elif spec.kind == 'derived-userset':
+                t, p = node.subject_type, node.subject_predicate
+                ops = _Operands((t, p, x) for x in dict.fromkeys(proc.stored_userset_subjects(
+                    key[0], key[2], node.predicate, t, p)))
+                self._leaves[spec.kind, node.predicate, t, p] = ops
+                identities += [(p, t, x) for _t, _p, x in ops.keys]
+            elif spec.kind == 'derived-ttu':
+                concretes, star_types = proc._stored_tupleset_subjects(
+                    key[0], key[2], node.tupleset_rel, node.parent_types)
+                self._leaves[spec.kind, node.target_rel, node.tupleset_rel,
+                             node.parent_types] = _Operands(
+                    ((t, node.target_rel, x) for t, x in
+                     proc._expand_tupleset_parents(concretes, star_types)), star_types)
+            else:
+                raise TypeError(f'unknown leaf kind {spec.kind!r}')
+
+        # -- the nodes: operands, the object's own, the star node of each shape, the subjects --
+        # No operand can hold for EVERY object (a ``T:*`` object): the compiler refuses such a
+        # shape on every relation a plan reads (``_reject_object_wildcard_scope``), so there
+        # is no 'all' node to read beside an operand's own.
+        keys = {key, *(k for ops in self._leaves.values() for k in ops.keys)}
+        shapes = {(t, p) for t, p in proc.subject_shapes
+                  if names is None or any((s[1], s[0]) == (t, p) for s in names)}
+        wanted = {*also, *identities} if names is None else set(names)
+        nodes = idx._resolve_nodes(
+            [(r, t, n, '') for t, r, n in sorted(keys)]
+            + [(p, t, '*', 'any') for t, p in sorted(shapes)]
+            + [(*s, '') for s in sorted(wanted)])
+        ids = {k: persisted_id(n) for k, n in nodes.items()}
+        star_ids = {ids[p, t, '*', 'any']: (t, p) for t, p in shapes if (p, t, '*', 'any') in ids}
+        named = None if names is None else (
+            {ids[(*s, '')] for s in names if (*s, '') in ids} | star_ids.keys())
+
+        # -- the residues, then the closure rows --
+        states = proc.widx._residue_states([k for k in sorted(keys) if (k[0], k[1]) in tainted])
+        self.own = states[key]
+        own_id = ids.get((key[1], key[0], key[2], ''))
+        node_ids = {ids[r, t, n, ''] for t, r, n in keys if (r, t, n, '') in ids}
+        reaching: dict[int, set[int]] = {}
+        self.edge_holders: set[int] = set()        # subject ids with a direct edge on the object
+        for o_id, s_id, direct in proc.idx._closure_rows(node_ids, named):
+            reaching.setdefault(o_id, set()).add(s_id)
+            if o_id == own_id and direct > 0:
+                self.edge_holders.add(s_id)
+
+        recorded = set(self.edge_holders)
+        if names is None:
+            recorded |= self.own[1] | self.own[2]
+        for ops in self._leaves.values():
+            for t, r, n in ops.keys:
+                hit = reaching.get(ids.get((r, t, n, ''), -1), set())
+                if (t, r) in tainted:
+                    stars, neg, upos = states[t, r, n]
+                    ops.edges |= hit
+                    ops.upos |= upos
+                    if stars:
+                        ops.starred.append((stars, neg))
+                    recorded |= neg | upos
+                else:
+                    ops.plain |= hit
+                    ops.plain_stars |= {star_ids[i] for i in hit & star_ids.keys()}
+                recorded |= hit
+
+        # -- the subjects, with their node if they have one, in a fixed order --
+        self.subjects: dict[SubjectKey, Node | None] = {}
+        found: dict[SubjectKey, Node] = {}
+        if names is None:
+            loaded = idx._load_nodes(sorted(recorded - star_ids.keys())).values()
+            idx._remember_nodes(loaded)
+            found = {(n.predicate, n.type, n.name): n for n in loaded if n.wildcard == ''}
+        for s in sorted(wanted | found.keys()):
+            self.subjects[s] = found.get(s) or nodes.get((*s, ''))
+        self._ids = {s: persisted_id(n) for s, n in self.subjects.items() if n is not None}
+
+    def _member(self, ops: _Operands, s: SubjectKey) -> bool:
+        """``DeltaProcessor.member_check`` on any of ``ops.keys``."""
+        # The exceptions of an operand count against the stars of THAT operand only: whoever
+        # is blocked in one of two folders open to everyone still sees the other. So
+        # ``starred`` stays a list of pairs; every other field may be pooled.
+        s_id, shape = self._ids.get(s), _shape(s[0], s[1])
+        if s_id is not None and (
+                s_id in ops.plain or s_id in (ops.edges if s[0] == '...' else ops.upos)):
+            return True
+        return shape in ops.plain_stars or any(
+            shape in stars and s_id not in neg for stars, neg in ops.starred)
+
+    def leaf_check(self, leaf_pred: str, s: SubjectKey) -> bool:
+        return self._member(self._leaves['closure', leaf_pred], s)
+
+    def leaf_stars(self, leaf_pred: str) -> frozenset:
+        return self._leaves['closure', leaf_pred].stars()
+
+    def derived_check(self, rel: str, s: SubjectKey) -> bool:
+        return self._member(self._leaves['derived-computed', rel], s)
+
+    def derived_stars(self, rel: str) -> frozenset:
+        return self._leaves['derived-computed', rel].stars()
+
+    def userset_check(self, leaf: str, t: str, p: str, s: SubjectKey) -> bool:
+        ops = self._leaves['derived-userset', leaf, t, p]
+        # the stored grant itself is a member, see ``_EvalContext.userset_check``
+        return (s[0] == p and (s[1], s[2]) in ops.names) or self._member(ops, s)
+
+    def userset_stars(self, leaf: str, t: str, p: str) -> frozenset:
+        return self._leaves['derived-userset', leaf, t, p].stars()
+
+    def ttu_check(self, target: str, ts: str, parent_types: tuple, s: SubjectKey) -> bool:
+        ops = self._leaves['derived-ttu', target, ts, parent_types]
+        # the two shape rules of ``_EvalContext.ttu_check``: a stored ``T:*`` parent makes
+        # every ``T:<any>#target`` a member, a stored parent ``p`` makes ``p#target`` one
+        return (s[0] == target and (s[1] in ops.star_types or (s[1], s[2]) in ops.names)
+                ) or self._member(ops, s)
+
+    def ttu_stars(self, target: str, ts: str, parent_types: tuple) -> frozenset:
+        ops = self._leaves['derived-ttu', target, ts, parent_types]
+        return ops.stars() | {(t, target) for t in ops.star_types}
+
+
 class DeltaProcessor:
     """Maintains a ``WildcardIndex``'s derived (``and`` / ``but not``) relations.
 
@@ -274,8 +444,9 @@ class DeltaProcessor:
         }
         # residue bumps of the current round, consumed by the cascade as extra
         # invalidations for the next round (spec §5.2: version bumps enqueue the same
-        # dependent keys; they emit no outbox rows).
-        self._bumped: list[tuple[str, str, str]] = []
+        # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
+        # answer changed there, unioned over the round's bumps of that key.
+        self._bumped: dict[Key, Scope] = {}
         # Last cascade's settle pass, or None if it drained without one (TK73). This is
         # the ONLY way to observe that the fixpoint assertion actually ran and what it
         # concluded: ``reconcile`` is a REPAIRING mutator, so a test that calls it after
@@ -377,30 +548,9 @@ class DeltaProcessor:
     # Enumerations (all data-bounded: stored edges / nodes / residues only)
     # ------------------------------------------------------------------ #
 
-    def _incoming_concretes(self, obj_node_id: int) -> list[Node]:
-        """Concrete subject nodes reaching obj (markers excluded)."""
-        ids = self.idx.lookup_reverse(obj_node_id)
-        if not ids:
-            return []
-        nodes = self.session.exec(
-            select(Node).where(Node.store_id == self.store_id)
-            .where(col(Node.id).in_(ids))
-        ).all()
-        return [n for n in nodes if n.wildcard == '']
-
     def _nodes_by_ids(self, ids) -> dict[int, Node]:
-        """Batch-load nodes by id in one ``IN`` query, replacing per-id
-        ``session.get`` N+1 loops. Already-loaded rows come from the identity map,
-        so the returned instances are identical to what ``session.get`` would hand
-        back per id -- this only collapses the round trips for the cold ids."""
-        want = [i for i in dict.fromkeys(ids) if i is not None]
-        if not want:
-            return {}
-        rows = self.session.exec(
-            select(Node).where(Node.store_id == self.store_id)
-            .where(col(Node.id).in_(want))
-        ).all()
-        return {persisted_id(n): n for n in rows}
+        """The live nodes with these ids, read together in place of one ``session.get`` each."""
+        return self.idx._load_nodes(ids)
 
     def _direct_incoming(self, obj_node_id: int) -> list[Edge]:
         return list(self.session.exec(
@@ -519,8 +669,7 @@ class DeltaProcessor:
         separately by ``tupleset_star_types``."""
         # Provenance (moved out of the docstring, TK169): the TTU semantics are pinned by
         # the oracle's ttu_leaf; the star expansion is RC2, and is what makes
-        # _from_chain_keys, _leaf_concretes and _derived_leaf_neg_ids correct without
-        # edits. tupleset_star_types is consumed by the _EvalContext TTU methods.
+        # _from_chain_keys and _SetContext correct without edits. tupleset_star_types is consumed by the _EvalContext TTU methods.
         return self._expand_tupleset_parents(
             *self._stored_tupleset_subjects(object_type, obj_name, ts, parent_types))
 
@@ -604,23 +753,6 @@ class DeltaProcessor:
                 keys[(node.target_rel, pt, pn)] = None
         return list(keys)
 
-    def _ttu_target_upos_nodes(self, parents: list[tuple[str, str]], target: str
-                               ) -> list[Node]:
-        """Live userset-shaped members recorded in a tainted TTU target's residues
-        (``upos``): usersets hold no edges (P4), so the dependent's enumeration must
-        read them from the parents' residues, not the closure (lookup-gate X4b)."""
-        out: list[Node] = []
-        for (pt, pn) in parents:
-            if (pt, target) not in self.compiled.tainted:
-                continue
-            upos_ids = self._residue_state(pt, target, pn)[2]
-            nodes = self._nodes_by_ids(upos_ids)
-            for nid in upos_ids:
-                n = nodes.get(nid)
-                if n is not None:
-                    out.append(n)
-        return out
-
     # ------------------------------------------------------------------ #
     # Derived writes (through the ordinary façade path, processor-flagged)
     # ------------------------------------------------------------------ #
@@ -659,9 +791,8 @@ class DeltaProcessor:
     @contextmanager
     def _residue_cache_scope(self):
         """Install a per-reconcile residue read cache on the façade for the duration
-        of one (outermost) reconcile (perf P3). Reentrant: a full-object reconcile's
-        nested ``reconcile_subject`` calls share the same cache; only the outermost
-        entry tears it down. Correctness rests on ``_store_residue`` invalidating the
+        of one (outermost) reconcile (perf P3). Reentrant: a nested entry shares the same
+        cache; only the outermost entry tears it down. Correctness rests on ``_store_residue`` invalidating the
         key it writes, so a post-write read of the object's own residue never sees the
         pre-write snapshot (see ``WildcardIndex._residue_cache``)."""
         outer = self.widx._residue_cache is None
@@ -680,9 +811,7 @@ class DeltaProcessor:
 
         Reentrant, structurally identical to ``_residue_cache_scope``: outer-flag
         install, only the outermost entry tears it down. It MUST be -- ``run_cascade``
-        wraps ``reconcile`` / ``reconcile_subject``, ``reconcile_subject`` escalates
-        into ``_reconcile`` (the ``s_node is None`` branch), and ``_reconcile`` step 4
-        nests ``_reconcile_subject`` inside itself, so a non-reentrant scope would tear
+        wraps ``reconcile`` / ``reconcile_subjects``, so a non-reentrant scope would tear
         the cache down under its own caller.
 
         THE CONSTANCY PREMISE (this IS the correctness argument -- read it before
@@ -774,7 +903,20 @@ class DeltaProcessor:
 
     def _reconcile_subject(self, object_type: str, rel: str, obj_name: str,
                            s: SubjectKey) -> bool:
-        """Cheap path: reconcile one subject's membership representation.
+        """The one-subject pass, which the comments of the Lean model cite: a set of one."""
+        return self._reconcile_subjects(object_type, rel, obj_name, {s})
+
+    @own_autoflush(lambda self: self.session)
+    def reconcile_subjects(self, object_type: str, rel: str, obj_name: str,
+                           subjects: Iterable[SubjectKey]) -> bool:
+        """``reconcile_subject`` for a set of subjects of one object, with a number of reads
+        that does not grow with each of them. Returns True iff anything changed."""
+        with self._residue_cache_scope(), self._stored_cache_scope():
+            return self._reconcile_subjects(object_type, rel, obj_name, set(subjects))
+
+    def _reconcile_subjects(self, object_type: str, rel: str, obj_name: str,
+                            subjects: set[SubjectKey]) -> bool:
+        """Cheap path: the membership representation of ``subjects`` only.
 
         Canonical representation (deterministic across op orders, and the space rule
         'star-only members: zero edges'):
@@ -785,89 +927,43 @@ class DeltaProcessor:
             closure to every member, defeating pointwise exclusion -- blind-audit
             P4): uncovered ones are in ``upos`` iff expr-true.
         Returns True iff anything changed."""
-        plan = self.compiled.plans[(object_type, rel)]
-        ctx = _EvalContext(self, object_type, obj_name)
-        should = bool(plan.check_fn(ctx, s))
-
-        sp, st, sn = s
-        changed = False
-
-        stars, neg, upos = self._residue_state(object_type, rel, obj_name)
-        covered = _shape(sp, st) in stars
-        s_node = self._node(sp, st, sn)
-
-        if sp != '...':
-            # userset subject: recorded in upos, never as an edge (P4).
+        ctx = _SetContext(self, (object_type, rel, obj_name), subjects)
+        gone = [s for s, n in ctx.subjects.items() if n is None]
+        if gone and (ctx.own[1] or ctx.own[2]) and self._residue_records_dead_id(
+                object_type, rel, obj_name):
+            # THE DEAD-NODE BARRIER. A subject's node can be collected by an EARLIER key of
+            # the same round, after the keys were mapped, while this residue still records
+            # its id. Nothing here can tell WHICH dead id was this subject's, so the whole
+            # object is recomputed, which keeps live subjects only.
             #
-            # REACHABLE from the cascade -- corrected 2026-07-26 (zero-trust review
-            # ZT-P0-2). The previous comment here claimed this branch was unreachable,
-            # reasoning that _map_deltas_to_keys forces userset-subject deltas on
-            # 'userset-storage' leaves to a full reconcile and that 'closure' leaves can
-            # never see a userset-subject flip because "their stored subjects are bare".
-            # That last step is FALSE: a closure leaf's stored subjects include stored
-            # USERSETS ([T#P] restrictions), so a closure-leaf delta with
-            # ``s_pred != '...'`` routes straight here via the ``subject(key, ...)``
-            # branch. It is exactly the path the ZT-P0-1 escalation ran down: removing
-            # ``group:g1#member -> group:g2#member`` produces closure-leaf deltas whose
-            # subject is the userset ``group:g1#member`` on BOTH doc:x#a.0 and
-            # doc:y#a.0, and both keys take this cheap path in one cascade round.
+            # For a bare person this happens. For a USERSET (a closure leaf stores those
+            # too, [T#P]) it was the proximate leak of the ZT-P0-1 escalation (zero-trust
+            # review ZT-P0-2); there ``_gc_subject_node``'s guard is the first barrier and
+            # this is the second. Without a dead id in the residue there is nothing to
+            # repair: a subject without a node is evaluated by name like any other.
             #
-            # ``s_node is None`` (below) was the proximate leak in that bug: with the
-            # node already deleted by an earlier key of the same round, the recording
-            # block was skipped wholesale and the earlier key's stale id was never
-            # pruned. The primary fix is upstream -- _gc_subject_node's guard now really
-            # scans (N3 withdrawn), so the node cannot be deleted while this residue
-            # still records it. The escalation below is the SECOND barrier: reconciling
-            # by name cannot prune an id whose node is gone, so hand the key to the
-            # full-object path, which recomputes neg/upos wholesale from live candidates
-            # and drops dead ids by construction. Same policy _map_deltas_to_keys
-            # already applies when the subject node is missing at MAP time; this covers
-            # the node disappearing mid-round, after the map was built.
-            if s_node is None:
-                return self._reconcile(object_type, rel, obj_name)
-            want_upos = should and not covered
-            want_neg = covered and not should
-            if want_upos != (s_node.id in upos) or want_neg != (s_node.id in neg):
-                (upos.add if want_upos else upos.discard)(persisted_id(s_node))
-                (neg.add if want_neg else neg.discard)(persisted_id(s_node))
-                self._store_residue(object_type, rel, obj_name, stars, neg, upos)
-                changed = True
-                if want_upos or want_neg:
-                    # promote-on-record (state-functional form; mirrors _reconcile
-                    # step 2d): a recorded userset subject must be explicit, or
-                    # core's implicit-GC drops it at rc-0 and dangles the residue
-                    # reference. The cheap path records here too, so it must promote.
-                    if s_node.wildcard == '' and s_node.implicit:
-                        self.idx.node(s_node.predicate, s_node.type, s_node.name,
-                                      create_if_missing=False, implicit=False)
-                else:
-                    self._gc_subject_node(persisted_id(s_node))
-            if changed:
-                self._gc_public_node(object_type, rel, obj_name)
-            return changed
+            # ⚠ PREMISE: node ids are never reused (``models.py::Node`` sets
+            # ``sqlite_autoincrement``; a PostgreSQL identity column does not go back;
+            # pinned by tests/test_tk154_stale_lookup_ids.py). If a later node could get
+            # the dead id, the id would look live here and a stranger would inherit the
+            # exclusion or the membership. ``Store`` refuses an old SQLite table without
+            # AUTOINCREMENT (``TablesOutdated``); a bare ``WildcardIndex`` over one is not
+            # covered. Docs: docs/tk349-changed-subjects-plan-2026-12-24.md section 5.
+            return self._reconcile(object_type, rel, obj_name)
+        return self._record_answers((object_type, rel, obj_name), ctx, None)
 
-        want_edge = should and not covered
+    def _residue_records_dead_id(self, object_type: str, rel: str, obj_name: str) -> bool:
+        """Whether this object's residue records a subject id whose node is gone. One
+        indexed probe, whatever the size of the residue."""
         obj_node = self._node(rel, object_type, obj_name)
-        has_edge = (s_node is not None and obj_node is not None
-                    and self.idx.direct_edge_exists_by_id(persisted_id(s_node), persisted_id(obj_node)))
-
-        if want_edge and not has_edge:
-            self._write_derived(s, object_type, rel, obj_name, add=True)
-            changed = True
-        elif not want_edge and has_edge:
-            self._write_derived(s, object_type, rel, obj_name, add=False)
-            changed = True
-
-        # neg maintenance for this subject: star-covered ∧ expr-false ⇔ in neg.
-        if s_node is not None:
-            want_neg = covered and not should
-            if want_neg != (s_node.id in neg):
-                (neg.add if want_neg else neg.discard)(persisted_id(s_node))
-                self._store_residue(object_type, rel, obj_name, stars, neg, upos)
-                changed = True
-        if changed:
-            self._gc_public_node(object_type, rel, obj_name)
-        return changed
+        if obj_node is None:
+            return False
+        return self.session.exec(
+            select(ResidueRef.subject_node_id)
+            .where(ResidueRef.store_id == self.store_id)
+            .where(ResidueRef.object_node_id == persisted_id(obj_node))
+            .where(~select(Node.id).where(Node.id == ResidueRef.subject_node_id).exists())
+        ).first() is not None
 
     @own_autoflush(lambda self: self.session)
     def reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
@@ -877,47 +973,48 @@ class DeltaProcessor:
             return self._reconcile(object_type, rel, obj_name)
 
     def _reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
-        """Full-object reconcile (§5.3): star fold, neg recompute, residue upsert,
-        edge audit. Returns True iff anything changed (I9: fixpoint ⇒ False)."""
+        """Full-object reconcile (§5.3): star fold, then the answer of everyone who can need a
+        record. Returns True iff anything changed (I9: fixpoint ⇒ False)."""
+        key = (object_type, rel, obj_name)
         plan = self.compiled.plans[(object_type, rel)]
-        ctx = _EvalContext(self, object_type, obj_name)
-
+        # (0) whom to evaluate: ``_SetContext`` lists them; added here are the from-chain
+        #     userset subjects of TTU leaves (oracle ttu_leaf identity rule; lookup-gate
+        #     X4a), which may have no node.
+        ctx = _SetContext(self, key, None, also=self._from_chain_keys(object_type, obj_name, plan))
         # (1) stars: the pinned star×boolean fold, compiled into stars_fn.
-        stars = plan.stars_fn(ctx)
+        return self._record_answers(key, ctx, plan.stars_fn(ctx))
 
-        # (2) neg candidates: concrete members of every negative-polarity leaf ∪ neg
-        #     sets of every referenced derived leaf (any kind -- exclusions propagate
-        #     up through residues); then neg = star-covered ∧ expr-false.
-        candidates: dict[int, Node] = {}
-        n: Node | None    # one name across the loops below; some bind Optional lookups
-        for spec in plan.leaves:
-            if spec.positive:
-                continue
-            for n in self._leaf_concretes(object_type, obj_name, spec):
-                candidates[persisted_id(n)] = n
-        for spec in plan.leaves:
-            neg_ids = self._derived_leaf_neg_ids(object_type, obj_name, spec)
-            nodes = self._nodes_by_ids(neg_ids)
-            for nid in neg_ids:
-                n = nodes.get(nid)
-                if n is not None:
-                    candidates[persisted_id(n)] = n
+    def _record_answers(self, key: Key, ctx: _SetContext, new_stars: frozenset | None) -> bool:
+        """Evaluate every subject of ``ctx`` and bring its record on ``key`` up to date, in
+        the canonical representation of ``_reconcile_subjects``. ``new_stars`` None: the stars
+        stand, and so does the record of everybody outside ``ctx``. Otherwise ``neg`` and
+        ``upos`` are recomputed wholesale, which also drops ids whose node is gone."""
+        object_type, rel, obj_name = key
+        check = self.compiled.plans[(object_type, rel)].check_fn
+        old_stars, old_neg, old_upos = ctx.own
+        # (2) every answer BEFORE the first write: ``ctx`` is a snapshot
+        answers = {s: bool(check(ctx, s)) for s in ctx.subjects}
 
-        # (2a) from-chain userset subjects of TTU leaves (oracle ttu_leaf identity
-        #      rule; lookup-gate X4a). Evaluated by KEY -- a from-chain userset may
-        #      have no node. A node is interned ONLY when the outcome must be
-        #      recorded (upos: true+uncovered / neg: false+covered); the two
-        #      residue-free outcomes are already answered exactly by the read path
-        #      (covered+true -> stars, uncovered+false -> miss).
-        for s in self._from_chain_keys(object_type, obj_name, plan):
+        if new_stars is None:
+            stars, seen = old_stars, set(ctx._ids.values())
+            neg, upos = set(old_neg - seen), set(old_upos - seen)
+        else:
+            stars, neg, upos = new_stars, set(), set()
+        edges: list[tuple[SubjectKey, bool]] = []
+        for s, should in answers.items():
             sp, st, sn = s
-            n = self._node(sp, st, sn)
+            n, covered = ctx.subjects[s], _shape(sp, st) in stars
+            if sp == '...':
+                want = should and not covered
+                if want != (n is not None and n.id in ctx.edge_holders):
+                    edges.append((s, want))
+            if should == covered or (sp == '...' and not covered):
+                continue
             if n is None:
-                covered = _shape(sp, st) in stars
-                should = bool(plan.check_fn(ctx, s))
-                if should == covered:
-                    continue
-                # A recorded from-chain subject must be NON-implicit: it survives on
+                if sp == '...':
+                    continue                      # no node: exactly the star's answer
+                # (2a) a from-chain userset that must be recorded and has no node. A
+                # recorded from-chain subject must be NON-implicit: it survives on
                 # its upos/neg residue reference alone and is collected only by
                 # _gc_subject_node (step 5). Interned implicit, core's implicit-GC
                 # would drop it the moment its own refcount hit 0 -- dangling the
@@ -925,99 +1022,49 @@ class DeltaProcessor:
                 # TTU parent, where this node doubles as the target relation's own
                 # node, exposed this: add-then-remove left it explicit while a fresh
                 # build interned it implicit). See docs/spec-deviations.md 2026-07-13.
-                # NOTE: this fresh-intern covers only from-chain subjects that have NO
-                # node yet; a PRE-EXISTING recorded node (e.g. a raw-write endpoint,
-                # interned implicit) is promoted uniformly by the state-functional
-                # promote pass after step 2c below (2026-07-17 generalization).
                 n = self.idx.node(sp, st, sn, create_if_missing=True, implicit=False)
                 # I3: a fresh concrete of a bridged shape must get its bridges
                 self.widx._ensure_bridges(n)
-            candidates[persisted_id(n)] = n
-
-        neg: set[int] = set()
-        for nid, n in candidates.items():
-            if _shape(n.predicate, n.type) not in stars:
-                continue
-            if not plan.check_fn(ctx, (n.predicate, n.type, n.name)):
-                neg.add(nid)
-
-        # (2b) audit set: current derived incoming concretes ∪ concretes of every
-        #      positive leaf ∪ step-2 candidates ∪ current upos members.
-        audit: dict[int, Node] = dict(candidates)
-        obj_node = self._node(rel, object_type, obj_name)
-        if obj_node is not None:
-            for n in self._incoming_concretes(persisted_id(obj_node)):
-                audit[persisted_id(n)] = n
-        for spec in plan.leaves:
-            if not spec.positive:
-                continue
-            for n in self._leaf_concretes(object_type, obj_name, spec):
-                audit[persisted_id(n)] = n
-        old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
-        upos_nodes = self._nodes_by_ids(old_upos)
-        for nid in old_upos:
-            n = upos_nodes.get(nid)
-            if n is not None:
-                audit[persisted_id(n)] = n
-
-        # (2c) upos: userset-shaped audit members, recomputed wholesale (blind-audit
-        #      P4 -- userset memberships are edge-free; wholesale recompute prunes
-        #      stale ids the same way neg's does).
-        upos: set[int] = set()
-        for nid, n in audit.items():
-            if n.predicate == '...' or n.wildcard != '':
-                continue
-            if _shape(n.predicate, n.type) in stars:
-                continue                        # covered: answered by stars/neg
-            if plan.check_fn(ctx, (n.predicate, n.type, n.name)):
-                upos.add(nid)
-
-        # (2d) promote-on-record (state-functional canonical form): every USERSET-
-        #      shaped node recorded in neg/upos must be EXPLICIT, uniformly -- whether
-        #      reconcile freshly interned it (step 2a) or it pre-existed as a raw-write
-        #      endpoint (default implicit, core.py). A recorded subject survives on its
-        #      residue reference alone; interned implicit, core's implicit-GC would drop
-        #      it at rc-0, dangling the reference and drifting the canonical form vs a
-        #      fresh build (which path -- parent-tuple-first vs grant-first -- ran first
-        #      otherwise decided the flag). Bare-entity ('...') ids are DELIBERATELY
-        #      excluded: their canonical convergence rests on the implicit-GC + full-
-        #      reconcile-prune dance (_map_deltas_to_keys, P4 #1), and promoting them
-        #      would strand rc-0 bare nodes in neg where a fresh build has no node at
-        #      all. Un-recording demotes back (_gc_subject_node / _gc_public_node). See
-        #      docs/spec-deviations.md 2026-07-13 + 2026-07-17.
-        for nid in (neg | upos):
-            n = audit.get(nid) or candidates.get(nid)
-            if n is not None and n.predicate != '...' and n.wildcard == '' and n.implicit:
-                # the node provably exists (audit/candidates member) -> create_if_missing
-                # =False surfaces a bug rather than masking it by creating.
-                self.idx.node(n.predicate, n.type, n.name,
-                              create_if_missing=False, implicit=False)   # sticky promote
+            # (2b) neg = star-covered ∧ expr-false; (2c) upos = uncovered userset ∧ expr-true
+            (neg if covered else upos).add(persisted_id(n))
+            # (2d) promote-on-record (state-functional canonical form): every USERSET-
+            #      shaped node recorded in neg/upos must be EXPLICIT, uniformly -- whether
+            #      it was just interned or pre-existed as a raw-write endpoint (default
+            #      implicit, core.py). A recorded subject survives on its residue reference
+            #      alone; interned implicit, core's implicit-GC would drop it at rc-0,
+            #      dangling the reference and drifting the canonical form vs a fresh build.
+            #      Bare-entity ('...') ids are DELIBERATELY excluded: their canonical
+            #      convergence rests on the implicit-GC + full-reconcile-prune dance
+            #      (_map_deltas_to_keys, P4 #1), and promoting them would strand rc-0 bare
+            #      nodes in neg where a fresh build has no node at all. Un-recording demotes
+            #      back (_gc_subject_node / _gc_public_node). See docs/spec-deviations.md
+            #      2026-07-13 + 2026-07-17.
+            if sp != '...' and n.implicit:
+                self.idx.node(sp, st, sn, create_if_missing=False, implicit=False)
 
         # (3) upsert/delete the residue iff changed.
-        residue_changed = (stars != old_stars) or (neg != old_neg) or (upos != old_upos)
+        residue_changed = (stars, neg, upos) != (old_stars, old_neg, old_upos)
         if residue_changed:
             self._store_residue(object_type, rel, obj_name, stars, neg, upos)
 
-        # (4) edge audit over BARE-ENTITY subjects (userset subjects were settled in
-        #     2c and must never hold edges -- P4).
-        edges_changed = False
-        for n in audit.values():
-            if n.predicate != '...':
-                continue
-            edges_changed |= self._reconcile_subject(
-                object_type, rel, obj_name, (n.predicate, n.type, n.name))
+        # (4) the edge differences, over BARE-ENTITY subjects (userset subjects must never
+        #     hold edges -- P4).
+        for s, add in edges:
+            self._write_derived(s, object_type, rel, obj_name, add=add)
 
         # (5) subject-node GC: ids dropped from neg/upos may have been interned
         #     solely to anchor a cross-object recording (from-chain usersets, X4a);
         #     once nothing references them they must go, or add-then-remove stops
         #     being a row-multiset round trip.
         if residue_changed:
-            for nid in (old_neg | old_upos) - (neg | upos):
-                self._gc_subject_node(nid)
+            usersets = {i for s, i in ctx._ids.items() if s[0] != '...'}
+            for nid in sorted((old_neg | old_upos) - (neg | upos)):
+                if new_stars is not None or nid in usersets:
+                    self._gc_subject_node(nid)
 
-        if residue_changed or edges_changed:
+        if residue_changed or edges:
             self._gc_public_node(object_type, rel, obj_name)
-        return residue_changed or edges_changed
+        return residue_changed or bool(edges)
 
     def _gc_subject_node(self, node_id: int) -> None:
         """Delete a recorded-subject node that anchors nothing anymore: edge-free,
@@ -1115,94 +1162,6 @@ class DeltaProcessor:
         n.implicit = True
         self.session.add(n)
 
-    def _derived_leaf_neg_ids(self, object_type: str, obj_name: str, spec) -> set[int]:
-        """The neg sets of one referenced derived leaf (§5.3 step 2): exclusions
-        recorded in lower-strata residues must surface as candidates here, or a
-        star-covered-but-excluded subject would silently ride this relation's stars."""
-        if spec.kind == 'closure':
-            return set()
-        if spec.kind == 'derived-computed':
-            return self._residue_state(object_type, spec.predicate, obj_name)[1]
-        if spec.kind == 'derived-userset':
-            # stored usersets x of (t, p): pull residue(x, p).neg
-            out: set[int] = set()
-            tree_node = self._find_leaf_node(spec)
-            for x in self.stored_userset_subjects(object_type, obj_name, spec.predicate,
-                                                  tree_node.subject_type,
-                                                  tree_node.subject_predicate):
-                out |= self._residue_state(tree_node.subject_type,
-                                           tree_node.subject_predicate, x)[1]
-            return out
-        if spec.kind == 'derived-ttu':
-            node = self._find_leaf_node(spec)
-            out = set()
-            for (pt, pn) in self.tupleset_parents(object_type, obj_name,
-                                                  node.tupleset_rel, node.parent_types):
-                if (pt, node.target_rel) in self.compiled.tainted:
-                    out |= self._residue_state(pt, node.target_rel, pn)[1]
-            return out
-        raise TypeError(f'unknown leaf kind {spec.kind!r}')
-
-    def _leaf_concretes(self, object_type: str, obj_name: str, spec) -> list[Node]:
-        """Concrete members, on this object, of one plan leaf (any kind)."""
-        if spec.kind == 'closure':
-            # storage family: reverse concretes on the leaf node (closure includes
-            # members flowing through userset nodes and processor-written derived edges)
-            leaf_node = self._node(spec.predicate, object_type, obj_name)
-            return [] if leaf_node is None else self._incoming_concretes(persisted_id(leaf_node))
-        if spec.kind == 'derived-userset':
-            # storage family: edge-justified incoming concretes on the leaf node, PLUS
-            # -- for each stored userset X granted on this leaf ([T#P], P derived) --
-            # the members of P(X). Those are userset-shaped memberships of a tainted
-            # target: edge-free (P4), recorded only in X's residue upos, so lift them
-            # here or the dependent never sees them (closes the
-            # userset-subject-through-derived lookup-gate divergence, 2026-07-17;
-            # analog of the X4b TTU lift below).
-            leaf_node = self._node(spec.predicate, object_type, obj_name)
-            out: dict[int, Node] = {}
-            if leaf_node is not None:
-                for n in self._incoming_concretes(persisted_id(leaf_node)):
-                    out[persisted_id(n)] = n
-            tree_node = self._find_leaf_node(spec)
-            for x in self.stored_userset_subjects(object_type, obj_name, spec.predicate,
-                                                  tree_node.subject_type,
-                                                  tree_node.subject_predicate):
-                for n in self._ttu_target_upos_nodes([(tree_node.subject_type, x)],
-                                                     tree_node.subject_predicate):
-                    out[persisted_id(n)] = n
-            return list(out.values())
-        if spec.kind == 'derived-computed':
-            # edge-justified incoming concretes of the aliased relation's public node,
-            # PLUS its edge-free userset memberships: a Computed alias over a tainted
-            # relation reads that relation's residue upos (P4), so lift it here or the
-            # alias never sees userset-shaped members (closes the
-            # from-chain-through-computed-alias lookup-gate divergence, 2026-07-17;
-            # analog of the X4b TTU lift below).
-            d_node = self._node(spec.predicate, object_type, obj_name)
-            out = {}
-            if d_node is not None:
-                for n in self._incoming_concretes(persisted_id(d_node)):
-                    out[persisted_id(n)] = n
-            for n in self._ttu_target_upos_nodes([(object_type, obj_name)], spec.predicate):
-                out[persisted_id(n)] = n
-            return list(out.values())
-        if spec.kind == 'derived-ttu':
-            node = self._find_leaf_node(spec)
-            out = {}
-            parents = self.tupleset_parents(object_type, obj_name,
-                                            node.tupleset_rel, node.parent_types)
-            for (pt, pn) in parents:
-                p_node = self._node(node.target_rel, pt, pn)
-                if p_node is not None:
-                    for n in self._incoming_concretes(persisted_id(p_node)):
-                        out[persisted_id(n)] = n
-            # userset members of tainted targets are edge-free (P4): lift them from
-            # the parents' residue upos, or the dependent never sees them (X4b)
-            for n in self._ttu_target_upos_nodes(parents, node.target_rel):
-                out[persisted_id(n)] = n
-            return list(out.values())
-        raise TypeError(f'unknown leaf kind {spec.kind!r}')
-
     def _find_leaf_node(self, spec):
         """The plan-tree node for a leaf spec, via the compile-time index-aligned
         pairing (blind-audit P2: reconstructing this by name resolved two
@@ -1264,9 +1223,10 @@ class DeltaProcessor:
         node_id = persisted_id(node)
         row = self._residue_row(node_id)
         empty = not stars and not neg and not upos
+        if row is None and empty:
+            return
+        self._bump((object_type, rel, obj_name), row, stars, neg, upos)
         if row is None:
-            if empty:
-                return
             self.session.add(Residue(
                 store_id=self.store_id, object_node_id=node_id, relation=rel,
                 stars=json.dumps(sorted([list(s) for s in stars])),
@@ -1284,7 +1244,30 @@ class DeltaProcessor:
         # place the index can go stale. (The early return above is safe -- no row
         # existed and none was written, so there is nothing to index.)
         self._sync_residue_refs(persisted_id(node), set() if empty else (neg | upos))
-        self._bumped.append((object_type, rel, obj_name))
+
+    def _bump(self, key: Key, row: Residue | None, stars: frozenset, neg: set[int],
+              upos: set[int]) -> None:
+        """Record, for the next round, whose answer this residue write changes on ``key``.
+
+        Called BEFORE the row is overwritten, and compares against the STORED row: the
+        callers edit the sets they were handed in place, so any other "old" value may
+        already be the new one. Ids become names here and now, because a later key of the
+        same round may collect a node.
+
+        Everyone when the stars changed (that moves people no set lists, including people
+        without a node), or when a changed id has no node left, hence no name."""
+        if not self.compiled.dependents.get((key[0], key[1])):
+            return                                      # nobody reads this relation
+        old_stars, old_neg, old_upos = (frozenset(), set(), set()) if row is None else (
+            frozenset(tuple(x) for x in json.loads(row.stars)),
+            set(json.loads(row.neg)), set(json.loads(row.upos)))
+        changed = (neg ^ old_neg) | (upos ^ old_upos)
+        names: Scope = None
+        if stars == old_stars:
+            nodes = self._nodes_by_ids(changed)
+            if len(nodes) == len(changed):
+                names = {(n.predicate, n.type, n.name) for n in nodes.values()}
+        self._schedule(self._bumped, key, names)
 
     def _sync_residue_refs(self, object_node_id: int, subjects: set[int]) -> None:
         """Bring one residue's ``ResidueRef`` rows to exactly ``subjects``.
@@ -1312,30 +1295,28 @@ class DeltaProcessor:
     # Delta → key mapping (§5.2) + cascade loop (§5.1)
     # ------------------------------------------------------------------ #
 
-    def _map_deltas_to_keys(self, rows) -> dict[Key, set[SubjectKey] | None]:
-        """Coalesced invalidation map: key -> None (full-object reconcile) or the set
-        of concrete subjects for the cheap path."""
-        keys: dict[Key, set[SubjectKey] | None] = {}
+    def _map_deltas_to_keys(self, rows) -> dict[Key, Scope]:
+        """Coalesced invalidation map: key -> the subjects to re-evaluate there, or None
+        for everyone (a full-object reconcile).
 
-        def full(key: Key) -> None:
-            keys[key] = None
+        WHY NAMES ARE ENOUGH. A plan reads its operands pointwise: with the structure of a
+        key (its stored parents and grants) and the stars of its operands unchanged, the
+        answer for ``s`` depends only on the operands' answers for the same ``s``. The
+        closure emits one row per (subject, object) pair that flipped, while it flips, so
+        the rows on an object name everyone whose reach of it changed. Where a premise
+        fails, or a change has no name, the scope is EVERYONE; that is always correct, so
+        it is also the answer to any doubt. A name that is MISSED stays stale for good (no
+        later write heals it): do not narrow an arm below without a witness in
+        ``tests/test_tk349_named_scopes.py``."""
+        # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md sections 2 to 4.
+        keys: dict[Key, Scope] = {}
 
-        def subject(key: Key, s: SubjectKey) -> None:
-            if keys.get(key, set()) is not None:
-                # non-None: the guard above just read a set (or nothing) at ``key``
-                cast('set[SubjectKey]', keys.setdefault(key, set())).add(s)
-
-        # P6: P2's closure expansion emits O(ancestors x descendants) outbox rows,
-        # and the pre-coalescing loop redid the per-row work (a subject_node SELECT,
-        # a residue scan for GC'd subjects, and the whole dependent/tupleset/target
-        # fan-out) once PER ROW. Two facts let us collapse it: (1) the subject-GC
-        # residue scan depends only on ``subject_node_id``; (2) all the dependent
-        # fan-out (DerivedFamily ``_fan_out``, tupleset and target feeders; leaf
-        # tupleset-ttu dependents too, until TK107) depends only on
-        # ``(o_type, o_name, o_pred)`` -- never on the subject. Only the leaf's OWN-key full/subject decision is subject-shaped.
-        # ``_map_deltas_to_keys`` mutates no node/residue state, so a per-call
-        # ``session.get`` memo is exact; ``full``/``subject`` merge order-independently
-        # and idempotently, so running each object's fan-out once is equivalent.
+        # P6: the closure emits O(ancestors x descendants) rows, so the per-row work is
+        # kept to naming the subject, and every lookup is memoized for this call (it
+        # mutates no node or residue state, so the memo is exact). The dependents of an
+        # object are found ONCE, in the second pass, with the UNION of its rows' subjects.
+        # ⚠ Two passes, never one: fanning an object out at its first row would drop every
+        # later row's subject.
         node_by_id: dict[int, Node | None] = {}
 
         def get_by_id(nid: int) -> Node | None:
@@ -1343,13 +1324,12 @@ class DeltaProcessor:
                 node_by_id[nid] = self.session.get(Node, nid)
             return node_by_id[nid]
 
-        node_by_key: dict[SubjectKey, Node | None] = {}
+        named_ok: dict[SubjectKey, bool] = {}
 
-        def get_by_key(pred: str, e_type: str, name: str) -> Node | None:
-            k = (pred, e_type, name)
-            if k not in node_by_key:
-                node_by_key[k] = self._node(pred, e_type, name)
-            return node_by_key[k]
+        def nameable(s: SubjectKey) -> bool:
+            if s not in named_ok:
+                named_ok[s] = self._nameable(s)
+            return named_ok[s]
 
         # (A) subject-GC residue scan, deduped by subject_node_id: the subject node
         # was GC'd in this transaction, so its recordings (from-chain / lifted userset
@@ -1359,17 +1339,16 @@ class DeltaProcessor:
         for nid in {r.subject_node_id for r in rows}:
             if get_by_id(nid) is None:
                 for ref_key in self._keys_referencing(nid):
-                    full(ref_key)
+                    self._schedule(keys, ref_key, None)
 
-        processed_objects: set[tuple[str, str, str]] = set()
+        # -- pass 1, per row: the leaf's own key, and whose reach of the object changed --
+        changed: dict[Key, Scope] = {}
         for r in rows:
             # endpoints come from the row's denormalized columns: the node rows may
             # already be GC'd within this transaction, and the mapping must survive that
             o_type, o_name, o_pred = r.object_type, r.object_name, r.object_predicate
-            s_name, s_pred, s_type = r.subject_name, r.subject_predicate, r.subject_type
+            s = (r.subject_predicate, r.subject_type, r.subject_name)
             fam = self.compiled.namespace.get((o_type, o_pred))
-
-            # -- subject-shaped: the leaf's own-key full/subject decision (per row) --
             if isinstance(fam, LeafFamily):
                 # `raise`, not `assert`: survives `python -O` (ZT-P1-2, 2026-07-26).
                 if o_name == '*':
@@ -1378,34 +1357,39 @@ class DeltaProcessor:
                         'wildcard-object delta mapped to a derived key (a wildcard-object '
                         'shape the compiler should have refused reached the cascade)')
                 key = (o_type, fam.owner_relation, o_name)
-                if s_name == '*':
-                    full(key)              # symbolic delta: §5.4 full-object rule
-                elif fam.kind == 'userset-storage' and s_pred != '...':
+                if fam.kind == 'userset-storage' and s[0] != '...':
                     # a stored userset tuple arrived/left: the dependent's stars
                     # (userset_stars) and neg candidates change, and star-covered
                     # members of the userset hold no edges to invalidate them --
                     # the cheap path left order-dependent stale state (blind-audit
                     # P3: symbolic in effect, so full-object like §5.4)
-                    full(key)
-                elif get_by_key(s_pred, s_type, s_name) is None:
-                    # subject node GC'd within this transaction: its id may linger in
-                    # the residue's neg; a full reconcile recomputes neg from live
-                    # candidates and prunes it (id-reuse hazard otherwise)
-                    full(key)
+                    keys[key] = None
+                elif not nameable(s):
+                    keys[key] = None       # symbolic delta: §5.4 full-object rule
                 else:
-                    subject(key, (s_pred, s_type, s_name))
+                    named = keys.setdefault(key, set())
+                    if named is not None:
+                        named.add(s)
+            obj = (o_type, o_pred, o_name)
+            on_obj = changed.setdefault(obj, set())    # tupleset feeders need no names
+            if on_obj is not None and (
+                    isinstance(fam, DerivedFamily)
+                    or (o_type, o_pred) in self.compiled.target_feeders):
+                if nameable(s):
+                    on_obj.add(s)
+                else:
+                    changed[obj] = None
 
-            # -- object-shaped fan-out: identical for every row of this (type, name,
-            #    predicate), so run it exactly once (idempotent full/subject merges) --
-            obj_ident = (o_type, o_name, o_pred)
-            if obj_ident in processed_objects:
-                continue
-            processed_objects.add(obj_ident)
-            if isinstance(fam, DerivedFamily):
-                self._fan_out((o_type, o_pred), o_name, keys, full)
-            # a tupleset tuple appeared/vanished: the dependent on the SAME object
+        # -- pass 2, once per object: its dependents, for everybody pass 1 collected --
+        for (o_type, o_pred, o_name), scope in changed.items():
+            if isinstance(self.compiled.namespace.get((o_type, o_pred)), DerivedFamily):
+                self._fan_out((o_type, o_pred), o_name, keys, scope)
+            # a tupleset tuple appeared/vanished: the dependent on the SAME object, always
+            # for EVERYONE -- the row's subject is the PARENT, and a changed parent moves
+            # whoever the old or the new one admits (a Confluence page that stops
+            # inheriting is this arm).
             for edge in self.compiled.tupleset_feeders.get((o_type, o_pred), []):
-                full((edge.dependent[0], edge.dependent[1], o_name))
+                self._schedule(keys, (edge.dependent[0], edge.dependent[1], o_name), None)
             for edge in self.compiled.target_feeders.get((o_type, o_pred), []):
                 # delta on an (untainted) TTU target relation
                 dep_t, dep_r = edge.dependent
@@ -1416,45 +1400,79 @@ class DeltaProcessor:
                 # invisible from the entity alone (RC2). Omitting the star source is a
                 # silent STALENESS bug, not a missing feature: a later delta on some
                 # ``T:x`` would invalidate nothing, and the dependent would stay stale
-                # until an unrelated write happened to reconcile it.
-                srcs = [n for n in (self._node('...', o_type, o_name),
-                                    self.widx._w_node(o_type, '...', 'any',
-                                                      create=False))
-                        if n is not None]
-                for src in srcs:
-                    for oid in self.idx.lookup_reachable(persisted_id(src)):
-                        o2 = self.session.get(Node, oid)
-                        if o2 is not None and (o2.type, o2.predicate) == (dep_t, edge.tupleset_rel):
-                            full((dep_t, dep_r, o2.name))
+                # until an unrelated write happened to reconcile it. Through a star
+                # parent it is EVERYONE: this very write may be what makes the entity one
+                # of the parents, and no row reports that.
+                for src, scope_there in (
+                        (self._node('...', o_type, o_name), scope),
+                        (self.widx._w_node(o_type, '...', 'any', create=False), None)):
+                    for name in self._objects_reached(
+                            src, dep_t, cast(str, edge.tupleset_rel)):
+                        self._schedule(keys, (dep_t, dep_r, name), scope_there)
         return keys
 
+    def _nameable(self, s: SubjectKey) -> bool:
+        """Whether a change for ``s`` can be handed on under its name. Not for a STAR
+        (tested by name: both of its bridge nodes emit rows), which moves people no row
+        lists; nor for a USERSET whose node is gone. A bare person without a node is fine:
+        evaluation is by name, and the recordings of the dead id are found by arm (A) of
+        ``_map_deltas_to_keys`` or by the barrier in ``_reconcile_subjects``."""
+        if s[2] == '*':
+            return False
+        return s[0] == '...' or self._node(*s) is not None
+
+    def _schedule(self, keys: dict[Key, Scope], key: Key, scope: Scope) -> None:
+        """Merge ``scope`` into ``keys[key]``: everyone wins, names are unioned, an empty
+        scope schedules nothing. Every scope that crosses from one key to another comes
+        through here, so patching this ONE method to store None gives the whole-object
+        cascade the tests compare with."""
+        if scope is None:
+            keys[key] = None
+            return
+        if not scope:
+            return
+        have = keys.get(key, set())
+        if have is None or scope <= have:
+            return
+        keys[key] = have | scope           # a new set: one scope is shared by many keys
+
+    def _objects_reached(self, src: Node | None, object_type: str, predicate: str
+                         ) -> list[str]:
+        """Names of the ``(object_type, predicate)`` nodes reachable from ``src``."""
+        if src is None:
+            return []
+        return list(self.session.exec(
+            select(Node.name)
+            .join(Edge, col(Edge.object_id) == col(Node.id))
+            .where(Edge.store_id == self.store_id)
+            .where(Edge.subject_id == persisted_id(src))
+            .where(Edge.indirect_edge_count > 0)
+            .where(Node.type == object_type).where(Node.predicate == predicate)
+        ).all())
+
     def _fan_out(self, source: tuple[str, str], obj_name: str,
-                 keys: dict, full) -> None:
-        """Dependent invalidations for a change of derived (source) @ obj (§5.2)."""
+                 keys: dict[Key, Scope], scope: Scope) -> None:
+        """Dependent invalidations for a change of derived (source) @ obj (§5.2), for the
+        same ``scope``: every arm reads the source pointwise.
+
+        ⚠ Through a userset grant (``doc#leaf <- folder:f#viewer``) the grant is only the
+        ADDRESS of the dependent. The scope stays the changed MEMBERS of
+        ``folder:f#viewer``; never replace them by that userset."""
         for edge in self.compiled.dependents.get(source, []):
             dep_t, dep_r = edge.dependent
             if edge.via == 'computed':
-                full((dep_t, dep_r, obj_name))
-            elif edge.via == 'ttu':
+                self._schedule(keys, (dep_t, dep_r, obj_name), scope)
+                continue
+            if edge.via == 'ttu':
                 # dependents = objects holding a tupleset tuple FROM this object
-                ent = self._node('...', source[0], obj_name)
-                if ent is None:
-                    continue
-                for oid in self.idx.lookup_reachable(persisted_id(ent)):
-                    o = self.session.get(Node, oid)
-                    if o is not None and (o.type, o.predicate) == (dep_t, edge.tupleset_rel):
-                        full((dep_t, dep_r, o.name))
+                src, predicate = self._node('...', source[0], obj_name), edge.tupleset_rel
             elif edge.via == 'userset':
                 # dependents = objects granted-to by this userset node's stored tuples
-                us_node = self._node(source[1], source[0], obj_name)
-                if us_node is None:
-                    continue
-                for oid in self.idx.lookup_reachable(persisted_id(us_node)):
-                    o = self.session.get(Node, oid)
-                    if o is not None and (o.type, o.predicate) == (dep_t, edge.leaf):
-                        full((dep_t, dep_r, o.name))
+                src, predicate = self._node(source[1], source[0], obj_name), edge.leaf
             else:
                 raise AssertionError(f'unknown dependency via {edge.via!r}')
+            for name in self._objects_reached(src, dep_t, cast(str, predicate)):
+                self._schedule(keys, (dep_t, dep_r, name), scope)
 
     @own_autoflush(lambda self: self.session)
     def run_cascade(self, txn_start_watermark: int) -> None:
@@ -1509,6 +1527,12 @@ class DeltaProcessor:
         # that raised leaves the store's cascade-owed mark armed, so the commit refuses.
         _clear_cascade_owed(self.session, self.store_id)
 
+    def _fan_out_bumped(self, keys: dict[Key, Scope]) -> None:
+        """Merge the dependents of the pending residue bumps into ``keys``, and clear them."""
+        bumped, self._bumped = self._bumped, {}
+        for (b_type, b_rel, b_name), scope in bumped.items():
+            self._fan_out((b_type, b_rel), b_name, keys, scope)
+
     def _run_cascade(self, txn_start_watermark: int) -> None:
         self.session.flush()
         frontier_start = txn_start_watermark
@@ -1529,10 +1553,7 @@ class DeltaProcessor:
                 frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)
 
                 keys = self._map_deltas_to_keys(rows)
-                bumped, self._bumped = self._bumped, []
-                for (b_type, b_rel, b_name) in bumped:
-                    self._fan_out((b_type, b_rel), b_name,
-                                  keys, lambda k, keys=keys: keys.__setitem__(k, None))
+                self._fan_out_bumped(keys)
                 self._tier_schedule(keys)
 
                 self._park_scc_keys(keys, parked, settled)
@@ -1551,8 +1572,7 @@ class DeltaProcessor:
                     if subjects is None:
                         self.reconcile(object_type, rel, obj_name)
                     else:
-                        for s in sorted(subjects):
-                            self.reconcile_subject(object_type, rel, obj_name, s)
+                        self.reconcile_subjects(object_type, rel, obj_name, subjects)
                 self.session.flush()
 
             if not parked:
@@ -1575,7 +1595,7 @@ class DeltaProcessor:
         # this pass closes (TK73, 2026-09-17).
         #
         # A reconcile's step (5) may collect a recorded-subject node
-        # (``_gc_subject_node``; ``_reconcile_subject`` has its own call). That demotes
+        # (``_gc_subject_node``). That demotes
         # the node and hands it to ``WildcardIndex._maybe_remove_bridges``, whose strip
         # contracts ref-counted closure edges and EMITS outbox rows -- after this
         # round's frontier snapshot was taken, and on the last budgeted round there is
@@ -1601,10 +1621,7 @@ class DeltaProcessor:
         # Evidence and the rejected alternatives: docs/tk73-cascade-quiesce-gc-2026-09-17.md.
         rows = outbox_rows(self.session, self.store_id, frontier_start)
         leftover = self._map_deltas_to_keys(rows)
-        for (b_type, b_rel, b_name) in self._bumped:
-            self._fan_out((b_type, b_rel), b_name,
-                          leftover, lambda k: leftover.__setitem__(k, None))
-        self._bumped = []
+        self._fan_out_bumped(leftover)
         self._settle = None
         self._tier_schedule(leftover)
         if not leftover:
@@ -1613,7 +1630,8 @@ class DeltaProcessor:
         settle_start = max((persisted_id(r) for r in rows), default=frontier_start)
         settle_keys = tuple(sorted(leftover))
         # Full-object reconcile even for subject-scoped leftovers: it recomputes
-        # neg/upos wholesale, so it is the strictly stronger fixpoint question.
+        # neg/upos wholesale, so it is the strictly stronger fixpoint question. Never run
+        # it scoped: here it JUDGES the scopes, and a missed name must raise.
         changed = tuple(k for k in settle_keys if self.reconcile(*k))
         self._settle = SettlePass(keys=settle_keys, changed=changed)
         if changed:
@@ -1625,10 +1643,7 @@ class DeltaProcessor:
         self.session.flush()
         tail = self._map_deltas_to_keys(
             outbox_rows(self.session, self.store_id, settle_start))
-        for (b_type, b_rel, b_name) in self._bumped:
-            self._fan_out((b_type, b_rel), b_name,
-                          tail, lambda k: tail.__setitem__(k, None))
-        self._bumped = []
+        self._fan_out_bumped(tail)
         if tail:
             # Unobserved in practice: a fixpoint reconcile writes nothing, so it emits
             # nothing. Raise rather than loop -- an unbounded drain has no termination
@@ -1712,7 +1727,7 @@ class DeltaProcessor:
         # A fixpoint reconcile writes nothing, so it bumps nothing; on the changed path
         # we raise and the transaction is dead either way. Clearing keeps a caller that
         # swallows the violation from carrying this cascade's bumps into the next one.
-        self._bumped = []
+        self._bumped = {}
         if changed:
             raise InvariantViolation(
                 f'I9: the cascade left derived state STALE at {list(changed)} -- '
@@ -1726,9 +1741,8 @@ class DeltaProcessor:
     def _scc_dependents(self, key: Key, sid: int) -> list[Key]:
         """The keys that read ``key`` and sit in the SAME recursive SCC ``sid``:
         ``_fan_out``'s invalidations, filtered to the SCC. Sorted (deterministic)."""
-        out: dict[Key, None] = {}
-        self._fan_out((key[0], key[1]), key[2], out,
-                      lambda k: out.__setitem__(k, None))
+        out: dict[Key, Scope] = {}
+        self._fan_out((key[0], key[1]), key[2], out, None)
         return sorted(k for k in out
                       if self.compiled.plans[(k[0], k[1])].scc == sid)
 
@@ -1941,7 +1955,7 @@ class DeltaProcessor:
             for sid in sorted(sids):
                 self._solve_scc(sid, self._scc_live_keys(sid))
                 self.session.flush()
-        self._bumped = []
+        self._bumped = {}
         _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 
     # ------------------------------------------------------------------ #
@@ -1999,4 +2013,4 @@ class DeltaProcessor:
                             f'not a fixpoint -- derived state was stale')
             for sid in sorted(sids):
                 self._audit_scc(sid)
-        self._bumped = []
+        self._bumped = {}

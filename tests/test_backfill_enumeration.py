@@ -175,27 +175,30 @@ def _route(rs, widx, raw, op='add'):
 
 
 def _live_arm():
-    """Per-write cascade, recording every key whose ``reconcile`` returned True."""
+    """Per-write cascade, recording every key whose ``reconcile`` or ``reconcile_subjects``
+    returned True (since TK-349 a dependent key usually takes the entry for named subjects)."""
     rs = parse_openfga_schema(_SCHEMA, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
     proc = DeltaProcessor(widx, rs.compiled)
 
     changed = set()
-    inner = proc.reconcile
 
-    def recording(object_type, rel, obj_name, *a, **kw):
-        out = inner(object_type, rel, obj_name, *a, **kw)
-        if out:
-            changed.add((object_type, rel, obj_name))
-        return out
+    def recording(inner):
+        def call(object_type, rel, obj_name, *a, **kw):
+            out = inner(object_type, rel, obj_name, *a, **kw)
+            if out:
+                changed.add((object_type, rel, obj_name))
+            return out
+        return call
 
-    proc.reconcile = recording
+    proc.reconcile = recording(proc.reconcile)
+    proc.reconcile_subjects = recording(proc.reconcile_subjects)
     for raw in _OPS:
         wm = outbox_watermark(session, 'test')
         _route(rs, widx, raw)
         proc.run_cascade(wm)
         session.commit()
-    proc.reconcile = inner
+    del proc.reconcile, proc.reconcile_subjects
     proc.audit_fixpoint()
     return rs, session, widx, proc, changed
 

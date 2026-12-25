@@ -451,20 +451,22 @@ since the citations were stamped and was rewritten again on 2026-07-26.
 | `GraphIndex/ReconcileStars.lean::declaredWildcardShapes` — pass 1 | wildcard shapes carried by a literal `[T:*]` / `[T:*#p]` restriction | `src/zanzibar/schema/compiler.py::derive_schema_info`'s FIRST loop (`:990-995`). **`FullScope.lean::W4Fragment`'s `wsBare` field is stated over THIS**, not over the combined list, so the fragment did not shrink when the second pass landed — `FullScope.lean::sxThruDerived_wsBare_over_full_list_fails` is that decision made red-on-regression |
 | `GraphIndex/ReconcileStars.lean::throughShapes` — pass 2 | star-tupleset TTU through-shapes, as a LIST | `src/zanzibar/schema/compiler.py::derive_schema_info`'s SECOND loop (`:1001-1009`). The enumeration twin of the decision procedure `GraphIndex/UsStarWrite.lean::Schema.isStarTuplesetThrough`; the two are pinned equal by `GraphIndex/TtuStarWide.lean::mem_throughShapes_iff_isStarTuplesetThrough`, so this development's **two** independent transcriptions of one Python loop cannot silently disagree again |
 | `GraphIndex/ReconcileStars.lean::GraphState.coveredFn` | star-subject coverage read | `src/zanzibar/graphindex/processor.py::_EvalContext.leaf_stars` (probes each declared shape with `'*'` as the subject NAME) and `::DeltaProcessor.member_stars` / `::DeltaProcessor.residue_stars` |
-| `GraphIndex/ReconcileStars.lean::GraphState.reconcileResidueKey` (wholesale `stars`/`neg`/`upos` recompute) | the full-object recompute | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` steps (1) stars fold via `plan.stars_fn`, (2)/(2a) neg candidates incl. from-chain (`::DeltaProcessor._leaf_concretes`, `::DeltaProcessor._derived_leaf_neg_ids`, `::DeltaProcessor._from_chain_keys`), (2c) `upos` wholesale |
-| `GraphIndex/ReconcileStars.lean::GraphState.reconcileKeyC` / `::GraphState.reconcileStarsKey` (residue-THEN-edges) | the ORDER: residue written before the edge audit | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` — step (3) `::DeltaProcessor._store_residue` upsert precedes the step-(4) edge audit |
-| **`GraphIndex/ReconcileDiff.lean::GraphState.reconcileStarsKeyD`** (and `::GraphState.reconcileKeyD`) — the DIFFING pass (stale-edge retraction) | want/have edge diff | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` step (4) fans each bare-entity audit member into `::DeltaProcessor._reconcile_subject`, whose bare-entity tail computes `want_edge = should and not covered`, compares against `src/zanzibar/graphindex/core.py::ReachabilityIndex.direct_edge_exists_by_id`, and adds/removes via `src/zanzibar/graphindex/processor.py::DeltaProcessor._write_derived`. **The definition lives in `ReconcileDiff.lean`, which this file never named** |
+| `GraphIndex/ReconcileStars.lean::GraphState.reconcileResidueKey` (wholesale `stars`/`neg`/`upos` recompute) | the full-object recompute | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` steps (1) stars fold via `plan.stars_fn`, (0) the subjects incl. from-chain (`::_SetContext`, `::DeltaProcessor._from_chain_keys`), then `::DeltaProcessor._record_answers` (2b) `neg` and (2c) `upos` wholesale. **Since 2026-12-24 (`TK-349` step 2)** `neg` is taken over ALL listed subjects, not over a separate negative-candidate list: a covered subject whose answer is false sits in a negative leaf or in an operand's `neg`, so it is the same set (argued; netted by `tests/test_tk349_set_evaluation.py`) |
+| `GraphIndex/ReconcileStars.lean::GraphState.reconcileKeyC` / `::GraphState.reconcileStarsKey` (residue-THEN-edges) | the ORDER: residue written before the edge audit | `src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` — step (3) `::DeltaProcessor._store_residue` upsert precedes the step-(4) edge writes |
+| **`GraphIndex/ReconcileDiff.lean::GraphState.reconcileStarsKeyD`** (and `::GraphState.reconcileKeyD`) — the DIFFING pass (stale-edge retraction) | want/have edge diff | `src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` computes `want = should and not covered` for each listed bare-entity subject, compares against the object's direct edges (`::_SetContext`, read once through `src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_rows`), and in step (4) adds/removes the differences via `src/zanzibar/graphindex/processor.py::DeltaProcessor._write_derived`. **The definition lives in `ReconcileDiff.lean`, which this file never named** |
 | `GraphIndex/CascadeStrata.lean::GraphModel.graphRecR` / `::GraphState.checkFnR` / `::GraphState.coveredFnR` — the ROUTED operand read | untainted → closure probe; derived → residue read | `src/zanzibar/graphindex/processor.py::_EvalContext` (`::_EvalContext.leaf_check` → `WildcardIndex._check_internal`, the unfenced probe entry — the public `check` denies leaf names since BL-2, 2026-08-21; `::_EvalContext.derived_check`/`::_EvalContext.derived_stars` → `::DeltaProcessor.derived_check` → `WildcardIndex._check_derived`; `::userset_*`, `::ttu_*`, `::tupleset_ttu_*` for the other leaf kinds), plus `::DeltaProcessor.member_check`. **TK144 (2026-10-17, re-read after the anchor-pin regeneration):** `_EvalContext`, `::DeltaProcessor.derived_check` and `::DeltaProcessor.member_check` gained a `reflexive` flag defaulting to `False`, and the cascade, the I9 audit and the invariants never pass `True`, so THIS row (the non-reflexive routed read) is unchanged. `member_check` now calls `WildcardIndex._check_fenced(reflexive=False)` instead of the public `check`, because the public read became reflexive; the fence it gets is the same. The reflexive use of the same context is the read-time C5 evaluation, modelled by `GraphIndex/SelfRead.lean::GraphModel.checkRAux` (§1 rows) |
 | `GraphIndex/Cascade.lean::affectedKeys` (**two branches**; own-key branch `:542-546`) | delta → dirty derived keys. ★ **The own-key branch dirties the PUBLIC key, since 4c-ii (2026-09-05)**: on a leaf-tagged, non-star delta it emits `(d.node.type, R, d.node.name)` where `R` comes from `GraphIndex/Leaf.lean::publicOfLeaf S d.node.type d.node.pred` — the leaf→public map, index-agnostic by construction — and emits NOTHING when that is `none` (an untainted family has no derived own-key, `GraphIndex/Leaf.lean::publicOfLeaf_untainted`). Before the flip the model had no leaf predicate to recover a public name from | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` — the `isinstance(fam, LeafFamily)` own-key branch (`:1416-1422`), which builds exactly `key = (o_type, fam.owner_relation, o_name)`, i.e. `fam.owner_relation` from the compiled `namespace` table IS `publicOfLeaf`'s Python twin (with its `raise InvariantViolation` on a wildcard-object delta) — and `::DeltaProcessor._fan_out`'s `edge.via == 'computed'` arm. **Models 2 of ~6 Python channels — see §7** |
 | `GraphIndex/State.lean::Delta.leaf` | the outbox row's LeafFamily-vs-DerivedFamily provenance | in Python the family type `self.compiled.namespace.get((o_type, o_pred))` decides the branch inside `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` — there is no stored provenance column; the Lean tag is a modeling device for a collapsed state space |
+| `GraphIndex/CascadeStrata.lean::GraphState.roundScope` over `GraphIndex/State.lean::Delta.scope` (`TK-349`, 2026-12-25): the subjects of the round's rows, closed backwards over the edges (`GraphIndex/CascadeStrata.lean::backClose`), or everyone | WHOM a dirty key is re-evaluated for | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` and `::DeltaProcessor._schedule`. **The model is coarser: one scope per ROUND, Python one per KEY** (§7.1). Its completeness is `GraphIndex/CascadeStrata.lean::scopeFor_roundScope`; the per-key join is a stale ALLOW in the model, `GraphIndex/ScopeWitness.lean::ScopeWitness.per_key_is_unsound` |
+| `GraphIndex/CascadeStrata.lean::W3cJob.restrict` / `GraphIndex/ReconcileStarsComplete.lean::W3cJob` field `scope` / `GraphIndex/CascadeStrata.lean::GraphState.residueRowR` | a named pass: only the named subjects are answered, the row's other entries are kept | `src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` for a named set |
 | `GraphIndex/Cascade.lean::GraphState.frontierRows`, `GraphIndex/CascadeStrata.lean::GraphState.frontierRowsAbove` / `::GraphState.frontierMax` | per-round outbox read + cursor | `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade` (`rows = outbox_rows(...)`, then `frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)`), reading `src/zanzibar/graphindex/outbox.py::outbox_rows` |
 | `GraphIndex/CascadeStrata.lean::runCascade2` (two rounds + quiescence check; reject branch) | the in-transaction cascade | `src/zanzibar/graphindex/processor.py::DeltaProcessor.run_cascade` (a thin wrapper installing TWO perf caches — `idx._node_cache_scope()` (N15) and `::DeltaProcessor._stored_cache_scope` (R6-10); neither is part of the modeled algorithm) → `::DeltaProcessor._run_cascade` (`rounds = len(self.compiled.strata)`; leftover ⇒ `raise InvariantViolation`). On a normal return it also clears the `TK3` cascade-owed mark (`src/zanzibar/graphindex/cascade_mark.py::clear`): call discipline, reads and writes only `session.info`, not modelled (2026-10-22) |
 | **T5** `GraphIndex/CascadeStrata.lean::runCascade2_no_abort` / `::cascade2_drains` | — the abort is dead code at ≤2 strata. Since `TK132` (2026-10-14) both statements also take the leaf carry `GraphIndex/LeafRules.lean::LeafTtuTargetsUnderived` (§4 row: vacuous on `W4Fragment`, false on `D` / `D_nested` / `SlXt`) | `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`'s leftover raise. **The Lean abort condition is STRICTLY WEAKER than Python's — see the `_bumped` entry in §7** |
 | `GraphIndex/CascadeStrataAssemble.lean::enumJobs2R1` / `::enumJobs2R2` | per-round key enumeration off the state | `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`'s per-round `::DeltaProcessor._map_deltas_to_keys` + the `stratum_of` sort |
-| `GraphIndex/CascadeStrata.lean::cascadeKeysAbove` (**deduplicated 2026-09-05b**: `(… .flatMap (affectedKeys S σ)).eraseDups`) | the round's dirty-key SET — each key reconciled once per round | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`'s `keys: dict` accumulator and its `processed_objects: set`, which coalesce the frontier rows per key. Before the dedup a key dirtied by `k` rows was reconciled `k` times, compounding §7.2 item 6 — §7.2 item 5c. Membership bridge: `GraphIndex/CascadeStrata.lean::mem_cascadeKeys_iff_above` |
-| `GraphIndex/CascadeStrataEnum.lean::storedDirectSubjects` (**star-filtered 2026-07-28**) | the Direct-arm audit candidates read from the FIXED store, wildcard subjects excluded | `src/zanzibar/graphindex/processor.py::DeltaProcessor._incoming_concretes` (`return [n for n in nodes if n.wildcard == '']`) and the `n.wildcard != ''` skip in `::DeltaProcessor._reconcile`'s `upos` loop. Lean already mirrored this in `GraphIndex/CascadeEnum.lean::leafConcretes` (`u.name != STAR`); `storedDirectSubjects` was the outlier until leg 1 of the E-chain arc. **Consumed by the operational E-chain since leg 2 (2026-08-04)** — `enumJobs2At` runs `enumJob2D`; see `history/echain-widening-plan-2026-07-28.md` |
-| `GraphIndex/CascadeStrataEnum.lean::freshDirectCands` | the CANDIDATE-level presence diff: a stored Direct-arm subject enters `cands` only if it is not already one (∉ `enum2Base`, ∉ `GraphIndex/CascadeEnum.lean::edgeHolders`) | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` builds `candidates` as a `dict[int, Node]` keyed on node id, so re-contributing a present node is a no-op. **Distinct from the EDGE-level presence diff** (`::DeltaProcessor._reconcile_subject`'s `want_edge and not has_edge`), which the model still does not mirror — §7.2 item 6. **Since 2026-09-05b subsumed at the set level** by the whole-list `.eraseDups` on `cands` (next row); kept because `GraphIndex/CascadeStrataEnum.lean::mem_enumJob2D_cands` / `GraphIndex/CascadeStrataEnum.lean::w3dJobCoverage_enumJob2D` are stated against it |
-| `GraphIndex/CascadeStrataEnum.lean::enumJob2D` (run by `GraphIndex/CascadeStrataAssemble.lean::enumJobs2At` since leg 2; **`cands` deduplicated 2026-09-05b**, as is `GraphIndex/CascadeStrataEnum.lean::enumJob2`'s) | the Direct-arm-widened per-key audit enumeration, and the per-round job list that now runs it | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile`'s candidate/audit assembly — its `candidates: dict[int, Node]` is one entry per node, which `.eraseDups` on the whole `cands` list now mirrors (§7.2 item 5c). **Behaviourally identical to the pre-leg-2 `enumJob2` on the `ComputedOnly` scope** — `GraphIndex/CascadeStrataEnum.lean::enumJob2D_eq_enumJob2`, a theorem, which is why no graph-state golden moved when it landed |
+| `GraphIndex/CascadeStrata.lean::cascadeKeysAbove` (**deduplicated 2026-09-05b**: `(… .flatMap (affectedKeys S σ)).eraseDups`) | the round's dirty-key SET — each key reconciled once per round | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`'s `keys: dict` accumulator, which coalesces the frontier rows per key (its `processed_objects: set` went 2026-12-24, `TK-349`: pass 2 visits each changed object once instead). Before the dedup a key dirtied by `k` rows was reconciled `k` times, compounding §7.2 item 6 — §7.2 item 5c. Membership bridge: `GraphIndex/CascadeStrata.lean::mem_cascadeKeys_iff_above` |
+| `GraphIndex/CascadeStrataEnum.lean::storedDirectSubjects` (**star-filtered 2026-07-28**) | the Direct-arm audit candidates read from the FIXED store, wildcard subjects excluded | `src/zanzibar/graphindex/processor.py::_SetContext`, which lists only nodes with `n.wildcard == ''`. Lean already mirrored this in `GraphIndex/CascadeEnum.lean::leafConcretes` (`u.name != STAR`); `storedDirectSubjects` was the outlier until leg 1 of the E-chain arc. **Consumed by the operational E-chain since leg 2 (2026-08-04)** — `enumJobs2At` runs `enumJob2D`; see `history/echain-widening-plan-2026-07-28.md` |
+| `GraphIndex/CascadeStrataEnum.lean::freshDirectCands` | the CANDIDATE-level presence diff: a stored Direct-arm subject enters `cands` only if it is not already one (∉ `enum2Base`, ∉ `GraphIndex/CascadeEnum.lean::edgeHolders`) | `src/zanzibar/graphindex/processor.py::_SetContext` lists its subjects in a dict keyed on the subject, so re-contributing one is a no-op. **Distinct from the EDGE-level presence diff** (`::DeltaProcessor._record_answers`'s `want` against the edge holders), which the model still does not mirror — §7.2 item 6. **Since 2026-09-05b subsumed at the set level** by the whole-list `.eraseDups` on `cands` (next row); kept because `GraphIndex/CascadeStrataEnum.lean::mem_enumJob2D_cands` / `GraphIndex/CascadeStrataEnum.lean::w3dJobCoverage_enumJob2D` are stated against it |
+| `GraphIndex/CascadeStrataEnum.lean::enumJob2D` (run by `GraphIndex/CascadeStrataAssemble.lean::enumJobs2At` since leg 2; **`cands` deduplicated 2026-09-05b**, as is `GraphIndex/CascadeStrataEnum.lean::enumJob2`'s) | the Direct-arm-widened per-key audit enumeration, and the per-round job list that now runs it, each job cut down to the round's scope since 2026-12-25 | `src/zanzibar/graphindex/processor.py::_SetContext`'s list of subjects — one entry per subject, which `.eraseDups` on the whole `cands` list now mirrors (§7.2 item 5c). **Behaviourally identical to the pre-leg-2 `enumJob2` on the `ComputedOnly` scope** — `GraphIndex/CascadeStrataEnum.lean::enumJob2D_eq_enumJob2`, a theorem, which is why no graph-state golden moved when it landed |
 | `GraphIndex/ReconcileCorrect.lean::DirectArmsConcrete` | **no Python counterpart — a declared PROOF-SIDE scope carry** | Python ADMITS what this excludes: `define approver: [user, user:*] but not banned` compiles (`src/zanzibar/schema/compiler.py::derive_schema_info` collects the wildcard shape regardless of the enclosing boolean), and oracle == set engine == real graph index over the full grid. It is a **vacuity** boundary for the widened fragment, not a restriction on the implementation — the full argument is in the declaration's own docstring |
 
 ### Rename ledger for §5 (what an auditor should grep for)
@@ -472,7 +474,8 @@ since the citations were stamped and was rewritten again on 2026-07-26.
 | previously cited | now |
 |---|---|
 | `processor.py` `reconcile` | `DeltaProcessor._reconcile` — the public `DeltaProcessor.reconcile` survives as a two-line `with self._residue_cache_scope(), self._stored_cache_scope():` wrapper (perf P3 + R6-10) |
-| `processor.py` `reconcile_subject` | `DeltaProcessor._reconcile_subject` — likewise, `src/zanzibar/graphindex/processor.py::DeltaProcessor.reconcile_subject` is now the cache-scope wrapper (both scopes) |
+| `processor.py` `reconcile_subject` | `DeltaProcessor._reconcile_subject` — likewise, `src/zanzibar/graphindex/processor.py::DeltaProcessor.reconcile_subject` is now the cache-scope wrapper (both scopes). **Since 2026-12-24 (`TK-349` step 2)** `_reconcile_subject` is a set of one: the body is `::DeltaProcessor._reconcile_subjects` + `::DeltaProcessor._record_answers`, shared with `_reconcile`. The Lean comments that cite `_reconcile_subject`'s bare-entity tail or userset branch mean `::DeltaProcessor._record_answers` |
+| `DeltaProcessor._incoming_concretes`, `_leaf_concretes`, `_derived_leaf_neg_ids`, `_ttu_target_upos_nodes` (Lean comments still name them) | `src/zanzibar/graphindex/processor.py::_SetContext`, since 2026-12-24 (`TK-349` step 2). Their one-at-a-time bodies live on in `tests/one_at_a_time.py`, the reference of the differential tests, and as methods of `src/zanzibar/graphindex/bulk_backfill.py`'s in-memory backfill |
 | `processor.py` `run_cascade` | `DeltaProcessor._run_cascade` — `src/zanzibar/graphindex/processor.py::DeltaProcessor.run_cascade` is now the cache-scope wrapper: `_node_cache_scope()` (perf N15) plus `::DeltaProcessor._stored_cache_scope` (perf R6-10, 2026-08-20) |
 | `processor.py:135` `__init__` `subject_shapes` | `DeltaProcessor.__init__` (the whole ctor moved) |
 | `processor.py:58-62` `leaf_stars` | `_EvalContext.leaf_stars` |
@@ -496,7 +499,7 @@ anchors instead. Fixing them is a separate, Lean-owning task.
 | `FullScope.lean::Drained` (`:96`, `cascadeKeys S σ = []`) | outbox fully drained at commit boundary. **The text is unchanged by the flip but the CLAIM is strictly stronger since 2026-09-05**: `GraphIndex/Cascade.lean::cascadeKeys` (`:561`) is `frontierRows.flatMap (affectedKeys S σ)`, and the write legs now materialise minted-leaf edges, so the frontier carries leaf-tagged deltas whose own-key branch resolves through `GraphIndex/Leaf.lean::publicOfLeaf`. Pre-flip there were no such rows to be dirty — "drained" ranged over a strictly smaller frontier | boolean spec §7.8 / I9 `src/zanzibar/graphindex/processor.py::DeltaProcessor.audit_fixpoint` |
 | `FullScope.lean::GraphAdmission` (`wf`/`nodup`/`strat`/`ttuDirect`/`matchDecl`/`ranked`/`objWild`/`usWild`/`storeValid`/`ttuNotLeaf`/`directRestrNotLeaf`/`computedRefsNotLeaf`/`noLeafSubjects`/`keysNonempty` — `storeValid` WIDENED to `StoreValidRulesD` by E-chain leg 5, 2026-08-05, mirroring `RuleSet.apply` routing a public-name write onto a derived def's Direct leaf family; `ttuNotLeaf`/`directRestrNotLeaf`/`computedRefsNotLeaf` are the three syntactic readings of Python's ONE dot-lock, added by 4c-ii steps 9 and 10. ★ **TWO fields added 2026-09-05 by 4c-ii (THE FLIP), obligations (D) and (E)** — `noLeafSubjects` (`GraphIndex/LeafRules.lean::NoLeafSubjects`: no rule of the FULL leaf-routed set `schemaRewritesL` mints a leaf-named SUBJECT predicate; NOT derivable from the three dot-lock fields, refuted in-kernel by `GraphIndex/CascadeStable.lean::admissionNameShape_does_not_give_noLeafSubjects`) and `keysNonempty` (a declared relation name is non-empty — the object half, `LeafNode`'s E3 residual guard pushed back to its source; `Core/Schema.lean::relNameOK` forbids only `'.'`, so `WF` cannot supply it). Both are consumed only through `FullScope.lean::GraphAdmission.leafScope`, which assembles `GraphIndex/LeafRules.lean::LeafScope` — so no headline assumes anything new) | what compile+write admission guarantees | see field docs; e.g. `ttuDirect` ↔ `src/zanzibar/schema/compiler.py::_validate_ttu_tuplesets`, `matchDecl` ↔ `src/zanzibar/schema/rules.py::RuleSet.apply`'s raise on a raw write matching no declared restriction, `objWild` ↔ `src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope`; ★ **`usWild` added 2026-09-13e (`TK68`) — the SUBJECT-wildcard twin of `objWild`, and a fidelity gap closed rather than a new assumption:** `UnsupportedByGraphIndex` survives for exactly TWO scope rejections, `objWild` mirrored the first and NOTHING mirrored the second, so the Lean admission predicate was strictly WEAKER than the shipped compiler and admitted schemas `compile_ruleset` refuses. `usWild` forbids a derived key from being a subject-wildcard *userset* shape (i.e. from carrying an in-bridge), mirroring BOTH disjuncts of `GraphIndex/UsStarWrite.lean::Schema.isSubjectWildcardUserset`: a literal `[T:*#p]` restriction over a derived `(T,p)` ↔ `src/zanzibar/schema/boolean.py::_build_plan_tree` (`:1881-1886`), and a star-tupleset TTU through-shape landing on a derived target ↔ `src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope` (`:1484-1492`). Neither rejection can be dodged by an untainted container: `src/zanzibar/schema/boolean.py::_mentions` (`:1677-1678`) counts a userset restriction as a reference so `::compute_taint` taints the container, and an untainted TTU onto a derived predicate name is refused one check earlier by `src/zanzibar/schema/compiler.py::_validate_ttu_tuplesets` (`:1132-1145`). ★ **2026-10-08 (`TK126`): that check is now keyed on `(type, relation)`, not the predicate NAME** -- a TTU is refused only if a type its tupleset admits carries the target as a derived relation, which a checked parse cannot produce (`src/zanzibar/schema/boolean.py::compute_taint` taints such a container through the same member types). A target merely derived on some OTHER type is served. The argument above is unaffected: a container that can reach a derived target is tainted. Stated as `∀ k ∈ taintedKeys S` — a quantifier over a computed LIST, exactly `objWild`'s shape — so all SEVEN `GraphAdmission` construction sites discharge it `by decide`; `FullScope.lean::GraphAdmission.noBridgedDerived` turns it into the ∀-over-strings carry `GraphIndex/UsStarWrite.lean::NoBridgedDerived` that consumers want. **It is a NARROWING, machine-checked twice and not asserted:** `FullScope.lean::W4Witness.sxUsWild_other_admission_fields_hold` shows every other decidable field still holds where `usWild` fails, and — the sharp half, because `W4Fragment.wsBare` makes the literal disjunct identically false on the whole W4 fragment — `FullScope.lean::W4Witness.sxThruDerived_wsBare_holds_but_usWild_fails` shows `wsBare` HOLDING and `usWild` failing anyway through the purely schematic through-shape disjunct, which neither `wsBare` nor the store-indexed `ttuStarFree` constrains; `ttuNotLeaf`/`directRestrNotLeaf`/`computedRefsNotLeaf` ↔ `src/zanzibar/schema/parser.py::_validate_ast_references`'s `'.' in name and name != '...'` dot-lock, read at a TTU arm's target, a `Direct` restriction's predicate, and a `computed` operand respectively. **The two new fields are Python-enforced too, and that is what makes them scope claims rather than assumptions:** `noLeafSubjects` ↔ the same `::_validate_ast_references` walk — `src/zanzibar/schema/parser.py::_validate_ast_references.check_name` applied by the same function's `isinstance(e, TTU)` branch to BOTH `target_rel` and `tupleset_rel`, so no arm, untainted layer or leaf layer, can compile a dotted TTU target; `keysNonempty` ↔ **the parse-time empty-name lock in `src/zanzibar/schema/parser.py::parse_schema_ast` (the `if not relation_name` raise beside the `'.'` lock) and, independently, in `tests/oracle.py::parse_schema_ast` — both added 2026-09-06 (`TK55`), pinned by `tests/test_reg_empty_relation_name.py`. ⚠ This cell used to say the identifier charset (`_IDENTIFIER_RE`) rejected `""` "at parse time"; that was FALSE — `validate_write_identifiers` fires on the WRITE path only, both parsers accepted `define : [user]`, and a computed reference to the empty name (`define : viewer`) was reachable through a valid write on `viewer`, where the set engine answered `check=True` and the graph answered `False` (untainted) or refused the write in `DeltaProcessor._write_derived` (boolean). The write-path charset is still the ONLY guard for every OTHER out-of-charset declared name (`*`, inner whitespace, `#`, non-ASCII, >256 chars): those still parse and compile, and the graph refuses the write on the referencing relation while the set engine accepts it (probe 2026-09-06, `ParityEngine` raises `accept/reject disagreement`). ★ **CORRECTED 2026-10-03e (`P23`): that last sentence is no longer true.** Both parsers now refuse every declared type or relation name outside the write charset at parse time (`src/zanzibar/schema/parser.py::_validate_declared_name`, independent twin `tests/oracle.py::_validate_declared_name`; the JSON front end too), pinned by `tests/test_p23_parser_refusal_parity.py`. No Lean field was added: `Core/Schema.lean::relNameOK` still forbids only `'.'`, so the charset is a Python-side narrowing of the admitted inputs, not a model assumption** |
 | `FullScope.lean::W4Fragment` (`computedOrDirect`/`directArmsBare`/`directArmsConcrete`/`computedOnlyOperands`/`noUnionDirects`/`twoStrata`/`wsBare`/`bareStar`/`ttuStarFree`/`term` — **TEN** fields since E-chain leg 5, 2026-08-05, split `computedOnly` into the first five; `rootB` was deleted 2026-07-17). (Until `P5`, 2026-09-23, T2a `graph_reached_inv` alone also took a `W4NarrowT2a` bundle — schema-wide `ComputedOnly` + narrow `StoreValidRules`; DELETED, so all graph-index headline theorems now take exactly this bundle + `GraphAdmission`: `docs/p5-negedgefree-under-leaf-routing-2026-09-23.md`) | — the HONEST carries: restrictions Python does NOT impose | `history/ROADMAP.md` "W4 — honest gaps" |
-| `GraphIndex/TtuDriver.lean::graphRunT` / `GraphIndex/TtuDriver.lean::graphRunOpsT` / `GraphIndex/TtuDriver.lean::drainedBT` + `GraphIndex/TtuDriver.lean::graphRunT_check_eq_semR` / `GraphIndex/TtuDriver.lean::graphRunOpsT_check_eq_semR` / `GraphIndex/TtuDriver.lean::graphModeAnswersRT_eq_semR` (`TK-149`, 2026-12-11) | **the driver `Cli.lean`'s graph and graph-state modes run since 2026-12-11.** A parallel chain to `GraphIndex/Exec.lean::graphRun` whose cascade enumerates `.ttu` members of derived defs (`GraphIndex/TtuDriver.lean::enumJob2DT`, `GraphIndex/TtuDriver.lean::ttuCands`) and schedules their keys (`GraphIndex/TtuDriver.lean::affectedKeysT`, `GraphIndex/TtuDriver.lean::ttuKeysOf`). PROVED equal to the `Exec.lean` driver on every schema whose derived defs are `ComputedOrDirect` (`GraphIndex/TtuDriver.lean::graphRunAuxT_eq`, `GraphIndex/TtuDriver.lean::graphRunOpsAuxT_eq`, `GraphIndex/TtuDriver.lean::drainedBT_eq`), so the capstones are the TK144 ones transported, under the same premises; the two rows below still describe the proved chain. Off that shape: conformance-tested only (§7.7) | `src/zanzibar/graphindex/processor.py::DeltaProcessor._leaf_concretes` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._derived_leaf_neg_ids` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._ttu_target_upos_nodes` (candidates) and `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out` (scheduling); driven by `formal/conformance/test_conformance_tk149_ttu_derived.py` |
+| `GraphIndex/TtuDriver.lean::graphRunT` / `GraphIndex/TtuDriver.lean::graphRunOpsT` / `GraphIndex/TtuDriver.lean::drainedBT` + `GraphIndex/TtuDriver.lean::graphRunT_check_eq_semR` / `GraphIndex/TtuDriver.lean::graphRunOpsT_check_eq_semR` / `GraphIndex/TtuDriver.lean::graphModeAnswersRT_eq_semR` (`TK-149`, 2026-12-11) | **the driver `Cli.lean`'s graph and graph-state modes run since 2026-12-11.** A parallel chain to `GraphIndex/Exec.lean::graphRun` whose cascade enumerates `.ttu` members of derived defs (`GraphIndex/TtuDriver.lean::enumJob2DT`, `GraphIndex/TtuDriver.lean::ttuCands`) and schedules their keys (`GraphIndex/TtuDriver.lean::affectedKeysT`, `GraphIndex/TtuDriver.lean::ttuKeysOf`), each for the round's scope, or for everyone when one of its parent tuples changed (`GraphIndex/TtuDriver.lean::scopeOfT`, `GraphIndex/TtuDriver.lean::tuplesetRow`). PROVED equal to the `Exec.lean` driver on every schema whose derived defs are `ComputedOrDirect` (`GraphIndex/TtuDriver.lean::graphRunAuxT_eq`, `GraphIndex/TtuDriver.lean::graphRunOpsAuxT_eq`, `GraphIndex/TtuDriver.lean::drainedBT_eq`), so the capstones are the TK144 ones transported, under the same premises; the two rows below still describe the proved chain. Off that shape: conformance-tested only (§7.7) | `src/zanzibar/graphindex/processor.py::_SetContext` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys` (candidates) and `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out` (scheduling); driven by `formal/conformance/test_conformance_tk149_ttu_derived.py` |
 | `GraphIndex/SelfRead.lean::graphModeAnswersR` / `::graphModeAnswersR_eq_semR` / `::graphRun_check_eq_semR` / `::graphRunOps_check_eq_semR` (TK144) | **the driver's read since 2026-10-17**: `Cli.lean`'s graph mode prints `graphModeAnswersR` (the reflexive PUBLIC read), and spec mode prints `semR`. The capstones name that read, so "every printed verdict is `semR`" names the function called; `graphModeAnswersR` is statement-pinned for the reason `graphModeAnswers` is | as the row below; the Python graph index's public read is the reflexive `src/zanzibar/graphindex/wildcard.py::WildcardIndex.check` |
 | `GraphIndex/Exec.lean::graphRun` + `::graphRun_reached` / `::graphRun_check_eq_sem` + `::graphModeAnswers` / `::graphModeAnswers_eq_sem` | the conformance driver IS the chain (theorem, not analogy). **Since 2026-08-28c the driver's read is the PUBLIC one**: `Cli.lean` prints `graphModeAnswers`, whose body is `GraphModel.checkPublic`, and the capstones are stated over that same read — so "every printed verdict is `sem`" names the function actually called. `graphModeAnswers` is statement-pinned for exactly that reason (its sabotage: reverting the read left all 495 conformance tests green) | driven against `WildcardIndex` by `test_conformance_graph.py` (verdicts) and `test_conformance_state.py` (final state, zcli mode `"graph-state"`; the dump code in `Cli.lean` is driver-level, its projections documented in the mode header + `formal/conformance/extractor.py`). **Read correspondence:** `checkPublic` ↔ `src/zanzibar/graphindex/wildcard.py::WildcardIndex.check` (the fenced public entry, `BL-2`), NOT `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` — which is what `GraphModel.check` models. ⚠ **Corrected 2026-10-17 (TK144): `Cli.lean` now prints `graphModeAnswersR`, not `graphModeAnswers`** (the row above). The live read correspondence is `checkPublicR` ↔ `WildcardIndex.check`; `checkPublic` / `graphModeAnswers` are the non-reflexive base that `graphModeAnswersR_eq_semR` is proved from |
 | `GraphIndex/Exec.lean::GraphOp` + `::graphRunOps` + `::removeGateB` + `::graphRunOps_reached` / `::graphRunOps_store` / `::graphRunOps_check_eq_sem` | the op-stream driver over the chain, add/remove **interleaved per op** | zcli graph/graph-state modes take an optional `"ops"` stream (absent ⇒ the legacy add-only `graphRun`, byte-identical; spec mode rejects `"ops"` with **rc 5**, `test_cli_mode.py`); driven against the real graph index by `test_conformance_remove_graph.py` (ANSWER level, differential vs oracle on the erased store) |
@@ -546,13 +549,77 @@ The bullet is corrected in place below.
 
 ### 7.1 Cascade-model gaps (three added 2026-07-26 — they were previously undeclared)
 
+* **REWRITTEN 2026-12-25 (`TK-349`) - both Lean drivers now reconcile SCOPES, as Python has since
+  2026-12-24; the model's scope is coarser.** A job re-evaluates the round's changed subjects and
+  keeps everyone else's edge and residue entry. **Proved, inside `GraphAdmission` + `W4Fragment`:**
+  the headline chain runs on the scoped cascade with its statements unchanged. The scope holds
+  everyone a leg could have moved (`GraphIndex/CascadeStrata.lean::scopeFor_roundScope`), a leg changes nothing for anyone else
+  (`GraphIndex/CascadeScopeLegs.lean::ChgLogged.offEq`), and everyone a round leaves out is already
+  right (`GraphIndex/CascadeScopeLegs.lean::OffScopeOK`, carried along the chain by
+  `GraphIndex/CascadeStrataAssemble.lean::reachedByW3d2E_toC_offScope_d`).
+  **The exact remaining gap.** (1) The proof is about ONE scope per round: the back-closure, over the
+  round's start state, of the subjects of all its rows. Python's
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` joins the names of one OBJECT's rows and
+  `::DeltaProcessor._fan_out` hands them on per KEY. Python's smaller scope is argued and fuzzed, not
+  proved: it rests on the closure writing one row per flipped pair while it changes, and the model has
+  no such rows. Rebuilding the pairs from the state AFTER a write makes the per-key join a stale ALLOW
+  (`GraphIndex/ScopeWitness.lean::ScopeWitness.per_key_is_unsound`, a store inside the fragment,
+  `GraphIndex/ScopeWitness.lean::ScopeWitness.trap_in_fragment`). (2) A model job hands on its whole
+  scope; `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump` names only those whose answer changed. (3) The two sides
+  choose EVERYONE by different rules; the table below lists every one. (4) No model at all: the `userset` grant arm, the residue bump, the subject-GC
+  rescan, the dead-node barrier
+  (`src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id`), star tupleset parents, recursive components.
+  (5) Outside the fragment (a derived def with a from-clause) the scoped driver of
+  `GraphIndex/TtuDriver.lean::graphRunT` is only compared with Python, §7.7.
+  Nets for the Python scope: `tests/test_tk349_named_scopes.py`, `tests/test_tk349_scope_fuzz.py`,
+  and the settle pass, which stays whole-object.
+  **Who says EVERYONE, complete (READ on both sides, 2026-12-25).** Python widens ONE key, the
+  model the whole ROUND, except in the tupleset row. Every widening is sound; what can go wrong is
+  a Python rule with no counterpart, where the model does not show why Python needs it.
+
+  | Python | the model |
+  |---|---|
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable`: the row's subject is a star | same trigger: a star in the round's closure (`GraphIndex/CascadeStrata.lean::GraphState.roundScope`); wider, since a star that only REACHES a changed subject also counts |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable`: the subject is a userset whose node is gone | none: the model never deletes a node |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a stored userset on a `userset-storage` leaf | no rule of its own: the userset is one more member of the closure. Outside the fragment (`W4Fragment.directArmsBare`) |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a tupleset feeder (a parent came or went) | same rule, same key: `GraphIndex/TtuDriver.lean::tuplesetRow`. In the T driver only; inside the fragment no derived def has a from-clause |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a target feeder reached through a STAR parent | none: star tupleset parents are not modelled |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`, arm A: residues that hold a deleted subject's id | none: no node ids, no node deletion |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump`: the residue write changed the stars | covered from the other side: a scoped job leaves the stars standing (`GraphIndex/CascadeStrata.lean::GraphState.residueRowR`), so only an unscoped job can move them, and its own row is unscoped |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump`: a changed id has no node | none: no node ids |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`, the dead-node barrier: a named subject lost its node and the residue holds a dead id | none: no node ids, no node deletion |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`: the settle pass re-runs every leftover key whole-object | none (`TK73` entry below) |
+  | recursive components are solved whole-object | none (`TK-312` entry below) |
+  | no such rule | an unscoped row (written by an unscoped job) widens the next round |
+  | no such rule | the closedness check in `GraphIndex/CascadeStrata.lean::GraphState.roundScope` fails |
+
+  **Multiplicity moved with it.** A job adds one copy of a derived edge per re-evaluation of its
+  subject (§7.2 item 6), and unchanged subjects are no longer re-evaluated, so on every ledger
+  corpus the model now holds ONE copy, as Python does (RUN 2026-12-25: 22 rows, all 1).
+  `formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger` is RED until
+  its golden is regenerated; its old floor on stacked rows is replaced by a control store
+  (`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
+
+* **NEW 2026-12-24 (`TK-349` step 2) - Python reads everything one object needs for all its
+  subjects first, then evaluates them.** `src/zanzibar/graphindex/processor.py::_SetContext` reads
+  the operands' nodes, residues and closure rows once; the plan's own `check_fn` / `stars_fn` then
+  run over it per subject, exactly as the model runs `checkFnR` per candidate. So `and` / `or` /
+  `but not`, the pass order (residue, then edges) and the recorded state are the modelled ones and
+  no Lean definition changes. Two things differ from the model's fold. (1) All answers are taken
+  BEFORE the first write of the pass; the model's fold and the earlier Python re-read between
+  subjects. Inside the proved fragment no plan reads its own object's relation, so this is the
+  same; in a recursive component it is the ordinary simultaneous step of a monotone iteration.
+  (2) The list of subjects is minimal: a subject absent from it has the star's answer at every
+  leaf. Both are argued, not proved. The nets are `tests/test_tk349_set_evaluation.py` (state,
+  outbox rows and changed flags against `tests/one_at_a_time.py`; every live key subject by
+  subject against `src/zanzibar/graphindex/processor.py::_EvalContext`) and `formal/conformance/`.
+
 * **NEW 2026-12-08 (`TK-312`, `DEC-25`) - positive recursion through derived relations has no Lean model.** `src/zanzibar/schema/boolean.py::_stratify` now accepts a strongly connected component of derived relations whose internal edges are all positive (it refuses an SCC with a `but not` edge, behind `src/zanzibar/schema/parser.py::_validate_stratified_negation`), and `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade` solves each such SCC as a least fixpoint after its lower strata drain (over-delete the downstream region, then re-derive). Lean's `Spec/Stratify.lean::stratify_*` (T0b, "stratification = no derived cycle") therefore describes a STRICTER compiler than the shipped one on recursive schemas, and `GraphIndex/CascadeStrata.lean::runCascade2` has no SCC branch. Nothing proved becomes false: the shape stays outside the proved fragment through `W4Fragment.computedOrDirect` (a derived relation with a from-clause, the TTU loop) or `W4Fragment.directArmsBare` (a derived `[T#p]` userset arm, the userset loop), NOT through `twoStrata` (measured 2026-12-09: `twoStrata` holds on a positive TTU loop and on a userset loop, because `src/zanzibar/schema/reports.py::w4_fragment_report`'s `'twoStrata'` counts only computed refs and not TTU targets; a loop of computed refs alone is refused at parse time by ASK-1; pinned by the `strat` row of `formal/conformance/test_graphadmission_scope_pin.py::GRAPHADMISSION_SCOPE`), and for every in-fragment schema `_run_cascade` runs the unchanged one-pass wave (the park loop is empty). `formal/conformance/test_conformance_fragment.py` keeps `w4_fragment_report` and the Lean `W4Fragment` decider agreeing the shape is out. `src/zanzibar/graphindex/processor.py::DeltaProcessor.audit_fixpoint` additionally compares a recursive SCC against a from-scratch solve (a self-supporting cycle is a reconcile-fixpoint, so I9 alone cannot see it); that has no Lean counterpart. `::DeltaProcessor.backfill` solves each recursive SCC the same way, and `src/zanzibar/store/build.py::_materialise` takes the non-bulk constructor for a schema with a recursive SCC even when `bulk=True` (`BuildReport.constructor` says `'incremental'`), because the bulk backfill has no fixpoint. Modelling the SCC fixpoint is the XL leg: a SOMEDAY note on `TK-258` (whose `twoStrata` cap this is), not part of TK-312. The new processor methods (`_solve_scc`, `_clear_derived_key`, `_scc_dependents`) are named here in prose only; the plan is `docs/tk312-scc-fixpoint-plan-2026-12-08.md`.
 
 * **★ NEW 2026-09-17 (`TK73`) — reconcile-time node GC is a THIRD dirty-key source
   with no model, and the Python's terminal quiescence check no longer has
   `runCascade2`'s shape.** A reconcile's step (5) may collect a recorded-subject
-  node (`src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`; `::DeltaProcessor
-  ._reconcile_subject` has its own call). That demotes the node, which lets
+  node (`src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`). That demotes the node, which lets
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._maybe_remove_bridges` strip the star
   in-bridge, and the ref-counted closure contraction **emits outbox rows** — after
   the round's frontier snapshot, and on the last budgeted round nothing drains
@@ -585,9 +652,9 @@ The bullet is corrected in place below.
 * **★ NEW — the `_bumped` residue-version channel is a SECOND dirty-key source
   with no model (`ZT-P4-3a`).** `src/zanzibar/graphindex/processor.py::DeltaProcessor` carries
   `self._bumped`, appended by **`::DeltaProcessor._store_residue`** on every
-  residue upsert/delete, fanned out per round in `::DeltaProcessor._run_cascade`
-  (`bumped, self._bumped = self._bumped, []`, then `_fan_out(..., lambda k:
-  keys.__setitem__(k, None))` — note this uses **`_fan_out`'s full via-set**,
+  residue upsert/delete that a dependent relation can read (through `::DeltaProcessor._bump`,
+  which names the subjects since 2026-12-24), fanned out per round in
+  `::DeltaProcessor._fan_out_bumped` (note this uses **`_fan_out`'s full via-set**,
   not just `'computed'`), and **folded into the post-loop quiescence check**
   before the `leftover` raise. It emits **no outbox rows at all**. On the Lean
   side, `GraphIndex/Cascade.lean::cascadeKeys` derives every key from `σ.frontierRows`
@@ -621,10 +688,15 @@ The bullet is corrected in place below.
   full channel list is:
   1. LeafFamily **own-key** (modeled), 2. `_fan_out` **`via='computed'`**
   (modeled), 3. the **subject-GC residue scan** (`{r.subject_node_id for r in
-  rows}` → `::DeltaProcessor._keys_referencing` → `full(...)`), 4. **tupleset-ttu dependents**
+  rows}` → `::DeltaProcessor._keys_referencing` → everyone), 4. **tupleset-ttu dependents**
   of a LeafFamily object (REMOVED by `TK107`, 2026-10-05, see below), 5.
   **`compiled.tupleset_feeders`**, 6. **`compiled.target_feeders`** (its `'ttu'` arm),
   plus `_fan_out`'s own `'ttu'` / `'userset'` arms.
+  ⚠ 2026-12-24: this count is about `affectedKeys` alone. The driver the command-line tool runs
+  models two more, the tupleset feeder and the target feeder with the `'ttu'` arm
+  (`GraphIndex/TtuDriver.lean::ttuKeysOf`, §7.7), proved inside the fragment (where they are
+  empty) and tested outside. Unmodelled by both: the subject-GC rescan, the `'userset'` arm, the
+  residue bumps, star tupleset parents and recursive components.
   ⚠ 2026-10-05 (`TK107`): every `'tupleset-ttu'` arm is gone, channel 4 with them, and so
   is the `target_feeders` arm that walked `_stored_parent_objects_of_entity`. They served
   `PDerivedTuplesetTTU` (a TTU over a TAINTED tupleset), which `TK106` made unreachable from
@@ -634,9 +706,11 @@ The bullet is corrected in place below.
   admit no TTU/userset/tupleset dependency edges), so this is **scope-honest in
   substance** — no in-fragment run reaches them. The correction is to the
   *wording*, not the disposition.
-* **★ NEW — the subject-level cheap path is unmodeled, and has twice gained real
-  logic.** `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject` is Python's per-subject
-  invalidation path (chosen whenever `_map_deltas_to_keys` yields a subject set
+* **★ The subject-level cheap path, and what of it is still unmodelled. 2026-12-25 (`TK-349`):** a
+  job restricted to some subjects is modelled and proved (`GraphIndex/CascadeStrata.lean::W3cJob.restrict`, first entry of this
+  section); the promotions, node writes and escalations listed below are not. The entry as filed:
+  **it is unmodeled, and has gained real logic three times.** `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject` is Python's per-subject
+  invalidation path (chosen whenever a round's key carries a subject set
   rather than `None`). Lean models only the full-object reconcile
   (`reconcileStarsKey` / `reconcileStarsKeyD`); there is no per-subject
   constructor anywhere in the chain. This was recorded only in
@@ -650,6 +724,14 @@ The bullet is corrected in place below.
     `self._reconcile(object_type, rel, obj_name)` instead of silently no-oping.
     (The same day corrected the branch's "UNREACHABLE" comment, which was false —
     closure leaves DO store userset subjects.)
+  * **2026-12-24 (`TK-349`)**: the same escalation for a BARE subject without a node, when the
+    residue records an id whose node is gone (the dead-node barrier); and this path became the
+    default for dependent keys (the entry at the top of this section).
+  * **2026-12-24 (`TK-349` step 2)**: it evaluates a SET of named subjects
+    (`src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`) and shares its body with the full reconcile
+    (`::DeltaProcessor._record_answers`): with names, the stars and the records of everybody else stand.
+    The two escalations are one since then: whatever the subject's kind, a subject without a node
+    sends the key to the full reconcile exactly when the residue records an id whose node is gone.
   A per-subject path that can escalate to a full reconcile and can mutate node
   flags is a real algorithm, and none of it is in the model.
 * **★ NEW 2026-08-21 (BL-2) — stale Lean COMMENTS name `leaf_check` →
@@ -778,9 +860,8 @@ The bullet is corrected in place below.
   **1. What Python actually does — the filed finding understated it.** The filed
   text says Python "dedupes by node id", citing the `candidates`/`audit` dicts.
   True but not the operative fact: the operative fact is that
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject` writes a derived edge through a
-  **presence diff** (`want_edge and not has_edge`, over
-  `src/zanzibar/graphindex/core.py::ReachabilityIndex.direct_edge_exists_by_id`), so re-deriving an
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` writes a derived edge through a
+  **presence diff** (wanted against the object's direct edges), so re-deriving an
   already-present derived edge is a total no-op — no row touched, no count
   bumped, `changed` stays False. Python's `Edge.direct_edge_count` on a
   processor-written derived row is therefore **always 0 or 1**, structurally.
@@ -870,8 +951,8 @@ The bullet is corrected in place below.
   a SET, each compounding through item 6's fold:
   * `GraphIndex/CascadeStrata.lean::cascadeKeysAbove` is now
     `((σ.frontierRowsAbove n).flatMap (affectedKeys S σ)).eraseDups` — the mirror of
-    `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`'s `keys: dict` (`:1362`) and
-    `processed_objects: set` (`:1407`, `:1443-1445`): a key is reconciled ONCE per round.
+    `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`'s `keys: dict` and,
+    then, its `processed_objects: set` (gone 2026-12-24, `TK-349`): a key is reconciled ONCE per round.
     `cascadeKeys_eq_above` (a `rfl` with no consumers) is replaced by
     `GraphIndex/CascadeStrata.lean::mem_cascadeKeys_iff_above`; the W3d-1
     `GraphIndex/Cascade.lean::cascadeKeys` stays a bare `flatMap` (consumed only as a set).
@@ -906,6 +987,11 @@ The bullet is corrected in place below.
   would catch it if one ever did. **Status 2026-09-05b: STILL OPEN**, but after 5c the
   residual is `+1` per reconcile of a key (linear in the number of rounds that dirty it),
   no longer a doubling per leg — `history/PROOF_STATUS.md` `2026-09-05b` §10.2.
+  **Status 2026-12-25 (`TK-349`): STILL OPEN, and smaller again.** The residual is one copy per
+  re-evaluation of THAT SUBJECT with a true answer; a write about somebody else no longer adds
+  one. No ledger corpus stacks any more. The divergence is still real where one subject is
+  re-evaluated twice (two writes about bob on `a or (b but not c)`: the model holds 2, Python 1),
+  and that store is what shows the count reaches the comparison at all.
 
   **★★ CLOSED 2026-08-08 — the dedup LANDED and the divergence is gone.**
   `GraphIndex\RulesWrite.lean::rewriteClosure` is now
@@ -1380,14 +1466,13 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex.lookup`, `::WildcardIndex.lookup_reverse`,
   `::WildcardIndex._collect_residue_memberships`, `::WildcardIndex._collect_reachable`, `::WildcardIndex._collect_reverse`,
   `::WildcardIndex._classify_ids`; `src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reachable` /
-  `::ReachabilityIndex.lookup_reverse`. **`lookup_reachable` is NOT read-only cosmetic:** the
-  cascade calls it to compute invalidations —
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out` uses it for the `'ttu'` and
-  `'userset'` arms and `::DeltaProcessor._map_deltas_to_keys` for the
-  `target_feeders` `'ttu'` arm. And `src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reverse`
-  is how `src/zanzibar/graphindex/processor.py::DeltaProcessor._incoming_concretes`
-  resolves closure-leaf candidates — the very fact that made the withdrawn N3
-  elision unsound (§8.1). A `lookup_reachable` bug is a *write-path* bug.
+  `::ReachabilityIndex.lookup_reverse`. The cascade no longer computes invalidations with
+  `lookup_reachable` (since 2026-12-24, `TK-349`): `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out`
+  (`'ttu'` and `'userset'` arms) and `::DeltaProcessor._map_deltas_to_keys` (`target_feeders`) read
+  the same closure rows in one join, `::DeltaProcessor._objects_reached`. Closure-leaf candidates come from
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_rows` (since 2026-12-24; `lookup_reverse` before),
+  which reads the whole closure of the leaf — the very fact that made the withdrawn N3
+  elision unsound (§8.1). A bug in either of those two reads is a *write-path* bug.
   Pinned only by `tests/test_lookup_oracle.py` + the matrix. **TK144 (2026-10-17):** both
   surfaces also list implicit self-relation usersets now, through the key channel
   (`LookupResult.implicit_keys` / `implicit_excluded_keys`), which is equally unmodeled
@@ -1804,18 +1889,17 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
 * **Out-of-fragment `upos`-lift and node-flag lifecycle (2026-07-17).** Two
   processor changes added paths the Lean reconcile model (`ReconcileStars.lean`,
   §5) does not describe, both **outside `W4Fragment`**.
-  (a) The reconcile audit-set builder
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._leaf_concretes` lifts a
+  (a) The reconcile's list of subjects
+  (`src/zanzibar/graphindex/processor.py::_SetContext`) lifts a
   referenced tainted relation's residue `upos` (edge-free userset-shaped
   memberships, P4/D2) for the `derived-computed` and `derived-userset` leaf kinds,
-  extending the X4b TTU lift (2026-07-13) via
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._ttu_target_upos_nodes`. The lift only *widens* the candidate
+  extending the X4b TTU lift (2026-07-13). The lift only *widens* the candidate
   set (membership still decided by `plan.check_fn`) and reads strictly-lower-stratum
   residues — no new cascade rounds. In-fragment runs never produce the activating
   state.
   (b) The **node-flag lifecycle** gained a state-functional `implicit`-flag rule —
-  promote-on-record (`_reconcile` step 2d, and since Fix B also in
-  `_reconcile_subject`) + a demote-on-release exception to core's "explicit is
+  promote-on-record (`src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` step 2d,
+  for whole-object and named passes) + a demote-on-release exception to core's "explicit is
   sticky" (`src/zanzibar/graphindex/processor.py::DeltaProcessor._demote_released_node` on the
   survive paths of `::DeltaProcessor._gc_subject_node` /
   `::DeltaProcessor._gc_public_node`). Node `implicit` flags are
@@ -1938,11 +2022,10 @@ what it covers and silent on the rest.
 * **What is modelled now.** `GraphIndex/TtuDriver.lean` is a parallel chain; no existing definition,
   statement or proof was edited (`Cascade.lean`, `CascadeStrataEnum.lean`, `Exec.lean` untouched).
   Candidate sources: `GraphIndex/TtuDriver.lean::ttuLeafConcretes` (pure TTU members: the nodes reaching
-  the def's TTU-bearing closure leaf, twin of `src/zanzibar/graphindex/processor.py::DeltaProcessor._leaf_concretes`
-  kind `closure`) and `GraphIndex/TtuDriver.lean::derivedTtuCands` (TTU target derived on the parent type:
+  the def's TTU-bearing closure leaf, twin of the `closure` leaves of
+  `src/zanzibar/graphindex/processor.py::_SetContext`) and `GraphIndex/TtuDriver.lean::derivedTtuCands` (TTU target derived on the parent type:
   the nodes reaching the parent's target node, the parent's residue row and the from-chain subject, twins of
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._leaf_concretes` kind `derived-ttu`, `src/zanzibar/graphindex/processor.py::DeltaProcessor._derived_leaf_neg_ids`,
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._ttu_target_upos_nodes`, `src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys`). Scheduling:
+  the `derived-ttu` leaves of `src/zanzibar/graphindex/processor.py::_SetContext` and of `src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys`). Scheduling:
   `GraphIndex/TtuDriver.lean::ttuKeysOf` (the leaf-cone own key, the tupleset feeder and the target feeder;
   twins of the `LeafFamily` arm of `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`, `tupleset_feeders` and
   `target_feeders` / `src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out`), appended by `GraphIndex/TtuDriver.lean::affectedKeysT`.
@@ -1957,11 +2040,11 @@ what it covers and silent on the rest.
   under the TK144 premises, statement-pinned (`formal/conformance/statement_pin.py::HEADLINE`) but not in
   `verify.sh::HEADLINE_AUDITS` (PROVISIONAL, keeps `audited_closure.txt` unchanged). Off the fragment the
   T job is still VALID (`GraphIndex/TtuDriver.lean::w3cJobValid_enumJob2DT`, `GraphIndex/TtuDriver.lean::enumJob2DT_negCands_subset`, unconditional).
-* **What is only tested.** Off the fragment the T-driver's state is compared with Python's on 29 shapes:
-  `formal/conformance/test_conformance_tk149_ttu_derived.py` (18 add-only fixtures, 6 op streams, a
+* **What is only tested.** Off the fragment the T-driver's state is compared with Python's on 33 shapes (2026-12-25):
+  `formal/conformance/test_conformance_tk149_ttu_derived.py` (18 add-only fixtures, 10 op streams, four of them `TK-349`'s scope cases, a
   Python-side `_from_chain_keys` sabotage) and the five `TK132` fixtures
   (`formal/conformance/test_conformance_tk132_leaf_rows.py::test_public_rows_and_residues_equal`). Edge
-  SETS and residues, not multiplicities (§7.2 item 6 stacking, inherited). DW-1 (no rc for out of the
+  SETS and residues, not multiplicities (§7.2 item 6, inherited: one copy per re-evaluation of the subject). DW-1 (no rc for out of the
   fragment) stays open.
 * **Not modelled** (recorded, not hidden): star tupleset parents (`GraphIndex/TtuDriver.lean::ttuParents`
   skips them; the `star_parent` fixture is positively pinned with one only-Lean bridge edge, a
@@ -2027,8 +2110,8 @@ still describes the algorithm the Python actually runs. So, when optimizing:
   **Regression pin: `tests/test_reg14_residue_gc_elision.py`** (the reproduction
   plus the elision-disabled control, ported from the session scratchpad's
   `n3_FINAL.py`). Related: `ZT-P0-2` corrected the false "UNREACHABLE" comment on
-  `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject`'s `sp != '...'`
-  branch and gave that branch an
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`'s userset
+  branch (since 2026-12-24 part of the one dead-node barrier there) and gave that branch an
   escalation to the full reconcile — see the cheap-path entry in §7.1, which is
   where that change is recorded as a model gap.
 * **★ `ResidueRef` — the residue-reference scan replaced by a maintained reverse

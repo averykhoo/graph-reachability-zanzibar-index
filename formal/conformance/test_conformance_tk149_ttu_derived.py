@@ -11,9 +11,9 @@ fragment (`graphRunAuxT_eq`, `graphRunOpsAuxT_eq`, `drainedBT_eq`).
 
 WHAT THIS MODULE COMPARES. For each fixture, the final graph STATE of both sides: the edge
 SET and the residue rows (`extractor.lean_graph_state`'s projection: P4 drops all-empty
-rows). Not the edge multiplicities: the model stacks one derived edge per candidate
-occurrence per reconcile (`CORRESPONDENCE.md` section 7.2 item 6, a recorded divergence with
-its own ledger in `test_conformance_state.py`), and the T candidates inherit that.
+rows). Not the edge multiplicities: the model adds one copy of a derived edge each time its
+subject is re-evaluated with a true answer (`CORRESPONDENCE.md` section 7.2 item 6, a recorded
+divergence with its own ledger in `test_conformance_state.py`); the T candidates inherit that.
 
 THESE SHAPES ARE OUTSIDE `W4Fragment` (`computedOrDirect` bans `.ttu` in a derived def), so
 no theorem relates the two sides here. This module is the only evidence that they agree, and
@@ -151,6 +151,21 @@ type doc
     define open: access but not locked
 """
 
+#: One parent tuple puts TWO edges on one path (`TK-349`): alice -> f1#t1 -> d1#r1 -> f1#t2.
+_TWO_EDGES = _HEAD + """type user
+type folder
+  relations
+    define t1: [user]
+    define t2: [doc#r1]
+type doc
+  relations
+    define parent: [folder]
+    define banned: [user]
+    define r1: t1 from parent
+    define r2: t2 from parent
+    define access: r2 but not banned
+"""
+
 _A = t('...', 'user', 'alice', 'viewer', 'folder', 'f1')
 _F1D1 = t('...', 'folder', 'f1', 'parent', 'doc', 'd1')
 _F1D2 = t('...', 'folder', 'f1', 'parent', 'doc', 'd2')
@@ -223,6 +238,20 @@ OP_STREAMS: dict[str, tuple[str, list]] = {
                                          ("remove", _CM)]),
     "parent_neg_remove": (_TAINTED_US, [("add", _STAR), ("add", _BB), ("add", _F1D1),
                                         ("remove", _BB)]),
+    # `TK-349`: whom a key is re-evaluated for. A changed parent moves people its row does
+    # not name; one of several readers leaves; one retraction takes two edges of one path.
+    "tainted_parent_leaves": (_TAINTED, [("add", _AE), ("add", _BE), ("add", _F1D1),
+                                         ("add", _F1D2), ("remove", _F1D1)]),
+    "tainted_parent_moves": (_TAINTED, [("add", _AE), ("add", _F1D1),
+                                        ("add", t('...', 'user', 'bob', 'e', 'folder', 'f2')),
+                                        ("add", t('...', 'folder', 'f2', 'parent', 'doc', 'd1')),
+                                        ("remove", _F1D1)]),
+    "one_reader_leaves": (_TAINTED_US, [("add", _G), ("add", _CM),
+                                        ("add", t('...', 'user', 'dave', 'member', 'group', 'g1')),
+                                        ("add", _F1D1), ("add", _F1D2), ("remove", _CM)]),
+    "two_edges_of_one_path": (_TWO_EDGES, [("add", t('...', 'user', 'alice', 't1', 'folder', 'f1')),
+                                           ("add", t('r1', 'doc', 'd1', 't2', 'folder', 'f1')),
+                                           ("add", _F1D1), ("add", _F1D2), ("remove", _F1D1)]),
 }
 
 #: The fixtures whose TTU target is DERIVED on the parent type (schemas `_TAINTED`,
@@ -230,7 +259,7 @@ OP_STREAMS: dict[str, tuple[str, list]] = {
 _DERIVED_TARGET = frozenset({
     "tainted_target", "tainted_order2", "parent_upos", "parent_upos_order2", "parent_neg",
     "parent_neg_order2", "three_strata", "tainted_remove", "parent_upos_remove",
-    "parent_neg_remove"})
+    "parent_neg_remove", "tainted_parent_leaves", "tainted_parent_moves", "one_reader_leaves"})
 
 _STAR_PARENT = (_pure(_BUT_NOT, parent_extra=", folder:*"),
                 [_A, t('...', 'folder', '*', 'parent', 'doc', 'd1')])
@@ -295,13 +324,19 @@ def _diff(lean: dict, py: dict) -> str | None:
 def test_fixture_tables_are_disjoint_and_named():
     assert not set(FIXTURES) & set(OP_STREAMS)
     assert _DERIVED_TARGET <= set(ALL)
-    assert len(ALL) == 24
+    assert len(ALL) == 28
 
 
 @pytest.mark.parametrize("name", ALL)
 def test_state_equal(name):
     """Edge set and residue rows are EQUAL, and the comparison is not vacuous: Python wrote
-    at least one row (edge or residue) on a derived relation of `doc`."""
+    at least one row (edge or residue) on a derived relation of `doc`.
+
+    Sabotage 2026-12-25 (`TK-349`), in the compiled driver (`TtuDriver.lean::scopeOfT`), literal:
+    without its `tuplesetRow` exception, `13 failed, 19 passed` (12 shapes here with a derived
+    target, plus the sabotage test's baseline). With each key given only the scope of its OWN
+    rows, `2 failed, 30 passed`: `two_edges_of_one_path: only-lean edges=[(('user', 'alice',
+    '...', ''), ('doc', 'd1', 'access', ''))]`, a stale ALLOW, and that baseline."""
     _require_zcli()
     lean, py = _lean(name), _python(name)
     derived = {"access", "open"}
@@ -345,3 +380,33 @@ def test_python_from_chain_sabotage_reddens_exactly_the_derived_targets(monkeypa
         red = {n for n in ALL if _diff(lean[n], _python(n)) is not None}
     assert red == set(_DERIVED_TARGET), sorted(red ^ set(_DERIVED_TARGET))
     assert [n for n in ALL if _diff(lean[n], _python(n))] == []        # patch undone
+
+
+_A_OR = _HEAD + """type user
+type doc
+  relations
+    define a: [user]
+    define b: [user]
+    define c: [user]
+    define access: a or (b but not c)
+"""
+
+
+def test_model_reconciles_the_changed_subjects_only():
+    """`TK-349`: the driver re-evaluates a dirty object for the round's changed subjects, not
+    for everyone. The edge SET cannot show that (a whole-object pass ends in the same set), but
+    the model's multiplicity can: it adds one copy of a derived edge each time the subject is
+    re-evaluated with a true answer (`CORRESPONDENCE.md` section 7.2 item 6). Alice is
+    evaluated once and then left alone by two writes about bob; bob twice, by his own two.
+
+    Sabotage 2026-12-25, `scopeOfT` returning everyone, literal: `assert {'alice': 3, 'bob': 2}
+    == {'alice': 1, 'bob': 2}`, and nothing else in this module red."""
+    _require_zcli()
+
+    def access_counts(tuples: list) -> dict:
+        counts = lean_graph_state(_A_OR, tuples)["edge_counts"]
+        return {s[1]: n for (s, o), n in counts.items() if o[2] == "access"}
+
+    alice = t('...', 'user', 'alice', 'a', 'doc', 'd1')
+    bob = [t('...', 'user', 'bob', rel, 'doc', 'd1') for rel in ('a', 'b')]
+    assert access_counts([alice, *bob]) == {"alice": 1, "bob": 2}

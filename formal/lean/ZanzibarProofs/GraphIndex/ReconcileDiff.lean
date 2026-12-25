@@ -116,9 +116,10 @@ is exactly the arm `removeEdgeOne` serves, and which is now compared exactly by 
 (`formal/conformance/extractor.py` projection P3) — but it is FALSE on the DERIVED arm:
 `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject` writes a derived edge by a presence
 diff (`want_edge and not has_edge`), capping Python at 0/1, while this model has no presence
-test and `GraphIndex/CascadeEnum.lean::edgeHolders` re-enumerates every existing copy, so the
-model's derived multiplicity compounds per cascade leg (measured 4 … 1013 across the
-conformance corpora). Nothing here breaks — derived edges are retracted by filter-ALL
+test and `GraphIndex/CascadeEnum.lean::edgeHolders` re-enumerates every existing holder, so
+the model adds one copy each time a subject is re-evaluated with a true answer (it compounded
+per cascade leg when this was written, 4 … 1013 across the conformance corpora; since `TK-349`,
+2026-12-25, only the subjects a round changed are re-evaluated and those corpora all hold 1). Nothing here breaks — derived edges are retracted by filter-ALL
 (`removeEdgePair`), never by this erase-one, and `GraphIndex/CascadeStrataSettle.lean::reachedByRulesAdmitted_edge_target_untainted`
 keeps `removeLoggedOne`'s targets untainted — but the unqualified claim was the reason the
 divergence went unnoticed. Full adjudication: `formal/CORRESPONDENCE.md` §7.2.

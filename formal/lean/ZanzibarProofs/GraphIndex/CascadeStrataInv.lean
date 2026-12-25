@@ -37,8 +37,8 @@ namespace Zanzibar
 /-- The routed residue recompute is residue-only, so it preserves `StructInv`. -/
 theorem structInv_reconcileResidueKeyR {S : Schema} {σ : GraphState} (h : StructInv S σ)
     (T : Store) (dt on R : String) (e : Expr) (shapes : List Shape)
-    (negCands uposCands : List SubjectRef) :
-    StructInv S (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands) where
+    (negCands uposCands : List SubjectRef) (sc : Scope) :
+    StructInv S (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc) where
   schemaEq := by rw [reconcileResidueKeyR_schema]; exact h.schemaEq
   nodeEnc := by rw [reconcileResidueKeyR_nodes]; exact h.nodeEnc
   edgesClosed := by
@@ -63,11 +63,11 @@ theorem structInv_reconcileKeyDR {S : Schema} (T : Store) (dt on R : String) (e 
 /-- One full-object ROUTED reconcile preserves `StructInv`. -/
 theorem structInv_reconcileStarsKeyDR {S : Schema} {σ : GraphState} (h : StructInv S σ)
     (T : Store) (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef) :
-    StructInv S (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands) := by
+    (cands negCands uposCands : List SubjectRef) (sc : Scope) :
+    StructInv S (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc) := by
   unfold GraphState.reconcileStarsKeyDR
   exact structInv_reconcileKeyDR T dt on R e cands
-    (structInv_reconcileResidueKeyR h T dt on R e shapes negCands uposCands)
+    (structInv_reconcileResidueKeyR h T dt on R e shapes negCands uposCands sc)
 
 /-- One logged routed reconcile job preserves `StructInv`. -/
 theorem structInv_applyLoggedR {S : Schema} {σ : GraphState} (h : StructInv S σ)
@@ -75,7 +75,7 @@ theorem structInv_applyLoggedR {S : Schema} {σ : GraphState} (h : StructInv S �
   unfold W3cJob.applyLoggedR W3cJob.applyDR
   exact structInv_pushDelta
     (structInv_reconcileStarsKeyDR h T j.dt j.on j.R j.e (wildcardShapes S)
-      j.cands j.negCands j.uposCands) _ _
+      j.cands j.negCands j.uposCands j.scope) _ _ _ _
 
 /-- A batch of logged routed jobs preserves `StructInv`. -/
 theorem structInv_reconcileJobsLR {S : Schema} (T : Store) :
@@ -174,51 +174,89 @@ theorem reachedByW3d2E_structInv {σ : GraphState} {S : Schema} {T : Store}
 
 /-! ## The edge-free I6 clauses through the routed pass -/
 
-/-- **The ROUTED residue recompute writes a hygienic row** — same filter structure
-    as the W3d-1 pass (`neg` demands star coverage, `upos` its negation), so the
-    two edge-free clauses are guard-independent. -/
+/-- **The ROUTED residue step writes a hygienic row** — same filter structure as the W3d-1
+    pass (`neg` demands star coverage, `upos` its negation), so the two edge-free clauses
+    are guard-independent. A scoped pass keeps the old `stars`, so the members it keeps stay
+    hygienic against it, and a kept member and a fresh one differ by scope. -/
+theorem residueRowR_hygienic {σ : GraphState} (h : ResidueHygienic σ)
+    (T : Store) (dt on R : String) (e : Expr) (shapes : List Shape)
+    (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (∀ n ∈ (σ.residueRowR T dt on R e shapes negCands uposCands sc).neg,
+      (σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains n.shape = true) ∧
+    (∀ n ∈ (σ.residueRowR T dt on R e shapes negCands uposCands sc).upos,
+      (σ.residueRowR T dt on R e shapes negCands uposCands sc).neg.contains n = false) := by
+  have hdisj : ∀ (l : List SubjectRef) (n : SubjectRef), n ∉ l → l.contains n = false := by
+    intro l n hn; simpa using hn
+  cases sc with
+  | none =>
+    simp only [GraphState.residueRowR]
+    refine ⟨fun n hn => ?_, fun n hn => hdisj _ _ (fun hm => ?_)⟩
+    · have hcond := (List.mem_filter.mp hn).2
+      rw [Bool.and_eq_true] at hcond
+      exact hcond.1
+    · have hu := (List.mem_filter.mp hn).2
+      have hg := (List.mem_filter.mp hm).2
+      rw [Bool.and_eq_true] at hu hg
+      rw [hg.1] at hu
+      exact absurd hu.1 (by decide)
+  | some A =>
+    obtain ⟨hns, hun⟩ := h
+    have hold : (∀ n ∈ ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).neg,
+          ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).stars.contains n.shape
+            = true) ∧
+        (∀ n ∈ ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).upos,
+          ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).neg.contains n = false) := by
+      cases hrow : σ.residue (objNode ⟨dt, on⟩ R) R with
+      | none => exact ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
+      | some res => exact ⟨hns _ _ _ hrow, hun _ _ _ hrow⟩
+    simp only [GraphState.residueRowR]
+    refine ⟨fun n hn => ?_, fun n hn => hdisj _ _ (fun hm => ?_)⟩
+    · rcases List.mem_append.mp hn with hn | hn
+      · exact hold.1 n (List.mem_filter.mp hn).1
+      · have hcond := (List.mem_filter.mp hn).2
+        rw [Bool.and_eq_true, Bool.and_eq_true] at hcond
+        exact hcond.2.1
+    · rcases List.mem_append.mp hn with hu | hu <;> rcases List.mem_append.mp hm with hg | hg
+      · have := hold.2 n (List.mem_filter.mp hu).1
+        rw [List.contains_eq_mem, decide_eq_false_iff_not] at this
+        exact this (List.mem_filter.mp hg).1
+      · have h1 := (List.mem_filter.mp hu).2
+        have h2 := (List.mem_filter.mp hg).2
+        rw [Bool.and_eq_true] at h2
+        rw [h2.1] at h1
+        exact absurd h1 (by decide)
+      · have h1 := (List.mem_filter.mp hu).2
+        have h2 := (List.mem_filter.mp hg).2
+        rw [Bool.and_eq_true] at h1
+        rw [h1.1] at h2
+        exact absurd h2 (by decide)
+      · have h1 := (List.mem_filter.mp hu).2
+        have h2 := (List.mem_filter.mp hg).2
+        rw [Bool.and_eq_true, Bool.and_eq_true] at h1 h2
+        rw [h2.2.1] at h1
+        exact absurd h1.2.1 (by decide)
+
+/-- **The routed pass preserves the edge-free clauses.** -/
 theorem residueHygienic_reconcileStarsKeyDR {σ : GraphState} (h : ResidueHygienic σ)
     (T : Store) (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef) :
-    ResidueHygienic (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands) := by
+    (cands negCands uposCands : List SubjectRef) (sc : Scope) :
+    ResidueHygienic (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc) := by
+  obtain ⟨hrn, hru⟩ := residueRowR_hygienic h T dt on R e shapes negCands uposCands sc
   obtain ⟨hns, hun⟩ := h
-  constructor
-  · intro k r res hrow n hn
+  constructor <;> intro k r res hrow n hn <;>
     by_cases hkey : k = objNode ⟨dt, on⟩ R ∧ r = R
-    · obtain ⟨hk, hr⟩ := hkey
-      unfold GraphState.reconcileStarsKeyDR at hrow
-      rw [hk, hr, reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
-      obtain rfl := Option.some.inj hrow
-      have hcond := (List.mem_filter.mp hn).2
-      simp only [Bool.and_eq_true] at hcond
-      exact hcond.1
-    · rw [reconcileStarsKeyDR_residue_other hkey] at hrow
-      exact hns k r res hrow n hn
-  · intro k r res hrow n hn
-    by_cases hkey : k = objNode ⟨dt, on⟩ R ∧ r = R
-    · obtain ⟨hk, hr⟩ := hkey
-      unfold GraphState.reconcileStarsKeyDR at hrow
-      rw [hk, hr, reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
-      set stars := shapes.filter (fun sh => σ.coveredFnR T dt on R e sh) with hstdef
-      set neg := negCands.filter
-        (fun c => stars.contains c.shape && !(σ.checkFnR T c dt on R e)) with hnegdef
-      obtain rfl := Option.some.inj hrow
-      have hcond := (List.mem_filter.mp hn).2
-      simp only [Bool.and_eq_true] at hcond
-      have hstarF : stars.contains n.shape = false := by simpa using hcond.1
-      cases hc : neg.contains n with
-      | false => rfl
-      | true =>
-        exfalso
-        rw [List.contains_eq_mem] at hc
-        have hmem : n ∈ neg := of_decide_eq_true hc
-        rw [hnegdef] at hmem
-        have hcond2 := (List.mem_filter.mp hmem).2
-        simp only [Bool.and_eq_true] at hcond2
-        rw [hstarF] at hcond2
-        exact absurd hcond2.1 (by decide)
-    · rw [reconcileStarsKeyDR_residue_other hkey] at hrow
-      exact hun k r res hrow n hn
+  · unfold GraphState.reconcileStarsKeyDR at hrow
+    rw [hkey.1, hkey.2, reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
+    obtain rfl := Option.some.inj hrow
+    exact hrn n hn
+  · rw [reconcileStarsKeyDR_residue_other hkey] at hrow
+    exact hns k r res hrow n hn
+  · unfold GraphState.reconcileStarsKeyDR at hrow
+    rw [hkey.1, hkey.2, reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
+    obtain rfl := Option.some.inj hrow
+    exact hru n hn
+  · rw [reconcileStarsKeyDR_residue_other hkey] at hrow
+    exact hun k r res hrow n hn
 
 /-- One logged routed job preserves residue hygiene. -/
 theorem residueHygienic_applyLoggedR {S : Schema} {σ : GraphState} (h : ResidueHygienic σ)
@@ -226,7 +264,7 @@ theorem residueHygienic_applyLoggedR {S : Schema} {σ : GraphState} (h : Residue
   unfold W3cJob.applyLoggedR W3cJob.applyDR
   exact residueHygienic_pushDelta
     (residueHygienic_reconcileStarsKeyDR h T j.dt j.on j.R j.e (wildcardShapes S)
-      j.cands j.negCands j.uposCands) _ _
+      j.cands j.negCands j.uposCands j.scope) _ _ _ _
 
 /-- A batch of logged routed jobs preserves residue hygiene. -/
 theorem residueHygienic_reconcileJobsLR {S : Schema} (T : Store) :
@@ -352,10 +390,10 @@ theorem reachedByW3d2C_residueDeclared {σ : GraphState} {S : Schema} {T : Store
 /-- The enumerated jobs carry their key facts BY CONSTRUCTION: the key list is
     `cascadeKeysAbove` (derived + declared + concrete, `mem_cascadeKeysAbove_props`)
     and the enumeration looks the def up itself. -/
-theorem enumJobs2At_keyFacts {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_keyFacts {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)}
     (hk : ∀ k ∈ keys, isDerived S (k.1, k.2.1) = true ∧ k.2.2 ≠ STAR) :
-    ∀ j ∈ enumJobs2At S T σe keys, W3cJobKeyFacts S j := by
+    ∀ j ∈ enumJobs2At S T σe sc keys, W3cJobKeyFacts S j := by
   intro j hj
   unfold enumJobs2At at hj
   obtain ⟨k, hkmem, hjk⟩ := List.mem_filterMap.mp hj
@@ -365,7 +403,7 @@ theorem enumJobs2At_keyFacts {S : Schema} {T : Store} {σe : GraphState}
     rw [hlk] at hjk
     obtain rfl := Option.some.inj hjk
     obtain ⟨hder, hne⟩ := hk k hkmem
-    exact ⟨hlk, hder, hne⟩
+    cases sc <;> exact ⟨hlk, hder, hne⟩
 
 /-- **Row-key declaredness over the OPERATIONAL closure, hypothesis-free** — the
     enumerated rounds' key facts come from the state, not from chain-side validity. -/
@@ -414,7 +452,9 @@ other-key fixedness walk, and the write legs) is the next-session item. -/
     `neg`/`upos` member holds an edge into the key. Hypotheses are the
     `reconcileStarsKeyDR_edge_char` context plus the two candidate-discipline
     facts (`hnc` : residue candidates are audited; `hup` : upos candidates are
-    userset-shaped) and pre-pass source-bareness (`hsb`).
+    userset-shaped) and pre-pass source-bareness (`hsb`). A SCOPED pass (`TK-349`) also
+    keeps the old row's members outside its scope, so it needs that the old row was
+    consistent (`hold`) and that its candidates are in scope (`hin`).
 
     **Widened IN PLACE by `P5` (2026-09-23)**: the def at the key is `ComputedOrDirect` +
     `DirectArmsBare` (it was `ComputedOnly`), because that is all the edge
@@ -424,7 +464,11 @@ other-key fixedness walk, and the write legs) is the next-session item. -/
     `docs/p5-negedgefree-under-leaf-routing-2026-09-23.md` § 2). -/
 theorem reconcileStarsKeyDR_row_edge_consistent {S : Schema} {σ : GraphState}
     (T : Store) (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope)
+    (hin : ∀ A, sc = some A → ∀ c ∈ cands, subjNode c ∈ A)
+    (hold : ∀ res, σ.residue (objNode ⟨dt, on⟩ R) R = some res →
+      (∀ n ∈ res.neg, (subjNode n, objNode ⟨dt, on⟩ R) ∉ σ.edges) ∧
+      (∀ n ∈ res.upos, (subjNode n, objNode ⟨dt, on⟩ R) ∉ σ.edges))
     (hσS : σ.schema = S) (hRne : R ≠ BARE) (honStar : on ≠ STAR)
     (hder : isDerived S (dt, R) = true)
     (hcd : ComputedOrDirect e) (hba : DirectArmsBare e)
@@ -436,49 +480,75 @@ theorem reconcileStarsKeyDR_row_edge_consistent {S : Schema} {σ : GraphState}
     (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes) :
     ∀ res, (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-        uposCands).residue (objNode ⟨dt, on⟩ R) R = some res →
+        uposCands sc).residue (objNode ⟨dt, on⟩ R) R = some res →
       (∀ n ∈ res.neg, (subjNode n, objNode ⟨dt, on⟩ R)
           ∉ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-              uposCands).edges) ∧
+              uposCands sc).edges) ∧
       (∀ n ∈ res.upos, (subjNode n, objNode ⟨dt, on⟩ R)
           ∉ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-              uposCands).edges) := by
+              uposCands sc).edges) := by
   intro res hrow
-  have hrow' : res = ⟨shapes.filter (fun sh => σ.coveredFnR T dt on R e sh),
-      negCands.filter (fun c =>
-        (shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape
-          && !(σ.checkFnR T c dt on R e)),
-      uposCands.filter (fun c =>
-        !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape)
-          && σ.checkFnR T c dt on R e)⟩ := by
-    unfold GraphState.reconcileStarsKeyDR at hrow
-    rw [reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
-    exact (Option.some.inj hrow).symm
-  subst hrow'
-  constructor
-  · intro n hn hedge
-    obtain ⟨hnmem, hncond⟩ := List.mem_filter.mp hn
-    simp only [Bool.and_eq_true] at hncond
-    have hguardF : σ.checkFnR T n dt on R e = false := by
-      have := hncond.2
-      cases hc : σ.checkFnR T n dt on R e with
-      | false => rfl
-      | true => rw [hc] at this; exact absurd this (by decide)
-    rcases (reconcileStarsKeyDR_edge_char_d T dt on R e shapes cands negCands
-        uposCands hσS hRne honStar hder hcd hba hrne hcb hRns hcl n).mp hedge with
-      ⟨_, hg⟩ | ⟨hnotc, _⟩
-    · rw [hguardF] at hg
-      simp at hg
+  unfold GraphState.reconcileStarsKeyDR at hrow
+  rw [reconcileKeyDR_residue, reconcileResidueKeyR_residue_self] at hrow
+  obtain rfl := Option.some.inj hrow
+  have hchar := reconcileStarsKeyDR_edge_char_d T dt on R e shapes cands negCands uposCands sc
+    hσS hRne honStar hder hcd hba hrne hcb hRns hcl
+  -- a freshly audited `neg` member failed the guard, and was a candidate
+  have hfreshN : ∀ n ∈ negCands, (!(σ.checkFnR T n dt on R e)) = true →
+      (subjNode n, objNode ⟨dt, on⟩ R)
+        ∉ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges := by
+    intro n hnmem hg hedge
+    rcases (hchar n).mp hedge with ⟨_, hg'⟩ | ⟨hnotc, _⟩
+    · rw [Bool.not_eq_true'] at hg
+      rw [hg] at hg'
+      simp at hg'
     · exact hnotc (hnc n hnmem)
-  · intro n hn hedge
-    obtain ⟨hnmem, _⟩ := List.mem_filter.mp hn
-    rcases (reconcileStarsKeyDR_edge_char_d T dt on R e shapes cands negCands
-        uposCands hσS hRne honStar hder hcd hba hrne hcb hRns hcl n).mp hedge with
-      ⟨hc, _⟩ | ⟨_, hold⟩
+  -- a `upos` candidate is userset-shaped, and every in-edge source here is bare
+  have hfreshU : ∀ n ∈ uposCands, (subjNode n, objNode ⟨dt, on⟩ R)
+        ∉ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges := by
+    intro n hnmem hedge
+    rcases (hchar n).mp hedge with ⟨hc, _⟩ | ⟨_, hpre⟩
     · exact hup n hnmem (hcb n hc)
-    · have := hsb (subjNode n) hold
+    · have := hsb (subjNode n) hpre
       rw [subjNode_pred] at this
       exact hup n hnmem this
+  cases sc with
+  | none =>
+    simp only [GraphState.residueRowR]
+    refine ⟨fun n hn => ?_, fun n hn => hfreshU n (List.mem_filter.mp hn).1⟩
+    obtain ⟨hnmem, hcond⟩ := List.mem_filter.mp hn
+    rw [Bool.and_eq_true] at hcond
+    exact hfreshN n hnmem hcond.2
+  | some A =>
+    -- a kept member is outside `A`, so the pass left its edge alone: there was none
+    have hold' : (∀ n ∈ ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).neg,
+          (subjNode n, objNode ⟨dt, on⟩ R) ∉ σ.edges) ∧
+        (∀ n ∈ ((σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty).upos,
+          (subjNode n, objNode ⟨dt, on⟩ R) ∉ σ.edges) := by
+      cases hrow : σ.residue (objNode ⟨dt, on⟩ R) R with
+      | none => exact ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
+      | some res => exact hold res hrow
+    have hkept : ∀ n : SubjectRef, (!(A.contains (subjNode n))) = true →
+        (subjNode n, objNode ⟨dt, on⟩ R) ∉ σ.edges → (subjNode n, objNode ⟨dt, on⟩ R)
+          ∉ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands
+              (some A)).edges := by
+      intro n hnA hno hedge
+      rcases (hchar n).mp hedge with ⟨hc, _⟩ | ⟨_, hpre⟩
+      · have := hin A rfl n hc
+        simp [this] at hnA
+      · exact hno hpre
+    simp only [GraphState.residueRowR]
+    refine ⟨fun n hn => ?_, fun n hn => ?_⟩
+    · rcases List.mem_append.mp hn with hn | hn
+      · obtain ⟨hnm, hnA⟩ := List.mem_filter.mp hn
+        exact hkept n hnA (hold'.1 n hnm)
+      · obtain ⟨hnm, hcond⟩ := List.mem_filter.mp hn
+        rw [Bool.and_eq_true, Bool.and_eq_true] at hcond
+        exact hfreshN n hnm hcond.2.2
+    · rcases List.mem_append.mp hn with hn | hn
+      · obtain ⟨hnm, hnA⟩ := List.mem_filter.mp hn
+        exact hkept n hnA (hold'.2 n hnm)
+      · exact hfreshU n (List.mem_filter.mp hn).1
 
 /-- The enumerated job audits its own residue candidates: `negCands ⊆ cands` (the
     bare base list is the left summand of `cands`) — the E-chain discharge of

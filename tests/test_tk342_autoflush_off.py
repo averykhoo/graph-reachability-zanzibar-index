@@ -853,7 +853,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('ReachabilityIndex.resolve_node_ids', ['zanzibar_node']) in unflushed_reads
+        assert ('ReachabilityIndex._resolve_nodes', ['zanzibar_node']) in unflushed_reads
         s.rollback()
 
 
