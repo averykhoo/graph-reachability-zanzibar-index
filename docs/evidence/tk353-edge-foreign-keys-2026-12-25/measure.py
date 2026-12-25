@@ -1,4 +1,4 @@
-"""measure.py load WORLD | run WORLD ROUNDS.  Before/after of the row 353 keys on PostgreSQL, one code (this branch), two table forms.
+"""measure.py load WORLD | run WORLD ROUNDS.  Before/after of the TK-353 keys on PostgreSQL, one code (this branch), two table forms.
 
 load: the world goes in with the tables of `wt/glue3` (PYTHONPATH decides), database o<WORLD>; n<WORLD> is its template copy after upgrade.sql.
 run: a new issue and a level change, done and undone, the two databases in turn; ms of client CPU + server CPU (schedstat), wall, and a digest of the rows."""

@@ -1,8 +1,6 @@
-# The edge table's foreign keys on PostgreSQL (row 353, step 1 of the fastest-glue plan)
+# The edge table's foreign keys on PostgreSQL (TK-353, step 1 of the fastest-glue plan)
 
-> **ACTIVE-PLAN**, session 2026-12-23a, freeze at the merge. Row 353 is on the main branch and not on this one, so its
-> id is written as a bare number here, in `src/`, in `tests/` and in the evidence (the id form fails
-> `scripts/handoff_lint.py` on this branch); restore it at the merge.
+> **ACTIVE-PLAN**, session 2026-12-23a, freeze when TK-353 closes.
 > Labels: **RUN** (executed for this note, 2026-12-25), **READ**, **REASONED**. Corrections go on top, dated.
 > Plan: `docs/tk349-fastest-glue-plan-2026-12-25.md` on branch `wt/fastglue`, section 4, step 1.
 > Scripts and one log: `docs/evidence/tk353-edge-foreign-keys-2026-12-25/`.

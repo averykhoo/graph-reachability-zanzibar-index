@@ -1,10 +1,10 @@
-"""row 353: the edge table's keys to the node table are (store_id, id) pairs that an index serves,
+"""TK-353: the edge table's keys to the node table are (store_id, id) pairs that an index serves,
 and a database made with the keys of 0.1.0 to 0.1.3 keeps working as it is.
 
 When a node is deleted the database looks for rows that still name it. PostgreSQL makes no index for
 a foreign key, so on ``subject_id`` alone that look-up read all of ``zanzibar_edge`` per deleted node.
 Plan and measurements: docs/tk353-edge-foreign-keys-2026-12-25.md. The tests that need a real
-PostgreSQL (no scan, the upgrade SQL, row locks) are in tests/test_postgres_ha.py, section row 353.
+PostgreSQL (no scan, the upgrade SQL, row locks) are in tests/test_postgres_ha.py, section TK-353.
 """
 from __future__ import annotations
 

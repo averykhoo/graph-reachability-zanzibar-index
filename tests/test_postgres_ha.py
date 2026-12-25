@@ -881,7 +881,7 @@ def test_tk325_bench_db_mb_equals_the_servers_own_total(tmp_path):
         tgt.cleanup()
 
 
-# --- row 353: the edge table's keys to the node table are pairs an index serves -----------
+# --- TK-353: the edge table's keys to the node table are pairs an index serves -----------
 # The part that also runs on SQLite is tests/test_tk353_edge_foreign_keys.py.
 UPGRADE_PAGE = Path(__file__).resolve().parents[1] / 'userdocs' / 'how-to' / 'postgresql.md'
 
@@ -1002,7 +1002,8 @@ def test_tk353_the_upgrade_step_changes_nothing_when_a_store_is_in_use(tmp_path)
 
     Sabotage (2026-12-25), the ``SET LOCAL lock_timeout`` line removed from the page:
     ``AssertionError: assert "SET LOCAL lock_timeout = '10s';" in 'BEGIN;...``. The index made in a transaction of
-    its own, before the lock: ``At index 2 diff: 'CREATE UNIQUE INDEX ix_zanzibar_node_store_id_id ...' != ...``."""
+    its own, before the lock: ``At index 2 diff: 'CREATE UNIQUE INDEX ix_zanzibar_node_store_id_id ...' != ...``.
+    The ``LOCK TABLE`` line removed: ``AssertionError: the page must lock both tables first``."""
     requires_rdbms()
     engine = server_engine(clean=True)
     make_0_1_tables(engine)
@@ -1010,6 +1011,10 @@ def test_tk353_the_upgrade_step_changes_nothing_when_a_store_is_in_use(tmp_path)
         history(s)
     before, sql = _table_form(engine), _upgrade_sql()
     assert "SET LOCAL lock_timeout = '10s';" in sql     # the test shortens it; the page must have one
+    # both tables at once and before any other statement: locked one by one, by the statements that
+    # need them, the step can wait for a writer that waits for it
+    lock = 'LOCK TABLE zanzibar_edge, zanzibar_node IN ACCESS EXCLUSIVE MODE;'
+    assert lock in sql and sql.index(lock) < sql.index('CREATE '), 'the page must lock both tables first'
     with Session(engine) as reader:
         store = Store(reader, 'g')
         store.check('user:u2', 'viewer', 'doc:d1')

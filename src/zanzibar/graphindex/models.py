@@ -47,7 +47,7 @@ class Node(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint('store_id', 'predicate', 'type', 'name', 'wildcard',
                          name='zanzibar_node_unique_constraint'),
-        # The key `Edge`'s two foreign keys point at (row 353). It also serves the `store_id`
+        # The key `Edge`'s two foreign keys point at (TK-353). It also serves the `store_id`
         # foreign key as a prefix, so it replaces the old index on `store_id` alone.
         Index('ix_zanzibar_node_store_id_id', 'store_id', 'id', unique=True),
         # TK154: SQLite must never re-hand a deleted node's id (rowid = max+1 reuses it), so
@@ -95,7 +95,7 @@ class Edge(SQLModel, table=True):
         # `(store_id, object_id)` without `subject_id`, so the unique constraint's
         # prefix cannot serve them; this composite does (N5 audit 2026-07-14).
         Index('ix_zanzibar_edge_store_object', 'store_id', 'object_id'),
-        # `store_id` is part of both keys on purpose (row 353). When a node is deleted the
+        # `store_id` is part of both keys on purpose (TK-353). When a node is deleted the
         # database looks for edges that still name it, once per key. On `subject_id` or
         # `object_id` alone no index serves that and PostgreSQL reads the whole table per
         # deleted node; with `store_id` first the two indexes above serve it. Databases made
