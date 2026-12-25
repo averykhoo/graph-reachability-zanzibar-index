@@ -1,0 +1,1217 @@
+"""One write of the graph index, worked out in memory and sent to the database once.
+
+``Overlay`` holds the rows one write call has read and the rows it has changed: closure pairs,
+nodes, residues and outbox rows. Every read of the write goes through it, so the write sees its
+own changes although the database has not got them yet. When the call ends, everything goes out
+in a few statements, one for each kind of row and change, whatever the number of rows.
+
+* ``ReachabilityIndex._write_call`` opens one, after the store lock is taken. A call inside a
+  call shares it. It is kept in ``session.info`` under the store id, so two sessions, or two
+  stores on one session, never see each other's rows.
+* It asks for BLOCKS, people x objects, never for one pair after another. The caller names the
+  ids it is going to need, all together, and what was read once is not read again.
+* A pair, a node or a residue that was not read yet is read when it is asked for, except inside
+  ``closed()``: there it raises ``UndeclaredRead``. The delta processor evaluates ``and`` /
+  ``but not`` inside ``closed()``, so an operand it forgot to name is an error, never a "no".
+* At most ``PAIRS_IN_MEMORY`` changed pairs wait at a time. Before a larger change the ones
+  waiting are sent, and a block that is larger by itself is cut into pieces.
+* A statement that somebody else runs on the same ``Session`` while a call is open (a listener
+  of the caller's, a method that does not know the overlay) finds the rows in the database:
+  they are sent first.
+* A call that ends with an ordinary exception sends what was finished before it, as if each
+  edge had been written at once. A change that was cut off half way is dropped, and the
+  session's commit then refuses with ``InterruptedWrite`` until it is rolled back.
+"""
+# Provenance: docs/tk349-seam-in-src-2026-12-25.md (what was built, the measurements) and
+# docs/tk349-fastest-glue-plan-2026-12-25.md sections 3, 4 and 10 to 13 (the plan).
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import contextmanager
+from typing import Any, NamedTuple, cast
+
+from sqlalchemy import String, event, func, literal, select, tuple_, union_all
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlmodel import Session
+
+from zanzibar._interrupt import poison
+
+from . import core
+from .invariants import InvariantViolation, note_edge_flips, note_node_writes
+from .models import DeltaOutbox, Edge, IndexEntity, Node, Residue, ResidueRef
+from .outbox import outbox_rows, outbox_watermark
+
+#: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
+#: Four times as many may be held that were only read.
+PAIRS_IN_MEMORY = 50_000
+
+NodeKey = tuple[str, str, str, str]              # (predicate, type, name, wildcard)
+
+_OVERLAYS = 'zanzibar_overlays'                  # ``session.info`` key: {store id: open overlay}
+_LISTENS = 'zanzibar_overlay_listens'            # ``session.info`` key: listeners installed
+_NEW = 1 << 62                                   # order numbers of rows without an id start here
+_UNKNOWN = -1                                    # the id of a row this call has inserted
+
+_edge: Any = Edge.__table__                      # type: ignore[attr-defined]
+_node: Any = Node.__table__                      # type: ignore[attr-defined]
+_residue: Any = Residue.__table__                # type: ignore[attr-defined]
+_ref: Any = ResidueRef.__table__                 # type: ignore[attr-defined]
+_entity: Any = IndexEntity.__table__             # type: ignore[attr-defined]
+_outbox: Any = DeltaOutbox.__table__             # type: ignore[attr-defined]
+_PAIR = (_edge.c.id, _edge.c.subject_id, _edge.c.object_id, _edge.c.direct_edge_count,
+         _edge.c.indirect_edge_count, _edge.c.derived)
+
+
+class UndeclaredRead(InvariantViolation):
+    """The evaluation of a derived relation asked for a row that was not read beforehand. A
+    missing row there would count as "not a member", so it is an error."""
+
+
+class Flip(NamedTuple):
+    """One pair that became reachable or stopped being so: what an outbox row says."""
+    action: str
+    subject_node_id: int
+    object_node_id: int
+    subject_predicate: str
+    subject_type: str
+    subject_name: str
+    object_predicate: str
+    object_type: str
+    object_name: str
+
+
+class Pair:
+    """One closure row: subject and object id, direct count, path count, derived flag; the
+    ``*0`` fields are what the database holds (0 paths: no row)."""
+    __slots__ = ('id', 's', 'o', 'd', 'n', 'v', 'd0', 'n0', 'v0', 'at')
+
+    def __init__(self, id: int | None, s: int, o: int, d: int, n: int, v: bool, at: int):
+        self.id, self.s, self.o, self.at = id, s, o, at
+        self.d, self.n, self.v = d, n, v
+        self.d0, self.n0, self.v0 = (0, 0, False) if id is None else (d, n, v)
+
+
+class Record:
+    """One residue. Without a member it stands for "no row"."""
+    __slots__ = ('stars', 'neg', 'upos', 'version', 'relation', 'stored')
+
+    def __init__(self, stars: frozenset = frozenset(), neg: frozenset[int] = frozenset(),
+                 upos: frozenset[int] = frozenset(), version: int = 0, relation: str = '',
+                 stored: bool = False):
+        self.stars, self.neg, self.upos = stars, neg, upos
+        self.version, self.relation, self.stored = version, relation, stored
+
+    @property
+    def empty(self) -> bool:
+        return not (self.stars or self.neg or self.upos)
+
+
+def _open_ones(session: Session) -> list[Overlay]:
+    # One of an earlier transaction can be left over when two interrupts cut a call off.
+    return [m for m in session.info.get(_OVERLAYS, {}).values()
+            if m.txn is session.get_transaction()]
+
+
+def opened(session: Session, store_id: str) -> Overlay | None:
+    """The overlay of the write call under way on this store and session."""
+    overlays = session.info.get(_OVERLAYS)
+    m = overlays.get(store_id) if overlays else None
+    return m if m is not None and m.txn is session.get_transaction() else None
+
+
+def _before_statement(state: Any) -> None:
+    """Somebody runs a statement on the session while a call is open: the database must hold
+    the rows that wait, and after a write of theirs nothing we have read can be relied on."""
+    for m in _open_ones(state.session):
+        if not m._ours:
+            m.foreign += 1
+            m.send()
+            if not state.is_select:
+                m.forget()
+
+
+def _before_commit(session: Session) -> None:
+    for m in _open_ones(session):
+        if m.waiting:
+            raise InvariantViolation(
+                f'commit inside an open write call of store {m.store_id!r}: '
+                f'{len(m.changed)} closure rows were not sent yet')
+
+
+@contextmanager
+def write_call(session: Session, store_id: str) -> Iterator[Overlay]:
+    """The overlay of one write call, sent when the ``with`` block ends. The
+    caller holds the store lock, and has asked ``opened`` first."""
+    if session.new or session.dirty or session.deleted:
+        session.flush()                          # what is read below must see these rows
+    if _LISTENS not in session.info:
+        event.listen(session, 'do_orm_execute', _before_statement)
+        event.listen(session, 'before_commit', _before_commit, insert=True)
+        session.info[_LISTENS] = True
+    m = Overlay(session, store_id)
+    overlays = session.info.setdefault(_OVERLAYS, {})
+    overlays[store_id] = m
+    try:
+        try:
+            yield m
+        except Exception as exc:
+            if not (m.torn or m.partial):
+                try:
+                    m.send()
+                except Exception as late:
+                    exc.add_note(f'zanzibar: sending the rows finished before this error also '
+                                 f'failed: {type(late).__name__}: {late}')
+            raise
+        m.send()
+    finally:
+        # Also after an interrupt: whatever still waits is lost, so the commit must refuse.
+        if overlays.get(store_id) is m:
+            del overlays[store_id]
+        if m.waiting:
+            m.drop()
+
+
+class Overlay:
+    """See the module docstring."""
+
+    def __init__(self, session: Session, store_id: str):
+        self.session, self.store_id = session, store_id
+        self.txn = session.get_transaction()
+        self.bound = PAIRS_IN_MEMORY
+        # -- closure pairs --
+        self.by_s: dict[int, dict[int, Pair]] = {}
+        self.by_o: dict[int, dict[int, Pair]] = {}
+        self.full_s: set[int] = set()                    # every row from this subject is here
+        self.full_o: set[int] = set()                    # every row to this object is here
+        self.direct_o: set[int] = set()                  # every DIRECT row to this object is
+        self.asked: dict[int, list[Collection[int]]] = {}     # object -> sets of subjects read
+        self.changed: dict[tuple[int, int], Pair] = {}
+        self.replaced: list[tuple[int, int, int]] = []       # (id, s, o) of rows to delete first
+        self.held = 0                                    # pairs in memory
+        self.most_paths = 0                              # no pair in memory ever had more
+        self._order = _NEW
+        # -- nodes --
+        self.cache: dict[NodeKey, Node | None] = {}      # None: there is no such node
+        self.nodes: dict[int, Node | None] = {}
+        self.names: dict[int, NodeKey | None] = {}
+        self.node_was: dict[int, tuple[int, bool]] = {}  # (reference count, implicit) stored
+        self.node_now: dict[int, tuple[int, bool]] = {}  # the same, waiting
+        self.dead: dict[int, Node] = {}                  # waiting to be deleted
+        self.killed: set[int] = set()                    # every node this call removed
+        self.dead_keys: set[NodeKey] = set()
+        self.made: set[int] = set()                      # created since the last ``send``
+        self.entities: dict[tuple[str, str], dict[int, Node]] = {}
+        self.instances: dict[str, list[str]] = {}
+        # -- residues --
+        self.records: dict[int, Record] = {}
+        self.records_changed: set[int] = set()
+        self.reborn: list[int] = []                      # emptied and filled again: a new row
+        self.recorded_now: dict[int, set[int]] = {}      # subject -> CHANGED residues naming it
+        # -- answers of the database about what it stores, good until the next ``send`` --
+        self.recorder: dict[int, tuple[int | None, int | None]] = {}
+        self.out_direct: dict[int, int] = {}
+        self.sizes_o: dict[int, int] = {}
+        self.sizes_s: dict[int, int] = {}
+        self.reached: dict[tuple[int, str, str], dict[int, str]] = {}
+        self.alike: set[int] = set()                     # node ids likely to be asked about too
+        # -- outbox --
+        self.flips: list[tuple[int, int, bool]] = []
+        self.heard = 0                                   # flips the cascade has seen
+        self.heard_id: int | None = None                 # outbox id it has seen; None: no cascade
+        self.mark: int | None = None                     # ``watermark`` before the first flip
+        self.unheard_rows = False                        # rows above ``heard_id`` may exist
+        # -- state --
+        self.torn = False                                # cut off inside one change of memory
+        self.partial = False                             # an edge is not finished
+        self.epoch = 0                                   # goes up when reads are forgotten
+        self.sends = self.foreign = self.most_waiting = self.most_held = 0
+        self._ours = 0
+        self._closed = 0
+
+    # ------------------------------------------------------------------ #
+    # Statements of our own
+    # ------------------------------------------------------------------ #
+
+    @contextmanager
+    def ours(self) -> Iterator[None]:
+        """Statements on the session that know about the rows waiting here."""
+        self._ours += 1
+        try:
+            yield
+        finally:
+            self._ours -= 1
+
+    @contextmanager
+    def closed(self) -> Iterator[None]:
+        """Everything read in here must have been read before."""
+        self._closed += 1
+        try:
+            yield
+        finally:
+            self._closed -= 1
+
+    def _reading(self, what: str, ids: Any) -> None:
+        if self._closed:
+            raise UndeclaredRead(f'{what} was never read: {sorted(ids)[:5]}')
+
+    def _by_id(self, columns: tuple, key: Any, ids: Iterable[int], *more: Any,
+               limit: int | None = None) -> list:
+        return core.rows_by_id(self.session, columns, key, sorted(ids),
+                               key.table.c.store_id == self.store_id, *more, limit=limit)
+
+    # ------------------------------------------------------------------ #
+    # Closure pairs: reading
+    # ------------------------------------------------------------------ #
+
+    def _add(self, rows: Iterable[Any]) -> None:
+        by_s, by_o = self.by_s, self.by_o
+        for i, s, o, d, n, v in rows:
+            of_s = by_s.get(s)
+            if of_s is None:
+                of_s = by_s[s] = {}
+            elif o in of_s:
+                continue                                 # what is here is newer
+            if n < 1:
+                raise InvariantViolation(
+                    f'a zero-count closure row is stored: node {s} -> node {o}')
+            of_s[o] = p = Pair(i, s, o, d, n, bool(v), i)
+            of_o = by_o.get(o)
+            if of_o is None:
+                of_o = by_o[o] = {}
+            of_o[s] = p
+            self.held += 1
+            if n > self.most_paths:
+                self.most_paths = n
+        self.most_held = max(self.most_held, self.held)
+
+    def read_into(self, objects: Iterable[int], at_most: int | None = None) -> bool:
+        """Every pair that ends on one of ``objects``. With ``at_most``: False, and nothing
+        kept, when there are more."""
+        miss = set(objects) - self.full_o
+        if miss:
+            self._reading('who reaches a node', miss)
+            rows = self._by_id(_PAIR, _edge.c.object_id, miss,
+                               limit=None if at_most is None else at_most + 1)
+            if at_most is not None and len(rows) > at_most:
+                return False
+            self._add(rows)
+            self.full_o |= miss
+        return True
+
+    def read_out(self, subjects: Iterable[int], at_most: int | None = None) -> bool:
+        """Every pair that starts at one of ``subjects``; ``at_most`` as in ``read_into``."""
+        miss = set(subjects) - self.full_s
+        if miss:
+            self._reading('what a node reaches', miss)
+            rows = self._by_id(_PAIR, _edge.c.subject_id, miss,
+                               limit=None if at_most is None else at_most + 1)
+            if at_most is not None and len(rows) > at_most:
+                return False
+            self._add(rows)
+            self.full_s |= miss
+        return True
+
+    def read_direct(self, objects: Iterable[int]) -> None:
+        """Every DIRECT edge that ends on one of ``objects``."""
+        miss = set(objects) - self.full_o - self.direct_o
+        if miss:
+            self._reading('the stored edges to a node', miss)
+            self._add(self._by_id(_PAIR, _edge.c.object_id, miss, _edge.c.direct_edge_count > 0))
+            self.direct_o |= miss
+
+    def read_block(self, subjects: Collection[int], objects: Iterable[int]) -> None:
+        """Every pair of ``subjects`` x ``objects``."""
+        open_s = frozenset(subjects) - self.full_s
+        if not open_s:
+            return
+        want: dict[frozenset[int], list[int]] = {}
+        for o in set(objects) - self.full_o:
+            rest = open_s
+            for asked in self.asked.get(o, ()):
+                rest = rest.difference(asked)
+            if rest:
+                want.setdefault(rest, []).append(o)
+        if not want:
+            return
+        self._reading('a pair', [(min(k), v[0]) for k, v in want.items()])
+        for some, objs in want.items():
+            self._add(core.rows_of_block(
+                self.session, _PAIR, _edge.c.subject_id, _edge.c.object_id, sorted(some),
+                sorted(objs), _edge.c.store_id == self.store_id))
+            for o in objs:
+                self.asked.setdefault(o, []).append(some)
+
+    def anyone_reaches(self, objects: Iterable[int]) -> bool:
+        """Whether a pair ends on any of these nodes."""
+        objects = list(objects)
+        return not self.read_into(objects, self.bound) or any(
+            p.n > 0 for o in objects for p in self.by_o.get(o, {}).values())
+
+    def pair(self, s: int, o: int) -> Pair | None:
+        """The pair when ``s`` reaches ``o``."""
+        p = self.by_s.get(s, {}).get(o)
+        if p is None:
+            self.read_block((s,), (o,))
+            p = self.by_s.get(s, {}).get(o)
+        return p if p is not None and p.n > 0 else None
+
+    def into(self, o: int) -> list[Pair]:
+        """The pairs that end on ``o``, the oldest first."""
+        self.read_into((o,))
+        return sorted((p for p in self.by_o.get(o, {}).values() if p.n > 0),
+                      key=lambda p: p.at)
+
+    def direct(self, o: int) -> list[Pair]:
+        """The pairs with a direct edge that end on ``o``, the oldest first."""
+        self.read_direct((o,))
+        return sorted((p for p in self.by_o.get(o, {}).values() if p.d > 0),
+                      key=lambda p: p.at)
+
+    def out(self, s: int) -> list[Pair]:
+        """The pairs that start at ``s``, by object id."""
+        self.read_out((s,))
+        return sorted((p for p in self.by_s.get(s, {}).values() if p.n > 0),
+                      key=lambda p: p.o)
+
+    def paths_into(self, o: int) -> list[tuple[int, int]]:
+        """``(subject, paths)`` of everything that reaches ``o``, the oldest pair first. More
+        than the bound are read as two numbers each and not kept."""
+        if self.read_into((o,), self.bound):
+            return [(p.s, p.n) for p in self.into(o)]
+        self.send()
+        return [(s, n) for s, n in self.session.connection().execute(
+            select(_edge.c.subject_id, _edge.c.indirect_edge_count)
+            .where(_edge.c.store_id == self.store_id, _edge.c.object_id == o)
+            .order_by(_edge.c.id))]
+
+    def paths_out(self, s: int) -> list[tuple[int, int]]:
+        """``(object, paths)`` of everything ``s`` reaches, by object id; as ``paths_into``."""
+        if self.read_out((s,), self.bound):
+            return [(p.o, p.n) for p in self.out(s)]
+        self.send()
+        return [(o, n) for o, n in self.session.connection().execute(
+            select(_edge.c.object_id, _edge.c.indirect_edge_count)
+            .where(_edge.c.store_id == self.store_id, _edge.c.subject_id == s)
+            .order_by(_edge.c.object_id))]
+
+    def holding(self, objects: Iterable[int], subjects: Collection[int] | None
+                ) -> Iterator[tuple[int, int, int]]:
+        """``(object, subject, direct count)`` of every pair on ``objects``, from any subject
+        or only from ``subjects``."""
+        objects = sorted(objects)
+        if subjects is None:
+            self.read_into(objects)
+        else:
+            self.read_block(subjects, objects)
+        for o in objects:
+            of_o = self.by_o.get(o)
+            if not of_o:
+                continue
+            if subjects is None or len(of_o) <= len(subjects):
+                for s, p in of_o.items():
+                    if p.n > 0 and (subjects is None or s in subjects):
+                        yield o, s, p.d
+            else:
+                for s in subjects:
+                    q = of_o.get(s)
+                    if q is not None and q.n > 0:
+                        yield o, s, q.d
+
+    def direct_degrees(self, node_id: int) -> dict[int, int]:
+        """How many direct edges join this node and each other one."""
+        if node_id in self.full_s and node_id in self.full_o:
+            rows = sorted((p for p in (*self.by_o.get(node_id, {}).values(),
+                                       *self.by_s.get(node_id, {}).values()) if p.d > 0),
+                          key=lambda p: p.at)
+            pairs: Iterable[Any] = [(p.s, p.o, p.d) for p in rows]
+        else:
+            self.send()
+            pairs = self.session.connection().execute(
+                select(*_PAIR[1:4]).where(
+                    _edge.c.store_id == self.store_id, _edge.c.direct_edge_count > 0,
+                    (_edge.c.subject_id == node_id) | (_edge.c.object_id == node_id))
+                .order_by(_edge.c.id))
+        out: dict[int, int] = {}
+        for s, o, d in pairs:
+            other = s if o == node_id else o
+            out[other] = out.get(other, 0) + d
+        return out
+
+    # -- counts, sums and names the database can give without the rows --
+
+    def read_sizes(self, objects: Iterable[int], subjects: Iterable[int]) -> None:
+        """How many pairs end on ``objects`` and start at ``subjects``, for those whose pairs
+        are not here."""
+        objects = set(objects) - self.full_o - self.sizes_o.keys()
+        subjects = set(subjects) - self.full_s - self.sizes_s.keys()
+        if not objects and not subjects:
+            return
+        n = func.count()
+        size = core.IDS_PER_STATEMENT // 2
+        objs, subs = sorted(objects), sorted(subjects)
+        for i in range(0, max(len(objs), len(subs)), size):
+            parts = [select(literal(side).label('side'), key, n)
+                     .where(_edge.c.store_id == self.store_id, key.in_(ids[i:i + size]))
+                     .group_by(key)
+                     for side, key, ids in ((0, _edge.c.object_id, objs),
+                                            (1, _edge.c.subject_id, subs)) if ids[i:i + size]]
+            for side, node_id, many in self.session.connection().execute(
+                    union_all(*parts) if len(parts) > 1 else parts[0]):
+                (self.sizes_s if side else self.sizes_o)[node_id] = many
+        for i in objs:
+            self.sizes_o.setdefault(i, 0)
+        for i in subs:
+            self.sizes_s.setdefault(i, 0)
+
+    def size_into(self, o: int) -> int:
+        """How many pairs end on ``o``."""
+        rows = self.by_o.get(o, {}).values()
+        if o in self.full_o:
+            return sum(1 for p in rows if p.n > 0)
+        self.read_sizes((o,), ())
+        return self.sizes_o[o] + sum((p.n > 0) - (p.n0 > 0) for p in rows)
+
+    def size_out(self, s: int) -> int:
+        """How many pairs start at ``s``."""
+        rows = self.by_s.get(s, {}).values()
+        if s in self.full_s:
+            return sum(1 for p in rows if p.n > 0)
+        self.read_sizes((), (s,))
+        return self.sizes_s[s] + sum((p.n > 0) - (p.n0 > 0) for p in rows)
+
+    def held_directly(self, node: Node) -> bool:
+        """Whether a direct edge ends on ``node``: the edges it counts, less those that start
+        there. The database sums; what the node leads to is not read."""
+        i = core.persisted_id(node)
+        if any(p.d > 0 for p in self.by_o.get(i, {}).values()):
+            return True
+        if i in self.full_o or i in self.direct_o:
+            return False
+        mine = self.by_s.get(i, {}).values()
+        if i in self.full_s:
+            return node.reference_count > sum(p.d for p in mine)
+        if i not in self.out_direct:
+            ids = {i, *self.alike} - self.out_direct.keys() - self.full_s
+            self.out_direct.update(dict.fromkeys(ids, 0))
+            for s, total in core.rows_by_id(
+                    self.session, (_edge.c.subject_id, func.sum(_edge.c.direct_edge_count)),
+                    _edge.c.subject_id, sorted(ids), _edge.c.store_id == self.store_id,
+                    _edge.c.direct_edge_count > 0, group=True):
+                self.out_direct[s] = int(total)
+        return node.reference_count > self.out_direct[i] + sum(p.d - p.d0 for p in mine)
+
+    def reach(self, sources: Iterable[int], object_type: str, predicate: str) -> None:
+        """Read which ``(object_type, predicate)`` nodes each of ``sources`` reaches."""
+        miss = {i for i in sources if (i, object_type, predicate) not in self.reached
+                and i not in self.made}
+        if not miss:
+            return
+        self._reading('the objects a node reaches', miss)
+        for i in miss:
+            self.reached[i, object_type, predicate] = {}
+        for s, o, name in core.reached_names(self.session, self.store_id, sorted(miss),
+                                             object_type, predicate):
+            self.reached[s, object_type, predicate][o] = name
+
+    def names_reached(self, source: int, object_type: str, predicate: str) -> list[str]:
+        """The names ``reach`` found, with the changes that wait here."""
+        self.reach((source,), object_type, predicate)
+        found = dict(self.reached.get((source, object_type, predicate), {}))
+        mine = [p for p in self.by_s.get(source, {}).values() if (p.n > 0) != (p.n0 > 0)]
+        self.know(p.o for p in mine)
+        for p in mine:
+            name = self.names[p.o]
+            if p.n == 0:
+                found.pop(p.o, None)
+            elif name is not None and (name[1], name[0]) == (object_type, predicate):
+                found[p.o] = name[2]
+        return [found[o] for o in sorted(found)]
+
+    # ------------------------------------------------------------------ #
+    # Closure pairs: changing
+    # ------------------------------------------------------------------ #
+
+    def room(self, pairs: int) -> None:
+        """Make room for ``pairs`` more changed pairs: over the bound, send those waiting."""
+        if self.changed and len(self.changed) + pairs > self.bound:
+            self.send()
+        if self.held + pairs > 4 * self.bound:
+            self.send()
+            self.forget()
+
+    def breathe(self) -> None:
+        """Between two pieces of work: let go of what was read when it has become a lot."""
+        if self.held + len(self.names) > 4 * self.bound:
+            self.send()
+            self.forget()
+
+    def _set(self, p: Pair, d: int, n: int, v: bool) -> None:
+        """New counts for one pair, and its flip."""
+        if (n > 0) != (p.n > 0):
+            self.flips.append((p.s, p.o, n > 0))
+            if n > 0 and p.n0 > 0:                        # it comes back: a row of its own
+                self.replaced.append((cast(int, p.id), p.s, p.o))
+                p.id, p.d0, p.n0, p.v0 = None, 0, 0, False
+            if n > 0:
+                self._order += 1
+                p.at = self._order
+        p.d, p.n, p.v = d, n, v
+        if n > self.most_paths:
+            self.most_paths = n
+        if n == 0 and p.n0 == 0:
+            self.changed.pop((p.s, p.o), None)            # never stored
+        else:
+            self.changed[p.s, p.o] = p
+
+    def _get(self, s: int, o: int) -> Pair:
+        of_s = self.by_s.setdefault(s, {})
+        p = of_s.get(o)
+        if p is None:
+            p = of_s[o] = self.by_o.setdefault(o, {})[s] = Pair(None, s, o, 0, 0, False, 0)
+            self.held += 1
+        return p
+
+    @contextmanager
+    def one_change(self) -> Iterator[None]:
+        """Changes that only make sense together. Cut off inside, they are never sent, and what
+        a ``send`` has written of them must be rolled back."""
+        self.partial = True
+        yield
+        self.partial = False                             # not after an exception
+
+    def _done(self) -> None:
+        self.torn = False
+        self.most_waiting = max(self.most_waiting, len(self.changed))
+        self.most_held = max(self.most_held, self.held)
+
+    def change_direct(self, s: int, o: int, count: int, derived: bool) -> None:
+        """``count`` more direct edges, each one path, on one pair."""
+        self.read_block((s,), (o,))
+        self.torn = True
+        p = self._get(s, o)
+        d, n = p.d + count, p.n + count
+        if not (n >= d >= 0):
+            raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
+        # The flag follows the direct edge: a pair that only keeps a path is not a derived grant.
+        self._set(p, d, n, d > 0 and (p.v or (derived and count > 0)))
+        self._done()
+
+    def change_block(self, subjects: list[tuple[int, int]], objects: list[tuple[int, int]],
+                     sign: int) -> None:
+        """``paths(subject) * paths(object) * sign`` more paths on every pair of a block of
+        ``(id, paths)``. No direct edge is touched. The caller has made ``room``."""
+        self.read_block([s for s, _ in subjects], [o for o, _ in objects])
+        self.torn = True
+        for s, by in subjects:
+            for o, to in objects:
+                p = self._get(s, o)
+                n = p.n + by * to * sign
+                if n < p.d or n < 0:
+                    raise InvariantViolation(
+                        f'I1 violated: closure row node {s} -> node {o} would have {p.d} direct '
+                        f'edges and {n} paths')
+                self._set(p, p.d, n, p.v and p.d > 0)
+        self._done()
+
+    def clear_block(self, subjects: list[int], objects: list[int]) -> None:
+        """No path and no edge any more between the nodes of a block."""
+        self.read_block(subjects, objects)
+        self.torn = True
+        for s in subjects:
+            for o in objects:
+                p = self.by_s.get(s, {}).get(o)
+                if p is not None and p.n > 0:
+                    self._set(p, 0, 0, False)
+        self._done()
+
+    def largest_stored(self, subjects: list[int], objects: list[int]) -> int:
+        """The largest path count in a block, asked of the database. Nothing may wait."""
+        size, most = core.IDS_PER_STATEMENT // 2, 0
+        for i in range(0, len(subjects), size):
+            for j in range(0, len(objects), size):
+                most = max(most, self.session.connection().execute(
+                    select(func.max(_edge.c.indirect_edge_count))
+                    .where(_edge.c.store_id == self.store_id)
+                    .where(_edge.c.subject_id.in_(subjects[i:i + size]))
+                    .where(_edge.c.object_id.in_(objects[j:j + size]))).scalar() or 0)
+        return most
+
+    # ------------------------------------------------------------------ #
+    # Nodes
+    # ------------------------------------------------------------------ #
+
+    def _keep(self, n: Node) -> None:
+        i = core.persisted_id(n)
+        self.nodes[i] = n
+        self.names[i] = key = (n.predicate, n.type, n.name, n.wildcard)
+        self.cache[key] = n
+
+    def _select_nodes(self, *where: Any) -> list[Node]:
+        """Node objects, with the values stored now: an object the session has held since before
+        the store lock may be out of date. Without the ones this call has removed."""
+        with self.ours():
+            found = list(self.session.execute(
+                select(Node).where(_node.c.store_id == self.store_id, *where)
+                .execution_options(populate_existing=True)).scalars())
+        found = [n for n in found if n.id not in self.dead]
+        for n in found:
+            waits = self.node_now.get(core.persisted_id(n))
+            if waits is not None:                        # what waits is newer than what is stored
+                set_committed_value(n, 'reference_count', waits[0])
+                set_committed_value(n, 'implicit', waits[1])
+            self._keep(n)
+        return found
+
+    def load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:
+        """The live nodes with these ids."""
+        ids = list(dict.fromkeys(ids))
+        miss = [i for i in ids if i not in self.nodes]
+        if miss:
+            self._reading('a node', miss)
+            size = core.IDS_PER_STATEMENT
+            for k in range(0, len(miss), size):
+                self._select_nodes(_node.c.id.in_(miss[k:k + size]))
+            for i in miss:
+                if self.nodes.setdefault(i, None) is None:
+                    self.names.setdefault(i, None)
+        return {i: n for i in ids if (n := self.nodes[i]) is not None}
+
+    def node(self, node_id: int) -> Node | None:
+        """The live node with this id."""
+        return self.load_nodes((node_id,)).get(node_id)
+
+    def find(self, keys: Iterable[NodeKey]) -> dict[NodeKey, Node]:
+        """The live nodes with these ``(predicate, type, name, wildcard)`` keys. ``cache``
+        remembers them, and the ones that do not exist."""
+        keys, cache = list(dict.fromkeys(keys)), self.cache
+        miss = [k for k in keys if k not in cache]
+        if miss:
+            self._reading('a node', miss)
+            size = core.IDS_PER_STATEMENT // 4               # four parameters a key
+            if len(miss) <= size:
+                found = self._select_nodes(tuple_(
+                    _node.c.predicate, _node.c.type, _node.c.name, _node.c.wildcard).in_(miss))
+            else:                                            # predicates x names of each type
+                found = []
+                blocks: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+                for p, t, n, w in miss:
+                    predicates, names = blocks.setdefault((t, w), (set(), set()))
+                    predicates.add(p)
+                    names.add(n)
+                size = core.IDS_PER_STATEMENT // 2
+                for (t, w), (predicates, names) in blocks.items():
+                    ps, ns = sorted(predicates), sorted(names)
+                    for i in range(0, len(ps), size):
+                        for j in range(0, len(ns), size):
+                            found += self._select_nodes(
+                                _node.c.type == t, _node.c.wildcard == w,
+                                _node.c.predicate.in_(ps[i:i + size]),
+                                _node.c.name.in_(ns[j:j + size]))
+            for k in miss:
+                cache.setdefault(k, None)
+        return {k: have for k in keys if (have := cache[k]) is not None}
+
+    def know(self, ids: Iterable[int]) -> None:
+        """Read the keys of these nodes into ``names``, without the node objects."""
+        miss = {i for i in ids if i not in self.names}
+        if miss:
+            self._reading('the name of a node', miss)
+            for i, *key in self._by_id(
+                    (_node.c.id, _node.c.predicate, _node.c.type, _node.c.name,
+                     _node.c.wildcard), _node.c.id, miss):
+                self.names[i] = cast(NodeKey, tuple(key))
+            for i in miss:
+                self.names.setdefault(i, None)
+
+    def gone(self, ids: Iterable[int]) -> list[int]:
+        """The ids among these whose node does not exist (any more)."""
+        ids = sorted(set(ids))
+        self.know(ids)
+        return [i for i in ids if i in self.killed or self.names[i] is None]
+
+    def entity_nodes(self, entity_type: str, name: str) -> list[Node]:
+        """The live concrete nodes of one entity, by id."""
+        have = self.entities.get((entity_type, name))
+        if have is None:
+            self._reading('the nodes of an entity', [(entity_type, name)])
+            have = {core.persisted_id(n): n for n in self._select_nodes(
+                _node.c.type == entity_type, _node.c.name == name, _node.c.wildcard == '')}
+            self.entities[entity_type, name] = have
+        return [have[i] for i in sorted(have)]
+
+    def nodes_of(self, entity_type: str, predicate: str | None = None) -> list[Node]:
+        """The live concrete nodes of a type, or of one relation on it, by id."""
+        self._reading('the nodes of a type', [entity_type])
+        found = {core.persisted_id(n): n for n in self._select_nodes(
+            _node.c.type == entity_type, _node.c.wildcard == '',
+            *(() if predicate is None else (_node.c.predicate == predicate,)))}
+        return [found[i] for i in sorted(found)]
+
+    def names_of_shape(self, entity_type: str, predicate: str) -> list[str]:
+        """The names of the live concrete nodes of one relation (or of bare entities)."""
+        self._reading('the nodes of a type', [entity_type])
+        return [n for i, n in self.session.connection().execute(
+            select(_node.c.id, _node.c.name).where(
+                _node.c.store_id == self.store_id, _node.c.type == entity_type,
+                _node.c.predicate == predicate, _node.c.wildcard == ''))
+            if i not in self.dead]
+
+    def names_of_type(self, entity_type: str) -> list[str]:
+        """The names of every live concrete node of a type."""
+        have = self.instances.get(entity_type)
+        if have is None:
+            self._reading('the entities of a type', [entity_type])
+            query = select(_node.c.id, _node.c.name).where(
+                _node.c.store_id == self.store_id, _node.c.type == entity_type,
+                _node.c.wildcard == '')
+            have = sorted({n for i, n in self.session.connection().execute(query)
+                           if n != '*' and i not in self.dead})
+            self.instances[entity_type] = have
+        return have
+
+    def create(self, keys: Iterable[NodeKey], implicit: bool) -> list[Node]:
+        """New nodes for keys that have none. They are inserted at once, for their ids, and
+        reach nothing yet."""
+        keys = list(dict.fromkeys(keys))
+        if not self.dead_keys.isdisjoint(keys):
+            self.send()                       # the row of the same key must go first
+        self._name_entities(dict.fromkeys((t, n) for _p, t, n, w in keys if w == ''))
+        made = [Node(store_id=self.store_id, predicate=p, type=t, name=n, wildcard=w,
+                     implicit=implicit) for p, t, n, w in keys]
+        with self.ours():
+            self.session.add_all(made)
+            self.session.flush()
+        for node in made:
+            i = core.persisted_id(node)
+            self._keep(node)
+            self.full_s.add(i)
+            self.full_o.add(i)
+            self.made.add(i)
+            self.records[i] = Record()
+            self._entity_changed(node, True)
+        return made
+
+    def _entity_changed(self, node: Node, alive: bool) -> None:
+        """An entity got or lost a node: the lists by entity and by type follow."""
+        if node.wildcard != '':
+            return
+        have = self.entities.get((node.type, node.name))
+        if have is not None:
+            if alive:
+                have[core.persisted_id(node)] = node
+            else:
+                have.pop(core.persisted_id(node), None)
+        if self.instances.pop(node.type, None) is not None:
+            self.epoch += 1                   # a stored ``T:*`` parent now has other instances
+
+    def _name_entities(self, entities: Iterable[tuple[str, str]]) -> None:
+        """Give each ``(type, name)`` its ordinal (``IndexEntity``) before its first node. A name
+        keeps its row for good, so ``last + 1`` was never used."""
+        by_type: dict[str, list[str]] = {}
+        for t, n in entities:
+            by_type.setdefault(t, []).append(n)
+        have: set[tuple[str, str]] = set()
+        last: dict[str, int] = {}
+        size, new = core.IDS_PER_STATEMENT // 4, []
+        parts = [(t, names[i:i + size]) for t, names in by_type.items()
+                 for i in range(0, len(names), size)]
+        for i in range(0, len(parts), 3):                # the last ordinal and the names there are
+            for e_type, name, most in self.session.connection().execute(union_all(*(
+                    q for t, names in parts[i:i + 3] for q in (
+                        select(_entity.c.type, _entity.c.name, _entity.c.ordinal).where(
+                            _entity.c.store_id == self.store_id, _entity.c.type == t,
+                            _entity.c.name.in_(names)),
+                        select(literal(t, String), literal(None, String),
+                               select(func.max(_entity.c.ordinal)).where(
+                                   _entity.c.store_id == self.store_id, _entity.c.type == t)
+                               .scalar_subquery()))))):
+                if name is not None:
+                    have.add((e_type, name))
+                elif most is not None:
+                    last[e_type] = most
+        for t, names in by_type.items():
+            for n in names:
+                if (t, n) not in have:
+                    last[t] = last.get(t, -1) + 1
+                    new.append((self.store_id, t, n, last[t]))
+        core.insert_rows(self.session, _entity, ('store_id', 'type', 'name', 'ordinal'), new)
+
+    def set_node(self, node: Node, count: int = 0, implicit: bool | None = None) -> None:
+        """``count`` more direct edges on ``node``; an implicit node without an edge goes. And,
+        or, a new ``implicit`` flag."""
+        i = core.persisted_id(node)
+        total, flag = node.reference_count + count, node.implicit if implicit is None else implicit
+        if total < 0:
+            raise InvariantViolation('reference_count would go negative')
+        if count < 0 and total == 0 and flag:
+            self.kill(node)
+            return
+        self.node_was.setdefault(i, (node.reference_count, node.implicit))
+        # Not a change the session knows of: it would send it by itself, one row at a time.
+        set_committed_value(node, 'reference_count', total)
+        set_committed_value(node, 'implicit', flag)
+        self.node_now[i] = (total, flag)
+
+    def kill(self, node: Node) -> None:
+        """Remove a node that has no edge left. Its rows go out with the next ``send``."""
+        i = core.persisted_id(node)
+        key = (node.predicate, node.type, node.name, node.wildcard)
+        self.node_was.pop(i, None)
+        self.node_now.pop(i, None)
+        self.dead[i] = node
+        self.killed.add(i)
+        self.dead_keys.add(key)
+        self.nodes[i] = None
+        self.cache[key] = None
+        self._entity_changed(node, False)
+
+    # ------------------------------------------------------------------ #
+    # Residues
+    # ------------------------------------------------------------------ #
+
+    def read_records(self, ids: Iterable[int]) -> None:
+        """The residues on these object nodes."""
+        miss = {i for i in ids if i not in self.records}
+        if miss:
+            self._reading('a residue', miss)
+            for o, rel, stars, neg, upos, version in self._by_id(
+                    (_residue.c.object_node_id, _residue.c.relation, _residue.c.stars,
+                     _residue.c.neg, _residue.c.upos, _residue.c.version),
+                    _residue.c.object_node_id, miss):
+                self.records[o] = Record(
+                    frozenset(tuple(x) for x in json.loads(stars)), frozenset(json.loads(neg)),
+                    frozenset(json.loads(upos)), version, rel, stored=True)
+            for i in miss:
+                self.records.setdefault(i, Record())
+
+    def record(self, object_node_id: int) -> Record:
+        """The residue on one object node, empty when there is none."""
+        self.read_records((object_node_id,))
+        return self.records[object_node_id]
+
+    def set_record(self, object_node_id: int, relation: str, stars: frozenset,
+                   neg: Collection[int], upos: Collection[int]) -> None:
+        """A new residue on one object node; an empty one removes the row."""
+        old = self.record(object_node_id)
+        if old.empty and old.stored:
+            self.reborn.append(object_node_id)
+            old.stored = False
+        new = Record(stars, frozenset(neg), frozenset(upos), 0, relation, old.stored)
+        if not new.empty:
+            new.version = 1 if old.empty else old.version + 1
+        self.records[object_node_id] = new
+        before = old.neg | old.upos if object_node_id in self.records_changed else frozenset()
+        self.records_changed.add(object_node_id)
+        after = new.neg | new.upos
+        for i in before - after:
+            self.recorded_now[i].discard(object_node_id)
+        for i in after:
+            self.recorded_now.setdefault(i, set()).add(object_node_id)
+
+    def recorded(self, node_id: int, *, live: bool) -> bool:
+        """Whether a residue names this node in ``neg`` or ``upos``; ``live``: one whose object
+        node still exists. One existence probe per node, however many residues name it, and one
+        statement for all the nodes in ``alike``."""
+        if self.recorded_now.get(node_id):
+            return True
+        if node_id in self.made:
+            return False
+        witness = self.recorder.get(node_id)
+        if witness is None or witness[live] in self.records_changed:
+            if len(self.records_changed) > core.IDS_PER_STATEMENT // 3:
+                self.send()
+            ids = {node_id, *(i for i in self.alike if i not in self.recorder)} - self.made
+            for i, some, alive in core.recorders(self.session, self.store_id, sorted(ids),
+                                                 sorted(self.records_changed)):
+                self.recorder[i] = (some, alive)
+            witness = self.recorder.setdefault(node_id, (None, None))
+        return witness[live] is not None
+
+    def recorders(self, ids: Collection[int]) -> list[tuple[str, str, str]]:
+        """``(type, predicate, name)`` of every live object whose residue names one of ``ids``,
+        by the object's id."""
+        found: dict[int, tuple[str, str, str]] = {}
+        ids = set(ids)
+        if ids - self.made:
+            for o, t, p, n in self._recorders_stored(sorted(ids - self.made)):
+                if o not in self.records_changed and o not in self.dead:
+                    found[o] = (t, p, n)
+        now = {o for i in ids for o in self.recorded_now.get(i, ()) if o not in self.dead}
+        self.know(now)
+        for o in now:
+            key = self.names[o]
+            if key is not None:
+                found[o] = (key[1], key[0], key[2])
+        return [found[o] for o in sorted(found)]
+
+    def _recorders_stored(self, ids: list[int]) -> Iterator[Any]:
+        size = core.IDS_PER_STATEMENT
+        for k in range(0, len(ids), size):
+            yield from self.session.connection().execute(
+                select(_node.c.id, _node.c.type, _node.c.predicate, _node.c.name)
+                .join(_ref, _ref.c.object_node_id == _node.c.id)
+                .where(_ref.c.store_id == self.store_id)
+                .where(_ref.c.subject_node_id.in_(ids[k:k + size])).distinct())
+
+    def records_dead_id(self, object_node_id: int) -> bool:
+        """Whether the residue on this object names a node that is gone."""
+        r = self.record(object_node_id)
+        ids = r.neg | r.upos
+        if not ids.isdisjoint(self.killed):
+            return True
+        if object_node_id in self.records_changed:
+            self.know(ids)
+            return any(self.names[i] is None for i in ids)
+        return self.session.connection().execute(
+            select(_ref.c.subject_node_id).where(
+                _ref.c.store_id == self.store_id, _ref.c.object_node_id == object_node_id,
+                ~select(_node.c.id).where(_node.c.id == _ref.c.subject_node_id).exists())
+            .limit(1)).first() is not None
+
+    # ------------------------------------------------------------------ #
+    # The flips the cascade reads
+    # ------------------------------------------------------------------ #
+
+    def _flip(self, s: int, o: int, added: bool) -> Flip:
+        nothing = ('', '', '', '')
+        sp, st, sn, _ = self.names[s] or nothing
+        op, ot, on, _ = self.names[o] or nothing
+        return Flip('ADDED' if added else 'REMOVED', s, o, sp, st, sn, op, ot, on)
+
+    def watermark(self) -> int:
+        """The outbox cursor before the next flip of this call."""
+        if self.flips:
+            self.send()
+        with self.ours():
+            self.mark = outbox_watermark(self.session, self.store_id)
+        return self.mark
+
+    def deaf(self) -> None:
+        """The cascade is over."""
+        self.heard, self.heard_id = 0, None
+        self.mark = None
+
+    def listen(self, start: int) -> None:
+        """The cascade begins: ``hear`` gives everything after outbox id ``start``."""
+        self.unheard_rows = self.mark != start
+        self.heard, self.heard_id = 0, start
+
+    def hear(self) -> list[Any]:
+        """The flips since the last ``hear``, in the order they happened: rows of the outbox,
+        then the ones that wait here."""
+        rows: list[Any] = []
+        if self.unheard_rows:
+            with self.ours():
+                rows += outbox_rows(self.session, self.store_id, cast(int, self.heard_id))
+            self.heard_id = max((core.persisted_id(r) for r in rows), default=self.heard_id)
+            self.unheard_rows = False
+        new = self.flips[self.heard:]
+        self.know(i for s, o, _ in new for i in (s, o))
+        rows += [self._flip(*f) for f in new]
+        self.heard = len(self.flips)
+        return rows
+
+    # ------------------------------------------------------------------ #
+    # Sending
+    # ------------------------------------------------------------------ #
+
+    @property
+    def waiting(self) -> bool:
+        """Whether something has not been sent."""
+        return bool(self.torn or self.partial or self.changed or self.replaced or self.flips or self.node_now
+                    or self.dead or self.records_changed)
+
+    def send(self) -> None:
+        """Write everything that waits: rows that go before the rows they point to, new rows
+        after them, the outbox last."""
+        if not self.waiting:
+            return
+        if self.torn:
+            raise InvariantViolation('a change that was cut off half way cannot be sent')
+        self.sends += 1
+        self.torn = True                                 # until all of it is there
+        with self.ours():
+            self._send_edges()
+            self._send_records()
+            self._send_nodes()
+            self._insert_edges()
+            self._send_flips()
+        self.torn = False
+        self.made.clear()                                # they have rows of their own now
+        self.recorder.clear()
+        self.out_direct.clear()
+        self.sizes_o.clear()
+        self.sizes_s.clear()
+        self.reached.clear()
+
+    def _expire(self, cls: type, ids: Iterable[int], *, gone: bool) -> None:
+        """The session's own objects of rows we changed: read again when next used, or let go."""
+        held = self.session.identity_map
+        for i in ids:
+            obj = held.get((cls, (i,), None))
+            if obj is not None:
+                (self.session.expunge if gone else self.session.expire)(obj)
+
+    def _send_edges(self) -> None:
+        dead = self.replaced + [(cast(int, p.id), p.s, p.o) for p in self.changed.values()
+                            if p.n == 0]
+        kept = [p for p in self.changed.values()
+                if p.n > 0 and p.n0 > 0 and (p.d, p.n, p.v) != (p.d0, p.n0, p.v0)]
+        lost = {(s, o) for i, s, o in dead if i == _UNKNOWN} | {
+            (p.s, p.o) for p in kept if p.id == _UNKNOWN}
+        ids: dict[tuple[int, int], int] = {}
+        if lost:                                         # rows this call inserted: read their ids
+            size = core.IDS_PER_STATEMENT // 2
+            some = sorted(lost)
+            for i in range(0, len(some), size):
+                for row_id, s, o in self.session.connection().execute(
+                        select(*_PAIR[:3]).where(_edge.c.store_id == self.store_id).where(
+                            tuple_(_edge.c.subject_id, _edge.c.object_id).in_(some[i:i + size]))):
+                    ids[s, o] = row_id
+        for p in kept:
+            if p.id == _UNKNOWN:
+                p.id = ids[p.s, p.o]
+        dead_ids = [ids[s, o] if i == _UNKNOWN else i for i, s, o in dead]
+        core.delete_rows(self.session, _edge, dead_ids)
+        core.update_rows(self.session, _edge.c.id,
+                         (_edge.c.direct_edge_count, _edge.c.indirect_edge_count,
+                          _edge.c.derived), [(p.id, p.d, p.n, p.v) for p in kept])
+        self._expire(Edge, dead_ids, gone=True)
+        self._expire(Edge, (cast(int, p.id) for p in kept), gone=False)
+        note_edge_flips(self.session, self.store_id, [(s, o) for _, s, o in dead],
+                        was_present=True)
+
+    def _insert_edges(self) -> None:
+        new = sorted((p for p in self.changed.values() if p.n > 0 and p.n0 == 0),
+                     key=lambda p: p.at)
+        core.insert_rows(self.session, _edge, ('store_id', 'subject_id', 'object_id',
+                                               'direct_edge_count', 'indirect_edge_count',
+                                               'derived'),
+                         [(self.store_id, p.s, p.o, p.d, p.n, p.v) for p in new])
+        note_edge_flips(self.session, self.store_id, [(p.s, p.o) for p in new],
+                        was_present=False)
+        for p in self.changed.values():
+            p.id = None if p.n == 0 else _UNKNOWN if p.n0 == 0 else p.id
+            p.d0, p.n0, p.v0 = p.d, p.n, p.v
+        self.changed.clear()
+        self.replaced.clear()
+
+    def _send_records(self) -> None:
+        if not self.records_changed:
+            return
+        conn, objects = self.session.connection(), sorted(self.records_changed)
+        now = {o: self.records[o] for o in objects}
+        dead = [*self.reborn, *(o for o in objects if now[o].stored and now[o].empty)]
+        kept = [o for o in objects if now[o].stored and not now[o].empty]
+        new = [o for o in objects if not now[o].stored and not now[o].empty]
+
+        def body(r: Record) -> tuple[str, str, str, int]:
+            return (json.dumps(sorted(list(s) for s in r.stars)), json.dumps(sorted(r.neg)),
+                    json.dumps(sorted(r.upos)), r.version)
+
+        size = core.IDS_PER_STATEMENT
+        for i in range(0, len(dead), size):
+            conn.execute(_residue.delete().where(
+                _residue.c.store_id == self.store_id,
+                _residue.c.object_node_id.in_(dead[i:i + size])))
+        core.update_rows(self.session, _residue.c.object_node_id,
+                         (_residue.c.stars, _residue.c.neg, _residue.c.upos,
+                          _residue.c.version), [(o, *body(now[o])) for o in kept],
+                         _residue.c.store_id == self.store_id)
+        core.insert_rows(self.session, _residue,
+                         ('store_id', 'object_node_id', 'relation', 'stars', 'neg', 'upos',
+                          'version'),
+                         [(self.store_id, o, now[o].relation, *body(now[o])) for o in new])
+        for obj in list(self.session.identity_map.values()):
+            if isinstance(obj, Residue):
+                self.session.expire(obj)
+
+        # The reverse index follows the rows as they ARE, not as they should have been, so a
+        # row that went missing is put back.
+        old = [o for o in objects if o not in self.made]
+        have: dict[int, dict[int, int]] = {}
+        for row_id, s, o in self._by_id((_ref.c.id, _ref.c.subject_node_id,
+                                         _ref.c.object_node_id), _ref.c.object_node_id, old):
+            have.setdefault(o, {})[s] = row_id
+        drop: list[int] = []
+        add: list[tuple[str, int, int]] = []
+        for o in objects:
+            named, stored = now[o].neg | now[o].upos, have.get(o, {})
+            drop += [row_id for s, row_id in stored.items() if s not in named]
+            add += [(self.store_id, s, o) for s in sorted(named - stored.keys())]
+        core.delete_rows(self.session, _ref, drop)
+        self._expire(ResidueRef, drop, gone=True)
+        core.insert_rows(self.session, _ref, ('store_id', 'subject_node_id', 'object_node_id'),
+                         add)
+        for r in now.values():
+            r.stored = not r.empty
+        self.records_changed.clear()
+        self.reborn.clear()
+        self.recorded_now.clear()
+
+    def _send_nodes(self) -> None:
+        kept = [(i, *now) for i, now in self.node_now.items() if now != self.node_was[i]]
+        core.update_rows(self.session, _node.c.id, (_node.c.reference_count, _node.c.implicit),
+                         kept)
+        note_node_writes(self.session, self.store_id,
+                         [n for i, *_ in kept if (n := self.nodes.get(i)) is not None])
+        self.node_was.clear()
+        self.node_now.clear()
+        if self.dead:
+            for n in self.dead.values():
+                self.session.delete(n)
+            self.session.flush()
+            self.dead.clear()
+            self.dead_keys.clear()
+
+    def _send_flips(self) -> None:
+        self.know(i for s, o, _ in self.flips for i in (s, o))
+
+        def put(flips: list[tuple[int, int, bool]]) -> None:
+            core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
+                             [(self.store_id, *self._flip(*f)) for f in flips])
+        if self.heard_id is None:
+            put(self.flips)
+            if self.flips:
+                self.mark = None
+        else:                                            # a cascade reads on from where it was
+            put(self.flips[:self.heard])
+            if self.heard:
+                self.heard_id = outbox_watermark(self.session, self.store_id)
+            put(self.flips[self.heard:])
+            self.unheard_rows = self.unheard_rows or len(self.flips) > self.heard
+            self.heard = 0
+        self.flips.clear()
+
+    def forget(self) -> None:
+        """Let go of the pairs that were read. Nothing may wait."""
+        if self.waiting:
+            raise InvariantViolation('rows that were not sent yet cannot be forgotten')
+        self.cache.clear()
+        self.nodes.clear()
+        self.names.clear()
+        self.by_s.clear()
+        self.by_o.clear()
+        self.full_s.clear()
+        self.full_o.clear()
+        self.direct_o.clear()
+        self.asked.clear()
+        self.records.clear()
+        self.entities.clear()
+        self.instances.clear()
+        self.reached.clear()
+        self.sizes_o.clear()
+        self.sizes_s.clear()
+        self.made.clear()
+        self.held = 0
+        self.epoch += 1
+
+    def drop(self) -> None:
+        """Give up what waits. The caller's transaction may then hold a part of the write, so
+        its commit refuses from now on (``InterruptedWrite``)."""
+        poison(self.session, f'a write to the graph index {self.store_id!r}')
+        for n in [*self.dead.values(), *(self.nodes.get(i) for i in self.node_now)]:
+            if n is not None and n in self.session:
+                self.session.expire(n)

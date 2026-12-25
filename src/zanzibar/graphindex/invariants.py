@@ -1185,6 +1185,17 @@ def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, 
             guard.touched.setdefault(pair, was_present)
 
 
+def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node]) -> None:
+    """Tell the store's guard, if there is one, which nodes a Core statement just updated, as a
+    flush of ``Node`` objects does by itself: the entity of a concrete one is checked at the
+    commit (I14). The count of a wildcard node moves with every bridge and is not a touch."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and guard.level != PARANOIA_OFF:
+        types = guard._crossable_types()
+        guard.i14_entities.update((n.type, n.name) for n in nodes
+                                  if n.wildcard == '' and n.type in types)
+
+
 class _violations_tagged:
     """Re-raise an ``InvariantViolation`` with the store id and commit phase attached,
     so an operator reading a production traceback learns WHICH store and WHICH clause

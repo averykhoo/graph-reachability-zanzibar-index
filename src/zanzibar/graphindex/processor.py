@@ -23,25 +23,23 @@ of derived writes, so a hit means a corrupted store.
 
 from __future__ import annotations
 
-import json
 from collections import deque
 from collections.abc import Collection, Iterable
 from contextlib import contextmanager
 from typing import NamedTuple, cast
 
-from sqlalchemy.orm.util import identity_key
-from sqlmodel import col, select
+from sqlmodel import select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 from zanzibar.schema.boolean import _tarjan_sccs
 
 from .cascade_mark import clear as _clear_cascade_owed
-from .core import IDS_PER_STATEMENT, persisted_id
+from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
-from .models import Edge, Node, ResidueRef, Residue
-from .outbox import outbox_rows
+from .models import Edge, Node
+from .overlay import Overlay, Record, opened
 from .wildcard import WildcardIndex
 
 SubjectKey = tuple[str, str, str]      # (predicate, type, name); predicate '...' for bare
@@ -289,7 +287,7 @@ class _SetContext(_EvalContext):
     def __init__(self, proc: 'DeltaProcessor', key: Key, names: Collection[SubjectKey] | None,
                  also: Iterable[SubjectKey] = ()):
         super().__init__(proc, key[0], key[2])
-        idx, tainted = proc.idx, proc.compiled.tainted
+        m, tainted = proc._overlay(), proc.compiled.tainted
         self._leaves = proc._operands_of(key)
         identities: list[SubjectKey] = [
             (r, t, n) for leaf, ops in self._leaves.items() if leaf[0] == 'derived-userset'
@@ -303,7 +301,7 @@ class _SetContext(_EvalContext):
         shapes = {(t, p) for t, p in proc.subject_shapes
                   if names is None or any((s[1], s[0]) == (t, p) for s in names)}
         wanted = {*also, *identities} if names is None else set(names)
-        nodes = idx._resolve_nodes(
+        nodes = m.find(
             [(r, t, n, '') for t, r, n in sorted(keys)]
             + [(p, t, '*', 'any') for t, p in sorted(shapes)]
             + [(*s, '') for s in sorted(wanted)])
@@ -313,13 +311,17 @@ class _SetContext(_EvalContext):
             {ids[(*s, '')] for s in names if (*s, '') in ids} | star_ids.keys())
 
         # -- the residues, then the closure rows --
-        states = proc.widx._residue_states([k for k in sorted(keys) if (k[0], k[1]) in tainted])
-        self.own = states[key]
-        own_id = ids.get((key[1], key[0], key[2], ''))
+        records = {k: ids[k[1], k[0], k[2], ''] for k in sorted(keys)
+                   if (k[0], k[1]) in tainted and (k[1], k[0], k[2], '') in ids}
+        m.read_records(records.values())
+        states = {k: (e.stars, e.neg, e.upos) for k, i in records.items() for e in (m.record(i),)}
+        nothing: tuple[frozenset, frozenset, frozenset] = (frozenset(), frozenset(), frozenset())
+        self.own = states.get(key, nothing)
+        own_id = records.get(key)
         node_ids = {ids[r, t, n, ''] for t, r, n in keys if (r, t, n, '') in ids}
         reaching: dict[int, set[int]] = {}
         self.edge_holders: set[int] = set()        # subject ids with a direct edge on the object
-        for o_id, s_id, direct in proc.idx._closure_rows(node_ids, named):
+        for o_id, s_id, direct in m.holding(node_ids, named):
             reaching.setdefault(o_id, set()).add(s_id)
             if o_id == own_id and direct > 0:
                 self.edge_holders.add(s_id)
@@ -331,7 +333,7 @@ class _SetContext(_EvalContext):
             for t, r, n in ops.keys:
                 hit = reaching.get(ids.get((r, t, n, ''), -1), set())
                 if (t, r) in tainted:
-                    stars, neg, upos = states[t, r, n]
+                    stars, neg, upos = states.get((t, r, n), nothing)
                     ops.edges |= hit
                     ops.upos |= upos
                     if stars:
@@ -346,8 +348,7 @@ class _SetContext(_EvalContext):
         self.subjects: dict[SubjectKey, Node | None] = {}
         found: dict[SubjectKey, Node] = {}
         if names is None:
-            loaded = idx._load_nodes(sorted(recorded - star_ids.keys())).values()
-            idx._remember_nodes(loaded)
+            loaded = m.load_nodes(sorted(recorded - star_ids.keys())).values()
             found = {(n.predicate, n.type, n.name): n for n in loaded if n.wildcard == ''}
         for s in sorted(wanted | found.keys()):
             self.subjects[s] = found.get(s) or nodes.get((*s, ''))
@@ -464,18 +465,16 @@ class DeltaProcessor:
     # Node / state accessors (read-only; never intern on reads)
     # ------------------------------------------------------------------ #
 
-    def _node(self, predicate: str, e_type: str, name: str) -> Node | None:
-        # Route concrete resolution through the shared per-batch cache (perf N15):
-        # identical single point SELECT when no batch cache is installed, but during a
-        # cascade the same subject/object/leaf concretes are re-resolved dozens of times
-        # (leaf_check probes, residue reads, reconcile) -- this collapses them.
-        return self.idx.cached_concrete_node(predicate, e_type, name)
+    def _overlay(self) -> Overlay:
+        """The rows of the write call under way. Everything that reconciles runs in one."""
+        m = opened(self.session, self.store_id)
+        if m is None:
+            raise InvariantViolation('a derived relation is evaluated for a write outside a '
+                                     'write call')
+        return m
 
-    def _residue_row(self, object_node_id: int) -> Residue | None:
-        return self.session.exec(
-            select(Residue).where(Residue.store_id == self.store_id)
-            .where(Residue.object_node_id == object_node_id)
-        ).first()
+    def _node(self, predicate: str, e_type: str, name: str) -> Node | None:
+        return self.idx.cached_concrete_node(predicate, e_type, name)
 
     def _residue_state(self, object_type: str, rel: str, obj_name: str
                        ) -> tuple[frozenset, set[int], set[int]]:
@@ -533,9 +532,13 @@ class DeltaProcessor:
         """The live nodes with these ids, read together in place of one ``session.get`` each."""
         return self.idx._load_nodes(ids)
 
-    def _direct_incoming(self, obj_node_id: int) -> list[Edge]:
+    def _direct_incoming(self, obj_node_id: int) -> list[int]:
+        """The subject ids of the direct edges that end on a node."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return [p.s for p in m.direct(obj_node_id)]
         return list(self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id)
+            select(Edge.subject_id).where(Edge.store_id == self.store_id)
             .where(Edge.object_id == obj_node_id)
             .where(Edge.direct_edge_count > 0)
         ).all())
@@ -559,11 +562,11 @@ class DeltaProcessor:
         if leaf_node is None:
             out: list[str] = []
         else:
-            edges = self._direct_incoming(persisted_id(leaf_node))
-            nodes = self._nodes_by_ids(e.subject_id for e in edges)
+            subjects = self._direct_incoming(persisted_id(leaf_node))
+            nodes = self._nodes_by_ids(subjects)
             out = []
-            for e in edges:
-                n = nodes.get(e.subject_id)
+            for i in subjects:
+                n = nodes.get(i)
                 if n is not None and n.wildcard == '' and (n.type, n.predicate) == (t, p):
                     out.append(n.name)
         if cache is not None:
@@ -611,6 +614,9 @@ class DeltaProcessor:
         about it (blind-audit O3), which is the ∀⇒∃ strictness both other backends keep.
 
         Rare path: only reached when a stored ``T:*`` tupleset tuple exists."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return m.names_of_type(t)
         rows = self.session.exec(
             select(Node.name).where(Node.store_id == self.store_id)
             .where(Node.type == t).where(Node.wildcard == '')
@@ -652,10 +658,10 @@ class DeltaProcessor:
         star_types: list[str] = []
         ts_node = self._node(ts, object_type, obj_name)
         if ts_node is not None:
-            edges = self._direct_incoming(persisted_id(ts_node))
-            nodes = self._nodes_by_ids(e.subject_id for e in edges)
-            for e in edges:
-                n = nodes.get(e.subject_id)
+            subjects = self._direct_incoming(persisted_id(ts_node))
+            nodes = self._nodes_by_ids(subjects)
+            for i in subjects:
+                n = nodes.get(i)
                 if n is None or n.predicate != '...' or n.type not in parent_types:
                     continue
                 if n.wildcard == '':
@@ -731,19 +737,13 @@ class DeltaProcessor:
         The liveness filter is retained deliberately: a reference whose recording
         object node row is gone yields no key, exactly as the scan it replaced did,
         so ``_residue_references`` keeps its meaning."""
-        out: dict[Key, None] = {}
-        for i in range(0, len(node_ids), IDS_PER_STATEMENT):
-            out.update(dict.fromkeys(self.session.exec(
-                select(Node.type, Node.predicate, Node.name)
-                .join(ResidueRef, col(ResidueRef.object_node_id) == col(Node.id))
-                .where(ResidueRef.store_id == self.store_id)
-                .where(col(ResidueRef.subject_node_id).in_(node_ids[i:i + IDS_PER_STATEMENT]))
-                .order_by(col(Node.id))
-            ).all()))
-        return [(t, p, n) for t, p, n in out]
+        with self.idx._write_call() as m:
+            return m.recorders(node_ids)
 
     def _residue_references(self, node_id: int) -> bool:
-        return bool(self._keys_referencing(node_id))
+        """``bool(_keys_referencing(node_id))``, as one existence probe."""
+        with self.idx._write_call() as m:
+            return m.recorded(node_id, live=True)
 
     def _from_chain_keys(self, object_type: str, obj_name: str, plan) -> list[SubjectKey]:
         """The from-chain userset subjects of every TTU leaf (any polarity): one key
@@ -814,28 +814,11 @@ class DeltaProcessor:
     # ------------------------------------------------------------------ #
 
     @contextmanager
-    def _residue_cache_scope(self):
-        """Install a per-reconcile residue read cache on the façade for the duration
-        of one (outermost) reconcile (perf P3). Reentrant: a nested entry shares the same
-        cache; only the outermost entry tears it down. Correctness rests on ``_store_residue`` invalidating the
-        key it writes, so a post-write read of the object's own residue never sees the
-        pre-write snapshot (see ``WildcardIndex._residue_cache``)."""
-        outer = self.widx._residue_cache is None
-        if outer:
-            self.widx._residue_cache = {}
-        try:
-            yield
-        finally:
-            if outer:
-                self.widx._residue_cache = None
-
-    @contextmanager
     def _stored_cache_scope(self):
         """Install the stored-tuple enumeration memo for the duration of one
         (outermost) cascade or reconcile (perf R6-10).
 
-        Reentrant, structurally identical to ``_residue_cache_scope``: outer-flag
-        install, only the outermost entry tears it down. It MUST be -- ``run_cascade``
+        Reentrant: only the outermost entry installs it and tears it down. It MUST be -- ``run_cascade``
         wraps ``reconcile`` / ``reconcile_subjects``, so a non-reentrant scope would tear
         the cache down under its own caller.
 
@@ -923,7 +906,7 @@ class DeltaProcessor:
                           s: SubjectKey) -> bool:
         """Bring one subject's membership in the derived relation ``(object_type, rel)``
         on ``obj_name`` up to date. Returns True iff anything changed."""
-        with self._residue_cache_scope(), self._stored_cache_scope():
+        with self.idx._write_call(), self._stored_cache_scope():
             return self._reconcile_subject(object_type, rel, obj_name, s)
 
     def _reconcile_subject(self, object_type: str, rel: str, obj_name: str,
@@ -936,7 +919,7 @@ class DeltaProcessor:
                            subjects: Iterable[SubjectKey]) -> bool:
         """``reconcile_subject`` for a set of subjects of one object, with a number of reads
         that does not grow with each of them. Returns True iff anything changed."""
-        with self._residue_cache_scope(), self._stored_cache_scope():
+        with self.idx._write_call(), self._stored_cache_scope():
             return self._reconcile_subjects(object_type, rel, obj_name, set(subjects))
 
     def _reconcile_subjects(self, object_type: str, rel: str, obj_name: str,
@@ -983,18 +966,14 @@ class DeltaProcessor:
         obj_node = self._node(rel, object_type, obj_name)
         if obj_node is None:
             return False
-        return self.session.exec(
-            select(ResidueRef.subject_node_id)
-            .where(ResidueRef.store_id == self.store_id)
-            .where(ResidueRef.object_node_id == persisted_id(obj_node))
-            .where(~select(Node.id).where(Node.id == ResidueRef.subject_node_id).exists())
-        ).first() is not None
+        with self.idx._write_call() as m:
+            return m.records_dead_id(persisted_id(obj_node))
 
     @own_autoflush(lambda self: self.session)
     def reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
         """Recompute the derived relation ``(object_type, rel)`` on ``obj_name`` in
         full. Returns True iff anything changed (False at a fixpoint)."""
-        with self._residue_cache_scope(), self._stored_cache_scope():
+        with self.idx._write_call(), self._stored_cache_scope():
             return self._reconcile(object_type, rel, obj_name)
 
     def _reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
@@ -1101,10 +1080,14 @@ class DeltaProcessor:
         ``_gc_public_node``'s policy for processor-created state (lookup-gate X4a:
         from-chain userset nodes are interned by ``reconcile`` and must be collected
         when their recording is dropped)."""
-        n = self.session.get(Node, node_id)
-        if n is None or n.store_id != self.store_id or n.wildcard != '':
+        with self.idx._write_call() as m:
+            self._gc_subject_node_locked(m, node_id)
+
+    def _gc_subject_node_locked(self, m: Overlay, node_id: int) -> None:
+        n = m.node(node_id)
+        if n is None or n.wildcard != '':
             return
-        if self._residue_row(persisted_id(n)) is not None or self._residue_references(persisted_id(n)):
+        if not m.record(node_id).empty or self._residue_references(node_id):
             return
         entity = (n.type, n.name)
         # DEMOTE BEFORE STRIP (BL-1, docs/spec-deviations.md 2026-08-21). The node
@@ -1126,24 +1109,20 @@ class DeltaProcessor:
             self._demote_released_node(n)
         # strip pure-bridge scaffolding (implicit GC then collects the node)
         self.widx._maybe_remove_bridges(n)
-        n = self.session.get(Node, node_id)
+        n = m.node(node_id)
         if n is not None and n.reference_count == 0:
-            self.idx._evict_node(n)             # N15: evict before delete
-            self.session.delete(n)
+            m.kill(n)
         # I14: whichever branch ran may have removed -- or demoted into bridge-only
         # crossing-middle state -- the entity's last real node; re-normalize its
         # crossing middles (collect them when no witness remains).
         self.widx._sync_entity_middles(*entity)
 
-    def _has_incoming_direct_edge(self, node_id: int) -> bool:
-        """Whether any DIRECT edge terminates on this node (limit-1 probe). On a
+    def _has_incoming_direct_edge(self, n: Node) -> bool:
+        """Whether any DIRECT edge terminates on this node. On a
         derived-public family this means an active member -- I5 makes incoming direct
         edges there exclusively processor-written derived grants."""
-        return self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id)
-            .where(Edge.object_id == node_id)
-            .where(Edge.direct_edge_count > 0)
-        ).first() is not None
+        with self.idx._write_call() as m:
+            return m.held_directly(n)
 
     def _any_residue_reference(self, node_id: int) -> bool:
         """Whether ANY residue's neg/upos references this node id -- an indexed
@@ -1158,11 +1137,8 @@ class DeltaProcessor:
         node row is still live, which is the conservative direction for a demotion
         guard. (The N3 leaf-kind elision that used to be the difference was withdrawn
         2026-07-26 as unsound -- see the module-head note.)"""
-        return self.session.exec(
-            select(ResidueRef)
-            .where(ResidueRef.store_id == self.store_id)
-            .where(ResidueRef.subject_node_id == node_id)
-        ).first() is not None
+        with self.idx._write_call() as m:
+            return m.recorded(node_id, live=False)
 
     def _demote_released_node(self, n: Node) -> None:
         """Demote a surviving node back to ``implicit=True`` once its recording is
@@ -1182,14 +1158,13 @@ class DeltaProcessor:
         established."""
         if n.implicit:
             return
-        if self._residue_row(persisted_id(n)) is not None:
-            return
-        if self._any_residue_reference(persisted_id(n)):
-            return
-        if (n.type, n.predicate) in self.compiled.plans and self._has_incoming_direct_edge(persisted_id(n)):
-            return
-        n.implicit = True
-        self.session.add(n)
+        with self.idx._write_call() as m:
+            i = persisted_id(n)
+            if not m.record(i).empty or self._any_residue_reference(i):
+                return
+            if (n.type, n.predicate) in self.compiled.plans and self._has_incoming_direct_edge(n):
+                return
+            m.set_node(n, implicit=True)
 
     def _find_leaf_node(self, spec):
         """The plan-tree node for a leaf spec, via the compile-time index-aligned
@@ -1209,20 +1184,22 @@ class DeltaProcessor:
         no residue row and no edges (reference_count counts direct edges, and a node
         with zero direct edges can hold no closure rows either). Keeps add-then-remove
         an exact row-multiset round trip."""
-        node = self._node(rel, object_type, obj_name)
-        if node is None:
-            return
+        with self.idx._write_call() as m:
+            node = self._node(rel, object_type, obj_name)
+            if node is not None:
+                self._gc_public_node_locked(m, node)
+
+    def _gc_public_node_locked(self, m: Overlay, node: Node) -> None:
         # Deletable iff NOTHING remains: no edges (reference_count counts direct-edge
         # degree, and zero-degree nodes hold no closure rows), no own residue row, and
         # no residue references it as a subject (from-chain userset, X4a: deleting it
         # would dangle that id -- the recording reconcile collects it once the reference
         # is dropped).
         if (node.reference_count == 0
-                and self._residue_row(persisted_id(node)) is None
+                and m.record(persisted_id(node)).empty
                 and not self._residue_references(persisted_id(node))):
             entity = (node.type, node.name)
-            self.idx._evict_node(node)          # N15: evict before delete
-            self.session.delete(node)
+            m.kill(node)
             # I14: the public node may have been its entity's last real node --
             # collect the entity's crossing middles if no witness remains. (The
             # demote branch below cannot orphan the entity: the surviving public
@@ -1240,85 +1217,36 @@ class DeltaProcessor:
                        stars: frozenset, neg: set[int], upos: set[int]) -> None:
         """Upsert/delete the residue row; bump version; record the bump for dependent
         invalidation. Empty residues are deleted, never stored (spec §4)."""
-        # The processor may intern the public object node on the write path (spec §4);
-        # non-implicit so residue-only objects (star coverage, zero edges) survive GC.
-        node = self.idx.node(rel, object_type, obj_name, create_if_missing=True, implicit=False)
-        # Invalidate the per-reconcile residue cache for the key being written (perf
-        # P3): the object's own residue is read (via the direct ``_residue_state``
-        # calls) both before and after this write within one reconcile, so a stale
-        # cached snapshot must never survive the mutation.
-        if self.widx._residue_cache is not None:
-            self.widx._residue_cache.pop((object_type, rel, obj_name), None)
-        node_id = persisted_id(node)
-        row = self._residue_row(node_id)
-        empty = not stars and not neg and not upos
-        if row is None and empty:
-            return
-        self._bump((object_type, rel, obj_name), row, stars, neg, upos)
-        if row is None:
-            self.session.add(Residue(
-                store_id=self.store_id, object_node_id=node_id, relation=rel,
-                stars=json.dumps(sorted([list(s) for s in stars])),
-                neg=json.dumps(sorted(neg)), upos=json.dumps(sorted(upos)), version=1))
-        elif empty:
-            self.session.delete(row)
-        else:
-            row.stars = json.dumps(sorted([list(s) for s in stars]))
-            row.neg = json.dumps(sorted(neg))
-            row.upos = json.dumps(sorted(upos))
-            row.version += 1
-            self.session.add(row)
-        # Maintain the reverse index in the same statement block as the row it
-        # indexes: this is the ONLY live-path writer of Residue, so it is the only
-        # place the index can go stale. (The early return above is safe -- no row
-        # existed and none was written, so there is nothing to index.)
-        self._sync_residue_refs(persisted_id(node), set() if empty else (neg | upos))
+        with self.idx._write_call() as m:
+            # The processor may intern the public object node on the write path (spec §4);
+            # non-implicit so residue-only objects (star coverage, zero edges) survive GC.
+            node_id = persisted_id(self.idx.node(rel, object_type, obj_name,
+                                                 create_if_missing=True, implicit=False))
+            old = m.record(node_id)
+            if old.empty and not (stars or neg or upos):
+                return
+            self._bump((object_type, rel, obj_name), old, stars, neg, upos)
+            # The reverse index (``ResidueRef``) goes out with the rows, ``Overlay.send``.
+            m.set_record(node_id, rel, stars, neg, upos)
 
-    def _bump(self, key: Key, row: Residue | None, stars: frozenset, neg: set[int],
+    def _bump(self, key: Key, old: Record, stars: frozenset, neg: set[int],
               upos: set[int]) -> None:
         """Record, for the next round, whose answer this residue write changes on ``key``.
 
-        Called BEFORE the row is overwritten, and compares against the STORED row: the
-        callers edit the sets they were handed in place, so any other "old" value may
-        already be the new one. Ids become names here and now, because a later key of the
+        Called BEFORE the record is replaced: ``old`` is what it was. Ids become names here and now, because a later key of the
         same round may collect a node.
 
         Everyone when the stars changed (that moves people no set lists, including people
         without a node), or when a changed id has no node left, hence no name."""
         if not self.compiled.dependents.get((key[0], key[1])):
             return                                      # nobody reads this relation
-        old_stars, old_neg, old_upos = (frozenset(), set(), set()) if row is None else (
-            frozenset(tuple(x) for x in json.loads(row.stars)),
-            set(json.loads(row.neg)), set(json.loads(row.upos)))
-        changed = (neg ^ old_neg) | (upos ^ old_upos)
+        changed = (neg ^ old.neg) | (upos ^ old.upos)
         names: Scope = None
-        if stars == old_stars:
-            nodes = self._nodes_by_ids(changed)
-            if len(nodes) == len(changed):
-                names = {(n.predicate, n.type, n.name) for n in nodes.values()}
+        if stars == old.stars:
+            m = self._overlay()
+            if not m.gone(changed):
+                names = {m.names[i][:3] for i in changed}       # type: ignore[index]
         self._schedule(self._bumped, key, names)
-
-    def _sync_residue_refs(self, object_node_id: int, subjects: set[int]) -> None:
-        """Bring one residue's ``ResidueRef`` rows to exactly ``subjects``.
-
-        Diffed against the rows that exist rather than delete-all-then-reinsert, so a
-        reconcile that rewrites a residue without changing its recorded set costs no
-        writes. Cost is O(rows for this object), never O(store).
-        """
-        existing = {
-            r.subject_node_id: r
-            for r in self.session.exec(
-                select(ResidueRef)
-                .where(ResidueRef.store_id == self.store_id)
-                .where(ResidueRef.object_node_id == object_node_id)).all()
-        }
-        for sid, row in existing.items():
-            if sid not in subjects:
-                self.session.delete(row)
-        for sid in sorted(subjects - set(existing)):
-            self.session.add(ResidueRef(store_id=self.store_id,
-                                          subject_node_id=sid,
-                                          object_node_id=object_node_id))
 
     # ------------------------------------------------------------------ #
     # Delta → key mapping (§5.2) + cascade loop (§5.1)
@@ -1347,20 +1275,11 @@ class DeltaProcessor:
         # ⚠ Two passes, never one: fanning an object out at its first row would drop every
         # later row's subject.
         #
-        # The subjects the session does not hold are read together: a new object reports one
-        # row for each of its people.
-        ids = {r.subject_node_id for r in rows}
-        held = self.session.identity_map
-        node_by_id: dict[int, Node | None] = dict.fromkeys(
-            i for i in ids if identity_key(Node, i) not in held)
-        node_by_id.update(self.idx._load_nodes(node_by_id))
-
-        def get_by_id(nid: int) -> Node | None:
-            if nid not in node_by_id:
-                node_by_id[nid] = self.session.get(Node, nid)
-            return node_by_id[nid]
-
+        m = self._overlay()
+        dead = m.gone({r.subject_node_id for r in rows})
         named_ok: dict[SubjectKey, bool] = {}
+        m.find((*s, '') for s in {(r.subject_predicate, r.subject_type, r.subject_name)
+                                  for r in rows} if s[0] != '...' and s[2] != '*')
 
         def nameable(s: SubjectKey) -> bool:
             if s not in named_ok:
@@ -1372,8 +1291,7 @@ class DeltaProcessor:
         # memberships, X4; transitively-reached closure-leaf concretes) are not
         # edge-justified anywhere and no other delta reaches them -- reconcile every
         # residue still holding the id, which prunes it wholesale.
-        for ref_key in self._keys_referencing(*sorted(
-                nid for nid in ids if get_by_id(nid) is None)):
+        for ref_key in self._keys_referencing(*dead):
             self._schedule(keys, ref_key, None)
 
         # -- pass 1, per row: the leaf's own key, and whose reach of the object changed --
@@ -1476,14 +1394,7 @@ class DeltaProcessor:
         """Names of the ``(object_type, predicate)`` nodes reachable from ``src``."""
         if src is None:
             return []
-        return list(self.session.exec(
-            select(Node.name)
-            .join(Edge, col(Edge.object_id) == col(Node.id))
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == persisted_id(src))
-            .where(Edge.indirect_edge_count > 0)
-            .where(Node.type == object_type).where(Node.predicate == predicate)
-        ).all())
+        return self._overlay().names_reached(persisted_id(src), object_type, predicate)
 
     def _fan_out(self, source: tuple[str, str], obj_name: str,
                  keys: dict[Key, Scope], scope: Scope) -> None:
@@ -1520,17 +1431,12 @@ class DeltaProcessor:
         running it refuses to commit with ``CascadeNotRun``. ``zanzibar.store.Store``
         does all of this for you."""
         # Implementation notes (moved out of the docstring, TK169):
-        # A TWO-CACHE wrapper around ``_run_cascade``; both scopes are reentrant and both
+        # A wrapper around ``_run_cascade``; both scopes are reentrant and both
         # close before the caller commits, so the paranoia checker reads true state.
         #
-        # (1) The per-batch node-resolution cache: the cascade re-resolves the
-        # same concrete subject/object/leaf nodes across every reconcile, leaf probe and
-        # residue read of a round, so one scope over the whole cascade collapses the
-        # ``node`` SELECTs (with negative caching for the many absent probes). Being
-        # reentrant, under ``advance_index`` (which installs its own outer scope) it is a
-        # no-op, and under a standalone ``run_cascade`` (test-matrix GraphBackend) it is
-        # the outermost -- exercised under paranoia either way. See
-        # ``ReachabilityIndex._node_cache_scope``.
+        # (1) The write call (``ReachabilityIndex._write_call``): what the cascade reads and
+        # changes stays in memory until its end. Under ``advance_index`` the outer call, which
+        # has the rows of the raw write too.
         #
         # (2) The stored-tuple enumeration memo, installed cascade-wide
         # because the raw stored tuples it reads cannot change inside a cascade -- the
@@ -1539,13 +1445,13 @@ class DeltaProcessor:
         # by ``advance_index``, deliberately: that scope spans the raw-write apply loop.
         #
         # (3) The opt-in ``'fixpoint'`` paranoia tier runs AFTER both scopes close, not inside
-        # them. That is the stronger question -- a memoized node resolution or stored-tuple
+        # them. That is the stronger question -- a memoized stored-tuple
         # enumeration cannot mask a divergence the check exists to see -- it is what
         # an earlier staleness measurement actually observed (its instrument
         # wrapped this public method), and one call site here covers all three of
         # ``_run_cascade``'s normal exits, where a check placed inside would have to be
         # repeated at each and silently skipped by the next one added. WARNING: Bound: under
-        # ``advance_index`` an OUTER node-cache scope spans the apply loop, so there the
+        # ``advance_index`` an OUTER write call spans the apply loop, so there the
         # tier still runs inside *that* one; the tier closes its own scopes, not a
         # caller's.
         # Provenance (moved out of the docstring, TK123 item 14): the fixpoint tier is TK82;
@@ -1555,8 +1461,12 @@ class DeltaProcessor:
         self._tier = None
         self._tier_union = set() if paranoia_at_least(
             paranoia_level(self.session, self.store_id), PARANOIA_FIXPOINT) else None
-        with self.idx._node_cache_scope(), self._stored_cache_scope():
-            self._run_cascade(txn_start_watermark)
+        with self.idx._write_call() as m, self._stored_cache_scope():
+            m.listen(txn_start_watermark)
+            try:
+                self._run_cascade(m)
+            finally:
+                m.deaf()
         self._check_cascade_fixpoint()
         # TK3: the debt is paid only on a NORMAL return -- a cascade (or fixpoint tier)
         # that raised leaves the store's cascade-owed mark armed, so the commit refuses.
@@ -1568,9 +1478,7 @@ class DeltaProcessor:
         for (b_type, b_rel, b_name), scope in bumped.items():
             self._fan_out((b_type, b_rel), b_name, keys, scope)
 
-    def _run_cascade(self, txn_start_watermark: int) -> None:
-        self.session.flush()
-        frontier_start = txn_start_watermark
+    def _run_cascade(self, m: Overlay) -> None:
         rounds = len(self.compiled.strata)
 
         # TK-312 park/solve loop (DEC-25; plan section 3.2). A key of a recursive SCC is
@@ -1584,10 +1492,7 @@ class DeltaProcessor:
         settled: set[int] = set()
         while True:
             for _ in range(rounds):
-                rows = outbox_rows(self.session, self.store_id, frontier_start)
-                frontier_start = max((persisted_id(r) for r in rows), default=frontier_start)
-
-                keys = self._map_deltas_to_keys(rows)
+                keys = self._map_deltas_to_keys(m.hear())
                 self._fan_out_bumped(keys)
                 self._tier_schedule(keys)
 
@@ -1608,7 +1513,6 @@ class DeltaProcessor:
                         self.reconcile(object_type, rel, obj_name)
                     else:
                         self.reconcile_subjects(object_type, rel, obj_name, subjects)
-                self.session.flush()
 
             if not parked:
                 break
@@ -1621,9 +1525,7 @@ class DeltaProcessor:
                     f're-parked after the solve: {sorted(parked[sid])})')
             self._solve_scc(sid, parked.pop(sid))
             settled.add(sid)
-            # the solve's outbox rows sit above ``frontier_start``: the next wave maps
-            # them, so dependents OUTSIDE the SCC hear about it
-            self.session.flush()
+            # the next wave hears the solve's flips, so dependents OUTSIDE the SCC do too
 
         # quiescence (§5.1): stratification guarantees the cascade drains the work it
         # SCHEDULES. It does not schedule reconcile-time node GC, and that is the gap
@@ -1654,15 +1556,13 @@ class DeltaProcessor:
         # REPAIRS it and reports success, while this pass raises. A fix that absorbs the
         # failure it is supposed to detect is an assurance step that fails by passing.
         # Evidence and the rejected alternatives: docs/tk73-cascade-quiesce-gc-2026-09-17.md.
-        rows = outbox_rows(self.session, self.store_id, frontier_start)
-        leftover = self._map_deltas_to_keys(rows)
+        leftover = self._map_deltas_to_keys(m.hear())
         self._fan_out_bumped(leftover)
         self._settle = None
         self._tier_schedule(leftover)
         if not leftover:
             return
 
-        settle_start = max((persisted_id(r) for r in rows), default=frontier_start)
         settle_keys = tuple(sorted(leftover))
         # Full-object reconcile even for subject-scoped leftovers: it recomputes
         # neg/upos wholesale, so it is the strictly stronger fixpoint question. Never run
@@ -1675,9 +1575,7 @@ class DeltaProcessor:
                 f'pass CHANGED derived state at {list(changed)} -- those keys were '
                 f'genuinely stale (leftover keys: {list(settle_keys)})')
 
-        self.session.flush()
-        tail = self._map_deltas_to_keys(
-            outbox_rows(self.session, self.store_id, settle_start))
+        tail = self._map_deltas_to_keys(m.hear())
         self._fan_out_bumped(tail)
         if tail:
             # Unobserved in practice: a fixpoint reconcile writes nothing, so it emits
@@ -1793,13 +1691,12 @@ class DeltaProcessor:
         (an add-then-remove row-multiset round trip) is preserved. Returns True iff
         anything was dropped."""
         object_type, rel, obj_name = key
-        with self._residue_cache_scope(), self._stored_cache_scope():
+        with self.idx._write_call(), self._stored_cache_scope():
             obj_node = self._node(rel, object_type, obj_name)
             if obj_node is None:
                 return False
             old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
-            subjects = self._nodes_by_ids(
-                e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))
+            subjects = self._nodes_by_ids(self._direct_incoming(persisted_id(obj_node)))
             self._write_derived_people(
                 sorted(subjects.values(), key=lambda n: (n.predicate, n.type, n.name)), key,
                 add=False)
@@ -1937,15 +1834,13 @@ class DeltaProcessor:
             if obj_node is None:
                 continue
             stars, neg, upos = self._residue_state(object_type, rel, obj_name)
-            nodes = self._nodes_by_ids(
-                [e.subject_id for e in self._direct_incoming(persisted_id(obj_node))]
-                + sorted(neg | upos))
+            holders = self._direct_incoming(persisted_id(obj_node))
+            nodes = self._nodes_by_ids([*holders, *sorted(neg | upos)])
 
             def keyed(ids, nodes=nodes):  # called in this iteration only; bound for B023
                 return frozenset((nodes[i].predicate, nodes[i].type, nodes[i].name)
                                  for i in ids if i in nodes)
-            edges = keyed(e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))
-            state = (edges, frozenset(stars), keyed(neg), keyed(upos))
+            state = (keyed(holders), frozenset(stars), keyed(neg), keyed(upos))
             if any(state):
                 snap[key] = state
         return snap
@@ -1991,12 +1886,7 @@ class DeltaProcessor:
         preds = [rel] + [spec.predicate for spec in plan.leaves
                          if spec.positive and spec.kind in ('closure', 'derived-userset')]
         for pred in preds:
-            rows = self.session.exec(
-                select(Node).where(Node.store_id == self.store_id)
-                .where(Node.type == object_type).where(Node.predicate == pred)
-                .where(Node.wildcard == '')
-            ).all()
-            names.update(n.name for n in rows)
+            names.update(self._names_of_shape(object_type, pred))
 
         for spec in plan.leaves:
             if not spec.positive or spec.kind in ('closure', 'derived-userset'):
@@ -2007,14 +1897,13 @@ class DeltaProcessor:
             elif spec.kind == 'derived-ttu':
                 # objects holding tupleset tuples: the (T, *, tupleset_rel) family
                 node = self._find_leaf_node(spec)
-                rows = self.session.exec(
-                    select(Node).where(Node.store_id == self.store_id)
-                    .where(Node.type == object_type)
-                    .where(Node.predicate == node.tupleset_rel)
-                    .where(Node.wildcard == '')
-                ).all()
-                names.update(n.name for n in rows)
+                names.update(self._names_of_shape(object_type, node.tupleset_rel))
         return names
+
+    def _names_of_shape(self, object_type: str, predicate: str) -> list[str]:
+        """The names of the live concrete ``(object_type, predicate)`` nodes."""
+        with self.idx._write_call() as m:
+            return m.names_of_shape(object_type, predicate)
 
     @own_autoflush(lambda self: self.session)
     def backfill(self, chunk_size: int = 200) -> None:
@@ -2028,6 +1917,12 @@ class DeltaProcessor:
         # pass would leave a half-derived cycle); each SCC of the stratum is SOLVED, as a
         # least fixpoint over every live key of its members. The stratum's plain
         # relations and its SCCs never depend on each other (one stratum, no edge).
+        with self.idx._write_call() as m:
+            self._backfill(m, chunk_size)
+        self._bumped = {}
+        _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
+
+    def _backfill(self, m: Overlay, chunk_size: int) -> None:
         for stratum in self.compiled.strata:
             sids: set[int] = set()
             for (object_type, rel) in stratum:
@@ -2039,12 +1934,9 @@ class DeltaProcessor:
                 for i in range(0, len(names), chunk_size):
                     for obj_name in names[i:i + chunk_size]:
                         self.reconcile(object_type, rel, obj_name)
-                    self.session.flush()
+                    m.send()
             for sid in sorted(sids):
                 self._solve_scc(sid, self._scc_live_keys(sid))
-                self.session.flush()
-        self._bumped = {}
-        _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 
     # ------------------------------------------------------------------ #
     # I9 fixpoint audit (§8.2)

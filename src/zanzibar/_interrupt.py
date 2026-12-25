@@ -168,13 +168,24 @@ def run_marked(session: Session, name: str, fn: Callable[..., Any],
         if hidden is not None:
             mark.broken = True
             raise hidden from None
-        _end(session, mark)
+        if not mark.broken:                         # ``poison`` leaves it standing
+            _end(session, mark)
         raise
     except BaseException:
         mark.broken = True
         raise
     _end(session, mark)
     return result
+
+
+def poison(session: Session, name: str) -> None:
+    """From now on ``session``'s commit is refused, until it is rolled back: rows of a write
+    that was given up may be in its transaction."""
+    mark = standing(session)
+    if mark is None:
+        mark = Mark(name, False, session)
+        _put(session, mark)
+    mark.broken = True
 
 
 def run_owned(session: Session, name: str, fn: Callable[..., Any], args: tuple, kwargs: dict,

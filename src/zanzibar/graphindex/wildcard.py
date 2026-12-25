@@ -15,6 +15,7 @@ restores consistency.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any
@@ -24,10 +25,10 @@ from sqlalchemy import select as _select
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
-from . import core
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import Edge, Node, ResidueRef, Residue
+from .overlay import Overlay, opened
 from zanzibar._autoflush import own_autoflush
 from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, require_id_source,
                                     resolve_lookup)
@@ -129,19 +130,6 @@ class WildcardIndex:
         # storage makes the window belong to its opener; every other thread reads the
         # closed default and gets the ordinary loud I5 refusal below.
         self._processor_writes_flag = _ThreadFlag()
-        # Per-reconcile residue read cache (perf P3). None outside a reconcile: the
-        # read path then behaves exactly as before (no memoization). The delta
-        # processor installs a fresh dict for the duration of one full-object /
-        # subject reconcile, and invalidates the key it writes via ``_store_residue``,
-        # so a cached read can never return pre-write state to a post-write consumer
-        # (the only residue written in a reconcile is that of the object being
-        # reconciled, which is never read through this cache -- stratification forbids
-        # a plan from referencing its own relation, and the object's own residue is
-        # read only through the direct ``_residue_state`` calls, which the write
-        # invalidates). Values are immutable snapshots; every read hands back fresh
-        # mutable neg/upos sets, preserving the callers that mutate them in place.
-        self._residue_cache: dict[tuple[str, str, str],
-                                  tuple[frozenset, tuple[int, ...], tuple[int, ...]]] | None = None
         # TK144 (TK138 landing 2): OpenFGA's implicit userset self-relation. A concrete
         # userset subject T:o#p is a member of its own declared node (T, o, p), outside
         # the rewrite. Nothing is materialized for it (the self tuple is refused as a
@@ -251,8 +239,8 @@ class WildcardIndex:
         positive ids turned into false POSITIVES under SQLite rowid reuse (a GC'd w
         node's id claimed by an unrelated node) plus permanent false negatives after
         w-node re-creation. Resolution is one point lookup on the unique node index --
-        the same cost class as the probe it feeds. The per-batch N15 `_node_cache`
-        underneath `idx.node` is NOT an exception: it never survives a commit.
+        the same cost class as the probe it feeds. The ``Overlay`` of a write
+        underneath `idx.node` is NOT an exception: it is gone before the commit.
 
         This paragraph lived on a `_w_id` wrapper until 2026-08-24d, when R6-6 made
         `_check_internal` resolve the w ids in its own batch and left that wrapper
@@ -475,6 +463,9 @@ class WildcardIndex:
                 and node.reference_count == self._bridge_degree(shape))
 
     def _entity_nodes(self, entity_type: str, name: str) -> list[Node]:
+        m = opened(self.idx.session, self.idx.store_id)
+        if m is not None:
+            return m.entity_nodes(entity_type, name)
         return list(self.idx.session.exec(
             select(Node)
             .where(Node.store_id == self.idx.store_id)
@@ -548,20 +539,7 @@ class WildcardIndex:
         self._strip_bridges(persisted_id(fresh), shape)
 
     def _node_by_id(self, node_id: int) -> Node | None:
-        return self.idx.session.exec(
-            select(Node)
-            .where(Node.store_id == self.idx.store_id)
-            .where(Node.id == node_id)
-        ).first()
-
-    def _concrete_nodes_of_shape(self, entity_type: str, predicate: str) -> list[Node]:
-        return list(self.idx.session.exec(
-            select(Node)
-            .where(Node.store_id == self.idx.store_id)
-            .where(Node.type == entity_type)
-            .where(Node.predicate == predicate)
-            .where(Node.wildcard == '')
-        ).all())
+        return self.idx._load_nodes([node_id]).get(node_id)
 
     def _neighbour_entities(self, node_id: int) -> set[tuple[str, str]]:
         """(type, name) of every CONCRETE direct neighbour of a node (I14: the
@@ -569,14 +547,8 @@ class WildcardIndex:
         plain schemas pay nothing."""
         if not self.schema_info.crossable_shapes:
             return set()
-        pairs = self.idx.session.exec(
-            select(Edge.subject_id, Edge.object_id)
-            .where(Edge.store_id == self.idx.store_id)
-            .where((Edge.subject_id == node_id) | (Edge.object_id == node_id))
-            .where(Edge.direct_edge_count > 0)
-        ).all()
-        other_ids = {s if o == node_id else o for (s, o) in pairs} - {node_id}
-        nodes = self.idx._load_nodes(other_ids)
+        with self.idx._write_call() as m:
+            nodes = m.load_nodes(m.direct_degrees(node_id))
         return {(n.type, n.name) for n in nodes.values() if n.wildcard == ''}
 
     @own_autoflush(lambda self: self.idx.session)
@@ -589,47 +561,39 @@ class WildcardIndex:
         CROSSABLE shape's w nodes arrive with its middles, i.e. exactly when an
         entity of the shape's type exists."""
         # Provenance (moved out of the docstring, TK123 item 14): §7.2 + I14.
-        # Serialize against live writers: the existence probes below are
+        # The write call holds the store lock: the existence probes below are
         # check-then-act on ref-counted bridge edges (blind-audit C2).
-        self.idx._lock_store()
-        # TK3: a backfill writes bridges and middles, which emit outbox rows the
-        # derived relations must see. Before the first write, fail-closed.
-        _note_cascade_owed(self, 'WildcardIndex.backfill')
-        for shape in self.schema_info.bridged_in_shapes:
-            entity_type, predicate = shape
-            concretes = self._concrete_nodes_of_shape(entity_type, predicate)
-            if not concretes:
-                continue
-            w_any = self.idx.node(predicate, entity_type, '*', create_if_missing=True,
-                                  implicit=True, wildcard='any')
-            for c in concretes:
-                if not self.idx.direct_edge_exists_by_id(persisted_id(c), persisted_id(w_any)):
-                    self.idx.add_edge_by_id(persisted_id(c), persisted_id(w_any))
-        for shape in self.schema_info.bridged_out_shapes:
-            entity_type, predicate = shape
-            concretes = self._concrete_nodes_of_shape(entity_type, predicate)
-            if not concretes:
-                continue
-            w_all = self.idx.node(predicate, entity_type, '*', create_if_missing=True,
-                                  implicit=True, wildcard='all')
-            for c in concretes:
-                if not self.idx.direct_edge_exists_by_id(persisted_id(w_all), persisted_id(c)):
-                    self.idx.add_edge_by_id(persisted_id(w_all), persisted_id(c))
-        # I14: the crossing middles track ENTITY existence -- after the bridge loops
-        # above (so ``reference_count == bridge degree`` again means "bridges only"
-        # and ``_is_bridge_middle`` classifies correctly on a half-migrated store),
-        # intern the middle for every entity of a crossable shape's type that has at
-        # least one real (non-bridge-only-middle) node.
-        crossable_types = {t for (t, _p) in self.schema_info.crossable_shapes}
-        for entity_type in sorted(crossable_types):
-            names = {n.name for n in self.idx.session.exec(
-                select(Node)
-                .where(Node.store_id == self.idx.store_id)
-                .where(Node.type == entity_type)
-                .where(Node.wildcard == '')
-            ).all() if not self._is_bridge_middle(n)}
-            for x in sorted(names):
-                self._ensure_entity_middles(entity_type, x)
+        with self.idx._write_call() as m:
+            # TK3: a backfill writes bridges and middles, which emit outbox rows the
+            # derived relations must see. Before the first write, fail-closed.
+            _note_cascade_owed(self, 'WildcardIndex.backfill')
+            info = self.schema_info
+            for shapes, variant in ((info.bridged_in_shapes, 'any'),
+                                    (info.bridged_out_shapes, 'all')):
+                for entity_type, predicate in shapes:
+                    concretes = [persisted_id(n) for n in m.nodes_of(entity_type, predicate)]
+                    if not concretes:
+                        continue
+                    star = persisted_id(self.idx.node(
+                        predicate, entity_type, '*', create_if_missing=True, implicit=True,
+                        wildcard=variant))
+                    if variant == 'any':                         # concrete -> w_any
+                        m.read_block(concretes, [star])
+                    else:                                        # w_all -> concrete
+                        m.read_block([star], concretes)
+                    for c in concretes:
+                        s, o = (c, star) if variant == 'any' else (star, c)
+                        if not self.idx.direct_edge_exists_by_id(s, o):
+                            self.idx.add_edge_by_id(s, o)
+            # I14: the crossing middles track ENTITY existence -- after the bridge loops
+            # above (so ``reference_count == bridge degree`` again means "bridges only"
+            # and ``_is_bridge_middle`` classifies correctly on a half-migrated store),
+            # intern the middle for every entity of a crossable shape's type that has at
+            # least one real (non-bridge-only-middle) node.
+            for entity_type in sorted({t for (t, _p) in info.crossable_shapes}):
+                for x in sorted({n.name for n in m.nodes_of(entity_type)
+                                 if not self._is_bridge_middle(n)}):
+                    self._ensure_entity_middles(entity_type, x)
 
     # ------------------------------------------------------------------ #
     # Writes (§6)
@@ -672,51 +636,92 @@ class WildcardIndex:
         ONLY sanctioned caller of this trusted entry point is ``_apply_row`` in
         ``src/zanzibar/store/apply.py``; do not widen that."""
         self._assert_derived_exclusivity(relation, o_type)
-        # Lock BEFORE resolution, exactly like core.add_edge (blind-audit C2): a
-        # concurrent remove_node in the resolve-then-mutate gap would hand us stale
+        # The write call locks BEFORE the resolution, exactly like core.add_edge (blind-audit
+        # C2): a concurrent remove_node in the resolve-then-mutate gap would hand us stale
         # ids, and the bridge existence probes below are check-then-act -- two
         # unserialized writers would double-count a ref-counted bridge edge.
-        self.idx._lock_store()
-        # TK3: after the pure pre-checks, before the first mutation (_resolve interns
-        # nodes): from here on a boolean-schema transaction owes a cascade.
-        _note_cascade_owed(self, 'add_tuple',
-                           derived_write=self._derived_write_ctx(relation, o_type))
-        subject = self._resolve(subject_predicate, s_type, s_name, 'subject', create=True)
-        obj = self._resolve(relation, o_type, o_name, 'object', create=True)
+        with self.idx._write_call():
+            derived = self._derived_write_ctx(relation, o_type)
+            # TK3: after the pure pre-checks, before the first mutation (_resolve interns
+            # nodes): from here on a boolean-schema transaction owes a cascade.
+            _note_cascade_owed(self, 'add_tuple', derived_write=derived)
+            subject = self._resolve(subject_predicate, s_type, s_name, 'subject', create=True)
+            obj = self._resolve(relation, o_type, o_name, 'object', create=True)
 
-        # ZT-P5 (2026-07-26): the position-split w_any/w_all encoding hides a same-shape
-        # star self-edge from the core's cycle check. Reject it here, BEFORE any bridge
-        # or grant edge is written, so the offending write never mutates closure state.
-        self._reject_star_self_edge(subject, obj)
-        # TK70 (2026-09-17): the same rule at length n. A multi-hop path
-        # w_any(T,p) --> w_all(T,p) on a crossable shape is a cycle by construction too,
-        # and admitting one defers the refusal onto the next write that mints an entity
-        # of type T (the "detonation"). Also before any mutation, and for the same reason.
-        self._reject_latent_star_cycle(subject, obj)
+            # ZT-P5 (2026-07-26): the position-split w_any/w_all encoding hides a same-shape
+            # star self-edge from the core's cycle check. Reject it here, BEFORE any bridge
+            # or grant edge is written, so the offending write never mutates closure state.
+            self._reject_star_self_edge(subject, obj)
+            # TK70 (2026-09-17): the same rule at length n. A multi-hop path
+            # w_any(T,p) --> w_all(T,p) on a crossable shape is a cycle by construction too,
+            # and admitting one defers the refusal onto the next write that mints an entity
+            # of type T (the "detonation"). Also before any mutation, and for the same reason.
+            self._reject_latent_star_cycle(subject, obj)
 
-        # Bridge-before-grant: cycle errors then attach to the grant (the offending write).
-        self._ensure_bridges(subject)
-        self._ensure_bridges(obj)
+            # Bridge-before-grant: cycle errors then attach to the grant (the offending write).
+            self._ensure_bridges(subject)
+            self._ensure_bridges(obj)
 
-        self.idx._writing_derived = self._derived_write_ctx(relation, o_type)
-        try:
-            self.idx.add_edge_by_id(persisted_id(subject), persisted_id(obj))
-        except AdmissionRejected as e:
-            # Narrowed from `except ValueError` (ZT-P4-7): the only thing this handler
-            # ever meant to re-dress is the core's CYCLE REFUSAL, which is now typed.
-            # Behaviour is identical -- the other ValueErrors `add_edge_by_id` can raise
-            # (`node id ... no longer exists`) never contained 'cycle', so they fell
-            # through the bare `raise` below and propagated unchanged; now they simply
-            # never enter the handler. The re-dressed error keeps the rejection type.
-            if 'cycle' in str(e) and (subject.wildcard != '' or obj.wildcard != ''):
-                raise AdmissionRejected(
-                    "wildcard tuple rejected: a wildcard tuple whose object participates in the "
-                    "wildcard's own shape forms a cycle and is unsupported by construction "
-                    f"({s_type}:{s_name}#{_norm_pred(subject_predicate)} {relation} {o_type}:{o_name})"
-                ) from e
-            raise
-        finally:
-            self.idx._writing_derived = False
+            self.idx._writing_derived = derived
+            try:
+                self.idx.add_edge_by_id(persisted_id(subject), persisted_id(obj))
+            except AdmissionRejected as e:
+                # Only the core's CYCLE REFUSAL is worded anew; the type stays.
+                if 'cycle' in str(e) and (subject.wildcard != '' or obj.wildcard != ''):
+                    raise AdmissionRejected(
+                        "wildcard tuple rejected: a wildcard tuple whose object participates in "
+                        "the wildcard's own shape forms a cycle and is unsupported by construction "
+                        f"({s_type}:{s_name}#{_norm_pred(subject_predicate)} {relation} "
+                        f"{o_type}:{o_name})") from e
+                raise
+            finally:
+                self.idx._writing_derived = False
+
+    def _written_keys(self, subject: tuple[str, str, str], obj: tuple[str, str, str]
+                      ) -> Iterator[tuple[str, str, str, str]]:
+        """The nodes that ``_add_tuple_trusted`` makes for one triple, in its order: the two
+        ends as ``(predicate, type, name)``, then the star nodes their bridges lead to. Not the
+        crossing middles."""
+        ends = [(*subject, 'any' if subject[2] == '*' else ''),
+                (*obj, 'all' if obj[2] == '*' else '')]
+        yield from ends
+        for predicate, e_type, _name, wildcard in ends:
+            if wildcard == '':
+                if (e_type, predicate) in self.schema_info.bridged_in_shapes:
+                    yield predicate, e_type, '*', 'any'
+                if (e_type, predicate) in self.schema_info.bridged_out_shapes:
+                    yield predicate, e_type, '*', 'all'
+
+    def _prepare_tuples(self, m: Overlay, triples: Sequence[tuple[bool, tuple[str, str, str],
+                                                                  tuple[str, str, str]]]) -> None:
+        """Read what a sequence of ``(add, subject, object)`` triples will need, all together,
+        and make the nodes they add. The writes themselves follow one by one, and find what is
+        not read here by themselves."""
+        keys = dict.fromkeys(k for _add, s, o in triples for k in self._written_keys(s, o))
+        found = m.find(keys)
+        # With crossing middles a new node brings others along, and a removal in between may end
+        # them, so there each write makes its own.
+        new = dict.fromkeys(k for add, s, o in triples
+                            if add and not self.schema_info.crossable_shapes
+                            for k in self._written_keys(s, o) if k not in found)
+        if new:
+            _note_cascade_owed(self, 'add_tuple')
+            m.create(new, True)
+            found = m.find(keys)
+        edges = set()
+        for _add, s, o in triples:
+            ends = list(self._written_keys(s, o))
+            subject, obj = (found.get(k) for k in ends[:2])
+            if subject is not None and obj is not None:
+                edges.add((persisted_id(subject), persisted_id(obj)))
+            for predicate, e_type, _star, wildcard in ends[2:]:
+                star = found.get((predicate, e_type, '*', wildcard))
+                for n in (subject, obj):
+                    if (star is not None and n is not None and n.wildcard == ''
+                            and (n.type, n.predicate) == (e_type, predicate)):
+                        ids = persisted_id(n), persisted_id(star)
+                        edges.add(ids if wildcard == 'any' else ids[::-1])
+        self.idx._prepare(m, edges)
 
     def _write_people(self, people: list[Node], relation: str, o_type: str, o_name: str,
                       add: bool) -> bool:
@@ -731,29 +736,30 @@ class WildcardIndex:
         for n in people:
             validate_write_identifiers(n.predicate, n.type, n.name, relation, o_type, o_name)
         self._assert_derived_exclusivity(relation, o_type)
-        self.idx._lock_store()
-        ids = [persisted_id(n) for n in people]
-        if self.idx._any_reached(ids):
-            return False
-        try:
-            obj = self._resolve(relation, o_type, o_name, 'object', create=add)
-        except KeyError as e:
-            raise AdmissionRejected('Non-existent edge cannot be removed') from e
-        derived = self._derived_write_ctx(relation, o_type)
-        _note_cascade_owed(self, 'add_tuple' if add else 'remove_tuple', derived_write=derived)
-        # A bare concrete has no bridges, and ``_reject_star_self_edge`` /
-        # ``_reject_latent_star_cycle`` need a subject that is, or is reached by, a star.
-        if not add:
-            self.idx._change_edges_from_unreached(ids, persisted_id(obj), -1)
-            self._maybe_remove_bridges(obj)
+        with self.idx._write_call() as m:
+            ids = [persisted_id(n) for n in people]
+            if m.anyone_reaches(ids):
+                return False
+            try:
+                obj = self._resolve(relation, o_type, o_name, 'object', create=add)
+            except KeyError as e:
+                raise AdmissionRejected('Non-existent edge cannot be removed') from e
+            derived = self._derived_write_ctx(relation, o_type)
+            _note_cascade_owed(self, 'add_tuple' if add else 'remove_tuple',
+                               derived_write=derived)
+            # A bare concrete has no bridges, and ``_reject_star_self_edge`` /
+            # ``_reject_latent_star_cycle`` need a subject that is, or is reached by, a star.
+            if not add:
+                self.idx._change_edges_from_unreached(ids, persisted_id(obj), -1)
+                self._maybe_remove_bridges(obj)
+                return True
+            self._ensure_bridges(obj)
+            self.idx._writing_derived = derived
+            try:
+                self.idx._change_edges_from_unreached(ids, persisted_id(obj), 1)
+            finally:
+                self.idx._writing_derived = False
             return True
-        self._ensure_bridges(obj)
-        self.idx._writing_derived = derived
-        try:
-            self.idx._change_edges_from_unreached(ids, persisted_id(obj), 1)
-        finally:
-            self.idx._writing_derived = False
-        return True
 
     @own_autoflush(lambda self: self.idx.session)
     def remove_tuple(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
@@ -778,26 +784,27 @@ class WildcardIndex:
         check provably always passes here, so accept/reject behaviour is unchanged.
         Sole sanctioned caller: ``_apply_row`` in ``src/zanzibar/store/apply.py``."""
         self._assert_derived_exclusivity(relation, o_type)
-        self.idx._lock_store()   # lock before resolution (blind-audit C2)
-        try:
-            subject = self._resolve(subject_predicate, s_type, s_name, 'subject', create=False)
-            obj = self._resolve(relation, o_type, o_name, 'object', create=False)
-        except KeyError as e:
-            # Same rejection family as core.remove_edge and the set engine (validity
-            # parity): a remove of a never-seen endpoint is an admission rejection.
-            raise AdmissionRejected('Non-existent edge cannot be removed') from e
+        with self.idx._write_call():   # which locks before the resolution (blind-audit C2)
+            try:
+                subject = self._resolve(subject_predicate, s_type, s_name, 'subject',
+                                        create=False)
+                obj = self._resolve(relation, o_type, o_name, 'object', create=False)
+            except KeyError as e:
+                # Same rejection family as core.remove_edge and the set engine (validity
+                # parity): a remove of a never-seen endpoint is an admission rejection.
+                raise AdmissionRejected('Non-existent edge cannot be removed') from e
 
-        _note_cascade_owed(self, 'remove_tuple',   # TK3: before the first mutation
-                           derived_write=self._derived_write_ctx(relation, o_type))
-        self.idx.remove_edge_by_id(persisted_id(subject), persisted_id(obj))
+            _note_cascade_owed(self, 'remove_tuple',   # TK3: before the first mutation
+                               derived_write=self._derived_write_ctx(relation, o_type))
+            self.idx.remove_edge_by_id(persisted_id(subject), persisted_id(obj))
 
-        # GC bridges for concrete endpoints whose only remaining edges are their bridges.
-        self._maybe_remove_bridges(subject)
-        self._maybe_remove_bridges(obj)
-        # I14: this removal may have retired an endpoint entity's last real node --
-        # collect its crossing middles (or re-ensure them while a witness remains).
-        self._sync_entity_middles(s_type, s_name)
-        self._sync_entity_middles(o_type, o_name)
+            # GC bridges for concrete endpoints whose only remaining edges are their bridges.
+            self._maybe_remove_bridges(subject)
+            self._maybe_remove_bridges(obj)
+            # I14: this removal may have retired an endpoint entity's last real node --
+            # collect its crossing middles (or re-ensure them while a witness remains).
+            self._sync_entity_middles(s_type, s_name)
+            self._sync_entity_middles(o_type, o_name)
 
     @own_autoflush(lambda self: self.idx.session)
     def remove_node(self, predicate: str | EllipsisType, entity_type: str,
@@ -822,7 +829,10 @@ class WildcardIndex:
         pred = _norm_pred(predicate)
         # derived-public nodes are processor-owned state (I5), same as their edges
         self._assert_derived_exclusivity(pred, entity_type)
-        self.idx._lock_store()   # lock before resolution (blind-audit C2)
+        with self.idx._write_call():   # which locks before the resolution (blind-audit C2)
+            self._remove_node_locked(pred, entity_type, name)
+
+    def _remove_node_locked(self, pred: str, entity_type: str, name: str) -> None:
         try:
             node = self.idx.node(pred, entity_type, name, create_if_missing=False)
         except KeyError as e:
@@ -990,9 +1000,9 @@ class WildcardIndex:
         # is simply absent from ``ids`` and drops its keys (ghosts thus retain their
         # star-probe coverage). The w-variant identities are resolved HERE, as two more
         # keys in the same batch, rather than through ``_w_node`` -- same node, same
-        # per-batch cache, one fewer round trip. **W2's no-caching rule is untouched**
+        # answer, one fewer round trip. **W2's no-caching rule is untouched**
         # and still binds this path: ``resolve_node_ids`` holds nothing across calls,
-        # reading only the N15 batch cache that ``node`` already consulted underneath
+        # reading only the ``Overlay`` of a write, which ``node`` consults too underneath
         # ``_w_node`` (see that method's docstring, which is where W2 now lives).
         subj_key = ((s_pred, s_type, '*', 'any') if subj_is_star
                     else (s_pred, s_type, s_name, ''))
@@ -1030,6 +1040,9 @@ class WildcardIndex:
         if not keys:
             return False
 
+        m = opened(self.idx.session, self.idx.store_id)
+        if m is not None:
+            return any(m.pair(a, b) is not None for a, b in keys)
         # ONE SQL round trip for all probes (boolean spec §1.14 / §6): the candidate
         # keys go into a single row-value IN with LIMIT 1.
         row = self.idx.session.exec(
@@ -1050,56 +1063,23 @@ class WildcardIndex:
         """(stars, neg, upos) of the derived relation's residue; empty if no
         row/node. Read-only: never interns.
 
-        When a per-reconcile cache is installed (perf P3) the node SELECT, residue
-        SELECT and JSON decode are memoized by ``(o_type, relation, o_name)``. The
-        cache holds only immutable snapshots; every call reconstructs fresh mutable
-        ``neg``/``upos`` sets, so callers that mutate the returned sets in place
-        (``_record_answers``) can never corrupt a cached entry."""
-        cache = self._residue_cache
-        if cache is not None:
-            hit = cache.get((o_type, relation, o_name))
-            if hit is not None:
-                stars, neg_ids, upos_ids = hit
-                return stars, set(neg_ids), set(upos_ids)
-
+        ``neg`` / ``upos`` are fresh sets, which the caller may change."""
         node = self._get_concrete(relation, o_type, o_name)
-        row = None if node is None else self.idx.session.exec(
+        if node is None:
+            return frozenset(), set(), set()
+        m = opened(self.idx.session, self.idx.store_id)
+        if m is not None:
+            r = m.record(persisted_id(node))
+            return r.stars, set(r.neg), set(r.upos)
+        row = self.idx.session.exec(
             select(Residue)
             .where(Residue.store_id == self.idx.store_id)
             .where(Residue.object_node_id == node.id)
         ).first()
         if row is None:
-            stars, neg_ids, upos_ids = frozenset(), (), ()
-        else:
-            stars = frozenset(tuple(s) for s in json.loads(row.stars))
-            neg_ids = tuple(json.loads(row.neg))
-            upos_ids = tuple(json.loads(row.upos))
-
-        if cache is not None:
-            cache[(o_type, relation, o_name)] = (stars, neg_ids, upos_ids)
-        return stars, set(neg_ids), set(upos_ids)
-
-    def _residue_states(self, keys: list[tuple[str, str, str]]
-                        ) -> dict[tuple[str, str, str], tuple[frozenset, frozenset, frozenset]]:
-        """``_residue_state`` of many ``(object type, relation, object name)`` at once, in
-        bounded statements. Serves and fills the same per-reconcile cache."""
-        cache = {} if self._residue_cache is None else self._residue_cache
-        cold = [k for k in keys if k not in cache]
-        nodes = self.idx._resolve_nodes([(r, t, n, '') for t, r, n in cold])
-        owner = {persisted_id(node): (node.type, node.predicate, node.name)
-                 for node in nodes.values()}
-        rows = {}
-        ids = sorted(owner)
-        for i in range(0, len(ids), core.IDS_PER_STATEMENT):
-            for row in self.idx.session.exec(
-                    select(Residue).where(Residue.store_id == self.idx.store_id)
-                    .where(col(Residue.object_node_id).in_(ids[i:i + core.IDS_PER_STATEMENT]))).all():
-                rows[owner[row.object_node_id]] = (
-                    frozenset(tuple(s) for s in json.loads(row.stars)),
-                    tuple(json.loads(row.neg)), tuple(json.loads(row.upos)))
-        for k in cold:
-            cache[k] = rows.get(k, (frozenset(), (), ()))
-        return {k: (cache[k][0], frozenset(cache[k][1]), frozenset(cache[k][2])) for k in keys}
+            return frozenset(), set(), set()
+        return (frozenset(tuple(s) for s in json.loads(row.stars)),
+                set(json.loads(row.neg)), set(json.loads(row.upos)))
 
     def _residue_records_node(self, node_id: int) -> bool:
         """Does any residue in this store depend on ``node_id``? (TK80 admission guard)
@@ -1130,22 +1110,8 @@ class WildcardIndex:
         ``remove_node`` whenever ``processor_writes`` is on
         (``_assert_derived_exclusivity`` returns early then).
         """
-        s = self.idx.session
-        sid = self.idx.store_id
-        if s.exec(
-            select(Residue)
-            .where(Residue.store_id == sid)
-            .where(Residue.object_node_id == node_id)
-        ).first() is not None:
-            return True
-        for r in s.exec(
-            select(ResidueRef)
-            .where(ResidueRef.store_id == sid)
-            .where(ResidueRef.subject_node_id == node_id)
-        ).all():
-            if s.get(Node, r.object_node_id) is not None:
-                return True
-        return False
+        with self.idx._write_call() as m:
+            return not m.record(node_id).empty or m.recorded(node_id, live=True)
 
     def _check_derived(self, s_pred: str, s_type: str, s_name: str,
                        relation: str, o_type: str, o_name: str,
