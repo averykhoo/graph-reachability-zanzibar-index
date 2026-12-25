@@ -59,6 +59,7 @@ Exception
 │   └── TablesOutdated               [RuntimeError]
 └── AssertionError
     └── InvariantViolation           (not a ZanzibarError)
+        └── UndeclaredRead
 
 UserWarning
 └── UnprovenExtensionWarning         (a warning, not an error)
@@ -67,7 +68,9 @@ UserWarning
 {py:exc}`zanzibar.InvariantViolation` is outside the tree on purpose. It means the stored
 index is corrupt, not that a call was refused, so `except ZanzibarError` never swallows it.
 It is raised by the runtime checks that the `paranoia` setting turns on (see
-[Configuration](configuration.md)).
+[Configuration](configuration.md)), and by a write that finds a step it must not finish. One of
+those is {py:exc}`zanzibar.UndeclaredRead`: a write asked for a stored row it had not planned to
+read. It is a bug in this library; the write is refused, so roll back and report it.
 
 ```python
 import zanzibar
@@ -126,6 +129,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.TablesNotCreated` | a {py:class}`~zanzibar.Store` opens on a database without the `zanzibar_*` tables. Run `SQLModel.metadata.create_all(engine)` after importing the library. See [Database tables](tables.md). |
 | {py:exc}`~zanzibar.TablesOutdated` | a {py:class}`~zanzibar.Store` opens a SQLite file whose `zanzibar_node` table an older release created. Create the tables in a new database file and write the tuples again. See [Database tables](tables.md) and [Upgrade from 0.0.x to 0.1](../how-to/upgrade-0.1.md). |
 | {py:exc}`~zanzibar.InvariantViolation` | a runtime check finds the stored index corrupt. When the check before the commit fails, the commit does not happen. At the `full` and `fixpoint` levels a second check runs after the commit; when that one fails the write is already stored, the message says so, and the store stays usable. See [Configuration](configuration.md). |
+| {py:exc}`~zanzibar.UndeclaredRead` | a write on a schema with `and` / `but not` was about to use a stored row it had not read. A bug in this library, not in your data. |
 | {py:exc}`~zanzibar.UnprovenExtensionWarning` | (a warning) a schema uses a wildcard extension beyond OpenFGA, or is outside the scope of the formal equivalence proofs. |
 
 Some argument errors are plain builtins and not part of this tree: for example, a bad
@@ -725,4 +729,12 @@ print(missing_id)  # -> 'no-such-store'
    :py:func:`zanzibar.parse_openfga_schema` / :py:class:`~zanzibar.setengine.SetEngine` call).
    Silence it with
    ``warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning)``.
+
+.. py:exception:: zanzibar.UndeclaredRead
+
+   Bases: :py:exc:`zanzibar.InvariantViolation`
+
+   Deciding an ``and`` / ``but not`` relation needed a stored row that the write had not
+   read beforehand. Treating it as absent could answer wrongly, so the write is refused.
+   Always a bug in this library, never in your data: roll back, and report it.
 ```

@@ -29,6 +29,10 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
     the residues are read to see who is named   ..._does_not_read_the_others: 240 <= 3
     the people come in the order of their ids   ..._are_read_through_their_index: USING INDEX
                                                 sqlite_autoindex_zanzibar_edge_1 (store_id=?)
+    the names of the flips are read last        ..._is_right_at_every_bound_...[1-public]:
+                                                'two people leave...': InvariantViolation. Found by
+                                                that world the same day, then as 'outbox': a row of
+                                                a person who had just died was sent without a name.
     the sum of the ways is not asked            DID NOT RAISE PathCountExceeded
 """
 

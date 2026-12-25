@@ -401,7 +401,7 @@ src/zanzibar/graphindex/outbox.py::outbox_watermark	py:function	b1cf76ad7df43ff6
 src/zanzibar/graphindex/overlay.py::Overlay	py:class-shell	b73b452d8f98f7f1
 src/zanzibar/graphindex/overlay.py::Overlay._add	py:function	e3d590734cfa6d48
 src/zanzibar/graphindex/overlay.py::Overlay._name_entities	py:function	097c8524b2979ae5
-src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	4330bd7ebfe24274
+src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	fbf92a9f5a64e484
 src/zanzibar/graphindex/overlay.py::Overlay._send_records	py:function	2904c3e1105058f5
 src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	c2245f9012e0d9a1
 src/zanzibar/graphindex/overlay.py::Overlay.change_block	py:function	bf9cea8df7343e8f
@@ -413,7 +413,7 @@ src/zanzibar/graphindex/overlay.py::Overlay.listen	py:function	b98b6c55c2fff1d4
 src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4ec
 src/zanzibar/graphindex/overlay.py::Overlay.read_block	py:function	ba5d24675cb7cd78
 src/zanzibar/graphindex/overlay.py::Overlay.read_into	py:function	8e1a9e1e09114b16
-src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	eb5c47bc0e22df87
+src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	395143dfddda0912
 src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	e17b06a2f9c3138a
 src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab746
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4

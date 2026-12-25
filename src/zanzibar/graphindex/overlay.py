@@ -986,7 +986,10 @@ class Overlay:
     # ------------------------------------------------------------------ #
 
     def _flip(self, s: int, o: int, added: bool) -> Flip:
-        nothing = ('', '', '', '')
+        nothing = ('', '', '', '')                       # a damaged store: an edge without a node
+        for i in (s, o):
+            if self.names[i] is None and i in self.killed:
+                raise InvariantViolation(f'an outbox row has lost the name of node {i}')
         sp, st, sn, _ = self.names[s] or nothing
         op, ot, on, _ = self.names[o] or nothing
         return Flip('ADDED' if added else 'REMOVED', s, o, sp, st, sn, op, ot, on)
@@ -1048,6 +1051,8 @@ class Overlay:
         self.sends += 1
         self.torn = True                                 # until all of it is there
         with self.ours():
+            # An outbox row names its two nodes: read before one of them is deleted below.
+            self.know(i for s, o, _ in self.flips for i in (s, o))
             self._send_edges()
             self._send_records()
             self._send_nodes()
@@ -1183,8 +1188,6 @@ class Overlay:
             self.dead_keys.clear()
 
     def _send_flips(self) -> None:
-        self.know(i for s, o, _ in self.flips for i in (s, o))
-
         def put(flips: list[tuple[int, int, bool]]) -> None:
             core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
                              [(self.store_id, *self._flip(*f)) for f in flips])
