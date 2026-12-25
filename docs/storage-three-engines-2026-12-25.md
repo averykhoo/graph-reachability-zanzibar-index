@@ -2,6 +2,9 @@
 
 > **ACTIVE-PLAN**, a measurement for the owner's question of 2026-12-25, taken at `b15243b`. Corrections are appended dated at the top.
 > Labels: **RUN** (measured here), **READ**, **REASONED** (worked out, not measured). No times: the machine was shared.
+> **Corrected 2026-12-25** after an independent check (its RUN: real rows with full-size row numbers, then packed). Every measured size held; five graph
+> index ESTIMATES were too low and are replaced in the table: SQLite Jira (long row numbers cost 70 bytes a pair, not 62), PostgreSQL full Jira (with the
+> 64-bit id it would need, 130 bytes, not 122), and Confluence now shows both cases, outbox kept and pruned. The figures below the table are the first ones.
 > Script, raw rows and counts: `docs/evidence/storage-three-engines-2026-12-25/` (`table.py raw.jsonl` prints every number, split by table).
 
 **Disk for a working system: facts + log + the engine's own tables, indexes included, packed.** SQLite after `VACUUM` / PostgreSQL 16 after `VACUUM FULL`. MB is 10^6 bytes. All RUN except the cells marked *est.*
@@ -13,13 +16,13 @@
 | Jira by teams, 2,408 issues | 10,447 | 2.1 / 3.5 MB | 3.8 / 6.4 MB | 360 / 714 MB |
 | Confluence, 380 pages | 5,803 | 1.2 / 2.0 MB | 1.8 / 3.2 MB | 28 / 53 MB (13 / 26 after pruning, below) |
 | Jira by teams, f=0.1: 22,794 issues, 100 people | 68,103 | 14 / 22 MB | 23 / 38 MB | 487 / 938 MB |
-| Jira open and scoped, f=0.1: 100,000 issues | 311,487; 311,475 | 65 / 103 MB, both | 111 / 177 MB, both | cannot be built; *est. 28 / 56 GB; scoped 22 / 43 GB* |
-| Confluence, f=0.1: 60,240 pages | 372,514 | 79 / 124 MB | 126 / 201 MB | not tried; *est. 0.8 / 1.5 GB* |
-| **Jira by teams, full: 240,397 issues** | 714,773 | **151 / 236 MB** | **253 / 400 MB** | cannot be built; *est. 33 / 64 GB* |
-| **Jira open, full: 1,000,000 issues** | 3,077,807 | **0.66 / 1.02 GB** | **1.12 / 1.75 GB** | cannot be built; *est. 284 / 558 GB; scoped 217 / 425 GB* |
-| **Confluence, full: 600,800 pages** | 3,674,054 | **0.80 / 1.24 GB** | **1.27 / 2.00 GB** | cannot be built; *est. 7.4 / 14 GB* |
+| Jira open and scoped, f=0.1: 100,000 issues | 311,487; 311,475 | 65 / 103 MB, both | 111 / 177 MB, both | cannot be built; *est. 30 / 56 GB; scoped 23 / 43 GB* |
+| Confluence, f=0.1: 60,240 pages | 372,514 | 79 / 124 MB | 126 / 201 MB | not tried; *est. 1.7 / 3.1 GB, pruned 0.8 / 1.5 GB* |
+| **Jira by teams, full: 240,397 issues** | 714,773 | **151 / 236 MB** | **253 / 400 MB** | cannot be built; *est. 35 / 64 GB* |
+| **Jira open, full: 1,000,000 issues** | 3,077,807 | **0.66 / 1.02 GB** | **1.12 / 1.75 GB** | cannot be built; *est. 320 / 594 GB; scoped 243 / 453 GB* |
+| **Confluence, full: 600,800 pages** | 3,674,054 | **0.80 / 1.24 GB** | **1.27 / 2.00 GB** | cannot be built; *est. 15 / 27 GB, pruned 7.8 / 14 GB* |
 
-**In short: at full size the roaring engine takes 1.6 to 1.7 times the set engine's disk and almost no memory. The graph index would take 130 to 320 times the roaring engine's disk on the Jira sites, and 6 to 7 times on Confluence (estimates).**
+**In short: at full size the roaring engine takes 1.6 to 1.7 times the set engine's disk and almost no memory. The graph index would take 140 to 340 times the roaring engine's disk on the Jira sites, and 6 to 14 times on Confluence (estimates).**
 
 **What the total is made of, full size** (RUN, SQLite / PostgreSQL, MB). In the graph indexes built, pairs are 83 to 98% of the total (outbox pruned):
 
