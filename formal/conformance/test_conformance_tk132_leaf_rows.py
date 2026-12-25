@@ -152,8 +152,8 @@ def test_public_rows_and_residues_equal(name):
     """`TK-149` fixed (2026-12-11): outside the leaf rows the two states are EQUAL (edge set
     and residue rows), and the rows the old pin asserted as Python-only -- the public edge
     `alice -> doc:d1#<rel>` and the two `upos = {folder:f1#viewer}` rows -- are now asserted
-    on BOTH sides (non-vacuous). Edge MULTIPLICITY is not compared: the model stacks derived
-    edges (`CORRESPONDENCE.md` §7.2 item 6)."""
+    on BOTH sides (non-vacuous). Edge MULTIPLICITY is not compared: the model adds a
+    copy per re-evaluation of the subject (`CORRESPONDENCE.md` §7.2 item 6)."""
     _require_zcli()
     lean, py = _states(name)
     rel = CASES[name][2]

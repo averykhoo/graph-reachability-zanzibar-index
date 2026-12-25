@@ -71,8 +71,11 @@ outside these classes fails the gate:
      `direct_edge_count` on such a row is always 0 or 1. The Lean model has no
      presence test (`GraphIndex/Write.lean::admitEdge` is `(a != b) && !reach b a`;
      `GraphIndex/State.lean::addEdge` conses unconditionally) and its cascade
-     re-enumerates every existing copy (`GraphIndex/CascadeEnum.lean::edgeHolders`),
-     so multiplicity compounds per cascade leg.
+     re-enumerates every existing holder (`GraphIndex/CascadeEnum.lean::edgeHolders`),
+     so it adds one copy each time a subject is re-evaluated with a true answer. Since
+     2026-12-25 (`TK-349`) only the subjects a round changed are re-evaluated; before
+     that everyone was, and before 2026-09-05b every existing copy counted as one more
+     candidate, so the multiplicity compounded per cascade leg.
 
      **(b) The drop was hiding a correspondence that HOLDS.** On edges whose
      target relation is NOT derived, the model's list multiplicity and Python's
@@ -95,7 +98,10 @@ outside these classes fails the gate:
      Python uniformly 1, Lean 4 … **1013** (`two_stratum_cascade`). Note the
      Lean growth is worse than the `1 → 2 → 4 → 8` recorded in
      `CORRESPONDENCE.md` §7.2 when the finding was filed: with several
-     candidates at a key it compounds superlinearly.
+     candidates at a key it compounds superlinearly. **That growth is gone**: re-measured
+     2026-12-25, all 22 derived-arm rows are 1 on both sides. The exemption stays, because
+     two writes about one subject still give the model 2 copies
+     (`test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
 
      The exemption is decided from the SCHEMA (`zanzibar.schema.compute_taint`),
      not from `Edge.derived`, so a mis-set flag cannot silently move the

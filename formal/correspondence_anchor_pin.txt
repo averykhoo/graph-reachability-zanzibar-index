@@ -343,7 +343,8 @@ formal/conformance/test_conformance_leaf_rules.py::_is_pure_name_test	py:functio
 formal/conformance/test_conformance_leaf_rules.py::test_mismatching_sources_are_none_and_sweep_is_not_vacuous	py:function	2d87adab14aeaa3c
 formal/conformance/test_conformance_leaf_rules.py::test_python_side_sabotages_are_caught	py:function	e006f9f8199db646
 formal/conformance/test_conformance_remove.py::_assert_poisoned	py:function	57d7ad721b1683db
-formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger	py:function	1771bddb3ee46d88
+formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger	py:function	c652b4aadb27d9df
+formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped	py:function	5ccf57aef85e2fc5
 formal/conformance/test_conformance_state.py::test_no_corpus_nests_a_pure_union_inside_an_impure_one	py:function	ee3551e1ce35bf80
 formal/conformance/test_conformance_state.py::test_python_nodes_are_all_justified	py:function	f19206eccc119a14
 formal/conformance/test_conformance_state.py::test_residue_rich_corpus_is_really_rich	py:function	1a96be8582f2c54d
@@ -411,6 +412,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._has_incoming_direct_edge	p
 src/zanzibar/graphindex/processor.py::DeltaProcessor._keys_referencing	py:function	543a41da47ee45dd
 src/zanzibar/graphindex/processor.py::DeltaProcessor._live_keys_of	py:function	d78fe3401a39ca53
 src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys	py:function	ab377ea1274f32b1
+src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable	py:function	d7ff80a6ab33bc06
 src/zanzibar/graphindex/processor.py::DeltaProcessor._objects_reached	py:function	a1b20cf837696a29
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile	py:function	49b4ce96332a6301
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject	py:function	c82fbf9a639e2429

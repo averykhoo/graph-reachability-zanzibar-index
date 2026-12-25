@@ -11,9 +11,9 @@ fragment (`graphRunAuxT_eq`, `graphRunOpsAuxT_eq`, `drainedBT_eq`).
 
 WHAT THIS MODULE COMPARES. For each fixture, the final graph STATE of both sides: the edge
 SET and the residue rows (`extractor.lean_graph_state`'s projection: P4 drops all-empty
-rows). Not the edge multiplicities: the model stacks one derived edge per candidate
-occurrence per reconcile (`CORRESPONDENCE.md` section 7.2 item 6, a recorded divergence with
-its own ledger in `test_conformance_state.py`), and the T candidates inherit that.
+rows). Not the edge multiplicities: the model adds one copy of a derived edge each time its
+subject is re-evaluated with a true answer (`CORRESPONDENCE.md` section 7.2 item 6, a recorded
+divergence with its own ledger in `test_conformance_state.py`); the T candidates inherit that.
 
 THESE SHAPES ARE OUTSIDE `W4Fragment` (`computedOrDirect` bans `.ttu` in a derived def), so
 no theorem relates the two sides here. This module is the only evidence that they agree, and

@@ -565,19 +565,40 @@ The bullet is corrected in place below.
   no such rows. Rebuilding the pairs from the state AFTER a write makes the per-key join a stale ALLOW
   (`GraphIndex/ScopeWitness.lean::ScopeWitness.per_key_is_unsound`, a store inside the fragment,
   `GraphIndex/ScopeWitness.lean::ScopeWitness.trap_in_fragment`). (2) A model job hands on its whole
-  scope; `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump` names only those whose answer changed. (3) The model falls back to
-  everyone when a row names nobody in particular or a star is in the closure; Python's rules for
-  everyone differ. (4) No model at all: the `userset` grant arm, the residue bump, the subject-GC
+  scope; `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump` names only those whose answer changed. (3) The two sides
+  choose EVERYONE by different rules; the table below lists every one. (4) No model at all: the `userset` grant arm, the residue bump, the subject-GC
   rescan, the dead-node barrier
   (`src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id`), star tupleset parents, recursive components.
   (5) Outside the fragment (a derived def with a from-clause) the scoped driver of
   `GraphIndex/TtuDriver.lean::graphRunT` is only compared with Python, §7.7.
   Nets for the Python scope: `tests/test_tk349_named_scopes.py`, `tests/test_tk349_scope_fuzz.py`,
   and the settle pass, which stays whole-object.
+  **Who says EVERYONE, complete (READ on both sides, 2026-12-25).** Python widens ONE key, the
+  model the whole ROUND, except in the tupleset row. Every widening is sound; what can go wrong is
+  a Python rule with no counterpart, where the model does not show why Python needs it.
+
+  | Python | the model |
+  |---|---|
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable`: the row's subject is a star | same trigger: a star in the round's closure (`GraphIndex/CascadeStrata.lean::GraphState.roundScope`); wider, since a star that only REACHES a changed subject also counts |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._nameable`: the subject is a userset whose node is gone | none: the model never deletes a node |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a stored userset on a `userset-storage` leaf | no rule of its own: the userset is one more member of the closure. Outside the fragment (`W4Fragment.directArmsBare`) |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a tupleset feeder (a parent came or went) | same rule, same key: `GraphIndex/TtuDriver.lean::tuplesetRow`. In the T driver only; inside the fragment no derived def has a from-clause |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`: a target feeder reached through a STAR parent | none: star tupleset parents are not modelled |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`, arm A: residues that hold a deleted subject's id | none: no node ids, no node deletion |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump`: the residue write changed the stars | covered from the other side: a scoped job leaves the stars standing (`GraphIndex/CascadeStrata.lean::GraphState.residueRowR`), so only an unscoped job can move them, and its own row is unscoped |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._bump`: a changed id has no node | none: no node ids |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`, the dead-node barrier: a named subject lost its node and the residue holds a dead id | none: no node ids, no node deletion |
+  | `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`: the settle pass re-runs every leftover key whole-object | none (`TK73` entry below) |
+  | recursive components are solved whole-object | none (`TK-312` entry below) |
+  | no such rule | an unscoped row (written by an unscoped job) widens the next round |
+  | no such rule | the closedness check in `GraphIndex/CascadeStrata.lean::GraphState.roundScope` fails |
+
   **Multiplicity moved with it.** A job adds one copy of a derived edge per re-evaluation of its
-  subject (§7.2 item 6), and unchanged subjects are no longer re-evaluated, so the model's stacking
-  mostly disappears. `formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger`
-  is therefore RED until its golden is regenerated and its stacking floor reviewed.
+  subject (§7.2 item 6), and unchanged subjects are no longer re-evaluated, so on every ledger
+  corpus the model now holds ONE copy, as Python does (RUN 2026-12-25: 22 rows, all 1).
+  `formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger` is RED until
+  its golden is regenerated; its old floor on stacked rows is replaced by a control store
+  (`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
 
 * **NEW 2026-12-24 (`TK-349` step 2) - Python reads everything one object needs for all its
   subjects first, then evaluates them.** `src/zanzibar/graphindex/processor.py::_SetContext` reads
@@ -966,6 +987,11 @@ The bullet is corrected in place below.
   would catch it if one ever did. **Status 2026-09-05b: STILL OPEN**, but after 5c the
   residual is `+1` per reconcile of a key (linear in the number of rounds that dirty it),
   no longer a doubling per leg — `history/PROOF_STATUS.md` `2026-09-05b` §10.2.
+  **Status 2026-12-25 (`TK-349`): STILL OPEN, and smaller again.** The residual is one copy per
+  re-evaluation of THAT SUBJECT with a true answer; a write about somebody else no longer adds
+  one. No ledger corpus stacks any more. The divergence is still real where one subject is
+  re-evaluated twice (two writes about bob on `a or (b but not c)`: the model holds 2, Python 1),
+  and that store is what shows the count reaches the comparison at all.
 
   **★★ CLOSED 2026-08-08 — the dedup LANDED and the divergence is gone.**
   `GraphIndex\RulesWrite.lean::rewriteClosure` is now
@@ -1989,7 +2015,7 @@ what it covers and silent on the rest.
   `formal/conformance/test_conformance_tk149_ttu_derived.py` (18 add-only fixtures, 10 op streams, four of them `TK-349`'s scope cases, a
   Python-side `_from_chain_keys` sabotage) and the five `TK132` fixtures
   (`formal/conformance/test_conformance_tk132_leaf_rows.py::test_public_rows_and_residues_equal`). Edge
-  SETS and residues, not multiplicities (§7.2 item 6 stacking, inherited). DW-1 (no rc for out of the
+  SETS and residues, not multiplicities (§7.2 item 6, inherited: one copy per re-evaluation of the subject). DW-1 (no rc for out of the
   fragment) stays open.
 * **Not modelled** (recorded, not hidden): star tupleset parents (`GraphIndex/TtuDriver.lean::ttuParents`
   skips them; the `star_parent` fixture is positively pinned with one only-Lean bridge edge, a

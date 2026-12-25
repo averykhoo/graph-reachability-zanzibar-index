@@ -29,6 +29,21 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-25 — `TK-349`: the Lean model's derived-edge copies fall to one per ledger row
+
+**What moved.** The Lean cascade now re-evaluates only the subjects a round changed, as Python has
+done since 2026-12-24. The model adds one copy of a derived edge per re-evaluation of its subject
+(`formal/CORRESPONDENCE.md` §7.2 item 6), so all 22 rows of the derived-arm ledger
+(`formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger`) now read 1
+on both sides; 21 of them were 2 to 6 on the Lean side. No row appears or vanishes, and Python's
+side, always 1, does not move. **The golden is not regenerated in this change**, so that test is
+red until somebody does it deliberately: delete `formal/conformance/derived_arm_multiplicity.json`,
+run the test once with `ZANZIBAR_UPDATE_SNAPSHOTS=1`, then once without.
+**The floor on stacked rows is gone** (it could only be 0). Its job, noticing a Lean binary that
+reports every count as 1, is done by
+`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`, whose
+store the model still holds twice.
+
 ## 2026-12-09 — `TK-320` (`DEC-29`): the two backends accept the same schemas; the set engine no longer serves what the graph refuses
 
 **What changed.** `src/zanzibar/setengine/engine.py::SetEngine.__init__` used to catch `UnsupportedByGraphIndex` /
