@@ -30,6 +30,18 @@
 
 > **Measured and decided, 2026-12-25: the shape of step 3 and its order against step 4, section 11.** It replaces build order 4 and 5 of section 10 and corrects one sentence of section 6 (the fan-out limit).
 
+> **Built, 2026-12-25: step 3a of section 11, on `wt/glue3`.** The derived edges one object gains, then those it loses, go out as one batch
+> (`src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached`, entered from `src/zanzibar/graphindex/processor.py::DeltaProcessor._write_derived_people`); a user's own edge writes its
+> new closure rows as one insert and its dead ones as one delete; a round's subjects are read together, and so are the records of the nodes that are gone. The fan-out limit is per edge, as section 11 says.
+> One at a time, still: people without a node (first), usersets, stars, types with crossing middles, and a subject something reaches.
+> Statements before and after, RUN, the same on both databases but for a few, rows identical (`docs/evidence/tk349-step3a-counts-2026-12-25.json`, 1,000 people, 300 issues; CPU seconds are SQLite's):
+> new issue 31,381 to 464 (6.10 to 0.35 s), its removal 24,626 to 387 (5.01 to 0.30), security level change 6,148 to 248 (1.36 to 0.08) and back 7,577 to 214 (1.53 to 0.08).
+> Widest team join 16,062 to 11,409 (3.87 to 2.96), leave 13,657 to 11,407 (5.02 to 3.02); narrow join 2,512 to 1,791 (0.62 to 0.48), leave 2,149 to 1,789 (0.56 to 0.47): **one person over many objects is what 3a
+> does not batch; 3b does.** One person on one issue 166 to 142 (0.041 to 0.034), off it 142 to 130. PostgreSQL seconds for a new issue: 11.5 to 0.65. For single-person writes there they were too noisy to rank (load up to
+> 13); statements and Python calls fell in each (calls by 8 to 24 percent), and so did the lowest reading. Tests and 37 sabotages: `tests/test_tk349_edge_batches.py`. Lean: no definition changed, `formal/CORRESPONDENCE.md` §7.1. Not built: step 4, then 3b.
+> Found on the way, not fixed: on PostgreSQL every deleted NODE costs a scan of the edge table (RUN, `explain analyze` at 1,146,632 closure rows: 62.8 ms in the check of `zanzibar_edge_subject_id_fkey`, 8.5 ms in
+> `zanzibar_edge_object_id_fkey`), because every index on the edges except the key starts with `store_id`. It is now most of a new issue's removal there (1.2 of 1.6 s) and grows with the store.
+
 ## 1. Problem and answer
 
 When one person joins a team, `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` keeps the person's name only for
