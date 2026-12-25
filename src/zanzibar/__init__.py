@@ -60,6 +60,7 @@ _LAZY = {
     'WriteLockUnsafe': 'zanzibar.graphindex.core',
     'CascadeNotRun': 'zanzibar.graphindex.cascade_mark',
     'InvariantViolation': 'zanzibar.graphindex.invariants',
+    'UndeclaredRead': 'zanzibar.graphindex.overlay',
     # the store
     'StaleRead': 'zanzibar.store.source',
     'ForeignToken': 'zanzibar.store.source',
@@ -100,6 +101,7 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
     from zanzibar.graphindex.cascade_mark import CascadeNotRun
     from zanzibar.graphindex.core import WriteLockUnsafe
     from zanzibar.graphindex.invariants import InvariantViolation
+    from zanzibar.graphindex.overlay import UndeclaredRead
     from zanzibar.graphindex.wildcard import LookupResult
     from zanzibar.schema.compiler import UnprovenExtensionWarning, parse_openfga_schema
     from zanzibar.schema.errors import (AdmissionRejected, ClosureFanoutExceeded,

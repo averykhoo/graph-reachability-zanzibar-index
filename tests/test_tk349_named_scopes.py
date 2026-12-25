@@ -24,13 +24,12 @@ A star parent and a dead userset go to EVERYONE without a witness that needs it:
 there gave no wrong answer in any witness, so only their scope is pinned.
 """
 
-import json
-from types import SimpleNamespace
 
 import pytest
 
 from tests.cascade_world import World, bare, engine_for, record_scopes
 from zanzibar.graphindex.invariants import InvariantViolation
+from zanzibar.graphindex.overlay import Record
 
 SCHEMA = '''model
   schema 1.1
@@ -273,16 +272,14 @@ def treat_a_star_change_as_its_exceptions(proc):
     real = proc._bump
 
     def bump(key, row, stars, neg, upos):
-        old = frozenset() if row is None else frozenset(map(tuple, json.loads(row.stars)))
-        real(key, row, old, neg, upos)
+        real(key, row, row.stars, neg, upos)
     proc._bump = bump
 
 
 def compare_a_residue_with_the_argument(proc):
     real = proc._bump
     proc._bump = lambda key, row, stars, neg, upos: real(
-        key, SimpleNamespace(stars=json.dumps(sorted(stars)), neg=json.dumps(sorted(neg)),
-                             upos=json.dumps(sorted(upos))), stars, neg, upos)
+        key, Record(stars, frozenset(neg), frozenset(upos)), stars, neg, upos)
 
 
 def ignore_the_residue_bumps(proc):

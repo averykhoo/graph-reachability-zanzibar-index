@@ -346,7 +346,7 @@ def test_exhaustive_small_scope(name):
 
     SABOTAGE RECORD for the TK102 shape (2026-10-12c, each mutation restored
     byte-exact from a temp copy and checked with `git diff`; literal output):
-      * S1, the subject: `graphindex/core.py::_add_direct_edge_unsafe_impl`
+      * S1, the subject: `graphindex/core.py::_add_direct_edge_unsafe`
         made to drop the object's descendants when the delta processor adds a
         derived edge (a derived `member` edge then never reaches a `doc#viewer`
         through an EXISTING userset edge) -> `[derived_userset_subject]

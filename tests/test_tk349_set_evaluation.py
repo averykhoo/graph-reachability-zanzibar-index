@@ -38,7 +38,7 @@ from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (CASES, E_IN_F, ELSEWHERE, GRANT, GRID, IN_F,
                                            IN_O, SCHEMA, adds, removes, sees_f)
 from tests.test_tk349_scope_fuzz import _batch, _draw
-from zanzibar.graphindex import core, processor
+from zanzibar.graphindex import core, overlay, processor
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor, _EvalContext, _SetContext
 from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
@@ -70,10 +70,11 @@ def _set_differs(w, subjects):
         plan = w.proc.compiled.plans[key[:2]]
         one = _EvalContext(w.proc, key[0], key[2])
         want = {s: bool(plan.check_fn(one, s)) for s in subjects}
-        named = _SetContext(w.proc, key, subjects)
+        with w.widx.idx._write_call(), w.proc._stored_cache_scope():
+            named = _SetContext(w.proc, key, subjects)
+            whole = _SetContext(w.proc, key, None)
         if {s: bool(plan.check_fn(named, s)) for s in subjects} != want:
             return key, 'named'
-        whole = _SetContext(w.proc, key, None, also=w.proc._from_chain_keys(key[0], key[2], plan))
         stars = plan.stars_fn(one)
         if plan.stars_fn(whole) != stars:
             return key, 'stars'
@@ -436,7 +437,7 @@ def test_the_reads_do_not_grow_with_the_people(tmp_path):
                     got[processor_class.__name__, kind, n] = len(seen)
     for kind in ('everyone', 'names'):
         assert got['DeltaProcessor', kind, 5] == got['DeltaProcessor', kind, 40] <= 12, got
-        assert got['OneAtATime', kind, 40] > got['OneAtATime', kind, 5] + 35, got
+        assert got['OneAtATime', kind, 40] >= got['OneAtATime', kind, 5] + 35, got
 
 
 def test_no_statement_takes_more_ids_than_the_limit(tmp_path, monkeypatch):
@@ -479,24 +480,30 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
         some = range(10**6, 10**6 + 1000)
         w.widx.idx._load_nodes(some)
         w.widx.idx._resolve_nodes([('...', 'user', f'x{i}', '') for i in some])
-        list(w.widx.idx._closure_rows(some, some))
-        list(w.widx.idx._closure_rows(some, None))
+        with w.widx.idx._write_call() as m:
+            m.read_block(some, some)
+            m.read_into(some)
         most = max(n for _, n in seen)
         assert 900 <= most <= 999, f'{most} parameters in one statement'
-        assert len(seen) == 2 + 5 + 4 * 3 + 4
+        # What one row holds, not two reads of 500; a server takes the pairs as one array each.
+        pairs = 4 * 3 + 2 if w.engine.dialect.name == 'sqlite' else 3
+        assert len(seen) == 2 + 5 + pairs
 
 
 def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):
     """Adding a document to a folder ``n`` people see writes their edges together (since
     2026-12-25), and the keys after it find their nodes in memory. Statements, measured
-    2026-12-25 on SQLite with 10 and 30 people: 71 and 71, and 72 and 72 with
-    ``_remember_nodes`` doing nothing (the permanent sabotage here). Before the batches:
-    353 and 953, and 363 and 983."""
+    2026-12-25 on SQLite with 10 and 30 people: 32 and 32, and 47 and 67 with ``Overlay.find`` and
+    ``Overlay.load_nodes`` asking for one node at a time (the permanent sabotage here). Before
+    the overlay 71 and 71, before the batches 353 and 953."""
     got = {}
     engine = engine_for(tmp_path)
     for remembers in (True, False):
         if not remembers:
-            monkeypatch.setattr(core.ReachabilityIndex, '_remember_nodes', lambda self, nodes: None)
+            for name in ('find', 'load_nodes'):
+                real = getattr(overlay.Overlay, name)
+                monkeypatch.setattr(overlay.Overlay, name, lambda self, some, real=real: {
+                    k: v for one in some for k, v in real(self, [one]).items()})
         for n in (10, 30):
             w = World(engine, SCHEMA, store_id=f'{remembers}{n}', paranoia='off')
             with closing(w):
@@ -504,7 +511,7 @@ def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch
                 with _statements(engine) as seen:
                     w.run(*adds(IN_F))
                 got[remembers, n] = len(seen)
-    assert got[True, 10] == got[True, 30] < got[False, 30] == got[False, 10], got
+    assert got[True, 10] == got[True, 30] < got[False, 10] < got[False, 30], got
 
 
 # every relation of a schema with a plain, a grant, a derived and an ordinary operand

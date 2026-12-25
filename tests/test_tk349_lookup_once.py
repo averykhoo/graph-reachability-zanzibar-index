@@ -106,11 +106,11 @@ def statements(engine, on_each=None):
 
 def held(widx):
     """What the shared objects keep: must be nothing outside a write."""
-    return (widx.idx._node_cache, widx._residue_cache, widx._reach,
+    return (widx.idx._node_cache, widx._reach,
             widx._read_processor()._stored_cache, set(widx._derived_read_active))
 
 
-NOTHING = (None, None, None, None, set())
+NOTHING = (None, None, None, set())
 
 
 # --------------------------------------------------------------------------- #

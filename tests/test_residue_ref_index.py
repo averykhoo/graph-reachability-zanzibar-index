@@ -47,6 +47,9 @@ predicted outcomes were WRONG; the corrections are the useful part and are kept.
            AssertionError: bulk build populated 0 reverse-index rows for 6 recorded
            subject id(s) -- the offline path does not maintain the index
 
+  (S2) (S3) are of the time when ``_sync_residue_refs`` did this; it is the second half of
+  ``Overlay._send_records`` now.
+
   (S2) drop the delete half of ``_sync_residue_refs`` (keep only the inserts) -- the
        "an index only ever grows" refactor:
            2 failed, 9 passed in 1.40s
@@ -263,7 +266,7 @@ def test_index_matches_the_authoritative_json():
 def test_index_shrinks_when_a_recording_is_dropped():
     """SABOTAGE (S2) MADE PERMANENT -- the "an index only ever grows" refactor.
 
-    Dropping the delete half of ``_sync_residue_refs`` leaves stale rows that keep a
+    Dropping ``drop`` in ``Overlay._send_records`` leaves stale rows that keep a
     released node pinned alive forever. Removing the chain grant drops ``group:g1#member``
     from both residues, so the index MUST shrink; the invariant then catches any
     residual disagreement."""
@@ -291,7 +294,7 @@ def test_residue_emptied_in_one_step_takes_its_index_rows_with_it():
     """The ONE ordering that catches sabotage (S3), and the reason this test exists
     separately from the teardown below.
 
-    ``_sync_residue_refs`` is skipped only on the residue-DELETE branch, so an orphan
+    The reverse index is skipped only on the residue-DELETE branch, so an orphan
     is observable *only* when a residue goes from ref-bearing straight to fully empty
     in a single reconcile. Any ordering that empties ``neg``/``upos`` while ``stars``
     is still present clears the index on the way through the UPDATE branch and leaves
@@ -386,7 +389,7 @@ def test_a_stale_index_row_is_caught():
 
 def test_orphaned_index_rows_are_caught():
     """SABOTAGE (S3) MADE PERMANENT: index rows for an object with NO residue row --
-    what skipping ``_sync_residue_refs`` on the residue-delete branch leaves behind."""
+    what skipping the reverse index on the residue-delete branch leaves behind."""
     g = _Harness().seed()
     try:
         rows = g.session.exec(

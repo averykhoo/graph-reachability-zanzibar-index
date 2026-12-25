@@ -69,7 +69,9 @@ src/zanzibar/schema/     shared schema layer (a package; __init__ re-exports the
   reports.py             w4_fragment_report / graph_admission_report (opt-in)
 src/zanzibar/graphindex/
   core.py                ReachabilityIndex: ref-counted closure, cycle pre-check,
-                         _lock_store writer serialization, outbox emission (_emit)
+                         _lock_store writer serialization
+  overlay.py             Overlay: the rows of one write call, worked out in memory and sent
+                         to the database once (edges, nodes, residues, outbox rows, names)
   wildcard.py            WildcardIndex facade: bridges, ≤4-probe check (one SQL stmt),
                          derived read path (edge + residue), lookups
   processor.py           DeltaProcessor: stratified IVM cascade for boolean relations
@@ -82,7 +84,6 @@ src/zanzibar/graphindex/
   closure_stream.py      ClosureBuilder: the whole closure from the tuples, object by
                          object, with set operations (no SQL)
   bulk_build.py          build_index's bulk path: feeds ClosureBuilder and writes the rows
-  multiset.py            MultiSet (Counter refusing negative counts), from legacy v1
 src/zanzibar/setengine/
   engine.py              SetEngine: interner (ref-counted, recycled int32 ids),
                          NodeSets, check/expand/lookup, rebuild() from RelationTuple
@@ -126,7 +127,7 @@ old names on purpose. There are no compatibility shims: the old names do not imp
 | `zanzibar_utils_v1.py` / `zanzibar_utils_v1` | `src/zanzibar/schema/` / `zanzibar.schema` (split into submodules, see the map above) |
 | `index_v4/` / `index_v4` | `src/zanzibar/graphindex/` / `zanzibar.graphindex` |
 | `setengine/`, `connectedstore/` | `src/zanzibar/setengine/`, `src/zanzibar/connectedstore/` |
-| `legacy/` (v1-v3 indexes) | deleted; `MultiSet` -> `zanzibar.graphindex.multiset` |
+| `legacy/` (v1-v3 indexes) | deleted; `MultiSet` -> `zanzibar.graphindex.multiset`, itself deleted 2026-12-25 |
 | `StoreV4` / `NodeV4` / `EdgeV4` (table `store_v4` / `node_v4` / `edge_v4`) | `Store` / `Node` / `Edge` (`store` / `node` / `edge`) |
 | `ResidueV1` / `ResidueRefV1` (`residue_v1` / `residue_ref_v1`) | `Residue` / `ResidueRef` (`residue` / `residue_ref`) |
 | `DeltaOutboxV1` (`delta_outbox_v1`) | `DeltaOutbox` (`delta_outbox`) |

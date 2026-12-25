@@ -8,8 +8,8 @@ Until this module, nothing asserted it in either direction: nothing showed that 
 replica needs the rows, and nothing showed that a replica fed them ends up right.
 Measurements and reasoning: ``docs/tk79-outbox-replica-2026-10-12.md``.
 
-THE REPLICA. ``core.py::ReachabilityIndex._emit`` fires ADDED when an ``Edge`` row is
-created and REMOVED when one is deleted, so the drained stream is an exact changelog of
+THE REPLICA. ``overlay.py::Overlay._set`` notes ADDED when a pair starts to
+be reachable and REMOVED when it stops, so the drained stream is an exact changelog of
 the ``(subject_id, object_id)`` pair set. ``drain_deltas`` renders node IDS only, so the
 replica here is an id-keyed set. It applies the stream strictly: an ADDED for a present
 pair, or a REMOVED for an absent one, is an unbalanced stream and fails.
@@ -281,7 +281,7 @@ def test_subject_gc_strip_arm_rows_reach_the_replica():
     proc = DeltaProcessor(widx, rs.compiled)
     sid = widx.idx.store_id
     try:
-        windows = _instrument_sync_from(widx, session, sid, '_gc_subject_node')
+        windows = _instrument_sync_from(widx, session, sid, '_gc_subject_node_locked')
         replica = _Replica()
         grid = [(sp, st, sn, rel, ot, on)
                 for (sp, st, sn) in (('...', 'user', 'u1'), ('member', 'folder', 'f1'))

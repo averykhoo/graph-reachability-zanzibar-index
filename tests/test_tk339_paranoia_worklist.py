@@ -10,7 +10,7 @@ schema (derived relations) also owes an outbox row for every net closure flip
 (``require_rows``, message ``delta-scoped: closure flip not in the outbox``).
 
 Emission stays on in production code; a test that needs it off stubs
-``ReachabilityIndex._flush_outbox`` (and clears the buffer, as the real one does).
+``Overlay._send_flips`` (and clears the list, as the real one does).
 
 Not covered, said here on purpose: plan sabotage S8 (the completeness clause reads the
 index flag instead of the schema) does not apply, because no index flag exists yet
@@ -71,6 +71,7 @@ import zanzibar.store.build as store_build
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import InvariantViolation, install_paranoia
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
+from zanzibar.graphindex.overlay import Overlay, _before_statement
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark, prune_outbox
 from zanzibar.schema import parse_openfga_schema
@@ -139,8 +140,8 @@ def _id(widx, key) -> int:
 def _no_emission(monkeypatch) -> None:
     """Stub the outbox flush: the write path stays whole, no flip reaches the outbox."""
     def stub(self):
-        self._outbox_buffer = []
-    monkeypatch.setattr(ReachabilityIndex, '_flush_outbox', stub)
+        self.flips.clear()
+    monkeypatch.setattr(Overlay, '_send_flips', stub)
 
 
 def _n_edges(session) -> int:
@@ -476,17 +477,21 @@ def test_a_core_write_to_edge_sets_verify_all(kind):
 
 
 def test_the_listener_is_absent_at_the_residue_tier():
-    """``residue`` pays nothing per query: no ``do_orm_execute`` listener, no recording.
+    """``residue`` pays nothing per query: no ``do_orm_execute`` listener of the guard's, no
+    recording (the one of ``overlay.py`` is on every session that writes an index).
     Raising into the full tier attaches it and sets ``verify_all`` once."""
     session, widx, guard, si = _make(paranoia='residue')
-    assert len(session.dispatch.do_orm_execute) == 0
+
+    def listeners():
+        return [f for f in session.dispatch.do_orm_execute if f is not _before_statement]
+    assert not listeners()
     _populate(widx)
     session.flush()
     assert guard.touched == {} and _n_edges(session) > 0
     _commit(session)
-    assert not guard.verify_all
+    assert not guard.verify_all and not listeners()
     install_paranoia(session, 'test', si, level='full')
-    assert len(session.dispatch.do_orm_execute) == 1 and guard.verify_all
+    assert len(listeners()) == 1 and guard.verify_all
     _commit(session)
     assert not guard.verify_all
     session.close()

@@ -65,6 +65,7 @@ from zanzibar.store import build_index, save_schema  # noqa: E402
 from zanzibar.store.models import TupleLog  # noqa: E402
 from zanzibar.graphindex.core import ReachabilityIndex  # noqa: E402
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node  # noqa: E402
+from zanzibar.graphindex.overlay import Overlay  # noqa: E402
 from zanzibar.setengine.models import RelationTuple  # noqa: E402
 
 from zanzibar.store import Store as _StoreClass  # noqa: E402
@@ -242,11 +243,11 @@ def instrument(cs, session: Session, ph: Phases):
     undo.append(ph.wrap(session, 'exec', 'sql_exec_s'))
     undo.append(ph.wrap(_store_mod, 'advance_index', 'apply_s'))
     # index layer (class attributes)
-    undo.append(ph.wrap(ReachabilityIndex, '_add_direct_edge_unsafe_impl', 'expand_s'))
-    undo.append(ph.wrap(ReachabilityIndex, '_add_indirect_edges_batch_unsafe', 'batch_s'))
+    undo.append(ph.wrap(ReachabilityIndex, '_add_direct_edge_unsafe', 'expand_s'))
+    undo.append(ph.wrap(Overlay, 'change_block', 'batch_s'))
     if hasattr(ReachabilityIndex, '_closure_region_counts'):  # TK158
         undo.append(ph.wrap(ReachabilityIndex, '_closure_region_counts', 'region_count_s'))
-    undo.append(ph.wrap(ReachabilityIndex, '_flush_outbox', 'outbox_insert_s'))
+    undo.append(ph.wrap(Overlay, '_send_flips', 'outbox_insert_s'))
     # ORM flush (the INSERT/DELETE of the closure rows) via session events
     st = {}
 

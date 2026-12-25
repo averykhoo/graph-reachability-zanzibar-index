@@ -27,7 +27,6 @@ from sqlmodel import Session, select
 from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import WildcardIndex
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar.schema import (Entity, IndexResourceLimit, RelationalTriple,
@@ -84,11 +83,29 @@ def _attach_failing_row(exc: BaseException, row: TupleLog) -> None:
                      f'{render_log_row(row)}')
 
 
-def _apply_row(row: TupleLog, widx: WildcardIndex, ruleset: RuleSet) -> None:
-    """Route one log row through the rewrite fan-out into the index."""
+NodeEnd = tuple[str, str, str]                  # (predicate, type, name)
+
+
+def _corrupt(row: TupleLog, why: ValueError) -> InvariantViolation:
+    return InvariantViolation(
+        f'log row {row.id} ({render_log_row(row)}) was rejected by the index -- the log is '
+        f'admission-validated, so this is corruption or a validity-parity bug: {why}')
+
+
+def _routed(row: TupleLog, ruleset: RuleSet) -> list[tuple[NodeEnd, NodeEnd]]:
+    """The ``(subject, object)`` pairs one log row stands for, after the rewrite fan-out."""
     sp = Ellipsis if row.subject_predicate == '...' else row.subject_predicate
     triple = RelationalTriple(Entity(row.subject_type, row.subject_name), row.relation,
                               Entity(row.object_type, row.object_name), sp)
+    try:
+        return [((_norm(d.subject_predicate), d.subject.type, d.subject.name),
+                 (d.relation, d.object.type, d.object.name)) for d in ruleset.apply(triple)]
+    except ValueError as e:
+        raise _corrupt(row, e) from e
+
+
+def _apply_row(row: TupleLog, ends: list[tuple[NodeEnd, NodeEnd]], widx: WildcardIndex) -> None:
+    """Write the pairs of one log row (``_routed``) into the index."""
     # Trusted graph-write fast path (perf N9): the raw tuple was charset-validated at
     # admission (spec §2.4) and ``ruleset.apply`` only rewrites the relation to a
     # compiler-generated leaf predicate ``<rel>.<idx>`` (charset-valid by construction),
@@ -97,9 +114,8 @@ def _apply_row(row: TupleLog, widx: WildcardIndex, ruleset: RuleSet) -> None:
     # (derived-exclusivity assert, cycle handling) is unchanged.
     fn = widx._add_tuple_trusted if row.op == 'ADD' else widx._remove_tuple_trusted
     try:
-        for d in ruleset.apply(triple):
-            fn(_norm(d.subject_predicate), d.subject.type, d.subject.name,
-               d.relation, d.object.type, d.object.name)
+        for (sp, st, sn), (relation, ot, on) in ends:
+            fn(sp, st, sn, relation, ot, on)
     except IndexResourceLimit:
         # NOT corruption, and the one refusal FAMILY that must escape the promotion
         # below: `ClosureFanoutExceeded` (ZT-P1-6a) and `PathCountExceeded` (TK111).
@@ -116,10 +132,7 @@ def _apply_row(row: TupleLog, widx: WildcardIndex, ruleset: RuleSet) -> None:
         # rather than a stale ALLOW.
         raise
     except ValueError as e:
-        raise InvariantViolation(
-            f'log row {row.id} ({render_log_row(row)}) was rejected by the index -- the log is '
-            f'admission-validated, so this is corruption or a validity-parity bug: {e}'
-        ) from e
+        raise _corrupt(row, e) from e
 
 
 class MissingDeltaProcessor(ZanzibarError, ValueError):
@@ -205,7 +218,7 @@ def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
     # retry-on-busy provide the same serialization (the cursor is re-read fresh on
     # retry).
     widx.idx._lock_store()
-    session.refresh(cursor)
+    session.refresh(cursor)       # before the write call, which wants no statement of others
 
     # cast: persisted TupleLog rows always carry their primary key
     if rows_hint and cursor.applied_log_id == cast(int, rows_hint[0].id) - 1 and all(
@@ -216,21 +229,27 @@ def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
         rows = log_rows(session, cursor.source_store_id, cursor.applied_log_id, limit=batch)
     if not rows:
         return 0
-    # The cascade replays the outbox rows these applies write (id > wm), so the
-    # watermark must be captured BEFORE the apply loop. Only the delta processor
-    # consumes it -- pure-union stores (proc is None) never cascade, so skip the
-    # SELECT entirely for them.
-    wm = outbox_watermark(session, widx.idx.store_id) if proc is not None else None
-    # Per-batch node-resolution cache (perf N15) spanning the apply loop AND the
-    # synchronous cascade of this one batch: the same subject/object/bridge/leaf nodes
-    # are re-resolved across the batch's rewrite fan-out and the cascade. The scope is
-    # reentrant, so ``proc.run_cascade`` shares this outer cache instead of installing
-    # its own. It is torn down before the CALLER commits, so no entry survives a
-    # commit/rollback (advance_index never commits; exactly-once is the caller's, §2.6).
-    with widx.idx._node_cache_scope():
+    # One write call for the whole batch AND its cascade: what they read and change stays in
+    # memory, and goes to the database together when it ends (``graphindex/overlay.py``). It is
+    # over before the CALLER commits (advance_index never commits; exactly-once is the
+    # caller's, §2.6).
+    with widx.idx._write_call() as m:
+        # The cascade replays the flips these applies make, so the watermark must be captured
+        # BEFORE the apply loop. Only the delta processor consumes it -- pure-union stores
+        # (proc is None) never cascade, so skip the SELECT entirely for them.
+        wm = m.watermark() if proc is not None else None
+        routed = []
         for row in rows:
             try:
-                _apply_row(row, widx, ruleset)
+                routed.append(_routed(row, ruleset))
+            except Exception as e:
+                _attach_failing_row(e, row)
+                raise
+        widx._prepare_tuples(m, [(row.op == 'ADD', s, o) for row, ends in zip(
+            rows, routed, strict=True) for s, o in ends])
+        for row, ends in zip(rows, routed, strict=True):
+            try:
+                _apply_row(row, ends, widx)
             except Exception as e:
                 _attach_failing_row(e, row)    # TK123 item 13
                 raise

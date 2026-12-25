@@ -4,7 +4,7 @@ Before TK158 a refused grant through a 1M-member group cost 78.89 s and 3,827 MB
 SQLite (2026-10-22; ``docs/tk158-cheap-fanout-refusal-2026-10-22.md`` sec 1d), for two
 reasons this module pins away:
 
-  * D1 -- ``ReachabilityIndex._add_direct_edge_unsafe_impl`` loaded the whole closure
+  * D1 -- ``ReachabilityIndex._add_direct_edge_unsafe`` loaded the whole closure
     region (A = ancestors of the subject, D = descendants of the object) as ORM ``Edge``
     rows BEFORE counting it. It now takes two indexed ``count(*)`` queries
     (``_closure_region_counts``) and refuses before loading anything. The counts must be
@@ -77,6 +77,8 @@ Instrument control: each test was run green on the unmutated tree first, and eac
 mutant's anchor was asserted to match exactly once before applying it.
 """
 
+from collections import Counter
+
 import pytest
 from sqlalchemy import event, text
 from sqlmodel import Session, func, select
@@ -86,7 +88,6 @@ from tests.dbengine import shared_engine
 from zanzibar.graphindex import ReachabilityIndex, IndexStore
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
-from zanzibar.graphindex.multiset import MultiSet
 import zanzibar.graphindex.core as core
 from zanzibar.schema import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.setengine.engine import SetEngine
@@ -368,10 +369,37 @@ def test_refusal_loads_no_region_rows(tmp_path):
 # 4. The counts equal what the old code loaded
 # --------------------------------------------------------------------------- #
 
+class MultiSet(Counter):
+    """The class the old code counted with (``graphindex/multiset.py`` until 2026-12-25)."""
+
+    def __setitem__(self, key, value):
+        if not isinstance(value, int):
+            raise TypeError(f'value {value} is not an integer')
+        if value < 0:
+            raise ValueError(f'value {value} is negative')
+        if value == 0:
+            super().__delitem__(key)
+        else:
+            super().__setitem__(key, value)
+
+    def __add__(self, other):
+        out = self.copy()
+        out += other  # error if adding negative counts, instead of ignoring
+        return out
+
+    def __sub__(self, other):
+        out = self.copy()
+        out -= other  # error if subtracting larger counts, instead of ignoring
+        return out
+
+    def __neg__(self):
+        raise ValueError('cannot negate')
+
+
 def _old_lengths(idx, s, o):
     """The pre-TK158 accounting, verbatim: load A and D as rows into ``MultiSet``s keyed
-    by node id with value ``indirect_edge_count`` (as ``_add_direct_edge_unsafe_impl``
-    does), take len(). A MultiSet DROPS a zero-valued key, so this differs from
+    by node id with value ``indirect_edge_count`` (as ``_add_direct_edge_unsafe``
+    did), take len(). A MultiSet DROPS a zero-valued key, so this differs from
     ``count(*)`` exactly on a zero-count (I1-violating) row -- test 8 pins that case;
     a set of row keys would equal ``count(*)`` by the unique constraint and could not
     see it (TK158 FIX, 2026-10-22)."""
@@ -544,14 +572,15 @@ def test_over_cap_cycle_is_reported_as_a_cycle(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# 8. The runtime count==load guard fires on a zero-count (I1-violating) row
+# 8. The runtime guard fires on a zero-count (I1-violating) row
 # --------------------------------------------------------------------------- #
 
 def test_count_load_mismatch_guard_fires_on_a_zero_count_row(tmp_path):
     """``count(*)`` counts a zero-count ``Edge`` row the loaded ``MultiSet`` drops, so
     on an (already corrupt, I1-violating) store the two disagree. An ADMITTED capped add
-    must then refuse with the mismatch ``InvariantViolation`` instead of expanding on a
-    region its admission arithmetic did not see. Also the instrument control for
+    must then refuse with an ``InvariantViolation`` instead of expanding on a region its
+    admission arithmetic did not see. Since 2026-12-25 the row itself is refused where it is
+    read (``Overlay._add``), before the two are compared. Also the instrument control for
     ``_old_lengths``: it must SEE the difference (a set of row keys would not)."""
     engine, session, idx = _bare_index(tmp_path, 'zero.db')
     try:
@@ -566,7 +595,7 @@ def test_count_load_mismatch_guard_fires_on_a_zero_count_row(tmp_path):
         assert idx._closure_region_counts(g, -1) == (2, 0)
         assert _old_lengths(idx, g, -1) == (1, 0)
         idx.max_closure_fanout = 10_000
-        with pytest.raises(InvariantViolation, match='closure region count mismatch'):
+        with pytest.raises(InvariantViolation, match='a zero-count closure row is stored'):
             idx.add_edge('member', 'group', 'g', 'viewer', 'doc', 'd')
     finally:
         session.rollback()

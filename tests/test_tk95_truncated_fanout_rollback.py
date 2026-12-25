@@ -64,7 +64,7 @@ P = the production arm; every expected red was written down BEFORE the run::
     M0  CONTROL: pytest.raises(exc) -> pytest.raises(KeyError)      P x3 red        (named)
     M1  parity.py::_GraphSide.apply  rollback() -> commit()         G x2 red
     M2  parity.py::_GraphSide.apply  rollback() -> pass             G x2 red
-    M3  core.py::_node_cache_scope   teardown on success only       P x3 red
+    M3  overlay.py::write_call       teardown on success only       P x3 red
     M4  core.py::_add_direct_edge_unsafe  outbox-buffer reset gone  INERT, 5 passed
     M5  apply.py::advance_index      session.commit() per row       P x3 red
     M6  apply.py::_apply_row         skip a refused leaf, continue  P[self-loop], P[two-cycle]
@@ -74,8 +74,8 @@ P = the production arm; every expected red was written down BEFORE the run::
 
 M4 is INERT for a reason READ in the source, not a hole in this module: on the add path
 every refusal (both cycle checks in ``core.py::_add_edge_locked``, and the cap in
-``_add_direct_edge_unsafe_impl``, whose comment says so) raises BEFORE the first
-``_emit``, so the buffer that guard clears is always empty when a refusal lands. The guard
+``_add_direct_edge_unsafe``, whose comment says so) raises BEFORE the first
+flip is noted, so the buffer that guard clears is always empty when a refusal lands. The guard
 protects against a FAULT mid-expansion, which no refusal reaches. M6 leaves ``cap-fanout``
 green because the mutant re-raises ``ClosureFanoutExceeded`` exactly as ``_apply_row``
 does. M8 staying green says the clause is not needed on THIS fixture; M9 says it can fire.
@@ -158,7 +158,8 @@ def _natural_fanout(raw) -> list:
 
 class _Forced:
     """Force ``ruleset.apply`` to yield ``order`` for the refused triple (and only it),
-    and record, per ``add`` call, the store as it stood when that call was entered."""
+    and record, per ``add`` call, the store as it stood when that call was entered. Rows that
+    wait in an open write call are sent first, so the rollback has them to undo."""
 
     def __init__(self, ruleset, widx_owner, add_attr, session, refused, order):
         self.ruleset, self.owner, self.attr = ruleset, widx_owner, add_attr
@@ -180,6 +181,8 @@ class _Forced:
         real_add = getattr(self.owner, self.attr)
 
         def add(*a, **k):
+            for m in self.session.info.get('zanzibar_overlays', {}).values():
+                m.send()
             self.entered.append(_dump(self.session))
             try:
                 return real_add(*a, **k)
@@ -310,7 +313,7 @@ def test_advance_index_batch_rollback_is_order_independent(case, stored, refused
                 with pytest.raises(exc):
                     advance_index(session, cursor, widx, rs, None)
             session.rollback()
-            assert widx.idx._node_cache is None, 'the N15 batch cache survived the failure'
+            assert not session.info.get('zanzibar_overlays'), 'the overlay survived the failure'
             assert _dump(session) == before, (
                 f'{case}: the failed batch left a trace; order={order}, raised at '
                 f'position {f.raised_at}')

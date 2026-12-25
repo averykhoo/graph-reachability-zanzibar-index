@@ -707,8 +707,7 @@ class Store:
         """Put everything this object holds in memory back to what is stored."""
         # Scopes whose ``finally`` a second interrupt can skip.
         widx, idx = self.widx, self.widx.idx
-        idx._node_cache = widx._residue_cache = None
-        idx._outbox_buffer = []
+        self.session.info.pop('zanzibar_overlays', None)
         idx._fanout_cap_suspended.on = False
         idx._writing_derived_flag.on = widx.processor_writes = False
         if self.proc is not None:

@@ -732,7 +732,7 @@ _OTHER_OVERRIDES: dict[str, dict[tuple[str, int], dict]] = {
         },
     },
     "graphindex/wildcard.py": {
-        ("remove_node", 0): {
+        ("_remove_node_locked", 0): {
             "fingerprint": "e71fe02920e2",
             "what": ["Removing a node whose type and relation the schema's rewrites copy "
                      "tuples to or from -- on ``define viewer: editor``, removing "

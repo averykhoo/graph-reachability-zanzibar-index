@@ -198,7 +198,7 @@ class ResidueRef(SQLModel, table=True):
         # single-column index is added, per the N5 audit 2026-07-14 house rule.
         UniqueConstraint('store_id', 'subject_node_id', 'object_node_id',
                          name='zanzibar_residue_ref_unique'),
-        # Object-keyed maintenance (`_sync_residue_refs` rewrites one residue's rows)
+        # Object-keyed maintenance (`Overlay._send_records` rewrites one residue's rows)
         # filters `(store_id, object_node_id)`, which the unique constraint's prefix
         # cannot serve -- same shape as `ix_zanzibar_edge_store_object` above.
         Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id'),
@@ -221,7 +221,7 @@ class IndexEntity(SQLModel, table=True):
     never write or delete.
     """
     # Provenance: docs/roaring-build-plan-2026-12-23.md stage G1 (the map contract is
-    # bitmap_lookup.py::IdMapTable's); written by core.py::ReachabilityIndex._name_entity and
+    # bitmap_lookup.py::IdMapTable's); written by overlay.py::Overlay._name_entities and
     # id_map.py, nothing else.
     __tablename__ = "zanzibar_index_entity"
     __table_args__ = (

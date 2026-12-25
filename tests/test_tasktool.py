@@ -456,9 +456,13 @@ def sync_tree(name, board=SYNC_BOARD):
 # never skips; gate.yml fetches full history.
 LEGACY_CORPUS_REV = '4826a0151b59a390157208c2ba5bd50c7a479c64'
 _LEGACY = []
-# Files that corpus points at and that have left the repo since: its copies get the file of that day,
-# because a pointer that was right on its day is not what these tests are about.
-GONE_SINCE = ('src/zanzibar/graphindex/bulk_backfill.py',)     # TK-28, 2026-12-25
+# What that corpus points at is resolved against TODAY's source. A file or a function that has gone
+# since would read as a rotten pointer, and a pointer that was right on its day is not what these
+# tests are about. So a copy gets a gone file as it was on that day:
+GONE_FILES = ('src/zanzibar/graphindex/bulk_backfill.py',)     # TK-28, 2026-12-25
+# and for a gone function the name of the one that does its work now:
+GONE_NAMES = {b'ReachabilityIndex._add_direct_edge_unsafe_impl': b'ReachabilityIndex._add_direct_edge_unsafe',
+              b'ReachabilityIndex._add_db_edges_unsafe': b'ReachabilityIndex._add_direct_edge_unsafe'}
 
 
 def _legacy_corpus():
@@ -478,6 +482,10 @@ def _legacy_corpus():
             size = int(head[2])
             blobs[path.decode('utf-8')] = out[nl + 1:nl + 1 + size]
             i = nl + 1 + size + 1
+        for old, new in GONE_NAMES.items():
+            hit = [k for k, b in blobs.items() if old in b]
+            assert hit, 'no record names %r any more' % old
+            blobs.update((k, blobs[k].replace(old, new)) for k in hit)
         assert len(blobs) > 300 and 'HANDOFF.md' in blobs, sorted(blobs)[:5]
         _LEGACY.append(blobs)
     return _LEGACY[0]
@@ -496,7 +504,7 @@ def live_copy(name):
             os.makedirs(os.path.dirname(dest))
         with io.open(dest, 'wb') as fh:
             fh.write(data)
-    for rel in GONE_SINCE:
+    for rel in GONE_FILES:
         assert not os.path.exists(os.path.join(LIVE_TREE, *rel.split('/'))), rel + ' is back'
         then = subprocess.run(['git', '-C', LIVE_TREE, 'show', LEGACY_CORPUS_REV + ':' + rel],
                               capture_output=True, check=True).stdout

@@ -962,9 +962,9 @@ class ParanoiaGuard:
 
     NOT seen: ``Edge`` writes through ``session.connection()``, ``text()``,
     ``bulk_save_objects`` or the other ``Session.bulk_*`` calls, and an ORM UPDATE of an ``Edge``
-    (``sess.dirty``). The package makes two of these: a bulk build loads its rows through the
-    connection and says so (``note_bulk_load``), and an ORM update changes counts only, which
-    moves no pair.
+    (``sess.dirty``). The package writes through the connection in two places, and
+    each says what it wrote: a write call when it sends its rows (``note_edge_flips``,
+    ``note_node_writes``) and a bulk build (``note_bulk_load``).
 
     Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
     not then this transaction's flips: pruning the outbox inside the writing transaction; installing a
@@ -1194,6 +1194,23 @@ def note_bulk_load(session: Session, store_id: str) -> None:
     if guard is not None and guard.level != PARANOIA_OFF:
         guard.i14_types |= guard._crossable_types()
         guard.verify_all = True
+
+
+def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node], *,
+                     made: bool = False) -> None:
+    """Tell the store's guard, if there is one, which nodes a statement just updated, or
+    ``made``, as a flush of ``Node`` objects does by itself: the entity of a concrete one is
+    checked at the commit (I14), and the whole type of a new wildcard one. The count of a
+    wildcard node moves with every bridge and is not a touch."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and guard.level != PARANOIA_OFF:
+        types = guard._crossable_types()
+        for n in nodes:
+            if n.type in types:
+                if n.wildcard == '':
+                    guard.i14_entities.add((n.type, n.name))
+                elif made:
+                    guard.i14_types.add(n.type)
 
 
 class _violations_tagged:

@@ -213,7 +213,7 @@ def test_reg14_cheap_path_self_heals_a_missing_userset_node():
     node (``tests/test_reg_tk80_remove_node_residue.py``). What remains able to create
     it is a DIRECT ``ReachabilityIndex.remove_node`` call below the facade -- which no
     shipped caller makes, and which this test reaches by an even shorter route
-    (``idx._evict_node`` + ``session.delete``), so the heal below is still the second
+    (``session.delete``), so the heal below is still the second
     barrier and not dead code."""
     g = _Harness(REG14_SCHEMA, paranoia=False)
     try:
@@ -225,7 +225,6 @@ def test_reg14_cheap_path_self_heals_a_missing_userset_node():
         assert ('doc', 'a', 'y') in set(g.proc._keys_referencing(nid))
 
         # Forcibly drop the node, leaving both residues holding a now-dead id.
-        g.widx.idx._evict_node(chain_node)
         g.session.delete(chain_node)
         g.session.flush()
         assert g.dangling_residue_ids(), 'setup: the id must be dangling before the heal'

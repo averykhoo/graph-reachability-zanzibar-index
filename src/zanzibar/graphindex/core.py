@@ -6,28 +6,26 @@ import threading
 import time
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from enum import Enum
 from types import EllipsisType
-from typing import Any, Final, NoReturn, Protocol, cast
-from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, event, func, insert,
-                        literal, literal_column, select as sa_select, tuple_, update)
+from typing import Any, NoReturn, Protocol, cast
+from sqlalchemy import (ARRAY, ColumnElement, CursorResult, Engine, Row, Table, any_, bindparam,
+                        cast as cast_to, column, delete, event, func, insert, literal_column,
+                        select as sa_select, true, tuple_, update)
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import SessionTransaction
-from sqlalchemy.orm.attributes import set_committed_value
-from sqlalchemy.orm.util import identity_key
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
-from zanzibar.graphindex.multiset import MultiSet
 from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                PathCountExceeded,
                                validate_store_id,
                                validate_write_identifiers,
                                validate_node_identifiers)
-from .invariants import InvariantViolation, note_edge_flips
+from .invariants import InvariantViolation
 from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
                      ResidueRef)
+from .overlay import Overlay, opened, write_call
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
@@ -43,20 +41,6 @@ _log = logging.getLogger(__name__)
 # subclass, which therefore never enters a ``ValueError`` handler at all). Both
 # ``AdmissionRejected`` and ``WriteLockUnsafe`` derive from ``ZanzibarError``;
 # ``InvariantViolation`` deliberately does not.
-
-# Per-batch node-resolution cache sentinels (perf N15). ``_UNCACHED`` distinguishes
-# "key absent from the cache" (do the DB lookup) from ``_MISSING`` ("known-absent this
-# batch" -- a negative cache entry). Both are private module singletons, members of a
-# one-off enum only so the checker can narrow ``entry is _MISSING`` (TK182); they are
-# compared by identity exactly as the former bare ``object()`` sentinels were.
-class _CacheSentinel(Enum):
-    UNCACHED = 'uncached'
-    MISSING = 'missing'
-
-
-_UNCACHED: Final = _CacheSentinel.UNCACHED
-_MISSING: Final = _CacheSentinel.MISSING
-
 
 _FOLLOWS_SAVEPOINTS = 'zanzibar_follows_savepoints'     # ``session.info`` key: listener installed
 _ROW_CLASSES = (Node, Edge, Residue, ResidueRef, IndexEntity, DeltaOutbox)
@@ -88,9 +72,6 @@ def _forget_undone_values(session: Session, previous: SessionTransaction) -> Non
 # id and the rest of the statement that stays under 999, SQLite's oldest parameter limit.
 IDS_PER_STATEMENT = 900
 
-# At most about this many closure rows of one batch of edges are held in memory at a time.
-EDGE_ROWS_PER_BATCH = 20_000
-
 
 class _HasRowId(Protocol):
     @property
@@ -107,6 +88,137 @@ def persisted_id(row: _HasRowId) -> int:
     the id is always set where this is called."""
     # TK182 (mypy in the gate): replaces ~70 ``.id`` reads typed ``int | None``.
     return cast(int, row.id)
+
+
+# --------------------------------------------------------------------------- #
+# One statement for many rows. SQLite takes the ids as an ``IN`` list and the rows as an
+# ``executemany``; PostgreSQL takes both as arrays, in one round trip.
+# --------------------------------------------------------------------------- #
+
+def _arrays(columns: Sequence[ColumnElement], rows: Sequence[Sequence[Any]]):
+    """``rows`` as a table for PostgreSQL, one array for each of ``columns``, in their order."""
+    names = [f'c{i}' for i in range(len(columns))]
+    return func.unnest(*(cast_to(list(values), ARRAY(c.type)) for c, values in zip(
+        columns, zip(*rows, strict=True), strict=True))).table_valued(
+            *(column(n, c.type) for n, c in zip(names, columns, strict=True)),
+            with_ordinality='place', name='given', joins_implicitly=True).render_derived()
+
+
+def rows_by_id(session: Session, columns: Sequence[Any], key: ColumnElement,
+               ids: Sequence[int], *where: Any, limit: int | None = None,
+               group: bool = False) -> list[Row]:
+    """``columns`` of every row whose ``key`` is one of ``ids`` and that meets ``where``, at
+    most ``limit`` of them; ``group``: one row for each value of ``key``, for aggregates."""
+    if not ids:
+        return []
+    conn, query = session.connection(), sa_select(*columns).where(*where)
+    if group:
+        query = query.group_by(key)
+    if not is_sqlite(session):
+        # One index probe for each id: given a list, the planner reads the whole table when it
+        # expects many rows for each id (docs/tk349-seam-in-src-2026-12-25.md).
+        given = _arrays([key], [(i,) for i in ids])
+        one = query.where(key == given.c.c0).offset(0).lateral('found')
+        return list(conn.execute(sa_select(one).select_from(given.join(one, true()))
+                                 .limit(limit)))
+    out: list[Row] = []
+    for i in range(0, len(ids), IDS_PER_STATEMENT):
+        left = None if limit is None else limit - len(out)
+        if left == 0:
+            break
+        out += conn.execute(query.where(key.in_(ids[i:i + IDS_PER_STATEMENT])).limit(left))
+    return out
+
+
+def rows_of_block(session: Session, columns: Sequence[Any], one: ColumnElement,
+                  other: ColumnElement, ones: Sequence[int], others: Sequence[int],
+                  *where: Any) -> Iterator[Row]:
+    """``columns`` of every row whose ``one`` is in ``ones`` and whose ``other`` in ``others``."""
+    conn, query = session.connection(), sa_select(*columns).where(*where)
+    if not is_sqlite(session):
+        yield from conn.execute(query.where(
+            one == any_(cast_to(list(ones), ARRAY(one.type))),
+            other == any_(cast_to(list(others), ARRAY(other.type)))))
+        return
+    size = IDS_PER_STATEMENT // 2
+    for i in range(0, len(ones), size):
+        for j in range(0, len(others), size):
+            yield from conn.execute(query.where(one.in_(ones[i:i + size]),
+                                                other.in_(others[j:j + size])))
+
+
+def insert_rows(session: Session, table: Table, names: Sequence[str],
+                rows: Sequence[tuple]) -> None:
+    """Insert ``rows``, the values of the columns ``names``; ids go up in their order."""
+    if not rows:
+        return
+    if is_sqlite(session):
+        session.connection().execute(insert(table), [dict(zip(names, r, strict=True))
+                                                     for r in rows])
+        return
+    given = _arrays([table.c[n] for n in names], rows)
+    session.connection().execute(insert(table).from_select(
+        list(names), sa_select(*(given.c[f'c{i}'] for i in range(len(names))))
+        .order_by(given.c.place)))
+
+
+def update_rows(session: Session, key: ColumnElement, columns: Sequence[ColumnElement],
+                rows: Sequence[tuple], *where: Any) -> None:
+    """Set ``columns`` of the row with each ``key`` to the values given: ``(key, *values)``."""
+    if not rows:
+        return
+    conn, table = session.connection(), cast(Table, cast(Any, key).table)
+    if is_sqlite(session):
+        names = [f'v{i}' for i in range(len(columns))]
+        conn.execute(update(table).where(key == bindparam('k'), *where).values(
+            {c: bindparam(n) for c, n in zip(columns, names, strict=True)}),
+            [dict(zip(('k', *names), r, strict=True)) for r in rows])
+        return
+    given = _arrays([key, *columns], rows)
+    conn.execute(update(table).where(key == given.c.c0, *where).values(
+        {c: given.c[f'c{i + 1}'] for i, c in enumerate(columns)}))
+
+
+def delete_rows(session: Session, table: Table, ids: Sequence[int]) -> None:
+    """Delete the rows with these ids."""
+    if not ids:
+        return
+    if is_sqlite(session):
+        session.connection().execute(delete(table).where(table.c.id == bindparam('k')),
+                                     [{'k': i} for i in ids])
+        return
+    session.connection().execute(delete(table).where(
+        table.c.id == any_(cast_to(list(ids), ARRAY(table.c.id.type)))))
+
+
+def reached_names(session: Session, store_id: str, sources: Sequence[int], object_type: str,
+                  predicate: str) -> list[Row]:
+    """``(source, node id, name)`` of the ``(object_type, predicate)`` nodes that each of
+    ``sources`` reaches, as stored."""
+    e, n = Edge.__table__, Node.__table__                # type: ignore[attr-defined]
+    return rows_by_id(session, (e.c.subject_id, n.c.id, n.c.name), e.c.subject_id, sources,
+                      e.c.store_id == store_id, e.c.indirect_edge_count > 0,
+                      n.c.id == e.c.object_id, n.c.type == object_type,
+                      n.c.predicate == predicate)
+
+
+def recorders(session: Session, store_id: str, ids: Sequence[int],
+              except_on: Sequence[int]) -> Iterator[Row]:
+    """``(node id, one object whose residue names it, one such object that still exists)`` of
+    each live node in ``ids``, leaving out the objects ``except_on``. An existence probe per
+    node: thousands of residues can name one."""
+    n, ref = Node.__table__, ResidueRef.__table__        # type: ignore[attr-defined]
+    alive = n.alias('object')
+    naming = sa_select(ref.c.object_node_id).where(
+        ref.c.store_id == store_id, ref.c.subject_node_id == n.c.id,
+        ref.c.object_node_id.not_in(except_on)).correlate(n)
+    size = IDS_PER_STATEMENT // 3
+    for i in range(0, len(ids), size):
+        yield from session.connection().execute(sa_select(
+            n.c.id, naming.limit(1).scalar_subquery(),
+            naming.where(sa_select(alive.c.id).where(
+                alive.c.id == ref.c.object_node_id).correlate(ref).exists())
+            .limit(1).scalar_subquery()).where(n.c.id.in_(ids[i:i + size])))
 
 
 class _ThreadFlag(threading.local):
@@ -606,6 +718,15 @@ def assert_write_lock_effective(session: Session) -> None:
         "connection's autocommit=True.")
 
 
+def _pieces(subjects: list[tuple[int, int]], objects: list[tuple[int, int]], bound: int
+            ) -> Iterator[tuple[list[tuple[int, int]], list[tuple[int, int]]]]:
+    """A block cut into blocks of at most ``bound`` pairs, subject after subject."""
+    size = max(1, bound // len(objects))
+    for i in range(0, len(subjects), size):
+        for j in range(0, len(objects), bound):
+            yield subjects[i:i + size], objects[j:j + bound]
+
+
 class ReachabilityIndex:
     """
     Stateful interface to interact with the transitive closure DAG.
@@ -648,32 +769,11 @@ class ReachabilityIndex:
         # is already held (perf P12a). ``None`` = no lock taken in the current
         # transaction. See ``_lock_store``.
         self._locked_txn: tuple[SessionTransaction | None, SessionTransaction | None] | None = None
-        # Outbox emit buffer (perf N16): ``_emit`` denormalizes endpoint identities
-        # eagerly (while the nodes are alive) but stages the row as a plain dict here
-        # instead of ``session.add``-ing an ORM instance. ``_flush_outbox`` drains the
-        # whole buffer in ONE ``insert(DeltaOutbox), [rows]`` (SQLAlchemy
-        # insertmanyvalues -> a single INSERT statement) at the end of every
-        # ``_add_direct_edge_unsafe`` -- the sole driver of ``_emit`` and a call during
-        # which nothing reads the outbox -- so the emitted ids stay monotone in
-        # emission order (SQLite/Postgres autoincrement is monotone in list order,
-        # empirically verified) and every outbox reader (cascade frontier drain,
-        # ``outbox_watermark``, the paranoia delta verifier) still observes a fully
-        # materialized stream. The row dicts are byte-identical to the old ORM path.
-        self._outbox_buffer: list[dict] = []
-        # Per-batch node-resolution cache (perf N15): ``(predicate, type, name,
-        # wildcard) -> Node | _MISSING``. ``None`` outside a write batch, so every
-        # ``node`` / ``cached_concrete_node`` resolution behaves exactly as pre-N15
-        # (no memoization). Installed only for the bounded duration of one write batch
-        # via ``_node_cache_scope`` (an ``advance_index`` apply-loop + cascade, or a
-        # standalone ``run_cascade``), and on the private copy one lookup reads through
-        # (``WildcardIndex._read_once``); the five Node delete sites evict through
-        # ``_evict_node`` and the sole creation choke point (``node``) overwrites the
-        # negative entry, so a stale hit can never resurrect a dead node. Keyed by the
-        # IMMUTABLE identity tuple (only ``implicit`` / ``reference_count`` mutate), so
-        # it is immune to the SQLite rowid reuse that sank every id-based cache
-        # (blind-audit W2 -- that hazard was cross-session; this cache never survives a
-        # commit/rollback, see ``_node_cache_scope``).
-        self._node_cache: dict[tuple[str, str, str, str], Node | _CacheSentinel] | None = None
+        # What one lookup has resolved: ``(predicate, type, name, wildcard)`` -> the node, or
+        # ``None`` for "there is none". ``None`` on every index but the private copy that
+        # lookup reads through (``WildcardIndex._read_once``). Reads use it and writes never do:
+        # inside a write call the ``Overlay`` answers, before this is asked.
+        self._node_cache: dict[tuple[str, str, str, str], Node | None] | None = None
 
     @property
     def _writing_derived(self) -> bool:
@@ -713,107 +813,30 @@ class ReachabilityIndex:
             self._fanout_cap_suspended.on = prior
 
     @contextmanager
-    def _node_cache_scope(self):
-        """Install the per-batch node-resolution cache for one write batch (perf N15).
-
-        Reentrant, mirroring the processor's ``_residue_cache_scope`` (perf P3): a
-        nested entry shares the outer cache and only the OUTERMOST installs/tears down,
-        so ``advance_index`` can wrap its whole batch while the ``run_cascade`` it calls
-        just no-ops its own scope. A standalone ``run_cascade`` (e.g. the test-matrix
-        GraphBackend) is the outermost and installs its own.
-
-        The cache MUST NOT survive a commit/rollback: callers commit AFTER the scope
-        closes (``advance_index`` / GraphBackend both commit past ``run_cascade``), so
-        the paranoia checker (fires on ``before_commit``) always reads TRUE state with
-        the cache already torn down, and no cross-transaction entry is ever served."""
-        outer = self._node_cache is None
-        if outer:
-            self._node_cache = {}
-        try:
-            yield
-        finally:
-            if outer:
-                self._node_cache = None
-
-    def _evict_node(self, node: Node) -> None:
-        """Evict a node from the per-batch cache immediately before deleting its row
-        (perf N15). The row is removed in this transaction, so a later same-batch
-        resolution must miss -- we record ``_MISSING`` rather than dropping the key, so
-        repeated probes for the now-dead identity stay cheap. Keyed by the node's
-        immutable identity, so a subsequent re-creation of the same identity through
-        ``node`` re-populates the entry. No-op when no batch cache is installed. MUST be
-        called at every Node ``session.delete`` site (three in
-        ``_add_direct_edge_unsafe_impl``; ``DeltaProcessor._gc_subject_node`` /
-        ``_gc_public_node``)."""
-        cache = self._node_cache
-        if cache is not None:
-            cache[(node.predicate, node.type, node.name, node.wildcard)] = _MISSING
-
-    def _emit(self, subject_id: int, object_id: int, action: str,
-              node_map: dict[int, Node] | None = None) -> None:
-        """Record a reachability flip in the outbox (boolean spec §4: deltas are rows
-        inserted inside the writing transaction, never in-memory lists). Endpoint
-        identities are denormalized at emission -- the nodes are alive here, but
-        implicit-node GC may delete them before the cascade reads the row.
-
-        The row is staged in ``self._outbox_buffer`` and bulk-inserted by
-        ``_flush_outbox`` at the end of the driving ``_add_direct_edge_unsafe`` (perf
-        N16); the endpoint-identity capture below is UNCHANGED and still happens here,
-        eagerly, so a later implicit-node GC can never strip the denormalized columns.
-
-        ``node_map`` is an optional ``{id: Node}`` region snapshot hoisted by the
-        caller (perf P7b) to collapse the per-emit ``session.get`` round trips. It is
-        a pure optimization: a miss falls back to ``session.get``, so the emitted
-        identity is byte-identical to the unhoisted path. Endpoint node identity
-        (type/name/predicate) is never mutated by edge/refcount updates, and the
-        batch expansion deletes no nodes, so a snapshot taken at the driving call
-        site stays valid for every emit it feeds."""
-        def _resolve(nid: int) -> Node | None:
-            if node_map is not None:
-                hit = node_map.get(nid)
-                if hit is not None:
-                    return hit
-            return self.session.get(Node, nid)
-
-        s = _resolve(subject_id)
-        o = _resolve(object_id)
-        self._outbox_buffer.append(dict(
-            store_id=self.store_id, subject_node_id=subject_id, object_node_id=object_id,
-            action=action,
-            subject_type=s.type if s else '', subject_name=s.name if s else '',
-            subject_predicate=s.predicate if s else '',
-            object_type=o.type if o else '', object_name=o.name if o else '',
-            object_predicate=o.predicate if o else ''))
-
-    def _flush_outbox(self) -> None:
-        """Bulk-insert the buffered outbox rows in one statement, then reset the buffer
-        (perf N16). Called at the end of ``_add_direct_edge_unsafe`` -- the sole emit
-        driver -- so the buffer is empty whenever control leaves that method and no
-        outbox reader (all of which run BETWEEN write ops or at commit) can observe a
-        starved stream. ``session.execute(insert(...), rows)`` runs synchronously and
-        assigns autoincrement ids monotone in list order, i.e. in emission order, which
-        the cascade's ``id > watermark`` frontier drain and the §8.3 delta verifier
-        both depend on. A Core insert (not ORM ``add``) does not populate the identity
-        map, which is irrelevant: outbox rows are append-only and every reader
-        re-SELECTs them fresh."""
-        if not self._outbox_buffer:
+    def _write_call(self) -> Iterator[Overlay]:
+        """One write: takes the store lock, then keeps everything the write reads and changes in
+        an ``Overlay`` (``overlay.py``) and sends it to the database when the outermost call
+        ends. Every method below that changes something runs in one; ``advance_index`` and
+        ``run_cascade`` open one around all they do."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            yield m
             return
-        rows, self._outbox_buffer = self._outbox_buffer, []
-        self.session.execute(insert(DeltaOutbox), rows)
+        self._lock_store()                      # before the first read
+        with write_call(self.session, self.store_id) as m:
+            yield m
 
-    def _load_nodes(self, ids) -> dict[int, Node]:
-        """Batch-load nodes by id in chunked ``IN`` queries (perf P7b). Used to hoist
-        a region snapshot for ``_emit``; a returned instance is identical to what
-        ``session.get`` would hand back per id (SQLAlchemy identity map), so passing
-        this map into ``_emit`` never changes the denormalized endpoint identity."""
-        want = [i for i in dict.fromkeys(ids) if i is not None]
+    def _load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:
+        """The live nodes with these ids, a bounded number per statement."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return m.load_nodes(ids)
+        want = list(dict.fromkeys(ids))
         out: dict[int, Node] = {}
         for start in range(0, len(want), IDS_PER_STATEMENT):
-            rows = self.session.exec(
-                select(Node).where(Node.store_id == self.store_id)
-                .where(col(Node.id).in_(want[start:start + IDS_PER_STATEMENT]))
-            ).all()
-            for n in rows:
+            for n in self.session.exec(
+                    select(Node).where(Node.store_id == self.store_id)
+                    .where(col(Node.id).in_(want[start:start + IDS_PER_STATEMENT]))):
                 out[persisted_id(n)] = n
         return out
 
@@ -875,219 +898,17 @@ class ReachabilityIndex:
         self._locked_txn = (self.session.get_transaction(),
                             self.session.get_nested_transaction())
 
-    def _add_db_edges_unsafe(
-            self,
-            subject_id: int | None,
-            object_id: int | None,
-            direct_count: int | None,
-            indirect_count: int | None
-    ) -> None:
-
-        if not (subject_id is not None or object_id is not None):
-            raise InvariantViolation('edge write needs at least one live endpoint id')
-        if not (subject_id != object_id):
-            raise InvariantViolation('edge write endpoints coincide (trivial cycle); admission must reject this before here')
-        if not (direct_count != 0 or indirect_count != 0):
-            raise InvariantViolation('edge write with both counts zero is a no-op that must not reach the row writer')
-
-        _select = select(Edge).where(Edge.store_id == self.store_id)
-        if subject_id is not None:
-            _select = _select.where(Edge.subject_id == subject_id)
-        if object_id is not None:
-            _select = _select.where(Edge.object_id == object_id)
-
-        triples = self.session.exec(_select).all()
-
-        # Handle Brand New Edges
-        if not triples:
-            if not direct_count and not indirect_count:
-                return
-            if subject_id is None or object_id is None:
-                return
-
-            if not ((indirect_count or 0) >= (direct_count or 0)):
-                raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
-            if not ((indirect_count or 0) > 0):
-                raise InvariantViolation('I1 violated: zero-reachability row would be persisted (indirect_edge_count == 0)')
-
-            edge = Edge(
-                store_id=self.store_id,
-                subject_id=subject_id,
-                object_id=object_id,
-                direct_edge_count=direct_count or 0,
-                indirect_edge_count=indirect_count or 0,
-                derived=bool(self._writing_derived and (direct_count or 0) > 0),
-            )
-            self.session.add(edge)
-            self._emit(subject_id, object_id, "ADDED")
-            return
-
-        # Handle Updates to Existing Edges
-        for triple in triples:
-            old_indirect = triple.indirect_edge_count
-
-            direct_will_be_zero = False
-            if direct_count is None:
-                direct_will_be_zero = True
-                new_direct = 0
-            else:
-                new_direct = triple.direct_edge_count + direct_count
-                if new_direct == 0:
-                    direct_will_be_zero = True
-
-            indirect_will_be_zero = False
-            if indirect_count is None:
-                indirect_will_be_zero = True
-                new_indirect = 0
-            else:
-                new_indirect = triple.indirect_edge_count + indirect_count
-                if new_indirect == 0:
-                    indirect_will_be_zero = True
-
-            # If both fall to zero, delete entirely
-            if direct_will_be_zero and indirect_will_be_zero:
-                self.session.delete(triple)
-                self._emit(triple.subject_id, triple.object_id, "REMOVED")
-                continue
-
-            triple.direct_edge_count = new_direct
-            triple.indirect_edge_count = new_indirect
-
-            if not (triple.indirect_edge_count >= triple.direct_edge_count):
-                raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
-            if not (triple.indirect_edge_count > 0):
-                raise InvariantViolation('I1 violated: zero-reachability row would be persisted (indirect_edge_count == 0)')
-
-            # Derived flag follows the direct edge (boolean spec I5): set when the
-            # processor writes the direct edge, cleared when the direct count retires
-            # (a surviving indirect-only row is closure state, not a derived grant).
-            if direct_will_be_zero:
-                triple.derived = False
-            elif self._writing_derived and (direct_count or 0) > 0:
-                triple.derived = True
-
-            self.session.add(triple)
-
-            if old_indirect == 0 and new_indirect > 0:
-                self._emit(triple.subject_id, triple.object_id, "ADDED")
-
     def _render_node(self, node_id: int) -> str:
         """A node id as ``type:name`` / ``type:name#predicate`` for an error message.
         One read, on a refusal path only; an id with no row renders as ``node <id>``."""
         # TK123 item 13: refusals used to print raw node row ids, meaningless to a user.
-        with self.session.no_autoflush:
-            n = self.session.get(Node, node_id)
+        n = self._load_nodes([node_id]).get(node_id)
         if n is None:
             return f'node {node_id}'
         text = f'{n.type}:{n.name}' + ('' if n.predicate == '...' else f'#{n.predicate}')
         return text + (f' ({n.wildcard} wildcard)' if n.wildcard else '')
 
-    def _add_indirect_edges_batch_unsafe(
-            self, deltas: list[tuple[int, int, int]],
-            node_map: dict[int, Node] | None = None,
-            direct_pair: tuple[int, int] | None = None
-    ) -> None:
-        """Batched, indirect-only form of ``_add_db_edges_unsafe`` for the
-        O(ancestors x descendants) closure region emitted by the expansion loops.
-
-        Each entry is a CONCRETE ``(from_id, to_id, indirect_delta)`` with an
-        implicit ``direct_count == 0`` -- the expansion loops only touch indirect
-        path counts (the direct edge is applied separately: subtracted first on
-        removal, added last on addition). Because those loops enumerate
-        ancestors x descendants plus the subject/object fringes -- and subject is
-        never an ancestor, object never a descendant, and there are no self-edges
-        -- every emitted pair is DISTINCT. So one region ``SELECT`` (chunked
-        row-value ``IN``), in-memory increments, and a single flush reproduce the
-        per-pair ``_add_db_edges_unsafe`` EXACTLY: identical final ref counts,
-        identical delete-when-both-zero, the ``derived`` flag untouched (never a
-        derived grant with ``direct_count == 0``), and one outbox action per pair
-        in loop order (each distinct pair flips at most once, so the *final*
-        per-pair action ``verify_outbox_deltas`` keys off is preserved). This
-        collapses the N+1 point-``SELECT`` round trip (perf handoff P2); the
-        ref-count math below is a faithful copy of ``_add_db_edges_unsafe``
-        specialised to ``direct_count == 0`` concrete endpoints.
-        """
-        if not deltas and direct_pair is None:
-            return
-
-        # One region read, chunked so the row-value IN never exceeds the driver's
-        # bind-parameter cap (2 params/pair; ~400 pairs stays well under SQLite's
-        # 999 default). Load the WHOLE region before any mutation, so no chunk's
-        # autoflush can observe an increment applied for an earlier chunk (moot for
-        # distinct pairs, but keeps the batch read a pure snapshot).
-        existing: dict[tuple[int, int], Edge] = {}
-        _CHUNK = 400
-        # TK111: on an ADDITION the direct edge's own row rides the same region read
-        # (it is never one of `deltas`), so the path-count check below covers it too.
-        checks = deltas if direct_pair is None else [*deltas, (*direct_pair, 1)]
-        for start in range(0, len(checks), _CHUNK):
-            pairs = [(f, t) for (f, t, _d) in checks[start:start + _CHUNK]]
-            rows = self.session.exec(
-                select(Edge).where(Edge.store_id == self.store_id)
-                .where(tuple_(col(Edge.subject_id), col(Edge.object_id)).in_(pairs))
-            ).all()
-            for r in rows:
-                existing[(r.subject_id, r.object_id)] = r
-
-        # PATH-COUNT BOUND (TK111): refuse, BEFORE the first mutation, an addition that
-        # would push any closure row past MAX_PATH_COUNT. Same no-partial-state position
-        # as the fan-out cap: everything above is a read. Only positive deltas can grow
-        # a count, and removals only shrink, so a removal is never refused here.
-        for from_id, to_id, delta in checks:
-            if delta > 0:
-                row = existing.get((from_id, to_id))
-                new = (row.indirect_edge_count if row is not None else 0) + delta
-                if new > MAX_PATH_COUNT:
-                    self._raise_path_count(from_id, to_id, new)
-
-        fresh: list[dict] = []
-        dead: list[Edge] = []
-        for from_id, to_id, indirect_delta in deltas:
-            triple = existing.get((from_id, to_id))
-
-            # Brand-new edge (mirrors the `if not triples` arm of _add_db_edges_unsafe).
-            if triple is None:
-                if not indirect_delta:
-                    continue
-                if not (indirect_delta > 0):
-                    raise InvariantViolation('pure-indirect delta for a brand-new edge must be positive')
-                fresh.append(self._edge_row(from_id, to_id, 0, indirect_delta))
-                self._emit(from_id, to_id, "ADDED", node_map)
-                continue
-
-            # Update existing edge. With direct_count == 0, new_direct == old_direct,
-            # so direct_will_be_zero iff the direct count was already zero.
-            old_indirect = triple.indirect_edge_count
-            new_indirect = old_indirect + indirect_delta
-
-            # If both fall to zero, delete entirely (direct is zero here iff it was).
-            if triple.direct_edge_count == 0 and new_indirect == 0:
-                dead.append(triple)
-                self._emit(triple.subject_id, triple.object_id, "REMOVED", node_map)
-                continue
-
-            triple.indirect_edge_count = new_indirect
-
-            if not (triple.indirect_edge_count >= triple.direct_edge_count):
-                raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
-            if not (triple.indirect_edge_count > 0):
-                raise InvariantViolation('I1 violated: zero-reachability row would be persisted (indirect_edge_count == 0)')
-
-            # Derived flag follows the direct edge (boolean spec I5): a surviving
-            # indirect-only row is closure state, not a derived grant. With
-            # direct_count == 0 the "set" branch is unreachable; the clear branch
-            # mirrors _add_db_edges_unsafe's `if direct_will_be_zero`.
-            if triple.direct_edge_count == 0:
-                triple.derived = False
-
-            self.session.add(triple)
-
-            if old_indirect == 0 and new_indirect > 0:
-                self._emit(triple.subject_id, triple.object_id, "ADDED", node_map)
-        self._delete_edges([(persisted_id(e), e.subject_id, e.object_id) for e in dead])
-        self._insert_edges(fresh)
-
-    def _raise_path_count(self, from_id: int, to_id: int, new: int) -> None:
+    def _raise_path_count(self, from_id: int, to_id: int, new: int) -> NoReturn:
         raise PathCountExceeded(
             f'path count bound exceeded: this edge would give closure row '
             f'{self._render_node(from_id)} -> {self._render_node(to_id)} '
@@ -1097,77 +918,7 @@ class ReachabilityIndex:
             f'it), so it cannot saturate; restructure the grant graph so '
             f'fewer parallel paths reach the same pair')
 
-    def _edge_row(self, subject_id: int, object_id: int, direct: int, indirect: int) -> dict:
-        """A new ``Edge`` row for ``_insert_edges``. The derived flag marks a DIRECT edge the
-        processor writes (boolean spec I5), never a pure closure row."""
-        return dict(store_id=self.store_id, subject_id=subject_id, object_id=object_id,
-                    direct_edge_count=direct, indirect_edge_count=indirect,
-                    derived=bool(self._writing_derived and direct > 0))
-
-    def _insert_edges(self, rows: list[dict]) -> None:
-        """Insert new ``Edge`` rows together. The paranoia guard reads a flush of ``Edge``
-        objects by itself; this is not one, so the pairs are reported to it."""
-        if rows:
-            self.session.execute(insert(Edge), rows)
-            note_edge_flips(self.session, self.store_id,
-                            [(r['subject_id'], r['object_id']) for r in rows], was_present=False)
-
-    def _delete_edges(self, rows: list[tuple[int, int, int]]) -> None:
-        """Delete ``Edge`` rows ``(id, subject id, object id)`` together, the mirror of
-        ``_insert_edges``."""
-        for i in range(0, len(rows), IDS_PER_STATEMENT):
-            self.session.execute(
-                delete(Edge).where(col(Edge.id).in_([r[0] for r in rows[i:i + IDS_PER_STATEMENT]]))
-                .execution_options(synchronize_session=False))
-        self._forget_edges(r[0] for r in rows)
-        note_edge_flips(self.session, self.store_id, [(s, o) for _, s, o in rows],
-                        was_present=True)
-
-    def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
-        """N16 outbox-drain boundary: this is the SOLE driver of ``_emit`` (every
-        ``_add_db_edges_unsafe`` / ``_add_indirect_edges_batch_unsafe`` call originates
-        here) and nothing reads the outbox for its duration, so draining the emit buffer
-        exactly once at its end keeps outbox ids monotone in emission order while
-        collapsing the per-row INSERTs into one statement. The ``finally`` is a leak
-        guard: on any error path the buffered rows were never inserted and belong to a
-        transaction the caller rolls back, so we drop them -- mirroring how the old
-        ``session.add`` path relied on rollback to discard pending outbox rows, so a
-        reused index instance never bleeds them into a later successful transaction."""
-        try:
-            self._add_direct_edge_unsafe_impl(subject_id, object_id, count)
-            self._flush_outbox()
-        finally:
-            self._outbox_buffer = []
-
-    def _closure_region_counts(self, subject_id: int, object_id: int) -> tuple[int, int]:
-        """TK158: ``(|A|, |D|)`` for adding ``subject -> object`` as two indexed
-        ``count(*)`` queries, without loading a row. A = the ``Edge`` rows whose object
-        is ``subject_id`` (``ix_zanzibar_edge_store_object``), D = the rows whose
-        subject is ``object_id`` (the unique key's index). Equal to the ``len`` of the
-        MultiSets ``_add_direct_edge_unsafe_impl`` loads (asserted there)."""
-        n_anc = self.session.exec(
-            select(func.count()).select_from(Edge)
-            .where(Edge.store_id == self.store_id).where(Edge.object_id == subject_id)
-        ).one()
-        n_desc = self.session.exec(
-            select(func.count()).select_from(Edge)
-            .where(Edge.store_id == self.store_id).where(Edge.subject_id == object_id)
-        ).one()
-        return int(n_anc), int(n_desc)
-
-    def _reverse_edge_present(self, subject_id: int, object_id: int) -> bool:
-        """TK158: does the reverse row ``object -> subject`` exist? It is the one row
-        both in-impl cycle probes read (``reachable_before_subject[object_id]`` and
-        ``reachable_after_object[subject_id]``), as a one-row point lookup."""
-        return self.session.exec(
-            select(Edge.subject_id)
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == object_id)
-            .where(Edge.object_id == subject_id)
-            .where(Edge.indirect_edge_count > 0)
-        ).first() is not None
-
-    def _raise_closure_fanout(self, fanout: int, n_anc: int, n_desc: int) -> None:
+    def _raise_closure_fanout(self, fanout: int, n_anc: int, n_desc: int) -> NoReturn:
         # ClosureFanoutExceeded (an AdmissionRejected subclass), like the cycle
         # refusals: a correct refusal of THIS write, classifiable by every harness
         # that already handles rejection -- not an InvariantViolation, because
@@ -1183,236 +934,195 @@ class ReachabilityIndex:
             f'environment variable (0 disables it), or split the grant -- this '
             f'write would hold the store write lock for its whole expansion')
 
-    def _add_direct_edge_unsafe_impl(self, subject_id: int, object_id: int, count: int) -> None:
-        if not (count in {-1, 1}):
-            raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
+    # ------------------------------------------------------------------ #
+    # Changing edges. ``above`` / ``below`` are ``(node id, paths)`` of everything that reaches
+    # an edge's subject and of everything its object reaches.
+    # ------------------------------------------------------------------ #
 
-        # Remove direct edge first to preserve invariant on subtraction
-        if subject_id != object_id and count < 0:
-            self._add_db_edges_unsafe(subject_id, object_id, count, count)
+    def _row_limit(self, m: Overlay) -> int:
+        """How many rows of one side of an edge may be read before they are counted: the
+        fan-out cap refuses an edge with more, and above the bound nothing is kept."""
+        cap = 0 if self._fanout_cap_suspended.on else self.max_closure_fanout
+        return min(cap, m.bound) if cap else m.bound
 
-        # Node removal shortcut: unsets direct edge counts globally
-        if subject_id == object_id:
-            if count != -1:
-                # DELIBERATELY NOT AdmissionRejected: an internal-contract failure (no
-                # user write can reach it), so it must stay a bug signal.
-                raise ValueError('node-removal shortcut only supports count == -1')
-            # Blind-audit C1: the shortcut retires every incident direct edge by
-            # count math, so the neighbours' reference_counts (incremented per direct
-            # edge on add) must be decremented FIRST -- and the same implicit-GC rule
-            # applied -- or every neighbour of a removed node keeps an inflated count
-            # forever, defeating bridge GC (wildcard §7.3) and _gc_public_node.
-            incident = self.session.exec(
-                select(Edge).where(Edge.store_id == self.store_id)
-                .where((Edge.subject_id == subject_id) | (Edge.object_id == subject_id))
-                .where(Edge.direct_edge_count > 0)
-            ).all()
-            neighbour_debits: dict[int, int] = {}
-            for e in incident:
-                other = e.object_id if e.subject_id == subject_id else e.subject_id
-                if other != subject_id:
-                    neighbour_debits[other] = neighbour_debits.get(other, 0) + e.direct_edge_count
-            self._add_db_edges_unsafe(subject_id, None, None, 0)
-            self._add_db_edges_unsafe(None, object_id, None, 0)
-            # Debits are APPLIED at the tail (with the logical node deletion): the
-            # expansion loops below retire the surviving indirect counts and emit
-            # REMOVED deltas, and _emit denormalizes endpoint identities from live
-            # node rows (I10) -- GC-ing a neighbour here would strip them.
+    def _prepare(self, m: Overlay, edges: Collection[tuple[int, int]]) -> None:
+        """Read what changing these ``(subject id, object id)`` edges takes, for all of them
+        together: the nodes, who reaches the subjects, what the objects reach, and the pairs
+        between the two. Only a saving: whatever is not read here is read when it is needed."""
+        subjects, objects = {s for s, _ in edges}, {o for _, o in edges}
+        m.load_nodes([*subjects, *objects])
+        limit = self._row_limit(m)
+        if not (m.read_into(subjects, limit) and m.read_out(objects, limit)):
+            return
+        subjects.update(p.s for o in subjects.copy() for p in m.into(o))
+        objects.update(p.o for s in objects.copy() for p in m.out(s))
+        if len(subjects) * len(objects) <= m.bound:
+            m.read_block(subjects, objects)
 
-        # TK158 (2026-10-22): COUNT the closure region before LOADING it. On a capped
-        # addition the two indexed counts below decide the refusal, so a refused write
-        # never materialises |A| + |D| ORM rows (26.86 s at |A| = 1M on SQLite, where
-        # the count took 0.180 s: docs/tk158-cheap-fanout-refusal-2026-10-22.md
-        # sec 1d). count(*) is EXACTLY len() of the MultiSets loaded below: the unique
-        # constraint on (store, subject, object) makes each row one distinct key, and
-        # I1 (no zero-count row) means MultiSet never drops one -- asserted at runtime
-        # after the loads of every admitted capped write.
-        # NOT taken while the cap is suspended (replay: `Store.catch_up`, the non-bulk
-        # `build_index`): there the cap can only warn, the loaded lengths below serve
-        # the warning, and the two queries would be pure overhead on every replayed
-        # add (TK158 FIX 2026-10-22: 9.4% of a 1700-row catch_up).
-        region_counts: tuple[int, int] | None = None
-        if count > 0 and self.max_closure_fanout and not self._fanout_cap_suspended.on:
-            region_counts = self._closure_region_counts(subject_id, object_id)
-            c_anc, c_desc = region_counts
-            c_fanout = c_anc * c_desc + c_anc + c_desc
-            if c_fanout > self.max_closure_fanout:
-                # Error PRECEDENCE is kept: the cycle guard below fires before the cap
-                # on the old load-then-count path, so check the one row it reads (the
-                # reverse edge object -> subject; both of its probes read that same
-                # row) before refusing on size.
-                if self._reverse_edge_present(subject_id, object_id):
-                    raise InvariantViolation("Cycle detected in backward path")
-                self._raise_closure_fanout(c_fanout, c_anc, c_desc)
+    def _closure_region_counts(self, subject_id: int, object_id: int) -> tuple[int, int]:
+        """``(how many nodes reach the subject, how many the object reaches)``, from memory
+        when these pairs were read, otherwise one statement and no row."""
+        # TK158: a refused write must not load what it is refused for (26.86 s at a million
+        # ancestors, docs/tk158-cheap-fanout-refusal-2026-10-22.md sec 1d).
+        with self._write_call() as m:
+            m.read_sizes((subject_id,), (object_id,))
+            return m.size_into(subject_id), m.size_out(object_id)
 
-        # Build local reachability map based on current DB state
-        reachable_before_subject = MultiSet()
-        reachable_after_object = MultiSet()
+    def _region(self, m: Overlay, subject_id: int, object_id: int, count: int
+                ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+        """``above`` and ``below`` of one edge, after the cycle guard and the fan-out cap.
 
-        triples_from = self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id).where(Edge.object_id == subject_id)
-        ).all()
-        for triple in triples_from:
-            reachable_before_subject[triple.subject_id] = triple.indirect_edge_count
+        THE CAP (ZT-P1-6a) refuses an edge that would add more closure rows than this index
+        allows: ``|above| * |below| + |above| + |below|``, which is exact, since the subject is
+        never above itself nor the object below itself. It is asked before anything is changed,
+        and before more rows are read than it allows (TK158).
 
-        triples_to = self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id).where(Edge.subject_id == object_id)
-        ).all()
-        for triple in triples_to:
-            reachable_after_object[triple.object_id] = triple.indirect_edge_count
-
-        # SECURITY-CRITICAL: the only cycle guard on this (batch/bridge expansion)
-        # path. As `raise`, not `assert` -- under `python -O` an assert here vanishes
-        # and the expansion loops below proceed on a cyclic graph, producing unbounded
-        # path counts, hence permanent phantom reachability, hence a stale ALLOW.
-        # Same reasoning as the self-edge rejection in `_add_edge_locked`
-        # (blind-audit C3); hardened by the zero-trust review 2026-07-26 (ZT-P1-2).
-        if reachable_before_subject[object_id] != 0:
-            raise InvariantViolation("Cycle detected in backward path")
-        if reachable_after_object[subject_id] != 0:
-            raise InvariantViolation("Cycle detected in forward path")
-
-        # BLAST-RADIUS BOUND (ZT-P1-6a): refuse an addition whose closure region is
-        # larger than this index's cap, BEFORE materialising any of it.
-        #
-        # TK158 (2026-10-22): on the sync path the refusal now happens BEFORE the loads
-        # above, from `_closure_region_counts` (two indexed count(*) queries); this
-        # block re-derives the same numbers from the loaded region, asserts they agree,
-        # and serves the suspended (replay) branch. Everything said below about the
-        # arithmetic and about WHERE the refusal sits holds for both sites.
-        #
-        # Counted, not built: the three loops below emit exactly |A|x|D| + |D| + |A|
-        # distinct pairs (subject is never an ancestor, object never a descendant, no
-        # self-edges -- the same fact the batch writer's correctness rests on), so the
-        # arithmetic is exact and costs nothing.
-        #
-        # WHERE it sits is the whole no-partial-state argument: on the addition path
-        # (`count > 0`) every statement above this point is a read -- the direct-edge
-        # decrement at the top runs only for `count < 0`, and the node-removal shortcut
-        # only for `subject_id == object_id`. So this raise leaves the transaction
-        # exactly as it found it, the same contract as the two cycle rejections just
-        # above, and the caller's rollback (this layer never commits) discards the
-        # node rows an `add_edge` may have created during resolution.
-        #
-        # The bound is on GROWTH: an edge REMOVAL is never capped. A cap that refused
-        # removes would make an over-large region permanently unshrinkable -- a strictly
-        # worse denial of service than the one this guard exists to bound, and the only
-        # way back would be raising the cap. It would also fire AFTER the direct-edge
-        # decrement above, i.e. on partial state.
-        #
-        # NOT "revocations are exempt" (TK112, 2026-10-03b). Under `but not` a
-        # revocation is an ADD -- a ban, a member added to a banned group, a grant
-        # restored by an un-ban -- and those ARE capped on the sync path, like any add.
-        # That is not a fail-open: the refusal is loud and atomic (the write is absent
-        # from the log, the set engine and the index alike, and both backends agree).
-        # The cap is a SYNC-ADMISSION bound: inside `fanout_cap_suspended` (the async
-        # apply step and the non-bulk `build_index`, which replay already-committed
-        # rows) it logs instead of refusing. Decision:
-        # docs/tk111-stall-aware-freshness-2026-10-02.md sec 7.
-        #
-        # NOT capped either: `bulk_build.py`, which constructs the closure in memory and
-        # never reaches this method. That is an offline, single-writer bootstrap holding
-        # nobody up, so bounding it would only add a way to fail an import.
-        n_anc = len(reachable_before_subject)
-        n_desc = len(reachable_after_object)
-        if region_counts is not None and region_counts != (n_anc, n_desc):
-            # TK158: the refusal above trusted the counts; they must equal the loads.
+        The bound is on GROWTH: an edge REMOVAL is never capped. A cap that refused removes
+        would make an over-large region permanently unshrinkable. NOT "revocations are exempt"
+        (TK112, 2026-10-03b): under ``but not`` a revocation is an ADD, and those ARE capped on
+        the sync path, like any add. That is not a fail-open: the refusal is loud and atomic
+        (the write is absent from the log, the set engine and the index alike). It is a
+        SYNC-ADMISSION bound: inside ``fanout_cap_suspended`` (the async apply step and the
+        non-bulk ``build_index``, which replay already-committed rows) it logs instead of
+        refusing. Decision: docs/tk111-stall-aware-freshness-2026-10-02.md sec 7. Not capped
+        either: ``bulk_build.py``, which never comes here."""
+        cap = self.max_closure_fanout if count > 0 else 0
+        counted = None
+        if cap and not self._fanout_cap_suspended.on:
+            limit = self._row_limit(m)
+            m.read_into((subject_id,), limit)
+            m.read_out((object_id,), limit)
+            n_anc, n_desc = counted = self._closure_region_counts(subject_id, object_id)
+            fanout = n_anc * n_desc + n_anc + n_desc
+            if fanout > cap:
+                if m.pair(object_id, subject_id) is not None:       # the cycle is named first
+                    raise InvariantViolation('Cycle detected in backward path')
+                self._raise_closure_fanout(fanout, n_anc, n_desc)
+        above, below = m.paths_into(subject_id), m.paths_out(object_id)
+        if counted is not None and counted != (len(above), len(below)):
             raise InvariantViolation(
-                f'closure region count mismatch: count(*) gave {region_counts}, the '
-                f'loaded region has ({n_anc}, {n_desc}): a zero-count closure row or a '
-                f'duplicate edge key is stored')
-        fanout = n_anc * n_desc + n_anc + n_desc
-        if (count > 0 and self.max_closure_fanout and fanout > self.max_closure_fanout
-                and self._fanout_cap_suspended.on):
+                f'closure region count mismatch: count(*) gave {counted}, the loaded region '
+                f'has {(len(above), len(below))}')
+        # SECURITY-CRITICAL: the only cycle guard on this (bridge) path. As `raise`, not
+        # `assert`: under `python -O` an assert vanishes and the expansion proceeds on a cyclic
+        # graph: unbounded path counts, permanent phantom reachability, a stale ALLOW
+        # (blind-audit C3; zero-trust review 2026-07-26, ZT-P1-2).
+        if any(i == object_id for i, _ in above):
+            raise InvariantViolation('Cycle detected in backward path')
+        if any(i == subject_id for i, _ in below):
+            raise InvariantViolation('Cycle detected in forward path')
+        fanout = len(above) * len(below) + len(above) + len(below)
+        if cap and fanout > cap:
             _log.warning(
                 'closure fan-out cap exceeded on a replayed row (async apply or '
                 'build_index), materialised anyway: %d closure rows (%d ancestors x %d '
                 'descendants + fringes) over the limit of %d for store %r',
-                fanout, n_anc, n_desc, self.max_closure_fanout, self.store_id)
-        elif count > 0 and self.max_closure_fanout and fanout > self.max_closure_fanout:
-            # Why ClosureFanoutExceeded and not InvariantViolation: see
-            # `_raise_closure_fanout`. TK158: unreachable while the counts above agree with the loads (the
-            # count block refuses first); kept so the refusal never depends on it.
-            self._raise_closure_fanout(fanout, n_anc, n_desc)
+                fanout, len(above), len(below), cap, self.store_id)
+        return above, below
 
-        # Expand transitive paths. The three loops enumerate DISTINCT concrete
-        # pairs (subject is never an ancestor, object never a descendant, no
-        # self-edges), each with a pure-indirect delta -- so gathering them and
-        # applying the closure region in one batched pass reproduces the per-pair
-        # _add_db_edges_unsafe EXACTLY while collapsing its N+1 SELECT round trip
-        # (perf handoff P2). The append order below is the original loop order, so
-        # the emitted outbox rows keep their order too.
-        indirect_deltas: list[tuple[int, int, int]] = []
-        for from_node_id, from_count in reachable_before_subject.items():
-            for to_node_id, to_count in reachable_after_object.items():
-                indirect_deltas.append((from_node_id, to_node_id, from_count * to_count * count))
-
-        for to_node_id, path_count in reachable_after_object.items():
-            indirect_deltas.append((subject_id, to_node_id, path_count * count))
-
-        for from_node_id, path_count in reachable_before_subject.items():
-            indirect_deltas.append((from_node_id, object_id, path_count * count))
-
-        # Hoist the region's {id: node} snapshot ONCE (perf P7b): every pair the
-        # batch emits has its endpoints in A (reachable_before_subject) ∪ D
-        # (reachable_after_object) ∪ {subject, object}, so one IN-query replaces the
-        # per-emit session.get round trips. The batch mutates only edges (no node is
-        # deleted until the tail, after this call), so the snapshot stays valid for
-        # every emit; a miss falls back to session.get, keeping it byte-identical.
-        region_ids: set[int] = {subject_id, object_id}
-        region_ids.update(k for k, _ in reachable_before_subject.items())
-        region_ids.update(k for k, _ in reachable_after_object.items())
-        node_map = self._load_nodes(region_ids)
-
-        self._add_indirect_edges_batch_unsafe(
-            indirect_deltas, node_map,
-            direct_pair=(subject_id, object_id) if count > 0 and subject_id != object_id else None)
-
-        # Add the direct edge last to preserve invariants on addition
-        if subject_id != object_id and count > 0:
-            self._add_db_edges_unsafe(subject_id, object_id, count, count)
-
-        # Handle logical Node deletion
-        if subject_id == object_id:
-            # Blind-audit C1: apply the neighbour refcount debits computed in the
-            # shortcut (one per retired incident direct edge) with the same
-            # implicit-GC rule as remove_edge -- otherwise every neighbour of a
-            # removed node keeps an inflated count forever, defeating bridge GC
-            # (wildcard §7.3) and _gc_public_node. Done here, after the expansion
-            # loops, so every REMOVED delta was emitted while its endpoints lived.
-            # One IN-query hoists the neighbours + the subject node in place of the
-            # per-neighbour point SELECTs (debits differ per neighbour, so they are
-            # applied in Python, not a single UPDATE); by-id fetch, so identical rows.
-            nodes = self._load_nodes(list(neighbour_debits.keys()) + [subject_id])
-            for other_id, debit in neighbour_debits.items():
-                _n = nodes.get(other_id)
-                if _n is None:
-                    continue
-                if not (_n.reference_count - debit >= 0):
-                    raise InvariantViolation('reference_count would go negative (neighbour debit exceeds count)')
-                if _n.reference_count - debit == 0 and _n.implicit:
-                    self._evict_node(_n)            # N15: evict before delete
-                    self.session.delete(_n)
-                else:
-                    _n.reference_count -= debit
-                    self.session.add(_n)
-            _node = nodes.get(subject_id)
-            if _node:
-                self._evict_node(_node)             # N15: evict before delete
-                self.session.delete(_node)
+    def _check_path_counts(self, m: Overlay, blocks: list[tuple[list[tuple[int, int]],
+                                                               list[tuple[int, int]]]]) -> None:
+        """THE PATH-COUNT BOUND (TK111): refuse, before the first change, an addition that would
+        push a closure row past ``MAX_PATH_COUNT``. The blocks touch different pairs. Removals
+        only shrink a count, so they do not come here."""
+        blocks = [b for b in blocks if b[0] and b[1]]
+        rows = sum(len(subs) * len(objs) for subs, objs in blocks)
+        added = max(max(n for _, n in subs) * max(n for _, n in objs) for subs, objs in blocks)
+        if rows <= m.bound:
+            m.room(rows)
+            for subs, objs in blocks:
+                m.read_block([i for i, _ in subs], [i for i, _ in objs])
+            largest = m.most_paths                  # of every pair read so far
+        elif added <= MAX_PATH_COUNT:
+            m.send()
+            largest = max(m.largest_stored([i for i, _ in subs], [i for i, _ in objs])
+                          for subs, objs in blocks)
         else:
-            for node_id in (subject_id, object_id):
-                _node = self.session.exec(
-                    select(Node).where(Node.store_id == self.store_id).where(Node.id == node_id)).first()
-                if _node:
-                    if not (_node.reference_count + count >= 0):
-                        raise InvariantViolation('reference_count would go negative')
-                    if _node.reference_count + count == 0 and _node.implicit:
-                        self._evict_node(_node)     # N15: evict before delete
-                        self.session.delete(_node)
-                    else:
-                        _node.reference_count += count
-                        self.session.add(_node)
+            largest = 0
+        if added + largest <= MAX_PATH_COUNT:
+            return
+        for subs, objs in blocks:                   # near the limit: one pair at a time
+            for some, others in _pieces(subs, objs, m.bound):
+                m.room(len(some) * len(others))
+                m.read_block([i for i, _ in some], [i for i, _ in others])
+                for s, by in some:
+                    for o, to in others:
+                        p = m.pair(s, o)
+                        new = by * to + (0 if p is None else p.n)
+                        if new > MAX_PATH_COUNT:
+                            self._raise_path_count(s, o, new)
+
+    def _change_paths(self, m: Overlay, subjects: list[tuple[int, int]],
+                      objects: list[tuple[int, int]], sign: int) -> None:
+        """``Overlay.change_block``, in pieces that fit the bound."""
+        if subjects and objects:
+            for some, others in _pieces(subjects, objects, m.bound):
+                m.room(len(some) * len(others))
+                m.change_block(some, others, sign)
+
+    def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
+        """One direct edge more (``count`` 1) or fewer (-1), with everything that follows from
+        it: the closure rows, their flips, the ``reference_count`` of both nodes, and implicit
+        nodes left without an edge. ``subject_id == object_id`` with -1 removes the node and
+        all its edges.
+
+        Each closure row holds how many paths there are. The new edge adds
+        ``paths(a -> subject) * paths(object -> d)`` for every pair above and below it, and its
+        own row; a removal takes the same numbers off again. Nothing is changed before the last
+        refusal. The flips come in this order: the pairs across, those of the subject, those of
+        the object, and the edge itself last when it is added, first when it goes."""
+        if count not in (-1, 1):
+            raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
+        with self._write_call() as m:
+            if subject_id == object_id:
+                if count != -1:
+                    # DELIBERATELY NOT AdmissionRejected: an internal-contract failure (no
+                    # user write can reach it), so it must stay a bug signal.
+                    raise ValueError('node-removal shortcut only supports count == -1')
+                self._remove_node_unsafe(m, subject_id)
+                return
+            above, below = self._region(m, subject_id, object_id, count)
+            this, that = [(subject_id, 1)], [(object_id, 1)]
+            blocks = [(above, below), (this, below), (above, that)]
+            if count > 0:
+                self._check_path_counts(m, [*blocks, (this, that)])
+            derived = self._writing_derived
+            with m.one_change():
+                if count < 0:
+                    m.change_direct(subject_id, object_id, count, derived)
+                for subs, objs in blocks:
+                    self._change_paths(m, subs, objs, count)
+                if count > 0:
+                    m.change_direct(subject_id, object_id, count, derived)
+                for node in m.load_nodes((subject_id, object_id)).values():
+                    m.set_node(node, count)
+
+    def _remove_node_unsafe(self, m: Overlay, node_id: int) -> None:
+        """Remove a node with every edge that touches it: the paths through it, then its own
+        rows, then one count off each neighbour per direct edge (blind-audit C1: without it
+        every neighbour keeps an inflated ``reference_count``, which defeats the GC of bridges
+        and public nodes), then the node."""
+        above, below = m.paths_into(node_id), m.paths_out(node_id)
+        debits = m.direct_degrees(node_id)
+        neighbours = m.load_nodes(debits)
+        node = m.node(node_id)
+        this = [(node_id, 1)]
+        with m.one_change():
+            self._change_paths(m, above, below, -1)
+            for subs, objs in ((this, below), (above, this)):
+                if subs and objs:
+                    for some, others in _pieces(subs, objs, m.bound):
+                        m.room(len(some) * len(others))
+                        m.clear_block([i for i, _ in some], [i for i, _ in others])
+            for other_id, debit in debits.items():
+                other = neighbours.get(other_id)
+                if other is not None:
+                    if other.reference_count < debit:
+                        raise InvariantViolation('reference_count would go negative '
+                                                 '(neighbour debit exceeds count)')
+                    m.set_node(other, -debit)
+            if node is not None:
+                m.kill(node)
 
     # Not ``own_autoflush``: with ``create_if_missing=False`` this is the read path's node
     # lookup, and a read never flushes the caller's own rows. It needs none: its one SELECT
@@ -1443,84 +1153,34 @@ class ReachabilityIndex:
                 f"{entity_name=!r}, {wildcard=!r}"
             )
 
-        # Per-batch resolution cache (perf N15). Serve/record positive and negative
-        # (``_MISSING``) hits keyed by the identity tuple; ``None`` cache => the
-        # unmemoized pre-N15 path. Negative caching is what collapses the boolean
-        # cascade's repeated probes for absent nodes (ghost subjects etc.).
-        cache = self._node_cache
         key = (predicate, entity_type, entity_name, wildcard)
-        if cache is not None:
-            entry = cache.get(key, _UNCACHED)
-            if entry is _UNCACHED:
-                found = self._db_node(predicate, entity_type, entity_name, wildcard)
-                cache[key] = found if found is not None else _MISSING
-            else:
-                found = None if entry is _MISSING else entry
-        else:
-            found = self._db_node(predicate, entity_type, entity_name, wildcard)
-
-        if found is not None:
-            # explicit is sticky: an implicit node can be promoted to explicit, never
-            # demoted (the processor's residue anchoring depends on this)
-            if implicit is False and found.implicit:
-                found.implicit = False
-                self.session.add(found)
+        m = opened(self.session, self.store_id)
+        found = self._db_node(*key) if m is None else m.find([key]).get(key)
+        # explicit is sticky: an implicit node can be promoted to explicit, never
+        # demoted (the processor's residue anchoring depends on this)
+        promote = implicit is False and found is not None and found.implicit
+        if found is not None and not promote:
             return found
-
-        if not create_if_missing:
+        if found is None and not create_if_missing:
             raise KeyError(f'Node missing: {predicate=}, {entity_type=}, {entity_name=}')
-
-        # Default new nodes to implicit. Passing implicit=None straight through relies on
-        # SQLModel coercing it back to the column default (True); make that explicit so
-        # the implicit-GC predicate (`_node.implicit`) can never see a NULL/None and skip
-        # collection. Only affects creation -- the found-node branch above is untouched.
-        if implicit is None:
-            implicit = True
-
-        _node = Node(store_id=self.store_id, predicate=predicate, type=entity_type, name=entity_name,
-                       wildcard=wildcard, implicit=implicit)
-        # TK175: the same identity may be PENDING DELETE in this session -- the delta
-        # processor's `_gc_public_node` collected ``doc:d1#r1``, then a self-parent ``from``
-        # chain re-interns it in the same cascade. The unit of work emits a mapper's INSERTs
-        # before its DELETEs, so flush the delete first or the INSERT hits the UNIQUE key.
-        if self.session.deleted:
-            self.session.flush()
-        if wildcard == '':
-            # Before the node: cut off in between, the name has a number and no node, which
-            # is what a removed name looks like.
-            self._name_entity(entity_type, entity_name)
-        self.session.add(_node)
-        self.session.flush()  # flush to get auto-increment id immediately without committing transaction
-        # Creation-site invalidation (perf N15): this is the SOLE node-creation choke
-        # point on the batch path, so overwriting the (possibly ``_MISSING``) entry here
-        # is what keeps a negative cache honest -- a subsequent resolution of the same
-        # identity sees the freshly created node.
-        if cache is not None:
-            cache[key] = _node
-        return _node
-
-    def _name_entity(self, entity_type: str, name: str) -> None:
-        """Give ``entity_type:name`` its ordinal (``IndexEntity``), in the transaction that
-        creates the name's first node. Every name an answer can hold has a node, and ``node``
-        is where nodes are made (a bulk build fills the table afterwards, ``id_map``), so every
-        such name has an ordinal. Rows are never deleted, so ``max + 1`` was never used."""
-        self._lock_store()      # held by every write already; two writers may not both count
-        t = IndexEntity.__table__  # type: ignore[attr-defined]
-        named = select(literal(1)).where(t.c.store_id == self.store_id, t.c.type == entity_type,
-                                         t.c.name == name).exists()
-        last = select(func.max(t.c.ordinal)).where(
-            t.c.store_id == self.store_id, t.c.type == entity_type).scalar_subquery()
-        self.session.execute(insert(t).from_select(
-            ['store_id', 'type', 'name', 'ordinal'],
-            select(literal(self.store_id, String), literal(entity_type, String),
-                   literal(name, String), func.coalesce(last, literal(-1, Integer)) + 1)
-            .where(~named)))
+        if m is None:
+            with self._write_call():                # again, under the store lock
+                return self.node(predicate, entity_type, entity_name,
+                                 create_if_missing=create_if_missing, implicit=implicit,
+                                 wildcard=wildcard)
+        if found is not None:
+            m.set_node(found, implicit=False)
+            return found
+        # New nodes are implicit unless the caller says otherwise: ``implicit=None`` too.
+        return m.create([key], implicit is not False)[0]
 
     def _db_node(self, predicate: str, entity_type: str, entity_name: str,
                  wildcard: str) -> Node | None:
-        """The raw ``Node`` identity SELECT shared by ``node`` and
-        ``cached_concrete_node`` (perf N15). No caching, no interning."""
-        return self.session.exec(
+        """The node as stored, by its identity; for use outside a write."""
+        key, kept = (predicate, entity_type, entity_name, wildcard), self._node_cache
+        if kept is not None and key in kept:
+            return kept[key]
+        found = self.session.exec(
             select(Node)
             .where(Node.store_id == self.store_id)
             .where(Node.predicate == predicate)
@@ -1528,26 +1188,16 @@ class ReachabilityIndex:
             .where(Node.name == entity_name)
             .where(Node.wildcard == wildcard)
         ).first()
+        if kept is not None:
+            kept[key] = found
+        return found
 
     def cached_concrete_node(self, predicate: str, entity_type: str,
                              name: str) -> Node | None:
-        """Read-only, cache-aware resolution of a CONCRETE node (``wildcard == ''``);
-        returns the node or ``None``, never creates, never promotes implicit->explicit.
-        Shares ``node``'s per-batch cache, so a concrete resolved, created,
-        or evicted through the ``node`` choke point stays coherent with this read path.
-        Outside a batch (cache ``None``) it is a single point SELECT."""
-        # Provenance (moved out of the docstring, TK123 item 14): pre-N15.
-        # Provenance (moved out of the docstring, TK123 item 14): perf N15.
-        cache = self._node_cache
+        """The CONCRETE node (``wildcard == ''``) or ``None``. Never creates, never promotes."""
         key = (predicate, entity_type, name, '')
-        if cache is not None:
-            entry = cache.get(key, _UNCACHED)
-            if entry is not _UNCACHED:
-                return None if entry is _MISSING else entry
-        row = self._db_node(predicate, entity_type, name, '')
-        if cache is not None:
-            cache[key] = row if row is not None else _MISSING
-        return row
+        m = opened(self.session, self.store_id)
+        return self._db_node(*key) if m is None else m.find([key]).get(key)
 
     def resolve_node_ids(self, keys: list[tuple[str, str, str, str]]
                          ) -> dict[tuple[str, str, str, str], int]:
@@ -1556,9 +1206,8 @@ class ReachabilityIndex:
 
         A ``check`` resolves several independent identities (subject, object, and
         their wildcard variants) before it can probe an edge; this resolves them with
-        one row-value ``IN`` instead of one SELECT each. It serves and populates the
-        same per-batch node cache as ``node`` / ``cached_concrete_node``, so only
-        genuine cache misses reach SQL.
+        one row-value ``IN`` instead of one SELECT each. Inside a write only what the
+        write has not read yet reaches SQL.
 
         Read-only by contract -- never creates, never flushes, never promotes
         ``implicit`` -- because the read path must not run ``node``'s creation or
@@ -1572,56 +1221,35 @@ class ReachabilityIndex:
 
     def _resolve_nodes(self, keys) -> dict[tuple[str, str, str, str], Node]:
         """``resolve_node_ids``, with the node rows themselves."""
-        cache = self._node_cache
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return m.find(keys)
+        kept = self._node_cache
         out: dict[tuple[str, str, str, str], Node] = {}
-        misses: list[tuple[str, str, str, str]] = []
-        for key in dict.fromkeys(keys):     # dedupe (subject and object can coincide)
-            if cache is not None:
-                entry = cache.get(key, _UNCACHED)
-                if entry is not _UNCACHED:
-                    if entry is not _MISSING:
-                        out[key] = entry
-                    continue
-            misses.append(key)
-        _CHUNK = IDS_PER_STATEMENT // 4                 # four parameters a key
-        for start in range(0, len(misses), _CHUNK):
-            chunk = misses[start:start + _CHUNK]
-            rows = self.session.exec(
-                select(Node)
-                .where(Node.store_id == self.store_id)
-                .where(tuple_(col(Node.predicate), col(Node.type),
-                              col(Node.name), col(Node.wildcard)).in_(chunk))
-            ).all()
-            found = {(n.predicate, n.type, n.name, n.wildcard): n for n in rows}
-            for key in chunk:
-                node = found.get(key)
-                if node is not None:
-                    out[key] = node
-                # negative entries too: same honesty contract as ``cached_concrete_node``
-                # (``node``'s creation choke point overwrites them)
-                if cache is not None:
-                    cache[key] = node if node is not None else _MISSING
+        misses = []
+        for key in dict.fromkeys(keys):                 # subject and object can coincide
+            if kept is None or key not in kept:
+                misses.append(key)
+            elif (node := kept[key]) is not None:
+                out[key] = node
+        size = IDS_PER_STATEMENT // 4                   # four parameters a key
+        for start in range(0, len(misses), size):
+            for n in self.session.exec(
+                    select(Node)
+                    .where(Node.store_id == self.store_id)
+                    .where(tuple_(col(Node.predicate), col(Node.type), col(Node.name),
+                                  col(Node.wildcard)).in_(misses[start:start + size]))):
+                out[n.predicate, n.type, n.name, n.wildcard] = n
+        if kept is not None:
+            for key in misses:
+                kept[key] = out.get(key)
         return out
 
-    def _remember_nodes(self, nodes) -> None:
-        """Put rows just read by id into the per-batch cache, so that the writes that follow
-        do not look each of them up by name. No-op when no batch cache is installed."""
-        cache = self._node_cache
-        if cache is not None:
-            for n in nodes:
-                cache.setdefault((n.predicate, n.type, n.name, n.wildcard), n)
-
-    def _require_live_nodes(self, *node_ids: int) -> None:
-        """Both endpoints must still exist (checked INSIDE the store lock): a stale
-        id from a pre-lock resolution racing a concurrent remove_node would otherwise
-        insert a dangling edge -- and SQLite rowid reuse could later turn it into a
-        phantom permission on an unrelated node (blind-audit C2). Cache-blind by
-        contract: this is a liveness check, so it hits the DB directly (never the
-        N15 node cache) -- one IN-query for both endpoints, not a SELECT per id."""
-        live = set(self.session.exec(
-            select(Node.id).where(Node.store_id == self.store_id)
-            .where(col(Node.id).in_(list(dict.fromkeys(node_ids))))
-        ).all())
+    def _require_live_nodes(self, m: Overlay, *node_ids: int) -> None:
+        """Both endpoints must still exist, read under the store lock: a stale id from a
+        resolution before it, racing a concurrent ``remove_node``, would otherwise insert a
+        dangling edge (blind-audit C2)."""
+        live = m.load_nodes(node_ids)
         for nid in node_ids:
             if nid not in live:
                 # DELIBERATELY NOT AdmissionRejected: a stale id reaching the row writer
@@ -1641,20 +1269,15 @@ class ReachabilityIndex:
                 f'{subject_id=} equals {object_id=}: self-referential edge would '
                 f'create a cycle')
 
-        triple = self.session.exec(
-            select(Edge)
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == object_id)
-            .where(Edge.object_id == subject_id)
-        ).first()
-
-        if triple is not None and triple.indirect_edge_count > 0:
-            # AdmissionRejected: the reverse-reachability pre-check -- admitting this
-            # edge would close a cycle. A correct refusal of the write.
-            raise AdmissionRejected(
-                f'{subject_id=} is reachable from {object_id=}, adding this edge would create a cycle')
-
-        self._add_direct_edge_unsafe(subject_id, object_id, 1)
+        with self._write_call() as m:
+            self._prepare(m, [(subject_id, object_id)])
+            if m.pair(object_id, subject_id) is not None:
+                # AdmissionRejected: the reverse-reachability pre-check -- admitting this
+                # edge would close a cycle. A correct refusal of the write.
+                raise AdmissionRejected(
+                    f'{subject_id=} is reachable from {object_id=}, adding this edge would '
+                    f'create a cycle')
+            self._add_direct_edge_unsafe(subject_id, object_id, 1)
 
     @own_autoflush(lambda self: self.session)
     def add_edge_by_id(self, subject_id: int, object_id: int) -> None:
@@ -1670,175 +1293,79 @@ class ReachabilityIndex:
         # (held until commit): otherwise the check and the update are separate steps, so
         # concurrent adds can jointly create a cycle or lose count increments. The ids
         # may come from a PRE-lock resolution, so re-verify liveness inside the lock.
-        self._lock_store()
-        self._require_live_nodes(subject_id, object_id)
-        self._add_edge_locked(subject_id, object_id)
+        with self._write_call() as m:
+            self._require_live_nodes(m, subject_id, object_id)
+            self._add_edge_locked(subject_id, object_id)
 
-    def _any_reached(self, node_ids: Sequence[int]) -> bool:
-        """Whether a closure row ends on any of these nodes."""
-        return any(
-            self.session.exec(
-                select(Edge.id).where(Edge.store_id == self.store_id)
-                .where(col(Edge.object_id).in_(node_ids[i:i + IDS_PER_STATEMENT])).limit(1)
-            ).first() is not None
-            for i in range(0, len(node_ids), IDS_PER_STATEMENT))
-
-    def _paths_below(self, subject_id: int, object_id: int, count: int) -> dict[int, int]:
-        """``{node: path count}`` of everything ``object_id`` reaches, for changing edges to it
-        from ``subject_id`` and others that nothing reaches. Each edge ADDED adds one closure
-        row per entry, so the fan-out cap is asked once, for one edge, before anything is
-        written, and no more rows are loaded than it allows. A removal is never capped."""
+    def _paths_below(self, m: Overlay, subject_id: int, object_id: int, count: int
+                     ) -> list[tuple[int, int]]:
+        """``below`` for changing edges to ``object_id`` from ``subject_id`` and others that
+        nothing reaches. Each edge ADDED adds one closure row per entry, so the fan-out cap is
+        asked once, for one edge, before anything is changed, and no more rows are read than it
+        allows. A removal is never capped."""
         cap = self.max_closure_fanout if count > 0 else 0
-        refuse = bool(cap) and not self._fanout_cap_suspended.on
-        rows = select(Edge.object_id, Edge.indirect_edge_count).where(
-            Edge.store_id == self.store_id).where(Edge.subject_id == object_id)
-        below = {o: n for o, n in self.session.exec(rows.limit(cap + 1) if refuse else rows)}
-        if cap and len(below) > cap:
-            if refuse:
+        if cap and not self._fanout_cap_suspended.on:
+            m.read_out((object_id,), self._row_limit(m))
+            if m.size_out(object_id) > cap:
                 n_anc, n_desc = self._closure_region_counts(subject_id, object_id)
                 self._raise_closure_fanout(n_anc * n_desc + n_anc + n_desc, n_anc, n_desc)
+        below = m.paths_out(object_id)
+        if cap and len(below) > cap:
             _log.warning(
                 'closure fan-out cap exceeded on a replayed row (async apply or '
                 'build_index), materialised anyway: %d closure rows per edge over the limit '
                 'of %d for store %r', len(below), cap, self.store_id)
-        if min(below.values(), default=1) < 1:
-            raise InvariantViolation('a zero-count closure row is stored')
         return below
 
     def _change_edges_from_unreached(self, subject_ids: Sequence[int], object_id: int,
                                      count: int) -> None:
         """``add_edge_by_id`` (``count`` 1) or ``remove_edge_by_id`` (-1) from each of
-        ``subject_ids`` to ONE object, written together: the same refusals, the same final rows
-        and the same outbox rows as one edge at a time.
+        ``subject_ids`` to ONE object, changed as one block: the same refusals, the same final
+        rows and the same outbox rows as one edge at a time. Nothing is changed before the last
+        refusal.
 
-        The caller holds the store lock, names each subject once, and has asked
-        ``_any_reached`` about them. So no subject has an ancestor: each edge touches only the
-        subject's own rows on the object and on what the object reaches, no two edges touch the
-        same row, and no edge can close a cycle.
+        The caller names each subject once and has asked ``Overlay.anyone_reaches`` about them.
+        So no subject has an ancestor: each edge touches only the subject's own rows on the
+        object and on what the object reaches, no two edges touch the same row, and no edge can
+        close a cycle.
 
         The fan-out cap is a bound on ONE edge, and stays that: a bound on the sum would refuse
         a set of edges that is admitted one by one."""
         # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md section 11 (3a).
         if count not in (-1, 1):
             raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
-        below = self._paths_below(subject_ids[0], object_id, count)
-        nodes = self._load_nodes([object_id, *below])
-        size = min(IDS_PER_STATEMENT // 2, max(1, EDGE_ROWS_PER_BATCH // (len(below) + 1)))
-        try:
-            for i in range(0, len(subject_ids), size):
-                self._change_edges_piece(subject_ids[i:i + size], object_id, below, nodes, count)
-        finally:
-            self._outbox_buffer = []            # as in ``_add_direct_edge_unsafe``
-        self._count_edges({object_id: nodes[object_id]}, count * len(subject_ids))
-
-    def _change_edges_piece(self, subject_ids: Sequence[int], object_id: int,
-                            below: dict[int, int], nodes: dict[int, Node], count: int) -> None:
-        """One bounded piece of ``_change_edges_from_unreached``."""
-        subjects = self._load_nodes(subject_ids)
-        for nid in (*subject_ids, object_id):
-            if nid not in subjects and nid not in nodes:
-                raise ValueError(f'node id {nid} no longer exists (concurrent removal?)')
-        nodes = {**nodes, **subjects}
-        stored = self._stored_edges(subject_ids, [object_id, *below])
-        # (target, direct, paths) of one subject, in the order one edge at a time writes them:
-        # the direct edge comes last when it is added, first when it goes
-        own, rest = (object_id, count, count), [(t, 0, n * count) for t, n in below.items()]
-        targets = [*rest, own] if count > 0 else [own, *rest]
-        for s in subject_ids:                           # every refusal before the first write
-            if count < 0 and ((s, object_id) not in stored
-                              or stored[s, object_id].direct_edge_count == 0):
-                self._raise_no_direct_edge(s, object_id)
-            for t, _d, n in targets:
-                new = n + (stored[s, t].indirect_edge_count if (s, t) in stored else 0)
-                if count > 0 and new > MAX_PATH_COUNT:          # a removal only shrinks a count
-                    self._raise_path_count(s, t, new)
-
-        fresh: list[dict] = []
-        dead: list[tuple[int, int, int]] = []
-        kept: dict[tuple[int, int, bool], list[int]] = {}
-        for s in subject_ids:
-            for t, d, n in targets:
-                row = stored.get((s, t))
-                if row is None:
-                    if n < 0:
-                        raise InvariantViolation(f'no closure row to take a path from: {s} -> {t}')
-                    fresh.append(self._edge_row(s, t, d, n))
-                    self._emit(s, t, 'ADDED', nodes)
-                    continue
-                direct, paths = row.direct_edge_count + d, row.indirect_edge_count + n
-                if direct == paths == 0:
-                    dead.append((row.id, s, t))
-                    self._emit(s, t, 'REMOVED', nodes)
-                    continue
-                if not (paths >= direct >= 0 and paths > 0):
-                    raise InvariantViolation(
-                        f'the counts of closure row {s} -> {t} would be {direct} direct edges '
-                        f'and {paths} paths')
-                derived = direct > 0 and (row.derived or bool(self._writing_derived and d > 0))
-                kept.setdefault((d, n, derived), []).append(row.id)
-        self._delete_edges(dead)
-        self._change_edge_counts(kept)
-        self._insert_edges(fresh)
-        self._flush_outbox()
-        self._count_edges(subjects, count)
-
-    def _stored_edges(self, subject_ids: Sequence[int], object_ids: Sequence[int]
-                      ) -> dict[tuple[int, int], Row]:
-        """The ``Edge`` rows between two sets of nodes, as plain rows, not objects."""
-        out: dict[tuple[int, int], Row] = {}
-        size = IDS_PER_STATEMENT // 2
-        for i in range(0, len(subject_ids), size):
-            for j in range(0, len(object_ids), size):
-                for row in self.session.execute(
-                        sa_select(col(Edge.id), col(Edge.subject_id), col(Edge.object_id),
-                                  col(Edge.direct_edge_count), col(Edge.indirect_edge_count),
-                                  col(Edge.derived))
-                        .where(col(Edge.store_id) == self.store_id)
-                        .where(col(Edge.subject_id).in_(subject_ids[i:i + size]))
-                        .where(col(Edge.object_id).in_(object_ids[j:j + size]))):
-                    out[row.subject_id, row.object_id] = row
-        return out
-
-    def _change_edge_counts(self, changes: dict[tuple[int, int, bool], list[int]]) -> None:
-        """``{(direct, paths, derived): edge ids}``: add the two numbers to the counts of these
-        rows and set the flag. One statement per piece of each group."""
-        for (direct, paths, derived), ids in changes.items():
-            for i in range(0, len(ids), IDS_PER_STATEMENT):
-                self.session.execute(
-                    update(Edge).where(col(Edge.id).in_(ids[i:i + IDS_PER_STATEMENT]))
-                    .values(direct_edge_count=Edge.direct_edge_count + direct,
-                            indirect_edge_count=Edge.indirect_edge_count + paths,
-                            derived=derived)
-                    .execution_options(synchronize_session=False))
-            self._forget_edges(ids)
-
-    def _forget_edges(self, ids: Iterable[int]) -> None:
-        """Drop the session's objects of ``Edge`` rows that a statement just changed: a later
-        read would get the object with its old counts, not the row."""
-        for i in ids:
-            held = self.session.identity_map.get(identity_key(Edge, i))
-            if held is not None:
-                self.session.expunge(held)
-
-    def _count_edges(self, nodes: dict[int, Node], count: int) -> None:
-        """``count`` more (or fewer) direct edges on each of ``nodes``: ``reference_count`` of
-        the rows, and of the objects the session holds. An implicit node without an edge goes."""
-        left = []
-        for i, n in nodes.items():
-            if n.reference_count + count < 0:
-                raise InvariantViolation('reference_count would go negative')
-            if n.reference_count + count == 0 and n.implicit:
-                self._evict_node(n)                 # N15: evict before delete
-                self.session.delete(n)
-            else:
-                left.append(i)
-        for i in range(0, len(left), IDS_PER_STATEMENT):
-            self.session.execute(
-                update(Node).where(col(Node.id).in_(left[i:i + IDS_PER_STATEMENT]))
-                .values(reference_count=Node.reference_count + count)
-                .execution_options(synchronize_session=False))
-        for i in left:
-            set_committed_value(nodes[i], 'reference_count', nodes[i].reference_count + count)
+        with self._write_call() as m:
+            below = self._paths_below(m, subject_ids[0], object_id, count)
+            self._require_live_nodes(m, *subject_ids, object_id)
+            nodes, target = m.load_nodes(subject_ids), m.load_nodes((object_id,))[object_id]
+            that, derived = [(object_id, 1)], self._writing_derived
+            targets = [*(i for i, _ in below), object_id]
+            size = max(1, m.bound // len(targets))
+            pieces = [subject_ids[i:i + size] for i in range(0, len(subject_ids), size)]
+            if count > 0:
+                self._check_path_counts(m, [([(s, 1) for s in subject_ids], [*below, *that])])
+            for some in pieces if count < 0 else ():
+                if len(some) * len(targets) <= m.bound:
+                    m.room(len(some) * len(targets))
+                    m.read_block(some, targets)
+                for s in some:
+                    p = m.pair(s, object_id)
+                    if p is None or p.d == 0:
+                        self._raise_no_direct_edge(s, object_id)
+            with m.one_change():
+                for some in pieces:
+                    if len(some) * len(targets) <= m.bound:
+                        m.room(len(some) * len(targets))
+                        m.read_block(some, targets)
+                    for s in some:
+                        if count < 0:
+                            m.change_direct(s, object_id, count, derived)
+                        self._change_paths(m, [(s, 1)], below, count)
+                        if count > 0:
+                            m.change_direct(s, object_id, count, derived)
+                    for s in some:
+                        m.set_node(nodes[s], count)
+                m.set_node(target, count * len(subject_ids))
 
     def _raise_no_direct_edge(self, subject_id: int, object_id: int) -> NoReturn:
         raise AdmissionRejected(
@@ -1855,31 +1382,29 @@ class ReachabilityIndex:
             raise AdmissionRejected(
                 f'{subject_id=} equals {object_id=}: no self-referential edge can exist')
 
-        triple = self.session.exec(
-            select(Edge)
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == subject_id)
-            .where(Edge.object_id == object_id)
-        ).first()
-
-        if triple is None or triple.direct_edge_count == 0:
-            # AdmissionRejected: same family as 'Non-existent edge cannot be removed'
-            # (that one is the node-resolution miss; this one is the edge-row miss).
-            # Validity parity with the set engine's 'non-existent tuple cannot be
-            # removed'.
-            self._raise_no_direct_edge(subject_id, object_id)
-
-        self._add_direct_edge_unsafe(subject_id, object_id, -1)
+        with self._write_call() as m:
+            self._prepare(m, [(subject_id, object_id)])
+            p = m.pair(subject_id, object_id)
+            if p is None or p.d == 0:
+                # AdmissionRejected: same family as 'Non-existent edge cannot be removed'
+                # (that one is the node-resolution miss; this one is the edge-row miss).
+                # Validity parity with the set engine's 'non-existent tuple cannot be
+                # removed'.
+                self._raise_no_direct_edge(subject_id, object_id)
+            self._add_direct_edge_unsafe(subject_id, object_id, -1)
 
     @own_autoflush(lambda self: self.session)
     def remove_edge_by_id(self, subject_id: int, object_id: int) -> None:
         """Remove a direct edge between two already-resolved node ids (ref-counted -1)."""
-        self._lock_store()   # serialize the ref-counted closure mutation (held until commit)
-        self._require_live_nodes(subject_id, object_id)
-        self._remove_edge_locked(subject_id, object_id)
+        with self._write_call() as m:
+            self._require_live_nodes(m, subject_id, object_id)
+            self._remove_edge_locked(subject_id, object_id)
 
     def check_reachable_by_id(self, subject_id: int, object_id: int) -> bool:
         """The edge point lookup only: is object reachable from subject?"""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return m.pair(subject_id, object_id) is not None
         triple = self.session.exec(
             select(Edge)
             .where(Edge.store_id == self.store_id)
@@ -1891,6 +1416,10 @@ class ReachabilityIndex:
 
     def direct_edge_exists_by_id(self, subject_id: int, object_id: int) -> bool:
         """Whether a *direct* edge row exists (used by the facade for idempotent bridges)."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            p = m.pair(subject_id, object_id)
+            return p is not None and p.d > 0
         triple = self.session.exec(
             select(Edge)
             .where(Edge.store_id == self.store_id)
@@ -1908,12 +1437,12 @@ class ReachabilityIndex:
         edge that would create a cycle."""
         validate_write_identifiers(subject_predicate, subject_type, subject_name,
                                    relation, object_type, object_name)
-        self._lock_store()   # lock BEFORE resolution: a concurrent remove_node in the
-        # resolve-then-mutate gap would hand us stale ids (blind-audit C2)
-        _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=True)
-        _object = self.node(relation, object_type, object_name, create_if_missing=True)
-        # resolved under the lock: live by construction, no re-verification round trip
-        self._add_edge_locked(persisted_id(_subject), persisted_id(_object))
+        with self._write_call():    # which locks BEFORE the resolution: a concurrent remove_node
+            # in the resolve-then-mutate gap would hand us stale ids (blind-audit C2)
+            _subject = self.node(subject_predicate, subject_type, subject_name,
+                                 create_if_missing=True)
+            _object = self.node(relation, object_type, object_name, create_if_missing=True)
+            self._add_edge_locked(persisted_id(_subject), persisted_id(_object))
 
     @own_autoflush(lambda self: self.session)
     def remove_edge(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str, relation: str,
@@ -1922,44 +1451,32 @@ class ReachabilityIndex:
         (``AdmissionRejected``) an edge that does not exist."""
         validate_write_identifiers(subject_predicate, subject_type, subject_name,
                                    relation, object_type, object_name)
-        self._lock_store()   # lock before resolution (blind-audit C2)
-        try:
-            _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=False)
-            _object = self.node(relation, object_type, object_name, create_if_missing=False)
-        except KeyError as e:
-            # AdmissionRejected: an endpoint the store never saw -- removing what is
-            # not there is a correct refusal (validity parity with the set engine).
-            raise AdmissionRejected('Non-existent edge cannot be removed') from e
-
-        self._remove_edge_locked(persisted_id(_subject), persisted_id(_object))
+        with self._write_call():    # which locks before the resolution (blind-audit C2)
+            try:
+                _subject = self.node(subject_predicate, subject_type, subject_name,
+                                     create_if_missing=False)
+                _object = self.node(relation, object_type, object_name, create_if_missing=False)
+            except KeyError as e:
+                # AdmissionRejected: an endpoint the store never saw -- removing what is
+                # not there is a correct refusal (validity parity with the set engine).
+                raise AdmissionRejected('Non-existent edge cannot be removed') from e
+            self._remove_edge_locked(persisted_id(_subject), persisted_id(_object))
 
     @own_autoflush(lambda self: self.session)
     def remove_node(self, predicate: str | EllipsisType, entity_type: str, entity_name: str) -> None:
         """Delete a node and every edge that touches it, updating the closure.
         Raises ``KeyError`` when the node does not exist."""
         validate_node_identifiers(predicate, entity_type, entity_name)
-        self._lock_store()   # serialize node deletion + its closure fixups (held until commit)
-        _node = self.node(predicate, entity_type, entity_name, create_if_missing=False)
-        node_id = persisted_id(_node)
-        self._add_direct_edge_unsafe(node_id, node_id, -1)
-        # Post-condition (defense in depth): the counting math must have retired every
-        # edge row touching the node before the node row itself was deleted -- a
-        # leftover here would be a dangling reference (SQLite does not enforce FKs by
-        # default). Cheap targeted check; a hit means corrupted counts, so fail loudly
-        # inside the transaction rather than persist ghosts.
-        leftover = self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id)
-            .where((Edge.subject_id == node_id) | (Edge.object_id == node_id))
-            .limit(1)
-        ).first()
-        # As `raise`, not `assert`: this is the last barrier between `remove_node` and a
-        # dangling edge row, on a table with no enforced foreign keys -- and SQLite
-        # rowid reuse can later repoint that row at an unrelated principal
-        # (zero-trust review 2026-07-26, ZT-P1-2).
-        if leftover is not None:
-            raise InvariantViolation(
-                f'remove_node left a dangling edge row {leftover} referencing deleted '
-                f'node {node_id} -- path-count corruption')
+        with self._write_call() as m:
+            node_id = persisted_id(self.node(predicate, entity_type, entity_name,
+                                             create_if_missing=False))
+            self._add_direct_edge_unsafe(node_id, node_id, -1)
+            # The last barrier between `remove_node` and a dangling edge row, on a table whose
+            # foreign keys SQLite does not enforce. As `raise`, not `assert` (ZT-P1-2).
+            if m.size_into(node_id) or m.size_out(node_id):
+                raise InvariantViolation(
+                    f'remove_node left a dangling edge row referencing deleted node {node_id} '
+                    f'-- path-count corruption')
 
     def check_reachable(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                         relation: str, object_type: str, object_name: str) -> bool:
@@ -1973,27 +1490,11 @@ class ReachabilityIndex:
 
         return self.check_reachable_by_id(persisted_id(_subject), persisted_id(_object))
 
-    def _closure_rows(self, object_ids: Iterable[int], subject_ids: Iterable[int] | None
-                      ) -> Iterator[tuple[int, int, int]]:
-        """``(object id, subject id, direct count)`` of every closure row on ``object_ids``,
-        from any subject or only from ``subject_ids``. The ids go out in bounded chunks."""
-        objects = sorted(object_ids)
-        subjects = None if subject_ids is None else sorted(subject_ids)
-        n_objects, n_subjects = IDS_PER_STATEMENT // 3, IDS_PER_STATEMENT // 2
-        for i in range(0, len(objects), n_objects):
-            on_these = (select(Edge.object_id, Edge.subject_id, Edge.direct_edge_count)
-                        .where(Edge.store_id == self.store_id)
-                        .where(Edge.indirect_edge_count > 0)
-                        .where(col(Edge.object_id).in_(objects[i:i + n_objects])))
-            if subjects is None:
-                yield from self.session.exec(on_these).all()
-                continue
-            for j in range(0, len(subjects), n_subjects):
-                yield from self.session.exec(on_these.where(
-                    col(Edge.subject_id).in_(subjects[j:j + n_subjects]))).all()
-
     def lookup_reachable(self, subject_id: int) -> set[int]:
         """Ids of every node reachable from node ``subject_id``."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return {p.o for p in m.out(subject_id)}
         triples = self.session.exec(
             select(Edge).where(Edge.store_id == self.store_id).where(Edge.subject_id == subject_id)
         ).all()
@@ -2001,6 +1502,9 @@ class ReachabilityIndex:
 
     def lookup_reverse(self, object_id: int) -> set[int]:
         """Ids of every node that can reach node ``object_id``."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return {p.s for p in m.into(object_id)}
         triples = self.session.exec(
             select(Edge).where(Edge.store_id == self.store_id).where(Edge.object_id == object_id)
         ).all()
