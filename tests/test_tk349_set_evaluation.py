@@ -491,7 +491,7 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
 def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):
     """Adding a document to a folder ``n`` people see writes their edges together (since
     2026-12-25), and the keys after it find their nodes in memory. Statements, measured
-    2026-12-25 on SQLite with 10 and 30 people: NNN, and MMM with ``Overlay.find`` and
+    2026-12-25 on SQLite with 10 and 30 people: 32 and 32, and 47 and 67 with ``Overlay.find`` and
     ``Overlay.load_nodes`` asking for one node at a time (the permanent sabotage here). Before
     the overlay 71 and 71, before the batches 353 and 953."""
     got = {}

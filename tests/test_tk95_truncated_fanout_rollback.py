@@ -75,7 +75,7 @@ P = the production arm; every expected red was written down BEFORE the run::
 M4 is INERT for a reason READ in the source, not a hole in this module: on the add path
 every refusal (both cycle checks in ``core.py::_add_edge_locked``, and the cap in
 ``_add_direct_edge_unsafe``, whose comment says so) raises BEFORE the first
-``_emit``, so the buffer that guard clears is always empty when a refusal lands. The guard
+flip is noted, so the buffer that guard clears is always empty when a refusal lands. The guard
 protects against a FAULT mid-expansion, which no refusal reaches. M6 leaves ``cap-fanout``
 green because the mutant re-raises ``ClosureFanoutExceeded`` exactly as ``_apply_row``
 does. M8 staying green says the clause is not needed on THIS fixture; M9 says it can fire.

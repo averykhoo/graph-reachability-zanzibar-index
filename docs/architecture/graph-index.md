@@ -20,7 +20,7 @@ same products — that is why removal is exact with no re-derivation. Consequenc
 * **Cycles are impossible to tolerate** (infinite path multiplicity): every add runs a
   reverse-reachability pre-check and raises `ValueError('...cycle...')`.
 * Reachability flips (0→positive = ADDED, →0 = REMOVED) are emitted as
-  **outbox rows** (`DeltaOutbox`, `_emit`) inside the writing transaction. No write
+  **outbox rows** (`DeltaOutbox`, sent by `Overlay._send_flips`) inside the writing transaction. No write
   path returns delta lists; drain with `zanzibar.graphindex.outbox.drain_deltas(session, store,
   watermark)`. A build of the whole index in one step writes one `SNAPSHOT` row instead, and
   draining across it raises `SnapshotRequired`. Outbox rows denormalize both endpoints (type/name/predicate) because

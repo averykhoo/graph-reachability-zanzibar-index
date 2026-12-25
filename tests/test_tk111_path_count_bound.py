@@ -6,7 +6,7 @@ that no caller could classify: ``DataError: integer out of range`` on PostgreSQL
 ``OverflowError: Python int too large to convert to SQLite INTEGER`` on SQLite at K=63
 (both PROBED 2026-09-27d, ``docs/p10-scope-audit-2026-09-27.md`` sec 5 H4).
 
-Now ``ReachabilityIndex._add_indirect_edges_batch_unsafe`` refuses, before its first
+Now ``ReachabilityIndex._check_path_counts`` refuses, before its first
 mutation, any addition that would push a closure row past ``core.MAX_PATH_COUNT`` (the
 int4 ceiling, enforced on both dialects). The error is ``PathCountExceeded``, an
 ``IndexResourceLimit``, which is an ``AdmissionRejected``. Observed first-hand on

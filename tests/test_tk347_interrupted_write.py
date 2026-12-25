@@ -185,6 +185,7 @@ class World:
         getattr(self.store, f'{self.op}_tuple')(*self.tuple)
 
     def close(self):
+        gc.collect()    # as in ``verify``: or the next world waits for that lock
         try:
             self.session.close()
         except Exception:

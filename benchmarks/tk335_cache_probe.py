@@ -87,6 +87,7 @@ from benchmarks.bitmap_lookup_probe import free_gb, load1
 from benchmarks.tk345_closure_blobs import ROUTINE, SEED, write_plan
 from zanzibar import Store, UnprovenExtensionWarning, join_allowed
 from zanzibar.graphindex.models import Edge, Node, Residue
+from zanzibar.graphindex.overlay import Overlay
 
 SID = 'probe'
 SHAPE = ('ticket', 'can_view')
@@ -139,16 +140,18 @@ class DropMeter:
         self.store = store
         self.idx, self.proc = store.widx.idx, store.proc
         self.reset()
-        real_flush = self.idx._flush_outbox
+        real_flush, session = Overlay._send_flips, store.session
 
-        def flush():
-            t0 = time.perf_counter()
-            for r in self.idx._outbox_buffer:
-                self._note(self.edge, (r['subject_type'], r['subject_name'], r['subject_predicate']),
-                           (r['object_type'], r['object_predicate']), r['object_name'])
-            self.hook_s += time.perf_counter() - t0
-            real_flush()
-        self.idx._flush_outbox = flush
+        def flush(m):
+            if m.session is session and m.store_id == self.idx.store_id:
+                t0 = time.perf_counter()
+                m.know(i for s, o, _ in m.flips for i in (s, o))
+                for s, o, _ in m.flips:
+                    a, b = m.names[s], m.names[o]
+                    self._note(self.edge, (a[1], a[2], a[0]), (b[1], b[0]), b[2])
+                self.hook_s += time.perf_counter() - t0
+            real_flush(m)
+        Overlay._send_flips = flush
         if self.proc is None:
             return
         assert self.proc.idx is self.idx

@@ -456,6 +456,10 @@ def sync_tree(name, board=SYNC_BOARD):
 # never skips; gate.yml fetches full history.
 LEGACY_CORPUS_REV = '4826a0151b59a390157208c2ba5bd50c7a479c64'
 _LEGACY = []
+# Pointers of that corpus are resolved against TODAY's source, so a function it names that has
+# gone since reads as a rotten pointer. Old name -> the function that does its work now.
+GONE_SINCE = {b'ReachabilityIndex._add_direct_edge_unsafe_impl': b'ReachabilityIndex._add_direct_edge_unsafe',
+              b'ReachabilityIndex._add_db_edges_unsafe': b'ReachabilityIndex._add_direct_edge_unsafe'}
 
 
 def _legacy_corpus():
@@ -475,6 +479,10 @@ def _legacy_corpus():
             size = int(head[2])
             blobs[path.decode('utf-8')] = out[nl + 1:nl + 1 + size]
             i = nl + 1 + size + 1
+        for old, new in GONE_SINCE.items():
+            hit = [k for k, b in blobs.items() if old in b]
+            assert hit, 'no record names %r any more' % old
+            blobs.update((k, blobs[k].replace(old, new)) for k in hit)
         assert len(blobs) > 300 and 'HANDOFF.md' in blobs, sorted(blobs)[:5]
         _LEGACY.append(blobs)
     return _LEGACY[0]
