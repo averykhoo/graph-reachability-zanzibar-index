@@ -28,6 +28,8 @@
 > object wildcard beside an operand is gone, because the compiler refuses one wherever a plan reads; and pooling the exceptions of several parents, a stale ALLOW no test saw, has a witness.
 > Tests: `tests/test_tk349_set_evaluation.py` against the old one-at-a-time code (`tests/one_at_a_time.py`): state, outbox rows, changed flags, answers. Steps 3 and 4 are not built.
 
+> **Measured and decided, 2026-12-25: the shape of step 3 and its order against step 4, section 11.** It replaces build order 4 and 5 of section 10 and corrects one sentence of section 6 (the fan-out limit).
+
 ## 1. Problem and answer
 
 When one person joins a team, `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` keeps the person's name only for
@@ -399,3 +401,77 @@ every later round, and it would still need the per-subject invariant.
 6. Lean, in the order of section 9, both drivers in one change, or the §7.1 / §7.7 row the same day as step 2.
 
 Stop rule: if step 2's build shows any answer that differs from the oracle and the cause is a joint missing from section 4, that joint goes EVERYONE at once, and only then is it studied.
+
+## 11. Step 3: measured, and its shape decided (2026-12-25)
+
+> Evidence, scripts and private prototypes: `docs/evidence/tk349-step3-shape-2026-12-25/`. No source changed. The world is the `scoped` Jira one, 1,000 people, 300 or 1,000 issues, one
+> writer, the index alone (no `Store`), paranoia off. CPU seconds (client plus PostgreSQL backend), median of 3 (set SQL 5, "before" 1); the machine was shared, load 2 to 5, so read factors, not percents. Parallel PostgreSQL workers are not counted.
+
+**Answer.** Step 3 is worth building, as **multi-row statements built in Python, the same on both databases, not `INSERT ... SELECT`**. In three parts: **3a** one batch per object, **then step 4**, then **3b** one batch per round. After them the writes with no node deletion cost at most 0.9 s more than the set prototype, which gives fewer guarantees.
+
+**(1) One same world, all RUN.** Cells are CPU seconds / statements. "Set SQL" is the set-based prototype `columnar_db_probe.py` of branch `wt/duck`; its facts equalled c1128f0's by name after each of four writes (300 issues, SQLite only, about 2.3 million facts). "Widest join" is the widest of all
+60 groups for a person who sees least: 905 changed pairs at 300 issues, 2,893 at 1,000. The join behind the older 61 and 95 s was a narrow one, 123 pairs.
+
+| write | issues, database | before (`6594593`) | now (`c1128f0`) | 3a | 3a + 3b | set SQL |
+|---|---|---|---|---|---|---|
+| new issue | 300, SQLite | 12.3 / 48,850 | 5.98 / 31,381 | 0.36 / 455 | 0.34 / 458 | 0.08 / 239 |
+| new issue | 300, PostgreSQL | 16.5 / 46,730 | 10.7 / 29,263 | 0.59 / 457 | 1.02 / 460 | 0.20 / 173 |
+| new issue | 1000, SQLite | 10.9 / 48,850 | 6.83 / 31,381 | 0.35 / 455 | 0.42 / 458 | 0.13 / 239 |
+| new issue | 1000, PostgreSQL | 20.3 / 46,730 | 11.4 / 29,263 | 0.60 / 457 | 0.77 / 460 | 0.31 / 173 |
+| widest join | 300, SQLite | 255.2 / 1,369,894 | 3.90 / 16,062 | 2.55 / 9,914 | 0.23 / 136 | 0.05 / 252 |
+| widest join | 300, PostgreSQL | 458.9 / 1,369,741 | 6.50 / 15,909 | 4.25 / 9,914 | 0.56 / 136 | 0.28 / 180 |
+| widest join | 1000, SQLite | not run | 14.5 / 52,142 | 9.30 / 32,204 | 0.86 / 262 | 0.18 / 295 |
+| widest join | 1000, PostgreSQL | not run | 22.9 / 51,687 | 14.1 / 32,204 | 2.45 / 262 | 2.16 / 213 |
+| narrow join | 300, SQLite | 38.5 / 229,170 | 0.58 / 2,512 | 0.41 / 1,556 | 0.06 / 107 | 0.03 / 204 |
+| narrow join | 300, PostgreSQL | 81.0 / 229,169 | 1.03 / 2,511 | 0.68 / 1,556 | 0.10 / 107 | 0.09 / 150 |
+| narrow join | 1000, SQLite | 178.0 / 819,159 | 2.15 / 8,911 | 1.52 / 5,483 | 0.18 / 113 | 0.07 / 204 |
+| narrow join | 1000, PostgreSQL | 279.0 / 819,158 | 3.69 / 8,910 | 2.33 / 5,483 | 0.30 / 113 | 0.43 / 150 |
+| level change | 300, SQLite | 2.47 / 11,525 | 1.23 / 6,148 | 0.09 / 250 | 0.09 / 256 | 0.02 / 152 |
+| level change | 300, PostgreSQL | 4.75 / 11,520 | 2.16 / 6,143 | 0.14 / 247 | 0.15 / 253 | 0.06 / 112 |
+| level change | 1000, SQLite | 3.69 / 12,319 | 1.45 / 7,157 | 0.11 / 251 | 0.12 / 259 | 0.05 / 152 |
+| level change | 1000, PostgreSQL | 5.33 / 12,314 | 2.68 / 7,152 | 0.29 / 248 | 0.33 / 256 | 0.12 / 112 |
+
+- **What steps 1 and 2 left.** Joins went from a million statements to 16,062, a new issue only from 48,850 to 31,381. The set SQL is still 20 to 82 times cheaper than now on SQLite and 7 to 61 times on PostgreSQL.
+- **What step 3 leaves against the set SQL.** SQLite: 1.8 to 6 times its CPU, at most 0.8 s more. PostgreSQL: 0.6 to 6 times, at most 1.4 s more, except taking an issue back or a level change back at 1,000 issues or a level change back at 300: 11 to 14 times, up to 4.1 s more (node deletion, last point below; the set prototype never deletes a node). So a gap stays; it is small in seconds, not in ratio.
+- **`paranoia=residue`** adds 5 statements a write at 300 issues and 5 or 11 at 1,000 (it re-reads the residues in bounded pieces); its CPU drowns in the noise.
+- Every variant, "before" included, left the same rows as c1128f0 after each write (sha256 of edges, residues and nodes by name).
+
+**(2) What the set prototype leaves out and we keep** (READ, `columnar_db_probe.py::SetIndex`). Kept there: path counts, the cycle check, `neg` / stars / `upos`. Absent: the limit on a path count; the fan-out limit; the outbox (it writes a watermark, no row per
+flip, so no cascade across processes and no replica); bridges, wildcard usersets, object wildcards, stored star parents, `[T#P]` on a boolean relation and recursion through a boolean (all refused, so **no Confluence**); collecting unused nodes, `implicit`,
+`reference_count`; ordinals (`IndexEntity`); the store id; the store lock on PostgreSQL; the guard for a commit without cascade. Its statements also need its own temporary tables and an `ANALYZE` of each.
+
+**(3) The shape, per kind of write.**
+
+- **Why not `INSERT ... SELECT`.** I built it too. It saves about 110 statements on a new issue and at best 0.3 s on SQLite, but on PostgreSQL a new issue costs 2.5 s against 0.6 to 1.0 (300 issues), 11.3 against 0.6 to 0.8 (1,000), and taking it back 13.6 against 1.7. `EXPLAIN`: the planner cannot know how many rows the region has, so it hash-joins with the whole edge table (parallel workers, whose CPU is not even in these figures). On SQLite the same text ran over 50 s until `CROSS JOIN` fixed the join order. Such a plan can turn at any table size;
+  a list of keys cannot. The cascade reads the flips back into Python anyway.
+- **3a, derived edges of one object** (`_record_answers`, and the over-delete of `_clear_derived_key`): read the object's descendants once and the existing rows of `people x ({object} + descendants)`, compute in Python, write one multi-row insert of edges, one of outbox rows,
+  one `UPDATE ... SET reference_count = reference_count + 1 WHERE id IN`. People with nodes only: a person has no incoming edge (assert it), userset subjects never get here.
+- **3a, the user's own edges**: keep `_add_direct_edge_unsafe_impl` per edge, with all its checks. Only its new rows go out as one Core insert (SQLite sends them one at a time today, 2,127 of a new issue's statements; PostgreSQL already does not) and its dead rows by `id IN`.
+- **3a, `_map_deltas_to_keys`**: one `IN` read for the subjects of a round instead of one `session.get` each (1,015 statements of a new issue). The same per-person read sits in `_keys_referencing` when an issue goes away (1,012 of 1,395); batch it too.
+- **3b, one stratum of a round together**: a person who joins touches many objects, one edge each, so a batch per object saves only a third. Collect the edges of all keys of a stratum, write them once, then do the node collection of each key, in the old order. And read what the
+  contexts need for all those objects at once, into the caches that exist. Only both together give 16,062 to 136 statements. Outside a cascade, and inside a recursive component, a key is written at once.
+- **What stays per row:** each user edge (a new issue has 16 with their rewrites), each new or dying node, each residue. Rows that change their counts instead of appearing need one `UPDATE` per row on PostgreSQL; group them by delta if that ever shows.
+- **A new issue then takes 455 to 460 statements** (SQLite and PostgreSQL alike), about 320 of them for its 16 edges and 21 nodes. They should not grow with the people (REASONED, but for the pieces of 900): in a small test world, a document put in a folder took 76 statements with 10 and with 30 people (RUN), against 353 and 953 today.
+- **Parameters.** Keys go out in pieces of `src/zanzibar/graphindex/core.py::IDS_PER_STATEMENT` (900; pairs at half that), which holds for SQLite's oldest limit, 999. Inserts use SQLAlchemy's `insert(Model), rows`: `executemany` on SQLite, pages of 1,000 rows on psycopg2.
+  A driver that binds on the server allows 65,535; SQLAlchemy pages below that by itself (READ). No dialect branch is needed anywhere.
+- **What may not be lost.** The fan-out limit stays **per edge**: section 6 said "on the batch's total", which would refuse writes that pass today. The cycle check, `MAX_PATH_COUNT` before the first write, `derived`, one outbox row per flip before the next read, `note_write`, the
+  store lock, implicit nodes, and the per-row path where a type has crossing middles. Objects in the session must learn the new `reference_count`.
+  ⚠ `src/zanzibar/graphindex/invariants.py::ParanoiaGuard` records flips from the session's own rows; a Core write only makes it check the whole store and **owes no outbox row**. The batch must report its pairs to the guard, or a missing outbox row goes unseen.
+- **Nets, RUN.** The prototype of 3a + 3b passed the `TK-349` tests, `test_processor.py`, `test_matrix.py`, `test_blind_audit_regressions.py` and `test_cascade_quiesce_gc.py` on SQLite but for 2 of 149, and `test_tk349_set_evaluation.py` with `test_tk349_named_scopes.py` on PostgreSQL but for 1 of 76. Both are pins of the old way: a count that `_remember_nodes` no longer
+  moves, and the dead-node sabotage, which no longer bites inside one stratum because nodes now die after the last key. The build must move that witness across two strata. Sabotages of the batch, over three of these files (1 of 90 red without one): last new edge lost 44 red, last dead edge kept 26 red (stale ALLOWs), last outbox row lost 42 red (stale ALLOWs). The limits (fan-out, path count) were not tried on the batch.
+
+**(4) Step 4 and the order.** RUN, `tests/fga_schemas/confluence.fga`, one space, a tree of 40 pages, SQLite, rows equal in all columns; statements / CPU seconds, 300 people (first line also 100):
+
+| write | now | 3a | 3a + 3b | step 4 alone | 3a + 4 | all |
+|---|---|---|---|---|---|---|
+| join the site, 100 people | 112,720 / 25.9 | not run | 2,645 / 0.91 | 2,562 / 0.57 | not run | 903 / 0.22 |
+| join the site | 328,920 / 84.6 | 3,477 / 1.97 | 2,646 / 1.65 | 2,562 / 0.89 | 1,888 / 0.49 | 903 / 0.21 |
+| join a restricted page's team | 9,385 / 1.82 | 1,978 / 0.35 | 1,766 / 0.31 | 810 / 0.17 | 601 / 0.13 | 341 / 0.08 |
+| restrict a page | 96,873 / 20.4 | 2,148 / 0.71 | 1,949 / 0.65 | 96,873 / 22.4 | 2,148 / 0.78 | 1,949 / 0.65 |
+| new page | 9,374 / 1.83 | 370 / 0.12 | 372 / 0.12 | 9,374 / 2.36 | 370 / 0.12 | 372 / 0.12 |
+
+- **3a comes first**: it is the only one that helps restrictions, new pages and new issues, it already takes a Confluence site join from 328,920 statements to 3,477, and it changes no rule about whom to evaluate.
+- **Step 4 second.** After 3a a site join still evaluates every person on every page below, so its time grows with the people (with 3b too: 0.91 to 1.65 s from 100 to 300); with step 4 it does not. It is needed for a real Confluence, and it carries the risk (over-delete; a missed one is a stale ALLOW), so it goes in alone. Its prototype (with 3a and 3b) passed `test_tk312_scc_cascade.py`, `test_tk312_scc_solve.py` and the scope fuzz, 41 of 42; the one red is a sabotage of the old over-delete, to be aimed anew. If Confluence is not wanted soon, 3b may go first: they do not depend on each other.
+- **3b third.** It is worth it for joins and leaves (widest, PostgreSQL, 1,000 issues: 14.1 to 2.5 s); new issues and level changes gain nothing.
+- **Not worth building:** `INSERT ... SELECT`; batching one write's own 16 edges with each other (REASONED: 0.35 s for the whole issue on SQLite, and each edge's checks read what the one before wrote).
+- **Beside this, on PostgreSQL** (RUN): deleting ONE node takes 45 ms at 1.1 million edges, because the foreign keys from the edge table look up `subject_id` and `object_id` and no index starts with either. Nine of them are 0.39 of the 0.55 s of a level change back after 3a, and it grows with the table. Its own small task.
