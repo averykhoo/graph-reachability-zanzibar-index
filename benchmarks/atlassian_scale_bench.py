@@ -8,6 +8,9 @@ JSON line per phase, so a watchdog kill keeps everything measured before it).
     python -m benchmarks.atlassian_scale_bench --world jira --profile open --scale 0.0002 --backend graph
     python -m benchmarks.atlassian_scale_bench --mode controls          # plan section 4
 
+The full-size comparison of all three engines (per operation, throughput, CPU, memory, disk) is
+``--mode full`` and ``--mode report-full``: benchmarks/full_scale.py, docs/tk334-full-scale-benchmark-2026-12-25.md.
+
 ``--backend`` is ``set`` (roaring), ``set-py``, ``graph`` or ``bitmap`` (``BitmapStore``: see
 "BitmapStore cells" at the end of this text). Confluence on ``graph`` is
 REFUSED by the schema compiler (CyclicDerivedDependency, TK-312): the cell records that
@@ -2200,7 +2203,7 @@ def main() -> int:
 
 def _main() -> int:
     p = argparse.ArgumentParser(description='TK-314 Atlassian-tenant scale benchmark (one cell per process)')
-    p.add_argument('--mode', choices=['cell', 'controls', 'controls-team', 'controls-bitmap', 'report-bitmap', 'busy-writer'],
+    p.add_argument('--mode', choices=['cell', 'controls', 'controls-team', 'controls-bitmap', 'report-bitmap', 'busy-writer', 'full', 'report-full'],
                    default='cell', help='controls-bitmap, report-bitmap: see "BitmapStore cells" in the module text; busy-writer is a child of a cell')
     p.add_argument('--world', choices=['jira', 'confluence'])
     p.add_argument('--profile', choices=['open', 'scoped', 'team'], default='open')
@@ -2251,6 +2254,17 @@ def _main() -> int:
     p.add_argument('--free-floor-mb', type=float, default=1000.0, dest='free_floor_mb', help='bitmap: stop when the machine has less memory left')
     p.add_argument('--disk-floor-mb', type=float, default=5000.0, dest='disk_floor_mb', help='bitmap: stop when the disk of --dbdir has less left')
     p.add_argument('--keep-db', action='store_true', dest='keep_db', help='bitmap: leave the SQLite file (default: deleted at the end)')
+    f = p.add_argument_group('--mode full (benchmarks/full_scale.py)')
+    f.add_argument('--clients', type=int, default=4, help='processes of the many-client throughput runs')
+    f.add_argument('--window', type=float, default=30.0, help='seconds counted per throughput run')
+    f.add_argument('--warm-up', type=float, default=5.0, dest='warm_up', help='seconds all clients already work before it')
+    f.add_argument('--client-grace', type=float, default=60.0, dest='client_grace', help='an operation under way at the end may take so long, then it is cut')
+    f.add_argument('--least', type=float, default=1.0, help='seconds over which the work of others is read, also beside a shorter measurement')
+    f.add_argument('--opens', type=int, default=3, help='new processes that open the store')
+    f.add_argument('--reverses', type=int, default=100, help='objects asked "who can see Y" and expanded')
+    f.add_argument('--wide-reps', type=int, default=5, dest='wide_reps', help='repetitions of a wide write (small ones: --write-reps)')
+    f.add_argument('--op-box', type=float, default=600.0, dest='op_box', help='seconds per operation and pass; what did not fit is recorded as not asked')
+    f.add_argument('--stage-cap', type=float, default=7200.0, dest='stage_cap', help='seconds per stage, then it is killed and recorded')
     a = p.parse_args()
     if a.mode == 'busy-writer':
         return busy_writer(a)
@@ -2259,6 +2273,15 @@ def _main() -> int:
             p.error('--mode report-bitmap needs --out, the results file to read')
         print(bitmap_report(resolve_out(a.out)))
         return 0
+    if a.mode in ('full', 'report-full'):
+        from benchmarks import full_scale
+        a.out = a.out or f'tk334_full_{datetime.date.today().isoformat()}.jsonl'
+        if a.mode == 'report-full':
+            print(full_scale.report(resolve_out(a.out)))
+            return 0
+        if not (a.world and a.scale and a.backend in full_scale.ENGINES) or a.profile == 'team':
+            p.error('--mode full needs --world, --scale and --backend set, bitmap or graph, and not the team profile')
+        return full_scale.run_cell(a)
     if a.backend == 'bitmap' or a.mode == 'controls-bitmap':
         a.out = a.out or f'tk334_bitmap_{datetime.date.today().isoformat()}.jsonl'
         # Every open warns of the wildcards that go beyond OpenFGA, which both worlds use.
