@@ -485,7 +485,9 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
             m.read_into(some)
         most = max(n for _, n in seen)
         assert 900 <= most <= 999, f'{most} parameters in one statement'
-        assert len(seen) == 2 + 5 + 4 * 3 + 2          # what one row holds, not two reads of 500
+        # What one row holds, not two reads of 500; a server takes the pairs as one array each.
+        pairs = 4 * 3 + 2 if w.engine.dialect.name == 'sqlite' else 3
+        assert len(seen) == 2 + 5 + pairs
 
 
 def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):
