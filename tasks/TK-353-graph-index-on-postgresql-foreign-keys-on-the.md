@@ -29,3 +29,4 @@ On PostgreSQL, deleting one graph-index node makes the foreign keys from the edg
 ## Log
 
 - 2026-12-23a (claude-code/cloud): Study fast-profile, RUN: composite foreign keys (store_id, subject_id) and (store_id, object_id) to node (store_id, id) remove the scan with no index growth (230.3 to 230.9 MB, against 282.8 MB with two plain indexes); removing a new issue 4,481 to 1,252 ms at 1,000 issues on PostgreSQL. Needs one written upgrade step for 0.1.x stores (1.8 s for 3.6 million edges, tables locked).
+- 2026-12-23a (claude-code/cloud): Built on wt/glue4 (80021ac), independent check PASS with 3 minor findings: no test pins the LOCK TABLE line of the upgrade SQL; the user page gives the wrong cause for a failed upgrade; ON DELETE CASCADE is caught on PostgreSQL only. Fix the first two before merge. Not run by the checker: all of tests/ on SQLite, conformance, Lean.
