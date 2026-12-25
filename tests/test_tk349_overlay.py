@@ -282,7 +282,17 @@ def replay(w):
     return have
 
 
-def run_witness(make, name, how, *, size=overlay.PAIRS_IN_MEMORY, patch=None, **kw):
+def run_witness(make, name, how, **kw):
+    """``_witness`` with worlds of its own, closed at the end: a server has few connections."""
+    made = []
+    try:
+        return _witness(lambda *a, **k: made.append(make(*a, **k)) or made[-1], name, how, **kw)
+    finally:
+        for w in made:
+            w.close()
+
+
+def _witness(make, name, how, *, size=overlay.PAIRS_IN_MEMORY, patch=None, **kw):
     """The failure this world shows, or 'green': 'stale ALLOW', 'wrong deny', 'rows', 'an edge
     without its node', or the name of the exception. The rows are compared with a bulk-free rebuild from the tuples."""
     schema, first, steps = WITNESSES[name]

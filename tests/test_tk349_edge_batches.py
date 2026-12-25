@@ -646,7 +646,9 @@ def test_the_shipped_limits_fit_the_oldest_sqlite(tmp_path):
         for some, name, rows in ((people, 'empty', 1000), (people[:2], 'f', 3002)):
             for add in (True, False, True):
                 sent = _writes(w, some, ('folder', 'viewer', name), add)
-                assert 450 <= max(sent) <= 999, max(sent)
+                assert max(sent) <= 999, max(sent)
+                # a list of ids there, one array on a server
+                assert max(sent) >= (450 if w.engine.dialect.name == 'sqlite' else 1), max(sent)
             assert w.session.exec(select(func.count()).select_from(Edge).where(
                 Edge.store_id == w.store_id).where(col(Edge.subject_id).in_(
                     select(Node.id).where(Node.type == 'user')))).one() == rows
