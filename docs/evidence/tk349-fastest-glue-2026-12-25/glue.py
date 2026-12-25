@@ -7,7 +7,7 @@ from pathlib import Path
 from collections import Counter, deque
 HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), str(HERE.parent / 'tk349-step3-shape-2026-12-25')]
 import seam
-from seam import RI, DP, WI, P, WC, OB, FAKE, STAT, SAB, NONE, NOROWS, FEW, ov, call, plain, Inc
+from seam import pieces, RI, DP, WI, P, WC, OB, FAKE, STAT, SAB, NONE, NOROWS, FEW, ov, call, plain, Inc
 from zanzibar.graphindex.cascade_mark import note_write
 def over(cls, name):
     real = getattr(cls, name)
@@ -60,10 +60,10 @@ def reads():
     # -- residues
     over(DP, '_residue_row')(lambda self, m, i: m.residues([i])[i])
     @over(DP, '_residue_references')
-    def _(self, m, i): r = m.referencing([i])[i]; d = m.ids(r); return any(d[o] is not None for o in r)
+    def _(self, m, i): return m.mentioned([i])[i]                       # an object with a residue is never deleted, so any will do
     @over(DP, '_keys_referencing')
     def _(self, m, i): r = sorted(m.referencing([i])[i]); d = m.ids(r); return [(d[o].type, d[o].predicate, d[o].name) for o in r if d[o] is not None]
-    over(DP, '_any_residue_reference')(lambda self, m, i: bool(m.referencing([i])[i]))
+    over(DP, '_any_residue_reference')(lambda self, m, i: m.mentioned([i])[i])
     @over(DP, '_residue_records_dead_id')
     def _(self, m, t, rel, n):
         x = m.keys([(rel, t, n, '')])[rel, t, n, '']; r = x and m.residues([x.id])[x.id]
@@ -96,7 +96,7 @@ def reads():
         x = m.ids([i])[i]
         if x is None or x.wildcard != '' or self._residue_row(i) is not None or self._residue_references(i): return
         if x.reference_count > 0: self._demote_released_node(x)
-        self.widx._maybe_remove_bridges(x); y = m.byid.get(i)
+        self.widx._maybe_remove_bridges(x); y = m.ids([i])[i]
         if y is not None and y.reference_count == 0: m.kill(y)
         self.widx._sync_entity_middles(x.type, x.name)
     @over(DP, '_demote_released_node')
@@ -118,9 +118,11 @@ def gc_many(self, one):
     keys, self._gc = self._gc, None; m = ov(self.idx)
     if not keys: return
     d = m.keys([(r, t, n, '') for t, r, n in keys]); xs = [x for x in dict.fromkeys(d[r, t, n, ''] for t, r, n in keys) if x is not None]
-    live = m.holding([x.id for x in xs]); rest = [x for x in xs if x.id not in live]; m.residues(x.id for x in rest); rest = [x for x in rest if m.res[x.id] is None]; m.referencing([x.id for x in rest])
+    live = m.holding([x.id for x in xs]); rest = [x for x in xs if x.id not in live]; m.residues(x.id for x in rest); rest = [x for x in rest if m.res[x.id] is None]; said = m.mentioned([x.id for x in rest])
     for x in rest:
-        if m.refs[x.id]: self._gc_public_node(x.type, x.predicate, x.name)
+        x = m.ids([x.id])[x.id]                                     # a write of the turn before may have forgotten it
+        if x is None: continue
+        if said[x.id]: self._gc_public_node(x.type, x.predicate, x.name)
         elif x.reference_count == 0: m.kill(x); self.widx._sync_entity_middles(x.type, x.name)
         elif not x.implicit: x.implicit = True; m.touched[x.id] = x
 
@@ -144,7 +146,7 @@ def structure(self, m, ks):
             elif spec.kind == 'derived-userset': at.append((node.predicate, t, n, ''))
     if at: d = m.keys(at); o = [d[k].id for k in at if d[k] is not None]; m.load_direct(o); m.ids(s for x in o for s, _ in m.direct(x))
 def prefetch(self, ks, keys):
-    m = ov(self.idx); tainted = self.compiled.tainted; ks = sorted(ks); m.bound(); structure(self, m, ks); groups, everyone, want = {}, set(), set()
+    m = ov(self.idx); tainted = self.compiled.tainted; ks = sorted(ks); structure(self, m, ks); groups, everyone, want = {}, set(), set()
     for k in ks:
         ops = operands(self, k) | {k}; want |= ops
         if keys[k] is None: everyone |= ops
@@ -153,6 +155,24 @@ def prefetch(self, ks, keys):
     d = m.keys([(r, t, n, '') for t, r, n in sorted(want)] + stars + [(*s, '') for s in sorted(names)]); idof = lambda xs: [d[r, t, n, ''].id for t, r, n in xs if d[r, t, n, ''] is not None]
     m.residues(idof(k for k in want if k[:2] in tainted)); m.load_in(idof(everyone))
     for who, ops in groups.items(): m.load_rect(idof(ops), [d[k].id for k in [*stars, *((*s, '') for s in who)] if d[k] is not None])      # a rectangle for ANY named scope (correction 6)
+def cut(self, ks, keys):
+    """The keys of one stratum (or of one depth of a component) in pieces that each read at most the bound.  They do not read each other, and the shipped
+    loop writes each before it reads the next, so any cut is right.  Named people: names times operands.  Everyone: the operands' sides, counted when there are many."""
+    m = ov(self.idx); ks = sorted(ks)
+    for some in pieces(ks, 2000):
+        m.bound(); structure(self, m, some); ops = {k: operands(self, k) | {k} for k in some}; every = [k for k in some if keys[k] is None]; size = {}
+        if len(every) > FEW:
+            at = {x: (x[1], x[0], x[2], '') for k in every for x in ops[k]}; d = m.keys(at.values()); have = {x: d[a].id for x, a in at.items() if d[a] is not None}; m.sizes(have.values(), ()); size = {x: m.ahead(i) for x, i in have.items()}
+        for part, w in m.cut(some, lambda k: sum(size.get(x, 0) for x in ops[k]) if keys[k] is None else len(ops[k]) * (len(keys[k]) + len(self.subject_shapes))): yield part, w
+def stage(self, ks, keys):
+    """The stratum loop asks for a whole stratum before its first key; here only the first piece is read, and ``step`` reads the next when a key of it comes up."""
+    self._stage, self._here, self._keys, self._mine = cut(self, ks, keys), set(), keys, ov(self.idx)
+def step(self, k):
+    while self.__dict__.get('_stage') is not None and self._mine is ov(self.idx) and k not in self._here:
+        part = next(self._stage, None)
+        if part is None: self._stage = None; return
+        self._drain(); ov(self.idx).bound(part[1]); prefetch(self, part[0], self._keys); self._here = set(part[0])
+        if ov(self.idx).marks: self._stored_cache.clear()
 class Lean:
     """The answers of a few named subjects of one object, asked of the rows in memory, leaf by leaf, as far as the plan needs them."""
     __slots__ = 'p m t n'.split()
@@ -235,7 +255,7 @@ def stratum():
         try: note_write(proc.widx, 'add_tuple' if sign > 0 else 'remove_tuple', derived_write=True)
         finally: proc.widx.processor_writes = False
         ov(proc.idx).edges(pairs, sign, True)
-    step3.CR = lambda idx, o, s: idx._closure_rows(o, s); step3.batch, step3.prefetch, step3.gc_many = batch, prefetch, gc_many
+    step3.CR = lambda idx, o, s: idx._closure_rows(o, s); step3.batch, step3.prefetch, step3.gc_many = batch, stage, gc_many
     real, closure = DP._gc_public_node, RI._closure_rows; step3.install('RpAG'); DP._gc_public_node, RI._closure_rows = real, closure
     done = step3.finish
     def finish(proc, jobs, how):
@@ -291,9 +311,9 @@ def solve(self, sid, scheduled):
                 if k in cyc: loops[cyc[k]] = None if waiting[k] is None or loops.get(cyc[k], 0) is None else waiting[k] | (loops.get(cyc[k]) or set())
             for k in [*plain_, *(x for c in loops for x in c)]: waiting.pop(k, None)
             self._moved = {}; STAT['solve_keys'] += len(plain_)
-            if plain_:
-                prefetch(self, plain_, plain_)
-                for k in sorted(plain_): self.reconcile(*k) if plain_[k] is None else self.reconcile_subjects(*k, plain_[k])
+            for part, w in cut(self, plain_, plain_):
+                m.bound(w); prefetch(self, part, plain_)
+                for k in part: self.reconcile(*k) if plain_[k] is None else self.reconcile_subjects(*k, plain_[k])
                 self._drain()
             for c, names in loops.items(): cycle(self, m, c, names)
             told = {k: s for k, s in self._moved.items() if s is None or s}; self._moved = {}; prime(self, told); below = {}
@@ -306,7 +326,7 @@ def solve(self, sid, scheduled):
     finally: self._moved = None; self._batching = False
 def cycle(self, m, part, names):
     """The least fixpoint of the keys of one data cycle: for ``names``, or for everyone."""
-    STAT['cycles'] += 1; ks = sorted(part)
+    STAT['cycles'] += 1; ks = sorted(part); m.bound()
     if names is not None and any(s[0] != '...' or self._node(*s) is None for s in names): names = None
     prefetch(self, ks, dict.fromkeys(ks, names)); before = {}
     if 'noclear' not in SAB:
@@ -356,7 +376,7 @@ def write(widx, proc, ruleset, ops):
         m = ov(widx.idx); wm = OB.outbox_watermark(m.s, m.st); todo = list(triples(ruleset, ops)); K = lambda x: ((x[0], x[1], x[2], 'any' if x[2] == '*' else ''), (x[3], x[4], x[5], 'all' if x[5] == '*' else ''))
         d = m.keys(k for _, x in todo for k in K(x)); new = [k for k in dict.fromkeys(k for op, x in todo if op == 'add' for k in K(x)) if d[k] is None and k[3] == '']
         if new: m.create(new)
-        m.ready([(d[a].id, d[b].id) for _, x in todo for a, b in (K(x),) if d[a] and d[b]])
+        m.prepare([(d[a].id, d[b].id) for _, x in todo for a, b in (K(x),) if d[a] and d[b]])
         for op, x in todo: (widx.add_tuple if op == 'add' else widx.remove_tuple)(*x)
         if proc is not None: proc.run_cascade(wm)
 def calls():
@@ -369,6 +389,9 @@ def calls():
     for n in ('add_tuple', 'remove_tuple', '_add_tuple_trusted', '_remove_tuple_trusted'): as_call(WI, n, call)
     for n in ('add_edge', 'remove_edge', 'add_edge_by_id', 'remove_edge_by_id'): as_call(RI, n, call)
     for n in ('run_cascade', 'reconcile', 'reconcile_subjects', 'reconcile_subject'): as_call(DP, n, call)
+    for n in ('reconcile', 'reconcile_subjects'):
+        def staged(self, t, rel, name, *a, real=getattr(DP, n)): step(self, (t, rel, name)); return real(self, t, rel, name, *a)
+        staged.__name__ = n; setattr(DP, n, staged)
     as_call(RI, 'remove_node', plain); as_call(WI, 'remove_node', plain); as_call(WI, 'backfill', plain); as_call(DP, 'backfill', plain); as_call(DP, 'audit_fixpoint', plain)
 def outbox():
     real_rows, real_wm = OB.outbox_rows, OB.outbox_watermark
@@ -376,7 +399,7 @@ def outbox():
         m = opened(session, store_id); return real_rows(session, store_id, after) if m is None else m.rows_after(after, real_rows)
     def wm(session, store_id):
         m = opened(session, store_id); w = real_wm(session, store_id) if m is None else seam.shipped(real_wm, session, store_id)
-        if m is not None and not m.flips: m.wm0 = w
+        if m is not None and not m.flips and not m.spilt: m.wm0 = w
         return w
     OB.outbox_watermark = wm; seam.OB_WM = real_wm
     from zanzibar.store import apply as AP; AP.outbox_watermark = wm

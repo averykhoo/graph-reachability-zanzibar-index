@@ -3,12 +3,13 @@ VERSION  now: the code on PYTHONPATH as it is | RpMAG, RpMAGZN: the 3a + 3b prot
          fast: this directory's seam, stratum batch and ordered solve; run on a copy patched with by_reference.py it is reported as fast-ref
 WORLD    300i 1000i (Jira, 1,000 people) | conf (Confluence, one space, 300 people, 40 pages)
 DB       sqlite | a PostgreSQL database name (port from PGPORT); give a fresh copy of a template
+WORK: where built and copied worlds go.
 Every line: median CPU ms of client and server scaled to one machine speed (a fixed loop before and after each write), the smallest, the median as measured, the statements, and with MODE=same a digest of every row by name."""
 import hashlib, importlib.util, json, os, shutil, statistics, sys, time, warnings
 from collections import Counter, defaultdict
 from pathlib import Path
 warnings.simplefilter('ignore')
-HERE = Path(__file__).resolve().parent; S = Path(os.environ.get('WORLDS', '/tmp/claude-0/s/625499367457/scratchpad')); H = S / 'notes/fast-proto'; TREE = Path(os.getcwd()); FORM = '-ref' if 'by_ref' in (TREE / 'src/zanzibar/schema/boolean.py').read_text() else ''
+HERE = Path(__file__).resolve().parent; S = Path(os.environ.get('WORLDS', '/tmp/claude-0/s/625499367457/scratchpad')); H = Path(os.environ.get('WORK', S / 'notes/fast-proto')); TREE = Path(os.getcwd()); FORM = '-ref' if 'by_ref' in (TREE / 'src/zanzibar/schema/boolean.py').read_text() else ''
 if FORM: os.environ['ZFS'] = 'ref'
 PGU = f"postgresql+psycopg2://postgres@127.0.0.1:{os.environ.get('PGPORT', '56041')}/"
 sys.path[:0] = [str(HERE), str(HERE.parent / 'tk349-step3-shape-2026-12-25')]

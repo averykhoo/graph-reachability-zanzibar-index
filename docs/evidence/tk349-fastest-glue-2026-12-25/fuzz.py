@@ -1,13 +1,13 @@
 """fuzz.py FIRST N: random boolean schemas (../tk332-check-2026-12-23/fuzz.py::gen_schema: usersets, stars, nested groups, `from`, recursion through
 stored tuples, and / or / but not) with random histories (adds, removals, re-adds; 1 to 4 tuples a write, each write ONE call).
 Compared after every write: every answer of a full grid with the oracle; every node, edge and residue row with the shipped code's.
-PARANOIA off | residue | full;  SEAM_BOUND, SEAM_BACK as in glueplugin.py;  DSN: a PostgreSQL database (wiped);  STEPS writes a case;  SHIPPED=0: oracle only."""
+PARANOIA off | residue | full;  SEAM_BOUND, SEAM_BACK as in glueplugin.py;  CAP, PATHS: small limits on fan-out and path count, so that refusals are compared;  DSN: a PostgreSQL database (wiped);  STEPS writes a case;  SHIPPED=0: oracle only."""
 import os, random, re, sys, time, warnings
 from collections import Counter
 from pathlib import Path
 warnings.simplefilter('ignore'); HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), os.getcwd()]
 import seam, glue
-ref = os.environ.get('ZFS') == 'ref'; glue.install()
+ref = 'ref' in os.environ.get('ZFS', ''); glue.install()
 if os.environ.get('SEAM_BACK'): import packed; seam.BACKEND = getattr(packed, os.environ['SEAM_BACK'])
 from sqlalchemy import text as sql
 from sqlmodel import SQLModel, create_engine
@@ -15,7 +15,8 @@ from tests import cascade_world as W, oracle as O
 from tests.test_matrix import AdmissionRejected
 src = (HERE.parent / 'tk332-check-2026-12-23/fuzz.py').read_text(); ns = {'O': O}
 exec(src[src.index('def gen_schema'):src.index('def mkdb')], ns); gen_schema, leaves = ns['gen_schema'], ns['leaves']
-C = Counter(); PAR = os.environ.get('PARANOIA', 'residue'); STEPS = int(os.environ.get('STEPS', 14)); SHIPPED = os.environ.get('SHIPPED', '1') == '1' and not ref; STOP = os.environ.get('STOP', '1') == '1'
+C = Counter(); PAR = os.environ.get('PARANOIA', 'residue'); STEPS = int(os.environ.get('STEPS', 14)); SHIPPED = os.environ.get('SHIPPED', '1') == '1' and not ref; STOP = os.environ.get('STOP', '1') == '1'; CAP = int(os.environ.get('CAP', 0))
+if os.environ.get('PATHS'): seam.core.MAX_PATH_COUNT = int(os.environ['PATHS'])
 def pool(r, ast):
     out = []
     for t, rel, *x in leaves(ast):
@@ -30,6 +31,7 @@ def case(seed, eng):
     r = random.Random(seed); schema = gen_schema(r)
     try: a, b = W.World(eng, schema, store_id=f'n{seed}', paranoia=PAR), W.World(eng, schema, store_id=f's{seed}', paranoia=PAR) if SHIPPED else None
     except (ValueError, NotImplementedError) as e: C['refused schemas'] += 1; return
+    for w in (a, b) if CAP and b else (a,) if CAP else (): w.widx.idx.max_closure_fanout = CAP
     if not a.rs.compiled.plans: C['no boolean relation'] += 1
     ast = O.Oracle(schema, []).ast; ps = pool(r, ast)
     if not ps: C['no tuples'] += 1; return
@@ -84,5 +86,5 @@ def main():
         except Exception as e:
             if STOP: print('CASE', i, flush=True); raise
             C[f'failed: {type(e).__name__}'] += 1; C['wrong cases'] += 1; print('FAIL', i, type(e).__name__, str(e)[:160].replace('\n', ' '), flush=True)
-    print(dict(first=first, n=n, paranoia=PAR, bound=os.environ.get('SEAM_BOUND'), back=os.environ.get('SEAM_BACK'), form=os.environ.get('ZFS'), sabotage=os.environ.get('SEAM_SAB'), db='pg' if dsn else 'sqlite', cpu=round(time.process_time() - t), **C), {k: v for k, v in seam.STAT.items() if k in ('calls', 'early', 'cycles', 'solves', 'solve_keys', 'twin_batches', 'twin_reads', 'twin_pairs', 'sabotaged')}, flush=True)
+    print(dict(first=first, n=n, paranoia=PAR, bound=os.environ.get('SEAM_BOUND'), cap=CAP or None, paths=os.environ.get('PATHS'), back=os.environ.get('SEAM_BACK'), form=os.environ.get('ZFS'), sabotage=os.environ.get('SEAM_SAB'), db='pg' if dsn else 'sqlite', cpu=round(time.process_time() - t), **C), {k: v for k, v in seam.STAT.items() if k in ('calls', 'early', 'cycles', 'solves', 'solve_keys', 'wide', 'spills', 'twin_batches', 'twin_reads', 'twin_pairs', 'sabotaged')}, flush=True)
 if __name__ == '__main__': main()

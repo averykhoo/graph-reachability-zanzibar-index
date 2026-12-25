@@ -1,4 +1,6 @@
-"""Operands by reference: private prototype. ZFS=ref in the environment turns it on (compile time)."""
+"""Operands by reference: private prototype, patched onto a copy of the package from its root. ZFS=ref in the environment turns it on (compile time).
+The last patch is for the lookup "who has this permission on this object", in both forms: it asks ``check`` once per userset that could be a member, and
+each of those read the object's stored parents again.  They are now read once for the lookup (LOOKUP_ONCE=0: as shipped)."""
 import re
 from pathlib import Path
 R=Path('src/zanzibar')
@@ -79,6 +81,16 @@ sub(W,"""            elif spec.kind == 'derived-computed':
                 out |= self._untainted_reverse_userset_keys(spec.predicate, o_type, o_name)
             elif spec.kind == 'derived-computed':
                 out |= self._derived""")
+sub(W,"from typing import","import os\nfrom contextlib import nullcontext\nfrom typing import")
+sub(W,"""            if self._reflexive_reads:
+                self._self_reverse_derived(relation, o_type, o_name, result)
+""","""            if self._reflexive_reads:
+                # the two memos a write opens for its cascade, open here for this one lookup: nothing is kept after it
+                once = os.environ.get('LOOKUP_ONCE', '1') == '1'
+                with (self.idx._node_cache_scope() if once else nullcontext()), (
+                        self._read_processor()._stored_cache_scope() if once else nullcontext()):
+                    self._self_reverse_derived(relation, o_type, o_name, result)
+""")
 K='graphindex/bulk_backfill.py'
 sub(K,"""        names: set[str] = set()
         plan = self.compiled.plans[(o_type, rel)]""","""        names: set[str] = set()

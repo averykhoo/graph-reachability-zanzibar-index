@@ -55,3 +55,163 @@ witness_by_reference.py
 as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
 dropped ttu RED 2 stale ALLOW, 1 wrong deny over 7 writes
 dropped computed RED 1 stale ALLOW, 0 wrong deny over 7 writes
+
+==== section 11 of the plan: after the repairs (2026-12-25)
+
+fuzz.py; then the independent check's generator with its own evaluator (its script stayed in scratch)
+{'first': 10000, 'n': 160, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 98, 'schemas': 52, 'recursive schemas': 14, 'writes': 608, 'removals': 596, 'facts': 173052, 'row states compared': 638, 'no boolean relation': 28, 'refused writes': 84, 'refused schemas': 108} {'calls': 692, 'solves': 148, 'solve_keys': 254, 'cycles': 14}
+rc 0 wtff-base 10000 160 PARANOIA=off
+{'first': 10200, 'n': 60, 'paranoia': 'full', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 35, 'schemas': 15, 'recursive schemas': 6, 'writes': 182, 'removals': 160, 'facts': 58440, 'row states compared': 185, 'refused schemas': 45, 'no boolean relation': 7, 'refused writes': 19} {'calls': 201, 'solves': 68, 'solve_keys': 140, 'cycles': 14}
+rc 0 wtff-base 10200 60 PARANOIA=full
+{'first': 10300, 'n': 80, 'paranoia': 'off', 'bound': '1', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 89, 'schemas': 33, 'recursive schemas': 14, 'writes': 422, 'removals': 414, 'facts': 143124, 'row states compared': 430, 'refused writes': 24, 'refused schemas': 47, 'no boolean relation': 10} {'calls': 446, 'early': 2107, 'spills': 290, 'solves': 157, 'solve_keys': 300, 'cycles': 26, 'wide': 284}
+rc 0 wtff-base 10300 80 PARANOIA=off SEAM_BOUND=1
+{'first': 10400, 'n': 80, 'paranoia': 'residue', 'bound': '6', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 69, 'schemas': 30, 'recursive schemas': 12, 'writes': 370, 'removals': 325, 'facts': 120900, 'row states compared': 382, 'refused schemas': 50, 'no boolean relation': 11, 'refused writes': 36} {'calls': 406, 'solves': 143, 'solve_keys': 241, 'cycles': 34, 'early': 348, 'wide': 13, 'spills': 9}
+rc 0 wtff-base 10400 80 PARANOIA=residue SEAM_BOUND=6
+{'first': 10500, 'n': 60, 'paranoia': 'off', 'bound': '8', 'cap': None, 'paths': None, 'back': 'Twin', 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 62, 'no boolean relation': 15, 'schemas': 26, 'recursive schemas': 8, 'writes': 306, 'removals': 294, 'facts': 99258, 'row states compared': 319, 'refused writes': 43, 'refused schemas': 34} {'calls': 349, 'twin_batches': 399, 'twin_pairs': 3142, 'early': 93, 'twin_reads': 2104, 'wide': 2, 'solves': 92, 'solve_keys': 150, 'cycles': 8}
+rc 0 wtff-base 10500 60 PARANOIA=off SEAM_BACK=Twin SEAM_GUARD=1 SEAM_BOUND=8
+{'first': 10600, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': 4, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 33, 'refused schemas': 36, 'schemas': 24, 'recursive schemas': 4, 'writes': 263, 'removals': 215, 'facts': 72840, 'row states compared': 285, 'no boolean relation': 17, 'refused writes': 65} {'calls': 328, 'solves': 46, 'solve_keys': 66, 'cycles': 8}
+rc 0 wtff-base 10600 60 PARANOIA=off CAP=4
+{'first': 10700, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': '1', 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 54, 'refused schemas': 36, 'schemas': 24, 'recursive schemas': 8, 'writes': 287, 'removals': 272, 'facts': 95928, 'row states compared': 302, 'no boolean relation': 15, 'refused writes': 39} {'calls': 326, 'solves': 113, 'solve_keys': 210, 'cycles': 10}
+rc 0 wtff-base 10700 60 PARANOIA=off PATHS=1
+{'first': 10800, 'n': 120, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 97, 'refused schemas': 71, 'schemas': 49, 'recursive schemas': 26, 'writes': 598, 'removals': 588, 'facts': 205302, 'no boolean relation': 14, 'refused writes': 61} {'calls': 659, 'solves': 259, 'solve_keys': 514, 'cycles': 18}
+rc 0 wtff-ref 10800 120 ZFS=ref PARANOIA=off
+{'first': 10950, 'n': 30, 'paranoia': 'full', 'bound': '5', 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 22, 'refused schemas': 19, 'schemas': 11, 'recursive schemas': 3, 'writes': 139, 'removals': 125, 'facts': 42606, 'refused writes': 6, 'no boolean relation': 4} {'calls': 145, 'solves': 33, 'solve_keys': 56, 'early': 128, 'spills': 2, 'wide': 2}
+rc 0 wtff-ref 10950 30 ZFS=ref PARANOIA=full SEAM_BOUND=5
+{'first': 11000, 'n': 40, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 41, 'refused schemas': 27, 'schemas': 13, 'recursive schemas': 6, 'writes': 160, 'removals': 157, 'facts': 57378, 'row states compared': 166, 'no boolean relation': 4, 'refused writes': 14} {'calls': 174, 'solves': 76, 'solve_keys': 119, 'cycles': 7}
+rc 0 wtff-base 11000 40 PARANOIA=off DSN=postgresql+psycopg2://postgres@127.0.0.1:56041/fuzz
+{'first': 11050, 'n': 30, 'paranoia': 'off', 'bound': '4', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 20, 'schemas': 10, 'recursive schemas': 3, 'writes': 119, 'removals': 119, 'facts': 24876, 'row states compared': 120, 'refused schemas': 20, 'no boolean relation': 4, 'refused writes': 13} {'calls': 132, 'early': 209, 'solves': 39, 'solve_keys': 55, 'cycles': 7, 'spills': 8, 'wide': 11}
+rc 0 wtff-base 11050 30 PARANOIA=off DSN=postgresql+psycopg2://postgres@127.0.0.1:56041/fuzz SEAM_BOUND=4
+{'first': 11100, 'n': 25, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'pg', 'cpu': 18, 'refused schemas': 16, 'no boolean relation': 3, 'schemas': 9, 'recursive schemas': 3, 'refused writes': 12, 'removals': 99, 'writes': 107, 'facts': 30528} {'calls': 119, 'solves': 27, 'solve_keys': 34, 'cycles': 9}
+rc 0 wtff-ref 11100 25 ZFS=ref PARANOIA=off DSN=postgresql+psycopg2://postgres@127.0.0.1:56041/fuzz
+FAIL 10000 AssertionError seed 10000 step 2: rows differ [["(('a', 'file', 'file0', '', False, 0), 1)", "(('c', 'file', 'file0', '', False, 0), 1)"], [], []] [('add', ('c', 'dir', 'dir2'
+FAIL 10003 AssertionError seed 10003 step 3: rows differ [["(('c', 'dir', 'dir0', '', False, 0), 1)"], [], []] [('remove', ('c', 'dir', 'dir0', 'c', 'dir', 'dir0')), ('add', ('...', 'use
+FAIL 10015 AssertionError seed 10015 step 1: rows differ [["(('b', 'dir', 'dir2', '', False, 0), 1)"], [], []] [('remove', ('b', 'dir', 'dir2', 'd', 'dir', 'dir2')), ('remove', ('...', '
+FAIL 10028 AssertionError seed 10028 step 6: rows differ [["(('a', 'file', 'file0', '', False, 0), 1)"], [], []] [('remove', ('...', 'file', 'file0', 'up', 'dir', 'dir0')), ('remove', ('
+FAIL 10033 AssertionError seed 10033 step 4: rows differ [["(('a', 'dir', 'dir2', '', False, 0), 1)", "(('c', 'dir', 'dir2', '', False, 0), 1)", "(('d', 'dir', 'dir2', '', False, 0), 1)"
+{'first': 10000, 'n': 40, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': 'staleref', 'db': 'sqlite', 'cpu': 23, 'schemas': 13, 'recursive schemas': 3, 'writes': 105, 'removals': 100, 'facts': 38082, 'row states compared': 106, 'failed: AssertionError': 5, 'wrong cases': 5, 'no boolean relation': 7, 'refused writes': 21, 'refused schemas': 27} {'calls': 126, 'solves': 9, 'solve_keys': 17, 'cycles': 1}
+rc 0 wtff-base 10000 40 STOP=0 PARANOIA=off SEAM_SAB=staleref
+{'first': 10000, 'n': 40, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': '1', 'back': None, 'form': None, 'sabotage': 'pairlimit', 'db': 'sqlite', 'cpu': 32, 'schemas': 13, 'recursive schemas': 3, 'writes': 143, 'removals': 138, 'facts': 54966, 'row states compared': 152, 'no boolean relation': 7, 'refused writes': 30, 'refused schemas': 27} {'calls': 173, 'solves': 30, 'solve_keys': 53, 'cycles': 3}
+rc 0 wtff-base 10000 40 STOP=0 PARANOIA=off SEAM_SAB=pairlimit PATHS=1
+{'first': 10000, 'n': 40, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': 'nobound', 'db': 'sqlite', 'cpu': 29, 'schemas': 13, 'recursive schemas': 3, 'writes': 151, 'removals': 147, 'facts': 57234, 'row states compared': 158, 'no boolean relation': 7, 'refused writes': 22, 'refused schemas': 27} {'calls': 173, 'solves': 33, 'solve_keys': 59, 'cycles': 3}
+rc 0 wtff-base 10000 40 STOP=0 PARANOIA=off SEAM_SAB=nobound
+--- other generator and evaluator
+{'first': 7000, 'n': 60, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': False, 'db': 'sqlite', 'cpu': 167, 'schemas': 47, 'recursive': 27, 'writes AdmissionRejected': 79, 'calls': 978, 'writes ok': 482, 'oracle facts': 119688, 'own facts': 76674, 'row states': 482, 'lookups': 113, 'rebuilds': 47, 'refused schema': 13}
+rc 0 myfuzz 7000 60 PAR=off
+{'first': 7100, 'n': 40, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': True, 'db': 'sqlite', 'cpu': 9, 'refused schema': 36, 'schemas': 4, 'recursive': 3, 'writes ok': 43, 'calls': 80, 'oracle facts': 10608, 'row states': 43, 'lookups': 10, 'writes AdmissionRejected': 5, 'rebuilds': 4}
+rc 0 myfuzz 7100 40 PAR=off OWC=1
+{'first': 7200, 'n': 40, 'par': 'off', 'fan': 0, 'maxp': 2, 'owc': False, 'db': 'sqlite', 'cpu': 82, 'refused schema': 13, 'schemas': 27, 'recursive': 15, 'writes ok': 283, 'calls': 569, 'oracle facts': 70560, 'own facts': 51318, 'row states': 283, 'lookups': 64, 'writes AdmissionRejected': 32, 'rebuilds': 27, 'writes PathCountExceeded': 7}
+rc 0 myfuzz 7200 40 PAR=off MAXP=2
+{'first': 7300, 'n': 40, 'par': 'off', 'fan': 4, 'maxp': 0, 'owc': False, 'db': 'sqlite', 'cpu': 91, 'schemas': 29, 'recursive': 14, 'writes AdmissionRejected': 31, 'calls': 626, 'writes ok': 304, 'oracle facts': 73440, 'own facts': 48954, 'row states': 304, 'lookups': 67, 'rebuilds': 28, 'refused schema': 11, 'writes ClosureFanoutExceeded': 13, 'rebuild refused': 1}
+rc 0 myfuzz 7300 40 PAR=off FAN=4
+{'first': 7400, 'n': 40, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': False, 'db': 'sqlite', 'cpu': 93, 'refused schema': 10, 'schemas': 30, 'recursive': 18, 'writes AdmissionRejected': 31, 'calls': 576, 'writes ok': 325, 'oracle facts': 80256, 'own facts': 51576, 'row states': 325, 'lookups': 76, 'rebuilds': 30}
+rc 0 myfuzz 7400 40 PAR=off SEAM_BOUND=2
+{'first': 7500, 'n': 30, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': True, 'db': 'sqlite', 'cpu': 6, 'refused schema': 28, 'schemas': 2, 'recursive': 1, 'writes AdmissionRejected': 3, 'calls': 41, 'writes ok': 21, 'oracle facts': 5544, 'row states': 21, 'lookups': 5, 'rebuilds': 2}
+rc 0 myfuzz 7500 30 PAR=off OWC=1 SEAM_BOUND=3
+Q2DONE
+{'first': 7600, 'n': 160, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': True, 'db': 'sqlite', 'cpu': 21, 'refused schema': 151, 'schemas': 9, 'recursive': 4, 'writes ok': 93, 'calls': 191, 'oracle facts': 23616, 'row states': 93, 'lookups': 20, 'writes AdmissionRejected': 14, 'rebuilds': 9}
+rc 0 myfuzz 7600 160 PAR=off OWC=1
+
+limits.py
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 8.3
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 4.6
+fanout, limit 1000, 500 x 500: no count first accepted 198 5007.1
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 5.2
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 3.8
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.0
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 3.2
+ungrant, group named on 1 docs: statements {19} CPU ms 2.6 | grant again {17} 1.9
+ungrant, group named on 100 docs: statements {19} CPU ms 2.6 | grant again {17} 2.1
+ungrant, group named on 1000 docs: statements {19} CPU ms 2.6 | grant again {17} 2.0
+ungrant, group named on 8000 docs: statements {19} CPU ms 3.8 | grant again {17} 3.0
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 3.5
+direct, 1000 people on one object: statements {18, 20} CPU ms 3.8
+direct, 8000 people on one object: statements {18, 20} CPU ms 4.2
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 396 peak memory MB 9.2 statements 3448 CPU ms 1213.5
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 22.2 statements 227 CPU ms 916.2
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 40.2 statements 72 CPU ms 998.8
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 37.1 statements 1135 CPU ms 4431.5
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 118.7 statements 379 CPU ms 4629.4
+--- PostgreSQL
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 7.0
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 4.2
+fanout, limit 1000, 500 x 500: no count first accepted 692 9288.6
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 6.1
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 3.1
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.3
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.0
+ungrant, group named on 1 docs: statements {19} CPU ms 3.7 | grant again {15} 3.0
+ungrant, group named on 100 docs: statements {19} CPU ms 6.4 | grant again {16} 5.5
+ungrant, group named on 1000 docs: statements {19} CPU ms 5.8 | grant again {16} 4.6
+ungrant, group named on 8000 docs: statements {19} CPU ms 4.6 | grant again {16} 4.3
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 4.3
+direct, 1000 people on one object: statements {18, 20} CPU ms 5.5
+direct, 8000 people on one object: statements {18, 20} CPU ms 6.6
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 396 peak memory MB 9.2 statements 3448 CPU ms 1577.2
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 26.5 statements 249 CPU ms 1568.7
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 45.6 statements 102 CPU ms 1082.8
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 37.2 statements 1171 CPU ms 6311.6
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 128.9 statements 497 CPU ms 5142.1
+
+two_writers.py, bound 50,000 then 5
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+Q4DONE
+
+witness.py and witness_by_reference.py
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
+dropped ttu RED 2 stale ALLOW, 1 wrong deny over 7 writes
+dropped computed RED 1 stale ALLOW, 0 wrong deny over 7 writes
+
+pytest with glueplugin, GLUE_WHOLE=1: the last lines
+t1 default bound: scope fuzz, named scopes, processor, matrix, recursive cascade and solve, lookup oracle, fan-out cap, path-count bound
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[drop_one_name_of_a_residue_difference]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[treat_a_star_change_as_its_exceptions]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[compare_a_residue_with_the_argument]
+  FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[ignore_the_residue_bumps]
+  FAILED tests/test_tk349_named_scopes.py::test_a_recursive_component_hands_named_people_to_its_dependents
+  FAILED tests/test_tk312_scc_cascade.py::test_sabotage_group_nesting_without_the_clear_is_caught
+  6 failed, 177 passed in 245.60s (0:04:05)
+t2 SEAM_BOUND=5: scope fuzz, hypothesis, Atlassian fixtures
+  443 passed in 130.81s (0:02:10)
+t3 default bound: hypothesis, Atlassian fixtures
+  439 passed in 107.63s (0:01:47)
+t4 by reference: lookup oracle, matrix
+  FAILED tests/test_matrix.py::test_matrix_4way_boolean[0] - AssertionError: bo...
+  FAILED tests/test_matrix.py::test_matrix_4way_boolean[1] - AssertionError: bo...
+  FAILED tests/test_matrix.py::test_matrix_4way_boolean[2] - AssertionError: bo...
+  3 failed, 69 passed in 267.08s (0:04:27)
+t5 today's rows with the parents-once lookup: lookup oracle
+  55 passed in 227.68s (0:03:47)
+  t4 again with the assertion "boolean fixture minted no leaf families" taken out of the copy: 3 passed, 14 deselected

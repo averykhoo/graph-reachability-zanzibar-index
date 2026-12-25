@@ -6,6 +6,8 @@
 > Corrections are appended dated at the top. A decision document: nothing in `src/`, `tests/`, `tasks/` or `formal/` changed, and nothing here is built.
 > **2026-12-25, later the same day: the prototype of section 8 was built and measured. Results, predicted against measured, and build / do not build for each change: section 10.** Three statements above it are corrected there:
 > the open question of section 5 (the region walk) is solved; one read of the seam scans the whole edge table on PostgreSQL unless it is written another way; `jit = off` moves from step 6 into step 3.
+> **2026-12-25, later still: an independent check of the prototype found five faults that section 10 had not said.** All five are fixed and measured again: **section 11**, which also corrects sections 3, 5 and 10 where they are marked.
+> No build decision is reversed; steps 3 and 5 each gain things they owe.
 > Labels: **RUN** (executed; by the named report unless it says "here"), **READ** (first-hand in the code at `13ac403`, the head of `wt/glue3`, or in the named file), **REASONED** (argued, not run).
 > Inputs, all read whole: `docs/tk349-changed-subjects-plan-2026-12-24.md` ("the plan"; its section 11 has the timings and the order 3a, step 4, 3b);
 > `docs/tk350-full-size-plan-2026-12-25.md` on branch `wt/scale` ("the full-size plan"; its section 4 states the storage seam); and three independent reports of this session,
@@ -68,7 +70,7 @@ The full-size plan's section 4 lists `get(pairs)`, `out(subjects)`, `into(object
 4. **`into(objects, direct_only)`**: the people who hold a derived edge on a key are that key's recorded answer, and reading only them is what keeps a level change small (READ, `mem.py::Mem.load_direct`). The packed form stores the direct set, so it can serve this.
 5. **`drop_nodes(ids)` in one call**, and nodes, residues, residue references and the outbox stay in today's tables under both forms; they are batched in the same write but are not behind the form switch.
 6. **A named scope never reads a whole side.** After 3a + 3b the widest join reads 460,260 closure rows to change 2,893 (RUN, profile, 1,000 issues), which grows with people times objects. The prototype reads a rectangle for up to 8 names and whole sides above that (READ, `mem.py::prefetch`); the build reads a rectangle for ANY named scope. Whole sides are for EVERYONE only.
-7. **A bound on the buffer.** A person joining a group that sees a million issues changes millions of pairs. The overlay sends and forgets when it holds more than a fixed number of rows (first value 50,000; REASONED). Correct by rule (c) of section 2.
+7. **A bound on the buffer.** A person joining a group that sees a million issues changes millions of pairs. The overlay sends and forgets when it holds more than a fixed number of rows (first value 50,000; REASONED). Correct by rule (c) of section 2. **Corrected in section 11:** testing the bound between batches does not bound anything; the work itself must be cut into pieces.
 
 So the full-size plan's build row 2 ("the seam, rows only, no change in statement counts, after 3b") is **replaced by step 3 here**: the seam is where the statements fall, not a neutral refactor after them. Its kill rule 5 should read "the seam needs a change to the glue for the second form".
 
@@ -113,10 +115,10 @@ A write must cost what it changes: the pairs that flip, and for EVERYONE the aud
 |---|---|---|
 | `::_solve_scc`, the node count before each solve (READ, here) | all nodes of the store | remove in step 2 |
 | node deletion on PostgreSQL (RUN, plan and profile) | all edges of the store | step 1 |
-| `::_keys_referencing` fetching every object that records a dying person (RUN, profile: 3,650 statements at 1,000 issues) | issues | an existence query, in step 3 |
+| `::_keys_referencing` fetching every object that records a dying person (RUN, profile: 3,650 statements at 1,000 issues) | issues | an existence query, in step 3; missing in the first prototype, now there: section 11, item 1 |
 | named scopes reading whole sides (RUN, profile: 460,260 rows read for 2,893) | people times objects touched | section 3, item 6 |
 | the region walk of step 2 (RUN, algorithm: 64 statements with 12 pages below, 100 with 39, writing nothing) | the subtree below the changed page, up to the whole space | ⚠ **not solved.** Step 4's per-depth read makes it statements by depth but still rows by subtree. To try in the prototype: evaluate in place, go down only below keys that changed, and rule out a cycle by walking UP the changed key's inputs (REASONED, unproven) |
-| the write buffer | pairs changed by one write | bounded, section 3, item 7 |
+| the write buffer | pairs changed by one write | bounded, section 3, item 7, and only so with section 11, item 5; the list of objects still to be evaluated is not bounded by it |
 | the upgrade steps of 1 and 5 | the store, once | acceptable; a full-size store is built fresh in its form and never runs them |
 | a new issue's 3,999 closure rows and 3,999 outbox rows | the issue's audience | the floor of this storage; step 5 halves it, and only row 352 (each audience stored once) goes below |
 
@@ -173,9 +175,9 @@ and that number does not grow with people. With steps 1 to 4, every one of the l
 |---|---|---|---|
 | 1 | composite foreign keys (row 353) | **build** | PostgreSQL, 1,000 issues, on top of steps 2 to 4: issue removed 3,432 to 160 ms, level undone 1,476 to 57 ms. Without it these two grow with the store, whatever else is built |
 | 2 | recursive component in dependency order | **build**, with the upward walk below | page move 597 to 5 ms, 1,767 to 26 statements, and the same 26 with 40 and with 121 pages |
-| 3 | the seam, one write in memory, one batch per stratum | **build**, with the five amendments below | new issue 343 to 86 ms on SQLite and 617 to 224 on PostgreSQL (300 issues); widest join 666 to 225 and 2,326 to 929 (1,000 issues) |
+| 3 | the seam, one write in memory, one batch per stratum | **build**, with the five amendments below and the four of section 11 | new issue 343 to 86 ms on SQLite and 617 to 224 on PostgreSQL (300 issues); widest join 666 to 225 and 2,326 to 929 (1,000 issues) |
 | 4 | named people inside a recursive component | **build together with 2**: it is the same loop, 60 lines | a person joins the site: 199 to 17 ms, 904 to 66 statements, the same 66 with 100 and with 300 people |
-| 5 | operands by reference | **build, last**, after the Lean estimate of section 4 | with driver text, new issue 67 to 56 ms and 153 to 86, site join at 1,000 issues 208 to 125 and 427 to 277. Passes the stop rule by (b), stored rows, not by (c). Confluence gains nothing |
+| 5 | operands by reference | **build, last**, after the Lean estimate of section 4, **and only with the lookup repair of section 11, item 3** (without it "who has this permission" sends 32% to 39% more statements) | with driver text, new issue 67 to 56 ms and 153 to 86, site join at 1,000 issues 208 to 125 and 427 to 277. Passes the stop rule by (b), stored rows, not by (c). Confluence gains nothing |
 | 6a | on PostgreSQL: one spelled-out index probe an id for "what do these lead to", and `SET LOCAL jit = off` | **build, inside step 3** | without them that read scans the whole edge table: widest join at 1,000 issues 929 to 326 ms |
 | 6b | the two bulk inserts as driver text | **build for PostgreSQL** (new issue 224 to 153 ms; a page restriction 278 to 188, both together with 6a), **not for SQLite** (0% to 22%, inside the noise on most writes) | |
 | 6c | the rest of step 6: exceptions read from `zanzibar_residue_ref`, all objects of one plan evaluated together | **not built, not measured**; the second is the only candidate left for the two writes still far from the floor | |
@@ -192,7 +194,8 @@ and that number does not grow with people. With steps 1 to 4, every one of the l
 | restrict a page | 24 | 100 / 150 | 142 / 67 | 133 / 64 | fewer statements, more CPU |
 | page move (13 pages move) | not measured | 64 statements | 5 / 26 | 5 / 27 | better |
 
-Stop rule of section 7: the new issue, the level change, the narrow join and the site join are within 3 times the floor or 20 ms of it. **The widest join and the page restriction are not, on SQLite** (about 55 against 8 and 133 against 24).
+Stop rule of section 7, corrected (the first text named misses on SQLite only, and called the new issue in): with steps 2 to 4 as measured in section 11, **on SQLite** the widest join (66 against 8) and the page restriction (151 against 24) miss it, and the new issue (79 against 27) and the
+Confluence site join (20 against 1) pass with nothing to spare. **On PostgreSQL**, with 6a and 6b, the Confluence site join misses it (37 against 5) and the widest join does by a little (117 against 37); the restriction (198 against 112) is in.
 What is left there is our Python per changed pair, not SQL: 13 pages times 282 people through the pointwise evaluator. By the rule, 6c is the next thing to try, and nothing else.
 
 ### All figures
@@ -311,7 +314,79 @@ The cycle case, which stayed green through 2,000 random batches before, now has 
 ### Limits of this section
 
 - Synthetic worlds of 300 and 1,000 issues, 40 and 121 pages. Nothing was run at 1,000,000 issues or 600,800 pages.
-- The prototype does not warn when a suspended fan-out limit is passed, as the shipped code does; the limit itself is kept. The limits on fan-out and path count were not sabotaged.
+- The limits on fan-out and path count were not sabotaged here, and both had a fault: section 11, items 2 and 4.
 - 6a and 6b were timed together on most writes, so their shares are not known apart; only the widest and site joins at 1,000 issues were seen with 6a's parts added one at a time.
 - Two fuzz runs stopped on faults of the harness and were run again or dropped: the toy form's tables vanished with a refused first write (fixed), and the toy form alone cannot serve `check`, which reads the edge table (dropped).
 - The engine-level refusal of SQL outside the seam covers the write call only. `check`, the lookups and the invariant checks still read the edge table directly.
+
+## 11. Five faults found by an independent check, and their repair (2026-12-25)
+
+Everything here is **RUN** by this note unless marked. Base of comparison: the prototype as committed at `4a2e106` ("before"), on the same worlds, in turn. The check could not break the answers, the equal rows, the speed or "no hub node".
+`seam.py` is now 542 lines and `glue.py` 448. `limits.py` holds the four write cases as directed worlds, each also run with its rule broken; `lookups.py` the lookup one.
+
+| # | fault, confirmed | repair | before | after |
+|---|---|---|---|---|
+| 1 | taking ONE grant of a group off one object read every residue that names the group, and every such object | `seam.py::Overlay.mentioned`: does ANY residue name this person, one index probe a person, pending changes counted | (the check's run) 2.6 ms at 100 objects, 25.6 at 8,000; statements 19 to 27 | 19 statements at 1, 100, 1,000 and 8,000 objects; 2.6, 2.6, 2.6 and 3.8 ms; the same 19 on PostgreSQL |
+| 2 | a write refused by the fan-out limit first read both sides and the whole rectangle | the sides are COUNTED first, all edges of a write in one statement (`::sizes`, `::capped`) | (the check's run) 8,000 by 8,000: 347 statements, 28,918 ms | 5 statements, 3.2 ms, at every size; shipped code 9 and 6.0 |
+| 3 | by reference made "who has this permission on this object" dearer | see below | Confluence, four permissions: 874 to 2,253 statements as shipped, 1,184 to 3,130 by reference | 233 to 449 by reference; 252 to 491 with today's rows and the same repair |
+| 4 | the path-count limit was compared edge by edge, so one batch could store a count above it | the batch is summed per pair, then compared, before the first change (`::people_`) | limit 3, four ways to one object: accepted, 4 stored | refused, as shipped |
+| 5 | the buffer bound was tested only between batches | the work is cut: one stratum into pieces of keys (`glue.py::cut`), one batch into pieces of pairs, one edge too large by itself into rectangles that are each read, written and forgotten (`::wide`) | bound 100, one person gains 3,000 objects: 9,001 pairs pending | 100 pending |
+
+**Item 3: the cause is not the one the check argued.** The extra read per ordinary operand (`::_untainted_reverse_userset_keys`) adds only a few statements of several hundred. Counted by caller, the cost is that the lookup decides each userset that might be a member by a `check` of its own,
+and each of those reads the object's stored parents again; by reference has more operands behind a parent, so it repeats more. A write already keeps those reads for the length of its cascade (`_stored_cache_scope`, `_node_cache_scope`). Opening the same two for the length of one
+lookup is five lines, holds nothing afterwards (at READ COMMITTED it also makes one lookup read its parents at one moment, REASONED), and answers are equal by name on all 17 questions asked:
+
+| sum of all questions | shipped | today's rows, parents read once | by reference, parents read once |
+|---|---|---|---|
+| Confluence, 40 pages: 5 permissions of a page, 2 people | 6,072 statements, 1,791 ms | 1,539, 591 ms | **1,417, 565 ms** |
+| Jira, 300 issues: 8 permissions of an issue, 2 people | 2,502, 1,070 ms | 1,285, 740 ms | **1,235, 650 ms** |
+
+So this repair is worth building **by itself, now, whatever becomes of step 5**: it needs no new form. With it by reference no longer makes this lookup slower on either measure; single questions differ by up to 3 statements either way.
+It is still hundreds of statements for one lookup, because candidates are decided one by one: a separate piece of work, not this plan's.
+
+**What is bounded, and what is not.** One person gaining 12,000 objects, 44,001 changed pairs in the largest batch: at a bound of 2,000 never more than 2,000 pairs pending or 7,998 read, peak memory 38 MB against 118 at the default 50,000. Nodes, residues and the flips already sent are forgotten too; the flips are read again from the outbox.
+**Not bounded:** the list of objects whose answer must still be looked at, about 0.9 KB an object (from a memory trace), so about 1 GB for a person who gains 1,000,000 (REASONED). The shipped code holds that list as well. Bounding it means reading the rounds from the outbox in stretches; owed by step 3 if such joins must run on a small machine.
+Nor is a single data cycle, or the audience of a single object, cut into pieces. A small bound costs statements (3,448 against 72 for 3,000 objects at a bound of 100), so 50,000 stays the first value. A very small one can be passed by one rectangle (9 pending at a bound of 5).
+One more consequence: a refusal that comes after a piece was sent leaves that piece in the open transaction, as a refusal of a later edge always did. The caller must roll back, and step 3 owes a refusal to commit after such an error.
+
+**What the repairs cost.** 1 to 8 more statements a write, and CPU up by 9% at the median of all measured pairs. A few rose by 25% to 38%: the Confluence site join does so repeatedly (15 to 20 ms on SQLite, 32 to 41 on PostgreSQL), the others do not repeat between rows and look like the noise of a shared machine (REASONED). CPU ms and statements, each "write; undo"; PostgreSQL with the composite foreign keys; other work shared the machine:
+
+| write | SQLite before | SQLite after | PostgreSQL before, driver text | PostgreSQL after, driver text | the same, by reference |
+|---|---|---|---|---|---|
+| **300 issues:** new issue | 75; 77 / 51; 79 | 79; 80 / 52; 83 | 165; 119 / 37; 80 | 171; 120 / 38; 84 | 103; 78 / 40; 68 |
+| security level | 16; 20 / 39; 61 | 17; 19 / 42; 64 | 24; 36 / 34; 62 | 27; 40 / 37; 65 | 26; 38 / 39; 58 |
+| widest join | 62; 66 / 52; 54 | 66; 69 / 58; 60 | 108; 96 / 53; 55 | 116; 104 / 59; 61 | 108; 95 / 60; 61 |
+| narrow join | 12; 11 / 42; 42 | 13; 12 / 48; 48 | 23; 22 / 43; 43 | 26; 24 / 49; 49 | 26; 24 / 51; 51 |
+| site join | 72; 73 / 48; 55 | 78; 80 / 51; 58 | 121; 106 / 49; 56 | 121; 116 / 52; 59 | 93; 93 / 56; 57 |
+| **1,000 issues:** new issue | 84; 88 / 51; 80 | 106; 82 / 52; 83 | 167; 125 / 37; 81 | 171; 123 / 38; 84 | not run again |
+| security level | 22; 21 / 41; 62 | 24; 22 / 44; 64 | 29; 45 / 36; 63 | 30; 44 / 39; 65 | not run again |
+| widest join | 205; 268 / 80; 86 | 249; 217 / 88; 94 | 350; 299 / 81; 87 | 389; 321 / 89; 95 | not run again |
+| narrow join | 32; 31 / 42; 42 | 35; 35 / 48; 48 | 64; 57 / 43; 43 | 62; 56 / 49; 49 | not run again |
+| site join | 265; 238 / 81; 95 | 214; 292 / 84; 98 | 350; 329 / 82; 96 | 425; 353 / 85; 99 | not run again |
+| **Confluence:** site join | 15; 15 / 66; 67 | 20; 19 / 74; 75 | 34; 32 / 67; 68 | 37; 35 / 75; 76 | 35; 35 / 77; 78 |
+| restrict a page | 136; 147 / 67; 65 | 151; 154 / 72; 70 | 192; 307 / 67; 66 | 198; 335 / 72; 71 | 198; 254 / 69; 67 |
+| new page | 19; 19 / 55; 53 | 21; 21 / 56; 55 | 47; 35 / 47; 54 | 46; 40 / 48; 56 | 41; 33 / 48; 53 |
+| page moved | 6; 6 / 26; 24 | 5; 5 / 27; 25 | 10; 9 / 27; 25 | 12; 12 / 28; 26 | 9; 9 / 29; 27 |
+
+Against the 3a + 3b prototype, run again in the same turn, every one of these writes is still at least 1.95 times cheaper (the widest join at 1,000 issues on PostgreSQL without 6a; 5.4 times with it), and the page move about 150 times. All rows, all versions and both databases: `results.jsonl`, `run: section 11`.
+
+**Are the answers still right?** Yes. **0 wrong in 1,507,944 facts against the oracle** and 228,522 against a second evaluator, over 444 random schemas (189 recursive), with 4,378 whole row states equal to c1128f0's; every accept and refuse equal too, also with a fan-out limit of 4 and path-count limits of 1 and 2.
+Of these facts: 278,436 by reference, 112,782 on PostgreSQL, 39,768 with object wildcards, over 400,000 with a buffer bound of 1 to 8, where one write is cut into many pieces. The toy second form answered 2,104 more reads and equalled the rows after 399 batches; `glue.py` still does not know it.
+One digest of all rows is equal between 3a + 3b and the repaired prototype after each of the 28 measured steps, on both databases (1,000 issues on SQLite only), and with a bound of 2,000. Two writers on PostgreSQL: no errors, rows equal to a fresh store, at bounds of 50,000 and 5.
+Suites: 177 passed and the same 6 red as in section 10 (they patch methods the prototype does not call); hypothesis, Atlassian fixtures and scope fuzz 443 of 443 at a bound of 5; lookup oracle green in both forms.
+**New, step 5 owes it:** by reference, 3 cases of `tests/test_matrix.py::test_matrix_4way_boolean` stop at their guard "boolean fixture minted no leaf families", because that form makes none there; with the guard taken out in the copy they pass. The fixture needs a relation that keeps a private family.
+
+**Sabotage of the new rules.**
+
+| rule broken | directed world (`limits.py`) | fuzz, 40 seeds |
+|---|---|---|
+| `staleref`: a residue removed in this write still counts as naming the person | red: a dead group's node is left, rows differ | red, 5 cases |
+| `pairlimit`: each edge of a batch compared alone | red: 4 stored over a limit of 3 | green: random histories did not need it |
+| `latecap`: no count before the reads | red: accepted | not run |
+| `nobound`: nothing is cut | red: 9,001 pending at a bound of 100 | green, as it must be: cutting changes no answer |
+
+**What step 3 owes on top of section 4:** the counts before the reads, the summed path limit, the existence probe and the cut, each with its row of `limits.py` as a permanent test; the bound at 1 as a permanent fuzz run (it is what exercises `wide`);
+and four more reads in the storage seam, which the full-size plan's packed form must answer too: `sizes` (how many pairs on each side, not read), `page` (one stretch of one side, by id), `held` (the sum of one side's direct counts), beside `reach` of section 10. The toy second form has all of them.
+On PostgreSQL the probe and the counts use index-only scans on the 1,000-issue store (RUN, `explain`). A count costs about 1 ms per 1,000 to 3,000 pairs of the side, so like the shipped limit it is cheap, not free.
+
+**Not done:** nothing in this section ran at 1,000,000 issues. By reference was not run again at 1,000 issues. The prototype is still not wired into `Store`.

@@ -3,6 +3,7 @@ Two tables, one row per (person, block of 4,096 object ids) and per (object, blo
 counts, as text.  Nothing here is meant to be fast or small: that is the full-size plan's work.
 ``Twin`` writes both forms, answers the glue from the blocks, compares each answer with the rows' and, after every batch, every pair with its counts."""
 import json
+from collections import Counter
 from sqlalchemy import Column, Integer, MetaData, String, Table, Text, delete, insert, select, bindparam as B
 import seam
 from seam import Rows, STAT, pieces, many, E, N
@@ -43,6 +44,9 @@ class Packed:
             STAT['ex'] += 1
             for i, name, t, p in self.con.execute(select(N.id, N.name, N.type, N.predicate).where(N.store_id == self.st, N.id.in_(c), N.type.in_(types), N.predicate.in_(preds))): at[i] = name, t, p
         return [(s, o, *at[o]) for s, o, *_ in got if o in at]
+    def sizes(self, objs, subs): return [(i, side, n) for side, ids in ((0, objs), (1, subs)) for i, n in Counter(r[1 - side] for r in (self.out(ids) if side else self.into(ids))).items()]
+    def page(self, k, side, after, top): return sorted((r[side], r[3]) for r in (self.out([k]) if side else self.into([k])) if r[side] > after)[:top]
+    def held(self, k): return sum(r[2] for r in self.out([k]))
     def write(self, new, changed, dead):
         for T, sh, flip in ((OUT, OBJ, False), (INN, SUB, True)):
             by = {}
@@ -67,4 +71,4 @@ def asked(name):
     def f(self, *a, **k):
         x, y = getattr(Packed, name)(self, *a, **k), getattr(self.rows, name)(*a, **k); assert sorted(map(tuple, x)) == sorted(map(tuple, y)), name; STAT['twin_reads'] += 1; return x
     return f
-for n in ('into', 'out', 'rect', 'reach'): setattr(Twin, n, asked(n))
+for n in ('into', 'out', 'rect', 'reach', 'page'): setattr(Twin, n, asked(n))
