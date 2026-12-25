@@ -11,6 +11,10 @@ already in the team:
     everyone, as a set             136 / 384, 406 / 384   271 / 719, 811 / 719
     everyone, one at a time        121 / 710, 391 / 1268  241 / 1360, 781 / 2458
 
+Since 2026-12-25 a write call is sent once (``graphindex/overlay.py``) and the statements no
+longer grow with the documents: 16 / 37 and 31 / 37 named, 38 for everyone as a set, 122 and 202
+for everyone one at a time.
+
 SABOTAGES, permanent in ``test_the_count_sees_whole_object_scopes``: the second line above
 (``tests/cascade_world.py::whole_object``) breaks the bounds on people, and hardly shows in the
 statements, since a set reads as often for one person as for all. The third line (the same
@@ -93,8 +97,8 @@ def _bounds(got):
             broken.append(f'{docs} documents: the count depends on who is already there')
         if got[24, docs][0] != 1 + 3 * docs:       # the folder, and 3 relations per document
             broken.append(f'{docs} documents: not one person per key')
-        if got[24, docs][1] > 60 + 70 * docs:
-            broken.append(f'{docs} documents: more than 70 statements per document')
+        if got[24, docs][1] > 45:
+            broken.append(f'{docs} documents: more than 45 statements')
     return broken
 
 
@@ -105,7 +109,7 @@ def test_a_team_add_re_evaluates_only_the_person_who_joined(tmp_path):
 def test_the_count_sees_one_subject_at_a_time(tmp_path):
     broken = _bounds(_joins(engine_for(tmp_path), everyone=True, processor=OneAtATime))
     assert [b for b in broken if 'statements' in b] == [
-        f'{docs} documents: more than 70 statements per document' for docs in (5, 10)]
+        f'{docs} documents: more than 45 statements' for docs in (5, 10)]
 
 
 def test_the_count_sees_whole_object_scopes(tmp_path):

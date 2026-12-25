@@ -197,7 +197,8 @@ def test_the_records_of_every_dead_subject_are_asked_for(tmp_path):
             subject_node_id=10**6 + i, subject_predicate='...', subject_type='user',
             subject_name=f'gone{i}', object_type='org', object_name='o', object_predicate='none')
             for i in range(2)]
-        keys = w.proc._map_deltas_to_keys(dead)
+        with w.widx.idx._write_call():
+            keys = w.proc._map_deltas_to_keys(dead)
         assert {k: keys.get(k, 'missing') for i in range(2)
                 for k in [('folder', 'viewer', f'of-{10**6 + i}')]} == {
             ('folder', 'viewer', f'of-{10**6 + i}'): None for i in range(2)}

@@ -41,6 +41,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -298,7 +299,8 @@ def read_closure(path: Path) -> dict:
 class Meter:
     """Counts what one write does, on an engine whose tables already exist: every row written (TEMP triggers, so
     a batched statement counts each of its rows), every statement, and whether it was issued under
-    ``ReachabilityIndex._add_direct_edge_unsafe``. Create it before the engine's first connection."""
+    ``ReachabilityIndex._add_direct_edge_unsafe`` or while the closure and outbox rows of a write call are sent
+    (since 2026-12-25 the rows go out when the call ends). Create it before the engine's first connection."""
 
     def __init__(self, engine, path: Path):
         self.path = path
@@ -329,15 +331,25 @@ class Meter:
         self.rows[table, op] += 1
 
     def attach(self, idx, proc=None) -> None:
-        real = idx._add_direct_edge_unsafe
+        def counted(real):
+            def closure_update(*a, **kw):
+                self.inside += 1
+                try:
+                    return real(*a, **kw)
+                finally:
+                    self.inside -= 1
+            return closure_update
+        idx._add_direct_edge_unsafe = counted(idx._add_direct_edge_unsafe)
+        real_call = idx._write_call
 
-        def closure_update(*a, **kw):
-            self.inside += 1
-            try:
-                return real(*a, **kw)
-            finally:
-                self.inside -= 1
-        idx._add_direct_edge_unsafe = closure_update
+        @contextmanager
+        def write_call():
+            with real_call() as m:
+                for name in ('_send_edges', '_insert_edges', '_send_flips'):
+                    if name not in vars(m):             # a call inside a call shares its overlay
+                        setattr(m, name, counted(getattr(m, name)))
+                yield m
+        idx._write_call = write_call
         if proc is not None:
             real_record = proc._record_answers
 

@@ -308,7 +308,7 @@ def test_every_boundary_with_every_follow_up(world, kind):
     that commit the soonest, and with one of the others in turn."""
     every = FULL or kind in ('retry', 'other write')
     assert _sweep(world, 'block',
-                  lambda at: [kind] if every or kind in _one_each(at) else []) > 70
+                  lambda at: [kind] if every or kind in _one_each(at) else []) > 60
 
 
 def _one_each(at):
