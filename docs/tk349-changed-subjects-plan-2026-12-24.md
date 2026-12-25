@@ -42,6 +42,13 @@
 > Found on the way, not fixed: on PostgreSQL every deleted NODE costs a scan of the edge table (RUN, `explain analyze` at 1,146,632 closure rows: 62.8 ms in the check of `zanzibar_edge_subject_id_fkey`, 8.5 ms in
 > `zanzibar_edge_object_id_fkey`), because every index on the edges except the key starts with `store_id`. It is now most of a new issue's removal there (1.2 of 1.6 s) and grows with the store.
 
+> **Corrected, 2026-12-25, after an independent check of step 3a.** (1) A write inside a SAVEPOINT that was rolled back left the undone `reference_count` on every `Node` object somebody still held (a kept exception is enough), and
+> the next write of the same transaction stored it: a node was collected while it had edges. RUN: a foreign-key error on PostgreSQL, a wrong deny on SQLite. The same cause was there before step 3 for `DeltaOutbox` rows, whose
+> ids SQLite gives out again: the cascade read the undone report and missed the new one, three stale ALLOWs. Now every index object of the session is read again after a savepoint rollback
+> (`src/zanzibar/graphindex/core.py::_follow_savepoint_rollbacks`, `tests/test_tk349_savepoints.py`). A `Store` commits every write, so this concerned callers of the index API only.
+> (2) The batch asked the path-count limit of removals too; now, as one edge at a time, of additions only. (3) Seven guards no write reaches today are pinned in `tests/test_tk349_edge_batch_guards.py`.
+> (4) The SQLite total of the step's own run was misadded: its six parts were 6,395 passed and 11 failed (fixed before the commit), not 5,865 passed.
+
 ## 1. Problem and answer
 
 When one person joins a team, `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys` keeps the person's name only for

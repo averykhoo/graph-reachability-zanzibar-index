@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
 from typing import Final, NoReturn, Protocol, cast
-from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, func, insert,
+from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, event, func, insert,
                         literal, select as sa_select, tuple_, update)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
@@ -24,7 +24,8 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_write_identifiers,
                                validate_node_identifiers)
 from .invariants import InvariantViolation, note_edge_flips
-from .models import DeltaOutbox, Edge, IndexEntity, Node, IndexStore
+from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
+                     ResidueRef)
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
@@ -53,6 +54,32 @@ class _CacheSentinel(Enum):
 
 _UNCACHED: Final = _CacheSentinel.UNCACHED
 _MISSING: Final = _CacheSentinel.MISSING
+
+
+_FOLLOWS_SAVEPOINTS = 'zanzibar_follows_savepoints'     # ``session.info`` key: listener installed
+_ROW_CLASSES = (Node, Edge, Residue, ResidueRef, IndexEntity, DeltaOutbox)
+
+
+# Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md, note of 2026-12-25 on step 3a.
+def _follow_savepoint_rollbacks(session: Session) -> None:
+    """From now on, when a SAVEPOINT of ``session`` rolls back, forget the values its index
+    objects hold; each is read again when it is next used.
+
+    SQLAlchemy does that by itself only for objects changed through the session. Rows that a
+    plain statement changed or inserted here are not among them: a ``Node`` would keep a
+    ``reference_count`` that was undone, and the next write would store it. On SQLite an
+    object of an undone row would also answer for the new row that gets its id. Called by
+    every write, through ``ReachabilityIndex._lock_store``."""
+    if not session.info.get(_FOLLOWS_SAVEPOINTS):
+        session.info[_FOLLOWS_SAVEPOINTS] = True
+        event.listen(session, 'after_soft_rollback', _forget_undone_values)
+
+
+def _forget_undone_values(session: Session, previous: SessionTransaction) -> None:
+    if previous.parent is not None:         # the root's rollback forgets everything by itself
+        for held in session.identity_map.values():
+            if isinstance(held, _ROW_CLASSES):
+                session.expire(held)
 
 
 # At most this many ids or key parts go into one ``IN`` list (or pair of lists): with the store
@@ -725,6 +752,7 @@ class ReachabilityIndex:
         key = (txn, self.session.get_nested_transaction())
         if txn is not None and key == self._locked_txn:
             return
+        _follow_savepoint_rollbacks(self.session)
         take_row_write_lock(self.session, *store_lock_statements(self.store_id))
         # Capture AFTER the select: the lock SELECT itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
@@ -1607,7 +1635,7 @@ class ReachabilityIndex:
                 self._raise_no_direct_edge(s, object_id)
             for t, _d, n in targets:
                 new = n + (stored[s, t].indirect_edge_count if (s, t) in stored else 0)
-                if new > MAX_PATH_COUNT:
+                if count > 0 and new > MAX_PATH_COUNT:          # a removal only shrinks a count
                     self._raise_path_count(s, t, new)
 
         fresh: list[dict] = []
