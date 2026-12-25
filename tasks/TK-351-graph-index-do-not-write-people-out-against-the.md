@@ -27,3 +27,4 @@ updated: 2026-12-23a
 ## Log
 
 - 2026-12-23a (claude-code/cloud): Agent fast-schema proposes reading the real relation through the stored parent instead of keeping private operand copies: it removes the copy nodes rather than keeping them empty, with 57% to 87% fewer closure rows on Jira, none to speak of on Confluence. It would replace this row if the glue plan adopts it. docs/evidence/full-size-studies-2026-12-25/fast-schema/report.md. Not independently checked.
+- 2026-12-23a (claude-code/cloud): PROVISIONAL: superseded by step 5 of docs/tk349-fastest-glue-plan-2026-12-25.md (operands by reference) if that step is accepted. Close then, not before.
