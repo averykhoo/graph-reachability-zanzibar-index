@@ -21,9 +21,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from tests.cascade_world import World, bare, engine_for
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
-from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, wildcard
+from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, wildcard
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, rebuild_index
 
@@ -73,8 +72,8 @@ def listed(w, res):
             names(res.excluded_node_ids, res.implicit_excluded_keys))
 
 
-def who(w, page=f'p{DEPTH - 1}', rel='view'):
-    return listed(w, w.widx.lookup_reverse(rel, 'page', page))[0]
+def who(w, name=f'p{DEPTH - 1}', rel='view', kind='page'):
+    return listed(w, w.widx.lookup_reverse(rel, kind, name))[0]
 
 
 def what(w, group):
@@ -132,6 +131,84 @@ def test_the_count_does_not_grow_with_the_candidates(tmp_path, groups):
         assert listed(w, res)[0] == expected_who(w)
         assert what(w, 'g1') == {f'page:p{i}#view' for i in range(DEPTH)} | {
             'page:p0#reader', 'group:g1#member'}
+
+
+# --------------------------------------------------------------------------- #
+# No candidate and no row is lost
+# --------------------------------------------------------------------------- #
+
+# ``ban from parent`` has a plain target on ``folder`` and an ``and`` target on ``area``
+TWO_PARENT_TYPES = '''
+type user
+type group
+  relations
+    define member: [user]
+type folder
+  relations
+    define late: [user, group#member]
+    define ban: [user, group#member] or late
+type area
+  relations
+    define ok: [user, group#member]
+    define ban: [user, group#member] and ok
+type doc
+  relations
+    define parent: [folder, area]
+    define reader: [user, group#member]
+    define view: reader but not ban from parent
+    define seen: ban from parent
+'''
+
+
+def groups_of(w, rel):
+    """The groups the lookup lists for ``rel`` on ``doc:d``, and the ones the oracle allows."""
+    oracle = Oracle(TWO_PARENT_TYPES, [OracleTuple(*t) for t in w.stored])
+    got = {k.removeprefix('group:').removesuffix('#member')
+           for k in who(w, 'd', rel, 'doc') if k.startswith('group:')}
+    return got, {g for g in {raw[2] for raw in w.stored if raw[1] == 'group'}
+                 if oracle.check('member', 'group', g, rel, 'doc', 'd')}
+
+
+def test_every_chunk_of_the_operands_is_read(tmp_path, monkeypatch):
+    """Nine folder parents asked about four at a time (900 in the shipped code): a group banned
+    on the first, a middle and the last folder is found on each.
+
+    SABOTAGE, 2026-12-25, ``core.py::_usersets_reaching`` reads its first chunk only; SQLite and
+    PostgreSQL alike:
+    ``At index 0 diff: ({'first'}, {'middle', 'last', 'first'}) != ({'middle', 'last', 'first'},
+    {'middle', 'last', 'first'})``. The other 14 stayed green."""
+    with closing(world(engine_for(tmp_path), *[
+            ('add', bare(f'f{i}', 'parent', 'doc:d', 'folder')) for i in range(9)],
+            schema=TWO_PARENT_TYPES)) as w:
+        w.run(*[('add', ('member', 'group', g, 'reader', 'doc', 'd'))
+                for g in ('first', 'middle', 'last', 'free')],
+              *[('add', ('member', 'group', g, 'ban', 'folder', f))
+                for g, f in (('first', 'f0'), ('middle', 'f5'), ('last', 'f8'))])
+        monkeypatch.setattr(core, 'IDS_PER_STATEMENT', 4)
+        banned = {'first', 'middle', 'last'}
+        assert [groups_of(w, rel) for rel in ('seen', 'view')] == [
+            (banned, banned), ({'free'}, {'free'})]
+
+
+def test_a_plain_target_beside_a_boolean_one_gives_its_candidates(tmp_path):
+    """``doc:d`` has a parent of each type. ``folder:f#late`` is banned, because ``ban`` includes
+    ``late``, and no stored tuple names it: it is found only as a candidate of the folder's plain
+    ``ban``, although ``ban`` of the other parent type has to be evaluated.
+
+    SABOTAGE, 2026-12-25, ``wildcard.py::_derived_reverse_candidates`` drops the plain targets;
+    SQLite and PostgreSQL alike: ``Extra items in the right set: 'folder:f#late'``. The 14 other
+    tests here stayed green."""
+    with closing(world(engine_for(tmp_path),
+                       ('add', bare('f', 'parent', 'doc:d', 'folder')),
+                       ('add', bare('a', 'parent', 'doc:d', 'area')),
+                       schema=TWO_PARENT_TYPES)) as w:
+        oracle = Oracle(TWO_PARENT_TYPES, [OracleTuple(*t) for t in w.stored])
+        members = {f'{t}:{n}#{p}' for t, n, rels in (
+            ('folder', 'f', ('late', 'ban')), ('area', 'a', ('ok', 'ban')),
+            ('doc', 'd', ('reader', 'view', 'seen')))
+            for p in rels if oracle.check(p, t, n, 'seen', 'doc', 'd')}
+        assert 'folder:f#late' in members
+        assert who(w, 'd', 'seen', 'doc') == members
 
 
 # --------------------------------------------------------------------------- #
@@ -252,21 +329,21 @@ def test_an_index_that_never_stands_still_is_read_without_keeping(tmp_path, monk
 
 
 def test_a_rebuild_to_an_empty_index_moves_the_position(tmp_path):
-    """The one commit that takes access away and writes no outbox row: every tuple is gone from
-    the log and the index is rebuilt from nothing. The generation has to show it."""
+    """Every tuple is gone from the log and the index is rebuilt from nothing. Both halves of the
+    position show it: the rebuild's outbox row and the new generation."""
     with closing(Session(engine_for(tmp_path))) as session:
         store = Store(session, 's', schema=SCHEMA, sync=False)
         raw = bare('u1', 'reader', 'page:p0')
         store.add_tuple(*raw)
         store.catch_up()
         session.commit()
-        before, newest = store.widx._position(), outbox_watermark(session, 's')
+        newest, generation = store.widx._position()
         store.remove_tuple(*raw)
         session.commit()
         rebuild_index(session, 's')
         session.commit()
-        assert outbox_watermark(session, 's') == newest > 0
-        assert store.widx._position() != before
+        after = store.widx._position()
+        assert after[0] > newest > 0 and after[1] != generation
 
 
 # --------------------------------------------------------------------------- #

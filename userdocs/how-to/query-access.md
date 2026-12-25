@@ -308,7 +308,7 @@ question. Choose by what you need around the answer:
 
 ## Read a lookup result before the next write
 
-A `LookupResult` is a snapshot of the moment it was taken. A later write can change who has
+A `LookupResult` says what was true when it was taken. A later write can change who has
 access, and the old result does not notice: after any write, run the lookup again rather
 than reuse an old result.
 
@@ -352,6 +352,25 @@ A result also holds `implicit_keys` / `implicit_excluded_keys`, for answers that
 in the index (such as `doc:d1#viewer` being a viewer of `doc:d1` on an empty store).
 `result_keys` and `excluded_keys` already fold these in, which is why you should always
 read a result through them rather than through `node_ids`.
+
+### When writes land during a lookup
+
+`lookup` and `lookup_reverse` read the database in several statements. If another process
+commits writes in between, the answer can mix rows from before and after them, and **can list
+someone who had access at neither moment**. A token does not prevent it.
+
+The two lookups that read the most start again when that happens: `lookup_reverse` on a
+relation with `and` / `but not`, and `lookup` of a userset on a schema that has such a relation.
+They try three times. The third answer is returned without that test, so it can be mixed if
+writes commit during all three attempts, which takes a store that is written to all the time.
+
+{py:meth}`Store.lookup_bitmap <zanzibar.Store.lookup_bitmap>` and
+{py:meth}`Store.lookup_reverse_bitmap <zanzibar.Store.lookup_reverse_bitmap>` never return a mixed
+answer: they read in one statement, or raise {py:exc}`zanzibar.StaleLookupIds` when writes
+interrupted every attempt.
+
+The next lookup reads everything again. Before you act on one name of a list, `check` that
+name.
 
 ## Freshness
 

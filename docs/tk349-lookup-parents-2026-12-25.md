@@ -4,6 +4,19 @@
 > `docs/tk349-fastest-glue-plan-2026-12-25.md` (branch `wt/fastglue`), which measured the first half as a private prototype.
 > Labels: **RUN** (executed), **READ** (in the code), **REASONED** (argued, not executed).
 
+> **Corrected 2026-12-25, after an independent check and the merge with `706bcea`** (section 3 is rewritten to match):
+>
+> 1. **An answer can still mix moments, a stale ALLOW included.** Section 3 was headed "Why no answer can be stale". It is wrong for the third
+>    attempt, which is returned unverified. RUN by the check: with commits forced into all three attempts the lookup listed a group that
+>    never had access, on SQLite and on PostgreSQL. With at least one attempt left alone: none in 2,400 lookups.
+> 2. **`80021ac` was not safe either.** Section 3 argued that reading the parents again for each candidate kept it from a stale ALLOW. Disproved,
+>    RUN by the check: with other pairs of commits than the two of section 5, 11 of 619 lookups interrupted once gave a stale ALLOW. So the fault is older than
+>    this change and is now rarer: commits have to land during three attempts, not one.
+> 3. **Every rebuild now writes an outbox row** (`src/zanzibar/graphindex/outbox.py::write_snapshot_marker`, merged). The generation is a second sign of a rebuild, no longer the only one.
+> 4. Two weakenings that no test noticed have one each now (end of section 5), so the module has 15 tests, not 13.
+>
+> What to do about the third attempt is open: `TK-355`.
+
 ## 1. Answer
 
 "Who has this permission on this object" (`src/zanzibar/graphindex/wildcard.py::WildcardIndex.lookup_reverse`) now takes
@@ -42,7 +55,7 @@ Items 2 and 3 are the "one more batching" the task asked to look for. They remov
 **`expand` does not have the fault.** READ: `Store.expand` is served by the set engine from memory; its only statement is the catch-up of the log.
 `lookup_bitmap` and `lookup_reverse_bitmap` read in one statement for a person; for a userset they call the two functions above and gain the same (REASONED).
 
-## 3. Why no answer can be stale
+## 3. When an answer can be stale
 
 `src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once` differs from the prototype in two ways.
 
@@ -52,14 +65,16 @@ thread, session or store cannot reach the rows, and a write that opens its own c
 other and may wait for the garbage collector, so they are emptied at the end.
 
 **A commit in the middle is noticed.** At READ COMMITTED every statement sees its own moment. The parents of one moment with the grants of a later one can add up to an access that never existed.
-RUN: with this test taken out, the lookup shows exactly that stale ALLOW (section 5, `no_position`); the shipped code did not on the same histories, because it reads the parents again for
-each candidate, though it did return mixtures that were true at no single moment. So the prototype as measured was **not safe to build**.
+RUN: with this test taken out, the lookup shows exactly that stale ALLOW (section 5, `no_position`). `80021ac` did not on the same two histories, though it returned mixtures that were true
+at no single moment; on others it does show a stale ALLOW (correction 2 at the top). The prototype as measured mixes more, so it was **not safe to build**.
 Now one statement before and one after ask for the newest outbox row and the generation of the index (`::WildcardIndex._position`). If either moved, the answer is thrown away and made again, and the third
-time it is made as before this change, keeping nothing. Every change of who reaches what writes an outbox row, and a rebuild starts a new generation, also when it leaves the index empty (READ and RUN).
+time it is made as before this change, keeping nothing, and **returned unverified**. Every change of who reaches what writes an outbox row, and a rebuild writes one too and starts a new generation, also when it leaves the index empty (READ and RUN).
 A write that changes only a count (the same access through a second path) writes no row. No rule reads such a count: the rows kept are direct edges on stored relations, and there the last
 direct edge going away is always a change of reach, because object wildcards on such relations are refused with the schema (REASONED).
 
-As a result a lookup of these two kinds that ends at the first or second attempt answers for one moment, which it did not before.
+As a result a lookup of these two kinds that ends at the first or second attempt answers for one moment, which it did not before. One that ends at the third answers as `80021ac` did: it can mix the
+moments of the commits that landed during it, so it can list someone who had access at none of them. The other lookups (of a person, and `lookup_reverse` of a plain relation) are not
+verified at all, before and after this change (READ).
 
 ## 4. Limits
 
@@ -84,7 +99,7 @@ answer true at no single moment did.
 |---|---|
 | `no_position`: the answer is kept although the index moved | `test_a_write_in_the_middle_...[who]`: `assert ([15, 16, 17]...7, 8, 9, ...]) == ([], [])`; `[what]`: `assert ([4, 5, 6, 7,..., 6, 7, 8, 9]) == ([], [])` |
 | `no_outbox`: only the generation is asked | the same two lines |
-| `no_generation`: only the outbox is asked | `test_a_rebuild_to_an_empty_index_moves_the_position`: `assert (3,) != (3,)` |
+| `no_generation`: only the outbox is asked | `test_a_rebuild_to_an_empty_index_moves_the_position`: `assert (3,) != (3,)` (before the merge; see below) |
 | `kept_on_index`: rows stay on the shared index after the lookup | 10 of 13 red; `test_a_write_between_two_lookups_is_seen[False]`: `Extra items in the left set`; the cut-off tests: `assert ({('view', 'p..., ())}, set()) == (None, None, ..., None, set())` |
 | `scopes_on_index`: the prototype, caches opened on the shared index and closed at the end | `test_a_write_in_the_middle_...[who]`: `assert ([14, 15, 16]...6, 7, 8, ...]) == ([], [])`; `test_a_lookup_shares_nothing_while_it_runs`: `assert (46 > 30 and False)` |
 | `not_emptied`: the copies are left to the garbage collector as they are | `test_a_lookup_that_is_cut_off_keeps_nothing`: `assert [{('view', 'p... ''): Node()}] == []` |
@@ -93,6 +108,15 @@ answer true at no single moment did.
 | `no_reach` | counts: `assert (33, 29) == (24, 24)`, with 30 groups `(89, 29)` |
 | `bare_from_usersets`: a person is looked for among the usersets | `test_a_bare_name_is_never_answered_from_the_usersets`: `assert [True, False] == [True, True]`. The first form of this test stayed GREEN: it asked about a relation whose rows were not kept. It now asks about one that is |
 | `unbounded` | `test_what_is_kept_is_bounded`: `assert 29 == 2` |
+
+Added after the check and the merge, RUN on SQLite and PostgreSQL the same way. The first two had been green in every test the check ran, the lookup oracle included:
+
+| broken | red |
+|---|---|
+| `first_chunk_only`: `_usersets_reaching` reads its first 900 objects only | `test_every_chunk_of_the_operands_is_read`: `At index 0 diff: ({'first'}, {'middle', 'last', 'first'}) != ({'middle', 'last', 'first'}, {'middle', 'last', 'first'})` |
+| `parents_plain_lost`: `_derived_reverse_candidates` drops a plain target beside a boolean one | `test_a_plain_target_beside_a_boolean_one_gives_its_candidates`: `Extra items in the right set: 'folder:f#late'`. The first form of this test stayed GREEN: it asked for a group with a grant, which the closure lists anyway |
+| `no_generation` on the merged tree, a constant in its place | `test_a_rebuild_to_an_empty_index_moves_the_position`: `assert (3 > 0 and 0 != 0)` |
+| `no_outbox` on the merged tree | `test_a_write_in_the_middle_...[who]`: `assert ([15, 16, 17]...7, 8, 9, ...]) == ([], [])`, `[what]`: `assert ([4, 5, 6, 7,..., 6, 7, 8, 9]) == ([], [])` |
 
 The code of `80021ac` under the same two "in the middle" tests: `assert ([], [3, 4, 5, 6, 7, 8, ...]) == ([], [])` and `assert ([], [3, 4, 5, 6]) == ([], [])`, so mixed answers but no stale ALLOW on these histories.
 

@@ -1499,7 +1499,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   come from `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan
   evaluation and the probes are the same code. That a kept row equals the row a second read
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
-  after; it is argued, not modeled. Net: `tests/test_tk349_lookup_once.py`.
+  after; it is argued, not modeled. The third attempt keeps nothing and is returned untested, so commits during
+  all three can still mix two moments (`TK-355`), as one lookup always could before. Net: `tests/test_tk349_lookup_once.py`.
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,

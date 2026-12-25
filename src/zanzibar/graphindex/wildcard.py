@@ -1516,7 +1516,12 @@ class WildcardIndex:
         and grants, and who reaches a node. The copy is dropped when the lookup returns or
         raises, and no other thread, session or store can reach it. When a commit changed the
         index meanwhile, rows of two moments may have met in it, so the answer is thrown away
-        and made again, the last time without keeping anything."""
+        and made again, the last time without keeping anything.
+
+        LIMIT: the third answer is returned UNVERIFIED. When commits land during all three
+        attempts it can mix moments: a member who had access at none of them (a stale ALLOW), or
+        one left out. Before this function one lookup read once, unverified, so commits during
+        that one read were enough."""
         if self._self_read_proc is None and self.schema_info.compiled is None:
             return answer(self)
         for _ in range(2):
@@ -1539,7 +1544,8 @@ class WildcardIndex:
 
     def _position(self) -> tuple[Any, ...]:
         """Moves with every commit that changes who reaches what: the newest outbox row (each
-        such change writes one) and the generation (a rebuild starts a new one)."""
+        such change writes one, and so does a rebuild) and the generation (a rebuild starts a new
+        one)."""
         store = self.idx.store_id
         newest = _select(func.max(col(DeltaOutbox.id))).where(
             col(DeltaOutbox.store_id) == store).scalar_subquery()
