@@ -203,6 +203,13 @@ with, so catching up to "the newest committed write" silently stops at that snap
 a token could then vouch for an answer that misses a committed revoke. See
 [Run on PostgreSQL](../how-to/postgresql.md).
 
+### When writes land during a lookup
+
+The table assumes that nothing is committed while the read runs. A lookup reads in several statements, and each sees what is committed at
+its own moment. So a lookup that overlaps writes of another process can mix them, and can list
+someone who never had access. Two kinds of lookup notice this and start again, but not without
+limit; see [When writes land during a lookup](../how-to/query-access.md#when-writes-land-during-a-lookup).
+
 ## Why lookups refuse instead of falling back
 
 `check` can fall back to the set engine because its answer is a `bool`: which backend

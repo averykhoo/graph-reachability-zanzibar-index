@@ -180,6 +180,10 @@ Listed so this file is a complete index of what is open, and pointed rather than
   the home discusses `advance_index` and never mentions that the function's own docstring
   states the unproved claim as settled. **It is an argument, not a proof — do not cite it as
   one.**
+* **A graph-index lookup that commits keep interrupting can mix two moments, a stale ALLOW included** —
+  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once` returns its third attempt unverified, and the
+  lookups that do not go through it are never verified. Home: section 3 of
+  [`tk349-lookup-parents-2026-12-25.md`](tk349-lookup-parents-2026-12-25.md); task `TK-355`.
 * **The two compile-time scope rejections are deliberate, not gaps** — object wildcards on
   derived relations, and wildcard usersets over derived relations, both raising
   `src/zanzibar/schema/errors.py::UnsupportedByGraphIndex`. Stated in `CLAUDE.md`'s layout section;

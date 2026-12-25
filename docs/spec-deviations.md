@@ -29,6 +29,18 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-25 — `TK-349`: a graph-index lookup under constant commits can still mix two moments (NOT FIXED here)
+
+No spec says what a lookup answers when commits land while it runs. `src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once` (`lookup_reverse` of a
+derived relation, `lookup` of a userset) now tests before and after that nothing was committed, and starts again, three attempts in all.
+**The third is returned unverified**, so when commits land during all three the answer can mix moments, a stale ALLOW included. An independent
+check produced it on SQLite and on PostgreSQL with commits forced into every attempt. It also produced it on `80021ac`, the code before, with commits
+forced into the one attempt there was: the fault is older, and rarer now. The other lookups are never tested. Closing it needs either a read snapshot, which the
+rule "`READ COMMITTED` only" forbids today, or an error after the last attempt; that choice is `TK-355`. Measurements:
+`docs/tk349-lookup-parents-2026-12-25.md`.
+
+---
+
 ## 2026-12-25 — `TK-349`: a recursive component is solved inputs first; only a data cycle is cleared
 
 **Spec §1.9 amended in place** (a dated clause). `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc` cleared every

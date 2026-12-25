@@ -219,6 +219,11 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
   objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
   gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
+- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
+  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
+  same. A write that commits during such a lookup makes it start again, twice at most. The third attempt is not checked:
+  if writes commit during all three, the answer can mix their moments and list someone who never had access. In earlier versions
+  writes during the one attempt were enough. See "When writes land during a lookup" in `userdocs/how-to/query-access.md`.
 - The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
   `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
   `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
