@@ -252,7 +252,7 @@ _BUILTIN_BASE = {
     'StaleCursor': ValueError,              # TK-332
     'SnapshotRequired': RuntimeError,       # an outbox read across a build of the index
 }
-_OUTSIDE_THE_ROOT = {'InvariantViolation', 'UnprovenExtensionWarning'}
+_OUTSIDE_THE_ROOT = {'InvariantViolation', 'UndeclaredRead', 'UnprovenExtensionWarning'}
 
 
 def test_every_exception_is_rooted_and_keeps_its_builtin_base():

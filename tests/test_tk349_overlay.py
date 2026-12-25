@@ -679,6 +679,24 @@ def test_the_lower_layer_works_alone(worlds):
     w.session.rollback()
 
 
+def test_an_id_given_out_again_after_a_savepoint_is_the_new_node(worlds):
+    """SQLite gives the id of a node that was rolled back to the next one. Here the session
+    lets the old object's values go at the rollback; ``populate_existing`` in
+    ``Overlay.create`` is for when it does not (RUN on a bare session, 2026-12-25: the object
+    made for 'b' was named 'a')."""
+    w = worlds(HEAD, paranoia='off')
+    held = []
+    for name in 'ab':
+        nested = w.session.begin_nested()
+        held.append(w.widx.idx.node('...', 'user', name, create_if_missing=True))
+        assert name == held[-1].name
+        if name == 'a':
+            nested.rollback()
+    if w.session.get_bind().dialect.name == 'sqlite':
+        assert held[0] is held[1]
+    w.session.rollback()
+
+
 def test_a_node_removed_in_the_call_is_found_by_nobody(worlds):
     """Its row goes with the next send, so every query for nodes has to leave it out.
     SABOTAGE 2026-12-25: without ``n.id not in self.dead`` in ``Overlay._select_nodes`` red:

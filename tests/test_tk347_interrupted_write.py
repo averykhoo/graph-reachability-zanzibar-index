@@ -57,6 +57,7 @@ import pathlib
 import signal
 import sys
 import textwrap
+import traceback
 from collections import Counter
 
 import pytest
@@ -196,6 +197,7 @@ class World:
 
     def follow_up(self, kind):
         """What the caller does next, and the tuple sets that may be stored after it."""
+        gc.collect()    # as in ``verify``: or the next write waits for that lock
         store = self.store
         if kind == 'rollback, retry':
             self.session.rollback()
@@ -305,7 +307,7 @@ def test_every_boundary_with_every_follow_up(world, kind):
     that commit the soonest, and with one of the others in turn."""
     every = FULL or kind in ('retry', 'other write')
     assert _sweep(world, 'block',
-                  lambda at: [kind] if every or kind in _one_each(at) else []) > 150
+                  lambda at: [kind] if every or kind in _one_each(at) else []) > 70
 
 
 def _one_each(at):
@@ -321,7 +323,7 @@ def test_every_boundary_on_the_other_shapes(world, write, sync, autoflush):
     write, which is short, and with ``ZANZIBAR_TK347_FULL=1``)."""
     every = _one_each if sync and not FULL else (lambda at: FOLLOW_UPS)
     n = _sweep(world, write, every, sync=sync, autoflush=autoflush)
-    assert n > (100 if sync else 20)
+    assert n > (50 if sync else 20)
 
 
 # --------------------------------------------------------------------------- #
@@ -344,7 +346,7 @@ def test_every_boundary_of_a_worker_catch_up(world):
     _backlog(world)
     seen, _ = world.hook.run(catch_up)
     world.close()
-    assert seen.count('after do_commit') == 2 and len(seen) > 200
+    assert seen.count('after do_commit') == 2 and len(seen) > 120
     kinds = ['none', 'read', 'catch_up', 'refresh', 'rollback']
     for at in range(1, len(seen) + 1):
         for kind in kinds if FULL else [kinds[at % len(kinds)]]:
@@ -488,11 +490,28 @@ def test_a_second_interrupt_while_the_first_one_unwinds(world):
     assert both > n / 2, 'the second one hardly ever came'
 
 
-def test_a_second_interrupt_inside_the_recovery(world):
-    """The write is cut off in its cascade, then the NEXT call at every boundary it has."""
+@pytest.mark.parametrize('where', ['_run_cascade', '_send_nodes'])
+def test_a_second_interrupt_inside_the_recovery(world, where):
+    """The write is cut off in its cascade, or while its rows are sent, then the NEXT call at
+    every boundary it has."""
     def interrupted_once():
         world.open('block')
-        assert world.hook.run(world.write, 100)[1]
+        assert world.hook.run(world.write, first)[1]
+
+    def called(at):
+        world.open('block')
+        names: list = []
+
+        def write():
+            try:
+                world.write()
+            except KeyboardInterrupt as exc:
+                names.extend(f.name for f in traceback.extract_tb(exc.__traceback__))
+                raise
+        world.hook.run(write, at)
+        world.close()
+        return names
+    first = next(at for at in range(1, 100) if where in called(at))
     interrupted_once()
     n = len(world.hook.run(world.write)[0])
     world.close()
@@ -515,12 +534,12 @@ OUR_FILES = ('/store/_store.py', '/store/source.py', '/store/apply.py', '/seteng
              '/setengine/write_journal.py', '/_interrupt.py')
 
 
-def _by_line(fn, at=None):
-    """Run ``fn``; interrupt it at the ``at``-th distinct line of ``OUR_FILES`` it runs."""
+def _by_line(fn, at=None, files=OUR_FILES):
+    """Run ``fn``; interrupt it at the ``at``-th distinct line of ``files`` it runs."""
     lines: list = []
 
     def trace(frame, what, _arg):
-        if not frame.f_code.co_filename.endswith(OUR_FILES):
+        if not frame.f_code.co_filename.endswith(files):
             return None
         where = (frame.f_code.co_filename.rpartition('/')[2], frame.f_lineno)
         if what == 'line' and where not in lines:
@@ -540,17 +559,20 @@ def _by_line(fn, at=None):
         sys.settrace(old)
 
 
-@pytest.mark.parametrize('write', ['block', 'unfile'])
-def test_every_line_of_a_write(world, write):
-    """Memory has moments no statement shows: the tuple in the set engine, its counters not."""
+@pytest.mark.parametrize('write, files', [
+    ('block', OUR_FILES), ('unfile', OUR_FILES), ('unblock', ('/graphindex/overlay.py',))],
+    ids=['block', 'unfile', 'unblock, the overlay'])
+def test_every_line_of_a_write(world, write, files):
+    """Memory has moments no statement shows: the tuple in the set engine, its counters not; a
+    closure pair changed, its flip not noted."""
     world.open(write)
-    lines, _ = _by_line(world.write)
+    lines, _ = _by_line(world.write, files=files)
     world.close()
     assert len(lines) > 200
     for at in range(1, len(lines) + 1):
         for kind in FOLLOW_UPS if FULL else _one_each(at):
             world.open(write)
-            _, interrupted = _by_line(world.write, at)
+            _, interrupted = _by_line(world.write, at, files)
             try:
                 assert interrupted
                 world.verify(world.follow_up(kind))
@@ -948,14 +970,11 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
         patch.setattr('zanzibar._autoflush.run_marked',
                       lambda session, name, fn, args, kwargs: fn(*args, **kwargs))
         assert statements() == marked
-    # ... and the number 5884cdb, before TK-347, sent for the same calls, plus (TK-318) one per
-    # node made: this write makes two, and each asks for the number of its name;
-    # less the ones TK-349 saves by evaluating a set of subjects with one read of each kind
-    # (3) and by writing an object's edges as a batch and new closure rows as one insert (3)
-    assert len(marked) == STATEMENTS_BEFORE[world.engine.dialect.name]
+    # ... and a number of its own: 68 and 66 until TK-349 sent the rows of a call together
+    assert len(marked) == STATEMENTS[world.engine.dialect.name]
 
 
-STATEMENTS_BEFORE = {'sqlite': 72 + 2 - 3 - 3, 'postgresql': 70 + 2 - 3 - 3}
+STATEMENTS = {'sqlite': 29, 'postgresql': 27}
 
 
 def test_every_public_store_method_settles_first():

@@ -506,7 +506,7 @@ def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
     real = overlay.Overlay._send_flips
 
     def lose_one(self):
-        if len(self.flips) == 4:                               # two people, two rows each
+        if self.flips:
             self.flips.pop()
         real(self)
     engine = engine_for(tmp_path)
@@ -542,8 +542,8 @@ def test_the_statements_do_not_grow_with_the_people(tmp_path):
                         w.run(*way(IN_F, E_IN_F))
                     got[processor.__name__, way.__name__, n] = len(seen)
     for way in ('adds', 'removes'):
-        assert got['DeltaProcessor', way, 10] == got['DeltaProcessor', way, 30] <= 140, got
-        assert got['OneEdge', way, 30] > got['OneEdge', way, 10] + 400, got
+        assert got['DeltaProcessor', way, 10] == got['DeltaProcessor', way, 30] <= 50, got
+        assert got['OneEdge', way, 30] >= got['OneEdge', way, 10] + 20, got     # one read each
 
 
 def test_many_people_who_go_are_looked_up_together(tmp_path):
@@ -563,7 +563,7 @@ def test_many_people_who_go_are_looked_up_together(tmp_path):
                 w.run(*removes(IN_O))
             got[n] = len(seen)
             rows = outbox_rows(w.session, w.store_id, 0)
-            with _statements(engine) as seen:
+            with _statements(engine) as seen, w.widx.idx._write_call():
                 assert keys(rows)
             got['map', n] = len(seen)
     assert got[10] == got[30] <= 80 and got['map', 10] == got['map', 30] <= 20, got

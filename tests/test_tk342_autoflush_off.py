@@ -671,21 +671,27 @@ def test_no_more_statements_than_with_autoflush_on(engine):
 # 5. The census: no public entry point without a decision
 # --------------------------------------------------------------------------- #
 
+STATEMENT = 'one Core statement for a caller that is decorated'
 READS = 'only reads, and nothing of ours is pending outside a decorated call'
 MEMORY = 'touches no table, or only the answer already in memory'
 CORE = 'locks, DDL lookups and probes: no table a write stages rows of'
 OWN = 'opens a session of its own, with autoflush on'
+#: Every method of it runs inside a write call: ``write_call`` flushes what is pending first, and
+#: the rows it changes are never pending on the session (they are Core statements).
+INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay'}
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
     '_interrupt': {
         'rolls back or commits, never leaves a row pending': 'abandon abandon_quietly settle commit_owned',
-        MEMORY: 'standing',
+        MEMORY: 'standing poison',
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
+        STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
+                   'delete_rows',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
@@ -701,6 +707,7 @@ UNDECORATED = {
         READS: '__init__',
         'flushes first, then calls decorated checkers': 'before_commit',
         'reads on a session of its own': 'after_commit'},
+    'graphindex.overlay': {MEMORY: 'opened', 'flushes first': 'write_call'},
     'graphindex.outbox': {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
@@ -767,6 +774,7 @@ def _entry_points():
                 if {'session', 'sess'} & set(inspect.signature(obj).parameters):
                     yield short, name, obj
             elif (inspect.isclass(obj) and not issubclass(obj, BaseException)
+                  and f'{short}.{obj.__name__}' not in INSIDE_A_WRITE_CALL
                   and 'session' in inspect.getsource(obj)):
                 for attr, value in vars(obj).items():
                     fn = getattr(value, '__func__', getattr(value, 'fget', value))

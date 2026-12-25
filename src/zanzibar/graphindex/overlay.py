@@ -32,7 +32,7 @@ from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, cast
 
-from sqlalchemy import String, event, func, literal, select, tuple_, union_all
+from sqlalchemy import String, event, func, insert, literal, select, tuple_, union_all
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session
 
@@ -780,11 +780,17 @@ class Overlay:
         if not self.dead_keys.isdisjoint(keys):
             self.send()                       # the row of the same key must go first
         self._name_entities(dict.fromkeys((t, n) for _p, t, n, w in keys if w == ''))
-        made = [Node(store_id=self.store_id, predicate=p, type=t, name=n, wildcard=w,
-                     implicit=implicit) for p, t, n, w in keys]
+        # Not a flush: one that is interrupted leaves its cursor open for as long as the
+        # transaction is remembered (``Mark``), and on SQLite the database locked with it.
         with self.ours():
-            self.session.add_all(made)
-            self.session.flush()
+            made = list(self.session.execute(
+                # populate_existing: after a rolled back savepoint the session can still
+                # hold an object with the id that SQLite now gives out again.
+                insert(Node).returning(Node, sort_by_parameter_order=True)
+                .execution_options(populate_existing=True),
+                [{'store_id': self.store_id, 'predicate': p, 'type': t, 'name': n,
+                  'wildcard': w, 'implicit': implicit} for p, t, n, w in keys]).scalars())
+        note_node_writes(self.session, self.store_id, made, made=True)
         for node in made:
             i = core.persisted_id(node)
             self._keep(node)

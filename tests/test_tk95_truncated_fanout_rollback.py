@@ -158,7 +158,8 @@ def _natural_fanout(raw) -> list:
 
 class _Forced:
     """Force ``ruleset.apply`` to yield ``order`` for the refused triple (and only it),
-    and record, per ``add`` call, the store as it stood when that call was entered."""
+    and record, per ``add`` call, the store as it stood when that call was entered. Rows that
+    wait in an open write call are sent first, so the rollback has them to undo."""
 
     def __init__(self, ruleset, widx_owner, add_attr, session, refused, order):
         self.ruleset, self.owner, self.attr = ruleset, widx_owner, add_attr
@@ -180,6 +181,8 @@ class _Forced:
         real_add = getattr(self.owner, self.attr)
 
         def add(*a, **k):
+            for m in self.session.info.get('zanzibar_overlays', {}).values():
+                m.send()
             self.entered.append(_dump(self.session))
             try:
                 return real_add(*a, **k)

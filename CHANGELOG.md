@@ -219,6 +219,16 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
   objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
   gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
+- **A write to the graph index is worked out in memory and sent to the database once, at the end of the call**, in a few
+  statements instead of some for each tuple and each index row. Same answers, same rows, same order in `zanzibar_delta_outbox`. What you may notice:
+  - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
+    `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
+    rows; one on the raw `Connection` may not.
+  - A write holds at most about 50,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
+  - If a write to the index is cut off half way (a database error, Ctrl-C), a commit on that session raises `InterruptedWrite` until you
+    roll back. This now also holds for `WildcardIndex`, `ReachabilityIndex` and `DeltaProcessor` used without a `Store`.
+  - The new `UndeclaredRead` (an `InvariantViolation`, exported from `zanzibar`) says that the library missed a row while it worked out a
+    permission. It is a bug report: the write is refused, nothing wrong is stored.
 - The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
   `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
   `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
