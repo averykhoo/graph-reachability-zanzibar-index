@@ -4,7 +4,9 @@ ungrant  one grant taken off one object, while the group is named on N objects  
 bound    the most pairs held at once while one person joins a group granted on N objects, and the peak memory
 pages    one edge larger than the bound while only UNRELATED pairs grow (0, 500,000, 2,000,000; SIZES), with and without ANALYZE, and the plans of the reads it pages with
 after    a large edge that follows another edge of the same write: refused and accepted; a batch whose edges make each other larger; a clean-up after the counts were forgotten
-climb    the reads up a tree while many objects of a recursive relation wait"""
+climb    the reads up a tree while many objects of a recursive relation wait
+public   at the DEFAULT bound: one group of 900 people taken out of a group granted on 500 documents, sent as ``Store`` sends it (edge first, then ``run_cascade(watermark)``); pairs left that must be gone
+batch    N edges of N different people to N different objects in one write: statements and CPU"""
 import os, sys, time, tracemalloc, warnings
 from pathlib import Path
 warnings.simplefilter('ignore'); HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), os.getcwd()]
@@ -125,4 +127,20 @@ def climb():
     for n, top, s in ((3000, 100, ()), (3000, 100, ('climbread',)), (3000, 50_000, ()), (3000, 50_000, ('climbread',))):
         sab(); seam.BOUND = 50_000; w = world(S); fill(w, [('...', 'page', 'top', 'up', 'page', f'p{i}') for i in range(n)]); seam.BOUND = top; sab(*s); seam.STAT.clear(); r = do(w, [('add', b('a', 'v', 'page:top'))]); print(f'climb, bound {top}, one person gains {n} pages below one', *s, r[0], 'most pairs read', seam.STAT['peak_read'], 'pending', seam.STAT['peak_pending'], 'statements', r[1], 'CPU ms', r[2], flush=True); w.close()
     sab(); seam.BOUND = 50_000
-for c in sys.argv[1:] or ('paths', 'fanout', 'ungrant', 'direct', 'bound', 'pages', 'after', 'climb'): globals()[c]()
+def public(people=900, docs=500):
+    S = HEAD + 'type doc\n  relations\n    define e: [group#member]\n    define no: [user]\n    define view: e but not no\n    define x: [user]\n    define see: view but not x\n'; one = G('team', 'member', 'group', 'g')
+    for s in ((), ('spiltlost',)):
+        sab(); w = world(S); w.widx.idx.max_closure_fanout = 0; fill(w, [G('g', 'e', 'doc', f'd{i}') for i in range(docs)] + [b(f'u{i}', 'member', 'group:team') for i in range(people)], 1000); r = do(w, [('add', one)]); assert r[0] == 'accepted', r
+        left = lambda rel: w.session.execute(text(f"select count(*) from zanzibar_edge e join zanzibar_node a on a.id=e.subject_id join zanzibar_node b on b.id=e.object_id where a.type='user' and b.predicate='{rel}' and b.type='doc'")).scalar(); assert left('see') == people * docs
+        sab(*s); seam.STAT.clear(); w.session.expunge_all(); w.n[0] = 0; t = time.process_time(); w.run(('remove', one)); ms = round((time.process_time() - t) * 1e3)
+        print(f'public, bound {seam.BOUND}, one tuple removed, {people} people on {docs} docs', *s, 'pairs left: view', left('view'), 'see', left('see'), 'spills', seam.STAT['spills'], 'statements', w.n[0], 'CPU ms', ms, flush=True); w.close()
+    sab()
+def batch():
+    S = HEAD + 'type doc\n  relations\n    define a: [user, user:*, group#member]\n    define no: [user]\n    define view: a but not no\n'
+    for n in (50, 400):
+        for star in (0, 1):
+            w = world(S); fill(w, [b('*', 'a', f'doc:d{i}') if star else G('g', 'a', 'doc', f'd{i}') for i in range(n)]); ops = [b(f'u{i}', 'no', f'doc:d{i}') for i in range(n)]
+            for s in ((), ('apart',)):
+                sab(*s); got = [do(w, [(o, t) for t in ops]) for o in ('add', 'remove') * 2]; print(f'batch, {n} bans of {n} people on {n} docs', 'open to everyone' if star else 'granted to a group', *s, got[2], got[3], flush=True)
+            sab(); w.close()
+for c in sys.argv[1:] or ('paths', 'fanout', 'ungrant', 'direct', 'bound', 'pages', 'after', 'climb', 'public', 'batch'): globals()[c]()

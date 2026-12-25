@@ -1,12 +1,12 @@
 """fuzz.py FIRST N: random boolean schemas (../tk332-check-2026-12-23/fuzz.py::gen_schema: usersets, stars, nested groups, `from`, recursion through
-stored tuples, and / or / but not) with random histories (adds, removals, re-adds; 1 to 4 tuples a write, each write ONE call).
+stored tuples, and / or / but not) with random histories (adds, removals, re-adds; 1 to 4 tuples a write, sent the way ROUTE says: routes.py, default ``mix``).
 Compared after every write: every answer of a full grid with the oracle; every node, edge and residue row with the shipped code's.
 PARANOIA off | residue | full;  SEAM_BOUND, SEAM_BACK as in glueplugin.py;  CAP, PATHS: small limits on fan-out and path count, so that refusals are compared;  DSN: a PostgreSQL database (wiped);  STEPS writes a case;  SHIPPED=0: oracle only."""
 import os, random, re, sys, time, warnings
 from collections import Counter
 from pathlib import Path
 warnings.simplefilter('ignore'); HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), os.getcwd()]
-import seam, glue
+import seam, glue, routes
 ref = 'ref' in os.environ.get('ZFS', ''); glue.install()
 if os.environ.get('SEAM_BACK'): import packed; seam.BACKEND = getattr(packed, os.environ['SEAM_BACK'])
 from sqlalchemy import text as sql
@@ -53,11 +53,11 @@ def case(seed, eng):
                 if t not in now: ops.append(('add', t)); now.add(t)
         if not ops: continue
         try:
-            glue.write(a.widx, a.proc, a.rs, ops); a.session.commit(); ok = True
+            how = routes.pick(os.environ.get('ROUTE', 'mix'), f'{seed} {step}'); C['route ' + how] += 1; routes.send(a, ops, how); a.session.commit(); ok = True
         except AdmissionRejected: a.session.rollback(); a.proc._bumped.clear(); ok = False
         if b:
-            try: b.run(*ops); ok2 = True
-            except AdmissionRejected: ok2 = False
+            try: routes.send(b, ops, how); b.session.commit(); b.stored = now; ok2 = True
+            except AdmissionRejected: b.session.rollback(); b.proc._bumped.clear(); ok2 = False
             assert ok == ok2, f'seed {seed} step {step}: accepted {ok}, shipped {ok2}: {ops}\n{schema}'
         C['writes' if ok else 'refused writes'] += 1; C['removals'] += sum(o == 'remove' for o, _ in ops) if ok else 0
         if ok: a.stored = now

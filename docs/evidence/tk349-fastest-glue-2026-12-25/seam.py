@@ -48,6 +48,7 @@ class Rows:
     REACH = sel(E.subject_id, N.id, N.name, N.type, N.predicate).join(tE, E.object_id == N.id).where(E.store_id == B('st'), E.subject_id.in_(many('x')), N.type.in_(many('t')), N.predicate.in_(many('p')))
     KEY = and_(E.store_id == B('st'), E.subject_id == B('s'), E.object_id == B('o'))
     UPD = update(tE).where(KEY).values(direct_edge_count=B('d'), indirect_edge_count=B('n'), derived=B('v'))
+    DEL = delete(tE).where(KEY)
     def __init__(self, con, st): self.con, self.st = con, st
     def ex(self, q, **p): STAT['ex'] += 1; return self.con.execute(q, dict(st=self.st, **p))
     def into(self, objs, direct=False): return [r for c in pieces(objs) for r in self.ex(self.DIR if direct else self.IN, x=c).fetchall()]
@@ -82,7 +83,9 @@ class Rows:
     def reach(self, subs, types, preds): return [r for c in pieces(subs) for r in self.ex(self.REACH, x=c, t=types, p=preds).fetchall()]
     def write(self, new, changed, dead):
         """ONE batch: lists of (subject, object, direct, paths, derived), and (subject, object) for the dead."""
-        for subs, objs in blocks_of(dead):               # a removal is a block too: one statement each, exact because every pair of it is dead
+        dead = list(blocks_of(dead)); lone = [(s, o) for ss, os_ in dead if len(dead) > 8 and len(ss) * len(os_) < 3 for s in ss for o in os_]
+        if lone: STAT['ex'] += 1; self.con.execute(self.DEL, [dict(st=self.st, s=s, o=o) for s, o in lone]); dead = [(ss, os_) for ss, os_ in dead if len(ss) * len(os_) > 2]     # pairs that share neither side: by key, as ``UPD``
+        for subs, objs in dead:               # a removal is a block too: one statement each, exact because every pair of it is dead
             for x in pieces(objs, SIZE // 2):
                 for y in pieces(subs, SIZE // 2): self.ex(delete(tE).where(E.store_id == B('st'), E.object_id.in_(many('a')), E.subject_id.in_(many('b'))), a=x, b=y)
         if changed: STAT['ex'] += 1; self.con.execute(self.UPD, [dict(st=self.st, s=s, o=o, d=d, n=n, v=v) for s, o, d, n, v in changed])
@@ -213,7 +216,14 @@ class Overlay:
                 top = {t: m for t, m in self.ex(Q_MAX, dict(st=self.st, x=sorted({t for t, _ in new})))}; rows = []
                 for t, n in new: top[t] = top.get(t, -1) + 1; rows.append(dict(store_id=self.st, type=t, name=n, ordinal=top[t]))
                 self.ex(insert(tI), rows)
-        got = self.ex(I_NODE, [dict(store_id=self.st, predicate=p, type=t, name=n, wildcard=w, implicit=implicit, reference_count=0) for p, t, n, w in keys]).fetchall()
+        rows = [dict(store_id=self.st, predicate=p, type=t, name=n, wildcard=w, implicit=implicit, reference_count=0) for p, t, n, w in keys]
+        if len(rows) > 8 and self.con.dialect.name == 'sqlite':                     # SQLAlchemy sends INSERT ... RETURNING row by row there: insert, then ask for the ids
+            self.ex(insert(tN), rows); fam, at = {}, {}
+            for p, t, n, w in keys: fam.setdefault((p, t, w), []).append(n)
+            for (p, t, w), ns in fam.items():
+                for c in pieces(ns): at.update({(p, t, r[3], w): r[0] for r in self.ex(Q_FAM, dict(st=self.st, p=p, t=t, w=w, x=c))})
+            got = [(at[k],) for k in map(tuple, keys)]
+        else: got = self.ex(I_NODE, rows).fetchall()
         for g in self.guards(): self.tell_node(g, keys)
         return [self.nd((i, *k, implicit, 0), new=True) for (i,), k in zip(got, keys)]
     def kill(self, x):
@@ -260,6 +270,15 @@ class Overlay:
             for s in subs: self.rect_s.setdefault(s, set()).update(objs)
         else:
             for o in objs: self.rect_o.setdefault(o, set()).update(subs)
+    def load_rects(self, asked):
+        """Several rectangles ``(objects, subjects)``.  Many small ones (each edge another person and another object) are read as one that covers them, up to ``top`` pairs with the absent ones."""
+        top, xs, ys = min(1024, BOUND // 16), set(), set()
+        for objs, subs in asked:
+            if len(objs) * len(subs) > top // 8 or 'apart' in SAB: self.load_rect(objs, subs); continue
+            a, b = xs.union(subs), ys.union(objs)
+            if len(a) * len(b) > top: self.load_rect(ys, xs); a, b = set(subs), set(objs)
+            xs, ys = a, b
+        self.load_rect(ys, xs)
     def row(self, s, o): r = self.by_o.get(o, NOROWS).get(s); return r if r is not None and (r.n > 0 or 'row_stale' in SAB and r.n0 > 0) else None
     def into(self, o): self.load_in([o]); return [(s, r.n) for s, r in self.by_o.get(o, NOROWS).items() if r.n > 0]
     def outof(self, s): self.load_out([s]); return [(o, r.n) for o, r in self.by_s.get(s, NOROWS).items() if r.n > 0]
@@ -352,7 +371,7 @@ class Overlay:
         for s, o in pairs:
             subs = frozenset([s, *(a for a, _ in self.into(s))]); objs = [o, *(b for b, _ in self.outof(o))]; by.setdefault(subs, set()).update(objs); who |= subs; who.update(objs)
         for subs, objs in by.items(): again.setdefault(frozenset(objs), set()).update(subs)
-        for objs, subs in again.items(): self.load_rect(objs, subs)
+        self.load_rects(again.items())
         self.ids(who)
     def weight(self, s, o): a, d = self.ahead(s), self.behind(o); return a * d + a + d + 1
     def prepare(self, pairs):
@@ -360,6 +379,7 @@ class Overlay:
         self.sizes([s for s, _ in pairs], [o for _, o in pairs]); w = [self.weight(*p) for p in pairs]; cap = self.idx.max_closure_fanout
         if sum(w) <= BOUND and not (cap and any(x > cap + 1 for x in w)): self.ready(pairs)
     def edges(self, pairs, sign, derived):
+        if self.memo and 'oldmemo' not in SAB: self.memo = {}           # stored parents and grants a cascade of this same call kept: these edges may change them
         self.sizes([s for s, _ in pairs], [o for _, o in pairs]); cap = self.idx.max_closure_fanout if sign > 0 and not self.idx._fanout_cap_suspended.on else 0
         for part, w in self.cut(pairs, lambda p: self.weight(*p)):
             self.bound(w)
@@ -544,11 +564,12 @@ class Overlay:
             if t in ts: g.i14_entities.add((t, n)) if w == '' else g.i14_types.add(t)
     # ---- out
     def rows_after(self, after, real):
-        """What flipped above ``after``, sent or not: blocks."""
+        """What flipped above ``after``, sent or not: blocks.  ``after`` is a place in this call, or an outbox id.  The id is what a caller holds who wrote first and
+        then opened a call for the cascade alone (``run_cascade(watermark)``, as ``Store`` does): then the answer is the rows of those writes AND everything this call flipped, spilt blocks too."""
         if after >= FAKE or after == self.wm0:
             k = after - FAKE + 1 if after >= FAKE else 0; return self.flips[k - self.spilt:] if k >= self.spilt else Spilt(self, k)
-        old = [x for x in shipped(real, self.s, self.st, after) if self.first is None or x.id <= self.first]
-        return [*map(told, old), *self.flips]
+        if 'spiltlost' in SAB: return [*map(told, [x for x in shipped(real, self.s, self.st, after) if self.first is None or x.id <= self.first]), *self.flips]
+        return Since(self, after)
     def send(self, last=False):
         """The net change as one batch.  Order: closure rows and residues before the nodes they point at are deleted."""
         STAT['send'] += 1; STAT['peak_pending'] = max(STAT['peak_pending'], len(self.dirty)); rows, self.dirty = self.dirty, []; self.pin.clear(); self.pout.clear(); new, chg, dead = [], [], []
@@ -606,6 +627,9 @@ class Overlay:
         for c in pieces(gone): self.ex(delete(tR).where(R.store_id == self.st, R.object_node_id.in_(c)))
         if off: self.ex(update(tR).where(R.store_id == self.st, R.object_node_id == B('x')).values(version=R.version + 1, stars=B('a'), neg=B('b'), upos=B('c')), off)
         if add: self.ex(insert(tR), add)
+        if len(names_off) > 8:                                          # as in ``Rows.write``: names that share no object go by key
+            lone = [dict(st=self.st, a=o, b=i) for who, objs in names_off.items() if len(who) * len(objs) < 3 for i in who for o in objs]; names_off = {w: os_ for w, os_ in names_off.items() if len(w) * len(os_) > 2}
+            if lone: self.ex(delete(tRR).where(RR.store_id == B('st'), RR.object_node_id == B('a'), RR.subject_node_id == B('b')), lone)
         for who, objs in names_off.items():
             for c in pieces(sorted(who), SIZE // 2):
                 for d in pieces(sorted(objs), SIZE // 2): self.ex(delete(tRR).where(RR.store_id == self.st, RR.object_node_id.in_(d), RR.subject_node_id.in_(c)))
@@ -613,7 +637,7 @@ class Overlay:
 OB_WM = OB.outbox_watermark
 OUTCOLS = ('store_id', 'subject_node_id', 'object_node_id', 'action', 'subject_type', 'subject_name', 'subject_predicate', 'object_type', 'object_name', 'object_predicate')
 def named(i, t, n, p): x = Nd(); x.id, x.type, x.name, x.predicate, x.wildcard = i, t, n, p, ''; return x
-def told(r, at=None): return Block(r.id if at is None else at, r.action == 'ADDED', (named(r.subject_node_id, r.subject_type, r.subject_name, r.subject_predicate),), (named(r.object_node_id, r.object_type, r.object_name, r.object_predicate),))
+def told(r): return Block(r.id, r.action == 'ADDED', (named(r.subject_node_id, r.subject_type, r.subject_name, r.subject_predicate),), (named(r.object_node_id, r.object_type, r.object_name, r.object_predicate),))
 
 class Spilt:
     """The blocks from number ``k`` on when some of them are only in the outbox table any more: its rows read again a stretch at a time, on every pass over them."""
@@ -622,12 +646,23 @@ class Spilt:
     def __iter__(self):
         m = self.m; pos, after = max(((p, i) for p, i in [(-1, m.first), *m.marks] if p < self.k), default=(-1, m.first)); pos += 1
         while pos < self.end:
-            by, seen = {}, {}
-            for r in m.ex(self.Q, dict(st=m.st, after=after, top=min(5000, self.end - pos))).fetchall():
-                after = r[0]
-                if pos >= self.k: seen.setdefault(r[1], named(r[1], *r[4:7])); by.setdefault((r[2], r[3], *r[7:]), []).append(r[1])
-                pos += 1
-            for (o, act, *on), ss in by.items(): yield Block(self.last, act == 'ADDED', tuple(seen[s] for s in ss), (named(o, *on),))
+            got = m.ex(self.Q, dict(st=m.st, after=after, top=min(5000, self.end - pos))).fetchall(); after = got[-1][0]; yield from self.blocks(got[max(0, self.k - pos):], self.last); pos += len(got)
+        yield from self.tail
+    @staticmethod
+    def blocks(rows, at):
+        by, seen = {}, {}
+        for r in rows: seen.setdefault(r[1], named(r[1], *r[4:7])); by.setdefault((r[2], r[3], *r[7:]), []).append(r[1])
+        for (o, act, *on), ss in by.items(): yield Block(at, act == 'ADDED', tuple(seen[s] for s in ss), (named(o, *on),))
+class Since:
+    """Everything above the outbox id ``after``: the rows sent before this call and the rows of its spilt blocks, both read from the table a stretch at a time, then the blocks still in memory.
+    Too much is safe (a key evaluated again gives the same answer), too little is a wrong answer: an ``after`` taken in the middle of a call gets all blocks in memory."""
+    def __init__(self, m, after): self.m, self.after, self.tail = m, after, m.flips[:]; self.upto = m.marks[-1][1] if m.marks else m.first
+    def __iter__(self):
+        m, after, last = self.m, self.after, FAKE + self.m.spilt - 1 if self.m.spilt else None
+        while self.upto is None or after < self.upto:
+            got = [r for r in m.ex(Spilt.Q, dict(st=m.st, after=after, top=5000)).fetchall() if self.upto is None or r[0] <= self.upto]
+            if got: after = got[-1][0]; yield from Spilt.blocks(got, after if last is None else last)
+            if len(got) < 5000: break
         yield from self.tail
 # ------------------------------------------------------------------------------------------------ the call
 def ov(idx): return idx.__dict__.get('_ov')

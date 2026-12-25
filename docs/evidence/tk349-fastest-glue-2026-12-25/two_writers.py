@@ -4,7 +4,7 @@ At the end every answer equals the oracle on the tuples both committed, the ship
 import os, random, sys, threading, time, warnings
 from pathlib import Path
 warnings.simplefilter('ignore'); HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), os.getcwd()]
-import seam, glue; glue.install()
+import seam, glue, routes; glue.install()
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, SQLModel, create_engine
 from tests import cascade_world as W
@@ -35,14 +35,14 @@ glue.write(base.widx, base.proc, base.rs, [('add', t) for t in first]); base.ses
 if nolock: seam.RI._lock_store = lambda self: None
 gate = threading.Barrier(2)
 def worker(k):
-    r = random.Random(k); w = W.World.__new__(W.World); w.rs = W.parse_openfga_schema(SCHEMA); w.session = Session(eng); w.widx = W.WildcardIndex(W.ReachabilityIndex(w.session, store_id='g'), w.rs.schema_info); w.proc = W.DeltaProcessor(w.widx, w.rs.compiled)
+    r = random.Random(k); w = W.World.__new__(W.World); w.store_id = 'g'; w.rs = W.parse_openfga_schema(SCHEMA); w.session = Session(eng); w.widx = W.WildcardIndex(W.ReachabilityIndex(w.session, store_id='g'), w.rs.schema_info); w.proc = W.DeltaProcessor(w.widx, w.rs.compiled)
     # each thread owns half of the PEOPLE; the objects are shared, so both change the same objects' rows, nodes and residues
     mine = [W.bare(u, rel, o) for u in U[k::2] for rel, o in (('member', 'group:g0'), ('member', 'group:g1'), ('blocked', 'folder:f1'), ('entry', 'folder:f2'), ('muted', 'doc:d0'))] + [('...', 'user', '*', 'entry', 'folder', f'f{k}')]; have = set()
     for i in range(rounds):
         try: gate.wait(5)
         except threading.BrokenBarrierError: pass
         ts = r.sample(mine, r.randint(1, 3)); ops = [('remove' if t in have else 'add', t) for t in ts]
-        try: glue.write(w.widx, w.proc, w.rs, ops); time.sleep(r.random() * .004); w.session.commit()
+        try: routes.send(w, ops, r.choice(routes.NAMES)); time.sleep(r.random() * .004); w.session.commit()
         except BaseException as e:
             w.session.rollback(); w.proc._bumped.clear(); errors[type(e).__name__] = errors.get(type(e).__name__, 0) + 1; continue
         for o, t in ops: (have.add if o == 'add' else have.discard)(t)

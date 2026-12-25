@@ -599,3 +599,311 @@ pytest with glueplugin, GLUE_WHOLE=1, the prototype of 8a32cb7, four of these mo
   FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[ignore_the_residue_bumps]
   FAILED tests/test_tk349_named_scopes.py::test_a_recursive_component_hands_named_people_to_its_dependents
   15 failed, 85 passed in 53.42s
+
+====================================================================================================
+Section 13, correction (2026-12-25)
+
+--- witness.py
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a person whose last pair is on the first page of a cycle: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    midway: RED   AttributeError: 'NoneType' object has no attribute 'id'
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+one person is excepted from a star that three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+three people are excepted from a star that one page reads: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+one person loses three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    losssign: RED   4 stale ALLOW, 0 wrong deny of 40
+    row_stale: RED   4 stale ALLOW, 0 wrong deny of 40
+one person gains three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    side: RED   0 stale ALLOW, 4 wrong deny of 40
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 40
+a page with two parents: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    oneparent: RED   0 stale ALLOW, 1 wrong deny of 40
+two people leave what three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    mapname: RED   3 stale ALLOW, 0 wrong deny of 40
+an exception is all that changes: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobump: RED   1 stale ALLOW, 0 wrong deny of 40
+a person dies in one piece and is recorded in the next (bound 1): GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobarrier: RED   InvariantViolation: cascade failed to quiesce after 1 strata rounds; the settle pass CHANG
+an operand nobody declared: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    undeclared: RED   UndeclaredRead: page#final reads ('page', 'view') of p0: not looked up
+    undeclared,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+    unread: RED   UndeclaredRead: who reaches [7] was never read for node 4
+    unread,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+an entry of the change tables is missing: RED   UndeclaredRead: page#final reads page#view, and no table hands a change of it on to page#final
+    notables: RED   1 stale ALLOW
+one person joins and leaves 60 documents, bound 5, sent by write: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by public: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+    spiltlost: RED   joins: 42 wrong deny; leaves: 42 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by two: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by outer: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+    spiltlost: RED   joins: 120 wrong deny; leaves: 116 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by outer2: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+the real Store, the prototype installed, one person removed, bound 5: GREEN 0 stale ALLOW of 60
+    spiltlost: RED   42 stale ALLOW of 60
+a grant given and taken in one open call, a cascade after each: GREEN 0 stale ALLOW, 0 wrong deny
+    oldmemo: RED   2 stale ALLOW, 0 wrong deny
+
+--- limits.py, SQLite
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 5.0
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 3.2
+fanout, limit 1000, 500 x 500: no count first accepted 108 3492.1
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 8.3
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 3.7
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 8.4
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.9
+ungrant, group named on 1 docs: statements {19} CPU ms 4.1 | grant again {17} 3.0
+ungrant, group named on 100 docs: statements {19} CPU ms 4.2 | grant again {17} 3.4
+ungrant, group named on 1000 docs: statements {19} CPU ms 4.0 | grant again {17} 3.1
+ungrant, group named on 8000 docs: statements {19} CPU ms 2.5 | grant again {17} 2.2
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 2.7
+direct, 1000 people on one object: statements {18, 20} CPU ms 2.8
+direct, 8000 people on one object: statements {18, 20} CPU ms 2.3
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 399 peak memory MB 6.3 statements 3782 CPU ms 669.9
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 17.5 statements 935 CPU ms 594.2
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 30.8 statements 72 CPU ms 327.6
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 18.7 statements 1099 CPU ms 2958.1
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 94.5 statements 379 CPU ms 2598.1
+after, bound 2000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 8 CPU ms 5.2
+after, bound 2000, limit none, large edge alone: accepted most pairs held: read 1800 pending 1800 statements 764 CPU ms 1936.0
+after, bound 2000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 14.4
+after, bound 2000, limit none, after one small edge: accepted most pairs held: read 1800 pending 1800 statements 773 CPU ms 2029.7
+after, bound 2000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 18 CPU ms 23.1
+after, bound 2000, limit none, small, large, small, large: accepted most pairs held: read 1800 pending 1800 statements 1479 CPU ms 4623.9
+after, bound 2000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 276.4
+after, bound 2000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 771 CPU ms 2830.8
+after, bound 2000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 280.6
+after, bound 2000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 1477 CPU ms 4574.5
+after, bound 50000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 6 CPU ms 16.1
+after, bound 50000, limit none, large edge alone: accepted most pairs held: read 49800 pending 49800 statements 671 CPU ms 2067.1
+after, bound 50000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 14 CPU ms 15.5
+after, bound 50000, limit none, after one small edge: accepted most pairs held: read 49800 pending 49800 statements 679 CPU ms 1251.0
+after, bound 50000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 26.4
+after, bound 50000, limit none, small, large, small, large: accepted most pairs held: read 49800 pending 49800 statements 1301 CPU ms 3093.3
+after, bound 50000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 431.7
+after, bound 50000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 679 CPU ms 2343.5
+after, bound 50000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 221.4
+after, bound 50000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 1301 CPU ms 3672.5
+after, bound 100, nine edges of one batch, each makes the next larger: most pairs pending 100
+after, bound 100, nine edges of one batch, each makes the next larger (not weighed again): most pairs pending 469
+after, bound 100, limit none, last person leaves an object that leads to 3,000: accepted most pairs held: read 201 pending 100 statements 1114 CPU ms 459.0
+after, bound 100, limit none, last person leaves an object that leads to 3,000 (read whole): accepted most pairs held: read 3000 pending 100 statements 1120 CPU ms 363.9
+climb, bound 100, one person gains 3000 pages below one accepted most pairs read 500 pending 25 statements 1957 CPU ms 599.9
+climb, bound 100, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 25 statements 1900 CPU ms 632.7
+climb, bound 50000, one person gains 3000 pages below one accepted most pairs read 3000 pending 3003 statements 68 CPU ms 387.0
+climb, bound 50000, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 3003 statements 66 CPU ms 339.8
+batch, 50 bans of 50 people on 50 docs granted to a group ('accepted', 19, 11.8) ('accepted', 20, 11.4)
+batch, 50 bans of 50 people on 50 docs granted to a group apart ('accepted', 19, 11.9) ('accepted', 67, 13.3)
+batch, 50 bans of 50 people on 50 docs open to everyone ('accepted', 24, 14.5) ('accepted', 23, 14.5)
+batch, 50 bans of 50 people on 50 docs open to everyone apart ('accepted', 71, 16.0) ('accepted', 70, 15.5)
+batch, 400 bans of 400 people on 400 docs granted to a group ('accepted', 19, 90.3) ('accepted', 37, 84.5)
+batch, 400 bans of 400 people on 400 docs granted to a group apart ('accepted', 19, 84.1) ('accepted', 418, 103.0)
+batch, 400 bans of 400 people on 400 docs open to everyone ('accepted', 45, 105.1) ('accepted', 40, 97.8)
+batch, 400 bans of 400 people on 400 docs open to everyone apart ('accepted', 421, 144.5) ('accepted', 421, 180.8)
+
+--- limits.py, PostgreSQL
+batch, 50 bans of 50 people on 50 docs granted to a group ('accepted', 16, 17.6) ('accepted', 20, 19.6)
+batch, 50 bans of 50 people on 50 docs granted to a group apart ('accepted', 16, 25.6) ('accepted', 67, 30.5)
+batch, 50 bans of 50 people on 50 docs open to everyone ('accepted', 21, 28.6) ('accepted', 23, 29.4)
+batch, 50 bans of 50 people on 50 docs open to everyone apart ('accepted', 68, 42.7) ('accepted', 70, 42.5)
+batch, 400 bans of 400 people on 400 docs granted to a group ('accepted', 17, 130.5) ('accepted', 37, 145.2)
+batch, 400 bans of 400 people on 400 docs granted to a group apart ('accepted', 17, 137.9) ('accepted', 418, 136.8)
+batch, 400 bans of 400 people on 400 docs open to everyone ('accepted', 43, 142.4) ('accepted', 40, 161.9)
+batch, 400 bans of 400 people on 400 docs open to everyone apart ('accepted', 419, 178.1) ('accepted', 421, 235.8)
+public, bound 50000, one tuple removed, 900 people on 500 docs pairs left: view 0 see 0 spills 8 statements 3470 CPU ms 45025
+public, bound 50000, one tuple removed, 900 people on 500 docs spiltlost pairs left: view 0 see 421200 spills 6 statements 2190 CPU ms 51717
+
+--- fuzz, first campaign (all repairs but midway); gen.py is fuzz3.py before it was copied here
+$  fuzz.py 20000 100
+{'first': 20000, 'n': 100, 'paranoia': 'residue', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 58, 'refused schemas': 65, 'schemas': 35, 'recursive schemas': 8, 'route write': 101, 'writes': 433, 'removals': 383, 'facts': 125700, 'row states compared': 447, 'route outer2': 94, 'route public': 100, 'route two': 84, 'route outer': 97, 'refused writes': 43, 'no boolean relation': 19} {'calls': 1204, 'keys': 404, 'across': 148, 'everyone': 137, 'down': 9, 'solves': 86, 'solve_keys': 125, 'cycles': 9}
+$ SEAM_BOUND=1  fuzz.py 20100 80
+{'first': 20100, 'n': 80, 'paranoia': 'residue', 'bound': '1', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 64, 'no boolean relation': 17, 'schemas': 37, 'recursive schemas': 13, 'route public': 115, 'refused writes': 65, 'removals': 407, 'route outer': 106, 'facts': 125598, 'row states compared': 461, 'route write': 88, 'writes': 435, 'route outer2': 90, 'route two': 101, 'refused schemas': 43} {'calls': 1248, 'early': 1453, 'wide': 320, 'spills': 148, 'keys': 747, 'across': 182, 'solves': 170, 'solve_keys': 298, 'everyone': 423, 'cycles': 40, 'down': 5}
+$ SEAM_BOUND=3 ROUTE=public SEAM_GUARD=1  fuzz.py 20200 80
+{'first': 20200, 'n': 80, 'paranoia': 'residue', 'bound': '3', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 49, 'no boolean relation': 8, 'schemas': 25, 'recursive schemas': 9, 'route public': 342, 'writes': 319, 'removals': 311, 'facts': 105894, 'row states compared': 325, 'refused writes': 23, 'refused schemas': 55} {'calls': 1602, 'wide': 27, 'early': 127, 'keys': 497, 'everyone': 220, 'solves': 92, 'solve_keys': 145, 'across': 164, 'cycles': 16, 'down': 7}
+$ SEAM_BOUND=8 SIDE=across  fuzz.py 20300 60
+{'first': 20300, 'n': 60, 'paranoia': 'residue', 'bound': '8', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 36, 'schemas': 18, 'recursive schemas': 10, 'route public': 46, 'writes': 224, 'removals': 193, 'facts': 64578, 'row states compared': 230, 'route write': 53, 'route outer2': 50, 'route two': 54, 'route outer': 39, 'refused schemas': 42, 'no boolean relation': 5, 'refused writes': 18} {'calls': 598, 'solves': 142, 'solve_keys': 217, 'keys': 384, 'across': 214, 'everyone': 165, 'early': 104, 'cycles': 26, 'wide': 11, 'spills': 2}
+$ SEAM_BOUND=8 SIDE=down CAP=4 PATHS=2  fuzz.py 20400 60
+{'first': 20400, 'n': 60, 'paranoia': 'residue', 'bound': '8', 'cap': 4, 'paths': '2', 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 80, 'refused schemas': 32, 'schemas': 28, 'recursive schemas': 11, 'route outer': 88, 'writes': 346, 'removals': 331, 'facts': 118050, 'row states compared': 357, 'route two': 71, 'route public': 69, 'route write': 83, 'route outer2': 69, 'refused writes': 34, 'no boolean relation': 12} {'calls': 946, 'early': 89, 'keys': 516, 'down': 309, 'solves': 135, 'solve_keys': 227, 'everyone': 207, 'cycles': 19}
+$ SECS=100  fuzz2.py 20000 9999
+stopped before 20050
+{'first': 20000, 'db': 'sqlite', 'ref': False, 'cpu': 105, 'schemas': 22, 'recursive': 7, 'object star': 0, 'small bound': 15, 'route public': 49, 'write AdmissionRejected': 9, 'calls': 410, 'route write': 44, 'write ok': 205, 'oracle facts': 106510, 'own facts': 74557, 'row states': 205, 'route outer2': 43, 'route two': 42, 'route outer': 40, 'rebuilds': 22, 'schema refused': 28, 'write PathCountExceeded': 4} {'early': 1003, 'wide': 22, 'spills': 76, 'cycles': 7, 'across': 943, 'down': 34, 'everyone': 471, 'keys': 1661, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=80 FBOUND=2 ROUTE=public OWC=.5  fuzz2.py 21000 9999
+stopped before 21059
+{'first': 21000, 'db': 'sqlite', 'ref': False, 'cpu': 83, 'schema refused': 42, 'schemas': 17, 'recursive': 3, 'object star': 0, 'small bound': 17, 'route public': 169, 'write ok': 162, 'calls': 320, 'oracle facts': 83460, 'own facts': 58422, 'row states': 162, 'rebuilds': 17, 'write AdmissionRejected': 4, 'write PathCountExceeded': 2, 'write ClosureFanoutExceeded': 1} {'early': 662, 'wide': 58, 'spills': 1, 'cycles': 10, 'across': 640, 'down': 34, 'everyone': 419, 'keys': 1266, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=60 FBOUND=50000  fuzz2.py 22000 9999
+stopped before 22040
+{'first': 22000, 'db': 'sqlite', 'ref': False, 'cpu': 66, 'schemas': 11, 'recursive': 7, 'object star': 0, 'small bound': 0, 'route public': 27, 'write PathCountExceeded': 2, 'calls': 203, 'route outer': 20, 'write ok': 105, 'oracle facts': 53550, 'own facts': 37485, 'row states': 105, 'route two': 25, 'route outer2': 18, 'rebuilds': 11, 'schema refused': 29, 'route write': 20, 'write ClosureFanoutExceeded': 1, 'write AdmissionRejected': 2} {'early': 0, 'wide': 0, 'spills': 0, 'cycles': 9, 'across': 374, 'down': 13, 'everyone': 322, 'keys': 879, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=150 BIG=1 SHIP=.3  notes/blockfix/gen.py 20000 9999
+DONE 20000 .. 20100 sqlite {'big': 100, 'facts': 2029354, 'mode leave': 111, 'mode mix': 227, 'mode one': 103, 'mode seed': 100, 'mode swap': 144, 'mode wide': 115, 'oracle checks': 31560, 'recursive': 87, 'row states': 264, 'schemas': 100, 'true': 133526, 'write AdmissionRejected': 69, 'write ClosureFanoutExceeded': 24, 'write PathCountExceeded': 16, 'write ok': 691} {'early': 12317, 'wide': 951, 'spills': 1616, 'cycles': 441, 'across': 4902, 'down': 3401, 'everyone': 6869, 'keys': 15639, 'sabotaged': 0}
+DONE lite
+$  fuzz.py 30000 80
+{'first': 30000, 'n': 80, 'paranoia': 'residue', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 48, 'refused schemas': 55, 'no boolean relation': 13, 'schemas': 25, 'recursive schemas': 10, 'route outer': 82, 'writes': 305, 'removals': 282, 'facts': 83496, 'route two': 50, 'route outer2': 70, 'refused writes': 30, 'route public': 72, 'route write': 61} {'calls': 714, 'solves': 136, 'solve_keys': 210, 'keys': 706, 'across': 152, 'everyone': 492, 'down': 5, 'cycles': 35}
+$ SEAM_BOUND=2  fuzz.py 30100 80
+{'first': 30100, 'n': 80, 'paranoia': 'residue', 'bound': '2', 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 61, 'refused schemas': 52, 'no boolean relation': 12, 'schemas': 28, 'recursive schemas': 12, 'route public': 74, 'writes': 334, 'removals': 295, 'facts': 106818, 'route two': 70, 'route outer2': 68, 'refused writes': 37, 'route write': 77, 'route outer': 82} {'calls': 848, 'early': 502, 'spills': 24, 'keys': 517, 'across': 130, 'everyone': 300, 'wide': 48, 'solves': 148, 'solve_keys': 302, 'cycles': 36, 'down': 4}
+$ SECS=80  fuzz2.py 30000 9999
+stopped before 30033
+{'first': 30000, 'db': 'sqlite', 'ref': True, 'cpu': 82, 'schemas': 15, 'recursive': 7, 'object star': 0, 'small bound': 10, 'route outer2': 29, 'write ok': 143, 'calls': 258, 'oracle facts': 73310, 'own facts': 51317, 'row states': 0, 'route write': 29, 'route outer': 40, 'write AdmissionRejected': 5, 'route two': 26, 'rebuilds': 15, 'route public': 24, 'schema refused': 18} {'early': 477, 'wide': 17, 'spills': 23, 'cycles': 7, 'across': 586, 'down': 34, 'everyone': 384, 'keys': 1118, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=60 FBOUND=2 ROUTE=public  fuzz2.py 31000 9999
+stopped before 31031
+{'first': 31000, 'db': 'sqlite', 'ref': True, 'cpu': 66, 'schema refused': 20, 'schemas': 11, 'recursive': 4, 'object star': 0, 'small bound': 11, 'route public': 109, 'write ok': 106, 'calls': 198, 'oracle facts': 55020, 'own facts': 38514, 'row states': 0, 'rebuilds': 11, 'write AdmissionRejected': 3} {'early': 295, 'wide': 2, 'spills': 0, 'cycles': 5, 'across': 349, 'down': 6, 'everyone': 276, 'keys': 712, 'twin_batches': 0, 'twin_reads': 0}
+DONE ref
+$  fuzz.py 40000 60
+{'first': 40000, 'n': 60, 'paranoia': 'residue', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 70, 'refused schemas': 37, 'schemas': 23, 'recursive schemas': 9, 'route outer2': 58, 'writes': 283, 'removals': 251, 'facts': 77040, 'row states compared': 289, 'route outer': 65, 'route two': 61, 'route write': 58, 'route public': 63, 'refused writes': 22, 'no boolean relation': 6} {'calls': 753, 'keys': 386, 'across': 144, 'solves': 119, 'solve_keys': 177, 'everyone': 170, 'down': 15, 'cycles': 12}
+$ SEAM_BOUND=3 ROUTE=public  fuzz.py 40100 60
+{'first': 40100, 'n': 60, 'paranoia': 'residue', 'bound': '3', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 48, 'refused schemas': 41, 'schemas': 19, 'recursive schemas': 5, 'route public': 257, 'refused writes': 30, 'removals': 223, 'writes': 227, 'facts': 63744, 'row states compared': 234, 'no boolean relation': 9} {'calls': 1118, 'keys': 210, 'across': 70, 'everyone': 91, 'solves': 69, 'solve_keys': 89, 'wide': 11, 'early': 41, 'cycles': 6, 'down': 4}
+$ SECS=60  fuzz2.py 40000 9999
+stopped before 40015
+{'first': 40000, 'db': 'pg', 'ref': False, 'cpu': 66, 'schemas': 9, 'recursive': 2, 'object star': 0, 'small bound': 7, 'route public': 13, 'write ok': 86, 'calls': 170, 'oracle facts': 44820, 'own facts': 31374, 'row states': 86, 'route outer2': 19, 'route outer': 15, 'route write': 23, 'write AdmissionRejected': 3, 'route two': 20, 'rebuilds': 9, 'schema refused': 6, 'write PathCountExceeded': 1} {'early': 278, 'wide': 10, 'spills': 23, 'cycles': 4, 'across': 351, 'down': 20, 'everyone': 240, 'keys': 677, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=60 FBOUND=1  fuzz2.py 41000 9999
+stopped before 41021
+{'first': 41000, 'db': 'pg', 'ref': False, 'cpu': 64, 'schema refused': 13, 'schemas': 8, 'recursive': 2, 'object star': 0, 'small bound': 8, 'route two': 13, 'write ok': 75, 'calls': 144, 'oracle facts': 38210, 'own facts': 26747, 'row states': 75, 'route public': 12, 'route outer': 29, 'route outer2': 12, 'rebuilds': 8, 'route write': 13, 'write AdmissionRejected': 3, 'write ClosureFanoutExceeded': 1} {'early': 747, 'wide': 45, 'spills': 83, 'cycles': 0, 'across': 165, 'down': 5, 'everyone': 208, 'keys': 462, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=80 SHIP=.3  notes/blockfix/gen.py 40000 9999
+DONE 40000 .. 40046 pg {'big': 27, 'facts': 667536, 'mode leave': 57, 'mode mix': 104, 'mode one': 61, 'mode seed': 46, 'mode swap': 57, 'mode wide': 56, 'oracle checks': 15120, 'recursive': 41, 'row states': 132, 'schemas': 46, 'true': 55218, 'write AdmissionRejected': 27, 'write ClosureFanoutExceeded': 7, 'write PathCountExceeded': 1, 'write ok': 346} {'early': 2330, 'wide': 279, 'spills': 226, 'cycles': 188, 'across': 1514, 'down': 1458, 'everyone': 2573, 'keys': 6027, 'sabotaged': 0}
+$ SECS=60 FBOUND=3  fuzz2.py 42000 9999
+stopped before 42027
+{'first': 42000, 'db': 'pg', 'ref': True, 'cpu': 63, 'schema refused': 17, 'schemas': 10, 'recursive': 4, 'object star': 0, 'small bound': 10, 'route two': 17, 'write PathCountExceeded': 3, 'calls': 181, 'route write': 15, 'route outer2': 22, 'write ok': 93, 'oracle facts': 46930, 'own facts': 32851, 'row states': 0, 'write AdmissionRejected': 4, 'route outer': 31, 'route public': 15, 'rebuilds': 10} {'early': 408, 'wide': 2, 'spills': 8, 'cycles': 2, 'across': 368, 'down': 6, 'everyone': 235, 'keys': 723, 'twin_batches': 0, 'twin_reads': 0}
+DONE pg
+$ SEAM_GUARD=1  fuzz.py 50000 60
+{'first': 50000, 'n': 60, 'paranoia': 'residue', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 49, 'refused schemas': 39, 'schemas': 21, 'recursive schemas': 8, 'route public': 52, 'writes': 260, 'removals': 263, 'facts': 87180, 'row states compared': 266, 'route outer2': 59, 'route write': 47, 'refused writes': 20, 'route outer': 52, 'route two': 70, 'no boolean relation': 7} {'calls': 810, 'keys': 312, 'everyone': 131, 'across': 102, 'solves': 116, 'solve_keys': 193, 'cycles': 6, 'down': 6}
+$ SECS=60  fuzz2.py 50000 9999
+stopped before 50028
+{'first': 50000, 'db': 'sqlite', 'ref': False, 'cpu': 64, 'schema refused': 16, 'schemas': 12, 'recursive': 3, 'object star': 0, 'small bound': 9, 'route write': 21, 'write ok': 113, 'calls': 201, 'oracle facts': 57490, 'own facts': 40243, 'row states': 113, 'route two': 30, 'route outer': 19, 'route public': 21, 'route outer2': 28, 'rebuilds': 12, 'write AdmissionRejected': 4, 'write ClosureFanoutExceeded': 2} {'early': 423, 'wide': 21, 'spills': 24, 'cycles': 8, 'across': 501, 'down': 12, 'everyone': 254, 'keys': 883, 'twin_batches': 0, 'twin_reads': 0}
+DONE head
+$ SEAM_SAB=spiltlost SEAM_BOUND=3  fuzz.py 60000 60
+{'first': 60000, 'n': 60, 'paranoia': 'residue', 'bound': '3', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': 'spiltlost', 'db': 'sqlite', 'cpu': 71, 'no boolean relation': 18, 'schemas': 27, 'recursive schemas': 5, 'route write': 74, 'writes': 295, 'removals': 279, 'facts': 97056, 'row states compared': 321, 'route outer2': 83, 'route public': 68, 'route outer': 63, 'refused schemas': 33, 'route two': 77, 'refused writes': 70} {'calls': 879, 'early': 422, 'spills': 17, 'keys': 216, 'across': 40, 'everyone': 140, 'solves': 47, 'solve_keys': 72, 'wide': 52, 'down': 4, 'cycles': 8}
+$ SEAM_SAB=oldmemo SEAM_BOUND=3  fuzz.py 60000 60
+{'first': 60000, 'n': 60, 'paranoia': 'residue', 'bound': '3', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': 'oldmemo', 'db': 'sqlite', 'cpu': 44, 'no boolean relation': 18, 'schemas': 27, 'recursive schemas': 5, 'route write': 74, 'writes': 295, 'removals': 279, 'facts': 97056, 'row states compared': 321, 'route outer2': 83, 'route public': 68, 'route outer': 63, 'refused schemas': 33, 'route two': 77, 'refused writes': 70} {'calls': 879, 'early': 419, 'spills': 18, 'keys': 216, 'across': 40, 'everyone': 140, 'solves': 47, 'solve_keys': 72, 'wide': 52, 'down': 4, 'cycles': 8}
+$ SEAM_SAB=spiltlost SECS=60  fuzz2.py 60000 9999
+** ROWS 60016 0 ('bound', 3, 'owc', False, 'n-s', [["(('c', 'page', 'p2', '', False, 0), 1)", "(('b', 'page', 'p2', '', False, 0), 1)", "(('d', 'page', 'p2', '', False, 0), 1)"], [], ["(('e', 'page', 'p2', ''), ('[]', frozenset(), frozenset({('b', 'page', 'p3', '')})))", "(('b', 'page', 'p0', ''), ('[]', frozenset(
+stopped before 60031
+{'first': 60000, 'db': 'sqlite', 'ref': False, 'cpu': 64, 'schemas': 14, 'recursive': 10, 'object star': 0, 'small bound': 9, 'route write': 30, 'write ok': 126, 'calls': 239, 'oracle facts': 63800, 'own facts': 44660, 'row states': 125, 'route outer2': 29, 'route public': 30, 'route outer': 26, 'rebuilds': 13, 'route two': 16, 'schema refused': 17, 'write AdmissionRejected': 2, 'ROWS': 1, 'write PathCountExceeded': 3} {'early': 348, 'wide': 11, 'spills': 12, 'cycles': 7, 'across': 458, 'down': 15, 'everyone': 350, 'keys': 945, 'twin_batches': 0, 'twin_reads': 0}
+$ SEAM_SAB=oldmemo SECS=60  fuzz2.py 60000 9999
+** ROWS 60001 7 ('bound', 50000, 'owc', False, 'n-s', [["(('d', 'page', 'p2', '', False, 0), 1)", "(('b', 'page', 'p2', '', False, 0), 1)"], [], ["(('c', 'item', 'i1', ''), ('[]', frozenset(), frozenset({('b', 'page', 'p2', ''), ('d', 'page', 'p2', ''), ('d', 'page', 'p3', ''), ('b', 'page', 'p3', '')})))", "(('b',
+** ROWS 60018 8 ('bound', 50000, 'owc', False, 'n-s', [[], [], []])
+** ROWS 60020 7 ('bound', 50000, 'owc', False, 'n-s', [[], [], []])
+stopped before 60030
+{'first': 60000, 'db': 'sqlite', 'ref': False, 'cpu': 61, 'schemas': 13, 'recursive': 9, 'object star': 0, 'small bound': 9, 'route write': 30, 'write ok': 118, 'calls': 232, 'oracle facts': 59840, 'own facts': 41888, 'row states': 115, 'route outer2': 30, 'route public': 27, 'route outer': 24, 'rebuilds': 10, 'route two': 14, 'ROWS': 3, 'schema refused': 17, 'write AdmissionRejected': 3, 'write PathCountExceeded': 4} {'early': 416, 'wide': 11, 'spills': 14, 'cycles': 7, 'across': 430, 'down': 15, 'everyone': 363, 'keys': 948, 'twin_batches': 0, 'twin_reads': 0}
+DONE sab
+$ SECS=90 OWC=1  fuzz2.py 70000 9999
+stopped before 71690
+{'first': 70000, 'db': 'sqlite', 'ref': False, 'cpu': 91, 'schema refused': 1661, 'schemas': 29, 'recursive': 10, 'object star': 29, 'small bound': 18, 'route public': 50, 'write ok': 268, 'calls': 550, 'oracle facts': 136180, 'row states': 268, 'route write': 57, 'route outer2': 72, 'route outer': 61, 'rebuilds': 29, 'route two': 50, 'write AdmissionRejected': 17, 'write PathCountExceeded': 1, 'write ClosureFanoutExceeded': 4} {'early': 856, 'wide': 54, 'spills': 73, 'cycles': 18, 'across': 955, 'down': 31, 'everyone': 639, 'keys': 1900, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=60 OWC=1 FBOUND=2 ROUTE=public  fuzz2.py 73000 9999
+stopped before 74329
+{'first': 73000, 'db': 'sqlite', 'ref': False, 'cpu': 63, 'schema refused': 1308, 'schemas': 21, 'recursive': 10, 'object star': 21, 'small bound': 21, 'route public': 208, 'write ok': 200, 'calls': 385, 'oracle facts': 100520, 'row states': 200, 'rebuilds': 21, 'write PathCountExceeded': 4, 'write AdmissionRejected': 2, 'write ClosureFanoutExceeded': 2} {'early': 518, 'wide': 28, 'spills': 1, 'cycles': 1, 'across': 575, 'down': 19, 'everyone': 306, 'keys': 1081, 'twin_batches': 0, 'twin_reads': 0}
+$ SECS=40 OWC=1 DSN=postgresql+psycopg2://postgres@127.0.0.1:56713/fz  fuzz2.py 76000 9999
+stopped before 76370
+{'first': 76000, 'db': 'pg', 'ref': False, 'cpu': 44, 'schema refused': 360, 'schemas': 10, 'recursive': 5, 'object star': 10, 'small bound': 7, 'route outer': 18, 'write ok': 94, 'calls': 186, 'oracle facts': 46780, 'row states': 94, 'route write': 23, 'route outer2': 22, 'route public': 18, 'route two': 19, 'rebuilds': 10, 'write AdmissionRejected': 3, 'write ClosureFanoutExceeded': 1, 'write PathCountExceeded': 2} {'early': 526, 'wide': 39, 'spills': 53, 'cycles': 5, 'across': 323, 'down': 3, 'everyone': 226, 'keys': 618, 'twin_batches': 0, 'twin_reads': 0}
+DONE owc
+
+--- fuzz3.py: a run that found the midway fault, and the sabotages
+$ SECS=120  fuzz3.py 80000 9999
+** EXC 80040 bound 60 side None AttributeError 'NoneType' object has no attribute 'id' ['  File "glue.py", line 554, in cycle', '    m.load_rect([node.id], [self._node(*s).id for s in names])', '                            ^^^^^^^^^^^^^^^^^']
+DONE 80000 .. 80071 sqlite {'** EXC AttributeError': 1, 'big': 41, 'facts': 971576, 'mode leave': 84, 'mode mix': 186, 'mode one': 72, 'mode seed': 71, 'mode swap': 88, 'mode wide': 89, 'oracle checks': 23400, 'recursive': 66, 'route outer': 113, 'route outer2': 132, 'route public': 110, 'route two': 100, 'route write': 136, 'row states': 293, 'schemas': 71, 'true': 72255, 'write AdmissionRejected': 45, 'write ClosureFanoutExceeded': 4, 'write PathCountExceeded': 5, 'write ok': 536} {'early': 6799, 'wide': 655, 'spills': 847, 'cycles': 286, 'across': 3759, 'down': 1980, 'everyone': 4311, 'keys': 11128, 'sabotaged': 0}
+$ SEAM_SAB=spiltlost SECS=60  fuzz3.py 81000 9999
+** STALE ALLOW seed 81003 step 0 seed outer2 bound 12 side None par off cap 0 paths - ([(('doc', 'v4', 'd8'), {'p19', 'p2', 'p12'})], [(('folder', 'v2', 'f3'), {'p10'}), (('folder', 'v2', 'f5'), {'p20'})])
+** WRONG DENY seed 81004 step 0 seed outer2 bound 3 side None par full cap 0 paths - ([], [(('doc', 'v2', 'd2'), {'p0'}), (('doc', 'v2', 'd3'), {'p0'})])
+** WRONG DENY seed 81007 step 0 seed outer bound 1 side None par residue cap 0 paths - ([], [(('group', 'member', 'g0'), {'p2'}), (('group', 'member', 'g1'), {'p5'})])
+** WRONG DENY seed 81008 step 3 mix public bound 1 side None par off cap 12 paths 2 ([], [(('doc', 'v0', 'd3'), {'p7'})])
+** WRONG DENY seed 81039 step 0 seed outer2 bound 12 side None par off cap 40 paths 2 ([], [(('group', 'member', 'g0'), {'p13'}), (('group', 'member', 'g2'), {'p11', 'p1', 'p8'})])
+** STALE ALLOW seed 81041 step 0 seed outer2 bound 1 side None par off cap 0 paths 2 ([(('doc', 'v3', 'd25'), {'p1'})], [(('group', 'member', 'g0'), {'p11', 'p12'}), (('group', 'member', 'g1'), {'p11', 'p15', 'p4', 'p12'})])
+** WRONG DENY seed 81043 step 0 seed outer bound 12 side down par off cap 12 paths - ([], [(('doc', 'v2', 'd20'), {'p0', 'p13', 'p2', 'p11', 'p7', 'p12', 'p10', 'p1', 'ghost', 'p4', 'p5', 'p6', 'p3', 'p9', 'p8'})])
+** WRONG DENY seed 81046 step 2 mix outer bound 1 side across par off cap 12 paths - ([], [(('folder', 'v0', 'f1'), {'p5', 'p3'})])
+** WRONG DENY seed 81048 step 0 seed outer bound 3 side across par off cap 0 paths - ([], [(('folder', 'v2', 'f0'), {'p11', 'p16', 'p10'}), (('folder', 'v2', 'f1'), {'p15'})])
+** WRONG DENY seed 81051 step 0 seed outer bound 12 side None par off cap 0 paths 2 ([], [(('folder', 'v1', 'f0'), {'p11'}), (('folder', 'v1', 'f2'), {'p10'})])
+DONE 81000 .. 81054 sqlite {'** STALE ALLOW': 2, '** WRONG DENY': 8, 'big': 28, 'facts': 579740, 'mode leave': 50, 'mode mix': 92, 'mode one': 61, 'mode seed': 54, 'mode swap': 68, 'mode wide': 59, 'oracle checks': 14840, 'recursive': 51, 'route outer': 69, 'route outer2': 70, 'route public': 78, 'route two': 88, 'route write': 79, 'row states': 218, 'schemas': 54, 'true': 37252, 'write AdmissionRejected': 28, 'write ClosureFanoutExceeded': 9, 'write PathCountExceeded': 1, 'write ok': 346} {'early': 1530, 'wide': 117, 'spills': 179, 'cycles': 204, 'across': 2372, 'down': 1907, 'everyone': 2831, 'keys': 7234, 'sabotaged': 0}
+$ SEAM_SAB=oldmemo SECS=60  fuzz3.py 81000 9999
+** ROWS seed 81001 step 1 swap outer2 bound 300 side across par off cap 0 paths - 
+** ROWS seed 81011 step 0 seed outer2 bound 50000 side across par off cap 40 paths - 
+** ROWS seed 81019 step 0 seed outer2 bound 300 side None par off cap 0 paths - 
+** STALE ALLOW seed 81026 step 3 swap outer2 bound 50000 side None par residue cap 12 paths - ([(('folder', 'v1', 'f3'), {'p0'})], [])
+** WRONG DENY seed 81029 step 0 seed outer2 bound 300 side across par off cap 12 paths - ([], [(('doc', 'v0', 'd16'), {'p13', 'p9', 'p10', 'p2', 'p4'}), (('doc', 'v1', 'd16'), {'p13', 'p9', 'p10', 'p2', 'p4'})])
+DONE 81000 .. 81050 sqlite {'** ROWS': 3, '** STALE ALLOW': 1, '** WRONG DENY': 1, 'big': 25, 'facts': 593284, 'mode leave': 50, 'mode mix': 100, 'mode one': 55, 'mode seed': 50, 'mode swap': 67, 'mode wide': 65, 'oracle checks': 15280, 'recursive': 47, 'route outer': 77, 'route outer2': 69, 'route public': 83, 'route two': 83, 'route write': 75, 'row states': 222, 'schemas': 50, 'true': 36473, 'write AdmissionRejected': 33, 'write ClosureFanoutExceeded': 9, 'write PathCountExceeded': 1, 'write ok': 344} {'early': 2936, 'wide': 237, 'spills': 308, 'cycles': 182, 'across': 2426, 'down': 1996, 'everyone': 2716, 'keys': 7042, 'sabotaged': 0}
+$ DSN=postgresql+psycopg2://postgres@127.0.0.1:56713/fz SECS=60  fuzz3.py 82000 9999
+DONE 82000 .. 82032 pg {'big': 15, 'facts': 373166, 'mode leave': 31, 'mode mix': 80, 'mode one': 46, 'mode seed': 32, 'mode swap': 36, 'mode wide': 44, 'oracle checks': 10680, 'recursive': 27, 'route outer': 48, 'route outer2': 50, 'route public': 58, 'route two': 53, 'route write': 60, 'row states': 162, 'schemas': 32, 'true': 20393, 'write AdmissionRejected': 20, 'write ClosureFanoutExceeded': 9, 'write ok': 240} {'early': 3028, 'wide': 342, 'spills': 388, 'cycles': 92, 'across': 851, 'down': 960, 'everyone': 1569, 'keys': 3979, 'sabotaged': 0}
+DONE
+
+--- fuzz3.py on the final code
+$ SECS=200  fuzz3.py 83000 9999
+DONE 83000 .. 83074 sqlite {'big': 35, 'facts': 864098, 'mode leave': 78, 'mode mix': 192, 'mode one': 92, 'mode seed': 74, 'mode swap': 87, 'mode wide': 92, 'oracle checks': 24400, 'recursive': 69, 'route outer': 106, 'route outer2': 123, 'route public': 123, 'route two': 134, 'route write': 129, 'row states': 337, 'schemas': 74, 'true': 60699, 'write AdmissionRejected': 52, 'write ClosureFanoutExceeded': 19, 'write PathCountExceeded': 3, 'write ok': 541} {'early': 5856, 'wide': 568, 'spills': 626, 'cycles': 358, 'across': 6523, 'down': 1616, 'everyone': 4102, 'keys': 10388, 'sabotaged': 0}
+$ DSN=postgresql+psycopg2://postgres@127.0.0.1:56713/fz SECS=100  fuzz3.py 84000 9999
+DONE 84000 .. 84045 pg {'big': 21, 'facts': 492496, 'mode leave': 57, 'mode mix': 91, 'mode one': 36, 'mode seed': 45, 'mode swap': 54, 'mode wide': 60, 'oracle checks': 13440, 'recursive': 41, 'route outer': 54, 'route outer2': 64, 'route public': 68, 'route two': 79, 'route write': 78, 'row states': 176, 'schemas': 45, 'true': 36664, 'write AdmissionRejected': 29, 'write ClosureFanoutExceeded': 2, 'write PathCountExceeded': 1, 'write ok': 311} {'early': 4044, 'wide': 380, 'spills': 467, 'cycles': 145, 'across': 1781, 'down': 1453, 'everyone': 2555, 'keys': 6231, 'sabotaged': 0}
+$ SEAM_SAB=midway SECS=60  fuzz3.py 80030 20
+** EXC 80040 bound 60 side None AttributeError 'NoneType' object has no attribute 'id' ['  File "glue.py", line 555, in cycle', '    m.load_rect([node.id], [self._node(*s).id for s in names])', '                            ^^^^^^^^^^^^^^^^^']
+DONE 80030 .. 80049 sqlite {'** EXC AttributeError': 1, 'big': 13, 'facts': 299866, 'mode leave': 28, 'mode mix': 54, 'mode one': 24, 'mode seed': 20, 'mode swap': 20, 'mode wide': 30, 'oracle checks': 7040, 'recursive': 19, 'route outer': 34, 'route outer2': 43, 'route public': 39, 'route two': 28, 'route write': 33, 'row states': 89, 'schemas': 20, 'true': 20766, 'write AdmissionRejected': 15, 'write PathCountExceeded': 1, 'write ok': 160} {'early': 1925, 'wide': 239, 'spills': 238, 'cycles': 70, 'across': 1275, 'down': 461, 'everyone': 943, 'keys': 2702, 'sabotaged': 0}
+$ SHIP=0 SECS=80  fuzz3.py 85000 9999
+DONE 85000 .. 85106 sqlite {'big': 55, 'facts': 1382220, 'mode leave': 131, 'mode mix': 251, 'mode one': 124, 'mode seed': 106, 'mode swap': 118, 'mode wide': 128, 'oracle checks': 33880, 'recursive': 96, 'route outer': 172, 'route outer2': 176, 'route public': 159, 'route two': 183, 'route write': 168, 'schemas': 106, 'true': 102931, 'write AdmissionRejected': 64, 'write ClosureFanoutExceeded': 6, 'write PathCountExceeded': 9, 'write ok': 779} {'early': 8879, 'wide': 699, 'spills': 848, 'cycles': 415, 'across': 5074, 'down': 3443, 'everyone': 6610, 'keys': 15627, 'sabotaged': 0}
+DONE
+
+--- Python calls of each write (old: da09b01)
+old new_issue 300i do calls 136436 statements 326
+old new_issue 300i undo calls 162315 statements 409
+old level 300i do calls 36252 statements 663
+old level 300i undo calls 40863 statements 727
+old widest 300i do calls 139998 statements 1021
+old widest 300i undo calls 151625 statements 1081
+old narrow 300i do calls 27706 statements 1321
+old narrow 300i undo calls 29543 statements 1369
+old site_join 300i do calls 152473 statements 1636
+old site_join 300i undo calls 163974 statements 1692
+new new_issue 300i do calls 138514 statements 313
+new new_issue 300i undo calls 160595 statements 388
+new level 300i do calls 36384 statements 632
+new level 300i undo calls 40242 statements 691
+new widest 300i do calls 140059 statements 985
+new widest 300i undo calls 151687 statements 1045
+new narrow 300i do calls 27764 statements 1285
+new narrow 300i undo calls 29602 statements 1333
+new site_join 300i do calls 152539 statements 1600
+new site_join 300i undo calls 164040 statements 1656
+old site_join conf do calls 38290 statements 376
+old site_join conf undo calls 40270 statements 451
+old restrict conf do calls 207746 statements 807
+old restrict conf undo calls 194077 statements 877
+old new_page conf do calls 44035 statements 1157
+old new_page conf undo calls 46875 statements 1212
+old move_page conf do calls 12732 statements 1343
+old move_page conf undo calls 12312 statements 1368
+new site_join conf do calls 38388 statements 376
+new site_join conf undo calls 40395 statements 451
+new restrict conf do calls 207709 statements 802
+new restrict conf undo calls 194046 statements 871
+new new_page conf do calls 45388 statements 1148
+new new_page conf undo calls 46617 statements 1200
+new move_page conf do calls 12762 statements 1331
+new move_page conf undo calls 12342 statements 1356
+
+--- repo suites, plugin, separate calls, bound 5, new
+109 passed in 187.74s (0:03:07)
+GLUE {'calls': 4349, 'ex': 45740, 'peak_pending': 5, 'peak_read': 25, 'send': 4419, 'new': 3285, 'chg': 147, 'dead': 684, 'evaluations': 1805, 'keys': 1812, 'across': 744, 'everyone': 773, 'early': 122, 'down': 11, 'solves': 131, 'solve_rounds': 160, 'solve_keys': 141, 'cycles': 38, 'wide': 10}
+
+--- repo suites, plugin, separate calls, bound 5, old
+109 passed in 208.50s (0:03:28)
+GLUE {'calls': 4349, 'ex': 42359, 'peak_pending': 5, 'peak_read': 25, 'send': 4419, 'new': 3285, 'chg': 147, 'dead': 684, 'evaluations': 1805, 'keys': 1812, 'across': 744, 'everyone': 773, 'early': 122, 'down': 11, 'solves': 131, 'solve_rounds': 160, 'solve_keys': 141, 'cycles': 38, 'wide': 10}
+
+--- two_writers.py, 60 rounds: GREEN at bounds 50000 and 5 (275 calls, no error, rows equal to a fresh store); nolock: RED (14 errors)
+--- fuzz3.py 86000.. on this branch's own src, SEAM_GUARD=1: 403,134 facts, 0 wrong

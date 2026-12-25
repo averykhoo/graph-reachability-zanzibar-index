@@ -52,6 +52,7 @@ def reads():
     def _(self, m, s, o): m.load_rect([o], [s]); r = m.row(s, o); return r is not None and r.d > 0
     @over(RI, 'check_reachable_by_id')
     def _(self, m, s, o): m.load_rect([o], [s]); return m.row(s, o) is not None
+    if hasattr(WI, '_write_people'): over(WI, '_write_people')(lambda self, m, *a, **k: False)      # newer src than c1128f0: its batch is SQL of its own; False: one by one, through the overlay
     over(WI, '_node_by_id')(lambda self, m, i: m.ids([i])[i]); over(WI, '_entity_nodes')(lambda self, m, t, n: m.entity(t, n))
     @over(DP, '_instances_of_type')
     def _(self, m, t): return sorted({n for i, n in m.ex(seam.Q_TYPE, dict(st=m.st, t=t)) if m.byid.get(i, 1) is not None and n != '*'})
@@ -278,7 +279,7 @@ def evaluate(self, m, fs, todo):
     for f, who, ns in groups:
         if ns: whole.extend(reads_of(f, ns)) if who is None else rects.setdefault(who, []).extend(reads_of(f, ns))
     if whole: m.load_in(whole)
-    for who, ids in rects.items(): m.load_rect(ids, star_ids + [d[*s, ''].id for s in who if d[*s, ''] is not None])            # two lists, for ANY named scope (correction 6)
+    m.load_rects((ids, star_ids + [d[*s, ''].id for s in who if d[*s, ''] is not None]) for who, ids in rects.items())            # two lists, for ANY named scope (correction 6)
     if whole:                                                           # who reaches an operand of an object evaluated for everyone, and whom its residues name
         ids = set()
         for o in whole:
@@ -452,10 +453,7 @@ def run(self, m, start):
     if id(c) not in CHECKED and 'notables' not in SAB: sets.check_tables(self); CHECKED[id(c)] = c
     def hear():
         nonlocal start
-        blocks = P.outbox_rows(self.session, self.store_id, start); todo = None
-        if m.spilt or m.flips or blocks:
-            last = max((b.id for b in blocks), default=start); start = last
-        todo = mapping(self, m, blocks); bumped(self, m, todo)
+        blocks = list(P.outbox_rows(self.session, self.store_id, start)); start = max((b.id for b in blocks), default=start); todo = mapping(self, m, blocks); bumped(self, m, todo)
         if self._tier_union is not None or '_tier_schedule' in self.__dict__: self._tier_schedule(todo.flat())
         return todo.at
     while True:
@@ -553,6 +551,7 @@ def cycle(self, m, part, names):
             if names is None: self._clear_derived_key(k); self._moved.add(k[:2], (k[2],), None); continue
             node = self._node(k[1], k[0], k[2]); stars, neg, upos = self._residue_state(*k); n2, out = set(neg), []
             if node is None: continue
+            if 'midway' not in SAB and any(self._node(*s) is None for s in names): return cycle(self, m, part, None)        # the key before took somebody's last edge and the node with it: nobody can be named by it any more, so everyone, from empty
             m.load_rect([node.id], [self._node(*s).id for s in names])
             for s in sorted(names):
                 n = self._node(*s)

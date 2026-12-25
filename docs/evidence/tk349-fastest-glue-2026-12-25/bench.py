@@ -3,7 +3,7 @@ VERSION  now: the code on PYTHONPATH as it is | RpMAG, RpMAGZN: the 3a + 3b prot
          fast: this directory's seam, stratum batch and ordered solve; run on a copy patched with by_reference.py it is reported as fast-ref
 WORLD    300i 1000i (Jira, 1,000 people) | conf (Confluence, one space, 300 people, 40 pages)
 DB       sqlite | a PostgreSQL database name (port from PGPORT); give a fresh copy of a template
-WORK: where built and copied worlds go.
+WORK: where built and copied worlds go.  ROUTE: how the prototype is sent a write (routes.py), one call unless said.
 Every line: median CPU ms of client and server scaled to one machine speed (a fixed loop before and after each write), the smallest, the median as measured, the statements, and with MODE=same a digest of every row by name."""
 import hashlib, importlib.util, json, os, shutil, statistics, sys, time, warnings
 from collections import Counter, defaultdict
@@ -71,7 +71,8 @@ class World:
         def _s(conn, cur, sql, params, ctx, many): self.count += 1; LOG is None or LOG.append(sql)
         raw = self.sess.connection().connection.driver_connection; self.pid = raw.get_backend_pid() if self.pg else None; self.sess.commit()
     def write(self, ops):
-        if self.fast: w = self.writer; self.glue.write(w.be, w.proc, w.ruleset, ops); self.sess.commit()
+        if self.fast and ROUTE == 'write': w = self.writer; self.glue.write(w.be, w.proc, w.ruleset, ops); self.sess.commit()
+        elif self.fast: import routes; from types import SimpleNamespace as NS; w = self.writer; routes.send(NS(widx=w.be, proc=w.proc, rs=w.ruleset, session=self.sess, store_id=w.be.idx.store_id), ops, ROUTE); self.sess.commit()
         else: self.writer.apply(ops)
         self.count += 1                                    # the commit
     def cpu(self): return time.process_time(), int(Path(f'/proc/{self.pid}/schedstat').read_text().split()[0]) / 1e9 if self.pg else 0.0
@@ -94,7 +95,7 @@ class World:
         self.sess.close(); self.eng.dispose()
         if not self.pg:
             for f in self.path.parent.glob(self.path.name + '*'): f.unlink()
-LOG = None
+LOG = None; ROUTE = os.environ.get('ROUTE', 'write')
 def main():
     global LOG
     version, world, db, reps = sys.argv[1:5]; reps = int(reps); only = sys.argv[5].split(',') if len(sys.argv) > 5 else None; same = os.environ.get('MODE') == 'same'; w = World(version, world, db); show = os.environ.get('SHOW')
@@ -109,6 +110,6 @@ def main():
                 if same: dg[step] = w.digest()
         for step in ('do', 'undo'):
             med = [round(statistics.median(c), 1) for c in zip(*got[step])]
-            print(json.dumps(dict(world=world, db='sqlite' if db == 'sqlite' else 'pg', tables=os.environ.get('TABLES', ''), version=version + FORM, kind=kind, step=step, ms=med[0], client=med[1], server=med[2], low=round(min(x[0] for x in got[step]), 1), raw=med[3], statements=n[step], **({'rows': dg[step]} if same else {}))), flush=True)
+            print(json.dumps(dict(world=world, db='sqlite' if db == 'sqlite' else 'pg', tables=os.environ.get('TABLES', ''), version=version + FORM + ('' if ROUTE == 'write' else ' ' + ROUTE), kind=kind, step=step, ms=med[0], client=med[1], server=med[2], low=round(min(x[0] for x in got[step]), 1), raw=med[3], statements=n[step], **({'rows': dg[step]} if same else {}))), flush=True)
     w.close()
 if __name__ == '__main__': main()

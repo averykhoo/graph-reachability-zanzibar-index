@@ -1,9 +1,9 @@
 """fuzz2.py FIRST N: a second random generator beside fuzz.py: two person types, layered types (team, space, page, item), object wildcards (OWC: how often), several calls a commit,
-people who leave and return in one write, random fan-out and path limits and buffer bounds (FBOUND forces one).  Each history is compared with the oracle, with a per-person evaluator of its own,
+people who leave and return in one write, random fan-out and path limits and buffer bounds (FBOUND forces one), each write sent by one of the routes of routes.py (ROUTE).  Each history is compared with the oracle, with a per-person evaluator of its own,
 row for row with the shipped code, and with a rebuild.  DSN: a PostgreSQL database (wiped); SECS: stop after so much CPU; ZFS=ref: the by-reference copy."""
 import os,random,sys,time,warnings; from collections import Counter
 warnings.simplefilter('ignore')
-sys.path[:0]=[os.path.dirname(os.path.abspath(__file__)),os.getcwd()]; import seam, glue; glue.install()
+sys.path[:0]=[os.path.dirname(os.path.abspath(__file__)),os.getcwd()]; import seam, glue, routes; glue.install()
 if os.environ.get('SEAM_BACK'): import packed; seam.BACKEND=getattr(packed,os.environ['SEAM_BACK'])
 from zanzibar.graphindex import core
 from zanzibar.schema import AdmissionRejected
@@ -129,11 +129,8 @@ def case(seed,eng):
                 for o in calls: f(w,o)
                 w.session.commit(); return 'ok'
             except AdmissionRejected as e: w.session.rollback(); w.proc._bumped.clear(); return type(e).__name__
-        def ship(w,o):
-            wm=W.outbox_watermark(w.session,w.store_id)
-            for op,x in glue.triples(w.rs,o): (w.widx.add_tuple if op=='add' else w.widx.remove_tuple)(*x)
-            w.proc.run_cascade(wm)
-        x=run(a,lambda w,o: glue.write(w.widx,w.proc,w.rs,o)); y=run(b,ship) if b else x; C['write '+x]+=1; C['calls']+=len(calls)
+        how=routes.pick(os.environ.get('ROUTE','mix'),f'{seed} {step}'); C['route '+how]+=1; send=lambda w,o: routes.send(w,o,how)
+        x=run(a,send); y=run(b,send) if b else x; C['write '+x]+=1; C['calls']+=len(calls)
         if (x=='ok')!=(y=='ok') or (x!=y): oops('REFUSAL DIFFERS',seed,step,(x,y,'cap',cap,'paths',core.MAX_PATH_COUNT,'bound',seam.BOUND),s); break
         if x!='ok': continue
         a.stored=now

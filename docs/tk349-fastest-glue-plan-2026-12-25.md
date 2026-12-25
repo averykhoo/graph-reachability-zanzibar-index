@@ -10,6 +10,7 @@
 > No build decision is reversed; steps 3 and 5 each gain things they owe.
 > **2026-12-25, last: a second check found two of those repairs incomplete** (one read still grew with the site, one count was forgotten). Repaired and measured in **section 12**, which also replaces section 11's list of what is not bounded.
 > **2026-12-25, whole blocks:** the seam takes blocks and each change is evaluated once along its long side. The widest join at 1,000 issues falls from 233 to 130 ms on SQLite, under the limit of 150 by a thin margin; the hoped-for 95 was missed. **Section 13**, with the order to build it in.
+> **2026-12-25, correction to section 13: a third check found a stale ALLOW, committed, at the default bound,** when edges and cascade are separate calls, as `Store` sends them. It dates from the buffer bound of section 11. Repaired, with two smaller faults found on the way: **section 13, "Correction"**.
 > Labels: **RUN** (executed; by the named report unless it says "here"), **READ** (first-hand in the code at `13ac403`, the head of `wt/glue3`, or in the named file), **REASONED** (argued, not run).
 > Inputs, all read whole: `docs/tk349-changed-subjects-plan-2026-12-24.md` ("the plan"; its section 11 has the timings and the order 3a, step 4, 3b);
 > `docs/tk350-full-size-plan-2026-12-25.md` on branch `wt/scale` ("the full-size plan"; its section 4 states the storage seam); and three independent reports of this session,
@@ -486,6 +487,79 @@ The fuzz does not see them: they change no answer. As permanent tests in step 3 
 
 Prototype only, in `docs/evidence/tk349-fastest-glue-2026-12-25/`: `seam.py` (674 lines), `glue.py` (626) and the new `sets.py` (245). "Before" is the prototype of section 12 (`8a32cb7`). Nothing in `src/` changed.
 
+### Correction (2026-12-25, after an independent check of this section)
+
+Everything here is **RUN** by this note unless marked. "Before" is the prototype as committed at `da09b01`. The verdict stands (B lives, thinly); the statement that the answers are right did not hold for one way of calling, and the checks of sections 10 to 13 had not used it.
+
+**1. The fault: a stale ALLOW.** A caller may add or remove its edges first and then call `run_cascade(watermark)`. `Store` does (`src/zanzibar/store/apply.py::advance_index`), and so do the test worlds.
+When such a cascade flipped more than four times the bound (200,000 pairs at the default), the flips it had already sent were dropped from memory **and not read back** in later rounds. Relations further down kept their old answers. `glue.write`, one call for everything, was right.
+
+| world | before | now |
+|---|---|---|
+| **default bound**, ONE tuple removed: a group of 900 people out of a group granted on 500 documents (fan-out limit off to build it) | 421,200 of 450,000 pairs of `see` left | 0, on SQLite and PostgreSQL |
+| bound 100, one person leaves 3,000 documents | 2,600 left; after the join 2,600 missing | 0; 0 |
+| the real `Store` with the prototype installed, bound 20, one person leaves 300 documents | `Store.check` said yes for 260 | 0 |
+
+- **Repair:** `seam.py::Since`. Asked for everything above an outbox id, the seam now gives the earlier calls' rows and the spilt rows, both read from the outbox in stretches, and then the blocks still in memory. The same large removal takes 22 s of CPU now against 59 with the rule broken, since rows read back come as blocks (on PostgreSQL 45 against 52, the client alone).
+- **Why it was missed:** every fuzz run and, by `runs.txt`, every run of the repo's tests used the one-call form (`GLUE_WHOLE=1`). **The repo's own tests do not see it either:** 109 tests of `Store`, parity, hypothesis and the matrix, sent the public way at a bound of 5, pass with the fault and without it. Their worlds are too small to spill.
+
+**2. The same question asked elsewhere** (an older watermark, several cascades in one transaction: the check had left these open). `routes.py` names five ways to send a write; all three generators now draw one for each write. That found two more faults, both repaired:
+- *Edges after a cascade inside ONE open call* used the stored grants the first cascade had kept: 3 stale ALLOW in the fuzz. No public caller opens such a call (REASONED from `advance_index`); a batching caller could. `seam.py::Overlay.edges` now drops them.
+- *A person whose last edge goes while a data cycle is being cleared* stopped a legal write with an `AttributeError`, in the one-call form too. Not a wrong answer: the write was refused. `glue.py::cycle` now starts that cycle again for everyone.
+
+**3. Many different edges in one write** sent statements in proportion to the edges. Small rectangles are now read as one that covers them (at most 1,024 pairs, fewer at a small bound), lone pairs are deleted by key in one batch, and SQLite's new nodes are inserted in one batch.
+
+| bans of N people on N documents, one write; undo | before | now |
+|---|---|---|
+| N = 400, documents granted to a group: statements | 1,218; 820 | 22; 40 |
+| CPU ms, SQLite, the check's script | 89; 140 | 87; 87 |
+| N = 400, documents open to everyone: statements | 2,023; 1,227 | 75; 48 |
+| CPU ms | 176; 232 | 140; 133 |
+
+On PostgreSQL a batch by key is still one round trip a row inside the driver (REASONED), so its count of statements flatters it there. `limits.py batch` holds the case on both databases.
+
+**4. The base.** The prototype was only ever run on `c1128f0`. On this branch's own `src/`, which has step 3a since, clearing a data cycle for everyone reached 3a's own SQL and stopped with an error. One line in `glue.py::reads` closes that; both versions of `src/` now pass the fuzz.
+
+**Speed, measured again.** Nothing got slower beyond noise.
+- **The kill line, widest join at 1,000 issues on SQLite** (rule written down first: 8 alternating pairs of processes, 5 repeats, the median of the 8, no second run): **140 ms; undo 133**, against 131; 135 before the repair. Under 150.
+  **These are scaled figures. Unscaled, on a machine at a load of about 9, the write's median was 165, and the check measured 163 to 206.** So the limit is met only on the plan's scale, and B's claim is "1.8 times as fast as before", not "safely under 150".
+- The 9 ms more on the write are noise: the number of Python calls, which does not depend on load, went from 429,578 to 429,658. Over all writes at 300 issues and Confluence it moved between -1.5% and +3.1%.
+- All nine writes, 3 alternating rounds of 3, CPU ms, write; undo. Median ratio after to before: 1.02 on SQLite, 1.00 on PostgreSQL.
+
+| write | SQLite before | SQLite now | statements | PostgreSQL before | PostgreSQL now | statements |
+|---|---|---|---|---|---|---|
+| **300 issues:** new issue | 57; 72 | 64; 69 | 52/83 -> 53/75 | 147; 105 | 148; 103 | 38/84 -> 38/76 |
+| security level | 16; 17 | 15; 18 | 42/64 -> 42/59 | 24; 37 | 24; 37 | 37/65 -> 37/60 |
+| widest join | 39; 41 | 38; 43 | 58/60 | 88; 76 | 79; 75 | 59/61 |
+| narrow join | 9; 10 | 8; 9 | 48/48 | 23; 22 | 22; 20 | 49/49 |
+| site join | 40; 41 | 50; 45 | 51/56 | 88; 79 | 84; 80 | 52/57 |
+| **1,000 issues:** new issue | 58; 63 | 54; 70 | 52/83 -> 53/75 | 153; 93 | 149; 103 | 38/84 -> 38/76 |
+| security level | 21; 18 | 18; 17 | 44/64 -> 44/59 | 25; 39 | 26; 38 | 39/65 -> 39/60 |
+| widest join | 137; 115 | 117; 117 | 88/94 | 278; 229 | 264; 219 | 89/95 |
+| narrow join | 19; 22 | 20; 20 | 48/48 | 48; 42 | 50; 43 | 49/49 |
+| site join | 140; 149 | 132; 144 | 84/96 | 266; 235 | 299; 242 | 85/97 |
+| **Confluence:** site join | 11; 10 | 11; 14 | 74/75 | 30; 30 | 28; 27 | 75/76 |
+| restrict a page | 76; 75 | 89; 72 | 72/70 -> 71/69 | 122; 262 | 126; 274 | 72/71 -> 71/70 |
+| new page | 15; 13 | 16; 16 | 56/55 -> 57/52 | 34; 27 | 32; 26 | 48/56 -> 48/53 |
+| page moved | 4; 4 | 5; 4 | 27/25 | 8; 8 | 8; 8 | 28/26 |
+
+- `limits.py` holds the same most-pairs figures as before the repair, on SQLite.
+
+**Answers, on the repaired code.** 0 wrong in 1.95 million oracle facts and 7.2 million facts of two other evaluators, over about 900 random schemas; rows equal to shipped code's after each of 5,281 states.
+Of the oracle facts 357,000 are on PostgreSQL, 399,000 by reference and 283,000 with object wildcards. The one failure in these runs was the refused write of item 2, and most of them ran just before that repair; 2.7 million facts of the second evaluator ran after it, on both databases and by reference.
+Digests of all rows and of the outbox equal `da09b01`'s after all 18 states (300 issues and Confluence, SQLite).
+
+**Sabotage** (new switches; `witness.py`, `limits.py`): `spiltlost`, spilt flips not read back: 42 stale ALLOW of 60 through the real `Store`, 421,200 pairs at the default bound. `oldmemo`: 2 stale ALLOW. `midway`: the write is refused.
+In the fuzz `fuzz.py` sees neither `spiltlost` nor `oldmemo` (3 objects a type); `fuzz2.py` sees them rarely (1 and 3 cases); **`fuzz3.py`, the check's own generator, now tracked here, sees them in 10 and 5 of about 50 schemas.** It is the one to make permanent.
+
+**What this adds to the build order below.** Step 3 owes: the answer to "what flipped since" for BOTH kinds of cursor; the five routes as a permanent dimension of the fuzz, with worlds big enough to spill and a small bound; the `Store` world and the 900 by 500 world as tests; and the rule that an edge drops what a cascade of the same call kept.
+Better still, let `advance_index` send edges and cascade as one call, but keep the separate form right, since it is public.
+**Lean:** the model hands every round all rows above its cursor (`frontierRows`); the fault was code that did less. No definition changes (REASONED). The note owed at that anchor should say that the rows may come from the outbox or from memory, and that together they must be all of them.
+
+**Two writers on PostgreSQL**, each write by a random one of the five routes: 275 calls, no error, rows equal to a fresh store, at bounds of 50,000 and 5; without the lock it fails, as it must.
+
+**Still not done:** rows at 1,000 issues were not compared again; by reference was not timed; `limits.py pages` was not run again; a call refused half way through a wide edge, whose caller then commits, is still not refused (section 11).
+
 ### Verdict
 
 **B lives, with a thin margin.** No kill rule fired. The widest join at 1,000 issues on SQLite costs **130 ms CPU, its undo 128** (before: 233 and 227); the limit was 150. It is about 1.8 times as fast as before.
@@ -539,6 +613,8 @@ CPU ms, write; undo. Median of 3 alternating rounds of 3. PostgreSQL is client a
 
 ### Are the answers right?
 
+> Corrected above: these runs all sent a write as one call. Sent as `Store` sends it, large writes gave stale ALLOWs.
+
 **0 wrong in 2,336,480 facts against the oracle**, over 541 random schemas (15 of them drawn twice, once with each side forced). The rows equalled those of c1128f0 after each of 4,791 writes compared (RUN).
 - 420,626 of the facts are on PostgreSQL and 537,306 by reference. The runs include wildcard usersets, stars with exceptions, recursion, data cycles, removals, a buffer bound of 1 to 8, fan-out limits of 4, path limits of 2, and each side forced. `fuzz2.py` (new) adds object wildcards.
 - 418,008 of the facts, on both databases and in both forms, are from the final code. The rest ran before the test hooks and two sabotage switches were added.
@@ -558,7 +634,7 @@ CPU ms, write; undo. Median of 3 alternating rounds of 3. PostgreSQL is client a
 
 ### Sabotage
 
-`witness.py` has 16 worlds, all green as built, and one that must be refused, and is. Each rule broken once (RUN, SQLite):
+`witness.py` has 16 worlds (24 since the correction above), all green as built, and one that must be refused, and is. Each rule broken once (RUN, SQLite):
 
 | broken | result |
 |---|---|
