@@ -6,24 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
-## [Unreleased]
-
-### Upgrading
-
-**On PostgreSQL there is one optional step.** Without it a database made by an earlier version works as
-before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
-node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
-`userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
-
-### Changed
-- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
-  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
-  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones.
-- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
-  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
-  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
-  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
-
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
@@ -37,7 +19,7 @@ a few schemas it used to accept, and more schemas get a warning; both are under 
 ### Upgrading
 
 There are three groups of users with something to repair: 1, 2 and 3. If you are in none, you only
-need to upgrade, with the steps under 4 and 5. All three bugs were run and confirmed in every release
+need to upgrade, with the steps under 4 and 5; 6 is optional. All three bugs were run and confirmed in every release
 from 0.1.0 to 0.1.3. The 0.0.x releases were not run: treat them as affected.
 
 **1. An index was written or built through a session with autoflush off.** That is
@@ -175,6 +157,11 @@ already has rows, and a first build writes none.
   skips the row, it keeps permissions that were revoked. How to take a copy:
   [Follow the outbox yourself](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/prune-outbox.html#follow-the-outbox-yourself).
 
+**6. Optional, on PostgreSQL only: faster removals.** Without this step a database made by an earlier version works as
+before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
+node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
+`userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
+
 ### Fixed
 - **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
   SQLite, below. An interrupt still reaches
@@ -225,6 +212,17 @@ already has rows, and a first build writes none.
   49 KB and 8 KB. `outbox_rows` and `drain_deltas` raise the new `SnapshotRequired` when a build lies
   after the position they read from, and `DeltaProcessor.run_cascade(0)` does so on every store that
   was built this way. `prune_outbox` keeps the newest `SNAPSHOT` row.
+- **Writes on a schema with `and` / `but not` do less work.** A change is worked out again only for the
+  people it can affect, not for everyone on each object it reaches; they are evaluated together, and the
+  index rows one object gains or loses are written together. Same answers and same index rows.
+- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
+  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
+  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
+  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
+- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
+  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
+  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
+  (Upgrading, 6).
 - `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
   failing when one of them writes meanwhile.
 - **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A
