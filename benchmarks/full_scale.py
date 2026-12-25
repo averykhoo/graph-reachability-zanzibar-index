@@ -678,7 +678,6 @@ class Stage:
             e = self.side(s)
             gc.collect()
             opened = base.proc_mb('VmRSS')
-            truth: dict = {}
 
             def seen(got) -> tuple:
                 return bool(got), int(got)
@@ -881,7 +880,7 @@ class Stage:
                         again = isinstance(exc, (StaleRead, StaleLookupIds)) or (isinstance(exc, OperationalError) and re.search(
                             'locked|busy|deadlock|serializ', str(exc)))
                         if kind == 'write':     # half of the issue may be in: start from a clean one
-                            for op, raw in issue:
+                            for _op, raw in issue:
                                 with contextlib.suppress(Exception):
                                     if self.stored(tuple(raw)):
                                         e.write('remove', tuple(raw))
@@ -1409,7 +1408,7 @@ def one_table(cells: dict) -> list:
     for row in names:
         got = rows[row]
 
-        def cell(c) -> str:
+        def cell(c, row=row, got=got) -> str:
             if c in got:
                 return got[c]
             if c not in cells:
