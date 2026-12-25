@@ -5,7 +5,7 @@ aliases: [TK28]
 title: 'unverified R6 lead A12: boolean bulk build holds three full-closure copies in RAM at once'
 brief:
 pri: NEXT
-state: open
+state: closed
 size: '?'
 deps: []
 related: []
@@ -19,6 +19,8 @@ taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
 moved: 2026-12-23a
 updated: 2026-12-23a
+status: deprecated
+closed: 2026-12-23a
 ---
 
 `src/zanzibar/graphindex/bulk_build.py::bulk_build` — lead **A12** of the 16-item appendix, `docs/perf-round6-audit-2026-08.md:895`.
@@ -64,3 +66,5 @@ Wording was chosen to avoid a self-contradiction the adversarial pass flagged: t
 - 2026-12-23a (claude-code/cloud): Full-size builder prototype (agent scale-builder, RUN by it, not yet independently checked): Jira open 4,527,357,990 pairs built in 300 CPU s at 552 MB peak into a 692 MB file; Confluence 87,406,978 pairs in 114 CPU s at 398 MB. Report and code: docs/evidence/full-size-studies-2026-12-25/scale-builder/. Next: the plan being decided on wt/scale, then its prototype and check.
 - 2026-12-23a (claude-code/cloud): Started: the streaming builder writing the tables of today, in src/ on wt/stream from wt/merge a0832ad, after the id repair in the prototype was confirmed. Builder, then independent check, in one workflow.
 - 2026-12-23a (claude-code/cloud): Streaming builder merged (bf3855e), replaces bulk_build and bulk_backfill, takes recursive schemas. First check FAIL (wrong ALLOW: mutually recursive boolean relations worked out in listing order), repaired in 47ff131, second check PASS (1,225 new worlds and 947 of the author, 0 different; oracle lookups 0 wrong). SQLite, Jira f=0.001: 265 s and 2.3 GB before, 24 s and 73 MB after. Doc: docs/tk28-streaming-builder-2026-12-25.md. Open Jira at full size still does not fit in rows (REASONED 250 GB on SQLite; edge ids are 32-bit on PostgreSQL): that is TK-350. Close when the gate on the merge is green.
+- 2026-12-23a (claude-code/cloud): closed: Done in bf3855e: one streaming builder in place of the three full copies; gate green in all 12 jobs, second independent check PASS.
+  residual risk: none
