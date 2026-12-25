@@ -482,6 +482,18 @@ type doc
 """
 
 
+def _operand_relations(object_type, kind, node):
+    """The ``(type, relation)`` pairs ``_SetContext`` reads for one leaf."""
+    if kind == 'closure':
+        return {(object_type, node.predicate)}
+    if kind == 'derived-computed':
+        return {(object_type, node.relation)}
+    if kind == 'derived-userset':
+        return {(node.subject_type, node.subject_predicate)}
+    assert kind == 'derived-ttu', kind
+    return {(p, node.target_rel) for p in node.parent_types}
+
+
 def test_no_operand_can_hold_for_every_object():
     """Why a set does not look for a ``T:*`` OBJECT: the compiler refuses the shape on whatever
     a plan reads. An accepted shape that some operand reads would be a silent wrong deny."""
@@ -497,10 +509,6 @@ def test_no_operand_can_hold_for_every_object():
         shapes = rules.schema_info.object_wildcard_shapes
         for (ot, _rel), plan in rules.compiled.plans.items():
             for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
-                read = {'closure': lambda: [(ot, node.predicate)],
-                        'derived-computed': lambda: [(ot, node.relation)],
-                        'derived-userset': lambda: [(node.subject_type, node.subject_predicate)],
-                        'derived-ttu': lambda: [(p, node.target_rel) for p in node.parent_types],
-                        }[spec.kind]()
-                assert not shapes & set(read), (t, r, spec.kind)
+                read = _operand_relations(ot, spec.kind, node)
+                assert not shapes & read, (t, r, spec.kind)
     assert accepted == {('org', 'unread')}
