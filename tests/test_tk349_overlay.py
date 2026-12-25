@@ -34,12 +34,22 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
                                                 that world the same day, then as 'outbox': a row of
                                                 a person who had just died was sent without a name.
     the sum of the ways is not asked            DID NOT RAISE PathCountExceeded
+    a pair that came back has no stored row     ..._goes_and_comes_back_in_one_batch, sync and batch:
+                                                InvariantViolation: closure region count mismatch:
+                                                count(*) gave (9, 0), the loaded region has (8, 0);
+                                                for the documents (0, 18) and (0, 16). Not a rule taken
+                                                out but the code as it was until that evening.
+    the same                                    ..._does_not_depend_on_what_was_sent: (5, 9, True,
+                                                ['d0', 'd1', 'd2', 'd3']) != (4, 7, True,
+                                                ['d0', 'd1', 'd3'])
+    its old row is not deleted                  the first one, all three routes: IntegrityError
 """
 
 from contextlib import nullcontext
 
 import pytest
 from sqlalchemy import event, func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests import cascade_world as cw
@@ -102,6 +112,19 @@ type page
     define both: entry and entry from parent
     define only: entry but not entry from parent
     define up: only from parent
+'''
+LAYERS = '''model
+  schema 1.1
+type user
+type page
+  relations
+    define parent: [page]
+    define x: [user]
+    define a: [user] but not x
+    define b: [user] but not a
+    define c: [user] but not b
+    define y: [user]
+    define v: c from parent but not y
 '''
 DOC = HEAD + '''type doc
   relations
@@ -272,6 +295,9 @@ WITNESSES = {
         KID, add(A0, B0, bare('a', 'ok', 'page:p0')), [add(bare('b', 'ok', 'page:p0'))]),
     'a page becomes its own parent': (
         SELF, add(A0, B0), [add(up('p0', 'p0'))]),
+    'a page gets a parent, and in the same write somebody loses it': (
+        LAYERS, add(*(bare('a', rel, 'page:p0') for rel in 'abc')),
+        [add(up('p0', 'p1'), bare('a', 'x', 'page:p0'))]),
     'one person joins and leaves a group on many documents': (
         DOC, add(*(grant('g', 'e', f'doc:p{i}') for i in range(SPREAD))),
         [add(bare('a', 'member', 'group:g'), bare('b', 'member', 'group:h')),
@@ -427,6 +453,15 @@ def _pairs_as_stored(mp):
     mp.setattr(Overlay, '_add', add_rows)
 
 
+def _reached_as_stored(mp):
+    """The objects a node reaches are what the database says, without the rows that wait."""
+    def names_reached(self, source, object_type, predicate):
+        self.reach((source,), object_type, predicate)
+        found = self.reached.get((source, object_type, predicate), {})
+        return [found[o] for o in sorted(found)]
+    mp.setattr(Overlay, 'names_reached', names_reached)
+
+
 def _loss_as_gain(mp):
     real = Overlay._flip
     mp.setattr(Overlay, '_flip', lambda self, s, o, added: real(self, s, o, True))
@@ -482,6 +517,9 @@ SABOTAGES = {
         50_000, 'rows'),
     'rows read late win over what waits': (
         _pairs_as_stored, 'a cycle below a tree', 'outer', 50_000, 'stale ALLOW'),
+    'waiting rows left out of what a node reaches': (
+        _reached_as_stored, 'a page gets a parent, and in the same write somebody loses it',
+        'outer', 50_000, 'stale ALLOW'),
     'a loss reported as a gain': (
         _loss_as_gain, 'one person loses three pages', 'public', 50_000, 'outbox'),
 }
@@ -875,6 +913,135 @@ def test_a_group_leaves_more_documents_than_memory_holds(worlds, bound, monkeypa
     left = [sum(store.check('...', 'user', 'a', r, 'doc', d) for d in docs) for r in ('view', 'see')]
     assert held == [60, 60] and (sum(left) > 0) is broken, left
     w.session.commit()
+
+
+# --------------------------------------------------------------------------- #
+# A pair that goes and comes back in one call
+# --------------------------------------------------------------------------- #
+
+MANY, IN_MEMORY = 8, 5                          # a side of ``g`` that is larger than the bound
+#: side -> (what is stored, the tuple that goes and comes back, what then asks for that side).
+#: ``other`` keeps the node of the pair alive: one that died comes back with another id.
+AGAIN = {
+    'people': ([*(bare(f'u{i}', 'member', 'group:g') for i in range(MANY)),
+                bare('u1', 'member', 'group:other')],
+               bare('u1', 'member', 'group:g'), grant('g', 'e', 'doc:d0')),
+    'documents': ([*(grant('g', 'e', f'doc:d{i}') for i in range(MANY)),
+                   grant('other', 'e', 'doc:d1')],
+                  grant('g', 'e', 'doc:d1'), bare('a', 'member', 'group:g'))}
+
+
+def _counted_as_new(mp):
+    """The fault of 2026-12-25: a pair that came back counted as one the database has not got,
+    while its old row was still there."""
+    def broken(name, side):
+        real = getattr(Overlay, name)
+
+        def size(self, i):
+            back = sum(p.again and p.n > 0 for p in getattr(self, f'by_{side}').get(i, {}).values())
+            return real(self, i) + (0 if i in getattr(self, f'full_{side}') else back)
+        mp.setattr(Overlay, name, size)
+    broken('size_into', 'o')
+    broken('size_out', 's')
+
+
+def _old_row_stays(mp):
+    real = core.delete_rows
+    mp.setattr(core, 'delete_rows', lambda session, table, ids: (
+        None if table.name == 'zanzibar_edge' else real(session, table, ids)))
+
+
+@pytest.mark.parametrize('side', AGAIN)
+@pytest.mark.parametrize('route, broken', [
+    *((r, None) for r in ('sync', 'async', 'batch')),
+    *((r, _old_row_stays) for r in ('sync', 'async', 'batch')),
+    # the async route suspends the fan-out limit, and nothing else there asks for the size
+    ('sync', _counted_as_new), ('batch', _counted_as_new)],
+    ids=lambda x: x if isinstance(x, str) else getattr(x, '__name__', 'right'))
+def test_a_tuple_goes_and_comes_back_in_one_batch(worlds, bound, monkeypatch, route, broken, side):
+    """``sync``: a ``Store`` in sync mode writes once more and catches up with an async one on the
+    way. ``async``: ``catch_up``. ``batch``: the edges in one open call of ``WildcardIndex``."""
+    first, back, then = AGAIN[side]
+    w = worlds(DOC, paranoia='residue')
+    if route == 'batch':
+        w.run(*add(*first))
+    else:
+        store = Store(w.session, 'lags', schema=DOC, sync=False)
+        for raw in first:
+            store.add_tuple(*raw)
+        store.catch_up()
+    w.session.commit()
+    bound(IN_MEMORY)
+    if broken:
+        broken(monkeypatch)
+    last = bare('z', 'e', 'doc:other')
+
+    def write():
+        if route == 'batch':
+            send(w, remove(back) + add(back, then, last), 'outer')
+            return w
+        store.remove_tuple(*back)
+        for raw in (back, then):
+            store.add_tuple(*raw)
+        if route == 'async':
+            store.add_tuple(*last)
+            assert store.catch_up() == 4
+        else:
+            again = Store(w.session, 'lags', sync=True)
+            assert again.lag() == 3
+            again.add_tuple(*last)
+            assert again.lag() == 0
+        w.session.commit()
+        w.store_id, w.widx = 'lags', store.widx
+        return w
+    if broken:
+        with pytest.raises(InvariantViolation if broken is _counted_as_new else IntegrityError,
+                           match='count mismatch' if broken is _counted_as_new else None):
+            write()
+        w.session.rollback()
+        return
+    write()
+    w.stored = {*first, then, last}
+    fresh = worlds(DOC)
+    fresh.run(*add(*sorted(w.stored)))
+    assert w.diffs(GRID) == ([], [])
+    assert w.rows() == fresh.rows()
+
+
+def test_what_is_counted_does_not_depend_on_what_was_sent(worlds):
+    """Three pairs go and come back, one of them goes again. Everything the overlay works out as
+    "what the database says, corrected by what waits" is the same before and after it is sent."""
+    w = worlds(DOC, paranoia='off')
+    w.run(*add(*(bare(f'u{i}', 'member', 'group:g') for i in range(4)),
+               *(grant('g', 'e', f'doc:d{i}') for i in range(4)),
+               bare('u1', 'member', 'group:other'), grant('other', 'e', 'doc:d1'),
+               grant('other', 'e', 'doc:d2')))
+    nodes = {(n.predicate, n.name): n.id for n in w.session.execute(select(Node).where(
+        Node.store_id == w.store_id)).scalars()}
+    g = nodes['member', 'g']
+
+    def said(m):
+        asked = {i: m.node(i) for i in nodes.values()}
+        return {name: (m.size_into(i), m.size_out(i), m.held_directly(asked[i]),
+                       m.names_reached(i, 'doc', 'e')) for name, i in nodes.items()}
+    with w.widx.idx._write_call() as m:
+        start = said(m)
+        assert start['member', 'g'][2] and len(start['member', 'g'][3]) == 4
+        for s, o, gone in ((nodes['...', 'u1'], g, False), (g, nodes['e', 'd1'], False),
+                           (g, nodes['e', 'd2'], True)):
+            for by in (-1, 1, -1) if gone else (-1, 1):
+                m.change_direct(s, o, by, False)
+                for i in (s, o):
+                    m.set_node(m.node(i), by)
+        assert m.sends == 0 and not m.full_s and not m.full_o
+        waiting = said(m)
+        m.send()
+        m.forget()
+        assert waiting == said(m)
+        assert {k: v for k, v in waiting.items() if k != ('member', 'g') and k[1] != 'd2'} == {
+            k: v for k, v in start.items() if k != ('member', 'g') and k[1] != 'd2'}
+        assert waiting['member', 'g'][3] == ['d0', 'd1', 'd3']
+    w.session.rollback()
 
 
 @pytest.mark.parametrize('size', [40, 7])

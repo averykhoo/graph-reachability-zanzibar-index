@@ -83,14 +83,17 @@ class Flip(NamedTuple):
 
 
 class Pair:
-    """One closure row: subject and object id, direct count, path count, derived flag; the
-    ``*0`` fields are what the database holds (0 paths: no row)."""
-    __slots__ = ('id', 's', 'o', 'd', 'n', 'v', 'd0', 'n0', 'v0', 'at')
+    """One closure row: subject and object id, direct count, path count, derived flag. The
+    ``*0`` fields are what the database holds NOW (0 paths: no row), whatever is to become of it:
+    only a ``send`` changes them, and every count that corrects one of the database rests on it.
+    ``again``: the pair went and came back, so its stored row is to make way for a new one."""
+    __slots__ = ('id', 's', 'o', 'd', 'n', 'v', 'd0', 'n0', 'v0', 'at', 'again')
 
     def __init__(self, id: int | None, s: int, o: int, d: int, n: int, v: bool, at: int):
         self.id, self.s, self.o, self.at = id, s, o, at
         self.d, self.n, self.v = d, n, v
         self.d0, self.n0, self.v0 = (0, 0, False) if id is None else (d, n, v)
+        self.again = False
 
 
 class Record:
@@ -189,7 +192,6 @@ class Overlay:
         self.direct_o: set[int] = set()                  # every DIRECT row to this object is
         self.asked: dict[int, list[Collection[int]]] = {}     # object -> sets of subjects read
         self.changed: dict[tuple[int, int], Pair] = {}
-        self.replaced: list[tuple[int, int, int]] = []       # (id, s, o) of rows to delete first
         self.held = 0                                    # pairs in memory
         self.most_paths = 0                              # no pair in memory ever had more
         self._order = _NEW
@@ -553,10 +555,8 @@ class Overlay:
         """New counts for one pair, and its flip."""
         if (n > 0) != (p.n > 0):
             self.flips.append((p.s, p.o, n > 0))
-            if n > 0 and p.n0 > 0:                        # it comes back: a row of its own
-                self.replaced.append((cast(int, p.id), p.s, p.o))
-                p.id, p.d0, p.n0, p.v0 = None, 0, 0, False
             if n > 0:
+                p.again = p.n0 > 0                        # it comes back: a row of its own
                 self._order += 1
                 p.at = self._order
         p.d, p.n, p.v = d, n, v
@@ -1039,7 +1039,7 @@ class Overlay:
 
     @property
     def _rows_wait(self) -> bool:
-        return bool(self.changed or self.replaced or self.flips or self.node_now or self.dead
+        return bool(self.changed or self.flips or self.node_now or self.dead
                     or self.records_changed)
 
     def send(self) -> None:
@@ -1077,10 +1077,10 @@ class Overlay:
                 (self.session.expunge if gone else self.session.expire)(obj)
 
     def _send_edges(self) -> None:
-        dead = self.replaced + [(cast(int, p.id), p.s, p.o) for p in self.changed.values()
-                            if p.n == 0]
-        kept = [p for p in self.changed.values()
-                if p.n > 0 and p.n0 > 0 and (p.d, p.n, p.v) != (p.d0, p.n0, p.v0)]
+        stored = [p for p in self.changed.values() if p.n0 > 0]
+        dead = [(cast(int, p.id), p.s, p.o) for p in stored if p.n == 0 or p.again]
+        kept = [p for p in stored
+                if p.n > 0 and not p.again and (p.d, p.n, p.v) != (p.d0, p.n0, p.v0)]
         lost = {(s, o) for i, s, o in dead if i == _UNKNOWN} | {
             (p.s, p.o) for p in kept if p.id == _UNKNOWN}
         ids: dict[tuple[int, int], int] = {}
@@ -1106,7 +1106,7 @@ class Overlay:
                         was_present=True)
 
     def _insert_edges(self) -> None:
-        new = sorted((p for p in self.changed.values() if p.n > 0 and p.n0 == 0),
+        new = sorted((p for p in self.changed.values() if p.n > 0 and (p.n0 == 0 or p.again)),
                      key=lambda p: p.at)
         core.insert_rows(self.session, _edge, ('store_id', 'subject_id', 'object_id',
                                                'direct_edge_count', 'indirect_edge_count',
@@ -1115,10 +1115,9 @@ class Overlay:
         note_edge_flips(self.session, self.store_id, [(p.s, p.o) for p in new],
                         was_present=False)
         for p in self.changed.values():
-            p.id = None if p.n == 0 else _UNKNOWN if p.n0 == 0 else p.id
-            p.d0, p.n0, p.v0 = p.d, p.n, p.v
+            p.id = None if p.n == 0 else _UNKNOWN if p.n0 == 0 or p.again else p.id
+            p.d0, p.n0, p.v0, p.again = p.d, p.n, p.v, False
         self.changed.clear()
-        self.replaced.clear()
 
     def _send_records(self) -> None:
         if not self.records_changed:

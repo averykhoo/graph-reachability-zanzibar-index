@@ -3,6 +3,8 @@ Scripts and raw figures of `docs/tk349-seam-in-src-2026-12-25.md`. They ran from
 
 - `eq.py FIRST N OUT`, run in each tree, then `cmp.py A B`: random schemas and histories, one line a write with digests of all rows,
   the ordered outbox and the oracle's differences. Environment: `BOUND`, `CAP`, `PATHS`, `PARANOIA`, `DSN`; needs `PYTHONHASHSEED=0`.
+- `again.py FIRST N OUT`, the same for batches in which tuples go and come back, through `WildcardIndex` or `Store` (`MODE`). It needs
+  `eq.py` beside it and `tk332-check-2026-12-23` one folder up.
 - `bench_store.py now WORLD DB REPS`: the nine writes through the steps of `advance_index`. Its worlds and its clock are
   `docs/evidence/tk349-fastest-glue-2026-12-25/bench.py` of branch `wt/fastglue`. `load.py` copies a world into PostgreSQL.
 - `alt.sh OUT ROUNDS`: both trees in the order before, after, after, before. `results.jsonl` is what it wrote, `table.py` the tables.

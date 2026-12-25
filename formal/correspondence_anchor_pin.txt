@@ -414,7 +414,7 @@ src/zanzibar/graphindex/overlay.py::Overlay._add	py:function	e3d590734cfa6d48
 src/zanzibar/graphindex/overlay.py::Overlay._name_entities	py:function	097c8524b2979ae5
 src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	fbf92a9f5a64e484
 src/zanzibar/graphindex/overlay.py::Overlay._send_records	py:function	2904c3e1105058f5
-src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	c2245f9012e0d9a1
+src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	c820bf966ed3b612
 src/zanzibar/graphindex/overlay.py::Overlay.change_block	py:function	bf9cea8df7343e8f
 src/zanzibar/graphindex/overlay.py::Overlay.change_direct	py:function	40ce5b36ed99a1bf
 src/zanzibar/graphindex/overlay.py::Overlay.closed	py:function	ed535f55d5a3d915

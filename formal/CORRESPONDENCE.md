@@ -564,8 +564,9 @@ The bullet is corrected in place below.
   (1) that the joined view equals the state the same steps would have written: memory first,
   `src/zanzibar/graphindex/overlay.py::Overlay._add`, and rows of a node or an object that is gone are left out of what is
   read; (2) that the end of the call, `src/zanzibar/graphindex/overlay.py::Overlay.send`, writes that state: an edge counted
-  up and down to nothing is never written, an outbox row is, in order, so a consumer sees the same rows
-  as before; (3) that a reader outside the call never meets an open one
+  up and down to nothing is never written, one that went and came back gets a new row for its old one
+  (`src/zanzibar/graphindex/overlay.py::Overlay._set`), an outbox row is written, in order, so a consumer
+  sees the same rows as before; (3) that a reader outside the call never meets an open one
   (`src/zanzibar/graphindex/overlay.py::_before_statement`, `::_before_commit`), and that a call cut off half way is
   dropped and its commit refused; (4) the sending in between when `src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY`
   pairs wait. The processor also NAMES what an evaluation will read before it starts
