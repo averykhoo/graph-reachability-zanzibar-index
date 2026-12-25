@@ -1,6 +1,6 @@
 # Evidence for section 13 of docs/tk350-full-size-plan-2026-12-25.md
 
-FROZEN 2026-12-25 (session 2026-12-23a): raw output of the prototype `benchmarks/closure_*.py` on branch `wt/scale`. One JSON object per line unless said.
+FROZEN 2026-12-25 (session 2026-12-23a), the FIRST version; the figures now in section 13 are from `second/`. Raw output of the prototype `benchmarks/closure_*.py` on branch `wt/scale`. One JSON object per line unless said.
 Names: `J`, `C`, `T` = Jira open, Confluence open, Jira team tenant at full size; `j1`, `c1` = Jira and Confluence at f=0.1; `pg` = PostgreSQL 16, otherwise SQLite.
 
 - `*-facts.log`, `*-build.log`, `*-ask.log`: generate the facts, build, ask. Most progress lines were cut from the build logs. `ask01b.log`: f=0.1 on SQLite, Jira then Confluence.

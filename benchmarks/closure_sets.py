@@ -474,10 +474,18 @@ class Reach:
                 from psycopg2.extras import execute_values
                 execute_values(self.cur, q, L, page_size=1000)
             else: self.cur.executemany(q % '(?,?,?,?,?)', L)
-        for (s, tp, p, j), m in down.items():
-            self.q2(f'update {t} set chunks=chunks-? where {key} and chunks&?=?', (m, s, tp, p, j, m, m))
-            if self.cur.rowcount != 1: raise Corrupt(f'{t} {s},{tp}#{p},{j}: a bit to clear is not set')
-            self.q2(f'delete from {t} where {key} and chunks=0', (s, tp, p, j))
+        L = [(*k, m) for k, m in down.items()]
+        for i in range(0, len(L), 1000):
+            part = L[i:i + 1000]; self.st['statements'] += 2
+            if self.pg:
+                from psycopg2.extras import execute_values
+                on = f'{t}.subject_id=v.s and {t}.type=v.t and {t}.predicate=v.p and {t}.block=v.j'
+                execute_values(self.cur, f'update {t} set chunks={t}.chunks-v.m from (values %s) v(s,t,p,j,m) where {on} and {t}.chunks&v.m=v.m', part, page_size=1000); n = self.cur.rowcount
+                execute_values(self.cur, f'delete from {t} using (values %s) v(s,t,p,j) where {on} and {t}.chunks=0', [x[:4] for x in part], page_size=1000)
+            else:
+                self.cur.executemany(f'update {t} set chunks=chunks-?5 where subject_id=?1 and type=?2 and predicate=?3 and block=?4 and chunks&?5=?5', part); n = self.cur.rowcount
+                self.cur.executemany(f'delete from {t} where {key} and chunks=0', [x[:4] for x in part])
+            if n != len(part): raise Corrupt(f'{t}: a bit to clear is not set')
         self.st['reach_where_rows'] += len(up) + len(down)
     def _merge(self, table, cols, key, add, cut, old, pre, here=None):
         rows, gone = [], []; memo = {}; up, down = defaultdict(int), defaultdict(int)
@@ -573,7 +581,9 @@ class SetIndex(_wild.WildcardIndex):
             elif want in json.loads(stars):
                 if sub is None or sub not in json.loads(neg) or sub in json.loads(upos): names.add(name)
             elif sub is not None and sub in json.loads(upos): names.add(name)
-        if len(ids) > 5000 and len(ids) * 8 > fsize:                # most of the relation: read it once instead of name by name
+        # Most of the relation: read it once instead of name by name. fsize is only the relation's size inside the chunks that hold an
+        # answer; what the whole of it holds is counted no further than three times the answers, so the cost still follows them.
+        if len(ids) > 5000 and fsize <= 3 * len(ids) and r.q("select count(*) from (select 1 from zanzibar_node where store_id=? and predicate=? and type=? and wildcard='' limit ?) x", (st, relation, o_type, 3 * len(ids) + 1))[0][0] <= 3 * len(ids):
             I = BitMap(ids); names.update(n for i, n in r.q("select id,name from zanzibar_node where store_id=? and predicate=? and type=? and wildcard=''", (st, relation, o_type)) if i in I)
         else: names.update(n for _, n, _, _, _ in node_rows(r, ids))
         return names, everything

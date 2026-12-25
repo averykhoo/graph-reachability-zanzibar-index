@@ -1,0 +1,7 @@
+['reads', 'rand', '200', '225'] {'equal': 23, 'refused schema UnsupportedByGraphIndex': 2} {'oracle': 1380, 'oracle_yes': 177, 'forward': 2303, 'reverse': 2295, 'checks': 14150, 'yes': 985, 'pairs': 612, 'dense': 16, 'runs cut': 1, 'stores over one row': 20}
+['reads', 'rec', '200', '215'] {'equal': 15} {'oracle': 900, 'oracle_yes': 72, 'forward': 1541, 'reverse': 1825, 'checks': 18200, 'yes': 811, 'pairs': 508, 'dense': 13, 'runs cut': 1, 'stores over one row': 13}
+['writes', 'bsb', '200', '210'] {'equal': 7, 'refused schema UnsupportedByGraphIndex': 3} {'writes': 371, 'rolled_back': 39, 'refused': 49, 'AdmissionRejected': 49, 'changed': 1469, 'object chunks': 1, 'subject chunks': 1, 'checks': 2473, 'yes': 86}
+['writes', 'rand', '200', '215'] {'equal': 13, 'refused schema UnsupportedByGraphIndex': 2} {'writes': 780, 'rolled_back': 86, 'changed': 1820, 'object chunks': 4, 'subject chunks': 3, 'checks': 4696, 'yes': 194}
+['writes', 'rec', '200', '215'] {'equal': 15} {'writes': 900, 'rolled_back': 100, 'changed': 4534, 'object chunks': 9, 'subject chunks': 4, 'checks': 5978, 'yes': 206}
+['writes', 'rand', '320', '330'] {'equal': 9, 'refused schema UnsupportedByGraphIndex': 1} {'writes': 540, 'rolled_back': 55, 'changed': 1194, 'object chunks': 3, 'subject chunks': 3, 'checks': 3237, 'yes': 126}
+['writes', 'rec', '320', '328'] {'equal': 8} {'writes': 480, 'rolled_back': 56, 'changed': 2583, 'object chunks': 8, 'subject chunks': 4, 'checks': 3168, 'yes': 101}
