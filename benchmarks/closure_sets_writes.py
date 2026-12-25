@@ -36,10 +36,10 @@ def real(f, url):
         T.save_schema(session, sid, schema, owc); cur = session.connection().connection.cursor(); wr = C.Writer(cur, True); now = time.time(); cols = ','.join(Z.P)
         for x in raws: wr.add(R.__tablename__, 'store_id,created_at,' + cols, (sid, now, *x)); wr.add(L.__tablename__, 'store_id,created_at,op,' + cols, (sid, now, 'ADD', *x))
         wr.flush(); session.commit()
-    T._seed_source = seed; K.both_forms(en, G.schema_text('jira'), frozenset(), rows); box = []
+    leaf = K.parse(G.schema_text('jira'), frozenset()).schema_info.leaf_families; T._seed_source = seed; K.both_forms(en, G.schema_text('jira'), frozenset(), rows); box = []
     say('world', f=f, facts=len(rows), sizes=Z.sizes(en, url))
     with Session(en) as s:
-        st = Store(s, 'src', paranoia=False) if 'paranoia' in Store.__init__.__code__.co_varnames else Store(s, 'src'); s.commit(); K.mirror(s, 'src', box); P = ix.t_project[0]; g = ix.leaf_groups[0]; u = next(x for x in ix.users if x not in ix.group_users[g])
+        st = Store(s, 'src', paranoia=False) if 'paranoia' in Store.__init__.__code__.co_varnames else Store(s, 'src'); s.commit(); K.mirror(s, 'src', box, leaf); P = ix.t_project[0]; g = ix.leaf_groups[0]; u = next(x for x in ix.users if x not in ix.group_users[g])
         T_ = [('new issue: its project', ('...', 'project', f'P{P}', 'project', 'ticket', 'Tnew')), ('new issue: its reporter', ('...', 'user', ix.users[5], 'reporter', 'ticket', 'Tnew')), ('new issue: its assignee', ('...', 'user', ix.users[6], 'assignee', 'ticket', 'Tnew')),
               ('a person joins a leaf group', ('...', 'user', u, 'member', 'group', g))]
         rel = next(x for x in rows if x[4] == 'project' and x[1] == 'group' and x[3] != 'project'); T_.append((f'a group loses its role on a project ({rel[3]})', rel))
@@ -58,7 +58,7 @@ def real(f, url):
         a, c, v = wal(cur), time.process_time(), server(cur); x = fn(); con.commit(); r = dict(log=wal(cur) - a, client_ms=round((time.process_time() - c) * 1e3), server_ms=round((server(cur) - v) * 1e3), **(x or {})); con.commit(); return r
     def sets(ch, born, died, sg):
         with en.connect() as c2: pass
-        x = C.Reach.__new__(C.Reach); x.store, x.pg, x.st, x.cur, x.p = 'src', True, collections.defaultdict(int), cur, '%s'
+        x = C.Reach.__new__(C.Reach); x.leaf = leaf; x.store, x.pg, x.st, x.cur, x.p = 'src', True, collections.defaultdict(int), cur, '%s'
         cur.execute("select id from zanzibar_store where id='src' for update"); x.apply({k: (sg * d, sg * p) for k, (d, p) in ch.items()}, born if sg > 0 else died, died if sg > 0 else born); return dict(x.st)
     cur.execute('alter table zanzibar_edge disable trigger all'); con.commit()      # node ids may be gone: no foreign key work, in today's favour
     for name, ch, born, died in reversed(real_):
@@ -90,7 +90,7 @@ def real(f, url):
 
 def same(s, sid):
     """The sets against today's rows, whole store, without the ORM."""
-    cur = s.connection().connection.cursor(); x = C.Reach(s.connection(), sid); bad = []; seen = 0; cur.execute(f"select object_id,subject_id,direct_edge_count,indirect_edge_count from zanzibar_edge where store_id='{sid}' order by object_id")
+    cur = s.connection().connection.cursor(); x = C.Reach(s.connection(), sid, ()); bad = []; seen = 0; cur.execute(f"select object_id,subject_id,direct_edge_count,indirect_edge_count from zanzibar_edge where store_id='{sid}' order by object_id")
     import itertools
     want = lambda g: {a: (d, p) for _, a, d, p in g}
     have = {o for (o,) in x.q('select distinct object_id from zanzibar_reach_in')}; back = collections.defaultdict(int)
@@ -157,7 +157,7 @@ def rebuild(world, prof, f, d):
                 if p != q: ch[(s, j)] = (q[0] - p[0], q[1] - p[1])
         for o, L in A.items():
             for s, p in items(L).items(): ch[(s, o)] = (-p[0], -p[1])
-        a.close(); en = Z.open_db(f'{d}/A.db'); con = en.connect(); tr = con.begin(); x = C.Reach(con, 's'); x.lock(); x.st.clear(); c0 = time.process_time(); x.apply(ch, born, died); c0 = time.process_time() - c0; st = dict(x.st); bad = 0; n = 0; hit = {o for _, o in ch}; pick = random.Random(2); hit_n = b.execute('select count(*) from zanzibar_reach_in').fetchone()[0]
+        a.close(); en = Z.open_db(f'{d}/A.db'); con = en.connect(); tr = con.begin(); leaf = Z.schema_of(src).schema_info.leaf_families; x = C.Reach(con, 's', leaf); x.lock(); x.st.clear(); c0 = time.process_time(); x.apply(ch, born, died); c0 = time.process_time() - c0; st = dict(x.st); bad = 0; n = 0; hit = {o for _, o in ch}; pick = random.Random(2); hit_n = b.execute('select count(*) from zanzibar_reach_in').fetchone()[0]
         for o, L in groups(b):                                      # now A must say what B says
             if (mp[o] in hit or pick.random() < 2e5 / hit_n) and x.into(mp[o], True) != items(L, mp): bad += 1
             n += 1
@@ -166,9 +166,20 @@ def rebuild(world, prof, f, d):
         fam = {(t_, p, c_): z for t_, p, c_, z in x.q('select type,predicate,chunk,body from zanzibar_reach_family')}; F = collections.defaultdict(int); fa = collections.defaultdict(int)
         for t_, p, c_, z in b.execute('select type,predicate,chunk,body from zanzibar_reach_family'):
             for i in C.bits_of(C.dec_out(z)): j = mp[c_ << C.OUT | i]; F[(t_, p, j >> C.OUT)] |= 1 << (j & C.OMASK)
-        say('one more fact', world=world, f=f, what=name, net_pairs=len(ch), born=len(born), died=len(died), apply=st, apply_client_ms=round(c0 * 1e3), objects_compared=n, objects_wrong=bad, subjects_compared=len(subj), subjects_wrong=wrong, families_equal={k: C.dec_out(v) for k, v in fam.items()} == dict(F))
+        say('one more fact', world=world, f=f, what=name, net_pairs=len(ch), born=len(born), died=len(died), apply=st, apply_client_ms=round(c0 * 1e3), objects_compared=n, objects_wrong=bad, subjects_compared=len(subj), subjects_wrong=wrong, where_wrong=_where_wrong(x, subj, leaf), families_equal={k: C.dec_out(v) for k, v in fam.items()} == dict(F))
         tr.rollback(); con.close(); en.dispose(); b.close(); os.remove(f'{d}/B.db')
     os.remove(f'{d}/A.db'); os.remove(src)
+
+
+def _where_wrong(x, subj, leaf):
+    """Subjects whose reach_where is not what their pairs and the families say."""
+    fam = collections.defaultdict(list); bad = 0
+    for c, t, p, b in x.q('select chunk,type,predicate,body from zanzibar_reach_family where store_id=?', (x.store,)):
+        if (t, p) not in leaf: fam[c].append((t, p, C.dec_out(b)))
+    for s in subj:
+        want = {(t, p, c) for c, b in x.q('select chunk,body from zanzibar_reach_out where subject_id=?', (s,)) for m in [C.dec_out(b)] for t, p, g in fam[c] if m & g}
+        bad += want != {(t, p, j * C.WHERE + i) for t, p, j, m in x.q('select type,predicate,block,chunks from zanzibar_reach_where where subject_id=?', (s,)) for i in C.bits_of(m)}
+    return bad
 
 
 def issue(src, target, n='3', growth=''):
@@ -190,7 +201,7 @@ def issue(src, target, n='3', growth=''):
         while True:
             old = f"T{r.randrange(c.execute(f'select max(id) from {T}').fetchone()[0] // 4)}"; facts = c.execute(f"select {','.join(Z.P)} from {T} where object_type='ticket' and object_name=?", (old,)).fetchall()
             if len(facts) == 3 and not c.execute(f"select 1 from {T} where subject_type='ticket' and subject_name=?", (old,)).fetchone() and {f[3] for f in facts} == {'project', 'reporter', 'assignee'}: break
-        new = f'Tnew{k}_{os.getpid()}'; tr = con.begin(); x = C.Reach(con, 's'); cp = time.process_time(); v = server(x.cur) if pg else 0; w0 = wal(x.cur) if pg else 0; x.lock()
+        new = f'Tnew{k}_{os.getpid()}'; tr = con.begin(); x = C.Reach(con, 's', rs.schema_info.leaf_families); cp = time.process_time(); v = server(x.cur) if pg else 0; w0 = wal(x.cur) if pg else 0; x.lock()
         nodes = x.q("select id,predicate,implicit,reference_count from zanzibar_node where store_id='s' and type='ticket' and name=? and wildcard='' order by id", (old,))
         mp = {}
         for i, p, im, rc in nodes: mp[i] = x.q("insert into zanzibar_node(store_id,predicate,type,name,wildcard,implicit,reference_count) values('s',?,'ticket',?,'',?,?) returning id", (p, new, im, rc))[0][0]
@@ -210,7 +221,7 @@ def issue(src, target, n='3', growth=''):
             q = [('...', 'user', u, p, 'ticket', new) for u in r.sample(users, min(60, len(users))) + [f[2] for f in facts if f[1] == 'user'] for p in rel]; a = [idx.check(*y) for y in q]; b = [bool(bs.check(*y)) for y in q]
             g, ev, exc = idx._reverse_names('can_view', 'ticket', new, 'user', '...'); res = bs.lookup_reverse('can_view', 'ticket', new, subject_type='user', subject_predicate='...'); return len(q), sum(b), sum(i != j for i, j in zip(a, b)) + (g - {'*'} != {m for _, m, _ in bs.result_keys(res)} - {'*'}) + (ev != bool(res.markers))
         d1 = differ()
-        tr = con.begin(); y = C.Reach(con, 's'); y.lock(); c3 = time.process_time(); y.apply({q: (-a, -b) for q, (a, b) in ch.items()}, (), born); c4 = time.process_time()
+        tr = con.begin(); y = C.Reach(con, 's', rs.schema_info.leaf_families); y.lock(); c3 = time.process_time(); y.apply({q: (-a, -b) for q, (a, b) in ch.items()}, (), born); c4 = time.process_time()
         marks = ','.join('?' * len(mp)); ids = list(mp.values())
         for t, a in (('residue', 'object_node_id'), ('residue_ref', 'object_node_id')): y.q2(f'delete from zanzibar_{t} where {a} in ({marks})', ids)
         for s, d in up.items():
@@ -238,14 +249,14 @@ def checks(world, f, url, n='1000'):
     say('a check, today and the sets', world=world, f=f, target='pg' if pg else 'sqlite', asked=len(q), allowed=sum(ans[0]), different=sum(a != b for a, b in zip(*ans)), **out)
 
 
-def join(target, sample='500'):
+def join(src, target, sample='500'):
     """What one person joining one group costs: a new subject gets everything the group reaches (counts of 1 each, a stand-in for the
     derived objects' real change), then everything is rolled back. The group with the median reach of a sample and the largest."""
-    en = Z.open_db(target); pg = '://' in target; con = en.connect(); r = random.Random(2)
+    en = Z.open_db(target); leaf = Z.schema_of(src).schema_info.leaf_families; pg = '://' in target; con = en.connect(); r = random.Random(2)
     with con.begin():
-        x = C.Reach(con, 's'); gs = x.q("select id,name from zanzibar_node where store_id='s' and type='group' and predicate='member' and wildcard='' order by id"); gs = r.sample(gs, min(int(sample), len(gs))); w = sorted((len(x.out(i)), i, n) for i, n in gs)
+        x = C.Reach(con, 's', leaf); gs = x.q("select id,name from zanzibar_node where store_id='s' and type='group' and predicate='member' and wildcard='' order by id"); gs = r.sample(gs, min(int(sample), len(gs))); w = sorted((len(x.out(i)), i, n) for i, n in gs)
     for what, (n, i, name) in (('median', w[len(w) // 2]), ('largest', w[-1])):
-        tr = con.begin(); x = C.Reach(con, 's'); c0 = time.process_time(); x.lock(); O = x.out(i); new = x.q("select max(id) from zanzibar_node")[0][0] + 5; ch = {(new, o): (0, 1) for o in O}; x.st.clear()
+        tr = con.begin(); x = C.Reach(con, 's', leaf); c0 = time.process_time(); x.lock(); O = x.out(i); new = x.q("select max(id) from zanzibar_node")[0][0] + 5; ch = {(new, o): (0, 1) for o in O}; x.st.clear()
         v, w0, c = (server(x.cur) if pg else 0), (wal(x.cur) if pg else 0), time.process_time(); x.apply(ch)
         say('a person joins a group', group=name, which=what, of=len(w), reaches=n, client_s=round(time.process_time() - c, 2), server_s=round((server(x.cur) if pg else 0) - v, 2), log=(wal(x.cur) if pg else 0) - w0, **dict(x.st)); tr.rollback()
 

@@ -3,12 +3,15 @@
     python -m benchmarks.closure_sets_check reads corpora|atlassian|rand|bsb|sb|rec FROM TO [DSN]
     python -m benchmarks.closure_sets_check writes corpora|atlassian|rand|bsb|rec|sb FROM TO [DSN]
     python -m benchmarks.closure_sets_check race DSN
+    python -m benchmarks.closure_sets_check numbers [DSN]         a second store in the database, a rebuild, builders beside writers
     python -m benchmarks.closure_sets_check sabotage [DSN]
 
 reads: one store built by the shipped builder, one by the streaming builder into the sets; every node, count, residue and
 entity number compared, then every check, lookup and reverse lookup over a full grid, and a sample against the oracle.
 writes: the store is built by the streaming builder in BOTH forms, then the shipped Store writes to today's rows, and what each
 write changed (net, from triggers) is applied to the sets inside the same transaction; everything compared after every write.
+In both, the rows are cut to 8 to 64 ids for three worlds of four, so that small stores cross rows; node ids start at a random
+place; and the builder's runs of ids are split, as another writer would split them, for one world of three. ``--sizes`` keeps the real row sizes.
 """
 import collections, os, random, sys, warnings; warnings.simplefilter('ignore')
 import importlib, itertools
@@ -38,25 +41,51 @@ def engine(url, tag):
 def parse(schema, owc): return parse_openfga_schema(schema, object_wildcard_shapes=owc) if owc else parse_openfga_schema(schema)
 
 
-def build_sets(en, schema, owc, rows, edges=False, store='i'):
+def shake(r, real=False):
+    """Row sizes for one world, and whether its runs of ids come split (a stand-in for other writers on the sequence)."""
+    C.row_sizes(*(() if real else r.choice(((), (3, 3, 2), (3, 4, 5), (4, 6, 3))))); split = r.random() < .33
+    def draw(self, n, real_=REAL_DRAW):
+        if not split: return real_(self, n)
+        runs = []
+        while n:
+            k = min(n, r.choice((1, 2, 3, 7, 40))); runs += real_(self, k); real_(self, r.choice((1, 1, 5))); n -= k
+        return runs
+    C.Ids.draw = draw; return split
+REAL_DRAW = C.Ids.draw
+
+
+def bump(en, r):
+    """Ids of other stores were given out before."""
+    con = en.raw_connection(); REAL_DRAW(C.Ids(con.cursor(), en.dialect.name == 'postgresql'), r.choice((1, 6, 61, 5000))); con.commit(); con.close()
+
+
+def refs(s, sid):
+    k = T._id_to_key(s, sid)[0]; return collections.Counter((k.get(a, a), k.get(b, b)) for a, b in s.execute(text('select subject_node_id,object_node_id from zanzibar_residue_ref where store_id=:i'), {'i': sid}))
+
+
+def build_sets(en, schema, owc, rows, edges=False, store='i', create=True):
     rs = parse(schema, owc)
     with Session(en) as s: s.add(IndexStore(id=store, description='')); s.commit()
     con = en.raw_connection(); cur = con.cursor(); pg = en.dialect.name == 'postgresql'
-    C.create(cur, pg); sk, b = C.build(cur, pg, store, rs, rows, edges); con.commit(); con.close(); return rs, sk, b
+    if create: C.create(cur, pg)
+    sk, b = C.build(cur, pg, store, rs, rows, edges); con.commit(); con.close(); return rs, sk, b
 
 
 def entities(s, sid): return {(e.type, e.name, e.ordinal) for e in s.exec(select(IndexEntity).where(IndexEntity.store_id == sid)).all()}
 
 
-def content(s, sid):
+def content(s, sid, leaf):
     """The sets of a store, by names, after the internal checks; and whether they agree with each other."""
-    r = C.Reach(s.connection(), sid); a, b, f = r.everything(); key = {i: (p, t, n, w) for i, p, t, n, w in r.q('select id,predicate,type,name,wildcard from zanzibar_node where store_id=?', (sid,))}
+    r = C.Reach(s.connection(), sid, leaf); a, b, f, wh = r.everything(); key = {i: (p, t, n, w) for i, p, t, n, w in r.q('select id,predicate,type,name,wildcard from zanzibar_node where store_id=?', (sid,))}
     bad = []
     if set(a) != b: bad.append(('the two tables differ', sorted(set(a) ^ b)[:4]))
     g = collections.defaultdict(set)
     for i, (p, t, n, w) in key.items():
         if not w: g[(t, p)].add(i)
     if g != f: bad.append(('families differ from nodes', [(k, g.get(k), f.get(k)) for k in g.keys() | f.keys() if g.get(k) != f.get(k)][:3]))
+    of = {i: (t, p) for i, (p, t, n, w) in key.items() if not w and (t, p) not in leaf}; ww = {(s_, *of[o], o >> C.OUT) for s_, o in b if o in of}
+    if ww != wh: bad.append(('reach_where differs from the pairs', sorted(ww - wh)[:3], sorted(wh - ww)[:3]))
+    if r.strays(): bad.append(('rows of no node', r.strays()))
     dead = {i for x in a for i in x} - key.keys()
     if dead: bad.append(('a pair names a dead node', sorted(dead)[:4])); return {}, bad
     return {(key[s_], key[o]): v for (s_, o), v in a.items()}, bad
@@ -92,15 +121,15 @@ def _declared(rs):
 def reads(name, schema, owc, raws, url=None, limit=3000, oracle=60, r=random.Random(1), st=collections.Counter()):
     e1, e2 = engine(url, 'a'), engine(url, 'b')
     try:
-        rows, n, e, res, ent, ctor = shipped(e1, schema, owc, raws); rs, sk, b = build_sets(e2, schema, owc, rows); bad = []
+        rows, n, e, res, ent, ctor = shipped(e1, schema, owc, raws); bump(e2, r); rs, sk, b = build_sets(e2, schema, owc, rows, edges=True); bad = []
         with Session(e1) as s1, Session(e2) as s2:
-            sets, bad = content(s2, 'i')
+            sets, bad = content(s2, 'i', rs.schema_info.leaf_families)
             if ctor != 'bulk': res = {k: (*v[:-1], 1) for k, v in res.items()}
             have = entities(s2, 'i')
             if ctor != 'bulk':                                      # loaded name by name, numbered in order of arrival
                 have = {t for t, _, _ in have if sorted(o for u, _, o in have if u == t) != list(range(sum(u == t for u, _, _ in have)))} | {e[:2] for e in have}; ent = {e[:2] for e in ent}
             want = {(a, b_): v[:2] for (a, b_), v in e.items()}
-            for what, x, y in (('pairs and counts', want, sets), ('nodes', n, T._nodes_proj(s2, 'i')), ('residues', res, T._residues_proj(s2, 'i')), ('entity numbers', ent, have)):
+            for what, x, y in (('pairs and counts', want, sets), ('nodes', n, T._nodes_proj(s2, 'i')), ('residues', res, T._residues_proj(s2, 'i')), ('entity numbers', ent, have), ('rows form, with the derived mark', e, T._edges_proj(s2, 'i')), ('residue references', refs(s1, 'i'), refs(s2, 'i'))):
                 if x != y: bad.append((what, sorted((set(x.items()) ^ set(y.items())) if isinstance(x, dict) else x ^ y, key=repr)[:4]))
             w1 = B.open_graph_index(s1, 'i', ruleset=rs)[0]; w2 = C.open_sets(s2, 'i', rs); S, O, Q = grid(rs, rows, r, limit); yes = 0
             for (sp, stt, sn), (rel, ot, on) in Q:
@@ -123,7 +152,7 @@ def reads(name, schema, owc, raws, url=None, limit=3000, oracle=60, r=random.Ran
                 for t, p in (lambda L: r.sample(L, min(4, len(L))))(sorted({(a[1], a[0]) for a in S_})) * (not big) + [('user', '...')]:
                     a, z = w1._reverse_names(*x, t, p), w2._reverse_names(*x, t, p); st['reverse'] += 1
                     if a != z: bad.append(('reverse names', x, t, p, a, z))
-        st['checks'] += len(Q); st['yes'] += yes; st['pairs'] += len(e); st['dense'] += sk.next > sk.first
+        st['checks'] += len(Q); st['yes'] += yes; st['pairs'] += len(e); st['dense'] += sk.first is not None; st['runs cut'] += sk.st['small_run_split']; st['stores over one row'] += sk.st['out_rows'] > 0 and (sk.next or sk.small_last + 1) - 1 >> C.OUT != sk.lo >> C.OUT
         return bad
     finally: e1.dispose(); e2.dispose()
 
@@ -152,11 +181,11 @@ def net_change(r):
     return ch, [(i, t, p) for i, t, p, u in nd if u > 0], [(i, t, p) for i, t, p, u in nd if u < 0]
 
 
-def mirror(session, store, box):
+def mirror(session, store, box, leaf):
     """Apply the net change of every transaction to the sets, inside it."""
     @event.listens_for(session, 'before_commit')
     def go(s):
-        s.flush(); r = C.Reach(s.connection(), store); ch, born, died = net_change(r); r.st.clear()
+        s.flush(); r = C.Reach(s.connection(), store, leaf); ch, born, died = net_change(r); r.st.clear()
         if ch or born or died: r.lock(); r.apply(ch, born, died)
         box.append((len(ch), dict(r.st), ch, born, died))
 
@@ -178,8 +207,8 @@ def both_forms(en, schema, owc, raws, paranoia=None):
     finally: B._materialise = real
 
 
-def compare(s, sid='src'):
-    sets, bad = content(s, sid); want = {k: v[:2] for k, v in T._edges_proj(s, sid).items()}
+def compare(s, leaf, sid='src'):
+    sets, bad = content(s, sid, leaf); want = {k: v[:2] for k, v in T._edges_proj(s, sid).items()}
     if sets != want: bad.append(('pairs', sorted(set(sets.items()) ^ set(want.items()), key=repr)[:4]))
     return bad
 
@@ -187,29 +216,29 @@ def compare(s, sid='src'):
 def writes(name, schema, owc, raws, pool, url=None, n=60, r=random.Random(1), st=collections.Counter()):
     en = engine(url, 'a')
     try:
-        both_forms(en, schema, owc, raws); box = []; bad = []
+        bump(en, r); both_forms(en, schema, owc, raws); box = []; bad = []; leaf = parse(schema, owc).schema_info.leaf_families
         with Session(en) as s:
             have = {(x.subject_predicate, x.subject_type, x.subject_name, x.relation, x.object_type, x.object_name) for x in s.exec(select(B.RelationTuple).where(B.RelationTuple.store_id == 'src')).all()}
-            store = Store(s, 'src'); bad = compare(s); mirror(s, 'src', box); s.commit()
+            store = Store(s, 'src'); bad = compare(s, leaf); mirror(s, 'src', box, leaf); s.commit()
             for k in range(n):
                 t = r.choice(sorted(have)) if have and r.random() < .5 else r.choice(pool); op = store.remove_tuple if t in have else store.add_tuple
                 try: op(*t); have ^= {t}; st['writes'] += 1
                 except C.Corrupt: raise
                 except Exception as x: st['refused'] += 1; s.rollback(); st[type(x).__name__] += 1
                 if k % 7 == 3:                                      # the caller changes its mind: both forms must go back
-                    r2 = C.Reach(s.connection(), 'src'); i = r2.q('select min(id),max(id) from zanzibar_node'); r2.lock()
+                    r2 = C.Reach(s.connection(), 'src', leaf); i = r2.q('select min(id),max(id) from zanzibar_node'); r2.lock()
                     if i[0][0] is not None and not r2.get(i[0][0], i[0][1])[1]: r2.apply({(i[0][0], i[0][1]): (1, 3)}); st['rolled_back'] += 1
                     s.rollback()
-                b = compare(s); s.commit()
+                b = compare(s, leaf); s.commit()
                 if b: bad.append((k, t, b)); break
-            st['changed'] += sum(x[0] for x in box); w = C.open_sets(s, 'src', parse(schema, owc))
+            st['changed'] += sum(x[0] for x in box); st['object chunks'] = max(st['object chunks'], s.execute(text('select count(distinct chunk) from zanzibar_reach_out')).scalar()); st['subject chunks'] = max(st['subject chunks'], s.execute(text('select count(distinct chunk) from zanzibar_reach_in')).scalar()); s.commit(); w = C.open_sets(s, 'src', parse(schema, owc))
             for (sp, stt, sn), (rel, ot, on) in grid(w and parse(schema, owc), sorted(have) or list(raws), r, 400)[2]:
                 a, z = store.widx.check(sp, stt, sn, rel, ot, on), w.check(sp, stt, sn, rel, ot, on); st['checks'] += 1; st['yes'] += a
                 if a != z: bad.append(('check after writes', (sp, stt, sn, rel, ot, on), a, z))
         # and a fresh build of what is left has the same pairs
         e2 = create_engine('sqlite://'); SQLModel.metadata.create_all(e2); build_sets(e2, schema, owc, sorted(have))
         with Session(en) as s1, Session(e2) as s2:
-            if content(s1, 'src')[0] != content(s2, 'i')[0]: bad.append(('differs from a fresh build',))
+            if content(s1, 'src', leaf)[0] != content(s2, 'i', leaf)[0]: bad.append(('differs from a fresh build',))
         e2.dispose(); return bad
     finally: en.dispose()
 
@@ -236,10 +265,10 @@ def worlds(fam, a, b):
         pool = list(pool); yield seed, tx, owc, r.sample(pool, min(len(pool), r.choice((6, 12, 25, 60)))), pool
 
 
-def campaign(what, fam, a=0, b=1, url=None, stop=False, quiet=False):
+def campaign(what, fam, a=0, b=1, url=None, stop=False, quiet=False, real=False):
     c, st = collections.Counter(), collections.Counter()
     for name, tx, owc, rows, pool in worlds(fam, a, b):
-        r = random.Random(repr(name)); half = r.choice((1, 2, 16)); closure_stream.CHUNK_BITS = half    # small: numbers objects as in a large store
+        r = random.Random(repr(name)); half = r.choice((1, 2, 16)); closure_stream.CHUNK_BITS = half; shake(r, real)    # small: numbers objects as in a large store
         try: bad = reads(name, tx, owc, rows, url, r=r, st=st) if what == 'reads' else writes(name, tx, owc, rows, pool, url, r=r, st=st)
         except C.Corrupt as e: bad = [('refused', str(e)[:150])]
         except Exception as e:                                      # a schema the compiler refuses; anything else is an error
@@ -247,9 +276,61 @@ def campaign(what, fam, a=0, b=1, url=None, stop=False, quiet=False):
             if not ref and not quiet: import traceback; traceback.print_exc()
             continue
         c['DIFFERENT' if bad else 'equal'] += 1
-        if bad and not quiet: print('DIFFERENT', name, half, str(bad[:3])[:900], flush=True)
+        if bad and not quiet: print('DIFFERENT', name, half, (C.OUT, C.IN, C.WHERE), str(bad[:3])[:900], flush=True)
         if bad and stop: return c, st, bad
     return c, st, None
+
+
+def numbers(url=None, quiet=False):
+    """Node ids are given once in a database: a second store beside the first, a rebuild, a build that is rolled back; and on PostgreSQL
+    two builders and a writer of a fourth store at the same time. Every store is compared with a build of its own alone."""
+    import threading
+    C.row_sizes(); C.Ids.draw = REAL_DRAW; closure_stream.CHUNK_BITS = 2; bad = []; en = engine(url, 'a'); pg = en.dialect.name == 'postgresql'
+    tx = 'model\n  schema 1.1\ntype user\ntype team\n  relations\n    define m: [user]\ntype doc\n  relations\n    define o: [user, team#m]\n    define b: [user]\n    define v: o but not b\n'
+    rs = parse(tx, frozenset()); leaf = rs.schema_info.leaf_families
+    def world(k, n): r = random.Random(k); return [('...', 'user', f'{k}u{i}', 'm', 'team', f'{k}t{i % 3}') for i in range(n)] + [('m', 'team', f'{k}t{r.randrange(3)}', 'o', 'doc', f'{k}d{i}') for i in range(n)] + [('...', 'user', f'{k}u{r.randrange(n)}', r.choice('ob'), 'doc', f'{k}d{i}') for i in range(n)]
+    def one(store, rows, commit=True):
+        with Session(en) as s:
+            if not s.get(IndexStore, store): s.add(IndexStore(id=store, description='')); s.commit()
+        con = en.raw_connection()
+        try:
+            C.build(con.cursor(), pg, store, rs, rows); con.commit() if commit else con.rollback()
+        except Exception as e: con.rollback(); bad.append((store, type(e).__name__, str(e)[:120]))
+        finally: con.close()
+    def right(store, rows):
+        e2 = create_engine('sqlite://'); SQLModel.metadata.create_all(e2); build_sets(e2, tx, frozenset(), rows)
+        with Session(en) as s, Session(e2) as z:
+            a, x = content(s, store, leaf); b, y = content(z, 'i', leaf)
+            if a != b or x or y: bad.append((store, 'differs from its build alone', x))
+        e2.dispose()
+    names = lambda: dict(map(tuple, Session(en).execute(text("select id,store_id||' '||type||':'||name||'#'||predicate||wildcard from zanzibar_node")).all()))
+    con = en.raw_connection(); C.create(con.cursor(), pg); con.commit(); con.close()
+    A, B, B2 = world('a', 40), world('b', 30), world('z', 40); one('one', A); one('two', B); right('one', A); right('two', B); seen = names()
+    one('gone', world('g', 20), commit=False)                       # rolled back: nobody saw those ids
+    with Session(en) as s: held = C.open_sets(s, 'one', rs).lookup('...', 'user', 'au1'); old = {seen[i] for i in held.node_ids}
+    with Session(en) as s:                                          # rebuild store one from other facts
+        x = C.Reach(s.connection(), 'one', leaf); x.lock(); x.clear()
+        for t in ('residue_ref', 'residue', 'index_entity', 'node'): x.q2(f"delete from zanzibar_{t} where store_id=?", ('one',))
+        s.commit()
+    one('one', B2); right('one', B2); right('two', B); now = names(); again = {i for i in seen.keys() & now.keys() if seen[i] != now[i]}
+    if again: bad.append(('ids given to a second name', len(again), 'of', len(seen)))
+    with Session(en) as s:
+        w = C.open_sets(s, 'one', rs); late = {(n.type, n.name) for n in w.idx._load_nodes(held.node_ids).values()}
+        if late: bad.append(('a result held over the rebuild now names', sorted(late)[:3]))
+    par = 0
+    if pg:                                                          # everybody draws from one sequence at once
+        W = {f'p{k}': world(f'p{k}', 1500) for k in range(2)}; stop = threading.Event(); n = [0]
+        def writer():
+            with Session(en) as s: s.add(IndexStore(id='w', description='')); s.commit()
+            c = en.raw_connection(); cur = c.cursor()
+            while not stop.is_set(): cur.execute("insert into zanzibar_node(store_id,predicate,type,name,wildcard,implicit,reference_count) values('w','...','user',%s,'',true,0)", (f'w{n[0]}',)); c.commit(); n[0] += 1
+            c.close()
+        th = threading.Thread(target=writer); th.start(); T_ = [threading.Thread(target=one, args=(k, v)) for k, v in W.items()]; [t.start() for t in T_]; [t.join() for t in T_]; stop.set(); th.join(); par = n[0]
+        for k, v in W.items(): right(k, v)
+        with Session(en) as s: par = (par, [s.execute(text(f"select max(id)-min(id)+1-count(*) from zanzibar_node where store_id='{k}'")).scalar() for k in W])
+    with Session(en) as s: st = C.Reach(s.connection(), 'one', leaf).strays()
+    if st: bad.append(('rows of no node', st))
+    en.dispose(); return {'on': 'pg' if pg else 'sqlite', 'ids': len(now), 'written meanwhile, gaps left in each build': par, 'wrong': bad}
 
 
 def race(url, rounds=40, locked=True, quiet=False):
@@ -264,25 +345,27 @@ def race(url, rounds=40, locked=True, quiet=False):
             for k in range(rounds):
                 ch = {(1 + r.randrange(6), 5000 + 2 * r.randrange(40) + me): (0, 1) for _ in range(8)}; gate.wait(20)
                 with Session(en) as s:
-                    x = C.Reach(s.connection(), 'i')
+                    x = C.Reach(s.connection(), 'i', ())
                     if locked: x.lock()
                     x.apply(ch); s.commit()
                 for p in ch: model[p] = model.get(p, 0) + 1
         except Exception as e: errors.append(type(e).__name__); gate.abort()
     T_ = [threading.Thread(target=work, args=(m,)) for m in (0, 1)]; [t.start() for t in T_]; [t.join() for t in T_]
     try:
-        with Session(en) as s: a, b, _ = C.Reach(s.connection(), 'i').everything()
+        with Session(en) as s: a, b, _, _ = C.Reach(s.connection(), 'i', ()).everything(True)
         lost = sum(a.get(k, (0, 0))[1] != v for k, v in model.items()) + len(set(a) ^ b)
     except C.Corrupt as e: lost = str(e)
     en.dispose(); return {'locked': locked, 'transactions': 2 * rounds, 'pairs': len(model), 'wrong': lost, 'errors': errors}
 
 
+NUMBER = "c.execute(\"select seq from sqlite_sequence where name='zanzibar_node'\"); last = c.fetchone()[0]"
 def _swap(name, old, new):
     """Break one rule in closure_sets by its source text."""
     import inspect
     src = inspect.getsource(C)
     if src.count(old) != 1: raise SystemExit(f'{name}: the text to break occurs {src.count(old)} times')
     exec(compile(src.replace(old, new), C.__file__, 'exec'), C.__dict__)
+    global REAL_DRAW; REAL_DRAW = C.Ids.draw                        # or the campaigns would put the unbroken one back
 
 
 BREAKS = [   # name, text, replacement, how it is looked for
@@ -292,7 +375,12 @@ BREAKS = [   # name, text, replacement, how it is looked for
     ('a check looks in the neighbouring chunk at a boundary', "(b := got.get((s, o >> OUT)))", "(b := got.get((s, o + 1 >> OUT)))", 'edge'),
     ('an empty row is kept', "if r.S: rows.append", "if True: rows.append", 'writes'),
     ('a removed node stays in its family', "for L, F in ((born, fa), (died, fc))", "for L, F in ((born, fa), ((), fc))", 'writes'),
-    ('the builder numbers a node twice', "i = self.map[x - self.small_end] = self.next", "i = self.next", 'reads'),
+    ('the builder numbers a node twice', "i = self.map[x - self.small_end] = self._new()", "i = self._new()", 'reads'),
+    ('the builder numbers from 1, whatever was given out before', NUMBER, "last = self.drawn", 'numbers'),
+    ('a write does not tell reach_where of a new chunk', "for f in L: D[(k[0]", "for f in L if D is down else (): D[(k[0]", 'writes'),
+    ('a chunk that lost its last answer stays in reach_where', "for f in L: D[(k[0]", "for f in L if D is up else (): D[(k[0]", 'writes'),
+    ('the builder leaves a relation out of reach_where', "if e[3]: W[s][e[3]] |= here", "if e[3]: W[s][e[3][:1]] |= here", 'reads'),
+    ('who can see Y forgets the star of the relation', "T.update([i for i, in r.q(\"select id from zanzibar_node where", "T.update([0 for i, in r.q(\"select id from zanzibar_node where", 'wide'),
     ('the builder forgets small audience differences', "for s in S ^ c.base[j][0]: c.xor[s] ^= bit", "pass", 'reads'),
     ('the builder drops the bridge count above 1', "if len(pl) > 1: ", "if False: ", 'reads'),
     ('a lookup ignores who is excluded', "if sub is None or sub not in json.loads(neg) or sub in json.loads(upos): names.add(name)", "names.add(name)", 'reads'),
@@ -303,7 +391,7 @@ def edge():
     """Ids on both sides of every boundary of a row, through apply and back."""
     en = create_engine('sqlite://'); SQLModel.metadata.create_all(en); bad = []
     with en.begin() as c:
-        C.create(c.connection.cursor(), False); x = C.Reach(c, 'i'); ids = [1, 4095, 4096, 4097, 8191, 8192, 65535, 65536, 65537, 131071, 131072]
+        C.create(c.connection.cursor(), False); x = C.Reach(c, 'i', ()); ids = [1, 4095, 4096, 4097, 8191, 8192, 65535, 65536, 65537, 131071, 131072]
         for s in ids: x.apply({(s, o): (0, 1 + (s + o) % 3) for o in ids if (s ^ o) & 1})
         for s in ids:
             for o in ids:
@@ -311,8 +399,22 @@ def edge():
                 if x.has([(s, o)]) != bool(w) or x.get(s, o)[1] != (1 + (s + o) % 3 if w else 0): bad.append((s, o))
             if x.out(s) != [o for o in ids if (s ^ o) & 1] or sorted(x.into(s)) != [o for o in ids if (s ^ o) & 1]: bad.append(('side', s))
         for s in ids: x.apply({(s, o): (0, -1 - (s + o) % 3) for o in ids if (s ^ o) & 1})
-        if x.everything()[0] or x.q('select count(*) from zanzibar_reach_out')[0][0]: bad.append('not empty')
+        if x.everything(True)[0] or x.q('select count(*) from zanzibar_reach_out')[0][0]: bad.append('not empty')
     return bad
+
+
+def wide():
+    """An object that more than 900 subjects reach, of several relations and with a star: who can see it, for each relation."""
+    C.row_sizes(); C.Ids.draw = REAL_DRAW; tx = 'model\n  schema 1.1\ntype user\ntype team\n  relations\n    define m: [user]\ntype doc\n  relations\n    define o: [user, user:*, team#m]\n    define v: o\n'; bad = []
+    rows = [('...', 'user', f'u{i}', 'o', 'doc', 'd') for i in range(3000)] + [('m', 'team', f't{i}', 'o', 'doc', 'd') for i in range(700)] + [('...', 'user', '*', 'o', 'doc', 'd'), ('m', 'team', 't1', 'o', 'doc', 'e')]
+    en = create_engine('sqlite://'); SQLModel.metadata.create_all(en); rs, _, _ = build_sets(en, tx, frozenset(), rows)
+    with Session(en) as s:
+        w = C.open_sets(s, 'i', rs); w._reflexive_reads = False
+        for o in 'de':
+            for t, p in (('user', '...'), ('team', 'm')):
+                want = {x[2] for x in rows if (x[1], x[0], x[5]) == (t, p, o) and x[2] != '*'}; star = o == 'd' and t == 'user'; got = w._reverse_names('v', 'doc', o, t, p)
+                if got[0] != want or bool(got[1]) != star: bad.append((o, t, len(got[0]), len(want), got[1]))
+    return {'wrong': bad}
 
 
 def sabotage(url=None):
@@ -328,6 +430,9 @@ def broken(k):
     how = None
     if k >= 0: n, a, b, how = BREAKS[k]; _swap(n, a, b)
     out = []
+    for g, fn in (('numbers', numbers), ('wide', wide)):
+        if how in (None, g): x = fn()['wrong']; out.append((g, 'RED ' + str(x[:3])[:300] if x else 'green'))
+    if how in ('numbers', 'wide'): return print(out)
     if how in (None, 'edge'): x = edge(); out.append(('boundaries', 'RED ' + str(x[:4]) if x else 'green'))
     if how != 'edge':
         for what in ('reads', 'writes') if how is None else (how,):
@@ -340,9 +445,12 @@ def broken(k):
 
 
 if __name__ == '__main__':
+    REAL = '--sizes' in sys.argv; sys.argv = [x for x in sys.argv if x != '--sizes']
     if sys.argv[1] in ('reads', 'writes'):
         a, b = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (0, 1)
-        c, st, _ = campaign(sys.argv[1], sys.argv[2], a, b, sys.argv[5] if len(sys.argv) > 5 else None); print(sys.argv[1:5], dict(c), dict(st), flush=True)
+        c, st, _ = campaign(sys.argv[1], sys.argv[2], a, b, sys.argv[5] if len(sys.argv) > 5 else None, real=REAL); print(sys.argv[1:5], dict(c), dict(st), flush=True)
+    elif sys.argv[1] == 'numbers': print(numbers(*sys.argv[2:]))
+    elif sys.argv[1] == 'wide': print(wide())
     elif sys.argv[1] == 'race': print(race(sys.argv[2])); print(race(sys.argv[2], locked=False))
     elif sys.argv[1] == 'sabotage': sabotage(*sys.argv[2:])
     elif sys.argv[1] == 'broken': broken(int(sys.argv[2]))
