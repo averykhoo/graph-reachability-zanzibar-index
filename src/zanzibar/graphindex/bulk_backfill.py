@@ -274,7 +274,7 @@ class _BulkBackfill:
 
     def _add_derived_edge(self, skey: NodeKey, public_key: NodeKey) -> None:
         """A processor-written direct edge subject->public, multiplicity exactly 1
-        (existence-checked). Flags the pair derived (core _add_db_edges_unsafe:
+        (existence-checked). Flags the pair derived (``Overlay.change_direct``:
         derived iff _writing_derived and direct>0)."""
         pair = (skey, public_key)
         self.m[pair] = self.m.get(pair, 0) + 1

@@ -20,7 +20,7 @@ shown to someone who may not see it.
 Someone who drives ``WildcardIndex`` without a ``Store`` calls ``open_id_map`` once.
 """
 # Provenance: docs/roaring-build-plan-2026-12-23.md stage G1 and its map contract; the single
-# insert is core.py::ReachabilityIndex._name_entity. Pinned by tests/test_tk318_lookup_bitmap.py.
+# insert is overlay.py::Overlay._name_entities. Pinned by tests/test_tk318_lookup_bitmap.py.
 from __future__ import annotations
 
 import secrets

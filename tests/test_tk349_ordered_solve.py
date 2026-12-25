@@ -168,11 +168,12 @@ def both_ways(w):
     """The readers of a key and the inputs of a key are one relation, read from both ends.
     Returns the pairs only one of the two reports."""
     c, bad = w.proc.compiled, []
-    for sid in range(len(c.sccs)):
-        keys = w.proc._scc_live_keys(sid)
-        down = {(k, r) for k in keys for r in w.proc._scc_dependents(k, sid)}
-        ups = {(i, k) for k in keys for i in w.proc._scc_inputs(k, sid)}
-        bad += sorted(p for p in down ^ ups if p[0] in keys and p[1] in keys)
+    with w.widx.idx._write_call():
+        for sid in range(len(c.sccs)):
+            keys = w.proc._scc_live_keys(sid)
+            down = {(k, r) for k in keys for r in w.proc._scc_dependents(k, sid)}
+            ups = {(i, k) for k in keys for i in w.proc._scc_inputs(k, sid)}
+            bad += sorted(p for p in down ^ ups if p[0] in keys and p[1] in keys)
     return bad
 
 

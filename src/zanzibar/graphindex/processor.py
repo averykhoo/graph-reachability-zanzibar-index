@@ -103,7 +103,7 @@ class FixpointTier(NamedTuple):
 # one:
 #
 #   * ``closure`` VIOLATES (P). ``_SetContext`` finds its subjects in the closure rows on the
-#     leaf (``idx._closure_rows``) -- the FULL TRANSITIVE CLOSURE, not the raw stored tuples.
+#     leaf (``Overlay.read_into``) -- the FULL TRANSITIVE CLOSURE, not the raw stored tuples.
 #     A userset node reachable only transitively (``group:g1#member -> group:g2#member ->
 #     doc:y#a.0``) is therefore recorded on ``doc:y`` while holding no edge on it, and
 #     is deleted the moment its one real edge goes.
@@ -123,7 +123,7 @@ class FixpointTier(NamedTuple):
 #
 # The scan DID have to get cheaper, and it got the answer this note named: an INDEX
 # from subject id to recording residue (``ResidueRef``, maintained in
-# ``_store_residue`` via ``_sync_residue_refs``), never a leaf-kind whitelist. Both
+# ``Overlay._send_records``), never a leaf-kind whitelist. Both
 # lookups below are now indexed seeks and neither consults a leaf kind, so the
 # whitelist mechanism stays retired. The reasoning above is kept because it is what
 # forbids re-introducing it: a correct whitelist would have to re-establish (P) for
@@ -509,9 +509,8 @@ class DeltaProcessor:
         # ``_tier`` is last cascade's verdict (None if it never ran).
         self._tier_union: set[Key] | None = None
         self._tier: FixpointTier | None = None
-        # Stored-tuple enumeration memo (perf R6-10). Tri-state, exactly like
-        # ``ReachabilityIndex._node_cache`` (N15) and ``WildcardIndex._residue_cache``
-        # (P3): None = NO scope installed, so every read goes to SQL; a dict = a scope
+        # Stored-tuple enumeration memo (perf R6-10). Tri-state:
+        # None = NO scope installed, so every read goes to SQL; a dict = a scope
         # is open and the enumerations below are memoized within it. Installed by
         # ``_stored_cache_scope``, whose docstring carries the correctness argument.
         self._stored_cache: dict | None = None
@@ -1034,7 +1033,7 @@ class DeltaProcessor:
         ``tests/test_stored_cache_scope.py``.
 
         ⚠ DO NOT install this in ``src/zanzibar/store/apply.py::advance_index``. That is
-        where the N15 node cache lives and its scope SPANS the raw-write apply loop --
+        where the write call is opened and it SPANS the raw-write apply loop --
         a stored-tuple memo there would outlive writes that change the very edges it
         caches, which is a silent wrong-answer authorization bug, not a crash.
 
