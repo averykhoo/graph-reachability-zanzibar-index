@@ -10,6 +10,9 @@
 > reports on the fastest write path (algorithm, compiled schema, profile; scratch notes of this session). **The plan `docs/tk349-fastest-glue-plan-2026-12-25.md` did not exist
 > when this was written**, so section 4's seam is stated here for it to take or correct.
 
+> **Scope 2026-12-25 (e), owner's decision: no migration of an existing index; rebuild it from the tuples.** Owner, verbatim: "Hmm if by upgrade you mean migration, we can ignore that for now and
+> require a rebuild from tuples, since that's probably the more efficient way to do it anyway". Section 7 opens with the procedure that follows; its older steps are kept as a record and are not to be built.
+
 > **Correction 2026-12-25 (d), after a second independent check (section 15):** (1) **The upgrade steps were wrong.** The form needs an index on `zanzibar_residue`, a table every published database already has,
 > and `create_all` never adds an index to such a table. A store moved by the old steps gave right answers, but its lookups of boolean relations cost with the site. Section 7 now gives the statement for each
 > database, and building or opening the new form is refused without the index. (2) **Kill rule 2 is red for SIX writes of ten with full page writes on, PostgreSQL's default** (worst 24 times), and for two with them
@@ -152,6 +155,16 @@ built in pieces of 65,536 ids without a sort. It hands over one object at a time
 - Not done by anybody yet: a full-size build into PostgreSQL in ONE transaction (here: built into SQLite, then copied, 25 million rows); two shapes that fall back on purpose.
 
 ## 7. Published 0.1.x stores
+
+**Decided 2026-12-25 (e), replaces steps 1 to 4 below (REASONED; the whole procedure is still to be run, as a test of build row 3).** The tuples are the source of truth and the index is computed from them, so nothing in the index is moved:
+
+1. Stop every process that uses the database. No old version runs beside the new one, so the last 0.1.x release of step 4 is not needed.
+2. Drop the graph index's tables, and only those (`src/zanzibar/graphindex/models.py`). **Never drop** `zanzibar_relation_tuple`, `zanzibar_tuple_log` or `zanzibar_schema_record`: they are the source.
+3. `create_all`: the tables are new, so they come with every index and key, the residue index and the composite foreign keys included.
+4. Build each store from its tuples in the wanted form. Dropped tables start their ids again, so no node id or outbox position kept from before may be used; build row 3 must say what happens to `zanzibar_index_cursor`.
+
+**Limit:** an index written directly, without a `Store`, has no stored tuples to rebuild from; its owner must load it again.
+The refusal to open the new form without its residue index stays: it is cheap and guards against a missed step.
 
 **Corrected 2026-12-25 (d):** step 1 said that `create_all` adds "five new tables, one new index". It adds the tables only.
 
