@@ -43,6 +43,8 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from benchmarks import atlassian_scale_bench as base
 from benchmarks import atlassian_scale_gen as gen
+from benchmarks import server_cpu
+from benchmarks.server_cpu import BACKGROUND, TICK, attribute_cpu, serving, stat_of
 
 ENGINES = ('set', 'bitmap', 'graph')
 LABEL = {'set': 'set engine', 'bitmap': 'roaring engine', 'graph': 'graph index'}
@@ -69,8 +71,8 @@ def latency(ns: list) -> dict:
     under another name, so they are left out and the maximum stands for itself."""
     ms = [x / 1e6 for x in ns]
     if not ms:
-        return dict(count=0, p50_ms=None, p95_ms=None, p99_ms=None, max_ms=None)
-    return dict(count=len(ms), p50_ms=round(percentile(ms, 0.5), 4), p95_ms=round(percentile(ms, 0.95), 4) if len(ms) >= 20 else None,
+        return dict(count=0, mean_ms=None, p50_ms=None, p95_ms=None, p99_ms=None, max_ms=None)
+    return dict(count=len(ms), mean_ms=round(sum(ms) / len(ms), 4), p50_ms=round(percentile(ms, 0.5), 4), p95_ms=round(percentile(ms, 0.95), 4) if len(ms) >= 20 else None,
                 p99_ms=round(percentile(ms, 0.99), 4) if len(ms) >= 100 else None, max_ms=round(max(ms), 4))
 
 
@@ -87,91 +89,27 @@ def throughput(clients: list, start: float, end: float) -> dict:
     return {k: dict(done=sum(n), per_s=round(sum(n) / (end - start), 3), per_client=n) for k, n in each.items()}
 
 
-KINDS = (('parallel worker', 'parallel'), ('autovacuum', 'autovacuum'), ('walwriter', 'wal_writer'), ('checkpointer', 'checkpointer'),
-         ('background writer', 'background_writer'))
-BACKGROUND = ('autovacuum', 'wal_writer', 'checkpointer', 'background_writer', 'other')
-
-
-def kind_of(title: str) -> str:
-    """What a PostgreSQL process does, from its title."""
-    return next((kind for sign, kind in KINDS if sign in title), 'other')
-
-
-def attribute_cpu(before: dict, after: dict, mine: set, meter: set = frozenset()) -> dict:
-    """CPU seconds between two ``Cluster.snapshot`` by who used them. ``mine``: the backends of the
-    measured connections; ``meter``: the benchmark's own, which belong to nobody's figure.
-
-    A process that ended in between has its whole life added to the postmaster's total of ended children
-    (10 ms ticks): what it had used before is taken off, and the rest is ``ended``: parallel workers and
-    autovacuum workers of a moment, which can no longer be told apart."""
-    out = dict(backends=0.0, parallel=0.0, autovacuum=0.0, wal_writer=0.0, checkpointer=0.0, background_writer=0.0, other=0.0)
-    for pid, (title, cpu) in after['live'].items():
-        if pid in meter:
-            continue
-        used = cpu - (before['live'][pid][1] if pid in before['live'] else 0.0)
-        kind = 'backends' if pid in mine else kind_of(title)
-        if kind == 'parallel' and not any(f'PID {m} ' in title + ' ' for m in mine):
-            kind = 'other'                      # another connection's worker
-        out[kind] += used
-    gone = sum(cpu for pid, (_, cpu) in before['live'].items() if pid not in after['live'])
-    out['ended'] = max(0.0, after['ended'] - before['ended'] - gone)
-    return {k: round(v, 6) for k, v in out.items()}
-
-
-def serving(cpu: dict | None) -> float | None:
-    """The part of ``attribute_cpu`` that served the calls."""
-    return None if cpu is None else cpu['backends'] + cpu['parallel'] + cpu['ended']
-
-
 # ---------------------------------------------------------------------------
 # What the machine and the server did meanwhile
 # ---------------------------------------------------------------------------
 
-TICK = os.sysconf('SC_CLK_TCK')
-
-
-def _stat(pid, proc: Path = Path('/proc')) -> list:
-    """The fields of /proc/<pid>/stat after the name: [0] is the state, [1] the parent."""
-    return (proc / str(pid) / 'stat').read_text().rpartition(')')[2].split()
-
-
 def ticks_of(pid) -> float:
     """CPU seconds of a process with all its threads, in 10 ms steps; 0 when it is gone."""
     try:
-        f = _stat(pid)
+        f = stat_of(pid)
         return (int(f[11]) + int(f[12])) / TICK
     except OSError:
         return 0.0
-
-
-class Cluster:
-    """The processes of ONE PostgreSQL server: the children of the postmaster that made ``backend``.
-    Other servers on the machine have another postmaster and are never read."""
-
-    def __init__(self, backend: int, proc: Path = Path('/proc')):
-        self.proc = proc
-        self.postmaster = int(_stat(backend, proc)[1])
-        assert 'postgres' in (proc / str(self.postmaster) / 'comm').read_text(), 'the server is not on this machine'
-
-    def snapshot(self) -> dict:
-        live = {}
-        for d in self.proc.iterdir():
-            if not d.name.isdigit():
-                continue
-            try:
-                if int(_stat(d.name, self.proc)[1]) == self.postmaster:
-                    title = (d / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
-                    live[int(d.name)] = (title, int((d / 'schedstat').read_text().split()[0]) / 1e9)      # nanoseconds
-            except (OSError, IndexError, ValueError):
-                continue                        # it ended while we looked
-        f = _stat(self.postmaster, self.proc)
-        return dict(live=live, ended=(int(f[13]) + int(f[14])) / TICK)
 
 
 def machine_busy(path: Path = Path('/proc/stat')) -> float:
     """CPU seconds the whole machine has worked, time stolen by its host included."""
     user, nice, system, _idle, _iowait, irq, soft, steal = map(int, path.read_text().split('\n', 1)[0].split()[1:9])
     return (user + nice + system + irq + soft + steal) / TICK
+
+
+class Unreadable(RuntimeError):
+    """What the server costs cannot be read. A cell stops here: its figures would look like those of an engine that costs the server nothing."""
 
 
 class Meter:
@@ -181,21 +119,53 @@ class Meter:
     def __init__(self, target: base.Target, idle: bool, clients: list | None = None, least: float = 1.0):
         self.idle, self.clients, self.least = idle, clients, least            # clients: pids whose CPU is the client's; None: this process
         self.mine: set = set()
-        self.cluster = self.conn = None
+        self.gone: list = []                    # every server process that ended, as ``Watch`` saw it last
+        self.watch = self.conn = None
         self.meter: set = set()
-        self.why_no_server_cpu = 'SQLite runs inside the client'
         if target.kind == 'pg':
-            self.conn = create_engine(target.dsn, isolation_level='AUTOCOMMIT').connect()
+            eng = create_engine(target.dsn, isolation_level='AUTOCOMMIT')
+            self.conn = eng.connect()
             pid = self.conn.connection.dbapi_connection.get_backend_pid()
             self.meter = {pid}
+            self.watch = subprocess.Popen([sys.executable, '-I', server_cpu.__file__, str(pid)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             try:
-                self.cluster, self.why_no_server_cpu = Cluster(pid), None
-            except (OSError, AssertionError):
-                self.why_no_server_cpu = 'the server is not on this machine'
+                if (said := self.watch.stdout.readline().strip()) != 'ready':
+                    raise Unreadable(f'the CPU of the server cannot be read: {said}')
+                # A server in a container has process numbers of its own, which may be somebody else's here: this one has to work when it is told to.
+                a = self.snapshot()['live']
+                self.conn.execute(text('select count(*) from generate_series(1, 500000)')).scalar_one()
+                b = self.snapshot()['live']
+                if pid not in a or pid not in b or b[pid][1] - a[pid][1] < 0.005:
+                    raise Unreadable(f'the CPU of the server cannot be read: process {pid} of this machine is not our backend')
+            except BaseException:
+                self.close()
+                raise
+
+    def close(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
+            self.conn.engine.dispose()
+            self.watch.stdin.close()
+            self.watch.wait()
+            self.watch.stdout.close()
+
+    def snapshot(self) -> dict | None:
+        """The server's processes now; ``n``: how many had ended by then."""
+        if self.watch is None:
+            return None
+        self.watch.stdin.write('\n')
+        self.watch.stdin.flush()
+        got = json.loads(self.watch.stdout.readline())
+        self.gone += map(tuple, got['gone'])
+        return dict(live={pid: (title, cpu) for pid, title, cpu in got['live']}, ended=got['ended'], own=got['own'], n=len(self.gone))
+
+    def share(self, a: dict | None, b: dict | None, meter: set | None = None) -> dict | None:
+        """``attribute_cpu`` between two snapshots."""
+        return None if a is None else attribute_cpu(a, b, self.mine, self.meter if meter is None else meter, self.gone[a['n']:b['n']])
 
     def track(self, eng) -> None:
         """Every connection ``eng`` opens from now on is one of the measured ones."""
-        if self.cluster is not None:
+        if self.watch is not None:
             event.listen(eng, 'connect', lambda dbapi, _: self.mine.add(dbapi.get_backend_pid()))
 
     def wal(self) -> int | None:
@@ -206,25 +176,49 @@ class Meter:
         return time.process_time() if self.clients is None else sum(ticks_of(p) for p in self.clients)
 
     def now(self) -> dict:
-        return dict(server=self.cluster.snapshot() if self.cluster else None, client=self.client_cpu(), own=time.process_time(),
+        return dict(server=self.snapshot(), client=self.client_cpu(), own=time.process_time(),
                     machine=machine_busy(), load=base.load1(), t=time.perf_counter())
 
-    def since(self, a: dict) -> dict:
-        """What happened since ``a = now()``. ``least``: the machine counts in 10 ms steps, so what the
+    def stop(self, a: dict) -> tuple:
+        """The end of the stretch that began at ``a = now()``. ``least``: the machine counts in 10 ms steps, so what the
         others did is read over at least so many seconds, also after a shorter stretch of work."""
         b = self.now()
-        cpu = attribute_cpu(a['server'], b['server'], self.mine, self.meter) if b['server'] else None
-        out = dict(seconds=round(b['t'] - a['t'], 4), client_cpu_s=round(b['client'] - a['client'], 6), server_cpu_s=cpu)
         if (short := self.least - (b['t'] - a['t'])) > 0:
             time.sleep(short)
-        c = self.now()
+        return b, self.now()
+
+    def since(self, a: dict, ends: tuple | None = None) -> dict:
+        """What happened since ``a``. With ``ends``, from an earlier ``stop``: a client that lost its connection
+        says only later which backends were its own."""
+        b, c = ends or self.stop(a)
         ours = c['own'] - a['own'] + (0.0 if self.clients is None else c['client'] - a['client'])
         if c['server']:
-            ours += sum(attribute_cpu(a['server'], c['server'], self.mine).values())
+            ours += sum(self.share(a['server'], c['server'], set()).values()) + c['server']['own'] - a['server']['own']
         others = max(0.0, (c['machine'] - a['machine'] - ours) / (c['t'] - a['t']))
-        out.update(load=max(a['load'] or 0.0, b['load'] or 0.0), others_cores=round(others, 2),
-                   clean=bool(self.idle and others <= OTHERS_MAX))
-        return out
+        return dict(seconds=round(b['t'] - a['t'], 4), client_cpu_s=round(b['client'] - a['client'], 6), server_cpu_s=self.share(a['server'], b['server']),
+                    load=max(a['load'] or 0.0, b['load'] or 0.0), others_cores=round(others, 2), clean=bool(self.idle and others <= OTHERS_MAX))
+
+
+def server_disks(target: base.Target) -> list:
+    """Where the server writes: its data directory and its WAL, which may lie on another disk."""
+    if target.kind != 'pg':
+        return []
+    with create_engine(target.dsn).connect() as c:
+        pid = c.connection.dbapi_connection.get_backend_pid()
+        try:
+            data = c.execute(text('show data_directory')).scalar_one()
+        except Exception as exc:
+            raise Unreadable(f'the disk of the server cannot be watched: {str(exc).splitlines()[0]}') from None
+    got = []
+    # As the server sees the path, when we may look; else the path as it is.
+    for root in (f'/proc/{server_cpu.Cluster(pid).postmaster}/root', ''):
+        for p in (Path(root + data), Path(root + data) / 'pg_wal'):
+            with contextlib.suppress(OSError):
+                shutil.disk_usage(p)
+                got.append(p)
+        if got:
+            return got
+    raise Unreadable(f'the disk of the server cannot be watched: {data} cannot be reached')
 
 
 # ---------------------------------------------------------------------------
@@ -615,14 +609,17 @@ class Stage:
             return t1 - t0, c1 - c0, self.stmts.n - n0, got
 
         def record(part: str, runs: list, spent: dict, which: str) -> None:
-            n = len(runs)
-            serve = serving(spent['server_cpu_s'])
-            self.emit('op', op=op + part, **latency([r[0] for r in runs]), max_first_ms=round(max(r[0] for r in first) / 1e6, 4),
+            n, server = len(runs), spent['server_cpu_s']
+            serve = serving(server)
+            keep = {r[4] for r in runs}
+            firsts = latency([r[0] for r in first if r[4] in keep])
+            self.emit('op', op=op + part, **latency([r[0] for r in runs]), 
+                      first_p50_ms=firsts['p50_ms'], first_max_ms=firsts['max_ms'],
                       which=which, distinct=len({r[4] for r in runs}), asked=len(questions), stopped=stopped,
                       size_p50=percentile([r[3] for r in runs], 0.5), size_max=max(r[3] for r in runs),
                       statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max(r[2] for r in runs),
                       client_cpu_ms=round(sum(r[1] for r in runs) / n / 1e6, 4), server_cpu_ms=None if serve is None else round(serve / n * 1e3, 4),
-                      answers={k: v for k, v in answers.items() if k in {r[4] for r in runs}}, **{k: v for k, v in spent.items() if k != 'client_cpu_s'},
+                      ended_cpu_ms=None if serve is None else round(server['ended'] / n * 1e3, 4), answers={k: v for k, v in answers.items() if k in keep}, **{k: v for k, v in spent.items() if k != 'client_cpu_s'},
                       **more)
 
         mark, began = self.meter.now(), time.perf_counter()
@@ -760,7 +757,7 @@ class Stage:
             states = [ask(rep['probes'])]
             for what, todo in (('insert', ops), ('delete', [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)])):
                 self.at(f"{plan['kind']} {what} {i}")
-                pairs, wal, n0, a = e.pairs(), self.meter.wal(), self.stmts.n, self.meter.cluster and self.meter.cluster.snapshot()
+                pairs, wal, n0, a = e.pairs(), self.meter.wal(), self.stmts.n, self.meter.snapshot()
                 c0, t0 = time.process_time_ns(), time.perf_counter_ns()
                 try:
                     tokens = [e.write(op, raw) for op, raw in todo]
@@ -771,8 +768,9 @@ class Stage:
                     break
                 t1, c1 = time.perf_counter_ns(), time.process_time_ns()
                 sent = self.stmts.n - n0
-                cpu = serving(attribute_cpu(a, self.meter.cluster.snapshot(), self.meter.mine, self.meter.meter)) if a else None
-                did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), cpu, None if wal is None else self.meter.wal() - wal))
+                cpu = self.meter.share(a, self.meter.snapshot() if a else None)
+                did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), serving(cpu), None if wal is None else self.meter.wal() - wal,
+                                  cpu and cpu['ended']))
                 late = self.missing(e, todo, tokens, token)
                 self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=what, missing=late)
                 token = tokens[-1]
@@ -792,13 +790,14 @@ class Stage:
         spent = self.meter.since(start)
         for what, runs in did.items():
             mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731, B023
-            cpu, server = mean(1), mean(4)
+            cpu, server, ended = mean(1), mean(4), mean(6)
             self.emit('op', op=f"{what}: {plan['kind']}", wide=plan['wide'], target=plan['target'], **latency([r[0] for r in runs]), which='each once',
                       asked=len(plan['reps']), stopped=refused or stopped, refused=bool(refused), tuples=len(plan['reps'][0]['ops']),
                       size_p50=percentile([r[3] for r in runs if r[3] is not None], 0.5), size_max=max((r[3] for r in runs if r[3] is not None), default=None),
                       size_is='pairs of the closure that changed' if self.side is GraphSide else None,
                       statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max((r[2] for r in runs), default=None),
                       client_cpu_ms=None if cpu is None else round(cpu / 1e6, 4), server_cpu_ms=None if server is None else round(server * 1e3, 4),
+                      ended_cpu_ms=None if ended is None else round(ended * 1e3, 4),
                       wal_bytes=mean(5), flips=flips, answers=answers, load=spent['load'], others_cores=spent['others_cores'], clean=spent['clean'])
         return token
 
@@ -830,15 +829,17 @@ class Stage:
         known = json.loads(Path(self.spec['known']).read_text())
         qs = self.questions()
         people = [u for label, u in qs['lookups'] if label != 'ghost']
+        random.Random(self.a.seed).shuffle(people)          # they come kind by kind, and a slow engine gets through the first few only
         issue = qs['writes'][0]['reps'][0]['ops']
         eng = self.connect()
-        out: dict = dict(done={}, ns={}, errors={}, retries={}, wrong=0, asked=0, cut=0)
+        out: dict = dict(done={}, ns={}, errors={}, retries={}, wrong=0, asked=0, cut=0, people=[])
         with Session(eng) as s:
             e = self.side(s)
             e.check(*known[0][:6])
             print('ready ' + json.dumps(dict(pids=sorted(self.meter.mine))), flush=True)
             start, end = map(float, sys.stdin.readline().split())
-            i, ids = me * 7919, own_ids() if self.side is SetSide else None
+            # A turn for each kind of work: with one for all, every tenth would always meet the same people.
+            i, turn, ids = me * 7919, dict(check=me * 7919, lookup=me * 7919, write=0), own_ids() if self.side is SetSide else None
 
             def step(kind: str):
                 if kind == 'write':
@@ -849,9 +850,12 @@ class Stage:
                     return
                 e.catch_up()
                 if kind == 'lookup':
-                    e.can_see(people[i % len(people)], self.obj, ids)
+                    who = people[turn[kind] % len(people)]
+                    e.can_see(who, self.obj, ids)
+                    if who not in out['people']:
+                        out['people'].append(who)
                     return
-                q = known[i % len(known)]
+                q = known[turn[kind] % len(known)]
                 out['asked'] += 1
                 out['wrong'] += e.check(*q[:6]) != q[6]
             over = end + self.a.client_grace
@@ -874,6 +878,7 @@ class Stage:
                         box = out['retries' if again else 'errors']
                         box[type(exc).__name__] = box.get(type(exc).__name__, 0) + 1
                         i += not again
+                        turn[kind] += not again
                         out['cut'] = 0
                         continue
                     now = time.monotonic()
@@ -882,7 +887,8 @@ class Stage:
                         out['ns'].setdefault(kind, []).append(time.perf_counter_ns() - t0)
                     out['cut'] = 0
                     i += 1
-        out.update(rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'))
+                    turn[kind] += 1
+        out.update(pids=sorted(self.meter.mine), rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'))
         print(json.dumps(out), flush=True)
 
 
@@ -995,6 +1001,7 @@ class Cell:
         self.target = base.make_target(a, self.dir)
         self.target.wal = True
         self.failed = self.limits = 0
+        self.disks: list = []                   # the server's, beside our own
         self.dirty = False                      # a killed write may be in: the known answers no longer bind
         self.key = dict(site=a.world, profile=a.profile, scale=a.scale, share=a.restricted_share if a.world == 'confluence' else None, users=a.users,
                         seed=a.seed, engine=a.backend, db=a.db, run=f'{time.time_ns()}')
@@ -1032,8 +1039,9 @@ class Cell:
             return f'memory of the process (limit {a.rss_cap_mb:g} MB)'
         if (base.free_mb() or float('inf')) < a.free_floor_mb:
             return f'free memory of the machine (floor {a.free_floor_mb:g} MB)'
-        if shutil.disk_usage(self.dir).free / 2**20 < a.disk_floor_mb:
-            return f'free disk (floor {a.disk_floor_mb:g} MB)'
+        for d in (self.dir, *self.disks):
+            if shutil.disk_usage(d).free / 2**20 < a.disk_floor_mb:
+                return f'free disk of {d} (floor {a.disk_floor_mb:g} MB)'
         if self.db_mb() > a.db_cap_mb:
             return f'size of the database (limit {a.db_cap_mb:g} MB)'
         return None
@@ -1089,7 +1097,7 @@ class Cell:
         try:
             self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
                       options=self.spec['args'], **self.target.info, tables=SIDES[a.backend].tables())
-            ok = self.run_stage('seed', a.build_cap)
+            ok = self.readable() and self.run_stage('seed', a.build_cap)
             for i, (name, stage) in enumerate(stages):
                 if not ok:
                     self.emit('not_run', stages=[n for n, _ in stages[i:]], why='the tuples are not in' if i == 0 else 'the store is not built')
@@ -1103,6 +1111,17 @@ class Cell:
             if not a.keep_db:
                 self.target.cleanup()
                 shutil.rmtree(self.dir, ignore_errors=True)
+
+    def readable(self) -> bool:
+        """Asked before days of work, not found out after them: can the server's CPU and disk be read?"""
+        try:
+            Meter(self.target, False).close()
+            self.disks = server_disks(self.target)
+            return True
+        except Unreadable as exc:
+            self.limits += 1
+            self.emit('stopped', stage='seed', why=str(exc), seconds=0, where='before the first stage', rss_peak_mb=0, db_mb=0)
+            return False
 
     def timed(self, stage: str, cap: float) -> bool:
         self.idle()
@@ -1154,6 +1173,7 @@ class Cell:
                     return
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
+        meter = None
         try:
             meter = Meter(self.target, self.spec['idle'], [k.pid for k in kids], a.least)
             for k in kids:                      # nobody starts before the last one is open
@@ -1171,8 +1191,8 @@ class Cell:
             time.sleep(max(0.0, start - time.monotonic()))
             mark, wal = meter.now(), meter.wal()
             time.sleep(max(0.0, end - time.monotonic()))
+            ends = meter.stop(mark)
             wal = None if wal is None else meter.wal() - wal
-            spent = meter.since(mark)
             got = []
             for k in kids:
                 line = k.stdout.readline()
@@ -1180,9 +1200,13 @@ class Cell:
                 if not line or k.returncode:
                     return self.verdict(f'client of "{what}"', k, box['why'], time.monotonic() - t0, box['peak'], a.stage_cap)
                 got.append(json.loads(line))
+                meter.mine |= set(got[-1]['pids'])      # one that lost its connection had more than at "ready"
+            spent = meter.since(mark, ends)
         finally:
             over.set()
             watcher.join()
+            if meter:
+                meter.close()
             for k in kids:
                 if k.poll() is None:
                     k.kill()
@@ -1198,10 +1222,11 @@ class Cell:
             self.failed += 1
             self.emit('assertion_failed', where='a client got another answer than one process alone', workload=what, wrong=wrong)
         done = sum(o['done'] for o in ops.values())
-        serve = serving(spent['server_cpu_s'])
+        server, serve = spent['server_cpu_s'], serving(spent['server_cpu_s'])
         self.emit('throughput', what=what, clients=len(roles), window_s=a.window, warm_up_s=a.warm_up, ops=ops, errors=total('errors'), retries=total('retries'),
                   wrong=wrong, wrong_may_be_a_killed_write=self.dirty, checks_compared=sum(c['asked'] for c in got), cut_at_the_end=sum(c['cut'] for c in got),
                   client_cpu_cores=round(spent['client_cpu_s'] / spent['seconds'], 2), server_cpu_cores=None if serve is None else round(serve / spent['seconds'], 2),
+                  ended_cpu_cores=None if serve is None else round(server['ended'] / spent['seconds'], 2), people_asked=len({p for c in got for p in c['people']}),
                   cpu_ms_per_op=round((spent['client_cpu_s'] + (serve or 0.0)) / done * 1e3, 4) if done else None, wal_bytes=wal,
                   rss_settled_mb=[c['rss_settled_mb'] for c in got], rss_peak_mb=[c['rss_peak_mb'] for c in got],
                   freshness=SIDES[a.backend].freshness, writers='one at a time in the whole database: they serialise' if a.db == 'sqlite' else
@@ -1283,6 +1308,15 @@ def one_table(cells: dict) -> list:
     def times(r: dict) -> str:
         t = ' / '.join(num(r[k]) for k in ('p50_ms', 'p95_ms', 'p99_ms'))
         return t if r['p99_ms'] is not None else f"{t} (max {num(r['max_ms'])}, n={r['count']})"
+
+    def ended(part, whole) -> str:
+        """Said when it could change the figure: more than a twentieth of it."""
+        return f' (+ up to {num(part)} of processes that ended unseen)' if part and part > 0.05 * whole else ''
+
+    def first(r: dict) -> str:
+        if not r.get('first_max_ms'):
+            return ''
+        return '; FIRST PASS ONLY' if r['which'] == 'first pass' else f"; first pass {num(r['first_p50_ms'])} (max {num(r['first_max_ms'])})"
     for name in ('state', 'first bulk build', 'build: memory, peak MB', 'open in a new process', 'open: memory settled / peak MB', 'disk before the writes, MB',
                  'disk after them, not vacuumed', 'disk after vacuum'):
         rows[name] = {}
@@ -1304,6 +1338,7 @@ def one_table(cells: dict) -> list:
         if built:
             put('first bulk build', col, 'none: it loads at every open' if built['how'].startswith('nothing') else mark(
                 built, f"{num(built['seconds'])} s, cpu {num(built['client_cpu_s'])} + {num(serving(built['server_cpu_s']))} s"
+                + (ended(built['server_cpu_s']['ended'], built['client_cpu_s'] + serving(built['server_cpu_s'])) if built['server_cpu_s'] else '')
                 + (f", {built['how'].split(', ')[1]}" if ', ' in built['how'] else '')))
             put('build: memory, peak MB', col, num(built['rss_peak_mb']))
         if opens := of('open'):
@@ -1325,14 +1360,15 @@ def one_table(cells: dict) -> list:
                 put(name, col, f"no figure: {r['stopped']}")
                 continue
             size = '' if r.get('size_p50') is None or name.startswith('check') else f"; {'pairs' if r.get('size_is') else 'size'} {num(r['size_p50'])} (max {num(r['size_max'])})"
-            put(name, col, mark(r, f"{times(r)}; st {num(r['statements_p50'])}; cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}{size}"
+            put(name, col, mark(r, f"{times(r)}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
+                                + ended(r.get('ended_cpu_ms'), r['client_cpu_ms'] + (r['server_cpu_ms'] or 0)) + size
                                 + (f"; WAL {num(r['wal_bytes'] / 1024)} KB" if r.get('wal_bytes') is not None else '')
                                 + (f"; stopped {r['stopped']}" if r['stopped'] else '')))
         for r in of('memory'):
             put('one process after the reads: memory settled / peak MB', col, f"{num(r['rss_settled_mb'])} / {num(r['rss_peak_mb'])}"
                 + (f"; its server processes {num(r['server_mb'])}" if r['server_mb'] else ''))
         for r in of('writes_done'):
-            put('server CPU beside the writes, s', col, '-' if not r['background_cpu_s'] else ', '.join(f"{k.replace('_', ' ')} {num(v)}" for k, v in r['background_cpu_s'].items() if v >= 0.0005) or '0')
+            put('server CPU beside the writes, s', col, '-' if not r['background_cpu_s'] else ', '.join(f"{'ended unseen' if k == 'ended' else k.replace('_', ' ')} {num(v)}" for k, v in r['background_cpu_s'].items() if v >= 0.0005) or '0')
         for r in of('throughput'):
             name = f"{r['what']}: per second"
             if r.get('not_run'):
@@ -1341,13 +1377,15 @@ def one_table(cells: dict) -> list:
             rate = {k: r['ops'].get(k, {}).get('per_s', 0) for k in (('check', 'lookup', 'write') if r['what'].startswith('mix') else (r['what'].split(',')[0],))}
             what = ', '.join(f'{k} {num(v)}' for k, v in rate.items()) if len(rate) > 1 else num(*rate.values())     # what nobody finished is 0, and said
             trouble = [f"{k} {sum(r[k].values())}" for k in ('errors', 'retries') if r[k]]
-            put(name, col, mark(r, f"{what}; cores {num(r['client_cpu_cores'])} + {num(r['server_cpu_cores'])}; {', '.join(trouble) or 'no error, no retry'}"
+            put(name, col, mark(r, f"{what}; cores {num(r['client_cpu_cores'])} + {num(r['server_cpu_cores'])}"
+                                + ended(r.get('ended_cpu_cores'), r['client_cpu_cores'] + (r['server_cpu_cores'] or 0))
+                                + f"; {', '.join(trouble) or 'no error, no retry'}" + (f"; {r['people_asked']} people" if 'lookup' in r['ops'] else '')
                                 + (f"; {r['cut_at_the_end']} cut at the end" if r.get('cut_at_the_end') else '')
                                 + (f"; {r['wrong']} answers {'after a killed write' if r['wrong_may_be_a_killed_write'] else 'WRONG'}" if r['wrong'] else '')))
         for r in of('not_run'):
             whole[col] = whole[col] or f"not run: {r['why']}" if 'reads' in r['stages'] else whole[col]
     out = ['| | ' + ' | '.join(f"{LABEL[e]}, {'SQLite' if d == 'sqlite' else 'PostgreSQL'}" for e, d in cols) + ' |', '|---' * (len(cols) + 1) + '|']
-    first = {c: cells[c][0] for c in cells}
+    heads = {c: cells[c][0] for c in cells}
     # The rows of one kind side by side, whichever engine brought them first.
     names = list(rows)
     for name in [x for x in names if x.endswith(', own ids')]:
@@ -1371,17 +1409,20 @@ def one_table(cells: dict) -> list:
     asked = {r['questions_sha'] for recs in cells.values() for r in recs if r['phase'] == 'seed'}
     if len(asked) > 1:
         out.append(f'- **NOT COMPARABLE: the cells were asked different questions ({len(asked)} sets).**')
-    if first:
-        out.append(f"- Revisions {', '.join(sorted({r.get('rev', '?') for r in first.values()}))}; from {min(r['at'] for r in first.values())}; "
-                   f"servers {', '.join(sorted({r.get('server', '?') for r in first.values()}))}; shared buffers "
+    if heads:
+        out.append(f"- Revisions {', '.join(sorted({r.get('rev', '?') for r in heads.values()}))}; from {min(r['at'] for r in heads.values())}; "
+                   f"servers {', '.join(sorted({r.get('server', '?') for r in heads.values()}))}; shared buffers "
                    f"{', '.join(sorted({r['settings']['shared_buffers'] for recs in cells.values() for r in recs if r['phase'] == 'seed' and 'shared_buffers' in r['settings']})) or '-'}.")
     return out
 
 
-LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" where there were too few calls for that percentile. `st`: statements sent (p50). '
-          '`cpu a + b`: CPU of the client and of the server processes that served it, ms per operation; "-" on SQLite, which works inside the client. '
-          'Throughput: `cores` is CPU used per second by clients + server. **`~` marks a figure that is NOT CLEAN**: the machine was not idle before it, or others used more than '
-          f'{OTHERS_MAX} cores meanwhile.')
+LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" where there were too few calls for that percentile. '
+          '**The figures of reads are WARM: the same questions again, in the same process**, and the throughput clients too go round and round one list. `first pass`: p50 and '
+          'maximum of asking each question for the first time in that process. That is the nearest thing here to a cold read, and not really one: the disk cache is not emptied. '
+          '`st`: statements sent (p50). `mean`: the mean time per operation, for comparison with `cpu a + b` beside it, which is a mean over all calls too, as is WAL: CPU of the client '
+          'and of the server processes that served it, ms per operation. "-" on SQLite, which works inside the client. Autovacuum and the other processes of the server are not in it. '
+          'Throughput: `cores` is CPU used per second by clients + server; `people`: how many different ones the lookups asked for. **`~` marks a figure that is NOT CLEAN**: the machine '
+          f'was not idle before it, or others used more than {OTHERS_MAX} cores meanwhile.')
 
 
 def report(path: Path) -> str:
