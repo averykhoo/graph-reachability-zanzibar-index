@@ -54,7 +54,7 @@ See [Run on PostgreSQL](../how-to/postgresql.md).
 - There is no isolation level to check; SQLite serialises writers itself. A concurrent
   writer can get `database is locked` and must retry. The store raises the connection's
   busy timeout to at least 10 seconds before it takes its write lock, so a waiting writer
-  first waits that long.
+  first waits that long, four times over.
 - The connection must **not** be in autocommit mode, because the store's write lock would
   be released the moment it was taken. Opening a store on such a connection raises
   {py:exc}`zanzibar.WriteLockUnsafe`, whose message names the fix. The Python `sqlite3`

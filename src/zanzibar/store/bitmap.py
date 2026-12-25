@@ -1,7 +1,7 @@
 """
 ``BitmapStore``: a permission store that answers from compressed bitmaps kept in the database.
 
-It has ``Store``'s methods, call forms, tokens and refusals, with another cost model. A write
+It writes, checks and looks up with ``Store``'s calls and tokens, with another cost model. A write
 costs a few row updates however many people it reaches, where a graph index may have to change
 millions of rows. A read evaluates the schema over the stored bitmaps, where the graph index
 looks one row up. Nothing about the tuples is held in memory, so opening is cheap and processes

@@ -238,7 +238,7 @@ gave the same answers in under 1 ms in the benchmark, but that means giving up t
 Both are supported, for different jobs. MySQL is not supported.
 
 - **SQLite** is for development, tests and single-machine use. It serialises writers itself:
-  the library waits up to 10 s for the write lock and retries briefly, and beyond that a
+  the library waits up to 10 s for the write lock, four times over, and beyond that a
   concurrent writer gets `database is locked` and must retry the transaction.
 - **PostgreSQL** is the server option. It must run at the `READ COMMITTED` isolation level,
   its default; a `Store` refuses any other level, `SERIALIZABLE` included, with
