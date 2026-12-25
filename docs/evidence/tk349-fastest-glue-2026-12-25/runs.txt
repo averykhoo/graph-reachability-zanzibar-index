@@ -215,3 +215,189 @@ t4 by reference: lookup oracle, matrix
 t5 today's rows with the parents-once lookup: lookup oracle
   55 passed in 227.68s (0:03:47)
   t4 again with the assertion "boolean fixture minted no leaf families" taken out of the copy: 3 passed, 14 deselected
+
+
+SECTION 12 (2026-12-25)
+
+fuzz.py; the last two: another generator, with object wildcards or a small fan-out limit
+{'first': 20000, 'n': 60, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 43, 'refused schemas': 38, 'schemas': 22, 'recursive schemas': 5, 'writes': 266, 'removals': 230, 'facts': 72624, 'row states compared': 276, 'refused writes': 34, 'no boolean relation': 11} {'calls': 300, 'solves': 48, 'solve_keys': 78, 'cycles': 5}
+rc 0 20000 60 PARANOIA=off
+{'first': 20100, 'n': 30, 'paranoia': 'full', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 34, 'no boolean relation': 9, 'schemas': 16, 'recursive schemas': 6, 'refused writes': 32, 'removals': 165, 'facts': 54276, 'row states compared': 195, 'writes': 182, 'refused schemas': 14} {'calls': 214, 'solves': 52, 'solve_keys': 118, 'cycles': 7}
+rc 0 20100 30 PARANOIA=full
+{'first': 20200, 'n': 40, 'paranoia': 'off', 'bound': '1', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 33, 'no boolean relation': 6, 'schemas': 11, 'recursive schemas': 3, 'writes': 138, 'removals': 143, 'facts': 41094, 'row states compared': 142, 'refused writes': 15, 'refused schemas': 29} {'calls': 153, 'early': 602, 'wide': 82, 'spills': 72, 'solves': 37, 'solve_keys': 80, 'cycles': 11}
+rc 0 20200 40 PARANOIA=off SEAM_BOUND=1
+{'first': 20300, 'n': 40, 'paranoia': 'residue', 'bound': '6', 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 32, 'schemas': 11, 'recursive schemas': 6, 'writes': 132, 'removals': 113, 'facts': 37008, 'row states compared': 137, 'refused schemas': 29, 'no boolean relation': 3, 'refused writes': 14} {'calls': 146, 'solves': 68, 'solve_keys': 102, 'early': 140, 'wide': 13, 'cycles': 18, 'spills': 7}
+rc 0 20300 40 PARANOIA=residue SEAM_BOUND=6
+{'first': 20400, 'n': 40, 'paranoia': 'off', 'bound': '8', 'cap': None, 'paths': None, 'back': 'Twin', 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 66, 'refused schemas': 17, 'schemas': 23, 'recursive schemas': 10, 'writes': 288, 'removals': 281, 'facts': 92934, 'row states compared': 295, 'refused writes': 23, 'no boolean relation': 10} {'calls': 311, 'early': 152, 'twin_batches': 429, 'twin_pairs': 4869, 'twin_reads': 2797, 'solves': 97, 'solve_keys': 166, 'wide': 3, 'spills': 4, 'cycles': 14}
+rc 0 20400 40 PARANOIA=off SEAM_BACK=Twin SEAM_GUARD=1 SEAM_BOUND=8
+{'first': 20500, 'n': 50, 'paranoia': 'off', 'bound': '2', 'cap': 4, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 66, 'schemas': 20, 'recursive schemas': 9, 'writes': 246, 'removals': 234, 'facts': 90384, 'row states compared': 252, 'refused schemas': 30, 'no boolean relation': 10, 'refused writes': 22} {'calls': 268, 'solves': 111, 'solve_keys': 187, 'early': 599, 'spills': 44, 'wide': 32, 'cycles': 9}
+rc 0 20500 50 PARANOIA=off CAP=4 SEAM_BOUND=2
+{'first': 20600, 'n': 40, 'paranoia': 'off', 'bound': '3', 'cap': None, 'paths': '2', 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 37, 'no boolean relation': 10, 'schemas': 18, 'recursive schemas': 6, 'refused writes': 39, 'removals': 185, 'writes': 207, 'facts': 56508, 'row states compared': 217, 'refused schemas': 22} {'calls': 246, 'early': 447, 'spills': 28, 'wide': 44, 'solves': 58, 'solve_keys': 89, 'cycles': 4}
+rc 0 20600 40 PARANOIA=off PATHS=2 SEAM_BOUND=3
+{'first': 20700, 'n': 40, 'paranoia': 'off', 'bound': '5', 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 12, 'refused schemas': 32, 'no boolean relation': 4, 'schemas': 8, 'recursive schemas': 2, 'refused writes': 10, 'removals': 96, 'writes': 100, 'facts': 31920} {'calls': 110, 'early': 79, 'spills': 1, 'wide': 2, 'solves': 13, 'solve_keys': 24, 'cycles': 2}
+rc 0 20700 40 TREE=ref ZFS=ref PARANOIA=off SEAM_BOUND=5
+{'first': 20750, 'n': 20, 'paranoia': 'full', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 12, 'refused schemas': 13, 'no boolean relation': 4, 'schemas': 7, 'recursive schemas': 3, 'writes': 82, 'removals': 76, 'facts': 23388, 'refused writes': 10} {'calls': 92, 'solves': 22, 'solve_keys': 34, 'cycles': 2}
+rc 0 20750 20 TREE=ref ZFS=ref PARANOIA=full
+{'first': 20800, 'n': 25, 'paranoia': 'off', 'bound': None, 'cap': None, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 24, 'refused schemas': 17, 'schemas': 8, 'recursive schemas': 3, 'writes': 93, 'removals': 92, 'facts': 32388, 'row states compared': 96, 'no boolean relation': 3, 'refused writes': 17} {'calls': 110, 'solves': 34, 'solve_keys': 60}
+rc 0 20800 25 PARANOIA=off DSN=(PostgreSQL)
+{'first': 20850, 'n': 25, 'paranoia': 'off', 'bound': '2', 'cap': 6, 'paths': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 25, 'refused schemas': 18, 'schemas': 7, 'recursive schemas': 1, 'writes': 92, 'removals': 91, 'facts': 32550, 'row states compared': 92, 'no boolean relation': 4, 'refused writes': 1} {'calls': 93, 'early': 201, 'solves': 14, 'solve_keys': 41, 'spills': 18, 'wide': 18}
+rc 0 20850 25 PARANOIA=off DSN=(PostgreSQL) SEAM_BOUND=2 CAP=6
+{'first': 8000, 'n': 40, 'par': 'off', 'fan': 0, 'maxp': 0, 'owc': True, 'db': 'sqlite', 'cpu': 12, 'refused schema': 36, 'schemas': 4, 'recursive': 1, 'writes AdmissionRejected': 2, 'calls': 76, 'writes ok': 45, 'oracle facts': 10872, 'row states': 45, 'lookups': 11, 'rebuilds': 4}
+rc 0 myfuzz 8000 40 PAR=off OWC=1 SEAM_BOUND=3
+{'first': 8100, 'n': 30, 'par': 'off', 'fan': 4, 'maxp': 0, 'owc': False, 'db': 'sqlite', 'cpu': 75, 'schemas': 23, 'recursive': 15, 'writes AdmissionRejected': 41, 'calls': 465, 'writes ok': 227, 'oracle facts': 55536, 'row states': 227, 'lookups': 53, 'rebuilds': 21, 'refused schema': 7, 'writes ClosureFanoutExceeded': 7, 'own facts': 37296, 'rebuild refused': 2}
+rc 0 myfuzz 8100 30 PAR=off FAN=4 SEAM_BOUND=2
+
+two_writers.py on PostgreSQL, buffer bound 50,000 and 5
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+
+limits.py pages, SQLite
+pages, 0 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 677.0 | of the removal 42213 31 606.8 | database work of reading the people 18
+pages, 0 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 48189 29 678.7 | of the removal 45248 32 617.9 | database work of reading the people 41
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 0 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 47260 28 660.6 | of the removal 53367 31 610.0 | database work of reading the people 18
+pages, 0 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 47302 29 676.1 | of the removal 53418 32 631.0 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY
+pages, 500000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 875.0 | of the removal 42213 31 717.7 | database work of reading the people 18
+pages, 500000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 73189 29 731.0 | of the removal 70248 32 674.2 | database work of reading the people 25041
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 500000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 48125 28 760.5 | of the removal 42170 31 709.9 | database work of reading the people 18
+pages, 500000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 48168 29 746.0 | of the removal 42218 32 709.5 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY
+pages, 2000000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 683.4 | of the removal 42213 31 619.4 | database work of reading the people 18
+pages, 2000000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 148189 29 782.3 | of the removal 145248 32 715.3 | database work of reading the people 100041
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 2000000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 48125 28 691.7 | of the removal 42170 31 641.6 | database work of reading the people 18
+pages, 2000000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 48168 29 697.5 | of the removal 42218 32 657.2 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY
+
+limits.py pages, PostgreSQL
+pages, 0 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 1176 148 1565.5 | of the removal 522 91 1761.4 | database work of reading the people 0
+pages, 0 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 1157 149 1470.2 | of the removal 325 92 1033.9 | database work of reading the people 2
+   plan of the people: Bitmap Heap Scan on zanzibar_edge (actual rows=300 loops=1) / Recheck Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Heap Blocks: exact=3 / Buffers: shared hit=5 / -> Bitmap Index Scan on ix_zanzibar_edge_store_object (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Buffers: shared hit=2
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=5 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=83 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=5
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=386 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id > '-1'::integer) AND (object_id = 2)) / Buffers: shared hit=386
+pages, 0 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 1127 148 1474.7 | of the removal 366 91 1057.1 | database work of reading the people 2
+pages, 0 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 1091 149 1414.3 | of the removal 354 92 1024.6 | database work of reading the people 2
+   plan of the people: Seq Scan on zanzibar_edge (actual rows=300 loops=1) / Filter: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Rows Removed by Filter: 200 / Buffers: shared hit=1784
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=5 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=83 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=5
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=387 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id > '-1'::integer) AND (object_id = 2)) / Buffers: shared hit=387
+pages, 500000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 1199 148 1507.9 | of the removal 306 91 1017.3 | database work of reading the people 0
+pages, 500000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 1150 149 1431.8 | of the removal 357 92 1055.4 | database work of reading the people 21
+   plan of the people: Bitmap Heap Scan on zanzibar_edge (actual rows=300 loops=1) / Recheck Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Heap Blocks: exact=3 / Buffers: shared hit=6 / -> Bitmap Index Scan on ix_zanzibar_edge_store_object (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Buffers: shared hit=3
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=5 / -> Sort (actual rows=83 loops=1) / Sort Key: object_id / Sort Method: top-N heapsort Memory: 28kB / Buffers: shared hit=5 / -> Bitmap Heap Scan on zanzibar_edge (actual rows=200 loops=1) / Recheck Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Heap Blocks: exact=2 / Buffers: shared hit=5 / -> Bitmap Index Scan on zanzibar_edge_unique_constraint (actual rows=200 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=3
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=375 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id > '-1'::integer) AND (object_id = 2)) / Buffers: shared hit=375
+pages, 500000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 1079 148 1421.2 | of the removal 318 91 1065.5 | database work of reading the people 0
+pages, 500000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 1085 149 1428.2 | of the removal 316 92 1007.4 | database work of reading the people 0
+   plan of the people: Index Scan using ix_zanzibar_edge_store_object on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Buffers: shared hit=6
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=4 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=83 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=4
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=6 / -> Sort (actual rows=300 loops=1) / Sort Key: subject_id / Sort Method: quicksort Memory: 36kB / Buffers: shared hit=6 / -> Index Scan using ix_zanzibar_edge_store_object on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Filter: (subject_id > '-1'::integer) / Buffers: shared hit=6
+pages, 2000000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 1258 148 1632.7 | of the removal 321 91 1027.8 | database work of reading the people 0
+pages, 2000000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 1316 149 1616.6 | of the removal 407 92 1080.9 | database work of reading the people 69
+   plan of the people: Bitmap Heap Scan on zanzibar_edge (actual rows=300 loops=1) / Recheck Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Heap Blocks: exact=3 / Buffers: shared hit=6 / -> Bitmap Index Scan on ix_zanzibar_edge_store_object (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Buffers: shared hit=3
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=5 / -> Sort (actual rows=83 loops=1) / Sort Key: object_id / Sort Method: top-N heapsort Memory: 28kB / Buffers: shared hit=5 / -> Bitmap Heap Scan on zanzibar_edge (actual rows=200 loops=1) / Recheck Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Heap Blocks: exact=2 / Buffers: shared hit=5 / -> Bitmap Index Scan on zanzibar_edge_unique_constraint (actual rows=200 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=3
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=375 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id > '-1'::integer) AND (object_id = 2)) / Buffers: shared hit=375
+pages, 2000000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 1123 148 1449.5 | of the removal 330 91 1068.0 | database work of reading the people 0
+pages, 2000000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 1227 149 1548.4 | of the removal 393 92 1025.0 | database work of reading the people 67
+   plan of the people: Index Scan using ix_zanzibar_edge_store_object on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (object_id = 2)) / Buffers: shared hit=6
+   plan of one stretch of the objects: Limit (actual rows=83 loops=1) / Buffers: shared hit=4 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=83 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id = 302) AND (object_id > '-1'::integer)) / Buffers: shared hit=4
+   plan of the people paged by person (broken): Limit (actual rows=300 loops=1) / Buffers: shared hit=376 / -> Index Scan using zanzibar_edge_unique_constraint on zanzibar_edge (actual rows=300 loops=1) / Index Cond: (((store_id)::text = 'g'::text) AND (subject_id > '-1'::integer) AND (object_id = 2)) / Buffers: shared hit=376
+
+limits.py after climb, SQLite
+after, bound 2000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 8 CPU ms 7.4
+after, bound 2000, limit none, large edge alone: accepted most pairs held: read 1800 pending 1800 statements 798 CPU ms 1573.3
+after, bound 2000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 10.1
+after, bound 2000, limit none, after one small edge: accepted most pairs held: read 1800 pending 1800 statements 807 CPU ms 1925.5
+after, bound 2000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 18 CPU ms 17.0
+after, bound 2000, limit none, small, large, small, large: accepted most pairs held: read 1800 pending 1800 statements 1553 CPU ms 4134.2
+after, bound 2000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 206.8
+after, bound 2000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 805 CPU ms 2156.9
+after, bound 2000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 329.1
+after, bound 2000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 1551 CPU ms 5717.1
+after, bound 50000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 6 CPU ms 10.2
+after, bound 50000, limit none, large edge alone: accepted most pairs held: read 49800 pending 49800 statements 672 CPU ms 1980.5
+after, bound 50000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 14 CPU ms 15.1
+after, bound 50000, limit none, after one small edge: accepted most pairs held: read 49800 pending 49800 statements 680 CPU ms 1249.0
+after, bound 50000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 16.6
+after, bound 50000, limit none, small, large, small, large: accepted most pairs held: read 49800 pending 49800 statements 1303 CPU ms 3056.0
+after, bound 50000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 231.9
+after, bound 50000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 680 CPU ms 1716.4
+after, bound 50000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 330.2
+after, bound 50000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 1303 CPU ms 3218.9
+after, bound 100, nine edges of one batch, each makes the next larger: most pairs pending 100
+after, bound 100, nine edges of one batch, each makes the next larger (not weighed again): most pairs pending 469
+after, bound 100, limit none, last person leaves an object that leads to 3,000: accepted most pairs held: read 201 pending 100 statements 1119 CPU ms 505.3
+after, bound 100, limit none, last person leaves an object that leads to 3,000 (read whole): accepted most pairs held: read 3000 pending 100 statements 1125 CPU ms 486.7
+climb, bound 100, one person gains 3000 pages below one accepted most pairs read 500 pending 25 statements 1960 CPU ms 638.3
+climb, bound 100, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 25 statements 1903 CPU ms 600.0
+climb, bound 50000, one person gains 3000 pages below one accepted most pairs read 3000 pending 3003 statements 68 CPU ms 514.2
+climb, bound 50000, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 3003 statements 66 CPU ms 675.1
+
+limits.py after climb, PostgreSQL
+after, bound 2000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 8 CPU ms 4.2
+after, bound 2000, limit none, large edge alone: accepted most pairs held: read 1800 pending 1800 statements 864 CPU ms 3001.3
+after, bound 2000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 15 CPU ms 9.5
+after, bound 2000, limit none, after one small edge: accepted most pairs held: read 1800 pending 1800 statements 872 CPU ms 2485.7
+after, bound 2000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 15 CPU ms 9.5
+after, bound 2000, limit none, small, large, small, large: accepted most pairs held: read 1800 pending 1800 statements 1682 CPU ms 4543.3
+after, bound 2000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 13 CPU ms 141.6
+after, bound 2000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 870 CPU ms 2452.6
+after, bound 2000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 13 CPU ms 179.7
+after, bound 2000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 1680 CPU ms 7426.2
+after, bound 50000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 6 CPU ms 13.2
+after, bound 50000, limit none, large edge alone: accepted most pairs held: read 49800 pending 49800 statements 790 CPU ms 2188.2
+after, bound 50000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 13 CPU ms 15.2
+after, bound 50000, limit none, after one small edge: accepted most pairs held: read 49800 pending 49800 statements 797 CPU ms 2197.2
+after, bound 50000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 13 CPU ms 14.5
+after, bound 50000, limit none, small, large, small, large: accepted most pairs held: read 49800 pending 49800 statements 1536 CPU ms 4140.5
+after, bound 50000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 13 CPU ms 166.5
+after, bound 50000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 797 CPU ms 2334.5
+after, bound 50000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 13 CPU ms 197.6
+after, bound 50000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 1536 CPU ms 4379.9
+after, bound 100, nine edges of one batch, each makes the next larger: most pairs pending 100
+after, bound 100, nine edges of one batch, each makes the next larger (not weighed again): most pairs pending 469
+after, bound 100, limit none, last person leaves an object that leads to 3,000: accepted most pairs held: read 201 pending 100 statements 1119 CPU ms 607.3
+after, bound 100, limit none, last person leaves an object that leads to 3,000 (read whole): accepted most pairs held: read 3000 pending 100 statements 1125 CPU ms 563.6
+climb, bound 100, one person gains 3000 pages below one accepted most pairs read 500 pending 25 statements 1958 CPU ms 921.3
+climb, bound 100, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 25 statements 1901 CPU ms 968.6
+climb, bound 50000, one person gains 3000 pages below one accepted most pairs read 3000 pending 3003 statements 72 CPU ms 439.4
+climb, bound 50000, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 3003 statements 70 CPU ms 584.3
+
+limits.py paths ungrant direct bound fanout, SQLite
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+ungrant, group named on 1 docs: statements {19} CPU ms 3.1 | grant again {17} 2.4
+ungrant, group named on 100 docs: statements {19} CPU ms 2.9 | grant again {17} 2.4
+ungrant, group named on 1000 docs: statements {19} CPU ms 2.6 | grant again {17} 2.0
+ungrant, group named on 8000 docs: statements {19} CPU ms 4.1 | grant again {17} 3.0
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 3.3
+direct, 1000 people on one object: statements {18, 20} CPU ms 3.8
+direct, 8000 people on one object: statements {18, 20} CPU ms 4.0
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 399 peak memory MB 8.8 statements 3794 CPU ms 1670.4
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 21.9 statements 941 CPU ms 1379.2
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 39.7 statements 72 CPU ms 1282.2
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 36.9 statements 1135 CPU ms 5883.5
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 118.4 statements 379 CPU ms 5643.3
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 6.5
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 3.1
+fanout, limit 1000, 500 x 500: no count first accepted 190 4781.1
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 5.7
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 2.5
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.1
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.6

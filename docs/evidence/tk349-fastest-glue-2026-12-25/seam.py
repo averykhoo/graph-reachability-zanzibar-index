@@ -9,6 +9,7 @@ engine refuse one (it sees Core and raw text too).  (b) The overlay lives for on
 returns.  (c) Its own reads answer from pending rows first.  Patched onto c1128f0's classes; without an open call every method is
 the shipped one, so audits run shipped code."""
 import json, os
+from array import array
 from collections import Counter, namedtuple
 from contextlib import contextmanager
 from sqlalchemy import select as sel, insert, update, delete, tuple_, bindparam as B, event, func, and_, literal_column
@@ -52,10 +53,23 @@ class Rows:
     def sizes(self, objs, subs):
         """``[(id, side, pairs)]``: how many pairs point at each of ``objs`` (side 0) and leave each of ``subs`` (side 1), counted on the index and not read."""
         a, b = pieces(objs), pieces(subs); return [r for i in range(max(len(a), len(b))) for r in self.ex(self.SIZES, x0=a[i] if i < len(a) else [], x1=b[i] if i < len(b) else [])]
-    PAGE = [sel(far, E.indirect_edge_count).where(E.store_id == B('st'), near == B('k'), far > B('after')).order_by(far).limit(B('top')) for near, far in ((E.object_id, E.subject_id), (E.subject_id, E.object_id))]
-    def page(self, k, side, after, top): return self.ex(self.PAGE[side], k=k, after=after, top=top).fetchall()        # one stretch of one side, by id
-    HELD = sel(func.coalesce(func.sum(E.direct_edge_count), 0)).where(E.store_id == B('st'), E.subject_id == B('k'))
-    def held(self, k): return self.ex(self.HELD, k=k).scalar()
+    PAGE = sel(E.object_id, E.indirect_edge_count).where(E.store_id == B('st'), E.subject_id == B('k'), E.object_id > B('after')).order_by(E.object_id).limit(B('top'))
+    def page(self, k, after, top): return self.ex(self.PAGE, k=k, after=after, top=top).fetchall()        # one stretch of what ``k`` leads to, by id: the unique index (store, subject, object) in its own order
+    WHO = sel(E.subject_id, E.indirect_edge_count).where(E.store_id == B('st'), E.object_id == B('k'))
+    def who(self, k):
+        """Everybody who reaches ``k``: ``(ids, path counts)``, 16 bytes a person.  NOT paged by id: no index has (store, object, subject) in order, and ORDER BY
+        subject LIMIT made both databases walk the pairs of the whole store (plan section 12).  Without an order it is one probe of (store, object), as ``into`` is; streamed, and closed before anything is written."""
+        a, n = array('q'), array('q')
+        if 'idpage' in SAB:
+            q = sel(E.subject_id, E.indirect_edge_count).where(E.store_id == B('st'), E.object_id == B('k'), E.subject_id > B('after')).order_by(E.subject_id).limit(300); got = [(-1, 0)]
+            while got: got = self.ex(q, k=k, after=got[-1][0]).fetchall(); a.extend(r[0] for r in got); n.extend(r[1] for r in got)
+            return a, n
+        STAT['ex'] += 1
+        with self.con.execute(self.WHO, dict(st=self.st, k=k), execution_options=dict(stream_results=True, max_row_buffer=5000)) as got:
+            for part in got.partitions(5000): a.extend(r[0] for r in part); n.extend(r[1] for r in part)
+        return a, n
+    HELD = sel(N.id, sel(func.coalesce(func.sum(E.direct_edge_count), 0)).select_from(tE).where(E.store_id == B('st'), E.subject_id == N.id).correlate(tN).scalar_subquery()).where(N.id.in_(many('x')))
+    def held(self, ks): return [r for c in pieces(ks) for r in self.ex(self.HELD, x=c)]        # ``[(id, sum of the direct counts of what it leads to)]``, one index probe an id
     LATERAL = 'SELECT e.* FROM unnest(%s::int[]) k, LATERAL (SELECT subject_id, object_id, direct_edge_count, indirect_edge_count, derived FROM zanzibar_edge WHERE store_id = %s AND subject_id = k OFFSET 0) e'
     def out(self, subs):
         """With 900 ids in the list PostgreSQL expects each to lead to as much as the average source and reads the WHOLE edge table; one index probe an id, spelled out, cannot."""
@@ -171,7 +185,7 @@ class Overlay:
         return [x for k, x in list(self.bykey.items()) if x is not None and k[1] == t and k[2] == n and k[3] == '']
     # ---- closure rows
     def put(self, rows):
-        by_o, by_s, dirty = self.by_o, self.by_s, self.dirty; self.loaded += len(rows)
+        by_o, by_s, dirty = self.by_o, self.by_s, self.dirty; self.loaded += len(rows); STAT['peak_read'] = max(STAT['peak_read'], self.loaded)
         for s, o, d, n, v in rows:
             at = by_o.get(o)
             if at is None: at = by_o[o] = {}
@@ -207,8 +221,9 @@ class Overlay:
         """Which of ``objs`` have an incoming direct edge now.  A node's reference count is its direct edges in and out, and the write already
         read what the object leads to, so this is arithmetic: asking the table would count edges removed in this call, or read a whole audience."""
         objs = list(dict.fromkeys(objs)); d = self.ids(objs); live = [o for o in objs if d[o] is not None and d[o].reference_count > 0]
-        big = {o for o in live if o not in self.full_s and self.nout.get(o, 0) > BOUND}; self.load_out(o for o in live if o not in big); mine = lambda o: self.by_s.get(o, NOROWS).values()
-        return {o for o in live if d[o].reference_count > (self.store.held(o) + sum(r.d - r.d0 for r in mine(o)) if o in big else sum(r.d for r in mine(o)))}
+        if 'heldread' in SAB: self.load_out(live)
+        ask = [o for o in live if o not in self.full_s]; stored = dict(self.store.held(ask)) if ask else {}; mine = lambda o: self.by_s.get(o, NOROWS).values()        # not read whole (any more): summed by the database, plus what is pending
+        return {o for o in live if d[o].reference_count > (stored[o] + sum(r.d - r.d0 for r in mine(o)) if o in stored else sum(r.d for r in mine(o)))}
     def change(self, s, o, dd, dn, derived=False):
         at = self.by_o.get(o)
         if at is None: at = self.by_o[o] = {}
@@ -233,8 +248,13 @@ class Overlay:
             for i in a: self.nin[i] = self.pin[i]
             for i in b: self.nout[i] = self.pout[i]
             for i, side, n in self.store.sizes(a, b): (self.nout if side else self.nin)[i] += n
-    def ahead(self, o): return self.nin[o] if o in self.nin else len(self.into(o))
-    def behind(self, s): return self.nout[s] if s in self.nout else len(self.outof(s))
+    def ahead(self, o):
+        """How many reach ``o``.  Never by reading them: a count dropped by ``forget`` is taken again."""
+        if o not in self.nin and o not in self.full_o and 'recount' not in SAB: self.sizes([o], ())
+        return self.nin[o] if o in self.nin else len(self.into(o))
+    def behind(self, s):
+        if s not in self.nout and s not in self.full_s and 'recount' not in SAB: self.sizes((), [s])
+        return self.nout[s] if s in self.nout else len(self.outof(s))
     def capped(self, a, d):
         """The fan-out limit, from the two counts: before a side or a pair is read."""
         fan, cap, idx = a * d + a + d, self.idx.max_closure_fanout, self.idx
@@ -265,8 +285,13 @@ class Overlay:
         if derived and all((x := self.byid.get(s)) is not None and x.person for s, _ in pairs): return self.people(pairs, sign)
         self.sizes([s for s, _ in pairs], [o for _, o in pairs]); cap = self.idx.max_closure_fanout if sign > 0 and not self.idx._fanout_cap_suspended.on else 0
         for part, w in self.cut(pairs, lambda p: self.weight(*p)):
-            self.bound(w); self.ready([p for p in part if (x := self.weight(*p)) <= BOUND and not (cap and x > cap + 1)])
-            for s, o in part: self.edge(s, o, sign, derived)
+            self.bound(w)
+            if 'recount' not in SAB: self.sizes([s for s, _ in part], [o for _, o in part])                 # ``bound`` may have forgotten the counts: together again, not one by one
+            planned = [self.weight(*p) for p in part]; self.ready([p for p, x in zip(part, planned) if x <= BOUND and not (cap and x > cap + 1)])
+            for (s, o), was in zip(part, planned):
+                now = self.weight(s, o)
+                if now > was and 'grown' not in SAB: self.bound(now)                                        # an edge before it in this batch has made it larger than it was when the pieces were cut
+                self.edge(s, o, sign, derived)
     def edge(self, s, o, sign, derived):
         if s == o: raise AdmissionRejected(f'subject_id={s} equals object_id={o}: self-referential edge would create a cycle')
         if sign > 0:
@@ -292,11 +317,11 @@ class Overlay:
             s, o, derived = direct
             if sign > 0: self.change(s, o, 1, 1, derived)
             self.count(s, sign); self.count(o, sign)
-    def pages(self, k, side, top):
-        """One side of ``k`` in stretches, ``k`` itself first (one path): asked of the tables, so only with nothing pending on it.  This edge changes no pair of its own two sides."""
+    def stretches(self, k, top):
+        """What ``k`` leads to in stretches, ``k`` itself first (one path): asked of the tables, so only with nothing pending on it.  This edge changes no pair of its own two sides."""
         first, after = [(k, 1)], -1
         while True:
-            got = self.store.page(k, side, after, top); page = [*first, *map(tuple, got)]; first = []
+            got = self.store.page(k, after, top); page = [*first, *map(tuple, got)]; first = []
             if page: yield page
             if len(got) < top: return
             after = got[-1][0]
@@ -306,8 +331,10 @@ class Overlay:
         STAT['wide'] += 1; side = min(self.ahead(s) + 1, 300)
         if sign < 0: self.load_rect([o], [s]); self.ids([s, o]); self.change(s, o, -1, -1)
         self.send(); self.forget()
-        for A in self.pages(s, 0, side):
-            for D in self.pages(o, 1, max(1, BOUND // (2 * side))):
+        ids, paths = self.store.who(s); ids.append(s); paths.append(1)
+        for i in range(0, len(ids), side):
+            A = list(zip(ids[i:i + side], paths[i:i + side]))
+            for D in self.stretches(o, max(1, BOUND // (2 * side))):
                 region = [(a, b, x * y) for a, x in A for b, y in D if (a, b) != (s, o)]; self.bound(len(region)); self.load_rect([b for b, _ in D], [a for a, _ in A]); self.apply(region, sign)
         self.bound(1)
         if sign > 0: self.load_rect([o], [s]); self.ids([s, o]); self.limit(s, o, 1); self.change(s, o, 1, 1, derived)

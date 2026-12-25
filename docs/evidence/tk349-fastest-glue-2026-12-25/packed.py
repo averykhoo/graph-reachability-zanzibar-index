@@ -3,6 +3,7 @@ Two tables, one row per (person, block of 4,096 object ids) and per (object, blo
 counts, as text.  Nothing here is meant to be fast or small: that is the full-size plan's work.
 ``Twin`` writes both forms, answers the glue from the blocks, compares each answer with the rows' and, after every batch, every pair with its counts."""
 import json
+from array import array
 from collections import Counter
 from sqlalchemy import Column, Integer, MetaData, String, Table, Text, delete, insert, select, bindparam as B
 import seam
@@ -45,8 +46,9 @@ class Packed:
             for i, name, t, p in self.con.execute(select(N.id, N.name, N.type, N.predicate).where(N.store_id == self.st, N.id.in_(c), N.type.in_(types), N.predicate.in_(preds))): at[i] = name, t, p
         return [(s, o, *at[o]) for s, o, *_ in got if o in at]
     def sizes(self, objs, subs): return [(i, side, n) for side, ids in ((0, objs), (1, subs)) for i, n in Counter(r[1 - side] for r in (self.out(ids) if side else self.into(ids))).items()]
-    def page(self, k, side, after, top): return sorted((r[side], r[3]) for r in (self.out([k]) if side else self.into([k])) if r[side] > after)[:top]
-    def held(self, k): return sum(r[2] for r in self.out([k]))
+    def page(self, k, after, top): return sorted((r[1], r[3]) for r in self.out([k]) if r[1] > after)[:top]
+    def who(self, k): got = sorted((r[0], r[3]) for r in self.into([k])); return array('q', [a for a, _ in got]), array('q', [n for _, n in got])
+    def held(self, ks): at = Counter({k: 0 for k in ks}); at.update(Counter(r[0] for r in self.out(ks) for _ in range(r[2]))); return list(at.items())
     def write(self, new, changed, dead):
         for T, sh, flip in ((OUT, OBJ, False), (INN, SUB, True)):
             by = {}
@@ -71,4 +73,6 @@ def asked(name):
     def f(self, *a, **k):
         x, y = getattr(Packed, name)(self, *a, **k), getattr(self.rows, name)(*a, **k); assert sorted(map(tuple, x)) == sorted(map(tuple, y)), name; STAT['twin_reads'] += 1; return x
     return f
-for n in ('into', 'out', 'rect', 'reach', 'page'): setattr(Twin, n, asked(n))
+for n in ('into', 'out', 'rect', 'reach', 'page', 'held'): setattr(Twin, n, asked(n))
+def who(self, k): x, y = Packed.who(self, k), self.rows.who(k); assert sorted(zip(*x)) == sorted(zip(*y)), 'who'; STAT['twin_reads'] += 1; return x
+Twin.who = who

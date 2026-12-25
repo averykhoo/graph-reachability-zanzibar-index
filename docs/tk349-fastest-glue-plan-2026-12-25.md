@@ -8,6 +8,7 @@
 > the open question of section 5 (the region walk) is solved; one read of the seam scans the whole edge table on PostgreSQL unless it is written another way; `jit = off` moves from step 6 into step 3.
 > **2026-12-25, later still: an independent check of the prototype found five faults that section 10 had not said.** All five are fixed and measured again: **section 11**, which also corrects sections 3, 5 and 10 where they are marked.
 > No build decision is reversed; steps 3 and 5 each gain things they owe.
+> **2026-12-25, last: a second check found two of those repairs incomplete** (one read still grew with the site, one count was forgotten). Repaired and measured in **section 12**, which also replaces section 11's list of what is not bounded.
 > Labels: **RUN** (executed; by the named report unless it says "here"), **READ** (first-hand in the code at `13ac403`, the head of `wt/glue3`, or in the named file), **REASONED** (argued, not run).
 > Inputs, all read whole: `docs/tk349-changed-subjects-plan-2026-12-24.md` ("the plan"; its section 11 has the timings and the order 3a, step 4, 3b);
 > `docs/tk350-full-size-plan-2026-12-25.md` on branch `wt/scale` ("the full-size plan"; its section 4 states the storage seam); and three independent reports of this session,
@@ -390,3 +391,92 @@ and four more reads in the storage seam, which the full-size plan's packed form 
 On PostgreSQL the probe and the counts use index-only scans on the 1,000-issue store (RUN, `explain`). A count costs about 1 ms per 1,000 to 3,000 pairs of the side, so like the shipped limit it is cheap, not free.
 
 **Not done:** nothing in this section ran at 1,000,000 issues. By reference was not run again at 1,000 issues. The prototype is still not wired into `Store`.
+
+## 12. Two faults left by section 11, and their repair (2026-12-25, later)
+
+A second independent check found that two repairs of section 11 were not complete. Both are confirmed here, and repaired. Everything is **RUN** by this note unless marked. "Before" is the prototype at `0b78709`; both databases, each with its own server or file.
+`limits.py` has three new cases, `pages`, `after` and `climb`; each also runs with its rule broken. Neither fault could give a wrong answer: they cost time and memory.
+
+| # | fault | repair | before | after |
+|---|---|---|---|---|
+| 1 | an edge larger than the buffer bound read the people who reach its subject in stretches ordered by person. No index has (store, object, person) in order, so both databases could walk the pair index of the whole store | `seam.py::Rows.who`: one unordered read of one object's people, kept as two number arrays, 16 bytes a person. **No new index** | SQLite without statistics: 41, 25,041 and 100,041 units of database work with 0, 500,000 and 2,000,000 unrelated pairs | 18, 18 and 18 |
+| 2 | sending the buffer also dropped the counts of the sides, and asking for a dropped count read the whole side | a missing count is counted again, never read (`::Overlay.ahead`, `::behind`), all of one piece in one statement (`::edges`) | a refused grant of a 60,000-person group after one small edge: 60,001 pairs read, 180 to 266 ms on SQLite | 1 pair read, 10 to 22 ms |
+| 3 | the walk up a recursive component had no bound | the bound is asked before each stretch of keys (`glue.py::solve`, `climb`) | bound 100, 3,000 pages below one: 3,000 pairs held | 500 |
+
+**Item 1, figures.** One fixed edge: a group of 300 people joins a group that leads to 200 objects. A unit is 100 steps of SQLite's virtual machine, an exact count and not a time; on PostgreSQL it is CPU ms of the server.
+
+| unrelated pairs | SQLite, no statistics: whole write / reading the people | SQLite, after `ANALYZE` | PostgreSQL, no statistics | PostgreSQL, after `VACUUM ANALYZE` | paged by person, as before: reading the people, in the same four settings |
+|---|---|---|---|---|---|
+| 0 | 48,165 / 18 | 47,260 / 18 | 1,176 / 0 | 1,127 / 2 | 41; 66; 2; 2 |
+| 500,000 | 48,165 / 18 | 48,125 / 18 | 1,199 / 0 | 1,079 / 0 | 25,041; 66; 21; 0 |
+| 2,000,000 | 48,165 / 18 | 48,125 / 18 | 1,258 / 0 | 1,123 / 0 | 100,041; 66; 69; 67 |
+
+The plans, at 2,000,000 pairs (all of them, with buffers: `runs.txt`):
+
+| read | SQLite, both settings | PostgreSQL, no statistics | PostgreSQL, with statistics |
+|---|---|---|---|
+| the people, now | `ix_zanzibar_edge_store_object (store_id=? AND object_id=?)` | bitmap scan of the same index, 6 pages | index scan of the same index, 6 pages; the same plan when asked through a cursor, as the prototype does (seen at 500,000) |
+| the people, before | no statistics: the unique index, `(store_id=? AND subject_id>?)`; with them: the object index and a sort | the unique index, person open, 375 pages | the same, 376 pages |
+| a stretch of the objects (unchanged) | the unique index, `(store_id=? AND subject_id=? AND object_id>?)` | the same index, then a sort of one side, 5 pages | the same index, in order, 4 pages |
+
+- With statistics PostgreSQL chose right at 500,000 pairs and wrong at 2,000,000, so running `ANALYZE` was no cure.
+- The new read does not leave the planner that choice: it has no order to satisfy. It is the same question as `into`, which every write asks. On a table of a few hundred pairs PostgreSQL reads the whole table, as it should.
+- Statistics taken when the store was very different were not tried. They could mislead this read as they could mislead `into` and the shipped code (REASONED).
+- Paging by the row's own id was considered. SQLite's object index holds that id in order, PostgreSQL's does not, so it would need two forms (REASONED). Not built.
+- 299,999 people: `who` keeps 5.0 MB (6.5 at its peak), `into` 54 to 55, on both databases. It is closed before anything is written.
+- Without statistics PostgreSQL sorts one side again for each stretch of objects. That grows with the edge, not with the site.
+
+**Item 2, figures.** A group of 60,000 people is granted on one object. "Several" is small, large, small, large in one write. Most pairs read and held at once, before (the rule broken) and after:
+
+| | bound 2,000 | bound 50,000 (default) |
+|---|---|---|
+| refused (limit 30,000), large edge alone | 0; 0 | 0; 0 |
+| refused, after one small edge, or several | 60,001; **1** | 60,001; **1** |
+| accepted, large edge alone | 1,800; 1,800 | 49,800; 49,800 |
+| accepted, after one small edge, or several | 60,001; **1,800** | 60,001; **49,800** |
+
+The same on PostgreSQL. With 150,000 people and the default limit of 100,000, the check's own script: the refusal went from 150,001 pairs and 86 MB to 1 pair and 0.1 MB or less.
+A refused write after a small edge still sends that edge first (13 to 18 statements against 6 to 8 alone); the caller rolls it back.
+Looking for the same mistake elsewhere found two more, both repaired:
+- **Edges of one batch that make each other larger.** Each was weighed once, before the first was applied. A chain of nine edges at a bound of 100 held 469 pairs; now 100.
+- **"Does anybody still hold this object?"** read everything the object leads to when its count had been dropped or never taken. It is now a sum made by the database (`::held`, one index probe an object). At a bound of 100, a last person leaving an object that leads to 3,000: 3,000 pairs held before, 201 now.
+
+**What it costs: nothing measurable.** All 9 writes and their undos send exactly the statements of section 11's repaired prototype, on both databases and at 1,000 issues.
+CPU after against before, in alternating runs: median 0.97 on SQLite (28 pairs, from 0.72 to 1.22) and 0.96 on PostgreSQL (18 pairs, 0.89 to 1.12); the spread is the noise of a shared machine (REASONED). CPU ms, write; undo, mean of two runs (1,000 issues: one run). PostgreSQL with driver text and the composite foreign keys:
+
+| write | SQLite before | SQLite after | PostgreSQL before | PostgreSQL after |
+|---|---|---|---|---|
+| **300 issues:** new issue | 102; 93 | 87; 84 | 193; 124 | 173; 128 |
+| security level | 20; 23 | 18; 22 | 26; 38 | 26; 39 |
+| widest join | 73; 77 | 69; 74 | 119; 101 | 123; 109 |
+| narrow join | 14; 14 | 14; 14 | 28; 26 | 26; 25 |
+| site join | 85; 87 | 91; 84 | 126; 120 | 116; 112 |
+| **1,000 issues:** new issue | 89; 95 | 109; 71 | not run | not run |
+| security level | 27; 26 | 27; 25 | not run | not run |
+| widest join | 245; 345 | 233; 249 | not run | not run |
+| narrow join | 41; 40 | 36; 39 | not run | not run |
+| site join | 339; 323 | 356; 319 | not run | not run |
+| **Confluence:** site join | 19; 19 | 19; 20 | 39; 37 | 41; 40 |
+| restrict a page | 160; 160 | 152; 160 | 228; 317 | 202; 292 |
+| new page | 21; 21 | 22; 22 | 44; 36 | 41; 34 |
+| page moved | 6; 5 | 6; 6 | 9; 9 | 10; 10 |
+
+**Are the answers still right?** Yes.
+- **Rows:** one digest of all rows equals that of 3a + 3b after each of the 18 steps (300 issues and Confluence), on both databases, at the default bound and at 2,000. The outbox is equal on Jira and shorter on Confluence, as in section 10.
+- **Oracle:** 0 wrong in 565,074 facts of `fuzz.py`, with every accept, refuse and row state equal to c1128f0's. Of these, 382,398 with a buffer bound of 1 to 8 (194 edges were cut into rectangles), 64,938 on PostgreSQL and 55,308 by reference.
+  A second generator added 66,408 oracle facts, 0 wrong, with object wildcards or a fan-out limit of 4. The toy second form agreed on 2,797 reads and 429 batches.
+- **Suites:** hypothesis, Atlassian fixtures and scope fuzz 443 of 443 at a bound of 5; the other nine modules of section 11 177 passed and the same 6 red. Two writers on PostgreSQL clean at 50,000 and 5. `witness.py` green.
+
+**Sabotage of the new rules** (`limits.py`; each red by the figures above, on both databases): `idpage` pages the people by person, `recount` reads instead of counting, `grown` weighs a batch once, `heldread` reads what an object leads to, `climbread` walks up without a bound.
+The fuzz does not see them: they change no answer. As permanent tests in step 3 they must assert pairs held and database work. On SQLite `idpage` shows only without statistics.
+
+**What is not bounded, the full list as known now.** It replaces the list in section 11.
+1. The objects whose answer must still be looked at, about 0.9 KB each, and the outbox rows of the round being read (section 11).
+2. One data cycle; and everyone's answers for one object, when its whole audience must be decided again (section 11).
+3. New: the people on one side of an edge cut into rectangles, 16 bytes each.
+4. In a recursive component, the NAMES of the keys above each waiting key; and the names of stored parents that the write keeps for its cascade. Pairs are bounded there now, names are not (READ).
+5. Pairs read can pass four times the bound by about one stretch (500 at a bound of 100).
+
+**Changes to the seam's list of reads** (sections 10 and 11): `page` serves only "what this leads to"; `who(object)` is new, everybody on one object without order; `held` takes many objects. The full-size plan's packed form must answer them; the toy form does.
+
+**Not done:** nothing ran at 1,000,000 issues, and the 1,000-issue store was timed on SQLite only. By reference was fuzzed but not timed again. `limits.py` cannot see growth in a part of the write that this one world does not use.

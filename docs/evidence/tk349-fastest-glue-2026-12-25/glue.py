@@ -155,11 +155,12 @@ def prefetch(self, ks, keys):
     d = m.keys([(r, t, n, '') for t, r, n in sorted(want)] + stars + [(*s, '') for s in sorted(names)]); idof = lambda xs: [d[r, t, n, ''].id for t, r, n in xs if d[r, t, n, ''] is not None]
     m.residues(idof(k for k in want if k[:2] in tainted)); m.load_in(idof(everyone))
     for who, ops in groups.items(): m.load_rect(idof(ops), [d[k].id for k in [*stars, *((*s, '') for s in who)] if d[k] is not None])      # a rectangle for ANY named scope (correction 6)
+def stretch(): return max(1, min(2000, seam.BOUND))                 # keys whose stored parents are read together
 def cut(self, ks, keys):
     """The keys of one stratum (or of one depth of a component) in pieces that each read at most the bound.  They do not read each other, and the shipped
     loop writes each before it reads the next, so any cut is right.  Named people: names times operands.  Everyone: the operands' sides, counted when there are many."""
     m = ov(self.idx); ks = sorted(ks)
-    for some in pieces(ks, 2000):
+    for some in pieces(ks, stretch()):
         m.bound(); structure(self, m, some); ops = {k: operands(self, k) | {k} for k in some}; every = [k for k in some if keys[k] is None]; size = {}
         if len(every) > FEW:
             at = {x: (x[1], x[0], x[2], '') for k in every for x in ops[k]}; d = m.keys(at.values()); have = {x: d[a].id for x, a in at.items() if d[a] is not None}; m.sizes(have.values(), ()); size = {x: m.ahead(i) for x, i in have.items()}
@@ -283,8 +284,10 @@ def solve(self, sid, scheduled):
         """``above[k]`` for every k of ``ks``: read level by level, everything of one level together."""
         new = [k for k in ks if k not in inputs]
         while new:
-            structure(self, m, new); nxt = set()
-            for k in new: inputs[k] = {o for o in operands(self, k) if o[:2] in members}; nxt |= inputs[k]
+            nxt = set()
+            for some in pieces(new, stretch()) if 'climbread' not in SAB else [new]:      # their stored parents and grants, forgotten again when there are many; only names are kept
+                m.bound(); structure(self, m, some)
+                for k in some: inputs[k] = {o for o in operands(self, k) if o[:2] in members}; nxt |= inputs[k]
             new = sorted(k for k in nxt if k not in inputs)
         for k in ks:
             if k in above: continue
