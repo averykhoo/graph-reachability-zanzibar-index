@@ -13,7 +13,7 @@
 > Differences from section 9. (1) Not split pointwise into `StarsAt` / `SettledAt`: the invariant is `GraphIndex/CascadeScopeLegs.lean::OffScopeOK` (whoever a round leaves out is already right), proved together with the
 > step from the operational chain. (2) `roundScope` is the back-closure over the round's start state, checked, with a fall back to everyone. (3) The shapes and both sabotages of section 9 are in
 > `formal/conformance/test_conformance_tk149_ttu_derived.py`. (4) **"The conformance goldens hold" was wrong**: the state goldens hold, `formal/conformance/derived_arm_multiplicity.json` does not (RUN: all 21 of its 22 rows above 1 fall to 1),
-> because people who did not change are no longer re-evaluated. That golden is not regenerated here. What is still not proved: `formal/CORRESPONDENCE.md` §7.1.
+> because people who did not change are no longer re-evaluated. That golden was regenerated on purpose the same day (`docs/spec-deviations.md`, 2026-12-25). What is still not proved: `formal/CORRESPONDENCE.md` §7.1.
 
 > **Built, 2026-12-24: build order 1 and 2 (the barrier and step 1), on `wt/glue`.** Python only; the Lean stage is open and logged in `formal/CORRESPONDENCE.md` §7.1.
 > Two choices differ from the text below. (1) The names of a key's OWN changed leaf are not limited (section 6 limited every scope): the shipped code never limited them, and

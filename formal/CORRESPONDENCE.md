@@ -596,8 +596,9 @@ The bullet is corrected in place below.
   **Multiplicity moved with it.** A job adds one copy of a derived edge per re-evaluation of its
   subject (§7.2 item 6), and unchanged subjects are no longer re-evaluated, so on every ledger
   corpus the model now holds ONE copy, as Python does (RUN 2026-12-25: 22 rows, all 1).
-  `formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger` is RED until
-  its golden is regenerated; its old floor on stacked rows is replaced by a control store
+  The golden of
+  `formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger` was
+  regenerated for it the same day; its old floor on stacked rows is replaced by a control store
   (`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
 
 * **NEW 2026-12-24 (`TK-349` step 2) - Python reads everything one object needs for all its
