@@ -1,0 +1,90 @@
+N people 100 pages 40 edges 10676
+  new page        3374 st    0.69 s  4357f85d
+  page away       2941 st    0.55 s  d7b3dcfc
+  site join       2562 st    0.57 s  e78a4ee2
+  site leave      2237 st    0.60 s  d7b3dcfc
+  restrict P1    34273 st    7.58 s  326c18fb
+  team join        810 st    0.18 s  b57ac962
+  team leave       696 st    0.26 s  326c18fb
+  lift           40365 st    8.24 s  d7b3dcfc
+now people 300 pages 40 edges 30476
+  new page        9374 st    1.83 s  55ad5441
+  page away       7741 st    1.48 s  6c4980e0
+  site join     328920 st   84.56 s  c0cd172a
+  site leave    328655 st   82.17 s  6c4980e0
+  restrict P1    96873 st   20.39 s  48f002a9
+  team join       9385 st    1.82 s  0fa46880
+  team leave      9303 st    1.88 s  48f002a9
+  lift          118365 st   23.20 s  6c4980e0
+N people 300 pages 40 edges 30476
+  new page        9374 st    2.36 s  55ad5441
+  page away       7741 st    2.30 s  6c4980e0
+  site join       2562 st    0.89 s  c0cd172a
+  site leave      2237 st    0.55 s  6c4980e0
+  restrict P1    96873 st   22.41 s  48f002a9
+  team join        810 st    0.17 s  0fa46880
+  team leave       696 st    0.15 s  48f002a9
+  lift          118365 st   25.56 s  6c4980e0
+RpMAGZ people 300 pages 40 edges 30476
+  new page         372 st    0.12 s  55ad5441
+  page away        551 st    0.17 s  6c4980e0
+  site join       2646 st    1.65 s  c0cd172a
+  site leave      2646 st    1.67 s  6c4980e0
+  restrict P1     1949 st    0.65 s  48f002a9
+  team join       1766 st    0.31 s  0fa46880
+  team leave      1765 st    0.30 s  48f002a9
+  lift            1951 st    0.65 s  6c4980e0
+RpMAGZN people 300 pages 40 edges 30476
+  new page         372 st    0.12 s  55ad5441
+  page away        551 st    0.12 s  6c4980e0
+  site join        903 st    0.21 s  c0cd172a
+  site leave       833 st    0.19 s  6c4980e0
+  restrict P1     1949 st    0.65 s  48f002a9
+  team join        341 st    0.08 s  0fa46880
+  team leave       305 st    0.07 s  48f002a9
+  lift            1951 st    0.64 s  6c4980e0
+KpMAZ people 300 pages 40 edges 30476
+  new page         370 st    0.12 s  55ad5441
+  page away        543 st    0.12 s  6c4980e0
+  site join       3477 st    1.97 s  c0cd172a
+  site leave      3517 st    1.85 s  6c4980e0
+  restrict P1     2148 st    0.71 s  48f002a9
+  team join       1978 st    0.35 s  0fa46880
+  team leave      1989 st    0.35 s  48f002a9
+  lift            2142 st    0.90 s  6c4980e0
+KpMAZN people 300 pages 40 edges 30476
+  new page         370 st    0.12 s  55ad5441
+  page away        543 st    0.12 s  6c4980e0
+  site join       1888 st    0.49 s  c0cd172a
+  site leave      1908 st    0.46 s  6c4980e0
+  restrict P1     2148 st    0.78 s  48f002a9
+  team join        601 st    0.13 s  0fa46880
+  team leave       594 st    0.13 s  48f002a9
+  lift            2142 st    0.75 s  6c4980e0
+RpMAGZ people 100 pages 40 edges 10676
+  new page         372 st    0.10 s  4357f85d
+  page away        551 st    0.10 s  d7b3dcfc
+  site join       2645 st    0.91 s  e78a4ee2
+  site leave      2645 st    0.91 s  d7b3dcfc
+  restrict P1     1938 st    0.42 s  326c18fb
+  team join       1766 st    0.31 s  b57ac962
+  team leave      1765 st    0.30 s  326c18fb
+  lift            1944 st    0.45 s  d7b3dcfc
+RpMAGZN people 100 pages 40 edges 10676
+  new page         372 st    0.10 s  4357f85d
+  page away        551 st    0.10 s  d7b3dcfc
+  site join        903 st    0.22 s  e78a4ee2
+  site leave       833 st    0.20 s  d7b3dcfc
+  restrict P1     1938 st    0.43 s  326c18fb
+  team join        341 st    0.08 s  b57ac962
+  team leave       305 st    0.07 s  326c18fb
+  lift            1944 st    0.44 s  d7b3dcfc
+now people 100 pages 40 edges 10676   (copied by hand from the run's printed output)
+  new page        3374 st    0.93 s  4357f85d
+  page away       2941 st    0.54 s  d7b3dcfc
+  site join     112720 st   25.90 s  e78a4ee2
+  site leave    112455 st   22.83 s  d7b3dcfc
+  restrict P1    34273 st    6.48 s  326c18fb
+  team join       9385 st    1.71 s  b57ac962
+  team leave      9303 st    1.68 s  326c18fb
+  lift           40365 st    7.56 s  d7b3dcfc

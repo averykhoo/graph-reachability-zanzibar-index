@@ -29,6 +29,35 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-25 — `TK-349`: a recursive component is solved inputs first; only a data cycle is cleared
+
+**Spec §1.9 amended in place** (a dated clause). `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc` cleared every
+key below the scheduled ones and derived them all again. It now reads up from the scheduled keys, takes the strongly connected
+parts inputs first, reconciles a key that is on no cycle once and in place, and goes on below it only if it changed. A data cycle
+(`a` parent `b`, `b` parent `a`) is cleared and iterated as before. Same rows, same answers; fewer outbox rows, because a pair that
+does not flip is no longer deleted and written again. What it gives up: the old solve also repaired damage below a scheduled key by
+accident. `audit_fixpoint` finds and `backfill` repairs such damage, as for every other relation. The argument is in the docstring;
+measurements and limits: `docs/tk349-ordered-solve-2026-12-25.md`.
+
+---
+
+## 2026-12-25 — `TK-349`: the Lean model's derived-edge copies fall to one per ledger row
+
+**What moved.** The Lean cascade now re-evaluates only the subjects a round changed, as Python has
+done since 2026-12-24. The model adds one copy of a derived edge per re-evaluation of its subject
+(`formal/CORRESPONDENCE.md` §7.2 item 6), so all 22 rows of the derived-arm ledger
+(`formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger`) now read 1
+on both sides; 21 of them were 2 to 6 on the Lean side. No row appears or vanishes, and Python's
+side, always 1, does not move. **The golden was regenerated on purpose the same day**, after an
+independent check regenerated the same bytes: `formal/conformance/derived_arm_multiplicity.json` changed
+in 21 Lean values and nothing else.
+**The floor on stacked rows is gone** (it could only be 0). Its job, noticing a Lean binary that
+reports every count as 1, is done by
+`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`, whose
+store the model still holds twice.
+
+---
+
 ## 2026-12-24 — a build of the whole index writes one outbox row, and a reader that crosses it is refused
 
 **What changed.** The boolean spec's outbox (§4) has a row for every reachability flip. `src/zanzibar/graphindex/bulk_build.py::bulk_build`
@@ -59,6 +88,8 @@ recognised, so anyone who follows the outbox takes a new copy once after upgradi
 **Limits.** Code that reads the table with its own SQL is not refused; it must stop at a `SNAPSHOT` row itself (`userdocs/how-to/prune-outbox.md`).
 On SQLite, emptying the outbox by hand makes its ids start at 1 again, so a copy from before that is not refused even though the
 rebuild writes its row; `prune_outbox` keeps the head row for this reason. Pins, with the sabotages: `tests/test_outbox_snapshot.py`.
+
+---
 
 ---
 
@@ -105,6 +136,7 @@ mirrors one reconcile per key per stratum with no fixpoint and would build a wro
 `BuildReport.constructor` says `'incremental'`, so the label stays honest. Cost: `build_index` is slower on exactly the
 recursive (Confluence-shaped) stores; an in-memory SCC solve for the bulk path is a later row. The write path is also
 O(downstream region) per scheduled SCC key (adds included); TK-316 decides whether a counting refinement is worth it.
+> **2026-12-25:** no longer: see the entry of that date.
 
 **`bulk_build` refuses a recursive schema (verifier fix, 2026-12-08).** `src/zanzibar/graphindex/bulk_build.py::bulk_build` raises
 `ValueError` when `compiled.sccs` is non-empty, so a direct caller (and `_BulkBackfill.run` through it) cannot build a wrong store

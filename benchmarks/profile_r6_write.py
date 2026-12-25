@@ -327,7 +327,7 @@ def target_cascade(scale, incr):
        absolute throughput is depressed several-fold, so the profiled seconds are
        ratios-only.
     4. **The instrument restores its own subject.** This target monkeypatches
-       `DeltaProcessor.reconcile_subject`; the restore is asserted, not assumed
+       `DeltaProcessor.reconcile_subjects`; the restore is asserted, not assumed
        (`GS-2`'s class of failure — an instrument that mutates what it measures).
 
     ⚠ Scope note, so the number is not over-read: demorgans_law_2 stores NO `T:*`
@@ -347,11 +347,11 @@ def target_cascade(scale, incr):
     print(f'  dataset: {len(tuples):,} raw tuples (bootstrap, unprofiled)')
     print(f'  incremental writes    : {len(extra):,} fresh tuples through run_cascade')
 
-    # Count reconcile_subject calls and their DISTINCT keys — R6-12's measurable
+    # Count reconcile_subjects calls and their DISTINCT keys — R6-12's measurable
     # consequence (an un-deduped _bumped re-reconciles the same key).
     calls = []
     per_cycle = []
-    orig = DeltaProcessor.reconcile_subject
+    orig = DeltaProcessor.reconcile_subjects
 
     def counting(self, object_type, rel, obj_name, *a, **k):
         calls.append((object_type, rel, obj_name))
@@ -368,17 +368,17 @@ def target_cascade(scale, incr):
             per_cycle.append((len(calls), len(set(calls))))
         stage['i'] += 1
 
-    DeltaProcessor.reconcile_subject = counting
+    DeltaProcessor.reconcile_subjects = counting
     ctr.start()
     try:
         nwrites, stats, table = _profile(
             lambda: _cascade_cycles(widx, ruleset, proc, extra, on_cascade))
     finally:
         ctr.stop()
-        DeltaProcessor.reconcile_subject = orig
+        DeltaProcessor.reconcile_subjects = orig
     # (4) the instrument must have put its subject back
-    assert DeltaProcessor.reconcile_subject is orig, \
-        'INSTRUMENT BROKEN: reconcile_subject was not restored'
+    assert DeltaProcessor.reconcile_subjects is orig, \
+        'INSTRUMENT BROKEN: reconcile_subjects was not restored'
 
     rows = _rows(stats)
     wall = max(ct for (_n, _t, ct) in rows.values()) if rows else 0.0
@@ -489,7 +489,7 @@ def target_cascade(scale, incr):
           f'(cProfile ncalls {rcs_raw:,}, halved -- @contextmanager, see _ctxmgr_entries)')
     print(f'  _stored_cache_scope   : {scs_n:,} scopes entered '
           f'(cProfile ncalls {scs_raw:,}, halved)')
-    print(f'  reconcile_subject     : {rec_n:,} calls over {rec_d:,} distinct keys '
+    print(f'  reconcile_subjects    : {rec_n:,} calls over {rec_d:,} distinct keys '
           f'SUMMED PER CASCADE ({rec_n / max(rec_d, 1):,.2f}x intra-run re-reconcile; '
           f'worst single cascade {worst:,} calls)  <- R6-12')
     print('\n' + table)

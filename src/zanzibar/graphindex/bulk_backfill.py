@@ -418,7 +418,7 @@ class _BulkBackfill:
 
     def _incoming_concretes(self, key: NodeKey) -> list[NodeKey]:
         """Concrete reverse-reachable subjects (markers excluded) -- mirrors
-        DeltaProcessor._incoming_concretes over lookup_reverse."""
+        DeltaProcessor's reading of the closure rows."""
         return [a for a in self.reach_in.get(key, ()) if a[3] == '']
 
     def _stored_userset_subjects(self, o_type: str, o_name: str, leaf: str,
@@ -623,7 +623,7 @@ class _BulkBackfill:
 
     def _reconcile_subject_edge(self, o_type: str, rel: str, o_name: str,
                                 s: SubjectKey, plan, ctx: _BulkEvalContext) -> None:
-        """The bare-entity arm of DeltaProcessor._reconcile_subject (step 4): edge iff
+        """The bare-entity arm of DeltaProcessor._record_answers (step 4): edge iff
         expr-true ∧ uncovered; then neg maintenance (star-covered ∧ expr-false), which
         can bump the residue version -- so it is replicated faithfully."""
         should = bool(plan.check_fn(ctx, s))

@@ -27,19 +27,19 @@ number INTO it over restating it.
 
 | quantity | value |
 |---|---|
-| `formal/conformance/` collected | **1291** |
-| `tests/` collected | **6542** |
-| whole-repo suite | **7833** |
-| differential conformance tests | **1205** across **20** files |
+| `formal/conformance/` collected | **1297** |
+| `tests/` collected | **6758** |
+| whole-repo suite | **8055** |
+| differential conformance tests | **1211** across **20** files |
 | gate-tooling conformance tests | **86** across **4** files |
-| audited theorems (`#print axioms` in `Audit.lean`) | **765** |
-| audit identity pin (`audited_theorems.txt`) | **765** |
-| headline definition pin | **329** rows (**316** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **953** (**530** Python + **423** Lean) |
+| audited theorems (`#print axioms` in `Audit.lean`) | **787** |
+| audit identity pin (`audited_theorems.txt`) | **787** |
+| headline definition pin | **340** rows (**327** declarations + ambient) |
+| `CORRESPONDENCE.md` anchors | **1005** (**559** Python + **446** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1291 (=150+1141), `MIN_TESTS_ALL`=6542, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=6758, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
@@ -66,13 +66,13 @@ Per conformance file:
 | `test_conformance_spec.py` | 114 | differential |
 | `test_conformance_leaf_rules.py` | 80 | differential |
 | `test_graphadmission_scope_pin.py` | 71 | differential |
-| `test_conformance_state.py` | 60 | differential |
+| `test_conformance_state.py` | 61 | differential |
 | `test_conformance_graph.py` | 55 | differential |
 | `test_sorry_scan.py` | 44 | tooling |
 | `test_conformance_generated.py` | 40 | differential |
+| `test_conformance_tk149_ttu_derived.py` | 32 | differential |
 | `test_conformance_random.py` | 30 | differential |
 | `test_conformance_bulk_state.py` | 28 | differential |
-| `test_conformance_tk149_ttu_derived.py` | 27 | differential |
 | `test_w4fragment_scope_pin.py` | 27 | tooling |
 | `test_conformance_remove_graph.py` | 25 | differential |
 | `test_conformance_nary_strata.py` | 20 | differential |

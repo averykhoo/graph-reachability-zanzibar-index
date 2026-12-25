@@ -24,6 +24,7 @@ from sqlalchemy import select as _select
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
+from . import core
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import Edge, Node, ResidueRef, Residue
@@ -717,6 +718,43 @@ class WildcardIndex:
         finally:
             self.idx._writing_derived = False
 
+    def _write_people(self, people: list[Node], relation: str, o_type: str, o_name: str,
+                      add: bool) -> bool:
+        """``add_tuple`` or ``remove_tuple`` from each of ``people``, live and different nodes,
+        to one object, written together. False, and nothing done, when the premises do not hold:
+        every subject is a bare concrete that nothing reaches, and neither side's type has
+        crossing middles (``_ensure_entity_middles``). Write them one by one then."""
+        crossable = {t for t, _p in self.schema_info.crossable_shapes}
+        if o_type in crossable or any(n.wildcard != '' or n.predicate != '...'
+                                      or n.type in crossable for n in people):
+            return False
+        for n in people:
+            validate_write_identifiers(n.predicate, n.type, n.name, relation, o_type, o_name)
+        self._assert_derived_exclusivity(relation, o_type)
+        self.idx._lock_store()
+        ids = [persisted_id(n) for n in people]
+        if self.idx._any_reached(ids):
+            return False
+        try:
+            obj = self._resolve(relation, o_type, o_name, 'object', create=add)
+        except KeyError as e:
+            raise AdmissionRejected('Non-existent edge cannot be removed') from e
+        derived = self._derived_write_ctx(relation, o_type)
+        _note_cascade_owed(self, 'add_tuple' if add else 'remove_tuple', derived_write=derived)
+        # A bare concrete has no bridges, and ``_reject_star_self_edge`` /
+        # ``_reject_latent_star_cycle`` need a subject that is, or is reached by, a star.
+        if not add:
+            self.idx._change_edges_from_unreached(ids, persisted_id(obj), -1)
+            self._maybe_remove_bridges(obj)
+            return True
+        self._ensure_bridges(obj)
+        self.idx._writing_derived = derived
+        try:
+            self.idx._change_edges_from_unreached(ids, persisted_id(obj), 1)
+        finally:
+            self.idx._writing_derived = False
+        return True
+
     @own_autoflush(lambda self: self.idx.session)
     def remove_tuple(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
@@ -1016,7 +1054,7 @@ class WildcardIndex:
         SELECT and JSON decode are memoized by ``(o_type, relation, o_name)``. The
         cache holds only immutable snapshots; every call reconstructs fresh mutable
         ``neg``/``upos`` sets, so callers that mutate the returned sets in place
-        (``reconcile_subject``) can never corrupt a cached entry."""
+        (``_record_answers``) can never corrupt a cached entry."""
         cache = self._residue_cache
         if cache is not None:
             hit = cache.get((o_type, relation, o_name))
@@ -1040,6 +1078,28 @@ class WildcardIndex:
         if cache is not None:
             cache[(o_type, relation, o_name)] = (stars, neg_ids, upos_ids)
         return stars, set(neg_ids), set(upos_ids)
+
+    def _residue_states(self, keys: list[tuple[str, str, str]]
+                        ) -> dict[tuple[str, str, str], tuple[frozenset, frozenset, frozenset]]:
+        """``_residue_state`` of many ``(object type, relation, object name)`` at once, in
+        bounded statements. Serves and fills the same per-reconcile cache."""
+        cache = {} if self._residue_cache is None else self._residue_cache
+        cold = [k for k in keys if k not in cache]
+        nodes = self.idx._resolve_nodes([(r, t, n, '') for t, r, n in cold])
+        owner = {persisted_id(node): (node.type, node.predicate, node.name)
+                 for node in nodes.values()}
+        rows = {}
+        ids = sorted(owner)
+        for i in range(0, len(ids), core.IDS_PER_STATEMENT):
+            for row in self.idx.session.exec(
+                    select(Residue).where(Residue.store_id == self.idx.store_id)
+                    .where(col(Residue.object_node_id).in_(ids[i:i + core.IDS_PER_STATEMENT]))).all():
+                rows[owner[row.object_node_id]] = (
+                    frozenset(tuple(s) for s in json.loads(row.stars)),
+                    tuple(json.loads(row.neg)), tuple(json.loads(row.upos)))
+        for k in cold:
+            cache[k] = rows.get(k, (frozenset(), (), ()))
+        return {k: (cache[k][0], frozenset(cache[k][1]), frozenset(cache[k][2])) for k in keys}
 
     def _residue_records_node(self, node_id: int) -> bool:
         """Does any residue in this store depend on ``node_id``? (TK80 admission guard)

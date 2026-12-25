@@ -2,15 +2,17 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
-from typing import Final, Protocol, cast
-from sqlalchemy import (CursorResult, Engine, Integer, String, func, insert, literal,
-                        literal_column, tuple_, update)
+from typing import Final, NoReturn, Protocol, cast
+from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, event, func, insert,
+                        literal, literal_column, select as sa_select, tuple_, update)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.util import identity_key
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlmodel import Session, col, select
 
@@ -21,8 +23,9 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_store_id,
                                validate_write_identifiers,
                                validate_node_identifiers)
-from .invariants import InvariantViolation
-from .models import DeltaOutbox, Edge, IndexEntity, Node, IndexStore
+from .invariants import InvariantViolation, note_edge_flips
+from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
+                     ResidueRef)
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
@@ -51,6 +54,40 @@ class _CacheSentinel(Enum):
 
 _UNCACHED: Final = _CacheSentinel.UNCACHED
 _MISSING: Final = _CacheSentinel.MISSING
+
+
+_FOLLOWS_SAVEPOINTS = 'zanzibar_follows_savepoints'     # ``session.info`` key: listener installed
+_ROW_CLASSES = (Node, Edge, Residue, ResidueRef, IndexEntity, DeltaOutbox)
+
+
+# Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md, note of 2026-12-25 on step 3a.
+def _follow_savepoint_rollbacks(session: Session) -> None:
+    """From now on, when a SAVEPOINT of ``session`` rolls back, forget the values its index
+    objects hold; each is read again when it is next used.
+
+    SQLAlchemy does that by itself only for objects changed through the session. Rows that a
+    plain statement changed or inserted here are not among them: a ``Node`` would keep a
+    ``reference_count`` that was undone, and the next write would store it. On SQLite an
+    object of an undone row would also answer for the new row that gets its id. Called by
+    every write, through ``ReachabilityIndex._lock_store``."""
+    if not session.info.get(_FOLLOWS_SAVEPOINTS):
+        session.info[_FOLLOWS_SAVEPOINTS] = True
+        event.listen(session, 'after_soft_rollback', _forget_undone_values)
+
+
+def _forget_undone_values(session: Session, previous: SessionTransaction) -> None:
+    if previous.parent is not None:         # the root's rollback forgets everything by itself
+        for held in session.identity_map.values():
+            if isinstance(held, _ROW_CLASSES):
+                session.expire(held)
+
+
+# At most this many ids or key parts go into one ``IN`` list (or pair of lists): with the store
+# id and the rest of the statement that stays under 999, SQLite's oldest parameter limit.
+IDS_PER_STATEMENT = 900
+
+# At most about this many closure rows of one batch of edges are held in memory at a time.
+EDGE_ROWS_PER_BATCH = 20_000
 
 
 class _HasRowId(Protocol):
@@ -668,11 +705,10 @@ class ReachabilityIndex:
         this map into ``_emit`` never changes the denormalized endpoint identity."""
         want = [i for i in dict.fromkeys(ids) if i is not None]
         out: dict[int, Node] = {}
-        _CHUNK = 900  # single-column IN: stay under SQLite's 999 bind-param default
-        for start in range(0, len(want), _CHUNK):
+        for start in range(0, len(want), IDS_PER_STATEMENT):
             rows = self.session.exec(
                 select(Node).where(Node.store_id == self.store_id)
-                .where(col(Node.id).in_(want[start:start + _CHUNK]))
+                .where(col(Node.id).in_(want[start:start + IDS_PER_STATEMENT]))
             ).all()
             for n in rows:
                 out[persisted_id(n)] = n
@@ -728,6 +764,7 @@ class ReachabilityIndex:
         key = (txn, self.session.get_nested_transaction())
         if txn is not None and key == self._locked_txn:
             return
+        _follow_savepoint_rollbacks(self.session)
         take_row_write_lock(self.session, *store_lock_statements(self.store_id))
         # Capture AFTER the select: the lock SELECT itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
@@ -898,15 +935,10 @@ class ReachabilityIndex:
                 row = existing.get((from_id, to_id))
                 new = (row.indirect_edge_count if row is not None else 0) + delta
                 if new > MAX_PATH_COUNT:
-                    raise PathCountExceeded(
-                        f'path count bound exceeded: this edge would give closure row '
-                        f'{self._render_node(from_id)} -> {self._render_node(to_id)} '
-                        f'{new} distinct derivation paths, over '
-                        f'the storage limit of {MAX_PATH_COUNT} for store '
-                        f'{self.store_id!r}. The count is exact (removals decrement '
-                        f'it), so it cannot saturate; restructure the grant graph so '
-                        f'fewer parallel paths reach the same pair')
+                    self._raise_path_count(from_id, to_id, new)
 
+        fresh: list[dict] = []
+        dead: list[Edge] = []
         for from_id, to_id, indirect_delta in deltas:
             triple = existing.get((from_id, to_id))
 
@@ -916,16 +948,7 @@ class ReachabilityIndex:
                     continue
                 if not (indirect_delta > 0):
                     raise InvariantViolation('pure-indirect delta for a brand-new edge must be positive')
-                edge = Edge(
-                    store_id=self.store_id,
-                    subject_id=from_id,
-                    object_id=to_id,
-                    direct_edge_count=0,
-                    indirect_edge_count=indirect_delta,
-                    derived=False,  # direct_count == 0 -> never a derived grant
-                )
-                self.session.add(edge)
-                existing[(from_id, to_id)] = edge
+                fresh.append(self._edge_row(from_id, to_id, 0, indirect_delta))
                 self._emit(from_id, to_id, "ADDED", node_map)
                 continue
 
@@ -936,8 +959,7 @@ class ReachabilityIndex:
 
             # If both fall to zero, delete entirely (direct is zero here iff it was).
             if triple.direct_edge_count == 0 and new_indirect == 0:
-                self.session.delete(triple)
-                del existing[(from_id, to_id)]
+                dead.append(triple)
                 self._emit(triple.subject_id, triple.object_id, "REMOVED", node_map)
                 continue
 
@@ -959,6 +981,44 @@ class ReachabilityIndex:
 
             if old_indirect == 0 and new_indirect > 0:
                 self._emit(triple.subject_id, triple.object_id, "ADDED", node_map)
+        self._delete_edges([(persisted_id(e), e.subject_id, e.object_id) for e in dead])
+        self._insert_edges(fresh)
+
+    def _raise_path_count(self, from_id: int, to_id: int, new: int) -> None:
+        raise PathCountExceeded(
+            f'path count bound exceeded: this edge would give closure row '
+            f'{self._render_node(from_id)} -> {self._render_node(to_id)} '
+            f'{new} distinct derivation paths, over '
+            f'the storage limit of {MAX_PATH_COUNT} for store '
+            f'{self.store_id!r}. The count is exact (removals decrement '
+            f'it), so it cannot saturate; restructure the grant graph so '
+            f'fewer parallel paths reach the same pair')
+
+    def _edge_row(self, subject_id: int, object_id: int, direct: int, indirect: int) -> dict:
+        """A new ``Edge`` row for ``_insert_edges``. The derived flag marks a DIRECT edge the
+        processor writes (boolean spec I5), never a pure closure row."""
+        return dict(store_id=self.store_id, subject_id=subject_id, object_id=object_id,
+                    direct_edge_count=direct, indirect_edge_count=indirect,
+                    derived=bool(self._writing_derived and direct > 0))
+
+    def _insert_edges(self, rows: list[dict]) -> None:
+        """Insert new ``Edge`` rows together. The paranoia guard reads a flush of ``Edge``
+        objects by itself; this is not one, so the pairs are reported to it."""
+        if rows:
+            self.session.execute(insert(Edge), rows)
+            note_edge_flips(self.session, self.store_id,
+                            [(r['subject_id'], r['object_id']) for r in rows], was_present=False)
+
+    def _delete_edges(self, rows: list[tuple[int, int, int]]) -> None:
+        """Delete ``Edge`` rows ``(id, subject id, object id)`` together, the mirror of
+        ``_insert_edges``."""
+        for i in range(0, len(rows), IDS_PER_STATEMENT):
+            self.session.execute(
+                delete(Edge).where(col(Edge.id).in_([r[0] for r in rows[i:i + IDS_PER_STATEMENT]]))
+                .execution_options(synchronize_session=False))
+        self._forget_edges(r[0] for r in rows)
+        note_edge_flips(self.session, self.store_id, [(s, o) for _, s, o in rows],
+                        was_present=True)
 
     def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
         """N16 outbox-drain boundary: this is the SOLE driver of ``_emit`` (every
@@ -1389,7 +1449,7 @@ class ReachabilityIndex:
     def resolve_node_ids(self, keys: list[tuple[str, str, str, str]]
                          ) -> dict[tuple[str, str, str, str], int]:
         """Resolve a SET of node identity tuples ``(predicate, type, name, wildcard)``
-        to ids in ONE statement; read-only.
+        to ids, a bounded number per statement; read-only.
 
         A ``check`` resolves several independent identities (subject, object, and
         their wildcard variants) before it can probe an edge; this resolves them with
@@ -1405,35 +1465,48 @@ class ReachabilityIndex:
         non-empty wildcard) does not apply here."""
         # Provenance (moved out of the docstring, TK123 item 14): perf R6-6.
         # Provenance (moved out of the docstring, TK123 item 14): N15.
+        return {key: persisted_id(node) for key, node in self._resolve_nodes(keys).items()}
+
+    def _resolve_nodes(self, keys) -> dict[tuple[str, str, str, str], Node]:
+        """``resolve_node_ids``, with the node rows themselves."""
         cache = self._node_cache
-        out: dict[tuple[str, str, str, str], int] = {}
+        out: dict[tuple[str, str, str, str], Node] = {}
         misses: list[tuple[str, str, str, str]] = []
         for key in dict.fromkeys(keys):     # dedupe (subject and object can coincide)
             if cache is not None:
                 entry = cache.get(key, _UNCACHED)
                 if entry is not _UNCACHED:
                     if entry is not _MISSING:
-                        out[key] = persisted_id(entry)
+                        out[key] = entry
                     continue
             misses.append(key)
-        if not misses:
-            return out
-        rows = self.session.exec(
-            select(Node)
-            .where(Node.store_id == self.store_id)
-            .where(tuple_(col(Node.predicate), col(Node.type),
-                          col(Node.name), col(Node.wildcard)).in_(misses))
-        ).all()
-        found = {(n.predicate, n.type, n.name, n.wildcard): n for n in rows}
-        for key in misses:
-            node = found.get(key)
-            if node is not None:
-                out[key] = persisted_id(node)
-            # negative entries too: same honesty contract as ``cached_concrete_node``
-            # (``node``'s creation choke point overwrites them)
-            if cache is not None:
-                cache[key] = node if node is not None else _MISSING
+        _CHUNK = IDS_PER_STATEMENT // 4                 # four parameters a key
+        for start in range(0, len(misses), _CHUNK):
+            chunk = misses[start:start + _CHUNK]
+            rows = self.session.exec(
+                select(Node)
+                .where(Node.store_id == self.store_id)
+                .where(tuple_(col(Node.predicate), col(Node.type),
+                              col(Node.name), col(Node.wildcard)).in_(chunk))
+            ).all()
+            found = {(n.predicate, n.type, n.name, n.wildcard): n for n in rows}
+            for key in chunk:
+                node = found.get(key)
+                if node is not None:
+                    out[key] = node
+                # negative entries too: same honesty contract as ``cached_concrete_node``
+                # (``node``'s creation choke point overwrites them)
+                if cache is not None:
+                    cache[key] = node if node is not None else _MISSING
         return out
+
+    def _remember_nodes(self, nodes) -> None:
+        """Put rows just read by id into the per-batch cache, so that the writes that follow
+        do not look each of them up by name. No-op when no batch cache is installed."""
+        cache = self._node_cache
+        if cache is not None:
+            for n in nodes:
+                cache.setdefault((n.predicate, n.type, n.name, n.wildcard), n)
 
     def _require_live_nodes(self, *node_ids: int) -> None:
         """Both endpoints must still exist (checked INSIDE the store lock): a stale
@@ -1498,6 +1571,176 @@ class ReachabilityIndex:
         self._require_live_nodes(subject_id, object_id)
         self._add_edge_locked(subject_id, object_id)
 
+    def _any_reached(self, node_ids: Sequence[int]) -> bool:
+        """Whether a closure row ends on any of these nodes."""
+        return any(
+            self.session.exec(
+                select(Edge.id).where(Edge.store_id == self.store_id)
+                .where(col(Edge.object_id).in_(node_ids[i:i + IDS_PER_STATEMENT])).limit(1)
+            ).first() is not None
+            for i in range(0, len(node_ids), IDS_PER_STATEMENT))
+
+    def _paths_below(self, subject_id: int, object_id: int, count: int) -> dict[int, int]:
+        """``{node: path count}`` of everything ``object_id`` reaches, for changing edges to it
+        from ``subject_id`` and others that nothing reaches. Each edge ADDED adds one closure
+        row per entry, so the fan-out cap is asked once, for one edge, before anything is
+        written, and no more rows are loaded than it allows. A removal is never capped."""
+        cap = self.max_closure_fanout if count > 0 else 0
+        refuse = bool(cap) and not self._fanout_cap_suspended.on
+        rows = select(Edge.object_id, Edge.indirect_edge_count).where(
+            Edge.store_id == self.store_id).where(Edge.subject_id == object_id)
+        below = {o: n for o, n in self.session.exec(rows.limit(cap + 1) if refuse else rows)}
+        if cap and len(below) > cap:
+            if refuse:
+                n_anc, n_desc = self._closure_region_counts(subject_id, object_id)
+                self._raise_closure_fanout(n_anc * n_desc + n_anc + n_desc, n_anc, n_desc)
+            _log.warning(
+                'closure fan-out cap exceeded on a replayed row (async apply or '
+                'build_index), materialised anyway: %d closure rows per edge over the limit '
+                'of %d for store %r', len(below), cap, self.store_id)
+        if min(below.values(), default=1) < 1:
+            raise InvariantViolation('a zero-count closure row is stored')
+        return below
+
+    def _change_edges_from_unreached(self, subject_ids: Sequence[int], object_id: int,
+                                     count: int) -> None:
+        """``add_edge_by_id`` (``count`` 1) or ``remove_edge_by_id`` (-1) from each of
+        ``subject_ids`` to ONE object, written together: the same refusals, the same final rows
+        and the same outbox rows as one edge at a time.
+
+        The caller holds the store lock, names each subject once, and has asked
+        ``_any_reached`` about them. So no subject has an ancestor: each edge touches only the
+        subject's own rows on the object and on what the object reaches, no two edges touch the
+        same row, and no edge can close a cycle.
+
+        The fan-out cap is a bound on ONE edge, and stays that: a bound on the sum would refuse
+        a set of edges that is admitted one by one."""
+        # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md section 11 (3a).
+        if count not in (-1, 1):
+            raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
+        below = self._paths_below(subject_ids[0], object_id, count)
+        nodes = self._load_nodes([object_id, *below])
+        size = min(IDS_PER_STATEMENT // 2, max(1, EDGE_ROWS_PER_BATCH // (len(below) + 1)))
+        try:
+            for i in range(0, len(subject_ids), size):
+                self._change_edges_piece(subject_ids[i:i + size], object_id, below, nodes, count)
+        finally:
+            self._outbox_buffer = []            # as in ``_add_direct_edge_unsafe``
+        self._count_edges({object_id: nodes[object_id]}, count * len(subject_ids))
+
+    def _change_edges_piece(self, subject_ids: Sequence[int], object_id: int,
+                            below: dict[int, int], nodes: dict[int, Node], count: int) -> None:
+        """One bounded piece of ``_change_edges_from_unreached``."""
+        subjects = self._load_nodes(subject_ids)
+        for nid in (*subject_ids, object_id):
+            if nid not in subjects and nid not in nodes:
+                raise ValueError(f'node id {nid} no longer exists (concurrent removal?)')
+        nodes = {**nodes, **subjects}
+        stored = self._stored_edges(subject_ids, [object_id, *below])
+        # (target, direct, paths) of one subject, in the order one edge at a time writes them:
+        # the direct edge comes last when it is added, first when it goes
+        own, rest = (object_id, count, count), [(t, 0, n * count) for t, n in below.items()]
+        targets = [*rest, own] if count > 0 else [own, *rest]
+        for s in subject_ids:                           # every refusal before the first write
+            if count < 0 and ((s, object_id) not in stored
+                              or stored[s, object_id].direct_edge_count == 0):
+                self._raise_no_direct_edge(s, object_id)
+            for t, _d, n in targets:
+                new = n + (stored[s, t].indirect_edge_count if (s, t) in stored else 0)
+                if count > 0 and new > MAX_PATH_COUNT:          # a removal only shrinks a count
+                    self._raise_path_count(s, t, new)
+
+        fresh: list[dict] = []
+        dead: list[tuple[int, int, int]] = []
+        kept: dict[tuple[int, int, bool], list[int]] = {}
+        for s in subject_ids:
+            for t, d, n in targets:
+                row = stored.get((s, t))
+                if row is None:
+                    if n < 0:
+                        raise InvariantViolation(f'no closure row to take a path from: {s} -> {t}')
+                    fresh.append(self._edge_row(s, t, d, n))
+                    self._emit(s, t, 'ADDED', nodes)
+                    continue
+                direct, paths = row.direct_edge_count + d, row.indirect_edge_count + n
+                if direct == paths == 0:
+                    dead.append((row.id, s, t))
+                    self._emit(s, t, 'REMOVED', nodes)
+                    continue
+                if not (paths >= direct >= 0 and paths > 0):
+                    raise InvariantViolation(
+                        f'the counts of closure row {s} -> {t} would be {direct} direct edges '
+                        f'and {paths} paths')
+                derived = direct > 0 and (row.derived or bool(self._writing_derived and d > 0))
+                kept.setdefault((d, n, derived), []).append(row.id)
+        self._delete_edges(dead)
+        self._change_edge_counts(kept)
+        self._insert_edges(fresh)
+        self._flush_outbox()
+        self._count_edges(subjects, count)
+
+    def _stored_edges(self, subject_ids: Sequence[int], object_ids: Sequence[int]
+                      ) -> dict[tuple[int, int], Row]:
+        """The ``Edge`` rows between two sets of nodes, as plain rows, not objects."""
+        out: dict[tuple[int, int], Row] = {}
+        size = IDS_PER_STATEMENT // 2
+        for i in range(0, len(subject_ids), size):
+            for j in range(0, len(object_ids), size):
+                for row in self.session.execute(
+                        sa_select(col(Edge.id), col(Edge.subject_id), col(Edge.object_id),
+                                  col(Edge.direct_edge_count), col(Edge.indirect_edge_count),
+                                  col(Edge.derived))
+                        .where(col(Edge.store_id) == self.store_id)
+                        .where(col(Edge.subject_id).in_(subject_ids[i:i + size]))
+                        .where(col(Edge.object_id).in_(object_ids[j:j + size]))):
+                    out[row.subject_id, row.object_id] = row
+        return out
+
+    def _change_edge_counts(self, changes: dict[tuple[int, int, bool], list[int]]) -> None:
+        """``{(direct, paths, derived): edge ids}``: add the two numbers to the counts of these
+        rows and set the flag. One statement per piece of each group."""
+        for (direct, paths, derived), ids in changes.items():
+            for i in range(0, len(ids), IDS_PER_STATEMENT):
+                self.session.execute(
+                    update(Edge).where(col(Edge.id).in_(ids[i:i + IDS_PER_STATEMENT]))
+                    .values(direct_edge_count=Edge.direct_edge_count + direct,
+                            indirect_edge_count=Edge.indirect_edge_count + paths,
+                            derived=derived)
+                    .execution_options(synchronize_session=False))
+            self._forget_edges(ids)
+
+    def _forget_edges(self, ids: Iterable[int]) -> None:
+        """Drop the session's objects of ``Edge`` rows that a statement just changed: a later
+        read would get the object with its old counts, not the row."""
+        for i in ids:
+            held = self.session.identity_map.get(identity_key(Edge, i))
+            if held is not None:
+                self.session.expunge(held)
+
+    def _count_edges(self, nodes: dict[int, Node], count: int) -> None:
+        """``count`` more (or fewer) direct edges on each of ``nodes``: ``reference_count`` of
+        the rows, and of the objects the session holds. An implicit node without an edge goes."""
+        left = []
+        for i, n in nodes.items():
+            if n.reference_count + count < 0:
+                raise InvariantViolation('reference_count would go negative')
+            if n.reference_count + count == 0 and n.implicit:
+                self._evict_node(n)                 # N15: evict before delete
+                self.session.delete(n)
+            else:
+                left.append(i)
+        for i in range(0, len(left), IDS_PER_STATEMENT):
+            self.session.execute(
+                update(Node).where(col(Node.id).in_(left[i:i + IDS_PER_STATEMENT]))
+                .values(reference_count=Node.reference_count + count)
+                .execution_options(synchronize_session=False))
+        for i in left:
+            set_committed_value(nodes[i], 'reference_count', nodes[i].reference_count + count)
+
+    def _raise_no_direct_edge(self, subject_id: int, object_id: int) -> NoReturn:
+        raise AdmissionRejected(
+            f'{subject_id=} has no direct edge to {object_id=}, cannot remove nonexistent edge')
+
     def _remove_edge_locked(self, subject_id: int, object_id: int) -> None:
         """Direct-edge existence check + ref-counted -1 update. Caller holds the
         store lock (same contract as ``_add_edge_locked``)."""
@@ -1521,8 +1764,7 @@ class ReachabilityIndex:
             # (that one is the node-resolution miss; this one is the edge-row miss).
             # Validity parity with the set engine's 'non-existent tuple cannot be
             # removed'.
-            raise AdmissionRejected(
-                f'{subject_id=} has no direct edge to {object_id=}, cannot remove nonexistent edge')
+            self._raise_no_direct_edge(subject_id, object_id)
 
         self._add_direct_edge_unsafe(subject_id, object_id, -1)
 
@@ -1627,6 +1869,25 @@ class ReachabilityIndex:
             return False
 
         return self.check_reachable_by_id(persisted_id(_subject), persisted_id(_object))
+
+    def _closure_rows(self, object_ids: Iterable[int], subject_ids: Iterable[int] | None
+                      ) -> Iterator[tuple[int, int, int]]:
+        """``(object id, subject id, direct count)`` of every closure row on ``object_ids``,
+        from any subject or only from ``subject_ids``. The ids go out in bounded chunks."""
+        objects = sorted(object_ids)
+        subjects = None if subject_ids is None else sorted(subject_ids)
+        n_objects, n_subjects = IDS_PER_STATEMENT // 3, IDS_PER_STATEMENT // 2
+        for i in range(0, len(objects), n_objects):
+            on_these = (select(Edge.object_id, Edge.subject_id, Edge.direct_edge_count)
+                        .where(Edge.store_id == self.store_id)
+                        .where(Edge.indirect_edge_count > 0)
+                        .where(col(Edge.object_id).in_(objects[i:i + n_objects])))
+            if subjects is None:
+                yield from self.session.exec(on_these).all()
+                continue
+            for j in range(0, len(subjects), n_subjects):
+                yield from self.session.exec(on_these.where(
+                    col(Edge.subject_id).in_(subjects[j:j + n_subjects]))).all()
 
     def lookup_reachable(self, subject_id: int) -> set[int]:
         """Ids of every node reachable from node ``subject_id``."""

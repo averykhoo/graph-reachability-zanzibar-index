@@ -238,5 +238,27 @@ def test_reg14_cheap_path_self_heals_a_missing_userset_node():
         g.session.close()
 
 
+@pytest.mark.parametrize('barrier', [True, False])
+def test_reg14_the_barrier_alone_stops_the_escalation(monkeypatch, barrier):
+    """(14, both barriers) The GC guard is BLINDED, as in the original defect, so the userset's
+    node really dies between the two keys of one round. The dead-node barrier of
+    ``DeltaProcessor._reconcile_subjects`` must then clear the second key. SABOTAGE, permanent: with the barrier off as well the
+    round commits and ``doc:y`` keeps the dead id in ``upos``."""
+    monkeypatch.setattr(DeltaProcessor, '_residue_references', lambda self, node_id: False)
+    if not barrier:
+        monkeypatch.setattr(DeltaProcessor, '_residue_records_dead_id', lambda self, *key: False)
+    g = _Harness(REG14_SCHEMA, paranoia=False)
+    try:
+        for raw in REG14_SETUP:
+            g.apply(raw, 'add')
+        dying = g.widx.idx.cached_concrete_node('member', 'group', 'g1').id
+        g.apply(REG14_CHAIN, 'remove')
+        assert g.session.get(Node, dying) is None, 'premise: the blinded guard let the node go'
+        assert g.dangling_residue_ids() == (
+            [] if barrier else [('a', ('doc', 'y'), 'upos', dying)])
+    finally:
+        g.session.close()
+
+
 if __name__ == '__main__':          # pragma: no cover
     pytest.main([__file__, '-q'])

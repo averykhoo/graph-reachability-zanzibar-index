@@ -657,11 +657,7 @@ theorem leaf_probe_bridge {S : Schema} {T : Store} {σ : GraphState}
     mem_edges_storageLeaf_iff hA.wf hA.nodup hA.storeValid h hlk hi hder hO a
   -- a bare-predicate node has no in-edge (the chain's structural fact)
   have hW3d2 : ReachedByW3d2 σ S T :=
-    reachedByW3d2C_toW3d2 (reachedByW3d2E_toC_d h hA.wf hA.ttuDirect hA.nodup hA.ranked
-      hA.matchDecl hA.strat hA.ttuNotLeaf hA.directRestrNotLeaf hA.leafScope
-      hA.computedRefsNotLeaf hA.noBridgedDerived hF.computedOrDirect hF.directArmsBare
-      hF.directArmsConcrete hF.computedOnlyOperands hF.twoStrata hF.wsBare hA.storeValid
-      hF.bareStar hF.ttuStarFree hF.term)
+    reachedByW3d2E_toW3d2_d h hA.wf hF.directArmsBare hF.directArmsConcrete hA.storeValid
   have hnoin : ∀ {k : NodeKey}, k.pred = BARE → ∀ x, (x, k) ∉ σ.edges :=
     fun hk => reachedByW3d2_bareNode_no_inedge_d hA.wf hF.directArmsBare hA.storeValid hW3d2 hk
   -- so every path into a storage-leaf node is ONE edge

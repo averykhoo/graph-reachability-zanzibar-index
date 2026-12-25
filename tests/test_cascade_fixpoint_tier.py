@@ -140,7 +140,7 @@ class Arm:
         self._armed = False
         self._skip_key = skip_key
         self._recon_union = union_from_reconciled
-        o_rec, o_recs = self.proc.reconcile, self.proc.reconcile_subject
+        o_rec, o_recs = self.proc.reconcile, self.proc.reconcile_subjects
         o_check = self.proc._check_cascade_fixpoint
 
         def suppress(key) -> bool:
@@ -160,10 +160,10 @@ class Arm:
                 return False
             return o_rec(object_type, rel, obj_name)
 
-        def w_recs(object_type, rel, obj_name, subject):
+        def w_recs(object_type, rel, obj_name, subjects):
             if suppress((object_type, rel, obj_name)):
                 return False
-            return o_recs(object_type, rel, obj_name, subject)
+            return o_recs(object_type, rel, obj_name, subjects)
 
         def w_check():
             # The tier is the INSTRUMENT. Disarm before it runs, or it suppresses its
@@ -173,7 +173,7 @@ class Arm:
             return o_check()
 
         self.proc.reconcile = w_rec
-        self.proc.reconcile_subject = w_recs
+        self.proc.reconcile_subjects = w_recs
         self.proc._check_cascade_fixpoint = w_check
         if union_from_reconciled:
             self.proc._tier_schedule = lambda keys: None
@@ -295,7 +295,7 @@ def test_the_suppressed_reconcile_makes_the_store_oracle_wrong():
         for raw, op in SETUP:
             assert graph.apply(raw, op)
         proc, state = graph.proc, {'skipped': 0, 'armed': False}
-        o_rec, o_recs = proc.reconcile, proc.reconcile_subject
+        o_rec, o_recs = proc.reconcile, proc.reconcile_subjects
 
         def hit(key):
             if state['armed'] and key == skip_key:
@@ -304,7 +304,7 @@ def test_the_suppressed_reconcile_makes_the_store_oracle_wrong():
             return False
 
         proc.reconcile = lambda ot, r, on: False if hit((ot, r, on)) else o_rec(ot, r, on)
-        proc.reconcile_subject = (
+        proc.reconcile_subjects = (
             lambda ot, r, on, s: False if hit((ot, r, on)) else o_recs(ot, r, on, s))
         state['armed'] = True
         wm = outbox_watermark(graph.session, 'g')

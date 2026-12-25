@@ -84,6 +84,7 @@ from formal.conformance.extractor import (
     lean_graph_state,
     python_graph_state,
 )
+from tests.oracle import t as mk_tuple
 
 
 # Anti-vacuity floor on the number of canonical state rows compared per corpus
@@ -396,51 +397,24 @@ def test_leaf_rows_are_structurally_untainted():
         f"`compute_taint` should be structurally incapable of emitting one.")
 
 
-# Anti-vacuity floors for the derived-arm multiplicity ledger below. Measured
-# 2026-08-09 over all 25 in-fragment corpora (`GRAPH_FRAGMENT` had just grown
-# 23 -> 25 with `reconvergent_diamond` / `reconvergent_derived`; the 2026-07-29
-# measurement of the 23-corpus set was 18/18): **19** derived-arm rows, **19**
-# of them with lean multiplicity > 1. Set AT measured reality (the repo's floor
-# discipline), so losing a single derived-arm comparison is loud. Re-derive from
-# the golden — which `test_derived_arm_multiplicity_ledger` pins equal to the
-# live observation, so this is the live number whenever that test is green:
+# Anti-vacuity floor for the derived-arm multiplicity ledger below: the number of
+# derived-arm rows compared, set AT measured reality (22, 2026-12-25; it was 19 from
+# 2026-08-09), so losing a single comparison is loud. Re-derive it from the golden, which
+# `test_derived_arm_multiplicity_ledger` pins equal to the live observation:
 #   $ZANZIBAR_PY -c "
 #   import json
 #   from formal.conformance.test_conformance_state import _LEDGER_PATH
 #   g = json.loads(_LEDGER_PATH.read_text(encoding='utf-8'))
-#   print(sum(len(v) for v in g.values()),
-#         sum(1 for v in g.values() for lv, _ in v.values() if lv > 1))"
-# ★ SABOTAGE (2026-08-09, at floors 19/19), one per floor, both firing on the
-# ANTI-VACUITY assertion itself (NOT the golden diff, which sits after it and
-# never ran — checked, because a sabotage that trips a different assertion
-# proves nothing about the floor):
-#   * _MIN_LEDGER_ROWS — `_derived_arm_rows` iterating
-#     `sorted(arms["derived"])[1:]` (the selector silently losing comparisons,
-#     the same class as its `if k in lean["edge_counts"]` guard) =>
-#       AssertionError: ANTI-VACUITY: the derived-arm ledger observed 8 row(s)
-#       (8 with lean multiplicity > 1); floors are 19/19. An empty ledger
-#       matches an empty golden and pins nothing.
-#       assert (8 >= 19)
-#   * _MIN_LEDGER_STACKED — clamping the lean side to `min(lean_count, 1)` (the
-#     de-duplicating-emit accident, reproduced Python-side) leaves n_rows at 19,
-#     so the literal output shows the stacked half firing ALONE:
-#       AssertionError: ANTI-VACUITY: the derived-arm ledger observed 19 row(s)
-#       (0 with lean multiplicity > 1); floors are 19/19. ...
-#       assert (19 >= 19 and 0 >= 19)
-# ★ LOWERED 2026-09-05b, _MIN_LEDGER_STACKED 19 -> 18 (deliberate; the only floor
-# edit this file has had). `enumJob2`/`enumJob2D` (`CascadeStrataEnum.lean`) now
-# dedup their `cands` (mirroring `_reconcile`'s id-keyed `candidates` dict), which
-# turns the model's derived-arm stacking from exponential-per-leg into +1 per
-# reconcile of the key. Every one of the 19 rows moved (`two_stratum_cascade`
-# alice->approver 1013 -> 5; the full table is in `history/PROOF_STATUS.md`
-# 2026-09-05b), and exactly one settled at 1 — `double_exclusion` carol->viewer,
-# 4 -> 1, reconciled once with want=true — so the live stacked count is 18. The
-# un-updated run was the control; its literal output:
-#       AssertionError: ANTI-VACUITY: the derived-arm ledger observed 19 row(s)
-#       (18 with lean multiplicity > 1); floors are 19/19. An empty ledger
-#       matches an empty golden and pins nothing.
-_MIN_LEDGER_ROWS = 19
-_MIN_LEDGER_STACKED = 18
+#   print(sum(len(v) for v in g.values()))"
+# SABOTAGE (2026-12-25): `_derived_arm_rows` iterating `sorted(arms["derived"])[1:]` =>
+#   AssertionError: ANTI-VACUITY: the derived-arm ledger observed 9 row(s); the floor is 22.
+#
+# RETIRED 2026-12-25 (`TK-349`, deliberate): a second floor, `_MIN_LEDGER_STACKED = 18`, on
+# the rows whose lean multiplicity is above 1. It guarded against a zcli that clamps every
+# count to 1. The model now re-evaluates only the subjects a round changed, so NO corpus
+# stacks (0 of 22 rows) and the floor could only be 0, which guards nothing. The job moved to
+# `test_edge_counts_channel_is_not_clamped`, whose store still stacks by construction.
+_MIN_LEDGER_ROWS = 22
 
 
 def _n_rows(state) -> int:
@@ -520,13 +494,49 @@ def _derived_arm_rows(lean, py, tainted) -> dict:
             for k in sorted(arms["derived"]) if k in lean["edge_counts"]}
 
 
+def test_edge_counts_channel_is_not_clamped():
+    """The CONTROL of the ledger below: a derived edge the model holds twice arrives as 2.
+
+    Two writes about bob on `a or (b but not c)` re-evaluate him twice, and the model adds a
+    copy each time (`CORRESPONDENCE.md` section 7.2 item 6); Python writes by presence diff and
+    holds 1. Every ledger corpus reads 1 on both sides since 2026-12-25, so without this store a
+    zcli that lost the counts would match the golden. (The untainted arm has its own such
+    case: `nary_union` compares 3 with 3.)
+
+    If this turns into 1, either the channel is clamped or the model gained the presence
+    diff; in the second case item 6 is closed, and P3 can compare both arms exactly.
+
+    Sabotage 2026-12-25, literal:
+      * `Cli.lean::edgeCountsJson` emitting `min p.2 1` => `assert [1, 1] == [2, 1]` here, and
+        `test_state_leangraph_vs_pythongraph[nary_union]` red (`lean=1 python=3`). The ledger
+        itself cannot see it: all its rows are 1 anyway.
+    """
+    try:
+        runner.zcli_path()
+    except runner.ZcliUnavailable:
+        pytest.skip("zcli not built (run `lake build zcli` in formal/lean)")
+    schema = """model
+  schema 1.1
+type user
+type doc
+  relations
+    define a: [user]
+    define b: [user]
+    define c: [user]
+    define access: a or (b but not c)
+"""
+    bob = [mk_tuple('...', 'user', 'bob', rel, 'doc', 'd1') for rel in ('a', 'b')]
+    edge = (('user', 'bob', '...', ''), ('doc', 'd1', 'access', ''))
+    assert [state(schema, bob)["edge_counts"][edge]
+            for state in (lean_graph_state, python_graph_state)] == [2, 1]
+
+
 def test_derived_arm_multiplicity_ledger():
     """The one quantity projection P3 still drops is PINNED, not invisible.
 
     P3 used to compare edges as sets on both sides, so the model's derived-edge
-    multiplicity — which compounds per cascade leg because `admitEdge` never
-    rejects a present edge and `edgeHolders` re-enumerates every existing copy —
-    was structurally unobservable (`CORRESPONDENCE.md` §7.2, filed UNADJUDICATED
+    multiplicity — one copy per re-evaluation of the subject with a true answer,
+    because `admitEdge` never rejects a present edge — was structurally unobservable (`CORRESPONDENCE.md` §7.2, filed UNADJUDICATED
     2026-07-28). The untainted arm is now compared exactly by
     `test_state_leangraph_vs_pythongraph`; this ledger is what closes the rest of
     the hole, by turning the remaining artifact into a golden that any change in
@@ -543,18 +553,17 @@ def test_derived_arm_multiplicity_ledger():
       opened in the first place.
 
     Measured 2026-07-29 when the ledger was created, over the 23 corpora then in
-    the fragment: 18 derived-arm edges, Python all 1, Lean 4 … 1013. **Since
-    2026-09-05b the stacking is linear, not exponential**: `enumJob2`/`enumJob2D`
-    dedup their candidate list (`CascadeStrataEnum.lean`), so `edgeHolders`'
-    re-enumeration of every existing copy no longer feeds the next reconcile —
-    the model adds ONE copy per reconcile of the key with `want = true`. The
-    golden was regenerated that day (19 rows moved, Lean now 1 … 6) and
-    `_MIN_LEDGER_STACKED` lowered 19 -> 18 (comment above the floors).
+    the fragment: 18 derived-arm edges, Python all 1, Lean 4 … 1013. On 2026-09-05b
+    `enumJob2`/`enumJob2D` began to dedup their candidate list
+    (`CascadeStrataEnum.lean`), so the growth became one copy per reconcile of the
+    key (Lean 1 … 6). **Since 2026-12-25 (`TK-349`) a job re-evaluates only the
+    subjects its round changed**, so a write about somebody else adds no copy, and
+    all 22 rows are 1 on both sides. That no row stacks is a fact about these
+    corpora, not a proof that the model cannot: see the control test above.
 
     SABOTAGE EVIDENCE (docs/sabotage-procedure.md; run 2026-07-29 on the
-    23-corpus fragment, when the anti-vacuity floors were 18/18 — the two
-    floor-sabotage literals below read accordingly; the floors' own comment
-    above carries the 2026-08-09 re-run at 19/19), literal observed output:
+    23-corpus fragment, when there were two floors, 18/18; the floor's own comment
+    above carries the 2026-12-25 run), literal observed output:
       * one golden value `13 -> 12` =>
         `[boolean_exclusion] user:alice#.../ -> doc:d1#viewer/: golden=[12, 1]
          observed=[13, 1]`
@@ -586,12 +595,9 @@ def test_derived_arm_multiplicity_ledger():
 
     # ANTI-VACUITY: an all-empty ledger compares equal to an all-empty golden.
     n_rows = sum(len(v) for v in observed.values())
-    n_stacked = sum(1 for v in observed.values() for lv, _ in v.values() if lv > 1)
-    assert n_rows >= _MIN_LEDGER_ROWS and n_stacked >= _MIN_LEDGER_STACKED, (
-        f"ANTI-VACUITY: the derived-arm ledger observed {n_rows} row(s) "
-        f"({n_stacked} with lean multiplicity > 1); floors are "
-        f"{_MIN_LEDGER_ROWS}/{_MIN_LEDGER_STACKED}. An empty ledger matches an "
-        f"empty golden and pins nothing.")
+    assert n_rows >= _MIN_LEDGER_ROWS, (
+        f"ANTI-VACUITY: the derived-arm ledger observed {n_rows} row(s); the floor is "
+        f"{_MIN_LEDGER_ROWS}. An empty ledger matches an empty golden and pins nothing.")
 
     # The property that makes the Python half of P3 inert. Not a golden value —
     # a claim about `_reconcile_subject`, checked directly.

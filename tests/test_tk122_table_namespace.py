@@ -37,6 +37,11 @@ index numbers its names in `zanzibar_index_entity`, under `zanzibar_index_genera
     S6 un-prefix IndexGeneration's __tablename__     -> 2 failed, 5 passed
        (test_the_library_declares_exactly_sixteen_tables,
         test_every_table_and_named_constraint_is_prefixed: "AssertionError: index_generation")
+
+2026-12-25 (TK-353): the edge table's two keys to the node table are the first NAMED foreign keys. Observed:
+
+    S7 un-prefix 'zanzibar_edge_store_subject_fkey'  -> test_every_table_and_named_constraint_is_prefixed:
+       "AssertionError: ('zanzibar_edge', 'edge_store_subject_fkey')"
 """
 import inspect
 import os
@@ -45,6 +50,7 @@ import sys
 import textwrap
 
 import pytest
+from sqlalchemy import ForeignKeyConstraint
 from sqlmodel import SQLModel, UniqueConstraint
 
 import zanzibar.bitmapengine.models as bm_models
@@ -78,10 +84,10 @@ def test_the_library_declares_exactly_sixteen_tables():
 def test_every_table_and_named_constraint_is_prefixed():
     for t in _library_tables():
         assert t.name.startswith(PREFIX), t.name
-        # PK/FK constraints are unnamed (the database names them); every NAMED one is a
-        # UniqueConstraint, and those names are global per schema on PostgreSQL.
+        # A PK, and a FK of one column, is unnamed (the database names it). A UniqueConstraint
+        # always has a name, global per schema on PostgreSQL; a FK is checked when it has one.
         for c in t.constraints:
-            if isinstance(c, UniqueConstraint):
+            if isinstance(c, UniqueConstraint) or (isinstance(c, ForeignKeyConstraint) and c.name):
                 assert str(c.name).startswith(PREFIX), (t.name, c.name)
         for ix in t.indexes:
             assert ix.name.startswith("ix_" + PREFIX), (t.name, ix.name)

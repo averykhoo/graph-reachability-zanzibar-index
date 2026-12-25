@@ -78,7 +78,7 @@ mutant's anchor was asserted to match exactly once before applying it.
 """
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlmodel import Session, func, select
 
 from tests import oracle as O
@@ -437,7 +437,11 @@ def test_region_counts_are_scoped_to_the_store(tmp_path):
         session.flush()
         g = session.exec(select(Node).where(Node.name == 'g')).one().id
         a = session.exec(select(Node).where(Node.name == 'a')).one().id
-        # a foreign store's row that happens to name the same node ids
+        # A foreign store's row that names the same node ids. The edge table's keys forbid it on a
+        # server since 2026-12-25, not in a database made before that: drop them (rolled back below).
+        if not core.is_sqlite(session):
+            for key in ('zanzibar_edge_store_subject_fkey', 'zanzibar_edge_store_object_fkey'):
+                session.execute(text(f'ALTER TABLE zanzibar_edge DROP CONSTRAINT {key}'))
         session.add(Edge(store_id='other', subject_id=a, object_id=g,
                          direct_edge_count=1, indirect_edge_count=1))
         session.flush()

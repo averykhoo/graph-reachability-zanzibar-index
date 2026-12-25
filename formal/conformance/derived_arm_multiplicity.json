@@ -1,43 +1,43 @@
 {
   "boolean_exclusion": {
     "user:alice#.../ -> doc:d1#viewer/": [
-      3,
+      1,
       1
     ]
   },
   "boolean_intersection": {
     "user:alice#.../ -> doc:d1#viewer/": [
-      2,
+      1,
       1
     ]
   },
   "boolean_star_exclusion": {},
   "cross_stratum_resettle": {
     "user:dave#.../ -> doc:d1#v/": [
-      2,
+      1,
       1
     ]
   },
   "deep_grid": {},
   "demorgans": {
     "user:alice#.../ -> doc:d1#lhs/": [
-      4,
+      1,
       1
     ],
     "user:alice#.../ -> doc:d1#rhs/": [
-      4,
+      1,
       1
     ]
   },
   "direct_arm_exclusion": {
     "user:alice#.../ -> doc:d1#approver/": [
-      4,
+      1,
       1
     ]
   },
   "double_exclusion": {
     "user:alice#.../ -> doc:d1#viewer/": [
-      6,
+      1,
       1
     ],
     "user:carol#.../ -> doc:d1#viewer/": [
@@ -48,42 +48,42 @@
   "group_userset": {},
   "nary_intersection": {
     "user:alice#.../ -> doc:d1#all_of/": [
-      5,
+      1,
       1
     ]
   },
   "nary_union": {},
   "nary_union_derived4": {
     "user:ua#.../ -> doc:d1#any_of4/": [
-      6,
+      1,
       1
     ],
     "user:ub#.../ -> doc:d1#any_of4/": [
-      5,
+      1,
       1
     ],
     "user:uc#.../ -> doc:d1#any_of4/": [
-      4,
+      1,
       1
     ],
     "user:us#.../ -> doc:d1#any_of4/": [
-      3,
+      1,
       1
     ],
     "user:us#.../ -> doc:d1#safe/": [
-      3,
+      1,
       1
     ]
   },
   "nested_boolean": {
     "user:alice#.../ -> doc:d1#viewer/": [
-      4,
+      1,
       1
     ]
   },
   "reconvergent_derived": {
     "user:alice#.../ -> doc:d1#viewer/": [
-      3,
+      1,
       1
     ]
   },
@@ -91,17 +91,17 @@
   "residue_rich": {},
   "selfrel_cross_object": {
     "user:alice#.../ -> doc:1#nb/": [
-      2,
+      1,
       1
     ]
   },
   "selfrel_cross_object_no_admin_restriction": {
     "user:alice#.../ -> doc:1#nb/": [
-      2,
+      1,
       1
     ],
     "user:alice#.../ -> doc:2#nb/": [
-      2,
+      1,
       1
     ]
   },
@@ -112,15 +112,15 @@
   "ttu": {},
   "two_stratum_cascade": {
     "user:alice#.../ -> doc:d1#approver/": [
-      5,
+      1,
       1
     ],
     "user:alice#.../ -> doc:d1#viewer/": [
-      4,
+      1,
       1
     ],
     "user:bob#.../ -> doc:d1#viewer/": [
-      3,
+      1,
       1
     ]
   },

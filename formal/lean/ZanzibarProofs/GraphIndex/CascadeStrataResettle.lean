@@ -352,19 +352,13 @@ theorem reconcileKeyDR_edge_char {S : Schema} (T : Store) (dt on R : String) (e 
 
 /-! ## The routed residue write is read-inert at other keys -/
 
-/-- The row the ROUTED residue recompute writes at its own key — the three routed
-    filters, evaluated at the pass-start state. -/
+/-- The row the ROUTED residue step writes at its own key: `GraphState.residueRowR`,
+    evaluated at the pass-start state. -/
 theorem reconcileResidueKeyR_residue_self (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).residue
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).residue
         (objNode ⟨dt, on⟩ R) R =
-      some ⟨shapes.filter (fun sh => σ.coveredFnR T dt on R e sh),
-            negCands.filter (fun c =>
-              (shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape
-                && !(σ.checkFnR T c dt on R e)),
-            uposCands.filter (fun c =>
-              !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape)
-                && σ.checkFnR T c dt on R e)⟩ := by
+      some (σ.residueRowR T dt on R e shapes negCands uposCands sc) := by
   unfold GraphState.reconcileResidueKeyR
   rw [putResidue_residue, if_pos ⟨rfl, rfl⟩]
 
@@ -373,12 +367,12 @@ theorem reconcileResidueKeyR_residue_self (σ : GraphState) (T : Store) (dt on R
     `(node, relation)` pair. -/
 theorem check_reconcileResidueKeyR_other {σ : GraphState} {S : Schema} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (negCands uposCands : List SubjectRef) (hσS : σ.schema = S)
+    (negCands uposCands : List SubjectRef) (sc : Scope) (hσS : σ.schema = S)
     (q : Query)
     (hne : ¬(objNode q.object q.relation = objNode ⟨dt, on⟩ R ∧ q.relation = R)) :
-    GraphModel.check (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands) q
+    GraphModel.check (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc) q
       = GraphModel.check σ q := by
-  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands with hσr
+  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc with hσr
   have hE : σr.edges = σ.edges := by rw [hσr]; rfl
   have hN : σr.nodes = σ.nodes := by rw [hσr]; rfl
   have hSc : σr.schema = σ.schema := by rw [hσr]; rfl
@@ -406,12 +400,12 @@ theorem check_reconcileResidueKeyR_other {σ : GraphState} {S : Schema} (T : Sto
 /-- **Pass-level routed edge exactness** (`reconcileStarsKeyDR_edge_char`): after one
     full-object ROUTED diffing pass, a subject's derived edge at the key is present
     iff it is a candidate whose ROUTED guard holds at the PASS-START state —
-    `checkFnR` true and its shape not in the freshly-recomputed routed `stars` row —
+    `checkFnR` true and its shape not in the `stars` of the row the pass wrote —
     or a non-candidate whose edge predates the pass. The stratum-2 wholesale
     re-settle, as a theorem. -/
 theorem reconcileStarsKeyDR_edge_char {S : Schema} {σ : GraphState} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope)
     (hσS : σ.schema = S) (hRne : R ≠ BARE) (honStar : on ≠ STAR)
     (hder : isDerived S (dt, R) = true) (hco : ComputedOnly e)
     (hrne : ∀ r' ∈ computedRefs e, r' ≠ R)
@@ -420,13 +414,13 @@ theorem reconcileStarsKeyDR_edge_char {S : Schema} {σ : GraphState} (T : Store)
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (s : SubjectRef) :
     ((subjNode s, objNode ⟨dt, on⟩ R)
-        ∈ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).edges
+        ∈ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges
       ↔ ((s ∈ cands ∧ (σ.checkFnR T s dt on R e
-            && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains
+            && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
                   s.shape)) = true) ∨
          (s ∉ cands ∧ (subjNode s, objNode ⟨dt, on⟩ R) ∈ σ.edges))) := by
   unfold GraphState.reconcileStarsKeyDR
-  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands with hσr
+  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc with hσr
   have hedges : σr.edges = σ.edges := by rw [hσr]; rfl
   have hnodes : σr.nodes = σ.nodes := by rw [hσr]; rfl
   have hσrS : σr.schema = S := by
@@ -445,7 +439,7 @@ theorem reconcileStarsKeyDR_edge_char {S : Schema} {σ : GraphState} (T : Store)
   -- the fold-invariant routed guard, evaluated at the ORIGINAL σ
   have hg : ∀ c ∈ cands, σr.wantEdgeR T dt on R e c
       = (σ.checkFnR T c dt on R e
-          && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains
+          && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
                 c.shape)) := by
     intro c _
     unfold GraphState.wantEdgeR
@@ -456,17 +450,18 @@ theorem reconcileStarsKeyDR_edge_char {S : Schema} {σ : GraphState} (T : Store)
       show GraphModel.graphRecR σr c dt on r' = GraphModel.graphRecR σ c dt on r'
       unfold GraphModel.graphRecR
       rw [hσr]
-      exact check_reconcileResidueKeyR_other T dt on R e shapes negCands uposCands hσS
+      exact check_reconcileResidueKeyR_other T dt on R e shapes negCands uposCands sc hσS
         ⟨c, r', ⟨dt, on⟩⟩ (fun h => hrne r' hr' h.2)
     have hcovr : σr.coveredAt (objNode ⟨dt, on⟩ R) R c.shape
-        = (shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape := by
+        = (σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
+            c.shape := by
       unfold GraphState.coveredAt
       rw [hσr, reconcileResidueKeyR_residue_self]
       rfl
     rw [hchkr, hcovr]
   have hchar := reconcileKeyDR_edge_char (S := S) T dt on R e hRne honStar hder hco hrne
     (fun c => σ.checkFnR T c dt on R e
-      && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape))
+      && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains c.shape))
     cands σr hσrS hcb hRnsr hclr hg s
   rw [hchar, hedges]
 
@@ -561,7 +556,7 @@ theorem reconcileJobsLR_key_edge_sem {S : Schema} {T : Store} {σ0 : GraphState}
     · exact Or.inl hsem
     · by_cases hkm : j.keyMatch dt on R
       · -- the pass targets the key: the routed char at pass start + the bridge
-        obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+        obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
         obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjv1
         obtain ⟨h1, h2, h3⟩ := hkm
         have h1' : dt = jdt := h1.symm
@@ -571,14 +566,14 @@ theorem reconcileJobsLR_key_edge_sem {S : Schema} {T : Store} {σ0 : GraphState}
         simp only at hlke hcb hcS
         have hje : e = je := Option.some.inj (hlk.symm.trans hlke)
         subst hje
-        have happlyedges : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σ).edges
-            = (σ.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges := by
+        have happlyedges : ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σ).edges
+            = (σ.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju jsc).edges := by
           unfold W3cJob.applyLoggedR
           rw [pushDelta_edges]
           rfl
         rw [happlyedges] at hmem
         have hchar := reconcileStarsKeyDR_edge_char (S := S) T dt on R e (wildcardShapes S)
-          jc jn ju hσS hRne hon hder hco hrne hcb hRns hsh.closed s
+          jc jn ju jsc hσS hRne hon hder hco hrne hcb hRns hsh.closed s
         rcases hchar.mp hmem with ⟨hcands, hguard⟩ | ⟨_, hold⟩
         · rw [Bool.and_eq_true] at hguard
           have hchk := hguard.1
@@ -611,256 +606,6 @@ round 2 with coverage baseline MID. The key's derived operand keys must be
 settled+complete at the batch start and untargeted THROUGHOUT the batch (round 1:
 the shape-analysis derives it; round 2: the stratum fence). -/
 
-theorem settledComplete_jobsLR_targeted {S : Schema} {T : Store} {σ σ0 : GraphState}
-    {jobs : List W3cJob}
-    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S) (hR : RewriteRanked S)
-    (hSV : StoreValidRules S T) (hBS : BareStarStore T) (hTS : TtuStarFree S T)
-    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
-    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
-    (hcr : ComputedRefsNotLeaf S)
-    (hNBD : NoBridgedDerived S)
-    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ComputedOnly e)
-    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
-    (h0 : ReachedByRulesAdmitted σ0 S T) (hsh : UntaintedShadow S σ σ0)
-    (hσS : σ.schema = S)
-    (hjv : ∀ j ∈ jobs, W3cJobValid S j)
-    {dt on R : String} {e : Expr}
-    (hcovg : ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCoverage S T σ j)
-    (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
-    (hon : on ≠ STAR)
-    (hLU2e : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ∀ e', S.lookup (dt, r') = some e' →
-        ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
-    (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
-    (htb : ∀ a b, (a, b) ∈ σ.edges → b.pred ≠ BARE)
-    (hsbOps : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ∀ x, (x, objNode ⟨dt, on⟩ r') ∈ σ.edges → x.pred = BARE)
-    (hopsS : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r')
-    (hjsOps : ∀ j ∈ jobs, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ¬ j.keyMatch dt on r')
-    (htgt : ∃ j ∈ jobs, j.keyMatch dt on R) :
-    SettledKey S T (reconcileJobsLR S T σ jobs) dt on R ∧
-    CompleteKey S T (reconcileJobsLR S T σ jobs) dt on R := by
-  have hco := hCO _ _ _ hlk hder
-  have hrne := computedRefs_ne_self hlk hder hLU2e
-  -- split at the LAST targeting job
-  obtain ⟨pre, j, post, hsplit, hkm, hpostn⟩ := exists_last_targeting jobs htgt
-  have hjmem : j ∈ jobs := hsplit ▸ List.mem_append_right _ List.mem_cons_self
-  have hjvpre : ∀ j' ∈ pre, W3cJobValid S j' :=
-    fun j' hj' => hjv j' (hsplit ▸ List.mem_append_left _ hj')
-  have hjvpost : ∀ j' ∈ post, W3cJobValid S j' :=
-    fun j' hj' => hjv j' (hsplit ▸ List.mem_append_right _ (List.mem_cons_of_mem _ hj'))
-  have hjsOpsPre : ∀ j' ∈ pre, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ¬ j'.keyMatch dt on r' :=
-    fun j' hj' => hjsOps j' (hsplit ▸ List.mem_append_left _ hj')
-  obtain ⟨hcovE, hcovC, hcovN, hcovU⟩ := hcovg j hjmem hkm
-  have hjvj := hjv j hjmem
-  obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
-  obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjvj
-  obtain ⟨h1, h2, h3⟩ := hkm
-  have h1' : dt = jdt := h1.symm
-  have h2' : on = jon := h2.symm
-  have h3' : R = jR := h3.symm
-  subst h1'; subst h2'; subst h3'
-  simp only at hlke hcb hcS hnegS huP huS hRneJ hcovE hcovC hcovN hcovU
-  have hje : e = je := Option.some.inj (hlk.symm.trans hlke)
-  subst hje
-  have hRne : R ≠ BARE := hRneJ
-  -- the prefix state and its facts
-  set σpre := reconcileJobsLR S T σ pre with hσpre_def
-  have hshpre : UntaintedShadow S σpre σ0 :=
-    untaintedShadow_reconcileJobsLR pre σ σ0 hsh (reachedByRules_of_admitted h0)
-      hSV hNK hCO hjvpre
-  have hσpreS : σpre.schema = S := by
-    rw [hσpre_def, reconcileJobsLR_schema]
-    exact hσS
-  have hRnspre : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σpre.edges :=
-    reconcileJobsLR_Rnode_not_source hRne hjvpre hRns
-  have htbpre : ∀ a b, (a, b) ∈ σpre.edges → b.pred ≠ BARE :=
-    reconcileJobsLR_target_ne_bare hjvpre htb
-  have hsbOpspre : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ∀ x, (x, objNode ⟨dt, on⟩ r') ∈ σpre.edges → x.pred = BARE :=
-    fun r' hr' hd' => reconcileJobsLR_source_bare hjvpre (hsbOps r' hr' hd')
-  have hopsB : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      SettledKey S T σpre dt on r' ∧ CompleteKey S T σpre dt on r' ∧
-      (∀ u, NReaches σpre.edges u (objNode ⟨dt, on⟩ r') →
-        (u, objNode ⟨dt, on⟩ r') ∈ σpre.edges) := by
-    intro r' hr' hd'
-    obtain ⟨hset, hcomp⟩ := hopsS r' hr' hd'
-    have hnot : ∀ j' ∈ pre, ¬ j'.keyMatch dt on r' :=
-      fun j' hj' => hjsOpsPre j' hj' r' hr' hd'
-    refine ⟨settledKey_jobsLR_untargeted hjvpre hnot hon hset,
-      completeKey_jobsLR_untargeted hjvpre hnot hon hcomp, ?_⟩
-    intro u hu
-    refine nreaches_collapse_of_source_notarget ?_ hu
-    intro x hxv y hxy
-    exact htbpre y x hxy (hsbOpspre r' hr' hd' x hxv)
-  -- the mid-batch STRATUM-STAGED bridge at the last targeting job's pass start
-  have hbridge : ∀ (x : SubjectRef), (x.name = STAR → x.predicate = BARE) →
-      σpre.checkFnR T x dt on R e = sem S T ⟨x, R, ⟨dt, on⟩⟩ :=
-    fun x hx => checkFnR_eq_sem_settled hWF hTT hNK hR hSV hBS hTS hMatch hStrat
-      hterm hCO hWSbare hcr h0 hshpre hσpreS hlk hder hco hLU2e hopsB hx hon
-  have hcovsem : ∀ sh ∈ declaredWildcardShapes S,
-      σpre.coveredFnR T dt on R e sh = sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ :=
-    fun sh hws => hbridge (starSubj sh) (fun _ => hWSbare sh hws)
-  -- Since the 2026-09-14h split the candidate list is Python's two-pass one, so a row
-  -- member need not be declared on its face; the ROUTED linchpin recovers it from coverage.
-  have hdeclOfCov : ∀ sh : Shape, σpre.coveredFnR T dt on R e sh = true →
-      sh ∈ declaredWildcardShapes S := fun _ hcov =>
-    checkFnR_star_declared hTT hSV hTS h0 hshpre hσpreS hcr hlk hco hon hopsB hcov
-  -- the batch factors through the last targeting job
-  have hfold : reconcileJobsLR S T σ jobs
-      = reconcileJobsLR S T
-          ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre) post := by
-    rw [hsplit, hσpre_def]
-    unfold reconcileJobsLR
-    rw [List.foldl_append, List.foldl_cons]
-  obtain ⟨hpostres, hpostedges⟩ :=
-    reconcileJobsLR_other_key_fixed post
-      ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre) hon hjvpost hpostn
-  -- the final row is the last targeting pass's ROUTED wholesale recompute at σpre
-  have hrowfinal : (reconcileJobsLR S T σ jobs).residue (objNode ⟨dt, on⟩ R) R
-      = some ⟨(wildcardShapes S).filter (fun sh => σpre.coveredFnR T dt on R e sh),
-              jn.filter (fun c =>
-                ((wildcardShapes S).filter
-                  (fun sh => σpre.coveredFnR T dt on R e sh)).contains c.shape
-                    && !(σpre.checkFnR T c dt on R e)),
-              ju.filter (fun c =>
-                !(((wildcardShapes S).filter
-                  (fun sh => σpre.coveredFnR T dt on R e sh)).contains c.shape)
-                    && σpre.checkFnR T c dt on R e)⟩ := by
-    rw [hfold, hpostres]
-    have happlyres : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre).residue
-        = ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyDR S T σpre).residue := by
-      unfold W3cJob.applyLoggedR
-      rw [pushDelta_residue]
-    rw [happlyres]
-    show (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).residue
-      (objNode ⟨dt, on⟩ R) R = _
-    unfold GraphState.reconcileStarsKeyDR
-    rw [reconcileKeyDR_residue, reconcileResidueKeyR_residue_self]
-  -- the final edge membership at the key, characterised at σpre
-  have happlyedges : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre).edges
-      = (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges := by
-    unfold W3cJob.applyLoggedR
-    rw [pushDelta_edges]
-    rfl
-  have hchar := reconcileStarsKeyDR_edge_char (S := S) T dt on R e (wildcardShapes S)
-    jc jn ju hσpreS hRne hon hder hco hrne hcb hRnspre hshpre.closed
-  have hedgefinal : ∀ s : SubjectRef,
-      ((subjNode s, objNode ⟨dt, on⟩ R) ∈ (reconcileJobsLR S T σ jobs).edges
-        ↔ (subjNode s, objNode ⟨dt, on⟩ R)
-            ∈ (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges) := by
-    intro s
-    rw [hfold, ← happlyedges]
-    exact hpostedges (subjNode s)
-  -- the stars row reads at `sem` level
-  have hstars_iff : ∀ sh : Shape,
-      ((wildcardShapes S).filter (fun sh => σpre.coveredFnR T dt on R e sh)).contains sh
-          = true
-        ↔ (sh ∈ declaredWildcardShapes S ∧ sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ = true) := by
-    intro sh
-    rw [List.contains_eq_mem]
-    constructor
-    · intro hc
-      obtain ⟨_hws, hcov⟩ := List.mem_filter.mp (of_decide_eq_true hc)
-      have hdecl := hdeclOfCov sh hcov
-      refine ⟨hdecl, ?_⟩
-      rw [← hcovsem sh hdecl]
-      exact hcov
-    · rintro ⟨hws, hsm⟩
-      refine decide_eq_true
-        (List.mem_filter.mpr ⟨mem_wildcardShapes_of_mem_declared hws, ?_⟩)
-      rw [hcovsem sh hws]
-      exact hsm
-  constructor
-  · -- === the settled half ===
-    constructor
-    · -- row members carry their `sem` verdicts
-      intro res hres
-      rw [hrowfinal] at hres
-      obtain rfl := Option.some.inj hres
-      refine ⟨hstars_iff, ?_, ?_⟩
-      · intro n hn
-        obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
-        rw [Bool.and_eq_true] at hg
-        have hnstar : n.name ≠ STAR := hnegS n hnmem
-        refine ⟨hnstar, ?_⟩
-        have hchkF : σpre.checkFnR T n dt on R e = false := by
-          have := hg.2
-          rw [Bool.not_eq_eq_eq_not, Bool.not_true] at this
-          exact this
-        rw [← hbridge n (fun hx => absurd hx hnstar)]
-        exact hchkF
-      · intro n hn
-        obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
-        rw [Bool.and_eq_true] at hg
-        refine ⟨huP n hnmem, huS n hnmem, ?_⟩
-        rw [← hbridge n (fun hx => absurd hx (huS n hnmem))]
-        exact hg.2
-    · -- every derived edge witnesses a `sem`-true subject
-      intro s _ _ hedge
-      rw [hedgefinal s] at hedge
-      rcases (hchar s).mp hedge with ⟨hcands, hguard⟩ | ⟨hncand, holdpre⟩
-      · rw [Bool.and_eq_true] at hguard
-        have hchk := hguard.1
-        rw [hbridge s (fun hx => absurd hx (hcS s hcands))] at hchk
-        exact hchk
-      · rcases reconcileJobsLR_key_edge_sem hWF hTT hNK hR hSV hBS hTS hMatch
-            hStrat hterm hcr hNBD hCO hWSbare h0 hlk hder hRne hon hLU2e pre σ hσS hjvpre hsh
-            hRns htb hsbOps hopsS hjsOpsPre s holdpre
-          with hsem | hpreleg
-        · exact hsem
-        · exact absurd (hcovE s hpreleg) hncand
-  · -- === the completeness half ===
-    refine ⟨?_, ?_, ?_, ?_⟩
-    · -- row existence: the targeting pass always writes the row
-      intro _ _ _
-      rw [hrowfinal]
-      rfl
-    · -- an uncovered `sem`-true bare subject's edge is materialised
-      intro s hb hstar hsm hnc
-      rw [hedgefinal s]
-      have hcmem : s ∈ jc := hcovC s hb hstar hsm hnc
-      have hncov : ((wildcardShapes S).filter
-          (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
-        by_contra hc
-        rw [Bool.not_eq_false] at hc
-        exact hnc ((hstars_iff s.shape).mp hc)
-      refine (hchar s).mpr (Or.inl ⟨hcmem, ?_⟩)
-      rw [Bool.and_eq_true, hncov]
-      constructor
-      · rw [hbridge s (fun hx => absurd hx hstar)]
-        exact hsm
-      · rfl
-    · -- a `sem`-true userset is in `upos`
-      intro s hu hstar hsm
-      refine ⟨_, hrowfinal, ?_⟩
-      refine List.mem_filter.mpr ⟨hcovU s hu hstar hsm, ?_⟩
-      have hncov : ((wildcardShapes S).filter
-          (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
-        by_contra hc
-        rw [Bool.not_eq_false] at hc
-        obtain ⟨hws, _⟩ := (hstars_iff s.shape).mp hc
-        exact hu (hWSbare s.shape hws)
-      rw [Bool.and_eq_true, hncov]
-      constructor
-      · rfl
-      · rw [hbridge s (fun hx => absurd hx hstar)]
-        exact hsm
-    · -- a covered-but-`sem`-false subject is in `neg`
-      intro s hstar hws hsemStar hsemF
-      refine ⟨_, hrowfinal, ?_⟩
-      refine List.mem_filter.mpr ⟨hcovN s hstar hws hsemStar hsemF, ?_⟩
-      rw [Bool.and_eq_true]
-      constructor
-      · exact (hstars_iff s.shape).mpr ⟨hws, hsemStar⟩
-      · rw [Bool.not_eq_eq_eq_not, Bool.not_true]
-        rw [hbridge s (fun hx => absurd hx hstar)]
-        exact hsemF
-
 /-! ## The two-round targeted re-settlement
 
 The leg-level assembly (the 12e design-note case analysis, reorganized around
@@ -879,194 +624,6 @@ The leg-level assembly (the 12e design-note case analysis, reorganized around
   would then produce a round-2 targeting job, contradicting Case B. So the operands
   are settled at σ throughout, the batch lemma settles the key at MID, and round 2
   leaves it untouched. -/
-
-theorem settledComplete_cascade2_targeted {σ : GraphState} {S : Schema} {T : Store}
-    {jobs1 jobs2 : List W3cJob}
-    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S) (hR : RewriteRanked S)
-    (hSV : StoreValidRules S T) (hBS : BareStarStore T) (hTS : TtuStarFree S T)
-    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
-    (hQ : TtuTargetsSat S NotLeafName) (hDR : DirectRestrictionsNotLeaf S)
-    (hLS : LeafScope S)
-    (hcr : ComputedRefsNotLeaf S)
-    (hNBD : NoBridgedDerived S)
-    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
-    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ComputedOnly e)
-    (hLU2 : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        ∀ e', S.lookup (dt, r') = some e' →
-          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
-    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
-    (h : ReachedByW3d2 σ S T)
-    (hjv1 : ∀ j ∈ jobs1, W3cJobValid S j) (hjv2 : ∀ j ∈ jobs2, W3cJobValid S j)
-    (hcover1 : ∀ k ∈ cascadeKeysAbove S σ σ.watermark, ∃ j ∈ jobs1, j.key = k)
-    (hcover2 : ∀ k ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
-        (σ.frontierMax σ.watermark), ∃ j ∈ jobs2, j.key = k)
-    (hscope2 : ∀ j ∈ jobs2, j.key ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
-        (σ.frontierMax σ.watermark))
-    (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCoverage S T σ j)
-    (hcovg2 : ∀ j ∈ jobs2, W3dJobOpsSettled S T (reconcileJobsLR S T σ jobs1) j →
-        W3dJobCoverage S T (reconcileJobsLR S T σ jobs1) j)
-    {dt on R : String} {e : Expr}
-    (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
-    (hon : on ≠ STAR)
-    (hopsBase : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      (dt, r', on) ∈ cascadeKeys S σ ∨
-      (SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r'))
-    (htgt : ∃ j ∈ jobs1 ++ jobs2, j.keyMatch dt on R) :
-    SettledKey S T (runCascade2 S T σ jobs1 jobs2) dt on R ∧
-    CompleteKey S T (runCascade2 S T σ jobs1 jobs2) dt on R := by
-  -- `TK132` (2026-10-14): the leaf carry, discharged from the fragment premises.
-  have hLTU : LeafTtuTargetsUnderived S := leafTtuTargetsUnderived_of_computedOnly hNK hCO
-  have hLU2e := hLU2 dt R e hlk hder
-  have hRne : R ≠ BARE := by
-    obtain ⟨j, hj, hkm⟩ := htgt
-    rw [← hkm.2.2]
-    rcases List.mem_append.mp hj with hj1 | hj2
-    · exact (hjv1 j hj1).1
-    · exact (hjv2 j hj2).1
-  -- chain facts at the leg-start state
-  obtain ⟨σ0, h0, hsh⟩ := reachedByW3d2_shadow h hNK hCO hSV hterm hQ hDR hLS hMatch hBS hNBD hTT hTS
-  have hσS : σ.schema = S := reachedByW3d2_schema h
-  have htb : ∀ a b, (a, b) ∈ σ.edges → b.pred ≠ BARE :=
-    reachedByW3d2_edge_target_ne_bare h hWF hSV
-  have hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges :=
-    reachedByW3d2_Rnode_not_source hterm hRne hNBD hLTU hder h
-  have hsbOps : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ∀ x, (x, objNode ⟨dt, on⟩ r') ∈ σ.edges → x.pred = BARE := by
-    intro r' hr' hd' x hx
-    obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-    have hco' : ComputedOnly e' := hCO dt r' e' hlk' hd'
-    exact reachedByW3d2_Rnode_source_bare h hWF hlk' hd' hco' hSV x hx
-  -- the accept form (the reject branch is dead at two strata)
-  have hacc := runCascade2_no_abort hterm hNBD hLTU hLU2 hjv1 hjv2 hscope2 h
-  set mid := reconcileJobsLR S T σ jobs1 with hmid_def
-  -- the stratum fence: round 2 never targets a derived operand key (its def is
-  -- all-untainted, but a round-2 scope key must read a derived operand)
-  have hfence : ∀ j2 ∈ jobs2, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-      ¬ j2.keyMatch dt on r' := by
-    intro j2 hj2 r' hr' hd' hkm
-    obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-    have hkey2 : j2.key = (dt, r', on) := by
-      obtain ⟨ha, hb, hc⟩ := hkm
-      show (j2.dt, j2.R, j2.on) = (dt, r', on)
-      rw [ha, hb, hc]
-    have hjk := hscope2 j2 hj2
-    rw [hkey2] at hjk
-    obtain ⟨r'', hr''mem, hd''⟩ := round2_key_reads_derived hterm hNBD hLTU hjv1 h hlk' hjk
-    cases (hLU2e r' hr' hd' e' hlk' r'' hr''mem).symm.trans hd''
-  by_cases hA : ∃ j ∈ jobs2, j.keyMatch dt on R
-  · -- ==== Case A: settle over round 2 from the MID state ====
-    have hshmid : UntaintedShadow S mid σ0 :=
-      untaintedShadow_reconcileJobsLR jobs1 σ σ0 hsh (reachedByRules_of_admitted h0)
-        hSV hNK hCO hjv1
-    have hσmidS : mid.schema = S := by
-      rw [hmid_def, reconcileJobsLR_schema]
-      exact hσS
-    have hRnsmid : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ mid.edges :=
-      reconcileJobsLR_Rnode_not_source hRne hjv1 hRns
-    have htbmid : ∀ a b, (a, b) ∈ mid.edges → b.pred ≠ BARE :=
-      reconcileJobsLR_target_ne_bare hjv1 htb
-    have hsbOpsmid : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        ∀ x, (x, objNode ⟨dt, on⟩ r') ∈ mid.edges → x.pred = BARE :=
-      fun r' hr' hd' => reconcileJobsLR_source_bare hjv1 (hsbOps r' hr' hd')
-    -- every derived operand key is settled+complete AT MID
-    have hopsMid : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        SettledKey S T mid dt on r' ∧ CompleteKey S T mid dt on r' := by
-      intro r' hr' hd'
-      obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-      have hLUe' : ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false :=
-        hLU2e r' hr' hd' e' hlk'
-      by_cases htgt1 : ∃ j1 ∈ jobs1, j1.keyMatch dt on r'
-      · -- targeted in round 1 ⇒ re-settled by the batch lemma at σ (hops vacuous)
-        obtain ⟨j1, hj1, hkm1⟩ := htgt1
-        have hRne' : r' ≠ BARE := by
-          rw [← hkm1.2.2]
-          exact (hjv1 j1 hj1).1
-        have hRns' : ∀ y, (objNode ⟨dt, on⟩ r', y) ∉ σ.edges :=
-          reachedByW3d2_Rnode_not_source hterm hRne' hNBD hLTU hd' h
-        have hLU2e' : ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = true →
-            ∀ e'', S.lookup (dt, r'') = some e'' →
-              ∀ r''' ∈ computedRefs e'', isDerived S (dt, r''') = false := by
-          intro r'' hr'' hd'' _ _ _ _
-          cases (hLUe' r'' hr'').symm.trans hd''
-        refine settledComplete_jobsLR_targeted hWF hTT hNK hR hSV hBS hTS hMatch
-          hStrat hterm hcr hNBD hCO hWSbare h0 hsh hσS hjv1
-          (covg_of_opsSettled hjv1 hcovg1 hlk'
-            (fun r'' hr'' hd'' => by cases (hLUe' r'' hr'').symm.trans hd''))
-          hlk' hd' hon hLU2e' hRns' htb
-          ?_ ?_ ?_ ⟨j1, hj1, hkm1⟩
-        · intro r'' hr'' hd''
-          cases (hLUe' r'' hr'').symm.trans hd''
-        · intro r'' hr'' hd''
-          cases (hLUe' r'' hr'').symm.trans hd''
-        · intro j' _ r'' hr'' hd''
-          cases (hLUe' r'' hr'').symm.trans hd''
-      · -- untargeted in round 1 ⇒ clean at leg start, settled at σ, transported
-        rcases hopsBase r' hr' hd' with hdirty | ⟨hset, hcomp⟩
-        · exfalso
-          obtain ⟨j1, hj1, hkey1⟩ := hcover1 _ ((mem_cascadeKeys_iff_above _ _ _).mp hdirty)
-          have h1 : j1.dt = dt := congrArg Prod.fst hkey1
-          have h23 : (j1.R, j1.on) = (r', on) := congrArg Prod.snd hkey1
-          have h2 : j1.R = r' := congrArg Prod.fst h23
-          have h3 : j1.on = on := congrArg Prod.snd h23
-          exact htgt1 ⟨j1, hj1, h1, h3, h2⟩
-        · have hnot1 : ∀ j' ∈ jobs1, ¬ j'.keyMatch dt on r' :=
-            fun j' hj' hkm' => htgt1 ⟨j', hj', hkm'⟩
-          exact ⟨settledKey_jobsLR_untargeted hjv1 hnot1 hon hset,
-            completeKey_jobsLR_untargeted hjv1 hnot1 hon hcomp⟩
-    have hsettled := settledComplete_jobsLR_targeted hWF hTT hNK hR hSV hBS hTS
-      hMatch hStrat hterm hcr hNBD hCO hWSbare h0 hshmid hσmidS hjv2
-      (covg_of_opsSettled hjv2 hcovg2 hlk hopsMid) hlk hder hon hLU2e
-      hRnsmid htbmid hsbOpsmid hopsMid hfence hA
-    rw [hacc]
-    exact ⟨settledKey_congr rfl rfl hsettled.1, completeKey_congr rfl rfl hsettled.2⟩
-  · -- ==== Case B: the last targeting job is in round 1; round 2 is inert here ====
-    have htgtB : ∃ j ∈ jobs1, j.keyMatch dt on R := by
-      obtain ⟨j, hj, hkm⟩ := htgt
-      rcases List.mem_append.mp hj with hj1 | hj2
-      · exact ⟨j, hj1, hkm⟩
-      · exact absurd ⟨j, hj2, hkm⟩ hA
-    -- no round-1 job targets a derived operand key: its emission would re-dirty
-    -- the key for round 2, and `hcover2` would produce a round-2 targeting job
-    have hopsNoTgt : ∀ j1 ∈ jobs1, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        ¬ j1.keyMatch dt on r' := by
-      intro j1 hj1 r' hr' hd' hkm1
-      have hkey1 : j1.key = (dt, r', on) := by
-        obtain ⟨ha, hb, hc⟩ := hkm1
-        show (j1.dt, j1.R, j1.on) = (dt, r', on)
-        rw [ha, hb, hc]
-      have hscope := round1_emission_dirties (σ := σ) (T := T) hj1 hlk hder hr' hon hkey1
-      obtain ⟨j2, hj2, hkey2⟩ := hcover2 _ hscope
-      have h1 : j2.dt = dt := congrArg Prod.fst hkey2
-      have h23 : (j2.R, j2.on) = (R, on) := congrArg Prod.snd hkey2
-      have h2 : j2.R = R := congrArg Prod.fst h23
-      have h3 : j2.on = on := congrArg Prod.snd h23
-      exact hA ⟨j2, hj2, h1, h3, h2⟩
-    -- hence every derived operand key is settled at the leg start
-    have hopsS : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r' := by
-      intro r' hr' hd'
-      rcases hopsBase r' hr' hd' with hdirty | hsc
-      · exfalso
-        obtain ⟨j1, hj1, hkey1⟩ := hcover1 _ ((mem_cascadeKeys_iff_above _ _ _).mp hdirty)
-        have h1 : j1.dt = dt := congrArg Prod.fst hkey1
-        have h23 : (j1.R, j1.on) = (r', on) := congrArg Prod.snd hkey1
-        have h2 : j1.R = r' := congrArg Prod.fst h23
-        have h3 : j1.on = on := congrArg Prod.snd h23
-        exact hopsNoTgt j1 hj1 r' hr' hd' ⟨h1, h3, h2⟩
-      · exact hsc
-    have hsettled1 := settledComplete_jobsLR_targeted hWF hTT hNK hR hSV hBS hTS
-      hMatch hStrat hterm hcr hNBD hCO hWSbare h0 hsh hσS hjv1
-      (covg_of_opsSettled hjv1 hcovg1 hlk hopsS) hlk hder hon hLU2e hRns
-      htb hsbOps hopsS hopsNoTgt htgtB
-    have hnot2 : ∀ j ∈ jobs2, ¬ j.keyMatch dt on R :=
-      fun j hj hkm => hA ⟨j, hj, hkm⟩
-    rw [hacc]
-    exact ⟨settledKey_congr rfl rfl
-        (settledKey_jobsLR_untargeted hjv2 hnot2 hon hsettled1.1),
-      completeKey_congr rfl rfl
-        (completeKey_jobsLR_untargeted hjv2 hnot2 hon hsettled1.2)⟩
 
 /-! ## `sem` is false at every derived key over the empty store — BOTH strata
 
@@ -1180,330 +737,6 @@ The 12e attack-shaped THREE-disjunct form: at every `ReachedByW3d2C` state, ever
 declared derived key at a concrete object is DIRTY, or has a dirty DERIVED OPERAND
 key (the attack-confirmed third disjunct: a write can never dirty a stratum-2 key
 directly — its rows reach only stratum-1 R-nodes), or is settled+complete. -/
-
-theorem reachedByW3d2C_settled {σ : GraphState} {S : Schema} {T : Store}
-    (h : ReachedByW3d2C σ S T) :
-    WF S → TtuTuplesetsDirect S → NodupKeys S → RewriteRanked S →
-    RewriteMatchDeclared S → Stratifiable S →
-    TtuTargetsSat S NotLeafName → DirectRestrictionsNotLeaf S →
-    LeafScope S →
-    ComputedRefsNotLeaf S →
-    NoBridgedDerived S →
-    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ComputedOnly e) →
-    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        ∀ e', S.lookup (dt, r') = some e' →
-          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false) →
-    (∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE) →
-    StoreValidRules S T → BareStarStore T → TtuStarFree S T →
-    (∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R) →
-    ∀ dt on R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true → on ≠ STAR →
-      (dt, R, on) ∈ cascadeKeys S σ ∨
-      (∃ r' ∈ computedRefs e, isDerived S (dt, r') = true ∧
-        (dt, r', on) ∈ cascadeKeys S σ) ∨
-      (SettledKey S T σ dt on R ∧ CompleteKey S T σ dt on R) := by
-  induction h with
-  | empty S =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare _hSV _hBS _hTS hterm
-      dt on R e hlk hder hon
-    have hsemF : ∀ (x : SubjectRef), (x.name = STAR → x.predicate = BARE) →
-        sem S [] ⟨x, R, ⟨dt, on⟩⟩ = false :=
-      fun x hx => sem_nil_derived_false2 hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD
-        (fun dt R hd => (hterm dt R hd).1) hCO hWSbare hlk hder
-        (hLU2 dt R e hlk hder) hx hon
-    refine Or.inr (Or.inr ⟨⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩)
-    · intro res hres
-      simp [emptyState] at hres
-    · intro s _ _ hedge
-      simp [emptyState] at hedge
-    · intro sh hws hsm
-      have := hsemF (starSubj sh) (fun _ => hWSbare sh hws)
-      rw [hsm] at this
-      exact absurd this (by decide)
-    · intro s _ hstar hsm _
-      have := hsemF s (fun hx => absurd hx hstar)
-      rw [hsm] at this
-      exact absurd this (by decide)
-    · intro s _ hstar hsm
-      have := hsemF s (fun hx => absurd hx hstar)
-      rw [hsm] at this
-      exact absurd this (by decide)
-    · intro s hstar hws hsemStar _
-      have := hsemF (starSubj s.shape) (fun _ => hWSbare _ hws)
-      rw [hsemStar] at this
-      exact absurd this (by decide)
-  | @write σp S T t hadm hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSV hBS hTS hterm
-      dt on R e hlk hder hon
-    by_cases hmap : (dt, R, on) ∈ cascadeKeys S (σp.writeLoggedRules S t)
-    · exact Or.inl hmap
-    by_cases hopmap : ∃ r' ∈ computedRefs e, isDerived S (dt, r') = true ∧
-        (dt, r', on) ∈ cascadeKeys S (σp.writeLoggedRules S t)
-    · exact Or.inr (Or.inl hopmap)
-    have hSVw : StoreValidRules S T := fun t' ht' => hSV t' (List.mem_cons_of_mem _ ht')
-    have hBSw : BareStarStore T := fun t' ht' => hBS t' (List.mem_cons_of_mem _ ht')
-    have hTSw : TtuStarFree S T := fun t' ht' => hTS t' (List.mem_cons_of_mem _ ht')
-    have htermw : ∀ dt R, isDerived S (dt, R) = true →
-        NoTtuTarget S R ∧ NoStoreSubjectR T R :=
-      fun dt R hd => ⟨(hterm dt R hd).1,
-        fun t' ht' => (hterm dt R hd).2 t' (List.mem_cons_of_mem _ ht')⟩
-    have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hprev
-    have hclp := reachedByW3d2_edgesClosed hW3d2
-    rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSVw hBSw hTSw htermw
-        dt on R e hlk hder hon with hdirty | hopdirty | ⟨hset, hcomp⟩
-    · exact absurd (cascadeKeys_writeLeg_mono hclp _ hdirty) hmap
-    · obtain ⟨r', hr', hd', hdirty'⟩ := hopdirty
-      exact absurd ⟨r', hr', hd', cascadeKeys_writeLeg_mono hclp _ hdirty'⟩ hopmap
-    · -- settled at σp, key and every derived operand key unmapped: `sem` stable at
-      -- BOTH strata and the representation write-inert
-      have hopsSettled : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-          SettledKey S T σp dt on r' ∧ CompleteKey S T σp dt on r' := by
-        intro r' hr' hd'
-        obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-        rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSVw hBSw hTSw
-            htermw dt on r' e' hlk' hd' hon with hdirty' | hopdirty' | hsc
-        · exact absurd ⟨r', hr', hd', cascadeKeys_writeLeg_mono hclp _ hdirty'⟩ hopmap
-        · obtain ⟨r'', hr'', hd'', _⟩ := hopdirty'
-          cases (hLU2 dt R e hlk hder r' hr' hd' e' hlk' r'' hr'').symm.trans hd''
-        · exact hsc
-      have hopsUnmapped : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-          (dt, r', on) ∉ cascadeKeys S (σp.writeLoggedRules S t) :=
-        fun r' hr' hd' hmem => hopmap ⟨r', hr', hd', hmem⟩
-      have hsem : ∀ x : SubjectRef, (x.name = STAR → x.predicate = BARE) →
-          sem S (t :: T) ⟨x, R, ⟨dt, on⟩⟩ = sem S T ⟨x, R, ⟨dt, on⟩⟩ :=
-        fun x hx => writeLeg_sem_stable2 hWF hTT hNK hR hSV hBS hTS hMatch hStrat hQ hDR hLS hcr
-          hNBD hterm hCO hLU2 hWSbare hW3d2 hadm hlk hder hmap hopsUnmapped hopsSettled hx hon
-      exact Or.inr (Or.inr
-        ⟨settledKey_writeLeg_sem hWF hNK hSV hCO hWSbare hlk hder hsem hset,
-          completeKey_writeLeg_sem hWF hNK hSV hCO hWSbare hlk hder hsem hcomp⟩)
-  | @remove σp S T t hadm hdrain hSVT hBST hTST htermT hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare _hSV _hBS _hTS _hterm
-      dt on R e hlk hder hon
-    by_cases hmap : (dt, R, on) ∈ cascadeKeys S (σp.removeLoggedRules S t)
-    · exact Or.inl hmap
-    by_cases hopmap : ∃ r' ∈ computedRefs e, isDerived S (dt, r') = true ∧
-        (dt, r', on) ∈ cascadeKeys S (σp.removeLoggedRules S t)
-    · exact Or.inr (Or.inl hopmap)
-    -- The pre-state σp is DRAINED (`hdrain`), so every key is settled+complete at σp
-    -- (both dirty disjuncts of the IH are vacuous); transport across the retraction leg.
-    have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hprev
-    rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSVT hBST hTST htermT
-        dt on R e hlk hder hon with hdirty | hopdirty | ⟨hset, hcomp⟩
-    · rw [hdrain] at hdirty; exact absurd hdirty List.not_mem_nil
-    · obtain ⟨_, _, _, hdirty'⟩ := hopdirty
-      rw [hdrain] at hdirty'; exact absurd hdirty' List.not_mem_nil
-    · have hopsSettled : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-          SettledKey S T σp dt on r' ∧ CompleteKey S T σp dt on r' := by
-        intro r' hr' hd'
-        obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-        rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSVT hBST hTST htermT
-            dt on r' e' hlk' hd' hon with hdirty' | hopdirty' | hsc
-        · rw [hdrain] at hdirty'; exact absurd hdirty' List.not_mem_nil
-        · obtain ⟨r'', hr'', hd'', _⟩ := hopdirty'
-          cases (hLU2 dt R e hlk hder r' hr' hd' e' hlk' r'' hr'').symm.trans hd''
-        · exact hsc
-      have hopsUnmapped : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-          (dt, r', on) ∉ cascadeKeys S (σp.removeLoggedRules S t) :=
-        fun r' hr' hd' hmem => hopmap ⟨r', hr', hd', hmem⟩
-      obtain ⟨σ0, h0, hsh⟩ :=
-        reachedByW3d2_shadow hW3d2 hNK hCO hSVT htermT hQ hDR hLS hMatch hBST hNBD hTT hTST
-      obtain ⟨σ0', h0', hsub⟩ := exists_admitted_erase h0 t
-      have hsem : ∀ x : SubjectRef, (x.name = STAR → x.predicate = BARE) →
-          sem S (T.erase t) ⟨x, R, ⟨dt, on⟩⟩ = sem S T ⟨x, R, ⟨dt, on⟩⟩ :=
-        fun x hx => removeLeg_sem_stable2 hWF hTT hNK hR hLS hSVT hBST hTST hMatch hStrat
-          htermT hcr hCO hLU2 hWSbare hW3d2 hadm h0 hsh h0' hsub hlk hder hmap hopsUnmapped
-          hopsSettled hx hon
-      exact Or.inr (Or.inr
-        ⟨settledKey_removeLeg_sem hWF hNK hSVT hadm hCO hWSbare hlk hder hsem hset,
-          completeKey_removeLeg_sem hWF hNK hSVT hadm hCO hWSbare hlk hder hsem hcomp⟩)
-  | @cascade σp S T jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2 hscope2 hcovg1 hcovg2
-      hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSV hBS hTS hterm
-      dt on R e hlk hder hon
-    have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hprev
-    by_cases htgt : ∃ j ∈ jobs1 ++ jobs2, j.keyMatch dt on R
-    · -- targeted ⇒ re-settled by the two-round settle theorem
-      have hopsBase : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-          (dt, r', on) ∈ cascadeKeys S σp ∨
-          (SettledKey S T σp dt on r' ∧ CompleteKey S T σp dt on r') := by
-        intro r' hr' hd'
-        obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-        rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSV hBS hTS hterm
-            dt on r' e' hlk' hd' hon with hdirty' | hopdirty' | hsc
-        · exact Or.inl hdirty'
-        · obtain ⟨r'', hr'', hd'', _⟩ := hopdirty'
-          cases (hLU2 dt R e hlk hder r' hr' hd' e' hlk' r'' hr'').symm.trans hd''
-        · exact Or.inr hsc
-      exact Or.inr (Or.inr (settledComplete_cascade2_targeted hWF hTT hNK hR hSV hBS hTS
-        hMatch hStrat hQ hDR hLS hcr hNBD hterm hCO hLU2 hWSbare hW3d2 hjv1 hjv2 hcover1 hcover2
-        hscope2 hcovg1 hcovg2 hlk hder hon hopsBase htgt))
-    · -- untargeted: both dirty disjuncts force a targeting job; settled transports
-      have hnot1 : ∀ j ∈ jobs1, ¬ j.keyMatch dt on R :=
-        fun j hj hkm => htgt ⟨j, List.mem_append_left _ hj, hkm⟩
-      have hnot2 : ∀ j ∈ jobs2, ¬ j.keyMatch dt on R :=
-        fun j hj hkm => htgt ⟨j, List.mem_append_right _ hj, hkm⟩
-      rcases ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSV hBS hTS hterm
-          dt on R e hlk hder hon with hdirty | hopdirty | ⟨hset, hcomp⟩
-      · exfalso
-        obtain ⟨j, hj, hkey⟩ := hcover1 _ ((mem_cascadeKeys_iff_above _ _ _).mp hdirty)
-        have h1 : j.dt = dt := congrArg Prod.fst hkey
-        have h23 : (j.R, j.on) = (R, on) := congrArg Prod.snd hkey
-        have h2 : j.R = R := congrArg Prod.fst h23
-        have h3 : j.on = on := congrArg Prod.snd h23
-        exact htgt ⟨j, List.mem_append_left _ hj, h1, h3, h2⟩
-      · exfalso
-        obtain ⟨r', hr', hd', hdirty'⟩ := hopdirty
-        obtain ⟨j1, hj1, hkey1⟩ := hcover1 _ ((mem_cascadeKeys_iff_above _ _ _).mp hdirty')
-        have hscope := round1_emission_dirties (σ := σp) (T := T) hj1 hlk hder hr' hon
-          hkey1
-        obtain ⟨j2, hj2, hkey2⟩ := hcover2 _ hscope
-        have h1 : j2.dt = dt := congrArg Prod.fst hkey2
-        have h23 : (j2.R, j2.on) = (R, on) := congrArg Prod.snd hkey2
-        have h2 : j2.R = R := congrArg Prod.fst h23
-        have h3 : j2.on = on := congrArg Prod.snd h23
-        exact htgt ⟨j2, List.mem_append_right _ hj2, h1, h3, h2⟩
-      · have hacc := runCascade2_no_abort hterm hNBD
-          (leafTtuTargetsUnderived_of_computedOnly hNK hCO) hLU2 hjv1 hjv2 hscope2 hW3d2
-        refine Or.inr (Or.inr ?_)
-        rw [hacc]
-        exact ⟨settledKey_congr rfl rfl (settledKey_jobsLR_untargeted hjv2 hnot2 hon
-            (settledKey_jobsLR_untargeted hjv1 hnot1 hon hset)),
-          completeKey_congr rfl rfl (completeKey_jobsLR_untargeted hjv2 hnot2 hon
-            (completeKey_jobsLR_untargeted hjv1 hnot1 hon hcomp))⟩
-
-/-! ## `graph_correct_w3d2` — the W3d-2 T2b -/
-
-/-- **T2b, W3d-2 fragment (`graph_correct_w3d2`) — `check = sem` at every
-    fully-drained state of the TWO-STRATUM interleaved scheduler chain.** The state
-    is any `ReachedByW3d2C` state with an empty cascade-key set (every accepted
-    two-round cascade produces one: `cascade2_drains`); derived defs may read other
-    derived defs one stratum down (`hLU2`, strictly wider than W3d-1's `hLU`).
-
-    * **Untainted query:** the untainted-core shadow + the star-relaxed base
-      equation, as in W3d-1.
-    * **Derived query:** the three-disjunct settledness invariant with
-      `cascadeKeys = []` kills both dirtiness disjuncts — the key AND its operand
-      keys are settled+complete; the factored settled-key read
-      (`probeDerived_eq_sem_settled`) finishes, with no-ghost-star-coverage
-      discharged at BOTH strata through the drained-state ROUTED bridge. -/
-theorem graph_correct_w3d2 {S : Schema} {T : Store} {σ : GraphState} (q : Query)
-    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S)
-    (hR : RewriteRanked S) (hSV : StoreValidRules S T)
-    (hBS : BareStarStore T) (hTS : TtuStarFree S T)
-    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
-    (hQ : TtuTargetsSat S NotLeafName) (hDR : DirectRestrictionsNotLeaf S)
-    (hLS : LeafScope S)
-    (hcr : ComputedRefsNotLeaf S)
-    (hNBD : NoBridgedDerived S)
-    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
-    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ComputedOnly e)
-    (hLU2 : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
-      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        ∀ e', S.lookup (dt, r') = some e' →
-          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
-    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
-    (h : ReachedByW3d2C σ S T) (hq : cascadeKeys S σ = [])
-    (hqs : q.subject.name = STAR → q.subject.predicate = BARE)
-    (hqo : q.object.name ≠ STAR)
-    (hql : publicOfLeaf S q.object.type q.relation = none) :
-    GraphModel.check σ q = sem S T q := by
-  have hW3d2 : ReachedByW3d2 σ S T := reachedByW3d2C_toW3d2 h
-  have hschema : σ.schema = S := reachedByW3d2_schema hW3d2
-  have hcl := reachedByW3d2_edgesClosed hW3d2
-  obtain ⟨σ0, h0, hsh⟩ :=
-    reachedByW3d2_shadow hW3d2 hNK hCO hSV hterm hQ hDR hLS hMatch hBS hNBD hTT hTS
-  obtain ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ := q
-  replace hqs : sn = STAR → sp = BARE := hqs
-  replace hqo : on ≠ STAR := hqo
-  -- `obtain` cased on `q`, so the query guard returns in projection form.
-  replace hql : publicOfLeaf S dt R = none := hql
-  by_cases hder : isDerived S (dt, R) = true
-  · -- ===== derived query: the settled-key read =====
-    obtain ⟨e, hlk⟩ := isDerived_declared hder
-    have hco := hCO _ _ _ hlk hder
-    have hLU2e := hLU2 dt R e hlk hder
-    -- the invariant at the drained state: every declared derived key settled+complete
-    have hsettledAt : ∀ dt₀ on₀ R₀ e₀, S.lookup (dt₀, R₀) = some e₀ →
-        isDerived S (dt₀, R₀) = true → on₀ ≠ STAR →
-        SettledKey S T σ dt₀ on₀ R₀ ∧ CompleteKey S T σ dt₀ on₀ R₀ := by
-      intro dt₀ on₀ R₀ e₀ hlk₀ hder₀ hon₀
-      rcases reachedByW3d2C_settled h hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2
-          hWSbare hSV hBS hTS hterm dt₀ on₀ R₀ e₀ hlk₀ hder₀ hon₀
-        with hdirty | hopdirty | hsc
-      · rw [hq] at hdirty
-        exact absurd hdirty List.not_mem_nil
-      · obtain ⟨_, _, _, hdirty'⟩ := hopdirty
-        rw [hq] at hdirty'
-        exact absurd hdirty' List.not_mem_nil
-      · exact hsc
-    obtain ⟨hset, hcomp⟩ := hsettledAt dt on R e hlk hder hqo
-    have hops : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
-        SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r' ∧
-        (∀ u, NReaches σ.edges u (objNode ⟨dt, on⟩ r') →
-          (u, objNode ⟨dt, on⟩ r') ∈ σ.edges) := by
-      intro r' hr' hd'
-      obtain ⟨e', hlk'⟩ := isDerived_declared hd'
-      have hco' : ComputedOnly e' := hCO dt r' e' hlk' hd'
-      obtain ⟨hset', hcomp'⟩ := hsettledAt dt on r' e' hlk' hd' hqo
-      exact ⟨hset', hcomp',
-        fun u hu => reachedByW3d2_reach_collapse_root hWF hSV hlk' hd' hco' hW3d2 hu⟩
-    -- no ghost star coverage — at ANY stratum, via the drained-state routed bridge
-    have hsem_ws : ∀ sh : Shape, sh.2 = BARE →
-        sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ = true → sh ∈ declaredWildcardShapes S := by
-      intro sh hshb hsm
-      have hchk : σ.checkFnR T (starSubj sh) dt on R e = true := by
-        rw [checkFnR_eq_sem_settled hWF hTT hNK hR hSV hBS hTS hMatch hStrat
-          hterm hCO hWSbare hcr h0 hsh hschema hlk hder hco hLU2e hops
-          (fun _ => hshb) hqo]
-        exact hsm
-      unfold GraphState.checkFnR at hchk
-      obtain ⟨r', hr', hleaf⟩ := evalE_computedOnly_true_leaf e hco hchk
-      unfold GraphModel.graphRecR at hleaf
-      cases hd' : isDerived S (dt, r') with
-      | false =>
-        rw [GraphModel.check_untainted _ _ (by rw [hschema]; exact hd')] at hleaf
-        have hnl : ¬ LeafNode S (objNode ⟨dt, on⟩ r') :=
-          notLeafNode_of_computedRef hcr hlk hr'
-        have hleaf0 : GraphModel.graphRec σ0 (starSubj sh) dt on r' = true := by
-          rw [← shadow_graphRec_agree hsh (starSubj sh) on hnl hd']
-          exact hleaf
-        exact graphRec_star_declared hTT hSV hTS h0 hleaf0
-      | true =>
-        rw [GraphModel.check_derived _ _ (by rw [hschema]; exact hd')] at hleaf
-        rw [probeDerived_eq _ hqo,
-          if_pos (show (starSubj sh).name = STAR from rfl)] at hleaf
-        obtain ⟨hset', _, _⟩ := hops r' hr' hd'
-        cases hrow : σ.residue (objNode ⟨dt, on⟩ r') r' with
-        | none =>
-          rw [hrow, Option.getD_none] at hleaf
-          exact absurd hleaf (Bool.false_ne_true)
-        | some res =>
-          rw [hrow, Option.getD_some] at hleaf
-          obtain ⟨hstars_iff, _, _⟩ := hset'.1 res hrow
-          exact ((hstars_iff sh).mp hleaf).1
-    have hroute : GraphModel.check σ ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩
-        = GraphModel.probeDerived σ ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ :=
-      GraphModel.check_derived σ _ (by rw [hschema]; exact hder)
-    rw [hroute]
-    exact probeDerived_eq_sem_settled hWSbare hcl
-      (fun u hu => reachedByW3d2_reach_collapse_root hWF hSV hlk hder hco hW3d2 hu)
-      hsem_ws hset hcomp hqs hqo
-  · -- ===== untainted query: the shadow + the star-relaxed base equation =====
-    have hd : isDerived S (dt, R) = false := by simpa using hder
-    have hroute : GraphModel.check σ ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩
-        = GraphModel.probeNonDerived σ ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ :=
-      GraphModel.check_untainted σ _ (by rw [hschema]; exact hd)
-    rw [hroute]
-    calc GraphModel.probeNonDerived σ ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩
-        = GraphModel.graphRec σ ⟨st, sn, sp⟩ dt on R := rfl
-      _ = GraphModel.graphRec σ0 ⟨st, sn, sp⟩ dt on R :=
-          shadow_graphRec_agree hsh ⟨st, sn, sp⟩ on
-            (not_leafNode_of_publicOfLeaf_none hql) hd
-      _ = sem S T ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ :=
-          graphRec_base_eq_bs hWF hTT hNK hR hSV hBS hTS hCO hMatch h0
-            (s := ⟨st, sn, sp⟩) (dt := dt) (on := on) hqs hqo R hd
 
 /-! ## The Direct-arm (`_d`) settledness chain (leg 5d, steps 2–3)
 
@@ -1662,7 +895,7 @@ theorem reconcileKeyDR_edge_char_d {S : Schema} (T : Store) (dt on R : String) (
     `reconcileStarsKeyDR_edge_char`). -/
 theorem reconcileStarsKeyDR_edge_char_d {S : Schema} {σ : GraphState} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope)
     (hσS : σ.schema = S) (hRne : R ≠ BARE) (honStar : on ≠ STAR)
     (hder : isDerived S (dt, R) = true)
     (hcd : ComputedOrDirect e) (hba : DirectArmsBare e)
@@ -1672,13 +905,13 @@ theorem reconcileStarsKeyDR_edge_char_d {S : Schema} {σ : GraphState} (T : Stor
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (s : SubjectRef) :
     ((subjNode s, objNode ⟨dt, on⟩ R)
-        ∈ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).edges
+        ∈ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges
       ↔ ((s ∈ cands ∧ (σ.checkFnR T s dt on R e
-            && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains
+            && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
                   s.shape)) = true) ∨
          (s ∉ cands ∧ (subjNode s, objNode ⟨dt, on⟩ R) ∈ σ.edges))) := by
   unfold GraphState.reconcileStarsKeyDR
-  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands with hσr
+  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc with hσr
   have hedges : σr.edges = σ.edges := by rw [hσr]; rfl
   have hnodes : σr.nodes = σ.nodes := by rw [hσr]; rfl
   have hσrS : σr.schema = S := by
@@ -1697,7 +930,7 @@ theorem reconcileStarsKeyDR_edge_char_d {S : Schema} {σ : GraphState} (T : Stor
   -- the fold-invariant routed guard, evaluated at the ORIGINAL σ
   have hg : ∀ c ∈ cands, σr.wantEdgeR T dt on R e c
       = (σ.checkFnR T c dt on R e
-          && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains
+          && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
                 c.shape)) := by
     intro c _
     unfold GraphState.wantEdgeR
@@ -1708,10 +941,11 @@ theorem reconcileStarsKeyDR_edge_char_d {S : Schema} {σ : GraphState} (T : Stor
       show GraphModel.graphRecR σr c dt on r' = GraphModel.graphRecR σ c dt on r'
       unfold GraphModel.graphRecR
       rw [hσr]
-      exact check_reconcileResidueKeyR_other T dt on R e shapes negCands uposCands hσS
+      exact check_reconcileResidueKeyR_other T dt on R e shapes negCands uposCands sc hσS
         ⟨c, r', ⟨dt, on⟩⟩ (fun h => hrne r' hr' h.2)
     have hcovr : σr.coveredAt (objNode ⟨dt, on⟩ R) R c.shape
-        = (shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape := by
+        = (σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains
+            c.shape := by
       unfold GraphState.coveredAt
       rw [hσr, reconcileResidueKeyR_residue_self]
       rfl
@@ -1719,7 +953,7 @@ theorem reconcileStarsKeyDR_edge_char_d {S : Schema} {σ : GraphState} (T : Stor
   have hchar := reconcileKeyDR_edge_char_d (S := S) T dt on R e hRne honStar hder hcd hba
     hrne
     (fun c => σ.checkFnR T c dt on R e
-      && !((shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)).contains c.shape))
+      && !((σ.residueRowR T dt on R e shapes negCands uposCands sc).stars.contains c.shape))
     cands σr hσrS hcb hRnsr hclr hg s
   rw [hchar, hedges]
 
@@ -1816,7 +1050,7 @@ theorem reconcileJobsLR_key_edge_sem_d {S : Schema} {T : Store} {σ0 : GraphStat
     · exact Or.inl hsem
     · by_cases hkm : j.keyMatch dt on R
       · -- the pass targets the key: the routed char at pass start + the bridge
-        obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+        obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
         obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjv1
         obtain ⟨h1, h2, h3⟩ := hkm
         have h1' : dt = jdt := h1.symm
@@ -1826,14 +1060,14 @@ theorem reconcileJobsLR_key_edge_sem_d {S : Schema} {T : Store} {σ0 : GraphStat
         simp only at hlke hcb hcS
         have hje : e = je := Option.some.inj (hlk.symm.trans hlke)
         subst hje
-        have happlyedges : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σ).edges
-            = (σ.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges := by
+        have happlyedges : ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σ).edges
+            = (σ.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju jsc).edges := by
           unfold W3cJob.applyLoggedR
           rw [pushDelta_edges]
           rfl
         rw [happlyedges] at hmem
         have hchar := reconcileStarsKeyDR_edge_char_d (S := S) T dt on R e
-          (wildcardShapes S) jc jn ju hσS hRne hon hder hcd hba hrne hcb hRns
+          (wildcardShapes S) jc jn ju jsc hσS hRne hon hder hcd hba hrne hcb hRns
           hsh.closed s
         rcases hchar.mp hmem with ⟨hcands, hguard⟩ | ⟨_, hold⟩
         · rw [Bool.and_eq_true] at hguard
@@ -1875,7 +1109,8 @@ theorem settledComplete_jobsLR_targeted_d {S : Schema} {T : Store} {σ σ0 : Gra
     (hσS : σ.schema = S)
     (hjv : ∀ j ∈ jobs, W3cJobValid S j)
     {dt on R : String} {e : Expr}
-    (hcovg : ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCoverage S T σ j)
+    (hkeys : jobs.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hcovg : ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCovered S T σ j)
     (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
     (hon : on ≠ STAR)
     (hcd : ComputedOrDirect e) (hba : DirectArmsBare e)
@@ -1912,16 +1147,25 @@ theorem settledComplete_jobsLR_targeted_d {S : Schema} {T : Store} {σ σ0 : Gra
   have hjsOpsPre : ∀ j' ∈ pre, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
       ¬ j'.keyMatch dt on r' :=
     fun j' hj' => hjsOps j' (hsplit ▸ List.mem_append_left _ hj')
-  obtain ⟨hcovE, hcovC, hcovN, hcovU⟩ := hcovg j hjmem hkm
+  have hcovj := hcovg j hjmem hkm
+  -- keys are distinct in a batch, so nothing before the last targeting job touched the key
+  have hpren : ∀ j' ∈ pre, ¬ j'.keyMatch dt on R := by
+    intro j' hj' hkm'
+    rw [hsplit, List.pairwise_append] at hkeys
+    refine hkeys.2.2 j' hj' j List.mem_cons_self ?_
+    obtain ⟨a1, a2, a3⟩ := hkm'
+    obtain ⟨b1, b2, b3⟩ := hkm
+    show (j'.dt, j'.R, j'.on) = (j.dt, j.R, j.on)
+    rw [a1, a2, a3, b1, b2, b3]
   have hjvj := hjv j hjmem
-  obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+  obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
   obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjvj
   obtain ⟨h1, h2, h3⟩ := hkm
   have h1' : dt = jdt := h1.symm
   have h2' : on = jon := h2.symm
   have h3' : R = jR := h3.symm
   subst h1'; subst h2'; subst h3'
-  simp only at hlke hcb hcS hnegS huP huS hRneJ hcovE hcovC hcovN hcovU
+  simp only at hlke hcb hcS hnegS huP huS hRneJ
   have hje : e = je := Option.some.inj (hlk.symm.trans hlke)
   subst hje
   have hRne : R ≠ BARE := hRneJ
@@ -1969,153 +1213,230 @@ theorem settledComplete_jobsLR_targeted_d {S : Schema} {T : Store} {σ σ0 : Gra
   -- the batch factors through the last targeting job
   have hfold : reconcileJobsLR S T σ jobs
       = reconcileJobsLR S T
-          ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre) post := by
+          ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σpre) post := by
     rw [hsplit, hσpre_def]
     unfold reconcileJobsLR
     rw [List.foldl_append, List.foldl_cons]
   obtain ⟨hpostres, hpostedges⟩ :=
     reconcileJobsLR_other_key_fixed post
-      ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre) hon hjvpost hpostn
-  -- the final row is the last targeting pass's ROUTED wholesale recompute at σpre
+      ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σpre) hon hjvpost hpostn
+  -- the final row is the one the last targeting pass wrote at σpre
   have hrowfinal : (reconcileJobsLR S T σ jobs).residue (objNode ⟨dt, on⟩ R) R
-      = some ⟨(wildcardShapes S).filter (fun sh => σpre.coveredFnR T dt on R e sh),
-              jn.filter (fun c =>
-                ((wildcardShapes S).filter
-                  (fun sh => σpre.coveredFnR T dt on R e sh)).contains c.shape
-                    && !(σpre.checkFnR T c dt on R e)),
-              ju.filter (fun c =>
-                !(((wildcardShapes S).filter
-                  (fun sh => σpre.coveredFnR T dt on R e sh)).contains c.shape)
-                    && σpre.checkFnR T c dt on R e)⟩ := by
+      = some (σpre.residueRowR T dt on R e (wildcardShapes S) jn ju jsc) := by
     rw [hfold, hpostres]
-    have happlyres : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre).residue
-        = ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyDR S T σpre).residue := by
+    have happlyres : ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σpre).residue
+        = ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyDR S T σpre).residue := by
       unfold W3cJob.applyLoggedR
       rw [pushDelta_residue]
     rw [happlyres]
-    show (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).residue
+    show (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju jsc).residue
       (objNode ⟨dt, on⟩ R) R = _
     unfold GraphState.reconcileStarsKeyDR
     rw [reconcileKeyDR_residue, reconcileResidueKeyR_residue_self]
   -- the final edge membership at the key, characterised at σpre
-  have happlyedges : ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyLoggedR S T σpre).edges
-      = (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges := by
+  have happlyedges : ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyLoggedR S T σpre).edges
+      = (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju jsc).edges := by
     unfold W3cJob.applyLoggedR
     rw [pushDelta_edges]
     rfl
   have hchar := reconcileStarsKeyDR_edge_char_d (S := S) T dt on R e (wildcardShapes S)
-    jc jn ju hσpreS hRne hon hder hcd hba hrne hcb hRnspre hshpre.closed
+    jc jn ju jsc hσpreS hRne hon hder hcd hba hrne hcb hRnspre hshpre.closed
   have hedgefinal : ∀ s : SubjectRef,
       ((subjNode s, objNode ⟨dt, on⟩ R) ∈ (reconcileJobsLR S T σ jobs).edges
         ↔ (subjNode s, objNode ⟨dt, on⟩ R)
-            ∈ (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju).edges) := by
+            ∈ (σpre.reconcileStarsKeyDR T dt on R e (wildcardShapes S) jc jn ju jsc).edges) := by
     intro s
     rw [hfold, ← happlyedges]
     exact hpostedges (subjNode s)
-  -- the stars row reads at `sem` level
-  have hstars_iff : ∀ sh : Shape,
-      ((wildcardShapes S).filter (fun sh => σpre.coveredFnR T dt on R e sh)).contains sh
-          = true
-        ↔ (sh ∈ declaredWildcardShapes S ∧ sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ = true) := by
-    intro sh
-    rw [List.contains_eq_mem]
-    constructor
-    · intro hc
-      obtain ⟨_hws, hcov⟩ := List.mem_filter.mp (of_decide_eq_true hc)
-      have hdecl := hdeclOfCov sh hcov
-      refine ⟨hdecl, ?_⟩
-      rw [← hcovsem sh hdecl]
-      exact hcov
-    · rintro ⟨hws, hsm⟩
-      refine decide_eq_true
-        (List.mem_filter.mpr ⟨mem_wildcardShapes_of_mem_declared hws, ?_⟩)
-      rw [hcovsem sh hws]
-      exact hsm
-  constructor
-  · -- === the settled half ===
-    constructor
-    · -- row members carry their `sem` verdicts
-      intro res hres
-      rw [hrowfinal] at hres
-      obtain rfl := Option.some.inj hres
-      refine ⟨hstars_iff, ?_, ?_⟩
-      · intro n hn
-        obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
-        rw [Bool.and_eq_true] at hg
-        have hnstar : n.name ≠ STAR := hnegS n hnmem
-        refine ⟨hnstar, ?_⟩
-        have hchkF : σpre.checkFnR T n dt on R e = false := by
-          have := hg.2
-          rw [Bool.not_eq_eq_eq_not, Bool.not_true] at this
-          exact this
-        rw [← hbridge n (fun hx => absurd hx hnstar)]
-        exact hchkF
-      · intro n hn
-        obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
-        rw [Bool.and_eq_true] at hg
-        refine ⟨huP n hnmem, huS n hnmem, ?_⟩
-        rw [← hbridge n (fun hx => absurd hx (huS n hnmem))]
-        exact hg.2
-    · -- every derived edge witnesses a `sem`-true subject
-      intro s _ _ hedge
-      rw [hedgefinal s] at hedge
-      rcases (hchar s).mp hedge with ⟨hcands, hguard⟩ | ⟨hncand, holdpre⟩
-      · rw [Bool.and_eq_true] at hguard
-        have hchk := hguard.1
-        rw [hbridge s (fun hx => absurd hx (hcS s hcands))] at hchk
-        exact hchk
-      · rcases reconcileJobsLR_key_edge_sem_d hWF hTT hNK hR hSV hBS hTS hMatch
-            hStrat hterm hcr hNBD hWSbare h0 hlk hder hRne hon hcd hba hCOop_e hLU2e pre σ hσS
-            hjvpre hsh hRns htb hsbOps hopsS hjsOpsPre s holdpre
-          with hsem | hpreleg
-        · exact hsem
-        · exact absurd (hcovE s hpreleg) hncand
-  · -- === the completeness half ===
-    refine ⟨?_, ?_, ?_, ?_⟩
-    · -- row existence: the targeting pass always writes the row
-      intro _ _ _
-      rw [hrowfinal]
-      rfl
-    · -- an uncovered `sem`-true bare subject's edge is materialised
-      intro s hb hstar hsm hnc
-      rw [hedgefinal s]
-      have hcmem : s ∈ jc := hcovC s hb hstar hsm hnc
-      have hncov : ((wildcardShapes S).filter
-          (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
-        by_contra hc
-        rw [Bool.not_eq_false] at hc
-        exact hnc ((hstars_iff s.shape).mp hc)
-      refine (hchar s).mpr (Or.inl ⟨hcmem, ?_⟩)
-      rw [Bool.and_eq_true, hncov]
+  cases jsc with
+  | none =>
+    -- ===== an unscoped job: the wholesale recompute at σpre =====
+    obtain ⟨hcovE, hcovC, hcovN, hcovU⟩ :
+        W3dJobCoverage S T σ ⟨dt, on, R, e, jc, jn, ju, none⟩ := hcovj
+    simp only at hcovE hcovC hcovN hcovU
+    simp only [GraphState.residueRowR] at hrowfinal hchar
+    -- the stars row reads at `sem` level
+    have hstars_iff : ∀ sh : Shape,
+        ((wildcardShapes S).filter (fun sh => σpre.coveredFnR T dt on R e sh)).contains sh
+            = true
+          ↔ (sh ∈ declaredWildcardShapes S ∧ sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ = true) := by
+      intro sh
+      rw [List.contains_eq_mem]
       constructor
-      · rw [hbridge s (fun hx => absurd hx hstar)]
+      · intro hc
+        obtain ⟨_hws, hcov⟩ := List.mem_filter.mp (of_decide_eq_true hc)
+        have hdecl := hdeclOfCov sh hcov
+        refine ⟨hdecl, ?_⟩
+        rw [← hcovsem sh hdecl]
+        exact hcov
+      · rintro ⟨hws, hsm⟩
+        refine decide_eq_true
+          (List.mem_filter.mpr ⟨mem_wildcardShapes_of_mem_declared hws, ?_⟩)
+        rw [hcovsem sh hws]
         exact hsm
-      · rfl
-    · -- a `sem`-true userset is in `upos`
-      intro s hu hstar hsm
-      refine ⟨_, hrowfinal, ?_⟩
-      refine List.mem_filter.mpr ⟨hcovU s hu hstar hsm, ?_⟩
-      have hncov : ((wildcardShapes S).filter
-          (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
-        by_contra hc
-        rw [Bool.not_eq_false] at hc
-        obtain ⟨hws, _⟩ := (hstars_iff s.shape).mp hc
-        exact hu (hWSbare s.shape hws)
-      rw [Bool.and_eq_true, hncov]
+    constructor
+    · -- === the settled half ===
       constructor
-      · rfl
-      · rw [hbridge s (fun hx => absurd hx hstar)]
-        exact hsm
-    · -- a covered-but-`sem`-false subject is in `neg`
-      intro s hstar hws hsemStar hsemF
-      refine ⟨_, hrowfinal, ?_⟩
-      refine List.mem_filter.mpr ⟨hcovN s hstar hws hsemStar hsemF, ?_⟩
-      rw [Bool.and_eq_true]
-      constructor
-      · exact (hstars_iff s.shape).mpr ⟨hws, hsemStar⟩
-      · rw [Bool.not_eq_eq_eq_not, Bool.not_true]
-        rw [hbridge s (fun hx => absurd hx hstar)]
-        exact hsemF
+      · -- row members carry their `sem` verdicts
+        intro res hres
+        rw [hrowfinal] at hres
+        obtain rfl := Option.some.inj hres
+        refine ⟨hstars_iff, ?_, ?_⟩
+        · intro n hn
+          obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
+          rw [Bool.and_eq_true] at hg
+          have hnstar : n.name ≠ STAR := hnegS n hnmem
+          refine ⟨hnstar, ?_⟩
+          have hchkF : σpre.checkFnR T n dt on R e = false := by
+            have := hg.2
+            rw [Bool.not_eq_eq_eq_not, Bool.not_true] at this
+            exact this
+          rw [← hbridge n (fun hx => absurd hx hnstar)]
+          exact hchkF
+        · intro n hn
+          obtain ⟨hnmem, hg⟩ := List.mem_filter.mp hn
+          rw [Bool.and_eq_true] at hg
+          refine ⟨huP n hnmem, huS n hnmem, ?_⟩
+          rw [← hbridge n (fun hx => absurd hx (huS n hnmem))]
+          exact hg.2
+      · -- every derived edge witnesses a `sem`-true subject
+        intro s _ _ hedge
+        rw [hedgefinal s] at hedge
+        rcases (hchar s).mp hedge with ⟨hcands, hguard⟩ | ⟨hncand, holdpre⟩
+        · rw [Bool.and_eq_true] at hguard
+          have hchk := hguard.1
+          rw [hbridge s (fun hx => absurd hx (hcS s hcands))] at hchk
+          exact hchk
+        · rcases reconcileJobsLR_key_edge_sem_d hWF hTT hNK hR hSV hBS hTS hMatch
+              hStrat hterm hcr hNBD hWSbare h0 hlk hder hRne hon hcd hba hCOop_e hLU2e pre σ hσS
+              hjvpre hsh hRns htb hsbOps hopsS hjsOpsPre s holdpre
+            with hsem | hpreleg
+          · exact hsem
+          · exact absurd (hcovE s hpreleg) hncand
+    · -- === the completeness half ===
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · -- row existence: the targeting pass always writes the row
+        intro _ _ _
+        rw [hrowfinal]
+        rfl
+      · -- an uncovered `sem`-true bare subject's edge is materialised
+        intro s hb hstar hsm hnc
+        rw [hedgefinal s]
+        have hcmem : s ∈ jc := hcovC s hb hstar hsm hnc
+        have hncov : ((wildcardShapes S).filter
+            (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
+          by_contra hc
+          rw [Bool.not_eq_false] at hc
+          exact hnc ((hstars_iff s.shape).mp hc)
+        refine (hchar s).mpr (Or.inl ⟨hcmem, ?_⟩)
+        rw [Bool.and_eq_true, hncov]
+        constructor
+        · rw [hbridge s (fun hx => absurd hx hstar)]
+          exact hsm
+        · rfl
+      · -- a `sem`-true userset is in `upos`
+        intro s hu hstar hsm
+        refine ⟨_, hrowfinal, ?_⟩
+        refine List.mem_filter.mpr ⟨hcovU s hu hstar hsm, ?_⟩
+        have hncov : ((wildcardShapes S).filter
+            (fun sh => σpre.coveredFnR T dt on R e sh)).contains s.shape = false := by
+          by_contra hc
+          rw [Bool.not_eq_false] at hc
+          obtain ⟨hws, _⟩ := (hstars_iff s.shape).mp hc
+          exact hu (hWSbare s.shape hws)
+        rw [Bool.and_eq_true, hncov]
+        constructor
+        · rfl
+        · rw [hbridge s (fun hx => absurd hx hstar)]
+          exact hsm
+      · -- a covered-but-`sem`-false subject is in `neg`
+        intro s hstar hws hsemStar hsemF
+        refine ⟨_, hrowfinal, ?_⟩
+        refine List.mem_filter.mpr ⟨hcovN s hstar hws hsemStar hsemF, ?_⟩
+        rw [Bool.and_eq_true]
+        constructor
+        · exact (hstars_iff s.shape).mpr ⟨hws, hsemStar⟩
+        · rw [Bool.not_eq_eq_eq_not, Bool.not_true]
+          rw [hbridge s (fun hx => absurd hx hstar)]
+          exact hsemF
+  | some A =>
+    -- ===== a job scoped to `A`: fresh inside `A`, kept outside it =====
+    obtain ⟨hinA, ⟨kS, kN, kU, kE, kEc, kUc, kNc⟩, hcovE, hcovC, hcovN, hcovU⟩ :
+        W3dScopedCoverage S T σ ⟨dt, on, R, e, jc, jn, ju, some A⟩ A := hcovj
+    simp only at hinA kS kN kU kE kEc kUc kNc hcovE hcovC hcovN hcovU
+    simp only [GraphState.residueRowR] at hrowfinal hchar
+    -- σpre and σ agree at the key
+    obtain ⟨hpreres, hpreedges⟩ := reconcileJobsLR_other_key_fixed pre σ hon hjvpre hpren
+    rw [← hσpre_def] at hpreres hpreedges
+    have hold : (σpre.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty
+        = σ.rowAt dt on R := by
+      unfold GraphState.rowAt; rw [hpreres]
+    rw [hold] at hrowfinal hchar
+    have hchkT : ∀ s : SubjectRef, s.name ≠ STAR →
+        σpre.checkFnR T s dt on R e = sem S T ⟨s, R, ⟨dt, on⟩⟩ :=
+      fun s hs => hbridge s (fun hx => absurd hx hs)
+    have hncov : ∀ sh : Shape, ¬(sh ∈ declaredWildcardShapes S ∧
+        sem S T ⟨starSubj sh, R, ⟨dt, on⟩⟩ = true) →
+        (σ.rowAt dt on R).stars.contains sh = false := by
+      intro sh hnc
+      by_contra hc
+      rw [Bool.not_eq_false] at hc
+      exact hnc ((kS sh).mp hc)
+    constructor
+    · constructor
+      · intro res hres
+        rw [hrowfinal] at hres
+        obtain rfl := Option.some.inj hres
+        refine ⟨kS, ?_, ?_⟩
+        · intro n hn
+          rcases List.mem_append.mp hn with hn | hn
+          · obtain ⟨hnm, hnA⟩ := List.mem_filter.mp hn
+            exact kN n hnm (by simpa using hnA)
+          · obtain ⟨hnm, hg⟩ := List.mem_filter.mp hn
+            simp only [Bool.and_eq_true, Bool.not_eq_true'] at hg
+            exact ⟨hnegS n hnm, by rw [← hchkT n (hnegS n hnm)]; exact hg.2.2⟩
+        · intro n hn
+          rcases List.mem_append.mp hn with hn | hn
+          · obtain ⟨hnm, hnA⟩ := List.mem_filter.mp hn
+            exact kU n hnm (by simpa using hnA)
+          · obtain ⟨hnm, hg⟩ := List.mem_filter.mp hn
+            simp only [Bool.and_eq_true] at hg
+            exact ⟨huP n hnm, huS n hnm, by rw [← hchkT n (huS n hnm)]; exact hg.2.2⟩
+      · intro s hb hs hedge
+        rw [hedgefinal s] at hedge
+        rcases (hchar s).mp hedge with ⟨hcands, hguard⟩ | ⟨hncand, hedgepre⟩
+        · rw [Bool.and_eq_true, hchkT s hs] at hguard
+          exact hguard.1
+        · have hedgeσ := (hpreedges (subjNode s)).mp hedgepre
+          exact kE s hb hs (fun hsA => hncand (hcovE s hsA hedgeσ)) hedgeσ
+    · refine ⟨?_, ?_, ?_, ?_⟩
+      · intro _ _ _
+        rw [hrowfinal]; rfl
+      · intro s hb hstar hsm hnc
+        rw [hedgefinal s]
+        by_cases hsA : subjNode s ∈ A
+        · refine (hchar s).mpr (Or.inl ⟨hcovC s hsA hb hstar hsm hnc, ?_⟩)
+          rw [hncov _ hnc, hchkT s hstar, hsm]; rfl
+        · exact (hchar s).mpr (Or.inr ⟨fun hc => hsA (hinA s hc),
+            (hpreedges (subjNode s)).mpr (kEc s hb hstar hsA hsm hnc)⟩)
+      · intro s hu hstar hsm
+        refine ⟨_, hrowfinal, ?_⟩
+        by_cases hsA : subjNode s ∈ A
+        · refine List.mem_append_right _
+            (List.mem_filter.mpr ⟨hcovU s hsA hu hstar hsm, ?_⟩)
+          rw [hncov _ (fun h => hu (hWSbare s.shape h.1)), hchkT s hstar, hsm]
+          simpa using hsA
+        · exact List.mem_append_left _
+            (List.mem_filter.mpr ⟨kUc s hu hstar hsA hsm, by simpa using hsA⟩)
+      · intro s hstar hws hsemStar hsemF
+        refine ⟨_, hrowfinal, ?_⟩
+        by_cases hsA : subjNode s ∈ A
+        · refine List.mem_append_right _
+            (List.mem_filter.mpr ⟨hcovN s hsA hstar hws hsemStar hsemF, ?_⟩)
+          rw [(kS s.shape).mpr ⟨hws, hsemStar⟩, hchkT s hstar, hsemF]
+          simpa using hsA
+        · exact List.mem_append_left _
+            (List.mem_filter.mpr ⟨kNc s hstar hsA hws hsemStar hsemF, by simpa using hsA⟩)
 
 /-- **The two-round targeted re-settlement, widened admission** (`_d` clone of
     `settledComplete_cascade2_targeted`). -/
@@ -2148,9 +1469,11 @@ theorem settledComplete_cascade2_targeted_d {σ : GraphState} {S : Schema} {T : 
         (σ.frontierMax σ.watermark), ∃ j ∈ jobs2, j.key = k)
     (hscope2 : ∀ j ∈ jobs2, j.key ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
         (σ.frontierMax σ.watermark))
-    (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCoverage S T σ j)
+    (hkeys1 : jobs1.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hkeys2 : jobs2.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCovered S T σ j)
     (hcovg2 : ∀ j ∈ jobs2, W3dJobOpsSettled S T (reconcileJobsLR S T σ jobs1) j →
-        W3dJobCoverage S T (reconcileJobsLR S T σ jobs1) j)
+        W3dJobCovered S T (reconcileJobsLR S T σ jobs1) j)
     {dt on R : String} {e : Expr}
     (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
     (hon : on ≠ STAR)
@@ -2242,7 +1565,7 @@ theorem settledComplete_cascade2_targeted_d {σ : GraphState} {S : Schema} {T : 
           intro r'' hr'' hd'' _ _ _ _
           cases (hLUe' r'' hr'').symm.trans hd''
         refine settledComplete_jobsLR_targeted_d hWF hTT hNK hR hSV hBS hTS hMatch
-          hStrat hterm hcr hNBD hWSbare h0 hsh hσS hjv1
+          hStrat hterm hcr hNBD hWSbare h0 hsh hσS hjv1 hkeys1
           (covg_of_opsSettled hjv1 hcovg1 hlk'
             (fun r'' hr'' hd'' => by cases (hLUe' r'' hr'').symm.trans hd''))
           hlk' hd' hon
@@ -2270,7 +1593,7 @@ theorem settledComplete_cascade2_targeted_d {σ : GraphState} {S : Schema} {T : 
           exact ⟨settledKey_jobsLR_untargeted hjv1 hnot1 hon hset,
             completeKey_jobsLR_untargeted hjv1 hnot1 hon hcomp⟩
     have hsettled := settledComplete_jobsLR_targeted_d hWF hTT hNK hR hSV hBS hTS
-      hMatch hStrat hterm hcr hNBD hWSbare h0 hshmid hσmidS hjv2
+      hMatch hStrat hterm hcr hNBD hWSbare h0 hshmid hσmidS hjv2 hkeys2
       (covg_of_opsSettled hjv2 hcovg2 hlk hopsMid) hlk hder hon hcd hba hCOop_e hLU2e
       hRnsmid htbmid hsbOpsmid hopsMid hfence hA
     rw [hacc]
@@ -2311,7 +1634,7 @@ theorem settledComplete_cascade2_targeted_d {σ : GraphState} {S : Schema} {T : 
         exact hopsNoTgt j1 hj1 r' hr' hd' ⟨h1, h3, h2⟩
       · exact hsc
     have hsettled1 := settledComplete_jobsLR_targeted_d hWF hTT hNK hR hSV hBS hTS
-      hMatch hStrat hterm hcr hNBD hWSbare h0 hsh hσS hjv1
+      hMatch hStrat hterm hcr hNBD hWSbare h0 hsh hσS hjv1 hkeys1
       (covg_of_opsSettled hjv1 hcovg1 hlk hopsS) hlk hder hon hcd hba hCOop_e hLU2e
       hRns htb hsbOps hopsS hopsNoTgt htgtB
     have hnot2 : ∀ j ∈ jobs2, ¬ j.keyMatch dt on R :=
@@ -2466,8 +1789,8 @@ theorem reachedByW3d2C_settled_d {σ : GraphState} {S : Schema} {T : Store}
       exact Or.inr (Or.inr
         ⟨settledKey_removeLeg_sem_d hWF hNK honT hWSbare hder hon hmap hsem hset,
           completeKey_removeLeg_sem_d hWF hNK honT hWSbare hder hon hmap hsem hcomp⟩)
-  | @cascade σp S T jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2 hscope2 hcovg1 hcovg2
-      hprev ih =>
+  | @cascade σp S T jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2 hscope2 hkeys1 hkeys2
+      hcovg1 hcovg2 hprev ih =>
     intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hCOop hLU2 hWSbare hNoUD hSV hBS hTS
       hterm dt on R e hlk hder hon
     have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hprev
@@ -2486,7 +1809,7 @@ theorem reachedByW3d2C_settled_d {σ : GraphState} {S : Schema} {T : Store}
         · exact Or.inr hsc
       exact Or.inr (Or.inr (settledComplete_cascade2_targeted_d hWF hTT hNK hR hSV hBS
         hTS hMatch hStrat hQ hDR hLS hcr hNBD hterm hCD hDAB hCOop hLU2 hWSbare hW3d2 hjv1 hjv2 hcover1
-        hcover2 hscope2 hcovg1 hcovg2 hlk hder hon hopsBase htgt))
+        hcover2 hscope2 hkeys1 hkeys2 hcovg1 hcovg2 hlk hder hon hopsBase htgt))
     · -- untargeted: both dirty disjuncts force a targeting job; settled transports
       have hnot1 : ∀ j ∈ jobs1, ¬ j.keyMatch dt on R :=
         fun j hj hkm => htgt ⟨j, List.mem_append_left _ hj, hkm⟩
@@ -2686,5 +2009,197 @@ theorem graph_correct_w3d2_d {S : Schema} {T : Store} {σ : GraphState} (q : Que
       _ = sem S T ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ :=
           (sem_untaintedFilter hNK hDecl hBS.noUsersetStar hTS
             ⟨⟨st, sn, sp⟩, R, ⟨dt, on⟩⟩ hd).symm
+
+/-! ## The `ComputedOnly` forms
+
+The derived defs of the older fragment have no `Direct` arm, so each theorem below is its
+`_d` form at a schema whose extra carries are vacuous. (Until `TK-349` they were separate
+proofs of the same text.) -/
+
+/-- Under `ComputedOnly` derived defs an admitted store holds no tuple on a derived key. -/
+theorem untaintedFilter_eq_self_of_computedOnly {S : Schema} {T : Store}
+    (hSV : StoreValidRules S T)
+    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOnly e) :
+    T.filter (fun tp => !isDerived S (tp.object.type, tp.relation)) = T := by
+  refine List.filter_eq_self.mpr ?_
+  intro t ht
+  obtain ⟨e, rs, hlk, hrs, _⟩ := hSV t ht
+  cases hd : isDerived S (t.object.type, t.relation) with
+  | false => rfl
+  | true =>
+    rw [exprDirects_computedOnly (hCO _ _ e hlk hd)] at hrs
+    exact absurd hrs List.not_mem_nil
+
+/-- `settledComplete_jobsLR_targeted_d` over `ComputedOnly` derived defs. -/
+theorem settledComplete_jobsLR_targeted {S : Schema} {T : Store} {σ σ0 : GraphState}
+    {jobs : List W3cJob}
+    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S) (hR : RewriteRanked S)
+    (hSV : StoreValidRules S T) (hBS : BareStarStore T) (hTS : TtuStarFree S T)
+    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
+    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
+    (hcr : ComputedRefsNotLeaf S)
+    (hNBD : NoBridgedDerived S)
+    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOnly e)
+    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
+    (h0 : ReachedByRulesAdmitted σ0 S T) (hsh : UntaintedShadow S σ σ0)
+    (hσS : σ.schema = S)
+    (hjv : ∀ j ∈ jobs, W3cJobValid S j)
+    {dt on R : String} {e : Expr}
+    (hkeys : jobs.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hcovg : ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCovered S T σ j)
+    (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
+    (hon : on ≠ STAR)
+    (hLU2e : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+      ∀ e', S.lookup (dt, r') = some e' →
+        ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
+    (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
+    (htb : ∀ a b, (a, b) ∈ σ.edges → b.pred ≠ BARE)
+    (hsbOps : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+      ∀ x, (x, objNode ⟨dt, on⟩ r') ∈ σ.edges → x.pred = BARE)
+    (hopsS : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+      SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r')
+    (hjsOps : ∀ j ∈ jobs, ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+      ¬ j.keyMatch dt on r')
+    (htgt : ∃ j ∈ jobs, j.keyMatch dt on R) :
+    SettledKey S T (reconcileJobsLR S T σ jobs) dt on R ∧
+    CompleteKey S T (reconcileJobsLR S T σ jobs) dt on R := by
+  have hCD : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOrDirect e := fun dt R e hlk hder => computedOnly_computedOrDirect (hCO dt R e hlk hder)
+  have hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e := fun dt R e hlk hder => computedOnly_directArmsBare (hCO dt R e hlk hder)
+  exact settledComplete_jobsLR_targeted_d hWF hTT hNK hR
+    (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS hMatch hStrat hterm
+    hcr hNBD hWSbare (by rw [untaintedFilter_eq_self_of_computedOnly hSV hCO]; exact h0) hsh
+    hσS hjv hkeys hcovg hlk hder hon (hCD _ _ _ hlk hder) (hDAB _ _ _ hlk hder)
+    (fun r' _ hd' e' hlk' => hCO _ r' e' hlk' hd') hLU2e hRns htb hsbOps hopsS hjsOps htgt
+
+/-- `settledComplete_cascade2_targeted_d` over `ComputedOnly` derived defs. -/
+theorem settledComplete_cascade2_targeted {σ : GraphState} {S : Schema} {T : Store}
+    {jobs1 jobs2 : List W3cJob}
+    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S) (hR : RewriteRanked S)
+    (hSV : StoreValidRules S T) (hBS : BareStarStore T) (hTS : TtuStarFree S T)
+    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
+    (hQ : TtuTargetsSat S NotLeafName) (hDR : DirectRestrictionsNotLeaf S)
+    (hLS : LeafScope S)
+    (hcr : ComputedRefsNotLeaf S)
+    (hNBD : NoBridgedDerived S)
+    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
+    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOnly e)
+    (hLU2 : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+        ∀ e', S.lookup (dt, r') = some e' →
+          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
+    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
+    (h : ReachedByW3d2 σ S T)
+    (hjv1 : ∀ j ∈ jobs1, W3cJobValid S j) (hjv2 : ∀ j ∈ jobs2, W3cJobValid S j)
+    (hcover1 : ∀ k ∈ cascadeKeysAbove S σ σ.watermark, ∃ j ∈ jobs1, j.key = k)
+    (hcover2 : ∀ k ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
+        (σ.frontierMax σ.watermark), ∃ j ∈ jobs2, j.key = k)
+    (hscope2 : ∀ j ∈ jobs2, j.key ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
+        (σ.frontierMax σ.watermark))
+    (hkeys1 : jobs1.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hkeys2 : jobs2.Pairwise (fun j j' => j.key ≠ j'.key))
+    (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCovered S T σ j)
+    (hcovg2 : ∀ j ∈ jobs2, W3dJobOpsSettled S T (reconcileJobsLR S T σ jobs1) j →
+        W3dJobCovered S T (reconcileJobsLR S T σ jobs1) j)
+    {dt on R : String} {e : Expr}
+    (hlk : S.lookup (dt, R) = some e) (hder : isDerived S (dt, R) = true)
+    (hon : on ≠ STAR)
+    (hopsBase : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+      (dt, r', on) ∈ cascadeKeys S σ ∨
+      (SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r'))
+    (htgt : ∃ j ∈ jobs1 ++ jobs2, j.keyMatch dt on R) :
+    SettledKey S T (runCascade2 S T σ jobs1 jobs2) dt on R ∧
+    CompleteKey S T (runCascade2 S T σ jobs1 jobs2) dt on R := by
+  have hCD : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOrDirect e := fun dt R e hlk hder => computedOnly_computedOrDirect (hCO dt R e hlk hder)
+  have hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e := fun dt R e hlk hder => computedOnly_directArmsBare (hCO dt R e hlk hder)
+  exact settledComplete_cascade2_targeted_d hWF hTT hNK hR
+    (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS hMatch hStrat hQ hDR
+    hLS hcr hNBD hterm hCD hDAB (fun _ _ _ _ _ r' _ hd' e' hlk' => hCO _ r' e' hlk' hd')
+    hLU2 hWSbare h hjv1 hjv2 hcover1 hcover2 hscope2 hkeys1 hkeys2 hcovg1 hcovg2 hlk hder hon
+    hopsBase htgt
+
+/-- `reachedByW3d2C_settled_d` over `ComputedOnly` derived defs. -/
+theorem reachedByW3d2C_settled {σ : GraphState} {S : Schema} {T : Store}
+    (h : ReachedByW3d2C σ S T) :
+    WF S → TtuTuplesetsDirect S → NodupKeys S → RewriteRanked S →
+    RewriteMatchDeclared S → Stratifiable S →
+    TtuTargetsSat S NotLeafName → DirectRestrictionsNotLeaf S →
+    LeafScope S →
+    ComputedRefsNotLeaf S →
+    NoBridgedDerived S →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOnly e) →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+        ∀ e', S.lookup (dt, r') = some e' →
+          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false) →
+    (∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE) →
+    StoreValidRules S T → BareStarStore T → TtuStarFree S T →
+    (∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R) →
+    ∀ dt on R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true → on ≠ STAR →
+      (dt, R, on) ∈ cascadeKeys S σ ∨
+      (∃ r' ∈ computedRefs e, isDerived S (dt, r') = true ∧
+        (dt, r', on) ∈ cascadeKeys S σ) ∨
+      (SettledKey S T σ dt on R ∧ CompleteKey S T σ dt on R) := by
+  intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCO hLU2 hWSbare hSV hBS hTS hterm
+  have hCD : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOrDirect e := fun dt R e hlk hder => computedOnly_computedOrDirect (hCO dt R e hlk hder)
+  have hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e := fun dt R e hlk hder => computedOnly_directArmsBare (hCO dt R e hlk hder)
+  exact reachedByW3d2C_settled_d h hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB
+    (fun _ _ _ _ _ r' _ hd' e' hlk' => hCO _ r' e' hlk' hd') hLU2 hWSbare
+    (fun dt R e hlk hder => exprDirects_computedOnly (hCO dt R e hlk hder))
+    (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS hterm
+
+/-- **T2b, W3d-2 fragment (`graph_correct_w3d2`) — `check = sem` at every
+    fully-drained state of the TWO-STRATUM interleaved scheduler chain.** The state
+    is any `ReachedByW3d2C` state with an empty cascade-key set (every accepted
+    two-round cascade produces one: `cascade2_drains`); derived defs may read other
+    derived defs one stratum down (`hLU2`, strictly wider than W3d-1's `hLU`).
+
+    * **Untainted query:** the untainted-core shadow + the star-relaxed base
+      equation, as in W3d-1.
+    * **Derived query:** the three-disjunct settledness invariant with
+      `cascadeKeys = []` kills both dirtiness disjuncts — the key AND its operand
+      keys are settled+complete; the factored settled-key read
+      (`probeDerived_eq_sem_settled`) finishes, with no-ghost-star-coverage
+      discharged at BOTH strata through the drained-state ROUTED bridge. -/
+theorem graph_correct_w3d2 {S : Schema} {T : Store} {σ : GraphState} (q : Query)
+    (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S)
+    (hR : RewriteRanked S) (hSV : StoreValidRules S T)
+    (hBS : BareStarStore T) (hTS : TtuStarFree S T)
+    (hMatch : RewriteMatchDeclared S) (hStrat : Stratifiable S)
+    (hQ : TtuTargetsSat S NotLeafName) (hDR : DirectRestrictionsNotLeaf S)
+    (hLS : LeafScope S)
+    (hcr : ComputedRefsNotLeaf S)
+    (hNBD : NoBridgedDerived S)
+    (hterm : ∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R)
+    (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOnly e)
+    (hLU2 : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+        ∀ e', S.lookup (dt, r') = some e' →
+          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false)
+    (hWSbare : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE)
+    (h : ReachedByW3d2C σ S T) (hq : cascadeKeys S σ = [])
+    (hqs : q.subject.name = STAR → q.subject.predicate = BARE)
+    (hqo : q.object.name ≠ STAR)
+    (hql : publicOfLeaf S q.object.type q.relation = none) :
+    GraphModel.check σ q = sem S T q := by
+  have hCD : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOrDirect e := fun dt R e hlk hder => computedOnly_computedOrDirect (hCO dt R e hlk hder)
+  have hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e := fun dt R e hlk hder => computedOnly_directArmsBare (hCO dt R e hlk hder)
+  exact graph_correct_w3d2_d q hWF hTT hNK hR
+    (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS hMatch hStrat hQ hDR
+    hLS hcr hNBD hterm hCD hDAB (fun _ _ _ _ _ r' _ hd' e' hlk' => hCO _ r' e' hlk' hd')
+    hLU2 hWSbare (fun dt R e hlk hder => exprDirects_computedOnly (hCO dt R e hlk hder)) h hq
+    hqs hqo hql
 
 end Zanzibar

@@ -29,13 +29,16 @@ is the exact silent-green failure this module exists to eliminate.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
+from pathlib import Path
 from unittest import mock
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from psycopg2.errors import LockNotAvailable
+from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlmodel import Session, select
 
 import zanzibar.store.apply as apply_mod
@@ -49,6 +52,7 @@ from zanzibar.graphindex.models import IndexStore
 from zanzibar.setengine import RelationTuple
 from tests.dbengine import requires_rdbms, server_engine, shared_engine
 from tests.oracle import Oracle, OracleTuple
+from tests.test_tk353_edge_foreign_keys import GRID as TK353_GRID, NEW_KEYS, OLD_KEYS, edge_keys, history, make_0_1_tables
 
 SCHEMA = '''
 type user
@@ -875,3 +879,220 @@ def test_tk325_bench_db_mb_equals_the_servers_own_total(tmp_path):
     finally:
         eng.dispose()
         tgt.cleanup()
+
+
+# --- TK-353: the edge table's keys to the node table are pairs an index serves -----------
+# The part that also runs on SQLite is tests/test_tk353_edge_foreign_keys.py.
+UPGRADE_PAGE = Path(__file__).resolve().parents[1] / 'userdocs' / 'how-to' / 'postgresql.md'
+
+
+def _upgrade_sql() -> str:
+    """The upgrade step as the user docs print it, so what is tested is what a user pastes."""
+    blocks = re.findall(r'```postgresql\n(.*?)```', UPGRADE_PAGE.read_text(encoding='utf-8'), re.S)
+    assert len(blocks) == 1, len(blocks)
+    return blocks[0]
+
+
+def _run_upgrade(engine, sql: str) -> None:
+    raw = engine.raw_connection()
+    try:
+        raw.driver_connection.autocommit = True     # the script has its own BEGIN and COMMIT
+        with raw.cursor() as cur:
+            try:
+                cur.execute(sql)
+            finally:
+                cur.execute('ROLLBACK')
+    finally:
+        raw.driver_connection.autocommit = False
+        raw.close()
+
+
+def _full_edge_reads_of_a_removal(engine) -> int:
+    """How often one ``Store.remove_tuple`` that deletes nodes reads ``zanzibar_edge`` from end to end, as
+    the server counts it, with the planner left alone and 20,000 edges of another store in the table."""
+    seen: list[tuple[int, int]] = []
+    with Session(engine) as s:
+        store = Store(s, 'g', schema=SCHEMA)
+        store.add_tuple('user:keep', 'editor', 'doc:keep')
+        store.add_tuple('user:u1', 'editor', 'doc:d1')
+        s.execute(text("insert into zanzibar_store (id, description, created_at) values ('big', '', 0)"))
+        s.execute(text("insert into zanzibar_node (store_id, predicate, type, name, wildcard, implicit, reference_count) "
+                       "select 'big', 'p', 't', 'n' || i, '', false, 1 from generate_series(1, 400) i"))
+        s.execute(text("insert into zanzibar_edge (store_id, subject_id, object_id, direct_edge_count, indirect_edge_count, "
+                       "derived) select 'big', a.id, b.id, 1, 0, false from zanzibar_node a, "
+                       "(select id from zanzibar_node where store_id = 'big' order by id limit 50) b where a.store_id = 'big'"))
+        s.commit()
+        s.execute(text('analyze'))
+        # The "xact" counters below run from the backend's last report, not from BEGIN: report now.
+        s.execute(text('select pg_stat_force_next_flush()'))
+        s.commit()
+
+        def count(conn):
+            seen.append(tuple(conn.exec_driver_sql(
+                "select seq_scan, (select n_tup_del from pg_stat_xact_user_tables where relname = 'zanzibar_node') "
+                "from pg_stat_xact_user_tables where relname = 'zanzibar_edge'").one()))
+
+        event.listen(engine, 'commit', count)
+        try:
+            store.remove_tuple('user:u1', 'editor', 'doc:d1')
+        finally:
+            event.remove(engine, 'commit', count)
+        assert not store.check('user:u1', 'editor', 'doc:d1')
+    assert len(seen) == 1 and seen[0][1] >= 2, seen     # one transaction, and it deleted nodes
+    return seen[0][0]
+
+
+def test_tk353_deleting_a_node_never_reads_the_whole_edge_table(tmp_path):
+    """PostgreSQL looks for edges that name a deleted node; with the (store_id, id) keys an index serves that.
+    The server's own counter says so, and the same removal on the tables of 0.1.0 to 0.1.3 is the
+    PERMANENT control: there it reads the table end to end, twice per deleted node.
+
+    Sabotage (2026-12-25), the two keys of ``Edge`` put back to ``foreign_key="zanzibar_node.id"``: ``assert 4 == 0``,
+    ``where 4 = _full_edge_reads_of_a_removal(...)``."""
+    requires_rdbms()
+    assert _full_edge_reads_of_a_removal(server_engine(clean=True)) == 0
+    engine = server_engine(clean=True)
+    make_0_1_tables(engine)
+    assert _full_edge_reads_of_a_removal(engine) >= 4
+
+
+def _table_form(engine) -> list[str]:
+    """Every constraint and index of the two tables, as the server spells them."""
+    with engine.connect() as c:
+        return sorted(c.execute(text(
+            "select conrelid::regclass || ' ' || conname || ' ' || convalidated || ' ' || pg_get_constraintdef(oid) "
+            "from pg_constraint where conrelid in ('zanzibar_node'::regclass, 'zanzibar_edge'::regclass) "
+            "union all select indexdef from pg_indexes where tablename in ('zanzibar_node', 'zanzibar_edge')")).scalars())
+
+
+def test_tk353_the_upgrade_step_of_the_docs(tmp_path):
+    """The SQL on the PostgreSQL page, run on a store written with the tables of 0.1.0 to 0.1.3: the tables end
+    as ``create_all`` makes them now, no row or answer changes, running it again changes nothing, and a
+    store works on after it.
+
+    Sabotage (2026-12-25), the line ``DROP INDEX IF EXISTS ix_zanzibar_node_store_id;`` removed from the page:
+    ``At index 1 diff: 'CREATE INDEX ix_zanzibar_node_store_id ON public.zanzibar_node USING btree (store_id)' != ...``.
+    With ``LIMIT 1`` after ``cardinality(conkey) = 1`` (one old key stays): ``At index 10 diff: 'zanzibar_edge
+    zanzibar_edge_subject_id_fkey true FOREIGN KEY (subject_id) REFERENCES zanzibar_node(id)' != ...``."""
+    requires_rdbms()
+    new = _table_form(server_engine(clean=True))
+    engine = server_engine(clean=True)
+    make_0_1_tables(engine)
+    assert edge_keys(engine) == OLD_KEYS and _table_form(engine) != new
+    with Session(engine) as s:
+        rows, answers = history(s)
+    for _ in range(2):
+        _run_upgrade(engine, _upgrade_sql())
+        assert _table_form(engine) == new and edge_keys(engine) == NEW_KEYS
+        with Session(engine) as s:
+            store = Store(s, 'g')
+            assert snapshot_rows(s, 'g') == rows
+            assert [store.check(f'user:{u}', rel, f'doc:{d}') for u, rel, d in TK353_GRID] == answers
+    with Session(engine) as s:
+        store = Store(s, 'g')
+        store.remove_tuple('user:u2', 'blocked', 'doc:d1')
+        assert store.check('user:u2', 'viewer', 'doc:d1')
+        store.add_tuple('user:u2', 'blocked', 'doc:d1')
+        assert snapshot_rows(s, 'g') == rows
+
+
+def test_tk353_the_upgrade_step_changes_nothing_when_a_store_is_in_use(tmp_path):
+    """A ``Store`` that has only read sits in an open transaction, which holds the two tables against ALTER.
+    The step gives up after its lock timeout, and everything is as before.
+
+    Sabotage (2026-12-25), the ``SET LOCAL lock_timeout`` line removed from the page:
+    ``AssertionError: assert "SET LOCAL lock_timeout = '10s';" in 'BEGIN;...``. The index made in a transaction of
+    its own, before the lock: ``At index 2 diff: 'CREATE UNIQUE INDEX ix_zanzibar_node_store_id_id ...' != ...``.
+    The ``LOCK TABLE`` line removed: ``AssertionError: the page must lock both tables first``."""
+    requires_rdbms()
+    engine = server_engine(clean=True)
+    make_0_1_tables(engine)
+    with Session(engine) as s:
+        history(s)
+    before, sql = _table_form(engine), _upgrade_sql()
+    assert "SET LOCAL lock_timeout = '10s';" in sql     # the test shortens it; the page must have one
+    # both tables at once and before any other statement: locked one by one, by the statements that
+    # need them, the step can wait for a writer that waits for it
+    lock = 'LOCK TABLE zanzibar_edge, zanzibar_node IN ACCESS EXCLUSIVE MODE;'
+    assert lock in sql and sql.index(lock) < sql.index('CREATE '), 'the page must lock both tables first'
+    with Session(engine) as reader:
+        store = Store(reader, 'g')
+        store.check('user:u2', 'viewer', 'doc:d1')
+        with pytest.raises(LockNotAvailable):
+            _run_upgrade(engine, sql.replace("'10s'", "'300ms'"))
+    assert _table_form(engine) == before
+
+
+def test_tk353_the_keys_need_the_unique_index(tmp_path):
+    """PERMANENT sabotage of the upgrade: without the unique index on ``zanzibar_node (store_id, id)`` the
+    server refuses the new keys, so the step cannot half succeed.
+
+    Control (2026-12-25), that index made first: ``Failed: DID NOT RAISE ProgrammingError``."""
+    requires_rdbms()
+    engine = server_engine(clean=True)
+    make_0_1_tables(engine)
+    with engine.connect() as c, pytest.raises(ProgrammingError, match='no unique constraint matching given keys'):
+        c.execute(text('ALTER TABLE zanzibar_edge ADD CONSTRAINT x FOREIGN KEY (store_id, subject_id) '
+                       'REFERENCES zanzibar_node (store_id, id)'))
+
+
+#: What a write does to the two tables, on nodes 1 to 3 of store 'a' (3 has no edge) and 4, 5 of store 'b'.
+_STEPS = {
+    'edge to node 3': "insert into zanzibar_edge (store_id, subject_id, object_id, direct_edge_count, indirect_edge_count, "
+                      "derived) values ('a', 1, 3, 1, 0, false)",
+    'edge in b': "insert into zanzibar_edge (store_id, subject_id, object_id, direct_edge_count, indirect_edge_count, "
+                 "derived) values ('b', 5, 4, 1, 0, false)",
+    'delete node 3': 'delete from zanzibar_node where id = 3',
+    'count of node 3': 'update zanzibar_node set reference_count = reference_count + 1 where id = 3',
+    'count of edge 1-2': "update zanzibar_edge set direct_edge_count = 2 where store_id = 'a' and subject_id = 1",
+    'delete edge 1-2': "delete from zanzibar_edge where store_id = 'a' and subject_id = 1",
+    'read all': 'select count(*) from zanzibar_node, zanzibar_edge',
+    'store a, write lock': "select 1 from zanzibar_store where id = 'a' for update",
+    'store b, write lock': "select 1 from zanzibar_store where id = 'b' for update",
+}
+
+
+def _who_waits(engine) -> set[tuple[str, str]]:
+    """(held, tried) for every pair of steps where the second, in a transaction of its own, has to wait."""
+    with engine.begin() as c:
+        c.execute(text("insert into zanzibar_store (id, description, created_at) values ('a', '', 0), ('b', '', 0)"))
+        c.execute(text("insert into zanzibar_node (id, store_id, predicate, type, name, wildcard, implicit, reference_count) "
+                       "select i, case when i < 4 then 'a' else 'b' end, 'p', 't', 'n' || i, '', false, 1 "
+                       "from generate_series(1, 5) i"))
+        c.execute(text("insert into zanzibar_edge (store_id, subject_id, object_id, direct_edge_count, indirect_edge_count, "
+                       "derived) values ('a', 1, 2, 1, 0, false), ('b', 4, 5, 1, 0, false)"))
+    out = set()
+    with engine.connect() as one, engine.connect() as two:
+        for held, first in _STEPS.items():
+            for tried, second in _STEPS.items():
+                one.execute(text(first))
+                two.execute(text("set local lock_timeout = '60ms'"))
+                try:
+                    two.execute(text(second))
+                except OperationalError as e:
+                    assert 'lock timeout' in str(e), e
+                    out.add((held, tried))
+                two.rollback()
+                one.rollback()
+    return out
+
+
+def test_tk353_the_new_keys_make_nobody_wait_who_did_not_wait_before(tmp_path):
+    """Each step a write takes on the two tables, held open in one transaction while another transaction
+    tries each: the same pairs wait with the (store_id, id) keys as with the keys of 0.1.0 to 0.1.3. A reader
+    never waits, and neither does a write of another store. The library's own writers of one store do not
+    even meet here: the store row's write lock comes first (``core.py::take_row_write_lock``).
+
+    Sabotage (2026-12-25), a second unique index on ``zanzibar_node (store_id, id, reference_count)``, which makes the
+    count a key column: ``AssertionError: ([('count of node 3', 'edge to node 3'), ('edge to node 3', 'count of node
+    3')], [])``."""
+    requires_rdbms()
+    new = _who_waits(server_engine(clean=True))
+    engine = server_engine(clean=True)
+    make_0_1_tables(engine)
+    old = _who_waits(engine)
+    assert new == old, (sorted(new - old), sorted(old - new))
+    assert ('delete node 3', 'edge to node 3') in new                # control: the probe sees a wait
+    assert not {p for p in new if 'read all' in p}
+    b = {'edge in b', 'store b, write lock'}
+    assert not {p for p in new if (p[0] in b) != (p[1] in b)}, sorted(new)

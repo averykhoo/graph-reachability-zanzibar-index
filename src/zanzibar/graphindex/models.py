@@ -2,7 +2,7 @@ import time
 from typing import NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import BigInteger, Column, Index
+from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index
 from sqlalchemy.orm import RelationshipProperty
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
@@ -47,6 +47,9 @@ class Node(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint('store_id', 'predicate', 'type', 'name', 'wildcard',
                          name='zanzibar_node_unique_constraint'),
+        # The key `Edge`'s two foreign keys point at (TK-353). It also serves the `store_id`
+        # foreign key as a prefix, so it replaces the old index on `store_id` alone.
+        Index('ix_zanzibar_node_store_id_id', 'store_id', 'id', unique=True),
         # TK154: SQLite must never re-hand a deleted node's id (rowid = max+1 reuses it), so
         # a stale LookupResult id can only go MISSING (loud) and never name another node.
         # PostgreSQL's identity column already behaves this way.
@@ -54,10 +57,10 @@ class Node(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
-    store_id: str = Field(foreign_key="zanzibar_store.id", index=True)
+    store_id: str = Field(foreign_key="zanzibar_store.id")
     # The per-column indexes were dropped (N5 audit 2026-07-14): every Node query
     # filters a `(store_id, predicate, type[, name][, wildcard])` leftmost prefix or by
-    # id, all served by `zanzibar_node_unique_constraint`. `store_id` is kept for the FK.
+    # id, all served by `zanzibar_node_unique_constraint`.
     predicate: str
     type: str
     name: str
@@ -92,6 +95,16 @@ class Edge(SQLModel, table=True):
         # `(store_id, object_id)` without `subject_id`, so the unique constraint's
         # prefix cannot serve them; this composite does (N5 audit 2026-07-14).
         Index('ix_zanzibar_edge_store_object', 'store_id', 'object_id'),
+        # `store_id` is part of both keys on purpose (TK-353). When a node is deleted the
+        # database looks for edges that still name it, once per key. On `subject_id` or
+        # `object_id` alone no index serves that and PostgreSQL reads the whole table per
+        # deleted node; with `store_id` first the two indexes above serve it. Databases made
+        # before keep their old keys and give the same answers: `create_all` never alters a
+        # table. The PostgreSQL step for them: docs/tk353-edge-foreign-keys-2026-12-25.md.
+        ForeignKeyConstraint(['store_id', 'subject_id'], ['zanzibar_node.store_id', 'zanzibar_node.id'],
+                             name='zanzibar_edge_store_subject_fkey'),
+        ForeignKeyConstraint(['store_id', 'object_id'], ['zanzibar_node.store_id', 'zanzibar_node.id'],
+                             name='zanzibar_edge_store_object_fkey'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -101,8 +114,8 @@ class Edge(SQLModel, table=True):
     # the composite above -- a real per-insert win on both supported backends
     # (SQLite, PostgreSQL), neither of which conjures an index back for an FK column.
     store_id: str = Field(foreign_key="zanzibar_store.id")
-    subject_id: int = Field(foreign_key="zanzibar_node.id")
-    object_id: int = Field(foreign_key="zanzibar_node.id")
+    subject_id: int
+    object_id: int
     direct_edge_count: int = Field(default=0)
     indirect_edge_count: int = Field(default=0)
     # True iff the direct edge was written by the delta processor into a derived-public
@@ -111,8 +124,12 @@ class Edge(SQLModel, table=True):
     derived: bool = Field(default=False)
 
     store: IndexStore = Relationship()
-    subject: Node = Relationship(sa_relationship=RelationshipProperty(foreign_keys='[Edge.subject_id]'))
-    object: Node = Relationship(sa_relationship=RelationshipProperty(foreign_keys='[Edge.object_id]'))
+    # Joined on the id alone: ids are unique across stores, and a node that is already loaded
+    # is found by its primary key without a statement.
+    subject: Node = Relationship(sa_relationship=RelationshipProperty(
+        primaryjoin='Edge.subject_id == Node.id', foreign_keys='[Edge.subject_id]'))
+    object: Node = Relationship(sa_relationship=RelationshipProperty(
+        primaryjoin='Edge.object_id == Node.id', foreign_keys='[Edge.object_id]'))
 
 
 class Residue(SQLModel, table=True):

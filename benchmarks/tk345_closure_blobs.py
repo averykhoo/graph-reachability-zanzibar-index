@@ -339,12 +339,12 @@ class Meter:
                 self.inside -= 1
         idx._add_direct_edge_unsafe = closure_update
         if proc is not None:
-            real_reconcile = proc._reconcile_subject
+            real_record = proc._record_answers
 
-            def reconcile(*a, **kw):
-                self.reconciles += 1
-                return real_reconcile(*a, **kw)
-            proc._reconcile_subject = reconcile
+            def record(key, ctx, stars):        # people whose membership is evaluated
+                self.reconciles += sum(1 for s in ctx.subjects if s[0] == '...')
+                return real_record(key, ctx, stars)
+            proc._record_answers = record
 
     def measure(self, before: dict, before_blobs: dict, write) -> tuple[dict, dict, dict]:
         """Run ``write`` (which commits) and return (counts, closure after, blobs after)."""

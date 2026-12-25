@@ -15,10 +15,8 @@ NOT "the cache is fast" — it is the four properties that carry correctness:
      spans the apply loop (``test_raw_writes_never_run_inside_a_stored_cache_scope``,
      plus the deliberately-degraded ``test_a_scope_spanning_a_raw_write_serves_a_stale_
      answer`` which shows what that placement would buy).
-  3. **Reentrancy.** ``run_cascade`` wraps ``reconcile``/``reconcile_subject``,
-     ``reconcile_subject`` escalates into ``_reconcile``, and ``_reconcile`` step 4
-     nests ``_reconcile_subject`` — a non-reentrant scope tears the cache down under
-     its own caller (``test_stored_cache_scope_is_reentrant``).
+  3. **Reentrancy.** ``run_cascade`` wraps ``reconcile``/``reconcile_subjects`` — a
+     non-reentrant scope tears the cache down under its own caller (``test_stored_cache_scope_is_reentrant``).
   4. **Scope of the memo.** It stops at ``_stored_tupleset_subjects``. The RC2 star
      expansion above it (``::DeltaProcessor._expand_tupleset_parents`` ->
      ``::DeltaProcessor._instances_of_type``) reads the GLOBAL Node table, which
@@ -405,8 +403,17 @@ def test_raw_writes_never_run_inside_a_stored_cache_scope(sync):
                 return fn(sp, st, sn, rel, ot, on, *a, **k)
             return spy
 
+        write_people = widx._write_people                     # the cascade's own batches
+
+        def spy_people(people, rel, ot, on, add):
+            seen['processor' if widx.processor_writes else 'raw'] += len(people)
+            if not widx.processor_writes and proc._stored_cache is not None:
+                seen['raw_inside_scope'].append((rel, ot, on))
+            return write_people(people, rel, ot, on, add)
+
         for n in names:
             setattr(widx, n, make_spy(real[n]))
+        widx._write_people = spy_people
         try:
             for op, raw in _CS_OPS:
                 (cs.add_tuple if op == 'add' else cs.remove_tuple)(*raw)
@@ -415,6 +422,7 @@ def test_raw_writes_never_run_inside_a_stored_cache_scope(sync):
         finally:
             for n in names:
                 setattr(widx, n, real[n])
+            widx._write_people = write_people
 
         # non-vacuity: the spy must have seen BOTH kinds, or it proves nothing
         assert seen['raw'] > 0, 'spy observed no raw writes — probe ran on nothing'
@@ -469,9 +477,7 @@ def test_stored_cache_scope_is_reentrant():
     This is a contract pin, not an authorization pin — a non-reentrant scope loses the
     cache under its own caller (a perf regression, and it would silently un-do the
     whole item) rather than producing a wrong answer. It is pinned because the nesting
-    is real and not obvious: ``run_cascade`` -> ``reconcile``/``reconcile_subject``,
-    ``reconcile_subject`` -> ``_reconcile`` on the ``s_node is None`` escalation, and
-    ``_reconcile`` step 4 -> ``_reconcile_subject``.
+    is real and not obvious: ``run_cascade`` -> ``reconcile``/``reconcile_subjects``.
 
     Sabotage S3 (copy the contextmanager without its outer flag — see the module
     docstring for the full run, ``2 failed, 34 passed``)::

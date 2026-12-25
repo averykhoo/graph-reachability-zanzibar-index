@@ -94,7 +94,7 @@ project. The seeded-corruption tests prove each invariant class actually fires.
   userset-shaped subjects whose truth flows through a stored tupleset parent of
   a *derived* TTU answered False on the graph index where the oracle and both
   set engines answer True — the plan evaluator now applies the from-chain
-  identity rule, reconcile enumerates from-chain keys, and `_leaf_concretes`
+  identity rule, reconcile enumerates from-chain keys, and `_SetContext`
   lifts the target's residue `upos` into the audit. The strict xfails are
   flipped to plain regression pins in `tests/test_lookup_oracle.py`, and the
   matrix grids now query from-chain/userset subjects on derived-TTU families

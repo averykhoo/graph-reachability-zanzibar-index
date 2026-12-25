@@ -693,7 +693,8 @@ UNDECORATED = {
         READS: 'resolve_node_ids check_reachable_by_id direct_edge_exists_by_id '
                'check_reachable lookup_reachable lookup_reverse'},
     'graphindex.invariants': {
-        MEMORY: 'paranoia_level defer_post_commit_violations raise_post_commit_violation',
+        MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
+                 'note_edge_flips'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
         MEMORY: 'after_transaction_end note_flush raise_to',
@@ -853,7 +854,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('ReachabilityIndex.resolve_node_ids', ['zanzibar_node']) in unflushed_reads
+        assert ('ReachabilityIndex._resolve_nodes', ['zanzibar_node']) in unflushed_reads
         s.rollback()
 
 
