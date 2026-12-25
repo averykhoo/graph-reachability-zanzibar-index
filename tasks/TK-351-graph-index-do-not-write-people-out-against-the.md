@@ -23,3 +23,7 @@ updated: 2026-12-23a
 - Any change to a node with a direct edge into a leaf, `w_any` included, must reach that leaf's key; usersets in `_fan_out` follow the wildcard bridge.
 - Public `check` for userset subjects and `lookup_reverse` on derived relations read leaves too.
 - The modelled closure changes: Lean moves with it.
+
+## Log
+
+- 2026-12-23a (claude-code/cloud): Agent fast-schema proposes reading the real relation through the stored parent instead of keeping private operand copies: it removes the copy nodes rather than keeping them empty, with 57% to 87% fewer closure rows on Jira, none to speak of on Confluence. It would replace this row if the glue plan adopts it. docs/evidence/full-size-studies-2026-12-25/fast-schema/report.md. Not independently checked.

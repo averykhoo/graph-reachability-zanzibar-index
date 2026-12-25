@@ -1,0 +1,10 @@
+with want(obj) as (values (:o0)), who(p, t, n, w) as (values ('...', cast(:pt0 as varchar), cast(:pn0 as varchar), ''),('...','anonymous','*','any'),('...','user','*','any')),
+ far(ts, pt, tgt) as (values ('project','project','browse_to_assignee'),('project','project','browse_to_reporter'),('project','project','edit_named'),('project','project','edit_to_assignee'),('project','project','edit_to_reporter'),('project','project','licensed'),('project','project','role_developers'),('project','project','viewer'),('security_level','security_level','member'),('security_level','security_level','to_assignee'),('security_level','security_level','to_developers'),('security_level','security_level','to_reporter')), near(rel) as (values ('archived'),('assignee'),('assignee_browse'),('browse'),('can_edit'),('can_view'),('edit_grantee'),('has_level'),('level_blocked'),('level_member'),('reporter'),('reporter_browse')),
+ people as (select a.id, who.n as name from who join zanzibar_node a on a.store_id='gidx' and a.predicate=who.p and a.type=who.t and a.name=who.n and a.wildcard=who.w),
+ par as (select distinct want.obj, far.ts, s.type, s.name from want cross join (select distinct ts from far) far join zanzibar_node o on o.store_id='gidx' and o.predicate=far.ts and o.type='ticket' and o.name=want.obj and o.wildcard=''
+   join zanzibar_edge e on e.store_id='gidx' and e.object_id=o.id and e.direct_edge_count>0 join zanzibar_node s on s.id=e.subject_id and s.predicate='...' and s.wildcard=''),
+ op as (select par.obj, par.type, par.name, far.tgt as rel from par join far on far.ts=par.ts and far.pt=par.type union select want.obj, 'ticket', want.obj, near.rel from want cross join near)
+ select op.type, op.name, op.rel, n.id, r.stars, r.neg, people.name, e.direct_edge_count from op
+  join zanzibar_node n on n.store_id='gidx' and n.predicate=op.rel and n.type=op.type and n.name=op.name and n.wildcard=''
+  left join zanzibar_residue r on r.store_id='gidx' and r.object_node_id=n.id
+  left join zanzibar_edge e on e.store_id='gidx' and e.object_id=n.id and e.subject_id in (select id from people) left join people on people.id=e.subject_id
