@@ -3,36 +3,39 @@
 SQLite files, and PostgreSQL when ``ZANZIBAR_TEST_DSN`` is set. Cost is held as exact statement counts, never as
 time. The answers are the oracle's.
 
-Sabotage evidence (2026-12-24, one mutant at a time in a copy of the tree; counts are failed tests of 24 on SQLite,
-the control is ``24 passed``). In ``objects.py`` and ``storage.py`` of the bitmap engine unless a line says otherwise.
+Sabotage evidence (2026-12-25, all rerun one at a time against this version; counts are failed tests of 26 on SQLite,
+the control is ``26 passed``). In ``objects.py`` and ``storage.py`` of the bitmap engine unless a line says otherwise.
 
     the rows of any store -> 2: a: {('v', 'find'): True} != {('v', 'find'): False}   (a false ALLOW)
     a range scan over any store -> 2: a: {('u', 'read'): False} != {('u', 'read'): True}
-    the names of any store -> 2: a: {('u', 'read'): False} != {('u', 'read'): True}
+    the names of any store -> 2: At index 0 diff: {('user', 'u'): 0, ('page', 'x'): 3} != {('page', 'x'): 4, ('user', 'u'): 0}
     the climb over any store -> 2: test_the_climb_reads_every_ordinal_there_is
     only the first segment of a bitmap -> 2: At index 8 diff: False != True   (a user blocked by a later one)
-    the star flag dropped -> 16: assert False is True
+    the star flag dropped -> 21: assert False is True
     the row of ``T:*`` not asked for -> 7: lookup_reverse(find, page, zz-ghost) covers group:g2#member = False, ORACLE True
     an early grant taken from a page that was only read ahead -> 1: assert True is False   (a false ALLOW)
-    the first grant ends a check under ``but not`` too -> 16: assert 'hno' == 'hnooo'
+    the first grant ends a check under ``but not`` too -> 18: assert 'hno' == 'hnooo'
     a session instead of ``snapshot_read`` in ``store/bitmap.py`` -> 3: assert True is False   (a false ALLOW)
-    no climb -> 5: assert 'hnoooo' == 'hnocooo'
+    no climb -> 8: assert 'hnoooo' == 'hnocooo'
     the pages above read ahead but not walked -> 2: assert 'hnocoooo' == 'hnocooo'
     a climb that found nothing repeated -> 1: assert 'hnococococococococococococo' == 'hnocoooooooooooo'
-    a statement per relation -> 5: assert 'hnoooooooooooooo' == 'hnooo'
-    the relations of one object level by level -> 5: assert 'hnooooo' == 'hnooo'
+    a statement per relation -> 6: assert 'hnoooooooooooooo' == 'hnooo'
+    the relations of one object level by level -> 6: assert 'hnooooo' == 'hnooo'
     many objects in one UNION ALL with the rest -> 1: assert (2 == 2 and not ['SELECT ...
     the climb without the top byte -> 2: assert [1, 7, 255, ...] == [1, 255, 256, ...]
-    the climb into a bitmap of two -> 2: At index 1 diff: 8 != 255
+    the climb into a bitmap of two -> 3: At index 1 diff: 8 != 255
+    no limit on what one climb returns -> 2: assert (20 == 7); assert (1005 == 1000)
     no limit on parameters -> 1: assert (900 >= 7620)
     arms past the first statement dropped -> 2: Omitting 500 identical items
     names of a type that did not ask for them -> 2: test_two_stores_in_one_database_do_not_mix
 
-Three of these were GREEN at first, and the tests were changed: both stores gave the same number to the same role; the
-write came in the order that cannot show a mix; the engine's ``begin`` listener made every session a snapshot.
+Five of these were GREEN at first, and the tests were changed: both stores gave the same number to the same role; the
+write came in the order that cannot show a mix; the engine's ``begin`` listener made every session a snapshot; and, found
+by a later check, all shared names had the same number in both stores, and nothing pinned the limit of a climb.
 
-On PostgreSQL 16 the control is the same, and those tried there fail in the same tests, with these to add:
+On PostgreSQL 16 the control is the same (``26 passed``). Rerun there against this version:
 
+    the names of any store -> 2, no limit on what one climb returns -> 2: the same lines
     a session instead of ``snapshot_read`` -> 3: assert True is False
     the climb in 32-bit numbers -> 2: psycopg2.errors.NumericValueOutOfRange: integer out of range   (SQLite: green)
 """
@@ -237,6 +240,33 @@ def test_where_the_climb_finds_nothing_it_is_not_tried_again(db):
             assert sent.kinds == 'hnoc' + 12 * 'o', who
 
 
+@pytest.mark.parametrize('most', [7, None], ids=['cap of 7', 'as shipped'])
+def test_one_climb_returns_no_more_than_its_cap(db, monkeypatch, most):
+    """A chain deeper than ``_ANCESTORS``: one climb brings that many real ancestors and no more, the next one goes on
+    from there, and a grant or a block above the cap still counts."""
+    if most:
+        monkeypatch.setattr(storage, '_ANCESTORS', most)
+    most = storage._ANCESTORS
+    depth = 20 if most == 7 else most + 5
+    tuples = [bare('page', f'd{i}', 'parent', 'page', f'd{i + 1}') for i in range(depth)]
+    tuples += [bare('user', '*', 'open', 'page', f'd{i}') for i in range(depth + 1) if i != 1]
+    tuples += [bare('space', 's1', 'space', 'page', 'd0'), bare('user', '*', 'viewer', 'space', 's1'),
+               bare('user', 'top', 'listed', 'page', 'd0'), bare('user', 'top', 'listed', 'page', 'd1')]
+    with Session(db) as s:
+        store = loaded(s, WIKI, tuples)
+        view, low = store._view(s), f'd{depth}'
+        number = view.ordinals('page', [f'd{i}' for i in range(depth + 1)])
+        got = view.ancestors('page', ['parent'], [number[low]])
+        assert len(got) == most and set(got) < {o for name, o in number.items() if name != low}
+        # a thousand pages at once are read by a range scan, which brings the rest of the chain too
+        climbs = 3 if most == 7 else 1
+        for rel in ('find', 'view'):                    # ends at the first grant; walks everything
+            for who, want in (('top', True), (GHOST, False)):
+                with Sent(db) as sent:
+                    assert store.check('...', 'user', who, rel, 'page', low) is want, (rel, who)
+                assert sent.kinds.count('c') == climbs, (rel, who, sent.kinds)
+
+
 def test_no_statement_has_more_parameters_than_an_old_sqlite_takes(db):
     """Five types' worth of arms and 1,200 pages, each statement within 999 parameters, and nothing lost on the way."""
     with Session(db) as s:
@@ -375,7 +405,8 @@ def test_every_segment_of_a_large_bitmap_is_read(db, ops):
 
 @OPS
 def test_two_stores_in_one_database_do_not_mix(db, monkeypatch, ops):
-    """The same names and ordinals with opposite facts, asked in turn: a statement is kept, its store is not."""
+    """The same names with opposite facts, asked in turn: a statement is kept, its store is not. All but ``x`` have the
+    same number in both stores, so a mix of their rows shows; ``x`` has another one, so a mix of their names does."""
     def tuples(good, bad):
         return [bare('page', 'top', 'parent', 'page', 'mid'), bare('page', 'mid', 'parent', 'page', 'low'),
                 bare('space', 's1', 'space', 'page', 'top'), bare('user', '*', 'viewer', 'space', 's1'),
@@ -383,12 +414,16 @@ def test_two_stores_in_one_database_do_not_mix(db, monkeypatch, ops):
                 bare('user', good, 'listed', 'page', 'top'), bare('user', bad, 'blocked', 'page', 'low')]
     with Session(db) as s:
         stores = {'a': loaded(s, WIKI, tuples('u', 'v'), store_id='a', ops=ops)}
-        # reversed, so that everything has the same number in both and a mix of their rows shows
+        for page in ('only-a', 'x'):                    # after the build: numbers 3 and 4
+            stores['a'].add_tuple(*bare('user', 'u', 'listed', 'page', page))
+        # reversed, so that ``u``, ``v`` and ``low`` have the same number in both
         stores['b'] = loaded(s, WIKI, [*reversed(tuples('v', 'u')), bare('page', 'x', 'above', 'page', 'top'),
                                        bare('page', 'low', 'parent', 'page', 'x'),
                                        bare('user', 'w', 'listed', 'page', 'x')], store_id='b', ops=ops)
         assert [stores[sid]._view(s).ordinals_of({'user': 'uv', 'page': ['low']}) for sid in 'ab'] == [
             {('page', 'low'): 2, ('user', 'u'): 0, ('user', 'v'): 1}] * 2
+        assert [stores[sid]._view(s).ordinals_of({'user': 'u', 'page': 'x'}) for sid in 'ab'] == [
+            {('page', 'x'): 4, ('user', 'u'): 0}, {('page', 'x'): 3, ('user', 'u'): 0}]
         assert stores['b']._view(s).ordinals_of({'page': ['x', 'u', 'nobody'], 'user': ['w', 'x'], 'group': []}) == {
             ('page', 'x'): 3, ('user', 'w'): 2}
         for scan in (False, True):                      # lists, then range scans
@@ -401,6 +436,9 @@ def test_two_stores_in_one_database_do_not_mix(db, monkeypatch, ops):
                 assert got == {(good, 'read'): True, (bad, 'read'): False, ('w', 'read'): True, (good, 'find'): True,
                                (bad, 'find'): False, ('w', 'find'): sid == 'b'}, sid
                 assert stores[sid].check_many([('...', 'user', *k, 'page', 'low') for k in got]) == list(got.values())
+                on_x = [('...', 'user', who, 'find', 'page', 'x') for who in 'uvw']
+                assert [stores[sid].check(*q) for q in on_x] == stores[sid].check_many(on_x) == (
+                    [True, False, False] if sid == 'a' else [False, True, True]), sid
 
 
 @pytest.mark.parametrize('surface', ['check', 'check_many', 'expand'])

@@ -3,6 +3,12 @@
 > **FROZEN** as of 2026-12-24: the measurement and the reasons behind one change to the roaring index's reads.
 > Built on `db2750a`. Live state is the board. Every number is RUN here unless marked READ or REASONED.
 
+> **Correction, 2026-12-25 (tests only; no number or design below changes).** The commit that built this (`c96abc5`) says all
+> 21 sabotages went red. For its final tests that was false of one: names read from any store left them green, because
+> both stores gave every shared name the same number. The cap on what one climb returns (`_ANCESTORS`) had no test.
+> Both are tested now, and all 22 mutants were rerun one at a time on SQLite and are red (RUN; the table is in the test file).
+> On PostgreSQL four were rerun: those two, no snapshot, and the climb in 32-bit numbers, which SQLite cannot show.
+
 **Answer.** On PostgreSQL a check on a level 14 page went from 44 to 5.3 ms (98 statements to 8), a Jira check from 13.8 to
 2.7 ms (27 to 6.3). Statements no longer grow with depth: 8 at levels 2 to 40. Batches and "who can see this" are faster in
 every cell of the median. Nothing is stored that was not stored before, and nothing read is kept longer than one read.
