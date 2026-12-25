@@ -22,8 +22,8 @@ in a few statements, one for each kind of row and change, whatever the number of
   edge had been written at once. A change that was cut off half way is dropped, and the
   session's commit then refuses with ``InterruptedWrite`` until it is rolled back.
 """
-# Provenance: docs/tk349-seam-in-src-2026-12-25.md (what was built, the measurements) and
-# docs/tk349-fastest-glue-plan-2026-12-25.md sections 3, 4 and 10 to 13 (the plan).
+# Provenance: docs/tk349-seam-in-src-2026-12-25.md (what was built, the
+# measurements, and where the plan is).
 
 from __future__ import annotations
 

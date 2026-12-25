@@ -6,7 +6,24 @@ statements in between.
 Every ``SABOTAGE`` breaks one rule of the overlay or of the declared reads and is run on the
 world that needs the rule. The world must then FAIL, and with the recorded kind of failure, so a
 rule that stops mattering, or a world that stops seeing it, is red here. Their worlds come from
-the faults of the prototype (docs/tk349-fastest-glue-plan-2026-12-25.md sections 11 to 13).
+the faults of the prototype (docs/tk349-seam-in-src-2026-12-25.md says where those are).
+
+The rest was seen to fail too, 2026-12-25, on a copy of the package with one rule taken out:
+
+    a statement of the caller does not send     ..._inside_an_open_call_sees_the_rows: 0 == 1
+    a write of the caller does not forget       the same one: assert not {1: {2: <...Pair
+    the commit does not look at open calls      DID NOT RAISE InvariantViolation
+    a dropped write does not refuse the commit  17 of the cut-off tests: DID NOT RAISE InterruptedWrite
+    a change of memory is not marked as torn    2 of them: DID NOT RAISE InterruptedWrite
+    a send is not marked as torn                ..._is_not_tried_again: DID NOT RAISE InterruptedWrite
+    a refusal drops what was finished           ..._leaves_the_ones_before_it: assert False
+    an overlay is good in any transaction       ..._not_used_by_a_later_transaction: is None
+    one overlay for every store                 ..._share_nothing: <...Overlay> is not <...Overlay>
+    the end of a call does not send             three of the savepoint and reader tests: assert False
+    the lock is taken after the first read      ..._locks_come_first_and_in_their_order: 9 < 0
+    the bound is not asked                      ..._than_the_bound: 301 <= 40, 301 <= 7
+    the region is read before the limit         ..._is_not_read_first: 60 <= 21
+    the sum of the ways is not asked            DID NOT RAISE PathCountExceeded
 """
 
 from contextlib import nullcontext
@@ -28,6 +45,7 @@ from zanzibar.graphindex.models import Edge, Node
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import Entity, RelationalTriple
+from zanzibar.store import Store
 
 HEAD = '''model
   schema 1.1
@@ -576,17 +594,19 @@ CUTS = [('_set', 2), ('_send_edges', 1), ('_send_records', 1), ('_send_nodes', 1
 
 @pytest.mark.parametrize('exc', [RuntimeError, KeyboardInterrupt], ids=lambda e: e.__name__)
 @pytest.mark.parametrize('name, at', CUTS, ids=[n for n, _ in CUTS])
-@pytest.mark.parametrize('open_call', [False, True], ids=['public', 'one call'])
-def test_a_write_cut_off_half_way_cannot_be_committed(worlds, name, at, exc, open_call):
+@pytest.mark.parametrize('how', ['public', 'one call', 'sent in parts'])
+def test_a_write_cut_off_half_way_cannot_be_committed(worlds, bound, name, at, exc, how):
     """Every cut leaves either nothing or a part of the write in the transaction. The commit
     refuses, a rollback clears it, and the session writes on as if nothing had happened."""
     w = worlds(DOC, paranoia='off')
     w.run(*add(*G_D))
     before = w.rows()
+    if how == 'sent in parts':
+        bound(1)
     with pytest.MonkeyPatch.context() as mp:
         _fail_at(mp, name, at, exc('cut'))
         with pytest.raises(exc):
-            with w.widx.idx._write_call() if open_call else nullcontext():
+            with nullcontext() if how == 'public' else w.widx.idx._write_call():
                 edges(w, JOIN)
     assert nothing_open(w)
     clear(w.session, w.store_id)           # that no cascade ran would refuse the commit as well
@@ -598,6 +618,23 @@ def test_a_write_cut_off_half_way_cannot_be_committed(worlds, name, at, exc, ope
     w.run(*JOIN)
     w.run(*add(bare('b', 'member', 'group:g')))
     same_as_built(worlds, w)
+
+
+def test_a_send_that_failed_is_not_tried_again(worlds):
+    """A part of it is in the transaction, and a second one could write that part twice."""
+    w = worlds(DOC, paranoia='off')
+    w.run(*add(*G_D))
+    with pytest.MonkeyPatch.context() as mp:
+        calls = _fail_at(mp, '_send_records', 1, RuntimeError('cut'))
+        with pytest.raises(RuntimeError, match='cut'):
+            with w.widx.idx._write_call():
+                edges(w, JOIN, cascade=False)
+                w.session.execute(select(Edge)).all()        # the rows go out for this one
+    clear(w.session, w.store_id)
+    with pytest.raises(InterruptedWrite):
+        w.session.commit()
+    assert calls == [1]
+    w.session.rollback()
 
 
 def test_a_refused_edge_leaves_the_ones_before_it(worlds):
@@ -656,6 +693,26 @@ def test_two_stores_and_two_sessions_share_nothing(worlds):
             assert overlay.opened(away, one.store_id) is None
     assert second.check('...', 'user', 'z', 'member', 'group', 'g')
     session.rollback()
+
+
+def test_the_locks_come_first_and_in_their_order(worlds, count):
+    """The row of the source, then the row of the index store, then the first read of the index.
+    What was read before the lock could be out of date."""
+    w = worlds(DOC)
+    store = Store(w.session, 'both', schema=DOC)
+    store.add_tuple('group:g#member', 'e', 'doc:d')
+
+    def first(said, *words):
+        return next(i for i, sql in enumerate(said) if all(x in sql for x in words))
+    lock = ('FOR UPDATE',) if w.engine.dialect.name == 'postgresql' else ('UPDATE',)
+    said = count(w, lambda: store.add_tuple('user:a', 'member', 'group:g'))
+    source, index = (first(said, *lock, f'zanzibar_{t}') for t in ('schema_record', 'store'))
+    reads = [first(said, f'zanzibar_{t}') for t in ('node', 'edge', 'residue', 'delta_outbox')]
+    assert source < index < min(reads), said
+    w.session.commit()
+    said = count(w, lambda: w.widx.idx.add_edge('...', 'user', 'a', 'member', 'group', 'g'))
+    assert first(said, *lock, 'zanzibar_store') < first(said, 'zanzibar_node'), said
+    w.session.rollback()
 
 
 def test_the_lower_layer_works_alone(worlds):

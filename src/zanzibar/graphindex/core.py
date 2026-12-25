@@ -114,7 +114,7 @@ def rows_by_id(session: Session, columns: Sequence[Any], key: ColumnElement,
         query = query.group_by(key)
     if not is_sqlite(session):
         # One index probe for each id: given a list, the planner reads the whole table when it
-        # expects many rows for each id (docs/tk349-fastest-glue-plan-2026-12-25.md section 10).
+        # expects many rows for each id (docs/tk349-seam-in-src-2026-12-25.md).
         given = _arrays([key], [(i,) for i in ids])
         one = query.where(key == given.c.c0).offset(0).lateral('found')
         return list(conn.execute(sa_select(one).select_from(given.join(one, true()))
