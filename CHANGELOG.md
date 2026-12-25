@@ -225,8 +225,11 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
 - **`build_index`, `rebuild_index` and `Store.adopt` have a new builder** (`bulk=True`, the default). It
   works the index out as compressed sets, one object at a time, and then writes the rows, on PostgreSQL
   with `COPY` inside the same transaction. The rows are the same as before, but for their ids. It is
-  faster, and its memory grows with the tuples and names, no longer with the pairs of the index: see
-  MEASURED. It needs room for a temporary file while it runs. It takes recursive schemas too.
+  faster, and its memory grows with the tuples and names, no longer with the pairs of the index.
+  Measured on generated Jira data on SQLite: an index of 4.8 million pairs took 24 seconds and 73 MB
+  instead of 265 seconds and 2.3 GB. On PostgreSQL the database does most of the work: 32 seconds
+  instead of 76 for 1.5 million pairs. It needs room for a temporary file while it runs. It takes
+  recursive schemas too.
 - `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
   failing when one of them writes meanwhile.
 - **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A

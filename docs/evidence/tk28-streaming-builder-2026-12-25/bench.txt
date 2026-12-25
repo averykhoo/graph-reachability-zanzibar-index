@@ -1,0 +1,52 @@
+## new lite jira 0.001 open
+NEW jira open 0.001 sqlite bulk pairs 4825706 nodes 22295 residues 2265 wall 24.3 cpu 23.9 server 0.0 rss_before 57 peak 73 MB 5.0 us/pair
+file 249.191 MB
+## base lite jira 0.001 open
+BASE jira open 0.001 sqlite bulk pairs 4825706 nodes 22295 residues 2265 wall 265.4 cpu 260.8 server 0.0 rss_before 57 peak 2324 MB 54.0 us/pair
+file 250.445 MB
+## new lite confluence 0.001 open
+NEW confluence open 0.001 sqlite bulk pairs 217746 nodes 11195 residues 2100 wall 0.7 cpu 0.7 server 0.0 rss_before 57 peak 73 MB 3.2 us/pair
+file 13.0039 MB
+## new lite confluence 0.003 open
+NEW confluence open 0.003 sqlite bulk pairs 527988 nodes 28207 residues 5778 wall 1.9 cpu 1.9 server 0.0 rss_before 57 peak 77 MB 3.6 us/pair
+file 31.4141 MB
+## new lite confluence 0.01 open
+NEW confluence open 0.01 sqlite bulk pairs 1385856 nodes 87503 residues 18624 wall 7.9 cpu 7.8 server 0.0 rss_before 57 peak 87 MB 5.7 us/pair
+file 86.1055 MB
+## base lite confluence 0.001 open
+BASE confluence open 0.001 sqlite incremental pairs 217746 nodes 11195 residues 2100 wall 121.5 cpu 121.0 server 0.0 rss_before 57 peak 87 MB 555.5 us/pair
+file 29.4805 MB
+## new pg jira 0.0003 open
+NEW jira open 0.0003 pg bulk pairs 1520106 nodes 7793 residues 695 wall 31.7 cpu 1.6 server 29.9 rss_before 64 peak 77 MB 20.7 us/pair
+edge table 196 MB
+## base pg jira 0.0003 open
+BASE jira open 0.0003 pg bulk pairs 1520106 nodes 7793 residues 695 wall 76.4 cpu 49.8 server 25.6 rss_before 64 peak 865 MB 49.6 us/pair
+edge table 177 MB
+## new pg jira 0.001 open
+NEW jira open 0.001 pg bulk pairs 4825706 nodes 22295 residues 2265 wall 93.5 cpu 4.6 server 88.3 rss_before 64 peak 81 MB 19.3 us/pair
+edge table 654 MB
+## new pg confluence 0.001 open
+NEW confluence open 0.001 pg bulk pairs 217746 nodes 11195 residues 2100 wall 3.9 cpu 0.4 server 3.4 rss_before 64 peak 80 MB 17.6 us/pair
+edge table 28 MB
+## new pg confluence 0.003 open
+NEW confluence open 0.003 pg bulk pairs 527988 nodes 28207 residues 5778 wall 9.5 cpu 0.9 server 8.6 rss_before 64 peak 86 MB 18.0 us/pair
+edge table 68 MB
+## new pg confluence 0.01 open
+NEW confluence open 0.01 pg bulk pairs 1385856 nodes 87503 residues 18624 wall 28.7 cpu 2.6 server 25.8 rss_before 64 peak 96 MB 20.5 us/pair
+edge table 184 MB
+## base pg confluence 0.001 open
+BASE confluence open 0.001 pg incremental pairs 217746 nodes 11195 residues 2100 wall 211.7 cpu 120.1 server 85.8 rss_before 64 peak 92 MB 945.5 us/pair
+edge table 28 MB
+## new lite jira 0.003 open
+NEW jira open 0.003 sqlite bulk pairs 14272733 nodes 63802 residues 6717 wall 86.0 cpu 85.4 server 0.0 rss_before 57 peak 80 MB 6.0 us/pair
+file 746.484 MB
+## new pg jira 0.003 open
+NEW jira open 0.003 pg bulk pairs 14272733 nodes 63802 residues 6717 wall 316.5 cpu 14.2 server 300.8 rss_before 64 peak 90 MB 22.1 us/pair
+edge table 1983 MB
+## new lite jira 0.01 open
+NEW jira open 0.01 sqlite bulk pairs 47300107 nodes 209238 residues 23067 wall 253.7 cpu 252.6 server 0.0 rss_before 57 peak 100 MB 5.3 us/pair
+file 2620.09 MB
+## new lite jira 0.001 scoped
+NEW jira scoped 0.001 sqlite bulk pairs 3642500 nodes 22368 residues 2968 wall 16.5 cpu 16.4 server 0.0 rss_before 57 peak 74 MB 4.5 us/pair
+file 188.043 MB
+END

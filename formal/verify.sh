@@ -766,7 +766,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=6758
+MIN_TESTS_ALL=6915
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -821,15 +821,17 @@ MAX_TESTS_XFAILED=0
 MAX_TESTS_SKIPPED_ON_RDBMS=4
 
 # The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 40 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353):
-#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1334). MIN_TESTS_ALL
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1492). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (919, by the green `postgres` CI job
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (919 + 132, by the green `postgres` CI job
 #                     on a9ecb46). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
-MIN_PG_ALL=1334
-MIN_PG_ON_SERVER=919
+# RAISED 2026-12-25 (TK-28) by the new tests/test_tk28_streaming_build.py: 158 collected (1492 in
+#   all, measured), of which 132 held a PostgreSQL connection (this file alone, PostgreSQL 16.16).
+MIN_PG_ALL=1492
+MIN_PG_ON_SERVER=1051
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

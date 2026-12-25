@@ -674,6 +674,7 @@ def test_no_more_statements_than_with_autoflush_on(engine):
 READS = 'only reads, and nothing of ours is pending outside a decorated call'
 MEMORY = 'touches no table, or only the answer already in memory'
 CORE = 'locks, DDL lookups and probes: no table a write stages rows of'
+LOAD = 'plain SQL under bulk_build, which is decorated and has sent what was pending'
 OWN = 'opens a session of its own, with autoflush on'
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
@@ -683,9 +684,11 @@ UNDECORATED = {
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
+    'graphindex.bulk_build.PairRows': {MEMORY: '__init__', LOAD: 'write'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
+        LOAD: 'reserve_node_ids load_rows',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
@@ -694,7 +697,7 @@ UNDECORATED = {
                'check_reachable lookup_reachable lookup_reverse'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
-                 'note_edge_flips'),
+                 'note_edge_flips note_bulk_load'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
         MEMORY: 'after_transaction_end note_flush raise_to',
