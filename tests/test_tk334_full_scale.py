@@ -38,6 +38,15 @@ SABOTAGES (2026-12-25, one break at a time in ``benchmarks/full_scale.py`` or ``
 * repeats that the time box, or a cut call, ended look whole: ``At index 1 diff: None != 'after 7 of 12: the time box of 6.5 s was used up'``, ``None != 'after 4 of 12: one call was cut at 5 s'``;
   look like a cut first pass: ``At index 0 diff: 'after 7 of 12: ...' != None``; are in the record and not in the report, or there without their number: ``assert (... in ...) == True``
 * the data directory alone will do, without its WAL: ``Failed: DID NOT RAISE Unreadable``, three times
+
+The server elsewhere (``tests/server_elsewhere.py``), on a PostgreSQL in a PID namespace of its own, the tests run by a user who cannot read its data:
+
+* the roaring engine allows everything: ``assertion_failed: the write changes no answer``, ``assert (1, [{'phase'...'open', ...}]) == (0, [])``;
+  its lookup loses one: ``the two forms of a lookup differ in size``, the same assertion
+* the tool measures a server it cannot see: ``Failed: DID NOT RAISE Unreadable``, in the fixture
+* the disk of the server is not asked for: ``assert (['start', 'se..., 'idle', ...] == ['start', 'st..._run', 'done']``
+* on a server that IS here: the reader never works: ``assert (3, [{'phase'...'open', ...}]) == (0, [])``, no stand-in hides it;
+  the server is always taken to be elsewhere: ``Failed: DID NOT RAISE Unreadable``
 """
 from __future__ import annotations
 
@@ -59,6 +68,7 @@ from benchmarks import atlassian_scale_gen as gen
 from benchmarks import full_scale as fs
 from benchmarks import server_cpu
 from tests.dbengine import rdbms_dsn, shared_engine
+from tests.server_elsewhere import stand_in
 
 pytestmark = pytest.mark.filterwarnings('ignore::zanzibar.UnprovenExtensionWarning')
 
@@ -393,10 +403,16 @@ def test_the_writes_change_what_their_probes_ask(site):
 
 @pytest.fixture
 def cell(monkeypatch, tmp_path):
-    """Runs one tiny cell in ``out.jsonl``, with a lock of its own; returns ``(exit code, its records)``."""
+    """Runs one tiny cell in ``out.jsonl``, with a lock of its own; returns ``(exit code, its records)``.
+
+    When the processes or the disk of the server cannot be seen from here (a container, as on GitHub), the tool must refuse
+    it, which is asserted, and then STAND-INS take the place of the reader of its CPU and of its data directory, and of
+    nothing else (``tests/server_elsewhere.py``). The cell still runs on that server; its CPU figures mean nothing."""
     monkeypatch.setattr(fs, 'LOCK', tmp_path / 'lock')
     shared_engine(tmp_path, 'unused.sqlite').dispose()
     dsn = rdbms_dsn()
+    if dsn:
+        stand_in(monkeypatch, fs, dsn, tmp_path)
 
     def run(engine: str, *more) -> tuple[int, list]:
         out = tmp_path / 'out.jsonl'
@@ -507,7 +523,7 @@ def test_a_server_whose_cpu_or_disk_cannot_be_read_stops_the_cell(cell, tmp_path
     page = fs.report(tmp_path / 'out.jsonl')
     assert 'NOT BUILT, seed stopped by process 9 of this machine is not our backend after 0 s' in page
     monkeypatch.setattr(fs, 'server_disks', no)
-    assert _stopped_before_it_began(cell('bitmap')[1])
+    assert _stopped_before_it_began(cell('bitmap')[1]) == 'process 9 of this machine is not our backend'
 
 
 @pytest.mark.parametrize('said, used, why', [('ready', 0.0, 'process 77 of this machine is not our backend'), ('ready', 0.5, None),
