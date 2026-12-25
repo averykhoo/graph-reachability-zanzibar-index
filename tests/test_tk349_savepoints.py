@@ -23,14 +23,15 @@ from contextlib import closing
 
 import pytest
 from sqlalchemy import event
+from sqlmodel import select
 
 from tests.cascade_world import World, bare
 from tests.dbengine import shared_engine
-from tests.test_tk349_edge_batches import BY_G, KEPT, _shared
+from tests.test_tk349_edge_batches import BY_G, G_GRANT, KEPT, _shared
 from tests.test_tk349_named_scopes import GRANT, GRID, SCHEMA, adds, removes, sees_f
 from tests.test_tk349_scope_fuzz import _batch, _draw
 from zanzibar.graphindex import ReachabilityIndex, core
-from zanzibar.graphindex.models import IndexStore
+from zanzibar.graphindex.models import Edge, IndexStore
 from zanzibar.schema import (ClosureFanoutExceeded, UnsupportedByGraphIndex,
                              parse_openfga_schema)
 
@@ -48,8 +49,9 @@ class Undo(Exception):
     pass
 
 
-def _undone(w, *ops):
-    """Run ``ops`` and their cascade inside a savepoint, roll it back; the refusal or None."""
+def _undone(w, *ops, then=lambda: None):
+    """Run ``ops`` and their cascade inside a savepoint, call ``then``, roll it back; the
+    refusal or None."""
     s, stored, refusal = w.session, w.stored, None
     real = s.commit, s.rollback
     s.commit = s.rollback = lambda: None                       # ``run`` ends its transaction
@@ -59,6 +61,7 @@ def _undone(w, *ops):
                 w.run(*ops)
             except ValueError as e:
                 refusal = e
+            then()
             raise Undo
     except Undo:
         pass
@@ -117,6 +120,30 @@ def test_an_undone_write_changes_nothing_after_it(tmp_path, name, paranoia):
             w.session.commit()
             twin.run(*ops)
             _same(w, twin, grid)
+
+
+def test_an_edge_read_inside_the_savepoint_is_read_again(tmp_path):
+    """Three people reach doc:d through two folders inside the savepoint, and somebody reads the
+    edges there. The batch raised their path counts by a plain statement, so SQLAlchemy does not
+    know that the objects just read hold undone counts. Closing the first road then takes 2 to 1
+    where the row says 1 to 0. SABOTAGE, 2026-12-25, ``Edge`` dropped from ``_ROW_CLASSES``:
+    1 failed, 8 passed on SQLite and on PostgreSQL, ``AssertionError: 3 edges too many``."""
+    w, twin = _worlds(shared_engine(tmp_path, 'savepoints.db'), SCHEMA)
+    with closing(w), closing(twin):
+        for x in (w, twin):
+            x.run(*adds(GRANT, G_GRANT, *sees_f('a', 'b', 'c'), *KEPT))
+        read = []
+
+        def look():
+            read.extend(w.session.exec(select(Edge).where(Edge.store_id == w.store_id)))
+            assert max(e.indirect_edge_count for e in read) == 2    # else this shows nothing
+
+        assert _undone(w, *adds(*BY_G), then=look) is None
+        for x in (w, twin):
+            x.run(*removes(GRANT))
+        left = w.rows()[1] - twin.rows()[1]
+        assert not left, f'{len(left)} edges too many'
+        _same(w, twin, [*GRID, *KEPT])
 
 
 def test_random_undone_batches_change_nothing_after_them(tmp_path):
