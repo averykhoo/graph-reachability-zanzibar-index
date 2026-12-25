@@ -109,13 +109,14 @@ theorem objNode_ne_derived_of_untainted {S : Schema} {t : Tuple} {dt on R : Stri
 /-! ## Single-pass edge-direct hygiene preservation -/
 
 /-- **One routed logged pass preserves `EdgeHyg1`.** At the pass's OWN key the
-    pass-local core establishes consistency fresh; at every other key the residue
+    pass-local core establishes consistency fresh (a scoped pass keeps the old row's
+    members outside its scope, which `hEH` covers); at every other key the residue
     row and in-edges are verbatim (`applyLoggedR_other_key_fixed`), so the prior
     state's hygiene transports. No settledness is consumed. -/
 theorem edgeHyg1_applyLoggedR {S : Schema} {T : Store} {σ : GraphState} {j : W3cJob}
     (hσS : σ.schema = S) (hStruct : StructInv S σ) (hRD : ResidueDeclared S σ)
     (hRns : RnodeTerminalAll S σ) (hsb : RnodeSourceBareAll S σ)
-    (hjv : W3cJobValid S j) (hnc : ∀ c ∈ j.negCands, c ∈ j.cands)
+    (hjv : W3cJobValid S j) (hnc : ∀ c ∈ j.negCands, c ∈ j.cands) (hin : j.InScope)
     (hCD : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
       ComputedOrDirect e)
     (hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
@@ -145,7 +146,8 @@ theorem edgeHyg1_applyLoggedR {S : Schema} {T : Store} {σ : GraphState} {j : W3
     subst hk hr
     rw [hres_eq] at hrow
     have hpl := reconcileStarsKeyDR_row_edge_consistent (S := S) T j.dt j.on j.R j.e
-      (wildcardShapes S) j.cands j.negCands j.uposCands hσS hRne hon hder hcd hba hrne hcb
+      (wildcardShapes S) j.cands j.negCands j.uposCands j.scope hin
+      (fun res hr => hEH _ _ _ hr) hσS hRne hon hder hcd hba hrne hcb
       hnc hup (hsb j.dt j.on j.R hder hRne) (hRns j.dt j.on j.R hder hRne)
       hStruct.edgesClosed res hrow
     rw [hedge_eq]
@@ -183,19 +185,20 @@ theorem edgeHyg1_reconcileJobsLR {S : Schema} {T : Store}
       RnodeTerminalAll S σ → RnodeSourceBareAll S σ →
       (∀ j ∈ jobs, W3cJobValid S j) →
       (∀ j ∈ jobs, ∀ c ∈ j.negCands, c ∈ j.cands) →
+      (∀ j ∈ jobs, j.InScope) →
       EdgeHyg1 σ →
       EdgeHyg1 (reconcileJobsLR S T σ jobs) := by
   intro jobs
   induction jobs with
-  | nil => intro σ _ _ _ _ _ _ _ hEH; exact hEH
+  | nil => intro σ _ _ _ _ _ _ _ _ hEH; exact hEH
   | cons j rest ih =>
-    intro σ hσS hStruct hRD hRns hsb hjv hnc hEH
+    intro σ hσS hStruct hRD hRns hsb hjv hnc hin hEH
     have hfold : reconcileJobsLR S T σ (j :: rest)
         = reconcileJobsLR S T (j.applyLoggedR S T σ) rest := by
       unfold reconcileJobsLR; rw [List.foldl_cons]
     rw [hfold]
     have hjvj := hjv j List.mem_cons_self
-    refine ih (σ := j.applyLoggedR S T σ) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    refine ih (σ := j.applyLoggedR S T σ) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     · rw [W3cJob.applyLoggedR_schema, hσS]
     · exact structInv_applyLoggedR hStruct T j
     · exact residueDeclared_applyLoggedR T (w3cJobKeyFacts_of_valid hjvj) hRD
@@ -203,8 +206,9 @@ theorem edgeHyg1_reconcileJobsLR {S : Schema} {T : Store}
     · exact rnodeSourceBareAll_applyLoggedR hjvj hsb
     · exact fun j' hj' => hjv j' (List.mem_cons_of_mem _ hj')
     · exact fun j' hj' => hnc j' (List.mem_cons_of_mem _ hj')
+    · exact fun j' hj' => hin j' (List.mem_cons_of_mem _ hj')
     · exact edgeHyg1_applyLoggedR hσS hStruct hRD hRns hsb hjvj
-        (hnc j List.mem_cons_self) hCD hDAB hLU2 hEH
+        (hnc j List.mem_cons_self) (hin j List.mem_cons_self) hCD hDAB hLU2 hEH
 
 /-- **A whole two-round cascade run preserves `EdgeHyg1`.** Accept branch = two
     enumerated batches with the intermediate context transported, then a watermark
@@ -224,12 +228,13 @@ theorem edgeHyg1_runCascade2 {S : Schema} {T : Store} {σ : GraphState}
     (hjv1 : ∀ j ∈ jobs1, W3cJobValid S j) (hjv2 : ∀ j ∈ jobs2, W3cJobValid S j)
     (hnc1 : ∀ j ∈ jobs1, ∀ c ∈ j.negCands, c ∈ j.cands)
     (hnc2 : ∀ j ∈ jobs2, ∀ c ∈ j.negCands, c ∈ j.cands)
+    (hin1 : ∀ j ∈ jobs1, j.InScope) (hin2 : ∀ j ∈ jobs2, j.InScope)
     (hEH : EdgeHyg1 σ) :
     EdgeHyg1 (runCascade2 S T σ jobs1 jobs2) := by
   rcases runCascade2_cases S T σ jobs1 jobs2 with hrc | hrc
   · rw [hrc]
     have hbatch1 : EdgeHyg1 (reconcileJobsLR S T σ jobs1) :=
-      edgeHyg1_reconcileJobsLR hCD hDAB hLU2 jobs1 hσS hStruct hRD hRns hsb hjv1 hnc1 hEH
+      edgeHyg1_reconcileJobsLR hCD hDAB hLU2 jobs1 hσS hStruct hRD hRns hsb hjv1 hnc1 hin1 hEH
     have hσSmid : (reconcileJobsLR S T σ jobs1).schema = S := by
       rw [reconcileJobsLR_schema]; exact hσS
     have hStrmid := structInv_reconcileJobsLR T jobs1 hStruct
@@ -243,7 +248,7 @@ theorem edgeHyg1_runCascade2 {S : Schema} {T : Store} {σ : GraphState}
       exact reconcileJobsLR_source_bare hjv1 (hsb dt on R hder hRne) x hx
     have hbatch2 : EdgeHyg1 (reconcileJobsLR S T (reconcileJobsLR S T σ jobs1) jobs2) :=
       edgeHyg1_reconcileJobsLR hCD hDAB hLU2 jobs2 hσSmid hStrmid hRDmid hRnsmid hsbmid
-        hjv2 hnc2 hbatch1
+        hjv2 hnc2 hin2 hbatch1
     intro k r res hrow
     exact hbatch2 k r res hrow
   · rw [hrc]; exact hEH
@@ -252,15 +257,16 @@ theorem edgeHyg1_runCascade2 {S : Schema} {T : Store} {σ : GraphState}
 
 /-- Every enumerated job satisfies the candidate-discipline premise
     (`negCands ⊆ cands`) — the E-chain discharge of the pass-local `hnc`. -/
-theorem enumJobs2At_negCands_subset {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_negCands_subset {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)} :
-    ∀ j ∈ enumJobs2At S T σe keys, ∀ c ∈ j.negCands, c ∈ j.cands := by
+    ∀ j ∈ enumJobs2At S T σe sc keys, ∀ c ∈ j.negCands, c ∈ j.cands := by
   intro j hj
   rw [enumJobs2At, List.mem_filterMap] at hj
   obtain ⟨k, _, hfk⟩ := hj
   obtain ⟨e, _, hje⟩ := Option.map_eq_some_iff.mp hfk
   rw [← hje]
-  exact enumJob2D_negCands_subset σe T k.1 k.2.2 k.2.1 e
+  exact W3cJob.restrict_negCands_subset
+    (enumJob2D_negCands_subset σe T k.1 k.2.2 k.2.1 e) sc
 
 /-! ## `EdgeHyg1` over the operational chain -/
 
@@ -351,8 +357,7 @@ theorem reachedByW3d2E_edgeHyg1 {σ : GraphState} {S : Schema} {T : Store}
       ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
         hSV hBS hTS hterm
     have hW3d2 : ReachedByW3d2 σp S T :=
-      reachedByW3d2C_toW3d2 (reachedByW3d2E_toC_d hprev hWF hTT hNK hR hMatch
-        hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSV hBS hTS hterm)
+      reachedByW3d2E_toW3d2_d hprev hWF hDAB hDAC hSV
     -- σp facts
     have hσS : σp.schema = S := reachedByW3d2_schema hW3d2
     have hStruct : StructInv S σp := reachedByW3d2E_structInv hprev
@@ -364,34 +369,10 @@ theorem reachedByW3d2E_edgeHyg1 {σ : GraphState} {S : Schema} {T : Store}
     have hsb : RnodeSourceBareAll S σp := by
       intro dt on R hder _hRne x hx
       exact reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hder hDAB hSV x hx
-    have hres_p : ResidueSubjectsStarFree σp := reachedByW3d2_residueStarFree hW3d2
-    -- round-1 validity (as in `reachedByW3d2E_toC_d`)
-    have hjv1 : ∀ j ∈ enumJobs2R1 S T σp, W3cJobValid S j := by
-      refine enumJobs2At_valid hWF ?_ ?_ hres_p
-      · intro k hk
-        obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨hd, hon⟩
-      · intro k hk
-        obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd hDAB hSV,
-          reachedByW3d2_Rnode_source_name_ne_star_d hW3d2 hWF hd hDAB hDAC hSV⟩
-    -- MID-state facts transported through round 1
-    have hres_mid : ResidueSubjectsStarFree (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) :=
-      residueSubjectsStarFree_reconcileJobsLR _ σp hjv1 hres_p
-    -- round-2 validity
-    have hjv2 : ∀ j ∈ enumJobs2R2 S T σp, W3cJobValid S j := by
-      refine enumJobs2At_valid hWF ?_ ?_ hres_mid
-      · intro k hk
-        obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨hd, hon⟩
-      · intro k hk
-        obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨reconcileJobsLR_source_bare hjv1
-            (reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd hDAB hSV),
-          reconcileJobsLR_source_name_ne_star hjv1
-            (reachedByW3d2_Rnode_source_name_ne_star_d hW3d2 hWF hd hDAB hDAC hSV)⟩
-    exact edgeHyg1_runCascade2 hCD hDAB hLU2 hσS hStruct hRD hRns hsb hjv1 hjv2
-      (enumJobs2At_negCands_subset) (enumJobs2At_negCands_subset) hEHp
+    exact edgeHyg1_runCascade2 hCD hDAB hLU2 hσS hStruct hRD hRns hsb
+      (enumJobs2R1_valid_d hW3d2 hWF hDAB hDAC hSV) (enumJobs2R2_valid_d hW3d2 hWF hDAB hDAC hSV)
+      enumJobs2At_negCands_subset enumJobs2At_negCands_subset
+      (fun j hj => (enumJobs2At_inScope j hj).2) (fun j hj => (enumJobs2At_inScope j hj).2) hEHp
 
 /-! ## From edge-direct hygiene to the `Inv` clauses -/
 
@@ -424,8 +405,7 @@ theorem reachedByW3d2E_edgeHygienic {σ : GraphState} {S : Schema} {T : Store}
       NoTtuTarget S R ∧ NoStoreSubjectR T R) :
     EdgeHygienic σ := by
   have hW3d2 : ReachedByW3d2 σ S T :=
-    reachedByW3d2C_toW3d2 (reachedByW3d2E_toC_d h hWF hTT hNK hR hMatch hStrat hQ hDR hLS
-      hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSV hBS hTS hterm)
+    reachedByW3d2E_toW3d2_d h hWF hDAB hDAC hSV
   have hEH : EdgeHyg1 σ :=
     reachedByW3d2E_edgeHyg1 h hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC
       hCOop hLU2 hWSbare hSV hBS hTS hterm

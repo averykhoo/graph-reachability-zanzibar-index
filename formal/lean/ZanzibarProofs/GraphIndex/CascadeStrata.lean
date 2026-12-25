@@ -178,18 +178,41 @@ theorem checkFnR_evalEq {σ σ' : GraphState} (h : EvalEq σ' σ) (T : Store)
 
 /-! ## The routed reconcile pass (wholesale residue recompute + diffing edge audit) -/
 
-/-- The routed wholesale residue recompute —
+/-- **The residue row a routed pass stores**
+    (`src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile`, the residue half).
+    An unscoped pass (`none`) recomputes the row wholesale. A pass scoped to `A` patches it:
+    the covered shapes stay (no star subject is in `A`, `GraphState.roundScope`), so do the
+    entries of subjects outside `A`, and the candidates' entries are judged afresh. -/
+def GraphState.residueRowR (σ : GraphState) (T : Store) (dt on R : String)
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) :
+    Scope → Residue
+  | none =>
+    let stars := shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)
+    ⟨stars,
+     negCands.filter (fun c => stars.contains c.shape && !(σ.checkFnR T c dt on R e)),
+     uposCands.filter (fun c => !(stars.contains c.shape) && σ.checkFnR T c dt on R e)⟩
+  | some A =>
+    let old := (σ.residue (objNode ⟨dt, on⟩ R) R).getD Residue.empty
+    ⟨old.stars,
+     old.neg.filter (fun c => !(A.contains (subjNode c)))
+       ++ negCands.filter (fun c => A.contains (subjNode c) &&
+            (old.stars.contains c.shape && !(σ.checkFnR T c dt on R e))),
+     old.upos.filter (fun c => !(A.contains (subjNode c)))
+       ++ uposCands.filter (fun c => A.contains (subjNode c) &&
+            (!(old.stars.contains c.shape) && σ.checkFnR T c dt on R e))⟩
+
+/-- The routed residue step —
     `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` steps (1)–(3)
     with routed guards. Mirrors
-    `GraphState.reconcileResidueKey` exactly, `checkFn`/`coveredFn` → routed. -/
+    `GraphState.reconcileResidueKey` exactly, `checkFn`/`coveredFn` → routed; `sc` is the
+    job's scope (`GraphState.residueRowR`). -/
 def GraphState.reconcileResidueKeyR (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) : GraphState :=
-  let stars := shapes.filter (fun sh => σ.coveredFnR T dt on R e sh)
-  let neg := negCands.filter (fun c => stars.contains c.shape && !(σ.checkFnR T c dt on R e))
-  let upos := uposCands.filter (fun c => !(stars.contains c.shape) && σ.checkFnR T c dt on R e)
-  σ.putResidue (objNode ⟨dt, on⟩ R) R ⟨stars, neg, upos⟩
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef)
+    (sc : Scope := none) : GraphState :=
+  σ.putResidue (objNode ⟨dt, on⟩ R) R
+    (σ.residueRowR T dt on R e shapes negCands uposCands sc)
 
-/-- On untainted-operand defs the routed residue recompute IS the W3c one. -/
+/-- On untainted-operand defs the unscoped routed residue recompute IS the W3c one. -/
 theorem reconcileResidueKeyR_eq (σ : GraphState) (T : Store) (dt on R : String)
     (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef)
     (hco : ComputedOnly e)
@@ -199,12 +222,12 @@ theorem reconcileResidueKeyR_eq (σ : GraphState) (T : Store) (dt on R : String)
   have hcf : ∀ c : SubjectRef, σ.checkFnR T c dt on R e = σ.checkFn T c dt on R e :=
     fun c => checkFnR_eq_checkFn σ T c dt on R e hco hLU
   unfold GraphState.reconcileResidueKeyR GraphState.reconcileResidueKey
-  simp only [GraphState.coveredFnR, GraphState.coveredFn, hcf]
+  simp only [GraphState.residueRowR, GraphState.coveredFnR, GraphState.coveredFn, hcf]
 
 @[simp] theorem reconcileResidueKeyR_schema (σ : GraphState) (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).schema = σ.schema := rfl
+    (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).schema = σ.schema := rfl
 
 /-- The routed diffing edge audit — `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile`
     step (4) → `::DeltaProcessor._reconcile_subject`
@@ -263,15 +286,15 @@ theorem reconcileKeyDR_eq {S : Schema} (T : Store) (dt on R : String) (e : Expr)
     (`src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` stores the row in step (3)
     before auditing edges in step (4)). -/
 def GraphState.reconcileStarsKeyDR (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (cands negCands uposCands : List SubjectRef) :
-    GraphState :=
-  (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).reconcileKeyDR
+    (e : Expr) (shapes : List Shape) (cands negCands uposCands : List SubjectRef)
+    (sc : Scope := none) : GraphState :=
+  (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).reconcileKeyDR
     T dt on R e cands
 
 @[simp] theorem reconcileStarsKeyDR_schema (σ : GraphState) (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef) :
-    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).schema
+    (cands negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).schema
       = σ.schema := by
   unfold GraphState.reconcileStarsKeyDR
   rw [reconcileKeyDR_schema, reconcileResidueKeyR_schema]
@@ -292,13 +315,14 @@ theorem reconcileStarsKeyDR_eq (σ : GraphState) (T : Store) (dt on R : String)
 /-- Apply one routed W3d job (shapes fixed to the schema's `wildcardShapes`). -/
 def W3cJob.applyDR (S : Schema) (T : Store) (σ : GraphState) (j : W3cJob) : GraphState :=
   σ.reconcileStarsKeyDR T j.dt j.on j.R j.e (wildcardShapes S) j.cands j.negCands
-    j.uposCands
+    j.uposCands j.scope
 
 /-- One routed pass plus its coalesced processor emission (a single row at the
-    derived key — as in W3d-1a, decision 3). -/
+    derived key — as in W3d-1a, decision 3). The row carries the job's scope: a scoped pass
+    can only have changed the verdicts of the subjects it judged. -/
 def W3cJob.applyLoggedR (S : Schema) (T : Store) (σ : GraphState) (j : W3cJob) :
     GraphState :=
-  (j.applyDR S T σ).pushDelta (objNode ⟨j.dt, j.on⟩ j.R) j.R
+  (j.applyDR S T σ).pushDelta (objNode ⟨j.dt, j.on⟩ j.R) j.R false j.scope
 
 @[simp] theorem W3cJob.applyLoggedR_schema (S : Schema) (T : Store) (σ : GraphState)
     (j : W3cJob) : (j.applyLoggedR S T σ).schema = σ.schema := by
@@ -325,7 +349,7 @@ theorem reconcileJobsLR_schema (S : Schema) (T : Store) :
 
 /-- **Batch conservativity**: under the W3d-1 schema-level `hCO`/`hLU` (every
     derived def computed-only with untainted operands), a routed logged batch of
-    VALID jobs is the W3d logged batch — the whole W3d-1 development is the
+    VALID UNSCOPED jobs is the W3d logged batch — the whole W3d-1 development is the
     single-stratum image of the routed scheduler. -/
 theorem reconcileJobsLR_eq {S : Schema} (T : Store)
     (hCO : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
@@ -333,17 +357,17 @@ theorem reconcileJobsLR_eq {S : Schema} (T : Store)
     (hLU : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
       ∀ r' ∈ computedRefs e, isDerived S (dt, r') = false) :
     ∀ (jobs : List W3cJob) (σ : GraphState), σ.schema = S →
-      (∀ j ∈ jobs, W3cJobValid S j) →
+      (∀ j ∈ jobs, W3cJobValid S j) → (∀ j ∈ jobs, j.scope = none) →
       reconcileJobsLR S T σ jobs = reconcileJobsL S T σ jobs := by
   intro jobs
   induction jobs with
-  | nil => intro σ _ _; rfl
+  | nil => intro σ _ _ _; rfl
   | cons j rest ih =>
-    intro σ hs hjv
+    intro σ hs hjv hsc
     obtain ⟨_, _, _, _, _, _, hder, hlke, _⟩ := hjv j List.mem_cons_self
     have hstep : j.applyLoggedR S T σ = j.applyLogged S T σ := by
       unfold W3cJob.applyLoggedR W3cJob.applyDR W3cJob.applyLogged W3cJob.applyD
-      rw [reconcileStarsKeyDR_eq σ T j.dt j.on j.R j.e (wildcardShapes S) j.cands
+      rw [hsc j List.mem_cons_self, reconcileStarsKeyDR_eq σ T j.dt j.on j.R j.e (wildcardShapes S) j.cands
         j.negCands j.uposCands (hCO j.dt j.R j.e hlke hder)
         (fun r' hr' => by rw [hs]; exact hLU j.dt j.R j.e hlke hder r' hr')]
     show reconcileJobsLR S T (j.applyLoggedR S T σ) rest
@@ -351,6 +375,7 @@ theorem reconcileJobsLR_eq {S : Schema} (T : Store)
     rw [hstep]
     exact ih _ (by rw [← hstep, W3cJob.applyLoggedR_schema, hs])
       (fun j' hj' => hjv j' (List.mem_cons_of_mem _ hj'))
+      (fun j' hj' => hsc j' (List.mem_cons_of_mem _ hj'))
 
 /-! ## The two-round drain loop -/
 
@@ -395,6 +420,192 @@ theorem mem_cascadeKeys_iff_above (S : Schema) (σ : GraphState)
     `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`). -/
 def GraphState.frontierMax (σ : GraphState) (n : Nat) : Nat :=
   (σ.frontierRowsAbove n).foldl (fun m d => max m d.id) n
+
+/-! ### Whom a round reconciles
+
+Since `TK-349` a round reconciles its keys for a SCOPE, the subjects the round can concern
+(`src/zanzibar/graphindex/processor.py::Scope`), and leaves every other subject's verdict as
+stored. The scope is one per ROUND, not one per key: a key's own rows do not name everyone a
+retraction can have revoked (`ScopeWitness.lean::per_key_is_unsound`, the two-edge removal). -/
+
+/-- Everything that reaches a member of `A` along `E`, collected backwards `n` steps. -/
+def backClose (E : List (NodeKey × NodeKey)) : Nat → List NodeKey → List NodeKey
+  | 0, A => A
+  | n + 1, A =>
+    match ((E.filter (fun ab => A.contains ab.2 && !A.contains ab.1)).map Prod.fst).eraseDups with
+    | [] => A
+    | new => backClose E n (A ++ new)
+
+/-- **The scope of the round at cursor `n`**: the changed sources its rows carry, plus
+    everything that reaches one of them; everyone (`none`) if a row is unscoped or a star
+    subject is among them. The people behind a source are read off the state the round
+    starts from (Python records them when the edge flips, on the same edges plus the flipped
+    one). `backClose`'s fuel is one step per edge; the closure it returns is CHECKED, and
+    the round falls back to everyone if the check fails, so nothing rests on the fuel. -/
+def GraphState.roundScope (σ : GraphState) (n : Nat) : Scope :=
+  if (σ.frontierRowsAbove n).any (fun d => d.scope.isNone) then none
+  else
+    let A := backClose σ.edges σ.edges.length
+      ((σ.frontierRowsAbove n).flatMap (fun d => d.scope.getD [])).eraseDups
+    if A.any (fun a => a.name == STAR)
+        || σ.edges.any (fun ab => A.contains ab.2 && !A.contains ab.1) then none
+    else some A
+
+/-- What makes a set of subjects big enough to be a round's scope: star-free, closed under
+    "reaches a member", and holding every row's own scope. -/
+def ScopeFor (σ : GraphState) (n : Nat) (A : List NodeKey) : Prop :=
+  (∀ a ∈ A, a.name ≠ STAR) ∧
+  (∀ a b, (a, b) ∈ σ.edges → b ∈ A → a ∈ A) ∧
+  (∀ d ∈ σ.frontierRowsAbove n, ∃ U, d.scope = some U ∧ ∀ u ∈ U, u ∈ A)
+
+theorem subset_backClose (E : List (NodeKey × NodeKey)) :
+    ∀ (n : Nat) (A : List NodeKey), ∀ a ∈ A, a ∈ backClose E n A := by
+  intro n
+  induction n with
+  | zero => intro A a ha; exact ha
+  | succ n ih =>
+    intro A a ha
+    unfold backClose
+    split
+    · exact ha
+    · exact ih _ a (List.mem_append_left _ ha)
+
+/-- The closure adds only what really reaches a seed: a round's scope is not everyone in
+    disguise. -/
+theorem backClose_sound (E : List (NodeKey × NodeKey)) :
+    ∀ (n : Nat) (A : List NodeKey), ∀ a ∈ backClose E n A, ∃ u ∈ A, NReachesR E a u := by
+  intro n
+  induction n with
+  | zero => intro A a ha; exact ⟨a, ha, Or.inl rfl⟩
+  | succ n ih =>
+    intro A a ha
+    unfold backClose at ha
+    split at ha
+    · exact ⟨a, ha, Or.inl rfl⟩
+    · obtain ⟨u, hu, hr⟩ := ih _ a ha
+      rcases List.mem_append.mp hu with hu | hu
+      · exact ⟨u, hu, hr⟩
+      · rw [List.mem_eraseDups, List.mem_map] at hu
+        obtain ⟨⟨x, y⟩, hxy, rfl⟩ := hu
+        obtain ⟨hE, hc⟩ := List.mem_filter.mp hxy
+        rw [Bool.and_eq_true, List.contains_eq_mem] at hc
+        have hy : y ∈ A := of_decide_eq_true hc.1
+        refine ⟨y, hy, Or.inr ?_⟩
+        rcases hr with rfl | hr
+        · exact NReaches.edge hE
+        · exact hr.tail hE
+
+/-- **A computed round scope is big enough.** -/
+theorem scopeFor_roundScope {σ : GraphState} {n : Nat} {A : List NodeKey}
+    (h : σ.roundScope n = some A) : ScopeFor σ n A := by
+  unfold GraphState.roundScope at h
+  split at h
+  · cases h
+  rename_i hrows
+  dsimp only at h
+  split at h
+  · cases h
+  rename_i hchk
+  rw [Bool.not_eq_true, Bool.or_eq_false_iff] at hchk
+  obtain ⟨hstar, hclosed⟩ := hchk
+  have hA := Option.some.inj h
+  rw [hA] at hstar hclosed
+  refine ⟨?_, ?_, ?_⟩
+  · intro a ha hn
+    have := List.any_eq_false.mp hstar a ha
+    exact this (by simp [hn])
+  · intro a b hab hb
+    have := List.any_eq_false.mp hclosed (a, b) hab
+    by_contra ha
+    exact this (by simp [hb, ha])
+  · intro d hd
+    have hns : d.scope.isNone = false := by
+      rw [Bool.not_eq_true] at hrows
+      exact Bool.not_eq_true _ ▸ List.any_eq_false.mp hrows d hd
+    cases hsc : d.scope with
+    | none => rw [hsc] at hns; cases hns
+    | some U =>
+      refine ⟨U, rfl, fun u hu => ?_⟩
+      rw [← hA]
+      refine subset_backClose _ _ _ u ?_
+      rw [List.mem_eraseDups, List.mem_flatMap]
+      exact ⟨d, hd, by rw [hsc]; exact hu⟩
+
+/-- Every member of a computed round scope is, or reaches, a subject some row names. -/
+theorem mem_roundScope_reaches {σ : GraphState} {n : Nat} {A : List NodeKey}
+    (h : σ.roundScope n = some A) :
+    ∀ a ∈ A, ∃ d ∈ σ.frontierRowsAbove n, ∃ u ∈ d.scope.getD [], NReachesR σ.edges a u := by
+  unfold GraphState.roundScope at h
+  split at h
+  · cases h
+  dsimp only at h
+  split at h
+  · cases h
+  intro a ha
+  rw [← Option.some.inj h] at ha
+  obtain ⟨u, hu, hr⟩ := backClose_sound _ _ _ a ha
+  rw [List.mem_eraseDups, List.mem_flatMap] at hu
+  obtain ⟨d, hd, hu⟩ := hu
+  exact ⟨d, hd, u, hu, hr⟩
+
+/-- One unscoped row makes the whole round unscoped. -/
+theorem roundScope_none_of_row {σ : GraphState} {n : Nat} {d : Delta}
+    (hd : d ∈ σ.frontierRowsAbove n) (hs : d.scope = none) : σ.roundScope n = none := by
+  unfold GraphState.roundScope
+  rw [if_pos (List.any_eq_true.mpr ⟨d, hd, by rw [hs]; rfl⟩)]
+
+/-- **Scoping is a filter on a finished job**: the candidate enumerations stay as they are,
+    and the job keeps the candidates in scope. -/
+def W3cJob.restrict (j : W3cJob) : Scope → W3cJob
+  | none => j
+  | some A => { j with
+      cands := j.cands.filter (fun c => A.contains (subjNode c)),
+      negCands := j.negCands.filter (fun c => A.contains (subjNode c)),
+      uposCands := j.uposCands.filter (fun c => A.contains (subjNode c)),
+      scope := some A }
+
+@[simp] theorem W3cJob.restrict_key (j : W3cJob) (sc : Scope) : (j.restrict sc).key = j.key := by
+  cases sc <;> rfl
+
+/-- Restricting an unscoped job gives it exactly the scope asked for. -/
+theorem W3cJob.restrict_scope {j : W3cJob} (h : j.scope = none) (sc : Scope) :
+    (j.restrict sc).scope = sc := by
+  cases sc with
+  | none => exact h
+  | some A => rfl
+
+theorem W3cJobValid.restrict {S : Schema} {j : W3cJob} (h : W3cJobValid S j) (sc : Scope) :
+    W3cJobValid S (j.restrict sc) := by
+  cases sc with
+  | none => exact h
+  | some A =>
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
+    exact ⟨h1, fun c hc => h2 c (List.mem_filter.mp hc).1,
+      fun c hc => h3 c (List.mem_filter.mp hc).1, fun c hc => h4 c (List.mem_filter.mp hc).1,
+      fun c hc => h5 c (List.mem_filter.mp hc).1, fun c hc => h6 c (List.mem_filter.mp hc).1,
+      h7, h8, h9⟩
+
+theorem W3cJob.restrict_negCands_subset {j : W3cJob} (h : ∀ c ∈ j.negCands, c ∈ j.cands)
+    (sc : Scope) : ∀ c ∈ (j.restrict sc).negCands, c ∈ (j.restrict sc).cands := by
+  cases sc with
+  | none => exact h
+  | some A =>
+    intro c hc
+    obtain ⟨h1, h2⟩ := List.mem_filter.mp hc
+    exact List.mem_filter.mpr ⟨h c h1, h2⟩
+
+/-- A job's audit candidates are in its scope. -/
+def W3cJob.InScope (j : W3cJob) : Prop :=
+  ∀ A, j.scope = some A → ∀ c ∈ j.cands, subjNode c ∈ A
+
+theorem W3cJob.restrict_inScope {j : W3cJob} (h : j.scope = none) (sc : Scope) :
+    (j.restrict sc).InScope := by
+  intro A hA c hc
+  cases sc with
+  | none => rw [show j.restrict none = j from rfl, h] at hA; cases hA
+  | some B =>
+    obtain rfl := Option.some.inj hA
+    simpa using (List.mem_filter.mp hc).2
 
 /-- **`runCascade2`** (`src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade` at
     `rounds = len(self.compiled.strata) = 2`): round 1 on the
@@ -488,21 +699,21 @@ widening is contentful: `b` reads the derived `c`), the leftovers map to no keys
 three-write batches. -/
 
 @[simp] theorem reconcileResidueKeyR_edges (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).edges = σ.edges := rfl
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).edges = σ.edges := rfl
 
 @[simp] theorem reconcileResidueKeyR_nodes (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).nodes = σ.nodes := rfl
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).nodes = σ.nodes := rfl
 
 @[simp] theorem reconcileResidueKeyR_outbox (σ : GraphState) (T : Store) (dt on R : String)
-    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).outbox = σ.outbox := rfl
+    (e : Expr) (shapes : List Shape) (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).outbox = σ.outbox := rfl
 
 @[simp] theorem reconcileResidueKeyR_watermark (σ : GraphState) (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (negCands uposCands : List SubjectRef) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).watermark
+    (negCands uposCands : List SubjectRef) (sc : Scope) :
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).watermark
       = σ.watermark := rfl
 
 theorem reconcileKeyDR_outbox (T : Store) (dt on R : String) (e : Expr) :
@@ -584,7 +795,7 @@ theorem reconcileJobsLR_outbox_sound (S : Schema) (T : Store) :
       rw [List.foldl_cons]
     rw [hfold] at hd
     have hout1 : (j.applyLoggedR S T σ).outbox
-        = ⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false⟩ :: σ.outbox := by
+        = ⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false, j.scope⟩ :: σ.outbox := by
       unfold W3cJob.applyLoggedR
       rw [pushDelta_outbox, W3cJob.applyDR_outbox]
       have := W3cJob.applyDR_nextDeltaId S T σ j
@@ -638,10 +849,10 @@ theorem reconcileKeyDR_edge_sound (T : Store) (dt on R : String) (e : Expr) :
 
 /-- Whole routed pass edge soundness (the residue half is edge-inert). -/
 theorem reconcileStarsKeyDR_edge_sound (T : Store) (dt on R : String) (e : Expr)
-    (shapes : List Shape) (cands negCands uposCands : List SubjectRef)
+    (shapes : List Shape) (cands negCands uposCands : List SubjectRef) (sc : Scope)
     (σ : GraphState) (a b : NodeKey)
     (h : (a, b) ∈ (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-      uposCands).edges) :
+      uposCands sc).edges) :
     (a, b) ∈ σ.edges ∨ ∃ c ∈ cands, a = subjNode c ∧ b = objNode ⟨dt, on⟩ R := by
   unfold GraphState.reconcileStarsKeyDR at h
   rcases reconcileKeyDR_edge_sound T dt on R e cands _ a b h with hold | hc
@@ -672,7 +883,7 @@ theorem reconcileJobsLR_edge_sound {S : Schema} {T : Store} :
       rw [hedges] at hin
       unfold W3cJob.applyDR at hin
       rcases reconcileStarsKeyDR_edge_sound T j.dt j.on j.R j.e (wildcardShapes S)
-        j.cands j.negCands j.uposCands σ a b hin with hold | ⟨c, hc, h1, h2⟩
+        j.cands j.negCands j.uposCands j.scope σ a b hin with hold | ⟨c, hc, h1, h2⟩
       · exact Or.inl hold
       · exact Or.inr ⟨j, List.mem_cons_self, c, hc, h1, h2⟩
     · exact Or.inr ⟨j', List.mem_cons_of_mem _ hj', c, hc, h1, h2⟩
@@ -931,9 +1142,9 @@ theorem count_reconcileKeyDR_of_ne (T : Store) (dt on R : String) (e : Expr)
 /-- The routed full-object pass preserves `count (a,b)` off the job's R-node (the residue
     recompute `reconcileResidueKeyR` leaves edges untouched, then `reconcileKeyDR`). -/
 theorem count_reconcileStarsKeyDR_of_ne (T : Store) (dt on R : String) (e : Expr)
-    (shapes : List Shape) (cands negCands uposCands : List SubjectRef)
+    (shapes : List Shape) (cands negCands uposCands : List SubjectRef) (sc : Scope)
     {a b : NodeKey} (hb : b ≠ objNode ⟨dt, on⟩ R) (σ : GraphState) :
-    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).edges.count (a, b)
+    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges.count (a, b)
       = σ.edges.count (a, b) := by
   unfold GraphState.reconcileStarsKeyDR
   rw [count_reconcileKeyDR_of_ne T dt on R e hb cands, reconcileResidueKeyR_edges]
@@ -946,7 +1157,7 @@ theorem count_applyLoggedR_of_ne (S : Schema) (T : Store) (σ : GraphState) (j :
   unfold W3cJob.applyLoggedR W3cJob.applyDR
   rw [pushDelta_edges]
   exact count_reconcileStarsKeyDR_of_ne T j.dt j.on j.R j.e (wildcardShapes S)
-    j.cands j.negCands j.uposCands hb σ
+    j.cands j.negCands j.uposCands j.scope hb σ
 
 /-- A routed logged batch preserves `count (a,b)` if `b` is off EVERY job's R-node. -/
 theorem count_reconcileJobsLR_of_ne (S : Schema) (T : Store) {a b : NodeKey} :
@@ -1269,10 +1480,10 @@ theorem count_reconcileKeyDR_of_src (T : Store) (dt on R : String) (e : Expr)
 /-- The routed full-object pass preserves `count (a,b)` for a non-BARE source (the residue
     recompute `reconcileResidueKeyR` leaves edges untouched, then `reconcileKeyDR`). -/
 theorem count_reconcileStarsKeyDR_of_src (T : Store) (dt on R : String) (e : Expr)
-    (shapes : List Shape) (cands negCands uposCands : List SubjectRef)
+    (shapes : List Shape) (cands negCands uposCands : List SubjectRef) (sc : Scope)
     {a b : NodeKey} (ha : a.pred ≠ BARE) (hcb : ∀ c ∈ cands, c.predicate = BARE)
     (σ : GraphState) :
-    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).edges.count (a, b)
+    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).edges.count (a, b)
       = σ.edges.count (a, b) := by
   unfold GraphState.reconcileStarsKeyDR
   rw [count_reconcileKeyDR_of_src T dt on R e ha cands hcb, reconcileResidueKeyR_edges]
@@ -1285,7 +1496,7 @@ theorem count_applyLoggedR_of_src (S : Schema) (T : Store) (σ : GraphState) (j 
   unfold W3cJob.applyLoggedR W3cJob.applyDR
   rw [pushDelta_edges]
   exact count_reconcileStarsKeyDR_of_src T j.dt j.on j.R j.e (wildcardShapes S)
-    j.cands j.negCands j.uposCands ha hcb σ
+    j.cands j.negCands j.uposCands j.scope ha hcb σ
 
 /-- A routed logged batch preserves `count (a,b)` for a non-BARE source if every job's
     candidates are BARE. -/
@@ -2108,9 +2319,9 @@ theorem reconcileKeyDR_residue (T : Store) (dt on R : String) (e : Expr) :
 /-- The routed residue recompute leaves every other `(key, relation)` untouched. -/
 theorem reconcileResidueKeyR_residue_other {σ : GraphState} {T : Store}
     {dt on R : String} {e : Expr} {shapes : List Shape}
-    {negCands uposCands : List SubjectRef} {k' : NodeKey} {r' : String}
+    {negCands uposCands : List SubjectRef} {sc : Scope} {k' : NodeKey} {r' : String}
     (h : ¬(k' = objNode ⟨dt, on⟩ R ∧ r' = R)) :
-    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands).residue k' r'
+    (σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc).residue k' r'
       = σ.residue k' r' := by
   unfold GraphState.reconcileResidueKeyR
   rw [putResidue_residue, if_neg h]
@@ -2118,9 +2329,9 @@ theorem reconcileResidueKeyR_residue_other {σ : GraphState} {T : Store}
 /-- The whole routed pass leaves every other `(key, relation)` residue untouched. -/
 theorem reconcileStarsKeyDR_residue_other {σ : GraphState} {T : Store}
     {dt on R : String} {e : Expr} {shapes : List Shape}
-    {cands negCands uposCands : List SubjectRef} {k' : NodeKey} {r' : String}
+    {cands negCands uposCands : List SubjectRef} {sc : Scope} {k' : NodeKey} {r' : String}
     (h : ¬(k' = objNode ⟨dt, on⟩ R ∧ r' = R)) :
-    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).residue k' r'
+    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).residue k' r'
       = σ.residue k' r' := by
   unfold GraphState.reconcileStarsKeyDR
   rw [reconcileKeyDR_residue, reconcileResidueKeyR_residue_other h]
@@ -2259,14 +2470,14 @@ theorem edgesClosed_reconcileKeyDR (T : Store) (dt on R : String) (e : Expr) :
     targets are never the pass's derived R-node). -/
 theorem graphRec_reconcileStarsKeyDR_inert {σ : GraphState} {S : Schema} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef) (hRne : R ≠ BARE)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope) (hRne : R ≠ BARE)
     (hcands : ∀ c ∈ cands, c.predicate = BARE)
     (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
     (honStar : on ≠ STAR) (hder : isDerived S (dt, R) = true)
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (s : SubjectRef) (dt' on' r' : String) (hunt : isDerived S (dt', r') = false) :
     GraphModel.graphRec
-        (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands) s dt' on' r'
+        (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc) s dt' on' r'
       = GraphModel.graphRec σ s dt' on' r' := by
   -- probe targets of the untainted read differ from the reconciled R-node
   have hvne1 : objNode ⟨dt', on'⟩ r' ≠ objNode ⟨dt, on⟩ R := by
@@ -2287,7 +2498,7 @@ theorem graphRec_reconcileStarsKeyDR_inert {σ : GraphState} {S : Schema} (T : S
     simp at this
   -- the residue half is edge/node-inert: transport the pass-start facts
   unfold GraphState.reconcileStarsKeyDR
-  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands with hσr
+  set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc with hσr
   have hE : σr.edges = σ.edges := by rw [hσr]; rfl
   have hN : σr.nodes = σ.nodes := by rw [hσr]; rfl
   have hRnsr : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σr.edges := by
@@ -2359,13 +2570,13 @@ theorem graphRec_reconcileStarsKeyDR_inert {σ : GraphState} {S : Schema} (T : S
     different `(type, name, relation)` key owns a different node. -/
 theorem probeDerived_reconcileStarsKeyDR_other {σ : GraphState} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef) (hRne : R ≠ BARE)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope) (hRne : R ≠ BARE)
     (hcands : ∀ c ∈ cands, c.predicate = BARE)
     (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges) (honStar : on ≠ STAR)
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (q : Query) (hne : ¬(q.object.type = dt ∧ q.object.name = on ∧ q.relation = R)) :
     GraphModel.probeDerived
-        (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands) q
+        (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc) q
       = GraphModel.probeDerived σ q := by
   -- the queried object node is not the pass's R-node
   have hvne : objNode q.object q.relation ≠ objNode ⟨dt, on⟩ R := by
@@ -2378,15 +2589,15 @@ theorem probeDerived_reconcileStarsKeyDR_other {σ : GraphState} (T : Store)
     · exact hne (objNode_inj_of_ne_star hoStar honStar heq)
   -- residue at the queried key is untouched
   have hres : (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-        uposCands).residue (objNode q.object q.relation) q.relation
+        uposCands sc).residue (objNode q.object q.relation) q.relation
       = σ.residue (objNode q.object q.relation) q.relation :=
     reconcileStarsKeyDR_residue_other (fun hand => hvne hand.1)
   -- the bare-subject edge probe at the queried node is untouched (both directions)
   have hreach : (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-        uposCands).reach (subjNode q.subject) (objNode q.object q.relation)
+        uposCands sc).reach (subjNode q.subject) (objNode q.object q.relation)
       = σ.reach (subjNode q.subject) (objNode q.object q.relation) := by
     unfold GraphState.reconcileStarsKeyDR
-    set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands with hσr
+    set σr := σ.reconcileResidueKeyR T dt on R e shapes negCands uposCands sc with hσr
     have hE : σr.edges = σ.edges := by rw [hσr]; rfl
     have hN : σr.nodes = σ.nodes := by rw [hσr]; rfl
     have hRnsr : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σr.edges := by
@@ -2428,7 +2639,7 @@ theorem probeDerived_reconcileStarsKeyDR_other {σ : GraphState} (T : Store)
     inertness core. -/
 theorem check_reconcileStarsKeyDR_other {σ : GraphState} {S : Schema} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope)
     (hσS : σ.schema = S) (hRne : R ≠ BARE)
     (hcands : ∀ c ∈ cands, c.predicate = BARE)
     (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
@@ -2436,23 +2647,23 @@ theorem check_reconcileStarsKeyDR_other {σ : GraphState} {S : Schema} (T : Stor
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (q : Query) (hne : ¬(q.object.type = dt ∧ q.object.name = on ∧ q.relation = R)) :
     GraphModel.check (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-        uposCands) q
+        uposCands sc) q
       = GraphModel.check σ q := by
   have hschema : (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands
-      uposCands).schema = σ.schema := reconcileStarsKeyDR_schema σ T dt on R e shapes
-    cands negCands uposCands
+      uposCands sc).schema = σ.schema := reconcileStarsKeyDR_schema σ T dt on R e shapes
+    cands negCands uposCands sc
   cases hd : isDerived S (q.object.type, q.relation) with
   | false =>
     rw [GraphModel.check_untainted _ q (by rw [hschema, hσS]; exact hd),
       GraphModel.check_untainted σ q (by rw [hσS]; exact hd)]
     exact graphRec_reconcileStarsKeyDR_inert (S := S) T dt on R e shapes cands negCands
-      uposCands hRne hcands hRns honStar hder hcl q.subject q.object.type q.object.name
+      uposCands sc hRne hcands hRns honStar hder hcl q.subject q.object.type q.object.name
       q.relation hd
   | true =>
     rw [GraphModel.check_derived _ q (by rw [hschema, hσS]; exact hd),
       GraphModel.check_derived σ q (by rw [hσS]; exact hd)]
     exact probeDerived_reconcileStarsKeyDR_other T dt on R e shapes cands negCands
-      uposCands hRne hcands hRns honStar hcl q hne
+      uposCands sc hRne hcands hRns honStar hcl q hne
 
 /-- **Per-stratum guard stability**: the routed compiled guard of any def whose
     computed leaves all differ from the pass's key is constant across the pass —
@@ -2460,7 +2671,7 @@ theorem check_reconcileStarsKeyDR_other {σ : GraphState} {S : Schema} (T : Stor
     stratum-2 guard is perturbed only through the reconciled key itself.) -/
 theorem checkFnR_reconcileStarsKeyDR_other {σ : GraphState} {S : Schema} (T : Store)
     (dt on R : String) (e : Expr) (shapes : List Shape)
-    (cands negCands uposCands : List SubjectRef)
+    (cands negCands uposCands : List SubjectRef) (sc : Scope)
     (hσS : σ.schema = S) (hRne : R ≠ BARE)
     (hcands : ∀ c ∈ cands, c.predicate = BARE)
     (hRns : ∀ y, (objNode ⟨dt, on⟩ R, y) ∉ σ.edges)
@@ -2468,11 +2679,11 @@ theorem checkFnR_reconcileStarsKeyDR_other {σ : GraphState} {S : Schema} (T : S
     (hcl : ∀ ab ∈ σ.edges, ab.1 ∈ σ.nodes ∧ ab.2 ∈ σ.nodes)
     (s : SubjectRef) (dt' on' R' : String) (e' : Expr) (hco : ComputedOnly e')
     (hother : ∀ r' ∈ computedRefs e', ¬(dt' = dt ∧ on' = on ∧ r' = R)) :
-    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands).checkFnR
+    (σ.reconcileStarsKeyDR T dt on R e shapes cands negCands uposCands sc).checkFnR
         T s dt' on' R' e'
       = σ.checkFnR T s dt' on' R' e' :=
   evalE_computedOnly e' hco (fun r' hr' =>
-    check_reconcileStarsKeyDR_other T dt on R e shapes cands negCands uposCands hσS
+    check_reconcileStarsKeyDR_other T dt on R e shapes cands negCands uposCands sc hσS
       hRne hcands hRns honStar hder hcl ⟨s, r', ⟨dt', on'⟩⟩ (hother r' hr'))
 
 end Zanzibar

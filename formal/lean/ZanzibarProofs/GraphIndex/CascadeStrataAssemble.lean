@@ -1,4 +1,4 @@
-import ZanzibarProofs.GraphIndex.CascadeStrataEnum
+import ZanzibarProofs.GraphIndex.CascadeScopeLegs
 
 /-!
 # W3d-2 E-chain tail — the closure ASSEMBLY (ROADMAP W3d-2)
@@ -24,6 +24,12 @@ Hence `ReachedByW3d2C` hypothesises coverage CONDITIONALLY (`W3dJobOpsSettled`),
 and this file discharges exactly that conditional form from state — round 1 via
 `w3dJobCoverage_enumJob2_state` at the leg start, round 2 via the routed leg
 context at the MID state.
+
+**Since `TK-349` a round is scoped.** Each enumerated job is restricted to the round's scope
+(`CascadeStrata.lean::GraphState.roundScope`), and its coverage obligation splits in two: the
+candidates in scope are covered as above, and everyone else is already right, which is the
+chain invariant `CascadeScopeLegs.lean::OffScopeOK`. So the projection onto the coverage chain
+carries that invariant along.
 -/
 
 namespace Zanzibar
@@ -126,7 +132,8 @@ theorem residueSubjectsStarFree_empty (S : Schema) :
   simp [emptyState] at hres
 
 /-- One routed logged pass preserves residue star-freeness (the written row's
-    `neg`/`upos` are filters of the job's star-free candidate lists). -/
+    `neg`/`upos` are filters of the job's star-free candidate lists, plus, for a scoped
+    pass, members the old row already had). -/
 theorem residueSubjectsStarFree_applyLoggedR {S : Schema} {T : Store}
     {σ : GraphState} {j : W3cJob} (hjv : W3cJobValid S j)
     (h : ResidueSubjectsStarFree σ) :
@@ -143,11 +150,28 @@ theorem residueSubjectsStarFree_applyLoggedR {S : Schema} {T : Store}
     unfold GraphState.reconcileResidueKeyR at hres
     rw [putResidue_residue, if_pos ⟨rfl, rfl⟩] at hres
     obtain rfl := Option.some.inj hres
-    constructor
-    · intro n hn
-      exact hnegS n (List.mem_filter.mp hn).1
-    · intro u hu
-      exact huS u (List.mem_filter.mp hu).1
+    cases hsc : j.scope with
+    | none =>
+      simp only [hsc, GraphState.residueRowR]
+      exact ⟨fun n hn => hnegS n (List.mem_filter.mp hn).1,
+        fun u hu => huS u (List.mem_filter.mp hu).1⟩
+    | some A =>
+      -- a scoped pass keeps the old row's members outside `A`
+      have hold : (∀ n ∈ ((σ.residue (objNode ⟨j.dt, j.on⟩ j.R) j.R).getD
+            Residue.empty).neg, n.name ≠ STAR) ∧
+          (∀ u ∈ ((σ.residue (objNode ⟨j.dt, j.on⟩ j.R) j.R).getD
+            Residue.empty).upos, u.name ≠ STAR) := by
+        cases hrow : σ.residue (objNode ⟨j.dt, j.on⟩ j.R) j.R with
+        | none => exact ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
+        | some res => exact h _ _ _ hrow
+      simp only [hsc, GraphState.residueRowR]
+      refine ⟨fun n hn => ?_, fun u hu => ?_⟩
+      · rcases List.mem_append.mp hn with hn | hn
+        · exact hold.1 n (List.mem_filter.mp hn).1
+        · exact hnegS n (List.mem_filter.mp hn).1
+      · rcases List.mem_append.mp hu with hu | hu
+        · exact hold.2 u (List.mem_filter.mp hu).1
+        · exact huS u (List.mem_filter.mp hu).1
   · rw [reconcileResidueKeyR_residue_other hk] at hres
     exact h k r res hres
 
@@ -356,47 +380,99 @@ theorem w3cJobValid_enumJob2D {S : Schema} {σ : GraphState} {T : Store}
     derived key is a candidate that lives in the FIXED store, not in any mutating operand
     residue (`CascadeStrataEnum.lean`'s leg-5c note). The change is **behaviourally
     identical on the `ComputedOnly` scope** — `enumJob2D_eq_enumJob2`, a theorem, not a
-    comment — which is what keeps the graph-state conformance goldens honest across it. -/
-def enumJobs2At (S : Schema) (T : Store) (σe : GraphState)
+    comment — which is what keeps the graph-state conformance goldens honest across it.
+
+    `sc` is the round's scope (`TK-349`): the enumeration itself is unchanged, and each job
+    keeps the candidates in scope (`W3cJob.restrict`). It is ONE scope for the round, not one
+    per key: with a scope per key, two edges removed in one transaction can each hide the
+    path the other one's key needs, and a revoked subject keeps its access
+    (`ScopeWitness.lean::per_key_is_unsound`). -/
+def enumJobs2At (S : Schema) (T : Store) (σe : GraphState) (sc : Scope)
     (keys : List (String × String × String)) : List W3cJob :=
   keys.filterMap (fun k =>
-    (S.lookup (k.1, k.2.1)).map (fun e => enumJob2D σe T k.1 k.2.2 k.2.1 e))
+    (S.lookup (k.1, k.2.1)).map (fun e => (enumJob2D σe T k.1 k.2.2 k.2.1 e).restrict sc))
 
 /-- Every declared key has an enumerated job (coverage by construction). -/
-theorem enumJobs2At_cover {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_cover {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)}
     (hk : ∀ k ∈ keys, ∃ e, S.lookup (k.1, k.2.1) = some e) :
-    ∀ k ∈ keys, ∃ j ∈ enumJobs2At S T σe keys, j.key = k := by
+    ∀ k ∈ keys, ∃ j ∈ enumJobs2At S T σe sc keys, j.key = k := by
   intro k hkm
   obtain ⟨e, hlk⟩ := hk k hkm
-  refine ⟨enumJob2D σe T k.1 k.2.2 k.2.1 e, ?_, rfl⟩
+  refine ⟨(enumJob2D σe T k.1 k.2.2 k.2.1 e).restrict sc, ?_, W3cJob.restrict_key _ sc⟩
   refine List.mem_filterMap.mpr ⟨k, hkm, ?_⟩
   rw [hlk]; rfl
 
 /-- Every enumerated job's key is in the key set (scope by construction). -/
-theorem enumJobs2At_scope {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_scope {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)} :
-    ∀ j ∈ enumJobs2At S T σe keys, j.key ∈ keys := by
+    ∀ j ∈ enumJobs2At S T σe sc keys, j.key ∈ keys := by
   intro j hj
   rw [enumJobs2At, List.mem_filterMap] at hj
   obtain ⟨k, hk, hfk⟩ := hj
   obtain ⟨e, _, hje⟩ := Option.map_eq_some_iff.mp hfk
-  rw [← hje]
+  rw [← hje, W3cJob.restrict_key]
   exact hk
+
+/-- Every enumerated job carries the round's scope, and its candidates are in it. -/
+theorem enumJobs2At_inScope {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
+    {keys : List (String × String × String)} :
+    ∀ j ∈ enumJobs2At S T σe sc keys, j.scope = sc ∧ j.InScope := by
+  intro j hj
+  rw [enumJobs2At, List.mem_filterMap] at hj
+  obtain ⟨k, _, hfk⟩ := hj
+  obtain ⟨e, _, hje⟩ := Option.map_eq_some_iff.mp hfk
+  rw [← hje]
+  exact ⟨W3cJob.restrict_scope rfl sc, W3cJob.restrict_inScope rfl sc⟩
+
+theorem nodup_eraseDups_key : ∀ (n : Nat) (l : List (String × String × String)),
+    l.length ≤ n → l.eraseDups.Nodup := by
+  intro n
+  induction n with
+  | zero =>
+    intro l hl
+    rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hl)]
+    simp
+  | succ n ih =>
+    intro l hl
+    cases l with
+    | nil => simp
+    | cons a as =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨?_, ih _ ?_⟩
+      · rw [List.mem_eraseDups, List.mem_filter]
+        rintro ⟨_, h⟩
+        simp at h
+      · exact Nat.le_trans (List.length_filter_le _ as) (Nat.le_of_succ_le_succ hl)
+
+/-- One job per key (`cascadeKeysAbove` is deduplicated, as Python's key set is). -/
+theorem enumJobs2At_pairwise {S : Schema} {T : Store} {σe σk : GraphState} {sc : Scope}
+    {n : Nat} : (enumJobs2At S T σe sc (cascadeKeysAbove S σk n)).Pairwise
+      (fun j j' => j.key ≠ j'.key) := by
+  rw [enumJobs2At, List.pairwise_filterMap]
+  have hnd : (cascadeKeysAbove S σk n).Nodup := by
+    unfold cascadeKeysAbove
+    exact nodup_eraseDups_key _ _ (Nat.le_refl _)
+  refine hnd.imp ?_
+  intro k k' hne j hj j' hj'
+  obtain ⟨e, _, hje⟩ := Option.map_eq_some_iff.mp hj
+  obtain ⟨e', _, hje'⟩ := Option.map_eq_some_iff.mp hj'
+  rw [← hje, ← hje', W3cJob.restrict_key, W3cJob.restrict_key]
+  exact hne
 
 /-- Every enumerated job is `W3cJobValid`, from per-key edge-source facts at the
     enumeration state. **Hypotheses UNCHANGED by the widening** — the widened
     candidate list's star-freeness is unconditional (leg 1's faithfulness filter inside
     `storedDirectSubjects`), so this needs no `StoreValidRulesD`/`DirectArmsConcrete`
     carry. -/
-theorem enumJobs2At_valid {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_valid {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)} (hWF : WF S)
     (hprops : ∀ k ∈ keys, isDerived S (k.1, k.2.1) = true ∧ k.2.2 ≠ STAR)
     (hedge : ∀ k ∈ keys,
       (∀ x, (x, objNode ⟨k.1, k.2.2⟩ k.2.1) ∈ σe.edges → x.pred = BARE) ∧
       (∀ x, (x, objNode ⟨k.1, k.2.2⟩ k.2.1) ∈ σe.edges → x.name ≠ STAR))
     (hres : ResidueSubjectsStarFree σe) :
-    ∀ j ∈ enumJobs2At S T σe keys, W3cJobValid S j := by
+    ∀ j ∈ enumJobs2At S T σe sc keys, W3cJobValid S j := by
   intro j hj
   rw [enumJobs2At, List.mem_filterMap] at hj
   obtain ⟨k, hk, hfk⟩ := hj
@@ -404,19 +480,21 @@ theorem enumJobs2At_valid {S : Schema} {T : Store} {σe : GraphState}
   obtain ⟨hder, hon⟩ := hprops k hk
   obtain ⟨hsb, hsns⟩ := hedge k hk
   rw [← hje]
-  exact w3cJobValid_enumJob2D hWF hlk hder hon hsb hsns hres
+  exact (w3cJobValid_enumJob2D hWF hlk hder hon hsb hsns hres).restrict sc
 
 /-- The ROUND-1 enumerated jobs: the frontier keys above the stored watermark,
-    enumerated at the leg-start state (round 1 of
+    enumerated at the leg-start state, each scoped to the round's changed subjects (round 1 of
     `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade`'s `for _ in range(rounds)`
     loop). -/
 def enumJobs2R1 (S : Schema) (T : Store) (σ : GraphState) : List W3cJob :=
-  enumJobs2At S T σ (cascadeKeysAbove S σ σ.watermark)
+  enumJobs2At S T σ (σ.roundScope σ.watermark) (cascadeKeysAbove S σ σ.watermark)
 
 /-- The ROUND-2 enumerated jobs: the keys of the rows round 1 emitted, enumerated
-    at the MID state (round 2 reads the graph as round 1 left it). -/
+    at the MID state (round 2 reads the graph as round 1 left it) and scoped by those rows,
+    each of which carries the scope of the job that emitted it. -/
 def enumJobs2R2 (S : Schema) (T : Store) (σ : GraphState) : List W3cJob :=
   enumJobs2At S T (reconcileJobsLR S T σ (enumJobs2R1 S T σ))
+    ((reconcileJobsLR S T σ (enumJobs2R1 S T σ)).roundScope (σ.frontierMax σ.watermark))
     (cascadeKeysAbove S (reconcileJobsLR S T σ (enumJobs2R1 S T σ))
       (σ.frontierMax σ.watermark))
 
@@ -477,6 +555,285 @@ theorem reachedByW3d2E_schema {σ : GraphState} {S : Schema} {T : Store}
       rw [reconcileJobsLR_schema, reconcileJobsLR_schema, ih]
     · exact ih
 
+/-! ## The canonical batches are valid, so an E-state is a W3d-2 state -/
+
+/-- Round 1's canonical jobs are valid: per-key edge facts at the leg start. -/
+theorem enumJobs2R1_valid_d {σ : GraphState} {S : Schema} {T : Store}
+    (h : ReachedByW3d2 σ S T) (hWF : WF S)
+    (hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e)
+    (hDAC : DirectArmsConcrete S) (hSV : StoreValidRulesD S T) :
+    ∀ j ∈ enumJobs2R1 S T σ, W3cJobValid S j := by
+  refine enumJobs2At_valid hWF ?_ ?_ (reachedByW3d2_residueStarFree h)
+  · intro k hk
+    obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
+    exact ⟨hd, hon⟩
+  · intro k hk
+    obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
+    exact ⟨reachedByW3d2_Rnode_source_bare_d h hWF hd hDAB hSV,
+      reachedByW3d2_Rnode_source_name_ne_star_d h hWF hd hDAB hDAC hSV⟩
+
+/-- Round 2's canonical jobs are valid: the same facts, transported to the MID state. -/
+theorem enumJobs2R2_valid_d {σ : GraphState} {S : Schema} {T : Store}
+    (h : ReachedByW3d2 σ S T) (hWF : WF S)
+    (hDAB : ∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e)
+    (hDAC : DirectArmsConcrete S) (hSV : StoreValidRulesD S T) :
+    ∀ j ∈ enumJobs2R2 S T σ, W3cJobValid S j := by
+  have hjv1 := enumJobs2R1_valid_d h hWF hDAB hDAC hSV
+  refine enumJobs2At_valid hWF ?_ ?_
+    (residueSubjectsStarFree_reconcileJobsLR _ σ hjv1 (reachedByW3d2_residueStarFree h))
+  · intro k hk
+    obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
+    exact ⟨hd, hon⟩
+  · intro k hk
+    obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
+    exact ⟨reconcileJobsLR_source_bare hjv1
+        (reachedByW3d2_Rnode_source_bare_d h hWF hd hDAB hSV),
+      reconcileJobsLR_source_name_ne_star hjv1
+        (reachedByW3d2_Rnode_source_name_ne_star_d h hWF hd hDAB hDAC hSV)⟩
+
+/-- **The structural half of the projection**: an operational state is a W3d-2 state. No
+    coverage, so none of the premises the settledness argument needs. -/
+theorem reachedByW3d2E_toW3d2_d {σ : GraphState} {S : Schema} {T : Store}
+    (h : ReachedByW3d2E σ S T) :
+    WF S →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e) →
+    DirectArmsConcrete S → StoreValidRulesD S T → ReachedByW3d2 σ S T := by
+  induction h with
+  | empty S => intro _ _ _ _; exact ReachedByW3d2.empty S
+  | @write σp S T t hadm _ ih =>
+    intro hWF hDAB hDAC hSV
+    exact ReachedByW3d2.write t hadm
+      (ih hWF hDAB hDAC (fun t' ht' => hSV t' (List.mem_cons_of_mem _ ht')))
+  | @remove σp S T t hadm hdrain hSVT hBST hTST htermT _ ih =>
+    intro hWF hDAB hDAC _
+    exact ReachedByW3d2.remove t hadm hdrain hSVT hBST hTST htermT
+      (ih hWF hDAB hDAC (storeValidRulesD_of_storeValidRules_directArmsBare hSVT hDAB))
+  | @cascade σp S T _ ih =>
+    intro hWF hDAB hDAC hSV
+    have hp := ih hWF hDAB hDAC hSV
+    exact ReachedByW3d2.cascade _ _
+      (enumJobs2R1_valid_d hp hWF hDAB hDAC hSV) (enumJobs2R2_valid_d hp hWF hDAB hDAC hSV)
+      (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
+      enumJobs2At_scope
+      (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
+      enumJobs2At_scope
+      hp
+
+/-! ## Coverage of a scoped canonical job -/
+
+/-- **The canonical job restricted to the round's scope is covered**: inside the scope by
+    the enumeration, outside it because the key was right there already (`hk`). -/
+theorem w3dJobCovered_restrict_enumJob2D {S : Schema} {T : Store} {σ : GraphState}
+    {dt on R : String} {e : Expr} (hcd : ComputedOrDirect e) (hba : DirectArmsBare e)
+    (hcl : ∀ ed ∈ σ.edges, ed.1 ∈ σ.nodes ∧ ed.2 ∈ σ.nodes) (hon : on ≠ STAR)
+    (hbridge : ∀ s' : SubjectRef, (s'.name = STAR → s'.predicate = BARE) →
+      σ.checkFnR T s' dt on R e = sem S T ⟨s', R, ⟨dt, on⟩⟩)
+    (hcovDecl : ∀ sh : Shape, σ.checkFnR T (starSubj sh) dt on R e = true →
+      sh ∈ declaredWildcardShapes S)
+    (hWSb : ∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE) (sc : Scope)
+    (hk : ∀ A, sc = some A → KeyOK S σ dt on R (fun s => σ.checkFnR T s dt on R e) A) :
+    W3dJobCovered S T σ ((enumJob2D σ T dt on R e).restrict sc) :=
+  W3dJobCovered.restrict (w3dJobCoverage_enumJob2D hcd hba hcl hon hbridge hcovDecl hWSb)
+    rfl sc (fun A hA => (hk A hA).transfer (OffEq.refl A σ)
+      (fun sh hsh => (hbridge (starSubj sh) (fun _ => hWSb sh hsh)).symm)
+      (fun s hs _ => (hbridge s (fun hx => absurd hx hs)).symm))
+
+theorem W3dJobOpsSettled.of_restrict {S : Schema} {T : Store} {σ : GraphState} {j : W3cJob}
+    {sc : Scope} (h : W3dJobOpsSettled S T σ (j.restrict sc)) : W3dJobOpsSettled S T σ j := by
+  cases sc <;> exact h
+
+/-- **The projection carries the scope invariant along** (`TK-349`). A scoped round is
+    covered only because everyone outside its scope was already right (`OffScopeOK`), and
+    that is right after a drained cascade only because the cascade settled every key; so the
+    two are one induction. `hNoUD` is here because the settledness of the coverage chain
+    needs it (`CascadeStrataResettle.lean::reachedByW3d2C_settled_d`). -/
+theorem reachedByW3d2E_toC_offScope_d {σ : GraphState} {S : Schema} {T : Store}
+    (h : ReachedByW3d2E σ S T) :
+    WF S → TtuTuplesetsDirect S → NodupKeys S → RewriteRanked S →
+    RewriteMatchDeclared S → Stratifiable S →
+    TtuTargetsSat S NotLeafName → DirectRestrictionsNotLeaf S →
+    LeafScope S →
+    ComputedRefsNotLeaf S →
+    NoBridgedDerived S →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ComputedOrDirect e) →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      DirectArmsBare e) →
+    DirectArmsConcrete S →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+        ∀ e', S.lookup (dt, r') = some e' → ComputedOnly e') →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
+        ∀ e', S.lookup (dt, r') = some e' →
+          ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false) →
+    (∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE) →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      exprDirects e = []) →
+    StoreValidRulesD S T → BareStarStore T → TtuStarFree S T →
+    (∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R) →
+    ReachedByW3d2C σ S T ∧ OffScopeOK S T σ := by
+  induction h with
+  | empty S =>
+    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
+      hNoUD hSV hBS hTS hterm
+    exact ⟨ReachedByW3d2C.empty S,
+      offScopeOK_of_drained hWF hTT hNK hR hSV hBS hTS hMatch hStrat hQ hDR hLS hcr hNBD
+        hterm hCD hDAB hCOop hLU2 hWSbare hNoUD (ReachedByW3d2C.empty S) rfl⟩
+  | @write σp S T t hadm hprev ih =>
+    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
+      hNoUD hSV hBS hTS hterm
+    have hSVw : StoreValidRulesD S T := fun t' ht' => hSV t' (List.mem_cons_of_mem _ ht')
+    have hBSw : BareStarStore T := fun t' ht' => hBS t' (List.mem_cons_of_mem _ ht')
+    have hTSw : TtuStarFree S T := fun t' ht' => hTS t' (List.mem_cons_of_mem _ ht')
+    have htermw : ∀ dt R, isDerived S (dt, R) = true →
+        NoTtuTarget S R ∧ NoStoreSubjectR T R :=
+      fun dt R hd => ⟨(hterm dt R hd).1,
+        fun t' ht' => (hterm dt R hd).2 t' (List.mem_cons_of_mem _ ht')⟩
+    obtain ⟨hC, hO⟩ := ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC
+      hCOop hLU2 hWSbare hNoUD hSVw hBSw hTSw htermw
+    have hW := reachedByW3d2C_toW3d2 hC
+    exact ⟨ReachedByW3d2C.write t hadm hC,
+      offScopeOK_write hadm (reachedByW3d2_schema hW) (reachedByW3d2_edgesClosed hW)
+        (reachedByW3d2_edgesClosed (ReachedByW3d2.write t hadm hW)) hCD hDAB hSV hO⟩
+  | @remove σp S T t hadm hdrain hSVT hBST hTST htermT hprev ih =>
+    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
+      hNoUD _hSV _hBS _hTS _hterm
+    -- the pre-remove store's PLAIN validity is a `ReachedByW3d2E.remove` carry; the `_d`
+    -- induction hypothesis wants the widened form, which is strictly weaker
+    have hSVDT : StoreValidRulesD S T :=
+      storeValidRulesD_of_storeValidRules_directArmsBare hSVT hDAB
+    obtain ⟨hC, hO⟩ := ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC
+      hCOop hLU2 hWSbare hNoUD hSVDT hBST hTST htermT
+    have hW := reachedByW3d2C_toW3d2 hC
+    exact ⟨ReachedByW3d2C.remove t hadm hdrain hSVT hBST hTST htermT hC,
+      offScopeOK_remove hadm (reachedByW3d2_edgesClosed hW)
+        (reachedByW3d2_edgesClosed
+          (ReachedByW3d2.remove t hadm hdrain hSVT hBST hTST htermT hW))
+        hCD hDAB hNoUD hSVT hO⟩
+  | @cascade σp S T hprev ih =>
+    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
+      hNoUD hSV hBS hTS hterm
+    obtain ⟨hC, hO⟩ := ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC
+      hCOop hLU2 hWSbare hNoUD hSV hBS hTS hterm
+    have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hC
+    have hjv1 := enumJobs2R1_valid_d hW3d2 hWF hDAB hDAC hSV
+    have hjv2 := enumJobs2R2_valid_d hW3d2 hWF hDAB hDAC hSV
+    -- MID-state facts, transported through the round-1 batch
+    have hσS : σp.schema = S := reachedByW3d2_schema hW3d2
+    have hσmidS : (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).schema = S := by
+      rw [reconcileJobsLR_schema]; exact hσS
+    have hclp := reachedByW3d2_edgesClosed hW3d2
+    have hclmid : ∀ ab ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges,
+        ab.1 ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).nodes ∧
+        ab.2 ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).nodes :=
+      edgesClosed_reconcileJobsLR _ σp hclp
+    have htb : ∀ a b, (a, b) ∈ σp.edges → b.pred ≠ BARE :=
+      reachedByW3d2_edge_target_ne_bare_d hW3d2 hWF hDAB hSV
+    -- the shadow's σ0 is admitted over the FILTERED store `T↾U`: on the Direct-arm
+    -- fragment a stored derived-key grant that is also excluded breaks `sub` at the
+    -- full store (the 2026-07-20b kill), so `_filt` is the only route that composes
+    obtain ⟨σ0, h0, hsh⟩ :=
+      reachedByW3d2_shadow_d hW3d2 hNK hCD hDAB hSV hterm hWF hBS hQ hDR hLS hMatch
+        hNBD hTT hTS
+    have hunt : ∀ a b, (a, b) ∈ σ0.edges → isDerived S (b.type, b.pred) = false :=
+      reachedByRulesAdmitted_untStore_edge_untainted
+        (fun t' ht' => by simpa using List.of_mem_filter ht') h0
+    have hshmid : UntaintedShadow S (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) σ0 :=
+      untaintedShadow_reconcileJobsLR_d (T := T) (enumJobs2R1 S T σp) σp σ0 hsh hunt hjv1
+    -- round-1 CONDITIONAL coverage: the routed `_filt` leg context at the leg start, and
+    -- the scope invariant for the subjects round 1 leaves alone.
+    have hcovg1 : ∀ j ∈ enumJobs2R1 S T σp, W3dJobOpsSettled S T σp j →
+        W3dJobCovered S T σp j := by
+      intro j hj hops
+      rw [enumJobs2R1, enumJobs2At, List.mem_filterMap] at hj
+      obtain ⟨k, hk, hfk⟩ := hj
+      obtain ⟨e, hlk, hje⟩ := Option.map_eq_some_iff.mp hfk
+      obtain ⟨hder, _, hon⟩ := mem_cascadeKeysAbove_props hk
+      rw [← hje] at hops ⊢
+      have hcd := hCD _ _ _ hlk hder
+      have hba := hDAB _ _ _ hlk hder
+      have hopsC : ∀ r' ∈ computedRefs e, isDerived S (k.1, r') = true →
+          SettledKey S T σp k.1 k.2.2 r' ∧ CompleteKey S T σp k.1 k.2.2 r' ∧
+          (∀ u, NReaches σp.edges u (objNode ⟨k.1, k.2.2⟩ r') →
+            (u, objNode ⟨k.1, k.2.2⟩ r') ∈ σp.edges) := by
+        intro r' hr' hd'
+        obtain ⟨hset, hcomp⟩ := hops.of_restrict r' hr' hd'
+        exact ⟨hset, hcomp,
+          fun u hu => reachedByW3d2_reach_collapse_root_d hWF hDAB hSV hd' hW3d2 hu⟩
+      obtain ⟨hbridge, hcovDecl⟩ := w3d2_leg_context_d_filt hWF hTT hNK hR hSV hBS hTS
+        hMatch hStrat hterm hWSbare h0 hsh hσS hcr hNBD hlk hder hcd hba hon
+        (hCOop _ _ _ hlk hder) (hLU2 _ _ _ hlk hder) hopsC
+      exact w3dJobCovered_restrict_enumJob2D hcd hba hclp hon hbridge hcovDecl hWSbare _
+        (fun A hA => hO.round1 hA hlk hder hon)
+    -- round-2 CONDITIONAL coverage: the routed `_filt` leg context at the MID state
+    have hcovg2 : ∀ j ∈ enumJobs2R2 S T σp,
+        W3dJobOpsSettled S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) j →
+        W3dJobCovered S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) j := by
+      intro j hj hops
+      rw [enumJobs2R2, enumJobs2At, List.mem_filterMap] at hj
+      obtain ⟨k, hk, hfk⟩ := hj
+      obtain ⟨e, hlk, hje⟩ := Option.map_eq_some_iff.mp hfk
+      obtain ⟨hder, _, hon⟩ := mem_cascadeKeysAbove_props hk
+      rw [← hje] at hops ⊢
+      have hcd := hCD _ _ _ hlk hder
+      have hba := hDAB _ _ _ hlk hder
+      have hLU2e := hLU2 _ _ _ hlk hder
+      have hCOope := hCOop _ _ _ hlk hder
+      -- the operand baseline with the reach collapse at MID
+      have hopsC : ∀ r' ∈ computedRefs e, isDerived S (k.1, r') = true →
+          SettledKey S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) k.1 k.2.2 r' ∧
+          CompleteKey S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) k.1 k.2.2 r' ∧
+          (∀ u, NReaches (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges u
+              (objNode ⟨k.1, k.2.2⟩ r') →
+            (u, objNode ⟨k.1, k.2.2⟩ r')
+              ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges) := by
+        intro r' hr' hd'
+        obtain ⟨hset, hcomp⟩ := hops.of_restrict r' hr' hd'
+        refine ⟨hset, hcomp, ?_⟩
+        intro u hu
+        exact reconcileJobsLR_reach_collapse hjv1 htb
+          (reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd' hDAB hSV) hu
+      obtain ⟨hbridge, hcovDecl⟩ := w3d2_leg_context_d_filt hWF hTT hNK hR hSV hBS hTS
+        hMatch hStrat hterm hWSbare h0 hshmid hσmidS hcr hNBD hlk hder hcd hba hon hCOope hLU2e
+        hopsC
+      -- a round-2 key means round 1 emitted a row, so it ran a job
+      have hne : enumJobs2R1 S T σp ≠ [] := by
+        intro h1
+        rw [h1] at hk
+        unfold cascadeKeysAbove at hk
+        rw [List.mem_eraseDups] at hk
+        obtain ⟨d, hd, _⟩ := List.mem_flatMap.mp hk
+        obtain ⟨hdm, hgt⟩ := List.mem_filter.mp hd
+        exact absurd (σp.outbox_le_frontierMax σp.watermark d hdm)
+          (Nat.not_le.mpr (of_decide_eq_true hgt))
+      exact w3dJobCovered_restrict_enumJob2D hcd hba hclmid hon hbridge hcovDecl hWSbare _
+        (fun A hA => hO.round2 hne enumJobs2At_inScope (σp.frontierMax_le σp.watermark)
+          hclp hclmid hA hlk hder hon)
+    have hC' : ReachedByW3d2C
+        (runCascade2 S T σp (enumJobs2R1 S T σp) (enumJobs2R2 S T σp)) S T :=
+      ReachedByW3d2C.cascade (enumJobs2R1 S T σp) (enumJobs2R2 S T σp)
+        hjv1 hjv2
+        (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
+        enumJobs2At_scope
+        (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
+        enumJobs2At_scope
+        enumJobs2At_pairwise enumJobs2At_pairwise
+        hcovg1 hcovg2
+        hC
+    -- the cascade drained, so nothing is left dirty
+    have hq := cascade2_drains hterm hNBD
+      (leafTtuTargetsUnderived_of_computedOrDirect hNK hCD) hLU2 hjv1 hjv2
+      enumJobs2At_scope hW3d2
+    have hkeys : cascadeKeys S
+        (runCascade2 S T σp (enumJobs2R1 S T σp) (enumJobs2R2 S T σp)) = [] :=
+      cascadeKeys_nil_of_quiescent S hq
+    exact ⟨hC', offScopeOK_of_drained hWF hTT hNK hR hSV hBS hTS hMatch hStrat hQ hDR hLS hcr
+      hNBD hterm hCD hDAB hCOop hLU2 hWSbare hNoUD hC' hkeys⟩
+
 /-- **The projection `ReachedByW3d2E ⇒ ReachedByW3d2C`, Direct-arm form** — the `_d`
     core of `reachedByW3d2E_toC` (E-chain widening leg 4). Same packaging as the
     untainted original, with every input swapped for the `_d`/`_filt` form legs 1–3
@@ -493,7 +850,7 @@ theorem reachedByW3d2E_schema {σ : GraphState} {S : Schema} {T : Store}
       `reachedByW3d2_Rnode_source_name_ne_star_d` — it is what keeps `enumJob2D`'s
       extra candidates star-free. The scope-carry paragraph lives on
       `DirectArmsConcrete`'s docstring.
-    * the round-1 coverage discharge is `w3dJobCoverage_enumJob2D_state` (leg 3) with
+    * the round-1 coverage discharge is `w3dJobCoverage_enumJob2D` (leg 3) with
       NO `enumJob2D_eq_enumJob2` rewrite — `enumJob2D`'s extra candidates are now
       covered on their own terms rather than collapsed away. Round 2 routes through
       `w3d2_leg_context_d_filt`, whose σ0 is over the FILTERED store `T↾U` because
@@ -503,6 +860,10 @@ theorem reachedByW3d2E_schema {σ : GraphState} {S : Schema} {T : Store}
     The `remove` case is unchanged in strength: `ReachedByW3d2E.remove` carries plain
     `StoreValidRules` for its pre-store, converted by
     `storeValidRulesD_of_storeValidRules_directArmsBare`.
+
+    Since `TK-349` a round is scoped, and its coverage needs the chain invariant
+    `OffScopeOK`: this is the first half of `reachedByW3d2E_toC_offScope_d`, and it takes
+    that induction's `hNoUD` (`exprDirects e = []` on derived defs, a `W4Fragment` field).
 
     Non-vacuity is NOT established by this declaration compiling — a `_d` packaging
     with jointly unsatisfiable premises compiles, audits clean and passes every pin.
@@ -528,143 +889,15 @@ theorem reachedByW3d2E_toC_d {σ : GraphState} {S : Schema} {T : Store}
         ∀ e', S.lookup (dt, r') = some e' →
           ∀ r'' ∈ computedRefs e', isDerived S (dt, r'') = false) →
     (∀ sh ∈ declaredWildcardShapes S, sh.2 = BARE) →
+    (∀ dt R e, S.lookup (dt, R) = some e → isDerived S (dt, R) = true →
+      exprDirects e = []) →
     StoreValidRulesD S T → BareStarStore T → TtuStarFree S T →
     (∀ dt R, isDerived S (dt, R) = true → NoTtuTarget S R ∧ NoStoreSubjectR T R) →
     ReachedByW3d2C σ S T := by
-  induction h with
-  | empty S =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-    exact ReachedByW3d2C.empty S
-  | @write σp S T t hadm hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSV hBS hTS hterm
-    have hSVw : StoreValidRulesD S T := fun t' ht' => hSV t' (List.mem_cons_of_mem _ ht')
-    have hBSw : BareStarStore T := fun t' ht' => hBS t' (List.mem_cons_of_mem _ ht')
-    have hTSw : TtuStarFree S T := fun t' ht' => hTS t' (List.mem_cons_of_mem _ ht')
-    have htermw : ∀ dt R, isDerived S (dt, R) = true →
-        NoTtuTarget S R ∧ NoStoreSubjectR T R :=
-      fun dt R hd => ⟨(hterm dt R hd).1,
-        fun t' ht' => (hterm dt R hd).2 t' (List.mem_cons_of_mem _ ht')⟩
-    exact ReachedByW3d2C.write t hadm
-      (ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSVw hBSw hTSw
-        htermw)
-  | @remove σp S T t hadm hdrain hSVT hBST hTST htermT hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare _hSV _hBS _hTS
-      _hterm
-    -- the pre-remove store's PLAIN validity is a `ReachedByW3d2E.remove` carry; the `_d`
-    -- induction hypothesis wants the widened form, which is strictly weaker
-    have hSVDT : StoreValidRulesD S T :=
-      storeValidRulesD_of_storeValidRules_directArmsBare hSVT hDAB
-    exact ReachedByW3d2C.remove t hadm hdrain hSVT hBST hTST htermT
-      (ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSVDT hBST hTST
-        htermT)
-  | @cascade σp S T hprev ih =>
-    intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSV hBS hTS hterm
-    have hC : ReachedByW3d2C σp S T :=
-      ih hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare hSV hBS hTS hterm
-    have hW3d2 : ReachedByW3d2 σp S T := reachedByW3d2C_toW3d2 hC
-    have hres_p : ResidueSubjectsStarFree σp := reachedByW3d2_residueStarFree hW3d2
-    -- round-1 validity: per-key edge facts at the leg start. Unlike the untainted
-    -- proof this never looks the key's declaration up — the `_d` source lemmas take
-    -- `isDerived` alone (the widened admission pins the seed's stored subject).
-    have hjv1 : ∀ j ∈ enumJobs2R1 S T σp, W3cJobValid S j := by
-      refine enumJobs2At_valid hWF ?_ ?_ hres_p
-      · intro k hk
-        obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨hd, hon⟩
-      · intro k hk
-        obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd hDAB hSV,
-          reachedByW3d2_Rnode_source_name_ne_star_d hW3d2 hWF hd hDAB hDAC hSV⟩
-    -- MID-state facts, transported through the round-1 batch
-    have hσS : σp.schema = S := reachedByW3d2_schema hW3d2
-    have hσmidS : (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).schema = S := by
-      rw [reconcileJobsLR_schema]; exact hσS
-    have hres_mid : ResidueSubjectsStarFree (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) :=
-      residueSubjectsStarFree_reconcileJobsLR _ σp hjv1 hres_p
-    have hclmid : ∀ ab ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges,
-        ab.1 ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).nodes ∧
-        ab.2 ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).nodes :=
-      edgesClosed_reconcileJobsLR _ σp (reachedByW3d2_edgesClosed hW3d2)
-    have htb : ∀ a b, (a, b) ∈ σp.edges → b.pred ≠ BARE :=
-      reachedByW3d2_edge_target_ne_bare_d hW3d2 hWF hDAB hSV
-    -- the shadow's σ0 is admitted over the FILTERED store `T↾U`: on the Direct-arm
-    -- fragment a stored derived-key grant that is also excluded breaks `sub` at the
-    -- full store (the 2026-07-20b kill), so `_filt` is the only route that composes
-    obtain ⟨σ0, h0, hsh⟩ :=
-      reachedByW3d2_shadow_d hW3d2 hNK hCD hDAB hSV hterm hWF hBS hQ hDR hLS hMatch
-        hNBD hTT hTS
-    have hunt : ∀ a b, (a, b) ∈ σ0.edges → isDerived S (b.type, b.pred) = false :=
-      reachedByRulesAdmitted_untStore_edge_untainted
-        (fun t' ht' => by simpa using List.of_mem_filter ht') h0
-    have hshmid : UntaintedShadow S (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) σ0 :=
-      untaintedShadow_reconcileJobsLR_d (T := T) (enumJobs2R1 S T σp) σp σ0 hsh hunt hjv1
-    -- round-2 validity: per-key edge facts transported to MID
-    have hjv2 : ∀ j ∈ enumJobs2R2 S T σp, W3cJobValid S j := by
-      refine enumJobs2At_valid hWF ?_ ?_ hres_mid
-      · intro k hk
-        obtain ⟨hd, _, hon⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨hd, hon⟩
-      · intro k hk
-        obtain ⟨hd, _, _⟩ := mem_cascadeKeysAbove_props hk
-        exact ⟨reconcileJobsLR_source_bare hjv1
-            (reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd hDAB hSV),
-          reconcileJobsLR_source_name_ne_star hjv1
-            (reachedByW3d2_Rnode_source_name_ne_star_d hW3d2 hWF hd hDAB hDAC hSV)⟩
-    -- round-1 CONDITIONAL coverage: `w3dJobCoverage_enumJob2D_state` at the leg start.
-    -- NO `enumJob2D_eq_enumJob2` rewrite — this is the chain where the widened
-    -- enumeration's extra candidates are covered on their own terms.
-    have hcovg1 : ∀ j ∈ enumJobs2R1 S T σp, W3dJobOpsSettled S T σp j →
-        W3dJobCoverage S T σp j := by
-      intro j hj hops
-      rw [enumJobs2R1, enumJobs2At, List.mem_filterMap] at hj
-      obtain ⟨k, hk, hfk⟩ := hj
-      obtain ⟨e, hlk, hje⟩ := Option.map_eq_some_iff.mp hfk
-      obtain ⟨hder, _, hon⟩ := mem_cascadeKeysAbove_props hk
-      rw [← hje] at hops ⊢
-      exact w3dJobCoverage_enumJob2D_state hWF hTT hNK hR hSV hBS hTS hMatch
-        hStrat hQ hDR hLS hcr hNBD hterm hCD hDAB hWSbare hW3d2 hlk hder (hCD _ _ _ hlk hder)
-        (hDAB _ _ _ hlk hder) hon (hCOop _ _ _ hlk hder) (hLU2 _ _ _ hlk hder)
-        (fun r' hr' hd' => hops r' hr' hd')
-    -- round-2 CONDITIONAL coverage: the routed `_filt` leg context at the MID state
-    have hcovg2 : ∀ j ∈ enumJobs2R2 S T σp,
-        W3dJobOpsSettled S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) j →
-        W3dJobCoverage S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) j := by
-      intro j hj hops
-      rw [enumJobs2R2, enumJobs2At, List.mem_filterMap] at hj
-      obtain ⟨k, hk, hfk⟩ := hj
-      obtain ⟨e, hlk, hje⟩ := Option.map_eq_some_iff.mp hfk
-      obtain ⟨hder, _, hon⟩ := mem_cascadeKeysAbove_props hk
-      rw [← hje] at hops ⊢
-      have hcd := hCD _ _ _ hlk hder
-      have hba := hDAB _ _ _ hlk hder
-      have hLU2e := hLU2 _ _ _ hlk hder
-      have hCOope := hCOop _ _ _ hlk hder
-      -- the operand baseline with the reach collapse at MID
-      have hopsC : ∀ r' ∈ computedRefs e, isDerived S (k.1, r') = true →
-          SettledKey S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) k.1 k.2.2 r' ∧
-          CompleteKey S T (reconcileJobsLR S T σp (enumJobs2R1 S T σp)) k.1 k.2.2 r' ∧
-          (∀ u, NReaches (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges u
-              (objNode ⟨k.1, k.2.2⟩ r') →
-            (u, objNode ⟨k.1, k.2.2⟩ r')
-              ∈ (reconcileJobsLR S T σp (enumJobs2R1 S T σp)).edges) := by
-        intro r' hr' hd'
-        obtain ⟨hset, hcomp⟩ := hops r' hr' hd'
-        refine ⟨hset, hcomp, ?_⟩
-        intro u hu
-        exact reconcileJobsLR_reach_collapse hjv1 htb
-          (reachedByW3d2_Rnode_source_bare_d hW3d2 hWF hd' hDAB hSV) hu
-      obtain ⟨hbridge, hcovDecl⟩ := w3d2_leg_context_d_filt hWF hTT hNK hR hSV hBS hTS
-        hMatch hStrat hterm hWSbare h0 hshmid hσmidS hcr hNBD hlk hder hcd hba hon hCOope hLU2e
-        hopsC
-      exact w3dJobCoverage_enumJob2D hcd hba hclmid hon hbridge hcovDecl hWSbare
-    exact ReachedByW3d2C.cascade (enumJobs2R1 S T σp) (enumJobs2R2 S T σp)
-      hjv1 hjv2
-      (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
-      enumJobs2At_scope
-      (enumJobs2At_cover (fun k hk => (mem_cascadeKeysAbove_props hk).2.1))
-      enumJobs2At_scope
-      hcovg1 hcovg2
-      hC
+  intro hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2 hWSbare
+    hNoUD hSV hBS hTS hterm
+  exact (reachedByW3d2E_toC_offScope_d h hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD
+    hCD hDAB hDAC hCOop hLU2 hWSbare hNoUD hSV hBS hTS hterm).1
 
 /-- **The projection `ReachedByW3d2E ⇒ ReachedByW3d2C`.** Per cascade leg:
     validity/cover/scope structurally; round-1 CONDITIONAL coverage via
@@ -709,7 +942,8 @@ theorem reachedByW3d2E_toC {σ : GraphState} {S : Schema} {T : Store}
     (fun dt R e hlk hder => computedOnly_computedOrDirect (hCO dt R e hlk hder))
     hDAB hDAC
     (fun _ _ _ _ _ r' _ hd' e' hlk' => hCO _ r' e' hlk' hd')
-    hLU2 hWSbare (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS
+    hLU2 hWSbare (fun dt R e hlk hder => exprDirects_computedOnly (hCO dt R e hlk hder))
+    (storeValidRulesD_of_storeValidRules_directArmsBare hSV hDAB) hBS hTS
     hterm
 
 /-- **T2b, W3d-2 fragment, UNCONDITIONAL, Direct-arm form (`graph_correct_w3d2E_d`)** —
@@ -717,9 +951,9 @@ theorem reachedByW3d2E_toC {σ : GraphState} {S : Schema} {T : Store}
     scheduler chain, on the Direct-arm fragment. `graph_correct_w3d2_d` composed with
     `reachedByW3d2E_toC_d`.
 
-    Beyond `reachedByW3d2E_toC_d`'s bundle this adds **`hNoUD`** (`exprDirects e = []`
-    on derived defs — Direct arms only under `inter`/`excl`, the canonical `but not`),
-    which is what `graph_correct_w3d2_d` needs to scope its `remove` leg. `hDAC` is
+    `hNoUD` (`exprDirects e = []` on derived defs — Direct arms only under `inter`/`excl`,
+    the canonical `but not`) is what `graph_correct_w3d2_d` needs to scope its `remove` leg,
+    and since `TK-349` the projection takes it too. `hDAC` is
     needed here only to reach the projection. -/
 theorem graph_correct_w3d2E_d {S : Schema} {T : Store} {σ : GraphState} (q : Query)
     (hWF : WF S) (hTT : TtuTuplesetsDirect S) (hNK : NodupKeys S)
@@ -754,7 +988,7 @@ theorem graph_correct_w3d2E_d {S : Schema} {T : Store} {σ : GraphState} (q : Qu
   graph_correct_w3d2_d q hWF hTT hNK hR hSV hBS hTS hMatch hStrat hQ hDR hLS hcr hNBD hterm hCD hDAB hCOop
     hLU2 hWSbare hNoUD
     (reachedByW3d2E_toC_d h hWF hTT hNK hR hMatch hStrat hQ hDR hLS hcr hNBD hCD hDAB hDAC hCOop hLU2
-      hWSbare hSV hBS hTS hterm)
+      hWSbare hNoUD hSV hBS hTS hterm)
     hq hqs hqo hql
 
 /-- **T2b, W3d-2 fragment, UNCONDITIONAL (`graph_correct_w3d2E`) — `check = sem`

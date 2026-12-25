@@ -60,6 +60,8 @@ import ZanzibarProofs.GraphIndex.CascadeStrata
 import ZanzibarProofs.GraphIndex.CascadeStrataSettle
 import ZanzibarProofs.GraphIndex.CascadeStrataResettle
 import ZanzibarProofs.GraphIndex.CascadeStrataEnum
+import ZanzibarProofs.GraphIndex.CascadeScope
+import ZanzibarProofs.GraphIndex.CascadeScopeLegs
 import ZanzibarProofs.GraphIndex.CascadeStrataAssemble
 import ZanzibarProofs.GraphIndex.Correct
 
@@ -85,6 +87,7 @@ import ZanzibarProofs.GraphIndex.Exec
 import ZanzibarProofs.GraphIndex.SelfBridge
 import ZanzibarProofs.GraphIndex.SelfRead
 import ZanzibarProofs.GraphIndex.TtuDriver
+import ZanzibarProofs.GraphIndex.ScopeWitness
 import ZanzibarProofs.GraphIndex.SelfWitness
 
 -- P4 (2026-10-03): the leaf-probe <-> directLeaf bridge as a general theorem

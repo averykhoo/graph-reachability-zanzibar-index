@@ -45,6 +45,7 @@ AdmissionDecideWitness.refutes_ttuDirect
 AdmissionDecideWitness.refutes_ttuNotLeaf
 AdmissionDecideWitness.refutes_usWild
 AdmissionDecideWitness.refutes_wf
+ChgLogged.offEq
 FragmentDecideWitness.accepts_Sw
 FragmentDecideWitness.accepts_Sx
 FragmentDecideWitness.fragment_Sx_by_decide
@@ -68,6 +69,7 @@ GraphModel.probeDerived_uposOnly
 GraphModel.probeNonDerived_iff
 GraphState.writeDirectRaw
 GraphState.writeRulesRaw
+KeyOK.transfer
 LeafBridge.leafPred_inj
 LeafBridge.mem_edges_storageLeaf_iff
 LeafBridge.no_rule_targets_storageLeaf
@@ -135,6 +137,7 @@ MemberSet.ext_normalize
 MemberSet.ext_union
 MemberSet.mem_ext_union
 NReaches.mono_subset
+OffScopeOK.round2
 P4Bridge.bridge_holds_Sw
 P4Bridge.bridge_holds_SwF
 P4Bridge.bridge_holds_SwU
@@ -146,6 +149,12 @@ P5Witness.leafRouted_inv_preflip_not
 P5Witness.prefix_facts
 P5Witness.w4fragment
 Schema.isStarTuplesetThrough
+ScopeWitness.per_key_is_unsound
+ScopeWitness.round_is_scoped
+ScopeWitness.round_scope_revokes
+ScopeWitness.trap_in_fragment
+ScopeWitness.tupleset_needs_everyone
+ScopeWitness.tupleset_scope_revokes
 SelfWitness.correct_applies
 SelfWitness.driver_flip
 SelfWitness.premise
@@ -160,6 +169,7 @@ ThroughShapeWitness.control_one_char_delta_is_not_bridged_in
 ThroughShapeWitness.literal_disjunct_is_false
 ThroughShapeWitness.through_shape_is_bridged_in
 TtuStarFreeW
+W3dJobCovered.restrict
 W4Witness.accepts
 W4Witness.fragment
 W4Witness.sxThruDerived_not_admitted
@@ -269,6 +279,8 @@ checkFn_eq_sem_w3d
 check_empty
 check_eq_probeNonDerived
 check_reconcileStarsKeyDR_other
+chgLogged_removeLoggedRules
+chgLogged_writeLoggedRules
 closure_tupleset_is_seed
 completeKey_cascade_untargeted
 completeKey_jobsLR_untargeted
@@ -426,6 +438,7 @@ maxOf_le
 mem_affectedKeys
 mem_enumJob2D_cands
 mem_rawWriteRels_derived
+mem_roundScope_reaches
 mem_throughShapes_iff_isStarTuplesetThrough
 mem_wildcardShapes_iff
 mem_wildcardShapes_of_mem_declared
@@ -462,6 +475,10 @@ nreaches_relation_rewrite
 nreaches_remove_terminal
 objNode_ne_derived_of_untainted
 objectName_mem_instances
+offEq_reconcileJobsLR
+offScopeOK_of_drained
+offScopeOK_remove
+offScopeOK_write
 pathCount_addEdge
 pathCount_removeEdge
 pathsOfLength_card_vanish
@@ -532,6 +549,8 @@ reachedByW3d2E_residueHygienic
 reachedByW3d2E_structInv
 reachedByW3d2E_toC
 reachedByW3d2E_toC_d
+reachedByW3d2E_toC_offScope_d
+reachedByW3d2E_toW3d2_d
 reachedByW3d2_Rnode_not_source
 reachedByW3d2_Rnode_source_name_ne_star_d
 reachedByW3d2_edge_target_ne_bare
@@ -628,6 +647,8 @@ schemaRewritesL
 schemaRewritesL_eq
 schemaRewrites_leafRewrites_disjoint
 schemaRewrites_restrict
+scopeFor_roundScope
+scopeOfT_eq
 semAux_fuel_stable_step
 semAux_lift
 semAux_lift_bs
@@ -667,6 +688,7 @@ setEngine_correctR
 settledComplete_cascade2_targeted
 settledComplete_cascade_targeted
 settledComplete_jobsLR_targeted
+settledComplete_jobsLR_targeted_d
 settledKey_cascade_untargeted
 settledKey_jobsLR_untargeted
 settledKey_writeLeg

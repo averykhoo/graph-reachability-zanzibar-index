@@ -165,7 +165,7 @@ theorem writeLoggedRules_edge_delta (σ : GraphState) (S : Schema) (t : Tuple) :
       · -- the fresh GRANT edge: its row is the pushed head
         refine Or.inr ⟨⟨((σc.bridgePreLogged u).addEdge (subjNode u.subject)
             (objNode u.object u.relation)).nextDeltaId, objNode u.object u.relation,
-          u.relation, true⟩, List.mem_cons_self, ?_, ?_⟩
+          u.relation, true, some [subjNode u.subject]⟩, List.mem_cons_self, ?_, ?_⟩
         · show σ.watermark < ((σc.bridgePreLogged u).addEdge (subjNode u.subject)
             (objNode u.object u.relation)).nextDeltaId
           have h1 : ((σc.bridgePreLogged u).addEdge (subjNode u.subject)
@@ -180,7 +180,7 @@ theorem writeLoggedRules_edge_delta (σ : GraphState) (S : Schema) (t : Tuple) :
           omega
         · show (⟨((σc.bridgePreLogged u).addEdge (subjNode u.subject)
             (objNode u.object u.relation)).nextDeltaId, objNode u.object u.relation,
-            u.relation, true⟩ : Delta).node = ab'.2
+            u.relation, true, some [subjNode u.subject]⟩ : Delta).node = ab'.2
           rw [heq]
       · -- ★ `P6` step 3b (2026-09-14): the one genuinely NEW case. Post-re-point this is
         -- an edge of the PROLOGUE, not of `σc` — so it is old, or it is a BRIDGE edge,
@@ -4470,16 +4470,16 @@ theorem removeLoggedRules_edge_delta (σ : GraphState) (S : Schema) (t : Tuple) 
     · by_cases hp : (subjNode u.subject, objNode u.object u.relation) ∈ σc.edges
       · have hσ1 : σc.removeLoggedOne u
             = ((σc.removeEdgeOne (subjNode u.subject) (objNode u.object u.relation)).pushDelta
-                (objNode u.object u.relation) u.relation true).releasePostLogged u := by
+                (objNode u.object u.relation) u.relation true (some [subjNode u.subject])).releasePostLogged u := by
           unfold GraphState.removeLoggedOne; rw [if_pos hp]
         have hw1 : ((σc.removeEdgeOne (subjNode u.subject)
             (objNode u.object u.relation)).pushDelta
-              (objNode u.object u.relation) u.relation true).watermark = σc.watermark := by
+              (objNode u.object u.relation) u.relation true (some [subjNode u.subject])).watermark = σc.watermark := by
           rw [pushDelta_watermark]
           exact removeEdgeOne_watermark σc _ _
         by_cases hin2 : ab ∈ ((σc.removeEdgeOne (subjNode u.subject)
             (objNode u.object u.relation)).pushDelta
-              (objNode u.object u.relation) u.relation true).edges
+              (objNode u.object u.relation) u.relation true (some [subjNode u.subject])).edges
         · -- ★ `P6` step 3b (2026-09-14): THE NEW BRANCH. The edge survived the grant erase
           -- and was collected by the RELEASE epilogue instead — so it is a bridge edge, and
           -- the row that accounts for it is the release's, at the bridge target. That
@@ -4498,7 +4498,7 @@ theorem removeLoggedRules_edge_delta (σ : GraphState) (S : Schema) (t : Tuple) 
           subst hpeq
           refine ⟨⟨(σc.removeEdgeOne (subjNode u.subject)
               (objNode u.object u.relation)).nextDeltaId,
-              objNode u.object u.relation, u.relation, true⟩, ?_, ?_, rfl⟩
+              objNode u.object u.relation, u.relation, true, some [subjNode u.subject]⟩, ?_, ?_, rfl⟩
           · refine foldl_removeLoggedOne_outbox_mono rest _ _ ?_
             rw [hσ1]
             refine releasePostLogged_outbox_mono _ u _ ?_

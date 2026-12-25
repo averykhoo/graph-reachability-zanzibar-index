@@ -2011,12 +2011,12 @@ theorem directArmsConcrete : DirectArmsConcrete Sd := by
 theorem toC_applies {σ : GraphState} (h : ReachedByW3d2E σ Sd Td) :
     ReachedByW3d2C σ Sd Td := by
   obtain ⟨hWF, hNK, hStrat, hTT, hMatch, hR, hSV⟩ := accepts
-  obtain ⟨hCD, hDAB, hCOop, hLU2, hWSbare, _, hBS, hTS, hterm⟩ := fragment
+  obtain ⟨hCD, hDAB, hCOop, hLU2, hWSbare, hNoUD, hBS, hTS, hterm⟩ := fragment
   exact reachedByW3d2E_toC_d h hWF hTT hNK hR hMatch hStrat (ttuTargetsSat_notLeafName_of_noLeafSubjects (by decide)) (by decide) ⟨hWF, by decide, by decide, by decide⟩ (by decide)
     (fun _ _ hder => (by decide : ∀ k ∈ taintedKeys Sd, Sd.isSubjectWildcardUserset k.1 k.2 = false)
       _ (List.mem_of_elem_eq_true hder))
     hCD hDAB directArmsConcrete
-    hCOop hLU2 hWSbare hSV hBS hTS hterm
+    hCOop hLU2 hWSbare hNoUD hSV hBS hTS hterm
 
 /-- **The leg-4 E-chain FINAL is jointly dischargeable at the Direct-arm pair**:
     `check = sem` at every drained state of the fully-operational two-round scheduler

@@ -73,6 +73,11 @@ deriving DecidableEq, Repr, Inhabited
 /-- The empty residue (default for a node with no persisted residue). -/
 def Residue.empty : Residue := ⟨[], [], []⟩
 
+/-- **Whom a change concerns** (`src/zanzibar/graphindex/processor.py::Scope`): a list of
+    subject nodes, or `none` for EVERYONE. Enlarging a scope is always sound; `none` is the
+    whole-object reconcile. -/
+abbrev Scope := Option (List NodeKey)
+
 /-- A delta-outbox row (§7.8, `src/zanzibar/graphindex/models.py::DeltaOutbox`, read through
     `src/zanzibar/graphindex/outbox.py::outbox_rows` / `::outbox_watermark`) — an id plus the
     `(node, relation)` it
@@ -87,12 +92,19 @@ def Residue.empty : Residue := ⟨[], [], []⟩
     `::DeltaProcessor._fan_out`'s `edge.via == 'computed'` arm — never re-dirties its
     own key, which is exactly the fence
     that lets the cascade quiesce). In the collapsed model both land at `objNode ⟨o⟩ R`,
-    so the tag is the only faithful discriminator. -/
+    so the tag is the only faithful discriminator.
+
+    `scope` records WHO the row can concern, `none` meaning everyone: the sources of the
+    direct edges the row stands for (`src/zanzibar/graphindex/processor.py::Scope`; Python
+    emits one row per flipped `(subject, object)` pair, so its rows carry the flipped
+    subjects themselves, and the model rebuilds the people behind a source at cascade time,
+    `CascadeStrata.lean::GraphState.roundScope`). -/
 structure Delta where
   id : Nat
   node : NodeKey
   relation : String
   leaf : Bool := false
+  scope : Scope := none
 deriving DecidableEq, Repr, Inhabited
 
 /-! ## §7.1 — the materialized state -/

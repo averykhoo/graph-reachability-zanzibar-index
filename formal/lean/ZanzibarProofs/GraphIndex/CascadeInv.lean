@@ -110,7 +110,8 @@ theorem structInv_reconcileStarsKeyD {S : Schema} {σ : GraphState} (h : StructI
 
 /-- Pushing a delta row is outbox-only, so it preserves `StructInv`. -/
 theorem structInv_pushDelta {S : Schema} {σ : GraphState} (h : StructInv S σ)
-    (k : NodeKey) (r : String) (b : Bool := false) : StructInv S (σ.pushDelta k r b) where
+    (k : NodeKey) (r : String) (b : Bool := false) (sc : Scope := none) :
+    StructInv S (σ.pushDelta k r b sc) where
   schemaEq := by rw [pushDelta_schema]; exact h.schemaEq
   nodeEnc := by rw [pushDelta_nodes]; exact h.nodeEnc
   edgesClosed := by rw [pushDelta_edges, pushDelta_nodes]; exact h.edgesClosed
@@ -141,7 +142,7 @@ theorem structInv_ensureInBridgesLogged {S : Schema} {σ : GraphState} (h : Stru
   unfold GraphState.ensureInBridgesLogged
   split
   · exact structInv_ensureInBridges h hc
-  · exact structInv_pushDelta (structInv_ensureInBridges h hc) _ _ true
+  · exact structInv_pushDelta (structInv_ensureInBridges h hc) _ _ true _
 
 /-- Releasing a dead in-bridge preserves `StructInv`: the fired branch is `removeEdgeOne`,
     the declined branch is the identity. No liveness precondition — unlike the write side,
@@ -160,7 +161,7 @@ theorem structInv_releaseInBridgesLogged {S : Schema} {σ : GraphState} (h : Str
   unfold GraphState.releaseInBridgesLogged
   split
   · exact structInv_releaseInBridges h c
-  · exact structInv_pushDelta (structInv_releaseInBridges h c) _ _ true
+  · exact structInv_pushDelta (structInv_releaseInBridges h c) _ _ true _
 
 /-- The whole logged bridge prologue preserves `StructInv` — both endpoint legs on top of
     the two node interns. ★ ADDITIVE, `P6` step 3b (2026-09-14). -/
@@ -224,7 +225,7 @@ theorem structInv_removeLoggedOne {S : Schema} {σ : GraphState} (h : StructInv 
   split
   · -- ★ `P6` step 3b (2026-09-14): one composition step added for the release epilogue.
     exact structInv_releasePostLogged
-      (structInv_pushDelta (structInv_removeEdgeOne h _ _) _ _ true) t
+      (structInv_pushDelta (structInv_removeEdgeOne h _ _) _ _ true _) t
   · exact h
 
 /-- The logged rule-routed retraction preserves `StructInv` (a fold of
@@ -373,7 +374,8 @@ theorem residueHygienic_reconcileStarsKeyD {σ : GraphState} (h : ResidueHygieni
 
 /-- Pushing a delta row is residue-inert. -/
 theorem residueHygienic_pushDelta {σ : GraphState} (h : ResidueHygienic σ)
-    (k : NodeKey) (r : String) : ResidueHygienic (σ.pushDelta k r) := by
+    (k : NodeKey) (r : String) (b : Bool := false) (sc : Scope := none) :
+    ResidueHygienic (σ.pushDelta k r b sc) := by
   obtain ⟨hns, hun⟩ := h
   exact ⟨by intro k' r' res hrow; rw [pushDelta_residue] at hrow; exact hns k' r' res hrow,
          by intro k' r' res hrow; rw [pushDelta_residue] at hrow; exact hun k' r' res hrow⟩
