@@ -1,8 +1,9 @@
 # Prune the change outbox
 
 Every write that changes the graph index adds rows to the `zanzibar_delta_outbox` table,
-one for each pair of things whose connection appeared or disappeared. The library never
-deletes them. This guide shows how to delete the ones that are no longer needed, so that
+one for each pair of things whose connection appeared or disappeared. A build of the whole
+index in one step (`build_index`, `rebuild_index`) adds a single `SNAPSHOT` row. The library
+never deletes any of them. This guide shows how to delete the ones that are no longer needed, so that
 the table stops growing.
 
 Nothing calls this for you. Run it yourself from time to time, for example from a
@@ -55,7 +56,8 @@ with Session(engine) as session:
 `prune_outbox` deletes the store's rows at or below the position you pass, and returns how
 many it deleted. It does not commit, so commit the session yourself. It always keeps the
 newest row, which is why one row is left: that row keeps the outbox's ids increasing, so
-`outbox_watermark` returns the same value before and after a prune.
+`outbox_watermark` returns the same value before and after a prune. In a store whose index
+was built in one step, the newest `SNAPSHOT` row stays as well.
 
 The store carries on as before:
 
@@ -84,6 +86,33 @@ yourself and hold a position across transactions, pass the lowest position you s
 
 The prune takes no store lock: it only deletes rows that no reader needs any more. It is
 still a write, so run it in its own transaction, not inside a store's session.
+
+## Follow the outbox yourself
+
+If code of yours keeps a copy of the index by reading the outbox, start it from a snapshot:
+read `outbox_watermark` first, then every {py:class}`zanzibar.graphindex.Edge` row of the
+store, then the outbox from that position on. Applying a change twice must be harmless,
+because a write that commits between the two reads is seen in both. For the same reason,
+each time you read on, take the new `outbox_watermark` before you read the rows, not after.
+
+A build of the whole index in one step does not list its pairs. `drain_deltas` and
+`outbox_rows` in `zanzibar.graphindex.outbox` raise {py:exc}`zanzibar.SnapshotRequired` when
+such a build lies ahead of the position you pass: throw the copy away and start again from a
+new snapshot. Code that reads the table with its own SQL must do the same when it meets a row
+whose `action` is `SNAPSHOT`; if it skips the row, its copy keeps pairs that were revoked.
+
+Delete rows only with `prune_outbox`. If you empty the table yourself on SQLite, its ids start
+at 1 again, and a copy from before that misses changes without an error.
+
+### When you upgrade
+
+The `SNAPSHOT` row is new. An older version of the library does not know it: `drain_deltas`
+returns it as an ordinary change, the full paranoia check refuses commits, and `prune_outbox`
+can delete the row. So upgrade every process that uses the store before you next build or
+rebuild an index. This includes a process that only follows the outbox.
+
+A rebuild done by an older version left no `SNAPSHOT` row, and nothing can tell you that it
+happened. If you follow the outbox, take a new copy once after you upgrade.
 
 ## See also
 

@@ -46,6 +46,7 @@ Exception
 │   │   │   └── IndexStalled
 │   │   └── ForeignToken
 │   ├── WatermarkGap                 [RuntimeError]
+│   ├── SnapshotRequired             [RuntimeError]
 │   ├── InterruptedWrite             [RuntimeError]
 │   ├── GraphIndexOwnsWrites         [RuntimeError]
 │   ├── SetEngineStateLost           [RuntimeError]
@@ -112,6 +113,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
+| {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step. Only code that follows the outbox itself sees this. Take a new copy; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
 | {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session was cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`. Nothing of it is stored. Call `session.rollback()` and make the write again. A `Store` rolls its own interrupted writes back by itself. |
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a store kept as bitmaps in the database (not part of a release yet) is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. |
 | {py:exc}`~zanzibar.StaleCursor` | the next page of a listing is asked of a store kept as bitmaps in the database (not part of a release yet), and that store was rebuilt since the page before. Start the listing again, without a cursor. |
@@ -521,6 +523,30 @@ print(missing_id)  # -> 'no-such-store'
       :type: str
 
       The store that was rebuilt.
+
+.. py:exception:: zanzibar.SnapshotRequired
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
+
+   The change outbox was read from a position before a build of the index in one step
+   (:py:func:`~zanzibar.store.build_index`, :py:func:`~zanzibar.store.rebuild_index`). Such a
+   build does not list the pairs it stored or threw away, so a copy that follows the outbox
+   would keep a revoked pair. Throw the copy away and take a new one.
+
+   .. py:attribute:: store_id
+      :type: str
+
+      The store.
+
+   .. py:attribute:: after_id
+      :type: int
+
+      The outbox position that was asked for.
+
+   .. py:attribute:: built_at
+      :type: int
+
+      The outbox position of the newest build.
 
 .. py:exception:: zanzibar.SetEngineStateLost
 

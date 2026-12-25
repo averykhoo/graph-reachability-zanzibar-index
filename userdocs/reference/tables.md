@@ -49,7 +49,7 @@ migrations.
 | `zanzibar_residue_ref` | a reverse lookup for `zanzibar_residue` | with the index |
 | `zanzibar_index_entity` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation` | one row per graph index store id: which numbering the integers belong to | per store |
-| `zanzibar_delta_outbox` | a row for every change in reachability, read by the `and` / `but not` maintenance | every write, until pruned |
+| `zanzibar_delta_outbox` | a row for every change in reachability, read by the `and` / `but not` maintenance. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
 
 Of these, `zanzibar_schema_record`, `zanzibar_tuple_log` and `zanzibar_relation_tuple` are
 the source data. Everything else is the graph index, which can be built again from them

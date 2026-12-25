@@ -104,8 +104,8 @@ from sqlalchemy import event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
-from .models import DeltaOutbox, Edge, Node, ResidueRef, Residue
-from .outbox import outbox_rows, outbox_watermark
+from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node, ResidueRef, Residue
+from .outbox import outbox_watermark, rows_since_snapshot
 
 if TYPE_CHECKING:
     from zanzibar.schema import SchemaInfo
@@ -810,6 +810,10 @@ def _check_outbox_sanity(session: Session, store_id: str) -> None:
     rows = session.exec(
         select(DeltaOutbox).where(DeltaOutbox.store_id == store_id)).all()
     for r in rows:
+        if r.action == OUTBOX_SNAPSHOT:
+            if r.subject_node_id or r.object_node_id or r.subject_type or r.object_type:
+                _fail(f'I10: outbox row {r.id} stands for a whole build and names a pair')
+            continue
         if r.action not in ('ADDED', 'REMOVED'):
             _fail(f'I10: malformed outbox action {r.action!r} (row {r.id})')
         if not r.object_type or not r.object_predicate or not r.subject_type:
@@ -841,7 +845,9 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
 
     * the outbox range ``id > after_id``: the pairs whose reachability allegedly
       flipped. For each pair's *final* action, recompute reachability by BFS over
-      direct edges and compare with both the closure row and the claimed flip;
+      direct edges and compare with both the closure row and the claimed flip. If the
+      range holds a build in one step (a ``SNAPSHOT`` row), the claims below it are void
+      and ``verify_all`` is on: that build lists no pair, so every pair is checked;
     * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
       the ``Edge`` rows a flush inserted or deleted): BFS against the closure row, with
       no claim to compare, so a closure change the outbox does not report is checked;
@@ -865,7 +871,8 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3;
     # the touched / verify_all / require_rows worklists are TK-339
     # (docs/r6-triple-plan-2026-12-22.md sec 3.2, 3.3).
-    rows = outbox_rows(session, store_id, after_id)
+    rows, built = rows_since_snapshot(session, store_id, after_id)
+    verify_all = verify_all or built
     touched = touched or {}
     if not rows and not touched and not verify_all:
         return
@@ -960,9 +967,7 @@ class ParanoiaGuard:
     Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
     not then this transaction's flips: pruning the outbox inside the writing transaction; installing a
     guard inside a transaction that already wrote outbox rows and is then rolled back;
-    deleting a pair with a Core statement and re-inserting it with a raw ORM add; and
-    raising a ``residue`` guard to full after ``rebuild_index`` ran under it (``wm`` does
-    not advance at ``residue``, so the rebuilt-away rows are still read as claims).
+    and deleting a pair with a Core statement and re-inserting it with a raw ORM add.
     """
 
     def __init__(self, session: Session, store_id: str,

@@ -3,19 +3,23 @@ Outbox helpers: watermark + keyset drains over DeltaOutbox.
 
 The write paths never materialise ``list[PermissionDelta]`` (spec decision 7); tests
 and back-compat consumers drain a cursor range to a list with ``drain_deltas``.
+
+A build of the index in one step writes one ``SNAPSHOT`` row, not a row per pair. The two
+readers refuse a range that holds such a row (``SnapshotRequired``).
 """
 # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4/§5.1.
 
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete
+from sqlalchemy import CursorResult, delete, func, insert
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_int, require_session
+from zanzibar.schema.errors import SnapshotRequired
 
-from .models import DeltaOutbox, PermissionDelta
+from .models import OUTBOX_SNAPSHOT, DeltaOutbox, PermissionDelta
 
 
 def outbox_watermark(session: Session, store_id: str) -> int:
@@ -29,14 +33,44 @@ def outbox_watermark(session: Session, store_id: str) -> int:
     return rows or 0
 
 
-def outbox_rows(session: Session, store_id: str, after_id: int = 0) -> list[DeltaOutbox]:
-    """All outbox rows with id > after_id, in cursor order."""
+def write_snapshot_marker(session: Session, store_id: str) -> None:
+    """Append the one row that stands for a whole build of ``store_id``'s closure. A Core
+    insert, like every other outbox row: never pending in the session."""
+    session.execute(insert(DeltaOutbox), [dict(
+        store_id=store_id, subject_node_id=0, object_node_id=0, action=OUTBOX_SNAPSHOT,
+        subject_type='', subject_name='', subject_predicate='',
+        object_type='', object_name='', object_predicate='')])
+
+
+def _raw_outbox_rows(session: Session, store_id: str, after_id: int) -> list[DeltaOutbox]:
     return list(session.exec(
         select(DeltaOutbox)
         .where(DeltaOutbox.store_id == store_id)
         .where(col(DeltaOutbox.id) > after_id)
         .order_by(col(DeltaOutbox.id))
     ).all())
+
+
+def rows_since_snapshot(session: Session, store_id: str,
+                        after_id: int = 0) -> tuple[list[DeltaOutbox], bool]:
+    """``(rows, built)`` for a checker that can look at the whole closure: the rows with
+    id > after_id and above the newest build in that range, and whether there was one. The
+    rows below a build are void: it replaced what they describe."""
+    rows = _raw_outbox_rows(session, store_id, after_id)
+    marks = [i for i, r in enumerate(rows) if r.action == OUTBOX_SNAPSHOT]
+    return (rows[marks[-1] + 1:], True) if marks else (rows, False)
+
+
+def outbox_rows(session: Session, store_id: str, after_id: int = 0) -> list[DeltaOutbox]:
+    """All outbox rows with id > after_id, in cursor order.
+
+    Raises ``SnapshotRequired`` when the index was built in one step after ``after_id``:
+    the rows of that range do not say everything that changed."""
+    rows = _raw_outbox_rows(session, store_id, after_id)
+    for r in reversed(rows):
+        if r.action == OUTBOX_SNAPSHOT:
+            raise SnapshotRequired(store_id, after_id, cast(int, r.id))
+    return rows
 
 
 @own_autoflush()
@@ -67,6 +101,10 @@ def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
     ``outbox_watermark`` keeps returning the same value across a prune. The cost is
     one row per store; the alternative is silent, permanent delta loss on SQLite.
 
+    THE NEWEST ``SNAPSHOT`` ROW IS KEPT TOO, for the same price. It is what tells a reader
+    that starts below it (a new one, at 0) that the stream does not list the index; without
+    it that reader would get a stream with the built pairs missing and no error.
+
     NOT called from any write path, deliberately: "drained" is knowledge the caller
     has and the library does not. Concurrency-wise this only writes rows at or below
     a fully-drained watermark, which no reader is looking at and no writer will
@@ -86,17 +124,23 @@ def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
     cutoff = min(before_watermark, head - 1)
     if cutoff <= 0:
         return 0
+    built_at = session.exec(
+        select(func.max(DeltaOutbox.id))
+        .where(DeltaOutbox.store_id == store_id)
+        .where(DeltaOutbox.action == OUTBOX_SNAPSHOT)).one()
     # A DML statement executes to a CursorResult (the stub types it as Result).
     result = cast('CursorResult[Any]', session.execute(
         delete(DeltaOutbox)
         .where(col(DeltaOutbox.store_id) == store_id)
         .where(col(DeltaOutbox.id) <= cutoff)
+        .where(col(DeltaOutbox.id) != (built_at or 0))
         .execution_options(synchronize_session=False)))
     return result.rowcount
 
 
 def drain_deltas(session: Session, store_id: str, after_id: int = 0) -> list[PermissionDelta]:
-    """Thin back-compat helper: a cursor range rendered as the legacy delta list."""
+    """Thin back-compat helper: a cursor range rendered as the legacy delta list.
+    Raises ``SnapshotRequired`` as ``outbox_rows`` does."""
     return [
         PermissionDelta(store_id=r.store_id, subject_id=r.subject_node_id,
                         object_id=r.object_node_id, action=r.action)

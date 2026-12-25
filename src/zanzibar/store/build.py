@@ -33,6 +33,7 @@ from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import ResidueRef, Residue
+from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.schema import Entity, RelationalTriple, RuleSet
@@ -207,7 +208,7 @@ def _build_index(session: Session, source_store_id: str, *,
         cursor = ensure_cursor(session, index_store_id, source_store_id)
         widx, ruleset = open_graph_index(session, index_store_id, ruleset=boot_ruleset)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
-                                   ruleset, bulk=bulk)
+                                   ruleset, bulk=bulk, replaces=False)
         _require_quiescent(session, source_store_id, watermark, 'build_index')
 
         cursor.applied_log_id = watermark
@@ -249,7 +250,9 @@ def rebuild_index(session: Session, source_store_id: str, *,
     row is reused, not recreated, so other instances that hold it see the rebuild after their
     next ``refresh()``. ``DeltaOutbox`` is left alone: its ids are a consumer cursor domain
     (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it is unsafe on SQLite),
-    the old rows are drained, and the build appends above them.
+    the old rows are drained, and the build appends above them. It does not list the pairs it
+    threw away, so anything of yours that follows the outbox gets ``SnapshotRequired`` at its
+    next read and must take a new copy.
 
     **A rebuild that fails before its commit changes nothing**: the old index and its stall
     marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a
@@ -300,7 +303,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
         session.flush()
 
         constructor = _materialise(session, source_store_id, index_store_id, widx,
-                                   ruleset, bulk=bulk)
+                                   ruleset, bulk=bulk, replaces=True)
         _require_quiescent(session, source_store_id, watermark, 'rebuild_index')
 
         cursor.applied_log_id = watermark
@@ -317,10 +320,11 @@ def rebuild_index(session: Session, source_store_id: str, *,
 
 
 def _materialise(session: Session, source_store_id: str, index_store_id: str,
-                 widx: WildcardIndex, ruleset: RuleSet, *, bulk: bool) -> str:
+                 widx: WildcardIndex, ruleset: RuleSet, *, bulk: bool,
+                 replaces: bool) -> str:
     """Load the source snapshot into an EMPTY index store; return which constructor
     ran (``BuildReport.constructor``). Shared by ``build_index`` and ``rebuild_index``
-    so the two cannot drift on what they admit."""
+    so the two cannot drift on what they admit. ``replaces``: an index was there before."""
     if bulk and ruleset.compiled is not None and ruleset.compiled.sccs:
         # TK-312 (DEC-25): a recursive SCC needs the fixpoint solve, which the bulk
         # backfill (one reconcile per key per stratum) does not have. Fall back to the
@@ -329,6 +333,13 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
     # Every build numbers the names afresh, under a new generation: bitmaps made before it are
     # refused by the join, and whatever was wrong with the old map is gone.
     restart_id_map(widx.idx)
+    if not bulk and (replaces or outbox_watermark(session, index_store_id)):
+        # A rebuild through the incremental constructor lists what it adds, not what was
+        # thrown away. Without the marker an outbox reader would keep every pair the
+        # rebuild dropped, a revoked one included. ``bulk_build`` writes its own. An empty
+        # outbox does not mean that nobody follows it: its rows may have been deleted by
+        # hand. Only a first build into an empty outbox needs none: its stream is complete.
+        write_snapshot_marker(session, index_store_id)
     if bulk:
         # P13 + R4-BF: construct the final state directly (one in-memory pass + bulk
         # INSERTs) -- including, on a boolean schema, the derived state that the

@@ -5,7 +5,7 @@ over the tuple snapshot plus bulk writes -- instead of replaying every routed tr
 through the incremental ``WildcardIndex.add_tuple`` machinery (which pays an
 O(ancestors x descendants) closure-region update per triple).
 
-**Correctness bar (design):** the state this builds is byte-IDENTICAL to what the
+**Correctness bar (design):** the index state this builds is byte-IDENTICAL to what the
 incremental add-only load produces, modulo auto-assigned row ids. It is pinned by the
 differential identity test suite; no new proof obligation
 arises, since the incremental path (which stays the default online apply step) carries
@@ -30,7 +30,12 @@ Phases (design "Bulk algorithm"):
      ``zanzibar.graphindex.bulk_backfill``.
   W  bulk-INSERT nodes (implicit unless processor-pinned explicit, reference_count = sum of
      incident direct multiplicities), edges (direct=m, indirect=P, derived flag from the
-     processor-written pairs), residues, and one outbox ADDED row per final pair.
+     processor-written pairs) and residues.
+
+The outbox gets ONE ``SNAPSHOT`` row for the whole build, not an ADDED row per pair as the
+incremental load writes: nothing in the library reads a build's rows, and an outside reader
+that starts before the build is refused (``SnapshotRequired``) and told to take a snapshot.
+That row is the one difference between the two constructors.
 
 On a non-boolean schema Phase D is skipped and this is exactly the pre-backfill build;
 ``store.build_index``'s bulk branch no longer runs ``DeltaProcessor.backfill()``.
@@ -57,7 +62,8 @@ from zanzibar.schema import (Entity, PathCountExceeded, RelationalTriple, RuleSe
 
 from .bulk_backfill import _BulkBackfill, _Residue
 from .invariants import InvariantViolation
-from .models import DeltaOutbox, Edge, Node, ResidueRef, Residue
+from .models import Edge, Node, ResidueRef, Residue
+from .outbox import write_snapshot_marker
 
 if TYPE_CHECKING:
     from zanzibar.schema import SchemaInfo
@@ -150,7 +156,7 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
 
     Identical in effect to routing every snapshot tuple through
     ``WildcardIndex.add_tuple`` (the ``build_index(..., bulk=False)`` reference path),
-    modulo row ids.
+    modulo row ids and the outbox: one ``SNAPSHOT`` row here, an ADDED row per pair there.
 
     Refuses a ruleset with a recursive SCC (TK-312, DEC-25): the bulk backfill reconciles
     each derived key once per stratum and has no fixpoint solve, so it would build a wrong
@@ -246,6 +252,10 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
         nodes.add(a)
         nodes.add(b)
 
+    # The outbox's one row for this build. Before the empty return: a REBUILD to nothing also
+    # threw a closure away, and a reader that is not told so keeps every revoked pair.
+    write_snapshot_marker(session, store_id)
+
     if not nodes:
         return   # empty snapshot: nothing to build (backfill will also find nothing)
 
@@ -297,7 +307,7 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     # (1) nodes: implicit unless the processor pinned the key explicit (residue anchor /
     #     derived-edge public node / recorded from-chain node -- core.node sticky rule);
     #     reference_count computed above; ORM add + one flush so the auto-increment ids
-    #     are available for the edge/outbox/residue foreign keys.
+    #     are available for the edge/residue foreign keys.
     node_objs: dict[NodeKey, Node] = {}
     for key in sorted(nodes):
         pred, typ, name, wild = key
@@ -316,9 +326,7 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
         session.expunge(n)
     node_objs.clear()
 
-    # Final edge pairs, sorted by (subject_key, object_key) so edge and outbox writes
-    # share one deterministic order (the outbox order is provably inert -- design
-    # section 5 -- and the identity gate compares content as a multiset).
+    # Final edge pairs, sorted by (subject_key, object_key): one deterministic order.
     edge_pairs = sorted(
         (a, b) for a in order for b in pvec[a] if pvec[a][b] > 0)
 
@@ -394,26 +402,3 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     ]
     for start in range(0, len(ref_rows), _WRITE_CHUNK):
         session.execute(insert(ResidueRef), ref_rows[start:start + _WRITE_CHUNK])
-
-    # (3) outbox: one ADDED row per final pair, chunked (N18), endpoint identities
-    #     denormalized from the node keys (== what ``_emit`` captures from the live node
-    #     rows). An add-only load flips each closure pair 0->positive exactly once, so
-    #     exactly one ADDED per pair and no REMOVED (design section 5). Same ``edge_pairs``
-    #     order as the edge INSERTs; the outbox order is provably inert regardless.
-    for start in range(0, len(edge_pairs), _WRITE_CHUNK):
-        chunk = [
-            {
-                'store_id': store_id,
-                'subject_node_id': node_id[a],
-                'object_node_id': node_id[b],
-                'action': 'ADDED',
-                'subject_type': a[1],
-                'subject_name': a[2],
-                'subject_predicate': a[0],
-                'object_type': b[1],
-                'object_name': b[2],
-                'object_predicate': b[0],
-            }
-            for (a, b) in edge_pairs[start:start + _WRITE_CHUNK]
-        ]
-        session.execute(insert(DeltaOutbox), chunk)

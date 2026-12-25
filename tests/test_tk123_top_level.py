@@ -250,6 +250,7 @@ _BUILTIN_BASE = {
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
     'GraphIndexOwnsWrites': RuntimeError,   # TK-332
     'StaleCursor': ValueError,              # TK-332
+    'SnapshotRequired': RuntimeError,       # an outbox read across a build of the index
 }
 _OUTSIDE_THE_ROOT = {'InvariantViolation', 'UnprovenExtensionWarning'}
 
