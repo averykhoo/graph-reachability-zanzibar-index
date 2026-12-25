@@ -613,7 +613,7 @@ class Stage:
             serve = serving(server)
             keep = {r[4] for r in runs}
             firsts = latency([r[0] for r in first if r[4] in keep])
-            self.emit('op', op=op + part, **latency([r[0] for r in runs]), 
+            self.emit('op', op=op + part, **latency([r[0] for r in runs]),
                       first_p50_ms=firsts['p50_ms'], first_max_ms=firsts['max_ms'],
                       which=which, distinct=len({r[4] for r in runs}), asked=len(questions), stopped=stopped,
                       size_p50=percentile([r[3] for r in runs], 0.5), size_max=max(r[3] for r in runs),
