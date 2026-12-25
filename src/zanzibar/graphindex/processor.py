@@ -315,16 +315,16 @@ class _SetContext(_EvalContext):
                 raise TypeError(f'unknown leaf kind {spec.kind!r}')
 
         # -- the nodes: operands, the object's own, the star node of each shape, the subjects --
+        # No operand can hold for EVERY object (a ``T:*`` object): the compiler refuses such a
+        # shape on every relation a plan reads (``_reject_object_wildcard_scope``), so there
+        # is no 'all' node to read beside an operand's own.
         keys = {key, *(k for ops in self._leaves.values() for k in ops.keys)}
         shapes = {(t, p) for t, p in proc.subject_shapes
                   if names is None or any((s[1], s[0]) == (t, p) for s in names)}
-        everywhere = {(t, r) for t, r, _n in keys
-                      if (t, r) in proc.widx.schema_info.object_wildcard_shapes}
         wanted = {*also, *identities} if names is None else set(names)
         nodes = idx._resolve_nodes(
             [(r, t, n, '') for t, r, n in sorted(keys)]
             + [(p, t, '*', 'any') for t, p in sorted(shapes)]
-            + [(r, t, '*', 'all') for t, r in sorted(everywhere)]
             + [(*s, '') for s in sorted(wanted)])
         ids = {k: persisted_id(n) for k, n in nodes.items()}
         star_ids = {ids[p, t, '*', 'any']: (t, p) for t, p in shapes if (p, t, '*', 'any') in ids}
@@ -335,8 +335,7 @@ class _SetContext(_EvalContext):
         states = proc.widx._residue_states([k for k in sorted(keys) if (k[0], k[1]) in tainted])
         self.own = states[key]
         own_id = ids.get((key[1], key[0], key[2], ''))
-        node_ids = {ids[i] for i in [*((r, t, n, '') for t, r, n in keys),
-                                     *((r, t, '*', 'all') for t, r in everywhere)] if i in ids}
+        node_ids = {ids[r, t, n, ''] for t, r, n in keys if (r, t, n, '') in ids}
         reaching: dict[int, set[int]] = {}
         self.edge_holders: set[int] = set()        # subject ids with a direct edge on the object
         for o_id, s_id, direct in proc.idx._closure_rows(node_ids, named):
@@ -358,7 +357,6 @@ class _SetContext(_EvalContext):
                         ops.starred.append((stars, neg))
                     recorded |= neg | upos
                 else:
-                    hit = hit | reaching.get(ids.get((r, t, '*', 'all'), -1), set())
                     ops.plain |= hit
                     ops.plain_stars |= {star_ids[i] for i in hit & star_ids.keys()}
                 recorded |= hit
@@ -376,6 +374,9 @@ class _SetContext(_EvalContext):
 
     def _member(self, ops: _Operands, s: SubjectKey) -> bool:
         """``DeltaProcessor.member_check`` on any of ``ops.keys``."""
+        # The exceptions of an operand count against the stars of THAT operand only: whoever
+        # is blocked in one of two folders open to everyone still sees the other. So
+        # ``starred`` stays a list of pairs; every other field may be pooled.
         s_id, shape = self._ids.get(s), _shape(s[0], s[1])
         if s_id is not None and (
                 s_id in ops.plain or s_id in (ops.edges if s[0] == '...' else ops.upos)):
@@ -928,24 +929,18 @@ class DeltaProcessor:
         Returns True iff anything changed."""
         ctx = _SetContext(self, (object_type, rel, obj_name), subjects)
         gone = [s for s, n in ctx.subjects.items() if n is None]
-        if any(s[0] != '...' for s in gone):
-            # A USERSET subject whose node an earlier key of the same round collected, after
-            # the keys were mapped. REACHABLE from the cascade (zero-trust review ZT-P0-2): a
-            # closure leaf's stored subjects include stored USERSETS ([T#P] restrictions), so
-            # removing ``group:g1#member -> group:g2#member`` names ``group:g1#member`` for
-            # both doc:x and doc:y in one round. It was the proximate leak of the ZT-P0-1
-            # escalation: reconciling by name cannot prune an id whose node is gone. The
-            # primary fix is upstream (``_gc_subject_node``'s guard really scans, N3
-            # withdrawn); this is the SECOND barrier: the full-object path recomputes
-            # neg/upos wholesale from live subjects and drops dead ids by construction.
-            return self._reconcile(object_type, rel, obj_name)
         if gone and (ctx.own[1] or ctx.own[2]) and self._residue_records_dead_id(
                 object_type, rel, obj_name):
-            # THE DEAD-NODE BARRIER (the bare twin of the escalation above). A bare
-            # subject's node can be collected by an EARLIER key of the same round, after
-            # the keys were mapped, while this residue still records its id. Nothing here
-            # can tell WHICH dead id was this subject's, so the whole object is
-            # recomputed, which keeps live subjects only.
+            # THE DEAD-NODE BARRIER. A subject's node can be collected by an EARLIER key of
+            # the same round, after the keys were mapped, while this residue still records
+            # its id. Nothing here can tell WHICH dead id was this subject's, so the whole
+            # object is recomputed, which keeps live subjects only.
+            #
+            # For a bare person this happens. For a USERSET (a closure leaf stores those
+            # too, [T#P]) it was the proximate leak of the ZT-P0-1 escalation (zero-trust
+            # review ZT-P0-2); there ``_gc_subject_node``'s guard is the first barrier and
+            # this is the second. Without a dead id in the residue there is nothing to
+            # repair: a subject without a node is evaluated by name like any other.
             #
             # ⚠ PREMISE: node ids are never reused (``models.py::Node`` sets
             # ``sqlite_autoincrement``; a PostgreSQL identity column does not go back;

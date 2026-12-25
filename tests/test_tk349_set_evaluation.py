@@ -6,7 +6,7 @@ equal verdicts, equal ``changed`` flags of every reconcile call, equal node, edg
 rows, equal outbox rows of the batch (all by name), answers equal to the oracle's, and the
 set context equal to ``_EvalContext`` on every live key, subject by subject and star by star.
 
-SABOTAGES. Ten weakenings of the set are permanent in ``test_each_weakened_set_is_seen``, each with
+SABOTAGES. Eleven weakenings of the set are permanent in ``test_each_weakened_set_is_seen``, each with
 its literal verdict in ``VERDICTS``. Four more were run once, 2026-12-24, on SQLite, against
 ``test_no_statement_takes_more_ids_than_the_limit``: a read that sends only its FIRST piece.
 
@@ -80,6 +80,26 @@ def _set_differs(w, subjects):
     return None
 
 
+# Two folders open to everyone, each with its own exceptions: the only shape in which it matters
+# WHICH operand excludes a person. ``only`` reads it negated, so pooling shows as an ALLOW.
+TWO_OPEN_FOLDERS = '''model
+  schema 1.1
+type user
+type folder
+  relations
+    define blocked: [user]
+    define viewer: [user:*] but not blocked
+type doc
+  relations
+    define parent: [folder]
+    define base: [user]
+    define viewer: viewer from parent but not base
+    define only: base but not viewer from parent
+'''
+OPEN_GRID = [('...', 'user', u, r, 'doc', 'd') for u in ('a', 'b', 'c', '*')
+             for r in ('viewer', 'only')]
+
+
 def _step(new, old, ops, grid):
     """Run one batch through both worlds; what differs, or None, and the verdict."""
     verdicts, sent, flags = [], [], []
@@ -126,16 +146,26 @@ WITNESSES = {**{name: case[:2] for name, case in CASES.items()},
              'one of two parents loses a person the other keeps': (
                  [IN_F, IN_O, *sees_f('a', 'b'), bare('a', 'viewer', 'org:o'),
                   bare('b', 'viewer', 'org:o')],
-                 removes(*sees_f('a'), bare('b', 'viewer', 'org:o')))}
+                 removes(*sees_f('a'), bare('b', 'viewer', 'org:o'))),
+             'one of two open folders blocks a person': (
+                 [IN_F, ('...', 'folder', 'g', 'parent', 'doc', 'd'), bare('a', 'base', 'doc:d'),
+                  bare('*', 'viewer', 'folder:f'), bare('*', 'viewer', 'folder:g')],
+                 adds(bare('a', 'blocked', 'folder:f'), bare('b', 'blocked', 'folder:f')),
+                 TWO_OPEN_FOLDERS, OPEN_GRID)}
+
+
+def _witness(name):
+    """``(before, batch, schema, grid)``; most witnesses share a schema and a grid."""
+    return (*WITNESSES[name], SCHEMA, GRID)[:4]
 
 
 @pytest.mark.parametrize('name', WITNESSES)
 def test_a_set_leaves_what_one_subject_at_a_time_leaves(tmp_path, name):
-    before, batch = WITNESSES[name]
-    new, old = _twins(engine_for(tmp_path), SCHEMA)
+    before, batch, schema, grid = _witness(name)
+    new, old = _twins(engine_for(tmp_path), schema)
     with closing(new), closing(old):
         for ops in (adds(*before), batch):
-            assert _step(new, old, ops, GRID) == (None, 'ok')
+            assert _step(new, old, ops, grid) == (None, 'ok')
 
 
 def _fuzz(engine, kind, seeds, batches, stats, sabotage=None):
@@ -239,6 +269,18 @@ def forget_the_stored_parent_itself(proc, monkeypatch):
         s[0] != target and real(self, target, ts, types, s)))
 
 
+def pool_the_exceptions(proc, monkeypatch):
+    """Whoever ONE operand excludes is excluded by all of them."""
+    real = _SetContext._member
+
+    def member(self, ops, s):
+        weak = copy(ops)
+        pooled = frozenset().union(*(neg for _, neg in ops.starred))
+        weak.starred = [(stars, pooled) for stars, _ in ops.starred]
+        return real(self, weak, s)
+    monkeypatch.setattr(_SetContext, '_member', member)
+
+
 def read_the_first_key_only(proc, monkeypatch):
     real = processor._Operands
     monkeypatch.setattr(processor, '_Operands', lambda keys, stars=(): real(list(keys)[:1], stars))
@@ -249,6 +291,7 @@ SABOTAGES = {
         lambda ops, s: setattr(ops, 'plain_stars', set())),
     "an operand's exceptions are ignored": _members(
         lambda ops, s: setattr(ops, 'starred', [(stars, frozenset()) for stars, _ in ops.starred])),
+    'the exceptions of one operand count for all': pool_the_exceptions,
     "an operand's stars are ignored": _members(lambda ops, s: setattr(ops, 'starred', [])),
     'a userset is looked up in the edges': _members(lambda ops, s: setattr(ops, 'upos', ops.edges)),
     'only the first parent of a leaf is read': read_the_first_key_only,
@@ -268,6 +311,8 @@ VERDICTS = {
         ('everyone is blocked', '8 stale ALLOW, 0 wrong deny'),
     "an operand's exceptions are ignored":
         ('two of everyone are blocked', '6 stale ALLOW, 0 wrong deny'),
+    'the exceptions of one operand count for all':
+        ('one of two open folders blocks a person', '1 stale ALLOW, 1 wrong deny'),
     "an operand's stars are ignored":
         ('one of everyone is unblocked', '0 stale ALLOW, 3 wrong deny'),
     'a userset is looked up in the edges':
@@ -291,12 +336,12 @@ VERDICTS = {
 def test_each_weakened_set_is_seen(tmp_path, monkeypatch, name):
     """The state BEFORE the batch is built by the real code; only the batch runs weakened."""
     witness, verdict = VERDICTS[name]
-    before, batch = WITNESSES[witness]
-    new, old = _twins(engine_for(tmp_path), SCHEMA)
+    before, batch, schema, grid = _witness(witness)
+    new, old = _twins(engine_for(tmp_path), schema)
     with closing(new), closing(old):
-        assert _step(new, old, adds(*before), GRID) == (None, 'ok')
+        assert _step(new, old, adds(*before), grid) == (None, 'ok')
         SABOTAGES[name](new.proc, monkeypatch)
-        assert _step(new, old, batch, GRID)[0] == verdict
+        assert _step(new, old, batch, grid)[0] == verdict
 
 
 # --------------------------------------------------------------------------- #
@@ -375,3 +420,87 @@ def test_no_statement_takes_more_ids_than_the_limit(tmp_path, monkeypatch):
                 ('...', 'user', p) for p in crowd]) is False
     assert max(n for sql, n in seen if sql == 'SELECT') <= 12 + 6
     assert core.IDS_PER_STATEMENT == 12 and sum(1 for sql, _ in seen if sql == 'SELECT') > 20
+
+
+def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
+    """The REAL limit, on reads larger than it: no statement passes 999 parameters, SQLite's
+    limit before 3.32. The ids need not exist, only the statements are looked at. SABOTAGE,
+    2026-12-24: IDS_PER_STATEMENT = 10**6 is red with "4001 parameters in one statement"."""
+    w = World(engine_for(tmp_path), SCHEMA)
+    with closing(w), _statements(w.engine) as seen:
+        some = range(10**6, 10**6 + 1000)
+        w.widx.idx._load_nodes(some)
+        w.widx.idx._resolve_nodes([('...', 'user', f'x{i}', '') for i in some])
+        list(w.widx.idx._closure_rows(some, some))
+        list(w.widx.idx._closure_rows(some, None))
+        most = max(n for _, n in seen)
+        assert 900 <= most <= 999, f'{most} parameters in one statement'
+        assert len(seen) == 2 + 5 + 4 * 3 + 4
+
+
+def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):
+    """Adding a document to a folder ``n`` people see writes one edge a person. Their rows were
+    read together, so finding them again by name must not cost a statement each. Statements,
+    measured 2026-12-24 on SQLite with 10 and 30 people: 353 and 953, and 363 and 983 with
+    ``_remember_nodes`` doing nothing (the permanent sabotage here)."""
+    got = {}
+    engine = engine_for(tmp_path)
+    for remembers in (True, False):
+        if not remembers:
+            monkeypatch.setattr(core.ReachabilityIndex, '_remember_nodes', lambda self, nodes: None)
+        for n in (10, 30):
+            w = World(engine, SCHEMA, store_id=f'{remembers}{n}', paranoia='off')
+            with closing(w):
+                w.run(*adds(*sees_f(*(f'p{i}' for i in range(n)))))
+                with _statements(engine) as seen:
+                    w.run(*adds(IN_F))
+                got[remembers, n] = len(seen)
+    # one lookup a person is what the memory saves
+    assert (got[False, 30] - got[False, 10]) - (got[True, 30] - got[True, 10]) >= 20, got
+
+
+# every relation of a schema with a plain, a grant, a derived and an ordinary operand
+OPERANDS = """model
+  schema 1.1
+type user
+type org
+  relations
+    define viewer: [user]
+    define unread: [user]
+type folder
+  relations
+    define blocked: [user]
+    define viewer: [user] but not blocked
+type doc
+  relations
+    define parent: [folder, org]
+    define hidden: [user]
+    define base: [user]
+    define grant: [folder#viewer] but not hidden
+    define viewer: viewer from parent but not hidden
+    define both: viewer and base
+"""
+
+
+def test_no_operand_can_hold_for_every_object():
+    """Why a set does not look for a ``T:*`` OBJECT: the compiler refuses the shape on whatever
+    a plan reads. An accepted shape that some operand reads would be a silent wrong deny."""
+    accepted = set()
+    for t, r in [('org', 'viewer'), ('org', 'unread'), ('folder', 'blocked'),
+                 ('folder', 'viewer'), ('doc', 'parent'), ('doc', 'hidden'), ('doc', 'base'),
+                 ('doc', 'grant'), ('doc', 'viewer'), ('doc', 'both')]:
+        try:
+            rules = parse_openfga_schema(OPERANDS, object_wildcard_shapes=frozenset({(t, r)}))
+        except UnsupportedByGraphIndex:
+            continue
+        accepted.add((t, r))
+        shapes = rules.schema_info.object_wildcard_shapes
+        for (ot, _rel), plan in rules.compiled.plans.items():
+            for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
+                read = {'closure': lambda: [(ot, node.predicate)],
+                        'derived-computed': lambda: [(ot, node.relation)],
+                        'derived-userset': lambda: [(node.subject_type, node.subject_predicate)],
+                        'derived-ttu': lambda: [(p, node.target_rel) for p in node.parent_types],
+                        }[spec.kind]()
+                assert not shapes & set(read), (t, r, spec.kind)
+    assert accepted == {('org', 'unread')}

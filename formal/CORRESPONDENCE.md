@@ -701,6 +701,8 @@ The bullet is corrected in place below.
   * **2026-12-24 (`TK-349` step 2)**: it evaluates a SET of named subjects
     (`src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`) and shares its body with the full reconcile
     (`::DeltaProcessor._record_answers`): with names, the stars and the records of everybody else stand.
+    The two escalations are one since then: whatever the subject's kind, a subject without a node
+    sends the key to the full reconcile exactly when the residue records an id whose node is gone.
   A per-subject path that can escalate to a full reconcile and can mutate node
   flags is a real algorithm, and none of it is in the model.
 * **★ NEW 2026-08-21 (BL-2) — stale Lean COMMENTS name `leaf_check` →
@@ -2047,7 +2049,7 @@ still describes the algorithm the Python actually runs. So, when optimizing:
   plus the elision-disabled control, ported from the session scratchpad's
   `n3_FINAL.py`). Related: `ZT-P0-2` corrected the false "UNREACHABLE" comment on
   `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects`'s userset
-  branch and gave that branch an
+  branch (since 2026-12-24 part of the one dead-node barrier there) and gave that branch an
   escalation to the full reconcile — see the cheap-path entry in §7.1, which is
   where that change is recorded as a model gap.
 * **★ `ResidueRef` — the residue-reference scan replaced by a maintained reverse

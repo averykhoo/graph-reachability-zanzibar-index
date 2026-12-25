@@ -24,6 +24,8 @@
 > Statements, step 1 to step 2, RUN on SQLite, rows identical (`docs/evidence/tk349-step2-counts-2026-12-24.json`, 24 writes): widest team add 6,003 to 4,581; new issue 0 / 1 / 2 48,990 / 83,004 / 54,135 to
 > 34,492 / 63,822 / 36,302; security level 24,099 / 17,859 / 17,859 to 13,524 / 12,334 / 12,334. **That is a gain of a quarter to a third for new issues and the widest team add, not more**, as section 1 said.
 > The evaluation itself is no longer the cost: 31 of the 34,492 statements of new issue 0. The rest is one edge write per person, about 8 to 10 statements per changed pair, which is step 3.
+> After an independent check, same day: the separate fallback for a USERSET subject without a node is now part of the dead-node barrier (section 5), which already did its work; the read of an
+> object wildcard beside an operand is gone, because the compiler refuses one wherever a plan reads; and pooling the exceptions of several parents, a stale ALLOW no test saw, has a witness.
 > Tests: `tests/test_tk349_set_evaluation.py` against the old one-at-a-time code (`tests/one_at_a_time.py`): state, outbox rows, changed flags, answers. Steps 3 and 4 are not built.
 
 ## 1. Problem and answer

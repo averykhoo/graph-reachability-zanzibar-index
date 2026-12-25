@@ -400,7 +400,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys	py:func
 src/zanzibar/graphindex/processor.py::DeltaProcessor._objects_reached	py:function	a1b20cf837696a29
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile	py:function	49b4ce96332a6301
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject	py:function	c82fbf9a639e2429
-src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects	py:function	5e685e5906801c7d
+src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects	py:function	d07c9c5bfb7fb60d
 src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	b9dfe2eba446299d
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id	py:function	8888054f4959f5b6
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_references	py:function	b3e145a8d2e5c06a
