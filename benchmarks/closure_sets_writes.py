@@ -15,7 +15,7 @@ from benchmarks import closure_sets as C, closure_sets_check as K, closure_sets_
 from benchmarks.closure_sets_scale import say, server
 
 
-def wal(cur): cur.execute("select pg_wal_lsn_diff(pg_current_wal_lsn(),'0/0')"); return int(cur.fetchone()[0])
+def wal(cur): cur.execute("select pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'0/0')"); return int(cur.fetchone()[0])
 
 
 def edge_rows(cur, sid, ch, sign, derived=False):
@@ -224,4 +224,30 @@ def issue(src, target, n='3', growth=''):
         with con.begin(): say('issues added without a vacuum', issues=int(n), **{k: round(v) for k, v in tot.items()}, before=z0, after=size())
 
 
-if __name__ == '__main__': {'real': real, 'rebuild': rebuild, 'issue': issue}[sys.argv[1]](*sys.argv[2:])
+def checks(world, f, url, n='1000'):
+    """The shipped check on today's rows against the same check on the sets, both in one database: only the statement on pairs differs."""
+    from zanzibar.graphindex import core, processor, wildcard
+    w = G.make_world(world, float(f)); rows = list(dict.fromkeys(G.generate(w))); r = random.Random(3); pg = '://' in url
+    en = K.engine(url if pg else None, 'a'); K.both_forms(en, G.schema_text(world), frozenset(), rows)
+    rs = K.parse(G.schema_text(world), frozenset()); today = wildcard.WildcardIndex(core.ReachabilityIndex(Session(en), store_id='src'), rs.schema_info); processor.DeltaProcessor(today, rs.compiled)
+    typ = {'jira': 'ticket', 'confluence': 'page'}[world]; users = sorted({x[2] for x in rows if x[1] == 'user'}); objs = sorted({x[5] for x in rows if x[4] == typ}); q = [('...', 'user', r.choice(users), 'can_view', typ, r.choice(objs)) for _ in range(int(n))]
+    out = {}; ans = []
+    for name, idx in (('today', today), ('sets', C.open_sets(Session(en), 'src', rs))):
+        cur = idx.idx.session.connection().connection.cursor(); [idx.check(*x) for x in q[:50]]; v = server(cur) if pg else 0; c = time.process_time(); ans.append([bool(idx.check(*x)) for x in q])
+        out[name] = dict(client_us=round((time.process_time() - c) / len(q) * 1e6), server_us=round(((server(cur) if pg else 0) - v) / len(q) * 1e6))
+    say('a check, today and the sets', world=world, f=f, target='pg' if pg else 'sqlite', asked=len(q), allowed=sum(ans[0]), different=sum(a != b for a, b in zip(*ans)), **out)
+
+
+def join(target, sample='500'):
+    """What one person joining one group costs: a new subject gets everything the group reaches (counts of 1 each, a stand-in for the
+    derived objects' real change), then everything is rolled back. The group with the median reach of a sample and the largest."""
+    en = Z.open_db(target); pg = '://' in target; con = en.connect(); r = random.Random(2)
+    with con.begin():
+        x = C.Reach(con, 's'); gs = x.q("select id,name from zanzibar_node where store_id='s' and type='group' and predicate='member' and wildcard='' order by id"); gs = r.sample(gs, min(int(sample), len(gs))); w = sorted((len(x.out(i)), i, n) for i, n in gs)
+    for what, (n, i, name) in (('median', w[len(w) // 2]), ('largest', w[-1])):
+        tr = con.begin(); x = C.Reach(con, 's'); c0 = time.process_time(); x.lock(); O = x.out(i); new = x.q("select max(id) from zanzibar_node")[0][0] + 5; ch = {(new, o): (0, 1) for o in O}; x.st.clear()
+        v, w0, c = (server(x.cur) if pg else 0), (wal(x.cur) if pg else 0), time.process_time(); x.apply(ch)
+        say('a person joins a group', group=name, which=what, of=len(w), reaches=n, client_s=round(time.process_time() - c, 2), server_s=round((server(x.cur) if pg else 0) - v, 2), log=(wal(x.cur) if pg else 0) - w0, **dict(x.st)); tr.rollback()
+
+
+if __name__ == '__main__': {'real': real, 'rebuild': rebuild, 'issue': issue, 'checks': checks, 'join': join}[sys.argv[1]](*sys.argv[2:])

@@ -10,6 +10,11 @@
 > reports on the fastest write path (algorithm, compiled schema, profile; scratch notes of this session). **The plan `docs/tk349-fastest-glue-plan-2026-12-25.md` did not exist
 > when this was written**, so section 4's seam is stated here for it to take or correct.
 
+> **Correction 2026-12-25 (b), after building the prototype (section 13):** the form works at full size on both databases. Four things in the text below changed.
+> (1) Counts are stored once, in `zanzibar_reach_in`; `zanzibar_reach_out` is a plain set (section 3 had them in both). (2) A fourth table, `zanzibar_reach_family`, is needed, or "what can X see"
+> reads everything X reaches (section 4). (3) Nodes and residues are now measured, not estimated: open Jira is 9.74 GB on PostgreSQL, not about 8 (sections 2 and 11).
+> (4) The remedy in kill rule 2 is on the wrong side: the dear write is the per-object table's.
+
 ## 1. Answer
 
 **Store every pair of today's closure, in a new form: one row per (subject, 4,096 object ids) and one row per object, each holding a compressed set that is
@@ -188,3 +193,115 @@ load; a check of 2 statements and well under 1 ms; a new issue about 1,000 chang
 - Object-by-object numbering was sized on the per-subject side only. Seeds, stars, usersets and wildcard nodes were built but not read back through a check.
 - The server's share of a check is read from a clock that ticks every 10 ms, over 2,000 checks: about 20 microseconds, not better known.
 - Synthetic worlds, flat groups, one seed, 1,000 people. No test suite was run: this note adds documents and evidence only.
+
+## 13. Results of the prototype (row 0), 2026-12-25
+
+**RUN** unless labelled. Code: `benchmarks/closure_stream.py` (builder), `closure_sets.py` (tables, reads, `apply`), `closure_sets_check.py`, `closure_sets_scale.py`, `closure_sets_writes.py`.
+Raw output: `docs/evidence/tk350-full-size-prototype-2026-12-25/`. Nothing in `src/` or `tests/` changed. The reads run the shipped code of `wildcard.py` and `processor.py` with only the statements on pairs replaced.
+
+**Answer: go.** All of Jira (4,527,357,990 pairs) and all of Confluence (87,406,978) were built, asked and written to on SQLite and on PostgreSQL, and no answer differed.
+Two kill rules went red as worded (2 and 4). Neither stops the plan, for the reasons given below, but both are the owner's to overrule. **The store is ready before the write path is:**
+the shipped Store needed 202 CPU seconds to add one person to a group in a Jira of 4,354 facts, so row 4 is worth nothing without `TK-349`.
+
+### Is it right?
+
+| compared | SQLite | PostgreSQL |
+|---|---|---|
+| small stores, read: every pair and count, checks and lookups against the shipped index | 174 stores equal; 135,069 checks, 33,609 lookups | 37 equal; 33,310 checks, 7,798 lookups |
+| the same stores against the oracle | 10,434 questions, 1,134 of them yes, 0 different | 2,220, 222 yes, 0 different |
+| histories: the shipped index's net change applied to the sets, everything compared after every write, some writes rolled back | 206 equal; 11,466 writes, 1,291 rolled back, 44,801 changed pairs | 37 equal; 2,165 writes, 244 rolled back, 7,554 changed pairs |
+| two connections writing the same rows, 80 transactions | not applicable | 0 wrong pairs with the store lock, 58 and 64 without it |
+| two builds one fact apart, the difference applied to the first (up to 47,313,644 pairs, 13,537 changed) | 5 of 5 equal | not run |
+
+Schemas the compiler refuses are left out of the counts. The oracle was asked at f=0.1 only 60 times on Jira (45 yes, all equal) and not at full size, where the roaring engine is the reference:
+
+| full size | checks (allowed), different | random relations, different | lookups, different |
+|---|---|---|---|
+| Jira open, SQLite | 2,500 (1,731), 0 | 1,250 (280), 0 | 20, 0 |
+| Jira open, PostgreSQL | 2,000 (1,382), 0 | 1,000 (194), 0 | 10, 0 |
+| Confluence, SQLite | 2,500 (477), 0 | 1,250 (156), 0 | 20, 0 (5 of them empty) |
+| Confluence, PostgreSQL | 200 (37), 0 | 100 (7), 0 | 10, 0 (2 of them empty) |
+| Jira team tenant, SQLite | 2,500 (1,443), 0 | 1,250 (59), 0 | 20, 0 |
+
+**Deliberate breaks: 10 of 10 went red**, and the unbroken code stayed green: a path count lost on repack; a direct count lost; a removal that reaches one table; a chunk off by one at a boundary; an empty row kept;
+a removed node left in its family; a node numbered twice; small audience differences forgotten; a bridge count above 1 dropped; an excluded subject ignored in a lookup. The eleventh is the lock, above.
+
+### What it costs
+
+| full size | Jira, SQLite | Jira, PostgreSQL | Confluence, SQLite | Confluence, PostgreSQL | team, SQLite |
+|---|---|---|---|---|---|
+| build, CPU s (client + server) | 584 | 479 + 379 | 280 | 200 + 128 | 97 |
+| predicted (sections 2 and 6, pairs only, SQLite) | 377 | none | 155 | none | 63 |
+| peak memory of the builder | 843 MB | 598 MB | 646 MB | 405 MB | 457 MB |
+| whole graph index on disk | 4.88 GB | **9.74 GB** | 1.56 GB | **3.32 GB** | 0.97 GB |
+| predicted | none | about 8 GB | none | about 3 GB | none |
+| of it the reach tables | 1.79 GB | 3.90 GB | 0.34 GB | 1.12 GB | 0.25 GB |
+| check through the shipped code, CPU ms (client + server) | 0.65 | 0.90 + 0.44 | 0.94 | 1.24 + 0.65 | 0.76 |
+| the roaring engine's check, client ms | 1.9 | 2.1 | 484 | 403 | 1.3 |
+| the statement on one pair alone, microseconds | 12 | 14 + 20 | 10 | 13 + under 50 | 9 |
+| what can X see: answers; CPU ms, median | 909,916; 1,592 | 888,716; 1,559 + 1,460 | 27,659; 119 | 28,868; 87 + 70 | 5,719; 22 |
+| who can see Y: CPU ms, median (largest) | 0.8 (47) | 0.5 (48) | 0.5 (1.8) | 0.7 (1.4) | 0.2 (0.8) |
+
+- Each PostgreSQL build ran in ONE transaction, which section 6 listed as done by nobody. The facts, the log and the roaring sets are extra: 1.07 GB for Jira, 1.21 GB for Confluence on SQLite.
+- The build costs more than predicted because it now also writes nodes, residues, references, families and the numbering by object. The node table is the largest part (4.12 GB of Jira's 9.74).
+- The per-subject table with one object's nodes together is 1.31 GB on PostgreSQL; section 3 expected about 1.3.
+- A check takes 3.7 statements on Jira and 4.6 on Confluence (name lookups and residue reads included), the same at f=0.1 and at full size.
+
+**Writes.** Real shipped writes on a small Jira with 1,000 people, PostgreSQL, their net change put on today's rows and on the sets, full page writes off (log bytes, today and sets):
+
+| write | pairs | done | undone |
+|---|---|---|---|
+| new issue: its project | 4,980 | 1,682,680 and 217,864 | 287,944 and 58,504 |
+| new issue: its reporter | 7 | 2,552 and 3,032 | 7,744 and 1,336 |
+| new issue: its assignee | 6 | 2,192 and 2,472 | 6,888 and 1,224 |
+| a person joins a group | 310 | 105,088 and 133,344 | 25,616 and **136,304** |
+| a group loses its role | 54 | 3,064 and 5,440 | 18,008 and 5,704 |
+
+Client CPU was 1 to 38 ms on today's rows and 1 to 29 on the sets; server CPU is too coarse to compare except for the issue (60 to 90 ms today, 10 to 30 on the sets).
+
+- **A new issue at full size** (4,911 to 6,127 pairs, 21 or 22 nodes): 1,016 subject rows, 7 statements, 12 to 15 ms of client CPU and 10 to 20 on the server, 430 KB of log on average over 200 of them.
+  Every relation of it was then checked against the roaring engine for the people concerned, before and after taking it away: 0 of 5,580 different, nothing left behind.
+- **A person who joins a group costs one row per object the group opens**, as today. On full Jira the median group reaches 19,117 nodes (0.35 CPU s, 30 MB of log) and the largest 253,512 (4.1 CPU s, 338 MB).
+  That is a lower bound: it counts what the group's userset reaches, and on the small store the person's real change was 2.7 times that (1,462 against 542). No form with a row per object avoids this.
+
+### The kill rules
+
+| rule | result |
+|---|---|
+| 1. a wrong pair or count | **not triggered** |
+| 2. a real write over 3 times today's log or CPU | **Red for one write of ten:** a person leaving a group logs 5.3 times today's bytes. Joining and leaving together is 2.1 times, all ten writes together 0.26 times, and CPU never. Today's deletes also leave index work to vacuum that this does not count. The remedy named in the rule would not help: the bytes are in the per-object table |
+| 3. 200 writes without a vacuum double the tables | **Not at full size:** 200 new issues grew the two tables by 0.05 MB of 1,309 and 0.13 MB of 2,558. On the smallest store the subject table went from 0.27 to 1.41 MB, and with an unrelated transaction held open from 0.9 to 16.2 MB: the usual PostgreSQL warning about long transactions, for the upgrade notes |
+| 4. a check over 1 ms of CPU | **Red as worded on PostgreSQL** (1.34 ms Jira, 1.89 Confluence, client and server), not on SQLite. The form is not the cause: on one small store the same shipped code takes 1.66 ms on today's rows and 1.15 on the sets (Jira), 1.69 and 1.55 (Confluence). The statement on pairs is 0.03 ms of it; the rest is the read path, a separate job |
+| 5. the seam needs the processor rewritten | **not tested:** row 2 does |
+| 6. size with many more people | **not tested:** only 1,000 people |
+
+### What the prototype changed in the design
+
+1. **Counts live only in the per-object rows.** A change of count that adds or removes no pair touches one table, and two copies cannot disagree.
+2. **`zanzibar_reach_family(store_id, type, predicate, chunk, body)`**: which ids of a chunk are nodes of one relation. Without it, a lookup of one relation decodes and names everything the person reaches. 128,985 rows, 28 MB for Jira on PostgreSQL.
+3. **A partial index on residues that hold a star**, `(store_id, relation, object_node_id) where stars <> '[]'`. Without it the cost of a lookup grows with the store: every issue and page has a residue.
+4. **Probes are single-key selects joined by `union all`.** The form `(subject_id, chunk) in (values ...)` changed its plan on SQLite once statistics existed and read all of the subject's rows.
+5. **The builder numbers nodes when it writes them**, one object's nodes together. Dense: 21,055,304 nodes, highest id 21,090,682.
+6. **A dense answer (over 5,000 names and an eighth of the relation) is named by one scan of the relation.** Smaller ones are named 900 at a time, which is why Confluence's lookups take 26 to 57 statements.
+
+### Go or no-go, by row of section 10
+
+| row | verdict | why |
+|---|---|---|
+| 0 prototype | **done** | above |
+| 1 streaming builder into today's tables | **go now** | pairs, counts, nodes and residues equal to the shipped index on every store compared, entity numbers too where the shipped builder was the bulk one (otherwise it numbers names as they arrive); the residue reference table was filled but not compared row by row; under 850 MB. On PostgreSQL, rows that point at nodes must wait until the nodes are written (foreign keys) |
+| 2 the seam | **go**, after the `TK-349` steps it names | the statements on pairs were the only thing replaced in the read path; the write side of the seam was exercised only from outside |
+| 3 the new form: tables, reads, builder, audits | **go**, after 1 and 2 | full-size reads on both databases. Four tables and one index, not three tables |
+| 4 writes on the new form | **go, but only on top of `TK-349`** | `apply` is right and cheap for an issue. Decide there whether a big group's change is applied at once (seconds, hundreds of MB of log) or refused by the existing fan-out limit |
+| 5 full-size runs, refusal, upgrade steps | **go**, after 4 | budget 10 GB of disk for Jira on PostgreSQL and 15 CPU minutes |
+| 6 set engine lookups over memory | **no evidence here** | not touched |
+| later: nodes numbered by (relation, object) | **worth more than before** | nodes are 42% of Jira on PostgreSQL |
+
+### Limits
+
+- Jira scoped was not built in the new form. The team tenant was not built on PostgreSQL.
+- Writes at full size were new issues, plus the size of a group join. Removing a wide role, moving a project or a page subtree were not written at full size.
+- The net changes came from the shipped index on small stores, through triggers. No write path produces them for a large store yet.
+- Atlassian stores answer yes rarely in the small comparisons (2 of 180 oracle questions); the yes answers there come from the other families and from full size.
+- Locks were tried with two writers and one store. Readers during a write, replicas and the last 0.1.x refusal were not tried.
+- CPU seconds are from a shared machine and server CPU has a 10 ms tick.

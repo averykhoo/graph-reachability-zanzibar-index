@@ -243,8 +243,8 @@ def campaign(what, fam, a=0, b=1, url=None, stop=False, quiet=False):
         try: bad = reads(name, tx, owc, rows, url, r=r, st=st) if what == 'reads' else writes(name, tx, owc, rows, pool, url, r=r, st=st)
         except C.Corrupt as e: bad = [('refused', str(e)[:150])]
         except Exception as e:                                      # a schema the compiler refuses; anything else is an error
-            k = type(e).__name__; c[('refused schema ' if k in ('UnsupportedByGraphIndex', 'Unsupported') else 'ERROR ') + k] += 1
-            if k not in ('UnsupportedByGraphIndex', 'Unsupported') and not quiet: import traceback; traceback.print_exc()
+            k = type(e).__name__; ref = k == 'Unsupported' or type(e).__module__ == 'zanzibar.schema.errors'; c[('refused schema ' if ref else 'ERROR ') + k] += 1
+            if not ref and not quiet: import traceback; traceback.print_exc()
             continue
         c['DIFFERENT' if bad else 'equal'] += 1
         if bad and not quiet: print('DIFFERENT', name, half, str(bad[:3])[:900], flush=True)
@@ -301,7 +301,7 @@ BREAKS = [   # name, text, replacement, how it is looked for
 
 def edge():
     """Ids on both sides of every boundary of a row, through apply and back."""
-    en = create_engine('sqlite://'); bad = []
+    en = create_engine('sqlite://'); SQLModel.metadata.create_all(en); bad = []
     with en.begin() as c:
         C.create(c.connection.cursor(), False); x = C.Reach(c, 'i'); ids = [1, 4095, 4096, 4097, 8191, 8192, 65535, 65536, 65537, 131071, 131072]
         for s in ids: x.apply({(s, o): (0, 1 + (s + o) % 3) for o in ids if (s ^ o) & 1})
