@@ -1,0 +1,2 @@
+{'on': 'sqlite', 'residues': 3000000, 'with a star': 60000, 'rows': 3000000, 'date clock and counter agree': 0.151, 'seconds': 0.15, 'index bytes': 1396736, 'fault': None}
+{'on': 'postgresql', 'residues': 3000000, 'with a star': 60000, 'rows': 3000000, 'date clock and counter agree': 0.418, 'seconds': 0.417, 'index bytes': 1916928, 'fault': None}

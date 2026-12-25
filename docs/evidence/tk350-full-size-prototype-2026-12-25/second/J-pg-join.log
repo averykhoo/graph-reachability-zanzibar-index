@@ -1,0 +1,2 @@
+{"cell": "a person joins a group", "group": "g48", "which": "median", "of": 60, "reaches": 19117, "client_s": 0.33, "server_s": 0.25, "log": 29391136, "statements": 29, "reach_in_rows": 19117, "bytes": 92640, "reach_out_rows": 765, "reach_where_rows": 4}
+{"cell": "a person joins a group", "group": "g0", "which": "largest", "of": 60, "reaches": 253512, "client_s": 3.18, "server_s": 2.4, "log": 338712576, "statements": 332, "reach_in_rows": 253512, "bytes": 1181297, "reach_out_rows": 4474, "reach_where_rows": 4}

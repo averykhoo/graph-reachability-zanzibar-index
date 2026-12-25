@@ -1,0 +1,1 @@
+{"cell": "facts", "world": "jira", "profile": "open", "f": "1.0", "facts": 3077807, "counts": {"issues": 1000000, "projects": 800, "schemes": 25, "levels": 150, "leveled_issues": 30036, "subtasks": 119862, "users": 1000}, "facts_and_log_bytes": 623652864, "roaring_view_bytes": 443797504, "roaring_view_cpu": 66.6, "peak_mb": 399}
