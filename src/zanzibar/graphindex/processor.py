@@ -24,8 +24,10 @@ of derived writes, so a hit means a corrupted store.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from functools import cached_property
+from itertools import groupby
 from typing import NamedTuple, cast
 
 from sqlmodel import select
@@ -268,12 +270,82 @@ class _Operands:
         return frozenset(self.plain_stars).union(*(stars for stars, _neg in self.starred))
 
 
+class _Reads:
+    """What evaluating one derived key reads: the ids of its operands' nodes, of their residues
+    and of the subjects. The one list both the declaration and the evaluation go by."""
+
+    def __init__(self, proc: 'DeltaProcessor', key: Key,
+                 names: Collection[SubjectKey] | None):
+        self.proc, self.key, self.names = proc, key, names
+        self.leaves = proc._operands_of(key)
+        # No operand can hold for EVERY object (a ``T:*`` object): the compiler refuses such a
+        # shape on every relation a plan reads (``_reject_object_wildcard_scope``), so there
+        # is no 'all' node to read beside an operand's own.
+        self.operands = sorted({key, *(k for ops in self.leaves.values() for k in ops.keys)})
+        self.shapes = {(t, p) for t, p in proc.subject_shapes
+                       if names is None or any((s[1], s[0]) == (t, p) for s in names)}
+        # For everyone: also the userset of each stored grant, and the from-chain userset
+        # subjects of TTU leaves (oracle ttu_leaf identity rule; lookup-gate X4a), which may
+        # have no node.
+        self.wanted: set[SubjectKey] = set(names) if names is not None else {
+            *proc._from_chain_keys(key[0], key[2], proc.compiled.plans[key[0], key[1]]),
+            *((r, t, n) for leaf, ops in self.leaves.items() if leaf[0] == 'derived-userset'
+              for t, r, n in ops.keys)}
+
+    def node_keys(self) -> Iterable[tuple[str, str, str, str]]:
+        yield from ((r, t, n, '') for t, r, n in self.operands)
+        yield from ((p, t, '*', 'any') for t, p in self.shapes)
+        yield from ((*s, '') for s in self.wanted)
+
+    @cached_property
+    def nodes(self) -> dict[tuple[str, str, str, str], Node]:
+        return self.proc._overlay().find(self.node_keys())
+
+    @cached_property
+    def ids(self) -> dict[tuple[str, str, str, str], int]:
+        return {k: persisted_id(n) for k, n in self.nodes.items()}
+
+    @cached_property
+    def star_ids(self) -> dict[int, tuple[str, str]]:
+        """The star node of each subject shape."""
+        return {self.ids[p, t, '*', 'any']: (t, p) for t, p in sorted(self.shapes)
+                if (p, t, '*', 'any') in self.ids}
+
+    @cached_property
+    def named(self) -> set[int] | None:
+        """The ids of the subjects and of their stars; None: everyone."""
+        return None if self.names is None else {
+            *(self.ids[(*s, '')] for s in self.names if (*s, '') in self.ids), *self.star_ids}
+
+    @cached_property
+    def records(self) -> dict[Key, int]:
+        """The node of every derived operand, and of the key itself."""
+        return {k: self.ids[k[1], k[0], k[2], ''] for k in self.operands
+                if (k[0], k[1]) in self.proc.compiled.tainted
+                and (k[1], k[0], k[2], '') in self.ids}
+
+    @cached_property
+    def objects(self) -> set[int]:
+        """The node of every operand, and of the key itself."""
+        return {self.ids[r, t, n, ''] for t, r, n in self.operands if (r, t, n, '') in self.ids}
+
+    def people(self) -> set[int]:
+        """Everyone the rows and residues that were read name."""
+        m, out = self.proc._overlay(), set[int]()
+        for i in self.records.values():
+            out |= m.record(i).neg | m.record(i).upos
+        for _o, s, _direct in m.holding(self.objects, None):
+            out.add(s)
+        return out - self.star_ids.keys()
+
+
 class _SetContext(_EvalContext):
     """The evaluation context for MANY subjects of one object.
 
-    The constructor reads what every leaf of the plan needs, for all subjects together: the
-    stored parents and grants, then one read each for the nodes, the residues and the closure
-    rows. After that the plan's own ``check_fn`` / ``stars_fn`` run without SQL, so ``and`` /
+    What every leaf of the plan needs is DECLARED and read beforehand (``DeltaProcessor._declare``),
+    for a whole piece of a cascade round in a few statements. The constructor and the plan run
+    inside ``Overlay.closed``, where a read nobody declared raises ``UndeclaredRead`` instead of
+    counting as "not a member". The plan's own ``check_fn`` / ``stars_fn`` run without SQL, so ``and`` /
     ``or`` / ``but not`` are the same compiled closures as for one subject, and only the reads
     of ``_EvalContext`` have a second form here. The answers are those of the moment of
     construction: take them all before writing.
@@ -284,44 +356,26 @@ class _SetContext(_EvalContext):
     star's answer at every leaf, hence the star's answer, and nothing is recorded for that."""
     # Always NON-reflexive (the reconcile's reading), see ``_EvalContext``.
 
-    def __init__(self, proc: 'DeltaProcessor', key: Key, names: Collection[SubjectKey] | None,
-                 also: Iterable[SubjectKey] = ()):
+    def __init__(self, proc: 'DeltaProcessor', key: Key,
+                 names: Collection[SubjectKey] | None):
         super().__init__(proc, key[0], key[2])
+        proc._declare({key: names})
+        with proc._overlay().closed():
+            self._gather(_Reads(proc, key, names))
+
+    def _gather(self, reads: '_Reads') -> None:
+        """Who the subjects are and what holds for them, from the rows that were read."""
+        proc, key, names, ids = self.proc, reads.key, reads.names, reads.ids
         m, tainted = proc._overlay(), proc.compiled.tainted
-        self._leaves = proc._operands_of(key)
-        identities: list[SubjectKey] = [
-            (r, t, n) for leaf, ops in self._leaves.items() if leaf[0] == 'derived-userset'
-            for t, r, n in ops.keys]
-
-        # -- the nodes: operands, the object's own, the star node of each shape, the subjects --
-        # No operand can hold for EVERY object (a ``T:*`` object): the compiler refuses such a
-        # shape on every relation a plan reads (``_reject_object_wildcard_scope``), so there
-        # is no 'all' node to read beside an operand's own.
-        keys = {key, *(k for ops in self._leaves.values() for k in ops.keys)}
-        shapes = {(t, p) for t, p in proc.subject_shapes
-                  if names is None or any((s[1], s[0]) == (t, p) for s in names)}
-        wanted = {*also, *identities} if names is None else set(names)
-        nodes = m.find(
-            [(r, t, n, '') for t, r, n in sorted(keys)]
-            + [(p, t, '*', 'any') for t, p in sorted(shapes)]
-            + [(*s, '') for s in sorted(wanted)])
-        ids = {k: persisted_id(n) for k, n in nodes.items()}
-        star_ids = {ids[p, t, '*', 'any']: (t, p) for t, p in shapes if (p, t, '*', 'any') in ids}
-        named = None if names is None else (
-            {ids[(*s, '')] for s in names if (*s, '') in ids} | star_ids.keys())
-
-        # -- the residues, then the closure rows --
-        records = {k: ids[k[1], k[0], k[2], ''] for k in sorted(keys)
-                   if (k[0], k[1]) in tainted and (k[1], k[0], k[2], '') in ids}
-        m.read_records(records.values())
-        states = {k: (e.stars, e.neg, e.upos) for k, i in records.items() for e in (m.record(i),)}
+        self._leaves, nodes, star_ids = reads.leaves, reads.nodes, reads.star_ids
+        states = {k: (e.stars, e.neg, e.upos) for k, i in reads.records.items()
+                  for e in (m.record(i),)}
         nothing: tuple[frozenset, frozenset, frozenset] = (frozenset(), frozenset(), frozenset())
         self.own = states.get(key, nothing)
-        own_id = records.get(key)
-        node_ids = {ids[r, t, n, ''] for t, r, n in keys if (r, t, n, '') in ids}
+        own_id = reads.records.get(key)
         reaching: dict[int, set[int]] = {}
         self.edge_holders: set[int] = set()        # subject ids with a direct edge on the object
-        for o_id, s_id, direct in m.holding(node_ids, named):
+        for o_id, s_id, direct in m.holding(reads.objects, reads.named):
             reaching.setdefault(o_id, set()).add(s_id)
             if o_id == own_id and direct > 0:
                 self.edge_holders.add(s_id)
@@ -350,7 +404,7 @@ class _SetContext(_EvalContext):
         if names is None:
             loaded = m.load_nodes(sorted(recorded - star_ids.keys())).values()
             found = {(n.predicate, n.type, n.name): n for n in loaded if n.wildcard == ''}
-        for s in sorted(wanted | found.keys()):
+        for s in sorted(reads.wanted | found.keys()):
             self.subjects[s] = found.get(s) or nodes.get((*s, ''))
         self._ids = {s: persisted_id(n) for s, n in self.subjects.items() if n is not None}
 
@@ -456,6 +510,9 @@ class DeltaProcessor:
         # Only touched while a scope is installed -- a dict increment beside a SQL
         # round trip, and zero cost on the uncached path.
         self._stored_cache_stats = {'hits': 0, 'misses': 0, 'scopes': 0, 'keys_max': 0}
+        # What ``_declare`` has read: key -> scope, good while ``Overlay.epoch`` is the same.
+        self._declared: dict[Key, Scope] = {}
+        self._declared_at: tuple[Overlay, int] | None = None
         # TK144 (C5): the facade's derived read evaluates plans through a processor;
         # the first one built over a facade is that processor. Reads never write.
         if getattr(widx, '_self_read_proc', None) is None:
@@ -523,6 +580,90 @@ class DeltaProcessor:
             (t, p) for (t, p) in self.subject_shapes
             if self.widx._check_fenced(p, t, '*', rel, object_type, obj_name,
                                        reflexive=False))
+
+    # ------------------------------------------------------------------ #
+    # Declared reads
+    # ------------------------------------------------------------------ #
+
+    def _was_declared(self, m: Overlay, key: Key, scope: Scope | Collection[SubjectKey]) -> bool:
+        if self._declared_at != (m, m.epoch):
+            self._declared, self._declared_at = {}, (m, m.epoch)
+            return False
+        if key not in self._declared:
+            return False
+        have = self._declared[key]
+        return have is None or scope is not None and have.issuperset(scope)
+
+    def _declare(self, group: Mapping[Key, Collection[SubjectKey] | None],
+                 *, whole: bool = True) -> bool:
+        """Read together everything that evaluating the keys of ``group`` reads, each for its
+        scope, and most of what writing the answers does. False, and not complete, when these
+        are more closure pairs than the bound and ``whole`` is not set.
+
+        A READ THAT IS MISSING HERE is no wrong answer: the evaluation runs inside
+        ``Overlay.closed`` and raises ``UndeclaredRead``. What the WRITE reads may be missing;
+        it is then read when it is needed."""
+        m = self._overlay()
+        group = {k: names for k, names in group.items() if not self._was_declared(m, k, names)}
+        if not group:
+            return True
+        epoch, at_most = m.epoch, None if whole else m.bound
+        # -- where the operands are: raw stored parents and grants --
+        self._read_structure(m, group)
+        # -- the nodes, the residues, the closure pairs --
+        reads = [_Reads(self, key, names) for key, names in group.items()]
+        m.find(k for r in reads for k in r.node_keys())
+        m.read_records(i for r in reads for i in r.records.values())
+        everyone, some = [r for r in reads if r.named is None], [r for r in reads if r.named]
+        if not m.read_into({o for r in everyone for o in r.objects}, at_most):
+            return False
+        subjects = {i for r in some for i in cast(set, r.named)}
+        objects = {o for r in some for o in r.objects}
+        if len(subjects) * len(objects) <= m.bound:
+            m.read_block(subjects, objects)
+        else:
+            for r in some:
+                m.read_block(cast(set, r.named), r.objects)
+        m.load_nodes(sorted({i for r in everyone for i in r.people()}))
+        # -- for the writes: what the objects lead to, and the pairs there --
+        public = {r.records[r.key] for r in reads if r.key in r.records}
+        m.alike |= public | subjects
+        if m.read_out(public, m.bound) and subjects:
+            targets = public | {p.o for i in public for p in m.out(i)}
+            if len(subjects) * len(targets) <= m.bound:
+                m.read_block(subjects, targets)
+                m.read_into(subjects, m.bound)
+        if m.epoch == epoch:
+            self._declared.update({k: None if names is None else set(names)
+                                   for k, names in group.items()})
+        return True
+
+    def _read_structure(self, m: Overlay, keys: Iterable[Key]) -> None:
+        """Read the stored grants and parents that say where the operands of ``keys`` are."""
+        found: dict[tuple[str, str, str, str], None] = {}
+        for t, rel, name in keys:
+            for spec, node in zip((plan := self.compiled.plans[t, rel]).leaves, plan.leaf_nodes,
+                                  strict=True):
+                if spec.kind == 'derived-userset':
+                    found[node.predicate, t, name, ''] = None
+                elif spec.kind == 'derived-ttu':
+                    found[node.tupleset_rel, t, name, ''] = None
+        if found:
+            ids = [persisted_id(n) for n in m.find(found).values()]
+            m.read_direct(ids)
+            m.load_nodes(p.s for i in ids for p in m.direct(i))
+
+    def _declare_pieces(self, keys: list[Key], scopes: Mapping[Key, Scope]) -> Iterator[Key]:
+        """``keys`` in their order, each after what its evaluation reads was read: together for
+        as many keys as fit the bound."""
+        m, at, size = self._overlay(), 0, len(keys)
+        while at < len(keys):
+            m.breathe()
+            while not self._declare({k: scopes[k] for k in keys[at:at + size]},
+                                    whole=size == 1):
+                size = max(1, size // 2)
+            yield from keys[at:at + size]
+            at += size
 
     # ------------------------------------------------------------------ #
     # Enumerations (all data-bounded: stored edges / nodes / residues only)
@@ -892,6 +1033,7 @@ class DeltaProcessor:
         outer = self._stored_cache is None
         if outer:
             self._stored_cache = {}
+            self._declared_at = None            # stored tuples may have changed since
             self._stored_cache_stats['scopes'] += 1
         try:
             yield
@@ -981,12 +1123,12 @@ class DeltaProcessor:
         record. Returns True iff anything changed (I9: fixpoint ⇒ False)."""
         key = (object_type, rel, obj_name)
         plan = self.compiled.plans[(object_type, rel)]
-        # (0) whom to evaluate: ``_SetContext`` lists them; added here are the from-chain
-        #     userset subjects of TTU leaves (oracle ttu_leaf identity rule; lookup-gate
-        #     X4a), which may have no node.
-        ctx = _SetContext(self, key, None, also=self._from_chain_keys(object_type, obj_name, plan))
+        # (0) whom to evaluate: ``_SetContext`` lists them.
+        ctx = _SetContext(self, key, None)
         # (1) stars: the pinned star×boolean fold, compiled into stars_fn.
-        return self._record_answers(key, ctx, plan.stars_fn(ctx))
+        with self._overlay().closed():
+            stars = plan.stars_fn(ctx)
+        return self._record_answers(key, ctx, stars)
 
     def _record_answers(self, key: Key, ctx: _SetContext, new_stars: frozenset | None) -> bool:
         """Evaluate every subject of ``ctx`` and bring its record on ``key`` up to date, in
@@ -997,7 +1139,8 @@ class DeltaProcessor:
         check = self.compiled.plans[(object_type, rel)].check_fn
         old_stars, old_neg, old_upos = ctx.own
         # (2) every answer BEFORE the first write: ``ctx`` is a snapshot
-        answers = {s: bool(check(ctx, s)) for s in ctx.subjects}
+        with self._overlay().closed():
+            answers = {s: bool(check(ctx, s)) for s in ctx.subjects}
 
         if new_stars is None:
             stars, seen = old_stars, set(ctx._ids.values())
@@ -1334,6 +1477,7 @@ class DeltaProcessor:
                     changed[obj] = None
 
         # -- pass 2, once per object: its dependents, for everybody pass 1 collected --
+        self._reach_dependents(m, changed)
         for (o_type, o_pred, o_name), scope in changed.items():
             if isinstance(self.compiled.namespace.get((o_type, o_pred)), DerivedFamily):
                 self._fan_out((o_type, o_pred), o_name, keys, scope)
@@ -1420,6 +1564,24 @@ class DeltaProcessor:
             for name in self._objects_reached(src, dep_t, cast(str, predicate)):
                 self._schedule(keys, (dep_t, dep_r, name), scope)
 
+    def _reach_dependents(self, m: Overlay, changed: Iterable[Key]) -> None:
+        """Read together which objects the changed ones lead to, for ``_fan_out`` and the
+        target arm of ``_map_deltas_to_keys``. One that is missing here is read there."""
+        sources: dict[tuple[str, str], set[tuple[str, str, str, str]]] = {}
+        for t, rel, name in changed:
+            for edge in self.compiled.dependents.get((t, rel), []):
+                if edge.via != 'computed':
+                    at = '...' if edge.via == 'ttu' else rel
+                    sources.setdefault((edge.dependent[0], cast(str, edge.tupleset_rel
+                                        if edge.via == 'ttu' else edge.leaf)), set()).add(
+                                            (at, t, name, ''))
+            for edge in self.compiled.target_feeders.get((t, rel), []):
+                sources.setdefault((edge.dependent[0], cast(str, edge.tupleset_rel)), set()
+                                   ).update({('...', t, name, ''), ('...', t, '*', 'any')})
+        nodes = m.find(k for keys in sources.values() for k in keys)
+        for (dep_t, predicate), keys in sources.items():
+            m.reach((persisted_id(nodes[k]) for k in keys if k in nodes), dep_t, predicate)
+
     @own_autoflush(lambda self: self.session)
     def run_cascade(self, txn_start_watermark: int) -> None:
         """The in-transaction cascade: per stratum round, map the frontier's
@@ -1475,6 +1637,7 @@ class DeltaProcessor:
     def _fan_out_bumped(self, keys: dict[Key, Scope]) -> None:
         """Merge the dependents of the pending residue bumps into ``keys``, and clear them."""
         bumped, self._bumped = self._bumped, {}
+        self._reach_dependents(self._overlay(), {(t, r, n): None for t, r, n in bumped})
         for (b_type, b_rel, b_name), scope in bumped.items():
             self._fan_out((b_type, b_rel), b_name, keys, scope)
 
@@ -1506,13 +1669,16 @@ class DeltaProcessor:
                 def stratum_of(key: Key) -> int:
                     return self.compiled.plans[(key[0], key[1])].stratum
 
-                for key in sorted(keys, key=lambda k: (stratum_of(k), k)):
-                    object_type, rel, obj_name = key
-                    subjects = keys[key]
-                    if subjects is None:
-                        self.reconcile(object_type, rel, obj_name)
-                    else:
-                        self.reconcile_subjects(object_type, rel, obj_name, subjects)
+                for _, group in groupby(sorted(keys, key=lambda k: (stratum_of(k), k)),
+                                        key=stratum_of):
+                    # keys of one stratum do not read each other's answers
+                    for key in self._declare_pieces(list(group), keys):
+                        object_type, rel, obj_name = key
+                        subjects = keys[key]
+                        if subjects is None:
+                            self.reconcile(object_type, rel, obj_name)
+                        else:
+                            self.reconcile_subjects(object_type, rel, obj_name, subjects)
 
             if not parked:
                 break
@@ -1768,7 +1934,8 @@ class DeltaProcessor:
             if plan is None or plan.scc != sid:
                 raise InvariantViolation(f'_solve_scc({sid}): key {k} is not a member of SCC '
                                          f'{sorted(self.compiled.sccs[sid])}')
-        with self._stored_cache_scope():
+        read: set[Key] = set()
+        with self.idx._write_call() as m, self._stored_cache_scope():
             while waiting:
                 again = sorted(waiting & known.keys())
                 if again:
@@ -1780,12 +1947,23 @@ class DeltaProcessor:
                 while queue:
                     k = queue.popleft()
                     if k not in found:
+                        if k not in read:                 # one level of parents at a time
+                            level = [i for i in (k, *queue) if i not in read]
+                            self._read_structure(self._overlay(), level)
+                            read.update(level)
                         found[k] = self._scc_inputs(k, sid)
                         queue.extend(i for i in found[k] if i not in known)
                 known.update(found)
                 for part, cyclic in self._scc_parts(found):
                     if waiting.isdisjoint(part):
                         continue
+                    m.breathe()
+                    if not all(self._was_declared(m, k, None) for k in part):
+                        # with every other key known to wait, or by itself when that is too much
+                        if not self._declare(dict.fromkeys(
+                                [*part, *sorted((waiting & found.keys()) - set(part))]),
+                                whole=False):
+                            self._declare(dict.fromkeys(part))
                     waiting.difference_update(part)
                     # who reads a key follows from stored tuples alone, so it may be asked before
                     # or after the key is written

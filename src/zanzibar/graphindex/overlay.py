@@ -211,6 +211,7 @@ class Overlay:
         self.recorded_now: dict[int, set[int]] = {}      # subject -> CHANGED residues naming it
         # -- answers of the database about what it stores, good until the next ``send`` --
         self.recorder: dict[int, tuple[int | None, int | None]] = {}
+        self.names_dead: dict[int, bool] = {}            # object -> its residue names a dead node
         self.out_direct: dict[int, int] = {}
         self.sizes_o: dict[int, int] = {}
         self.sizes_s: dict[int, int] = {}
@@ -964,11 +965,14 @@ class Overlay:
         if object_node_id in self.records_changed:
             self.know(ids)
             return any(self.names[i] is None for i in ids)
-        return self.session.connection().execute(
-            select(_ref.c.subject_node_id).where(
-                _ref.c.store_id == self.store_id, _ref.c.object_node_id == object_node_id,
-                ~select(_node.c.id).where(_node.c.id == _ref.c.subject_node_id).exists())
-            .limit(1)).first() is not None
+        if object_node_id not in self.names_dead:
+            objects = {object_node_id, *self.alike} - self.names_dead.keys()
+            self.names_dead.update(dict.fromkeys(objects, False))
+            for (o,) in self._by_id(
+                    (_ref.c.object_node_id,), _ref.c.object_node_id, objects,
+                    ~select(_node.c.id).where(_node.c.id == _ref.c.subject_node_id).exists()):
+                self.names_dead[o] = True
+        return self.names_dead[object_node_id]
 
     # ------------------------------------------------------------------ #
     # The flips the cascade reads
@@ -1019,9 +1023,13 @@ class Overlay:
 
     @property
     def waiting(self) -> bool:
-        """Whether something has not been sent."""
-        return bool(self.torn or self.partial or self.changed or self.replaced or self.flips or self.node_now
-                    or self.dead or self.records_changed)
+        """Whether something has not been sent, or only a part of a change has."""
+        return self.torn or self.partial or self._rows_wait
+
+    @property
+    def _rows_wait(self) -> bool:
+        return bool(self.changed or self.replaced or self.flips or self.node_now or self.dead
+                    or self.records_changed)
 
     def send(self) -> None:
         """Write everything that waits: rows that go before the rows they point to, new rows
@@ -1041,6 +1049,7 @@ class Overlay:
         self.torn = False
         self.made.clear()                                # they have rows of their own now
         self.recorder.clear()
+        self.names_dead.clear()
         self.out_direct.clear()
         self.sizes_o.clear()
         self.sizes_s.clear()
@@ -1186,8 +1195,8 @@ class Overlay:
         self.flips.clear()
 
     def forget(self) -> None:
-        """Let go of the pairs that were read. Nothing may wait."""
-        if self.waiting:
+        """Let go of what was read. No row may wait."""
+        if self.torn or self._rows_wait:
             raise InvariantViolation('rows that were not sent yet cannot be forgotten')
         self.cache.clear()
         self.nodes.clear()
