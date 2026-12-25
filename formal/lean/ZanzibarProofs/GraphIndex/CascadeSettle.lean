@@ -476,7 +476,7 @@ theorem reconcileJobsD_key_edge_sem {S : Schema} {T : Store} {σ0 : GraphState}
     · exact Or.inl hsem
     · by_cases hkm : j.keyMatch dt on R
       · -- the pass targets the key: the edge char decides s's edge at pass start
-        obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+        obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
         obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjv1
         obtain ⟨h1, h2, h3⟩ := hkm
         have h1' : dt = jdt := h1.symm
@@ -550,7 +550,7 @@ theorem settledComplete_cascade_targeted {σ : GraphState} {S : Schema} {T : Sto
     fun j' hj' => hjv j' (hsplit ▸ List.mem_append_right _ (List.mem_cons_of_mem _ hj'))
   obtain ⟨hcovE, hcovC, hcovN, hcovU⟩ := hcovg j hjmem
   have hjvj := hjv j hjmem
-  obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+  obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
   obtain ⟨hRneJ, hcb, hcS, hnegS, huP, huS, hderJ, hlke, honj⟩ := hjvj
   obtain ⟨h1, h2, h3⟩ := hkm
   have h1' : dt = jdt := h1.symm
@@ -583,13 +583,13 @@ theorem settledComplete_cascade_targeted {σ : GraphState} {S : Schema} {T : Sto
   -- the batch factors through the last targeting job
   have hfold : reconcileJobsD S T σ jobs
       = reconcileJobsD S T
-          ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyD S T σpre) post := by
+          ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyD S T σpre) post := by
     rw [hsplit, hσpre_def]
     unfold reconcileJobsD
     rw [List.foldl_append, List.foldl_cons]
   obtain ⟨hpostres, hpostedges⟩ :=
     reconcileJobsD_other_key_fixed post
-      ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyD S T σpre) hon hjvpost hpostn
+      ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyD S T σpre) hon hjvpost hpostn
   -- the final row is the last targeting pass's wholesale recompute at σpre
   have hrowfinal : (reconcileJobsD S T σ jobs).residue (objNode ⟨dt, on⟩ R) R
       = some ⟨(wildcardShapes S).filter (fun sh => σpre.coveredFn T dt on R e sh),
@@ -611,7 +611,7 @@ theorem settledComplete_cascade_targeted {σ : GraphState} {S : Schema} {T : Sto
   have hedgefinal : ∀ s : SubjectRef,
       ((subjNode s, objNode ⟨dt, on⟩ R) ∈ (reconcileJobsD S T σ jobs).edges
         ↔ (subjNode s, objNode ⟨dt, on⟩ R)
-            ∈ ((⟨dt, on, R, e, jc, jn, ju⟩ : W3cJob).applyD S T σpre).edges) := by
+            ∈ ((⟨dt, on, R, e, jc, jn, ju, jsc⟩ : W3cJob).applyD S T σpre).edges) := by
     intro s
     rw [hfold]
     exact hpostedges (subjNode s)

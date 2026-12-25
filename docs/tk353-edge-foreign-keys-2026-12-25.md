@@ -1,8 +1,6 @@
-# The edge table's foreign keys on PostgreSQL (row 353, step 1 of the fastest-glue plan)
+# The edge table's foreign keys on PostgreSQL (TK-353, step 1 of the fastest-glue plan)
 
-> **ACTIVE-PLAN**, session 2026-12-23a, freeze at the merge. Row 353 is on the main branch and not on this one, so its
-> id is written as a bare number here, in `src/`, in `tests/` and in the evidence (the id form fails
-> `scripts/handoff_lint.py` on this branch); restore it at the merge.
+> **ACTIVE-PLAN**, session 2026-12-23a, freeze when TK-353 closes.
 > Labels: **RUN** (executed for this note, 2026-12-25), **READ**, **REASONED**. Corrections go on top, dated.
 > Plan: `docs/tk349-fastest-glue-plan-2026-12-25.md` on branch `wt/fastglue`, section 4, step 1.
 > Scripts and one log: `docs/evidence/tk353-edge-foreign-keys-2026-12-25/`.
@@ -96,8 +94,6 @@ each fixed and its module run again whole: the two body pins below, the test abo
 
 ## At the merge
 
-`formal/verify.sh` floors: `MIN_TESTS_ALL` may rise by 5 (`tests/test_tk353_edge_foreign_keys.py`); the `pg` leg gains those 5 and 5 in `tests/test_postgres_ha.py`. The counts block of
-`formal/FINAL_REVIEW.md` must be regenerated. No golden and no Lean
-definition changes. The body pins of `Node` and `Edge` in `formal/correspondence_anchor_pin.txt` were regenerated after re-reading their row of
+Floors and counts block: raised at the merge. No golden and no Lean definition changes. The body pins of `Node` and `Edge` in `formal/correspondence_anchor_pin.txt` were regenerated after re-reading their row of
 `formal/CORRESPONDENCE.md` (section 3): it speaks of the nodes, the edges and how they are keyed, which stay as they were (READ).
 The user page says "versions up to 0.1.3"; if 0.1.4 is released without this change, that must become 0.1.4.

@@ -216,7 +216,7 @@ jobs:
   # runner's loopback only, so its password guards nothing.
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16

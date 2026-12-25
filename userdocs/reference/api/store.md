@@ -16,8 +16,8 @@ are documented here under their top-level names.
 ```{eval-rst}
 .. autoclass:: zanzibar.Store
    :members: adopt, add_tuple, remove_tuple, catch_up, index_stalled, stall_error,
-             refresh, lag, check, check_many, lookup, lookup_reverse, expand, result_keys,
-             excluded_keys, watermark
+             refresh, lag, check, check_many, lookup, lookup_reverse, lookup_bitmap,
+             lookup_reverse_bitmap, expand, result_keys, excluded_keys, watermark
 
    The constructor opens an existing store, or creates one when ``schema`` is given.
    Every argument, with its type, default and meaning, is listed under "Store
@@ -179,8 +179,8 @@ does not maintain a graph index.
    It runs in one transaction under the graph index's write lock: it deletes the index's
    state, runs the same build as :py:func:`build_index`, and moves the existing cursor
    row to the new position, clearing its stall marker. Other instances see the rebuilt
-   index after their next :py:meth:`~zanzibar.Store.refresh`. The delta outbox is left
-   alone. A rebuild that fails before its commit changes nothing: the old index and its
+   index after their next :py:meth:`~zanzibar.Store.refresh`. The delta outbox is
+   kept, and code of yours that follows it gets :py:exc:`~zanzibar.SnapshotRequired`. A rebuild that fails before its commit changes nothing: the old index and its
    stall marker remain. A connection in autocommit mode, where they could not, is refused with
    :py:exc:`~zanzibar.WriteLockUnsafe` before anything is deleted.
    Stop the store's async worker first; a write committed during the rebuild makes it
@@ -213,6 +213,13 @@ does not maintain a graph index.
 
       Which build ran: ``'bulk'`` or ``'incremental'``.
 ```
+
+Both builds number the names of the index afresh, so a bitmap that
+{py:meth}`~zanzibar.Store.lookup_bitmap` gave before a rebuild matches no row afterwards. Look up
+again.
+
+A store that keeps its permissions as bitmaps, without a graph index, is on
+[its own page](bitmaps.md).
 
 ## The schema record and the tuple log
 

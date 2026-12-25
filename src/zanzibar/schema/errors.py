@@ -81,10 +81,56 @@ class GraphIndexOwnsWrites(ZanzibarError, RuntimeError):
         super().__init__(
             f'store {store_id!r} has a graph index ({index_store_id!r}), which would not see a '
             f'BitmapStore write: its reads could go on allowing what this write revokes. Write '
-            f'through Store(session, {store_id!r}); this BitmapStore follows its log')
+            f'through Store(session, {store_id!r}); this BitmapStore follows its log. To add a '
+            f'graph index to a store of bitmaps, build it first, with zanzibar.store.build_index'
+            f'(session, {store_id!r}), and open the Store after that: a Store opened before the '
+            f'index is built denies everybody until its catch_up() or its next write')
 
     def __reduce__(self):
         return type(self), (self.store_id, self.index_store_id)
+
+
+class StaleCursor(ZanzibarError, ValueError):
+    """``BitmapStore.lookup_page`` got a cursor from before the store was rebuilt. A rebuild
+    numbers the objects afresh, so the cursor no longer says which of them were listed already.
+
+    Start the listing again, without a cursor. ``store_id`` is the store."""
+    # Provenance: TK-332, docs/tk332-finish-plan-2026-12-23.md D14.
+
+    def __init__(self, store_id: str):
+        self.store_id = store_id
+        super().__init__(f'store {store_id!r} was rebuilt since this cursor was made, and lists '
+                         f'its objects in another order now. Start again without a cursor')
+
+    def __reduce__(self):
+        return type(self), (self.store_id,)
+
+
+class SnapshotRequired(ZanzibarError, RuntimeError):
+    """The change outbox was read from a position before a build of the index in one step.
+    Such a build does not list the pairs it stored or threw away, so a copy of the index that
+    follows the outbox cannot be brought up to date: a revoked pair would stay in it.
+
+    Throw the copy away and take a new one: read ``outbox_watermark(session, store_id)``
+    FIRST, then every ``Edge`` row of the store, and follow the outbox from that position.
+    ``store_id`` is the store, ``after_id`` the position asked for, and ``built_at`` the
+    newest build's position in the outbox."""
+
+    def __init__(self, store_id: str, after_id: int, built_at: int):
+        self.store_id = store_id
+        self.after_id = after_id
+        self.built_at = built_at
+        super().__init__(
+            f'the outbox of store {store_id!r} cannot be read on from position {after_id}: the '
+            f'index was built in one step at position {built_at}, and such a build does not list '
+            f'its pairs. A copy kept from the outbox must be thrown away and taken again: read '
+            f'outbox_watermark(session, {store_id!r}), then every Edge row of the store, then '
+            f'follow the outbox from that position. (For DeltaProcessor.run_cascade, pass the '
+            f'watermark read before the first write of this transaction; to derive everything '
+            f'again, call backfill().)')
+
+    def __reduce__(self):
+        return type(self), (self.store_id, self.after_id, self.built_at)
 
 
 class SchemaError(ZanzibarError, ValueError):

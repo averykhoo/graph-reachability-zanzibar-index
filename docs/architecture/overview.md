@@ -1,7 +1,8 @@
 # Architecture overview
 
 Zanzibar-style relationship/permission indexing: **two evaluation backends with
-identical semantics and opposite cost models**, pinned together by an independent
+identical semantics and opposite cost models**, and since 0.1.4 a third that keeps bitmaps in the
+database, pinned together by an independent
 reference oracle and a validation matrix.
 
 > For current project status and the ranked open items, run `python scripts/task.py
@@ -36,6 +37,12 @@ Same questions, same answers, opposite place to spend the work:
 * **Set engine** (`src/zanzibar/setengine/`) — memoizes *nothing across queries*: stores raw tuples
   (`RelationTuple`, the repo's ground-truth table), evaluates memberships on demand with
   bitmap algebra (`MemberSet`), O(1) writes.
+* **Bitmap engine** (`src/zanzibar/bitmapengine/`, new in 0.1.4) — the set engine's end of the
+  spectrum, but its state is in the DATABASE: roaring bitmaps, one row per (subject, relation)
+  and one per (object, relation). A write rewrites the few rows it touches; a read fetches rows
+  in rounds and evaluates the schema over them. An application reaches it through
+  `src/zanzibar/store/bitmap.py::BitmapStore`. It is not modelled in Lean
+  (`formal/CORRESPONDENCE.md` §7.3). Plan and stages: `docs/roaring-build-plan-2026-12-23.md`.
 
 ## Module map (live code)
 
@@ -45,6 +52,11 @@ The library is the one package `src/zanzibar/` (distribution `zanzibar`,
 ```
 src/zanzibar/_autoflush.py   own_autoflush: every entry point that writes, builds or
                          verifies runs with the session's autoflush on (TK-342)
+src/zanzibar/_interrupt.py   the mark that keeps an interrupted call from being committed
+                         half done (TK-347)
+src/zanzibar/bitmap_lookup.py   the bitmap form of a lookup's answer: BitmapLookup, BitmapIds,
+                         the id-map contract IdMapTable (TK-318)
+src/zanzibar/bitmap_sql.py   join_allowed / allowed_ids_clause: that answer as a SQL condition
 src/zanzibar/schema/     shared schema layer (a package; __init__ re-exports the API)
   errors.py              identifier validation, AdmissionRejected & the shared errors
   syntax.py              SchemaAST: Direct/Computed/TTU/Union/Intersection/Exclusion
@@ -61,7 +73,10 @@ src/zanzibar/graphindex/
   wildcard.py            WildcardIndex facade: bridges, ≤4-probe check (one SQL stmt),
                          derived read path (edge + residue), lookups
   processor.py           DeltaProcessor: stratified IVM cascade for boolean relations
-  outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas
+  id_map.py              the numbers of the index's names (zanzibar_index_entity), one
+                         generation per build; lookup_bitmap answers in them
+  cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it
+  outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
   invariants.py          I1-I13 checker, paranoia mode, delta-scoped verifier
   models.py              Store / Node / Edge(.derived) / Residue / DeltaOutbox
   bulk_build.py          P13/N18 bulk closure builder for build_index (offline
@@ -76,6 +91,16 @@ src/zanzibar/setengine/
   setops.py              pluggable SetOps seam: RoaringSets (default) / PySets
   write_journal.py       undoes this engine's writes in memory when their transaction or
                          savepoint is rolled back (TK-341)
+src/zanzibar/bitmapengine/   the bitmap engine (internal; BitmapStore is its front door)
+  models.py              the four zanzibar_bm_* tables
+  storage.py             BitmapView: apply a tuple, build, rebuild, load rows
+  admission.py           which writes are accepted, from its own tables
+  evaluator.py           lookup: what can this subject reach
+  objects.py             who can, check, check_many: from the object's rows
+  engine.py              BitmapEngine: the reads behind one door; it never writes
+src/zanzibar/store/bitmap.py   BitmapStore: transactions, locks, tuple log and snapshots over
+                         that engine; build_bitmap_view. Not imported by zanzibar.store,
+                         because importing it registers the zanzibar_bm_* tables
 src/zanzibar/store/          the composed system (imports both backends, never imported
                          by them): SchemaRecord (write-once schema source), TupleLog
                          (permanent tuple log = tokens), IndexCursor, TupleSource

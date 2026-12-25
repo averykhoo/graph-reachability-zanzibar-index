@@ -21,9 +21,12 @@ implied relationship ahead of time, so a check is a few indexed lookups whatever
 and the work moves to writes ([the two backends](explanation/two-backends.md)). An
 application does not pick one: it uses a `Store`, which keeps both in step, and the choice
 it actually makes is whether writes update the index at once (sync, the default) or later
-([async mode](how-to/async-tokens.md)). The exception is a load where writes dominate:
-there the set engine on its own is the better trade
-([when not to use this library](explanation/limits.md#when-not-to-use-this-library)).
+([async mode](how-to/async-tokens.md)).
+
+For data where many people can see many objects, or where writes are frequent, there is a second
+kind of store since 0.1.4. A `BitmapStore` keeps no graph index. It stores compressed bitmaps in
+the database, so a write is a few row updates however many people it reaches, and a check does
+more work ([which one to choose](how-to/bitmap-store.md#choose-a-store)).
 
 ```{warning}
 This is alpha research software: a personal research project, with no support promised.

@@ -115,11 +115,11 @@ cites `enumJobs2At_keyFacts` from `CascadeStrataInv`, ABOVE `CascadeStrata`) sta
 
 /-- Every enumerated cascade job is at a DERIVED R-node, so an untainted edge's object
     endpoint differs from every job's R-node (`enumJobs2At_keyFacts` + `objNode` fields). -/
-theorem enumJobs2At_Rnode_ne {S : Schema} {T : Store} {σe : GraphState}
+theorem enumJobs2At_Rnode_ne {S : Schema} {T : Store} {σe : GraphState} {sc : Scope}
     {keys : List (String × String × String)} {b : NodeKey}
     (hk : ∀ k ∈ keys, isDerived S (k.1, k.2.1) = true ∧ k.2.2 ≠ STAR)
     (hb : isDerived S (b.type, b.pred) = false) :
-    ∀ j ∈ enumJobs2At S T σe keys, b ≠ objNode ⟨j.dt, j.on⟩ j.R := by
+    ∀ j ∈ enumJobs2At S T σe sc keys, b ≠ objNode ⟨j.dt, j.on⟩ j.R := by
   intro j hj heq
   obtain ⟨_, hder, _⟩ := enumJobs2At_keyFacts hk j hj
   have ht : (objNode ⟨j.dt, j.on⟩ j.R).type = j.dt := objNode_type _ _

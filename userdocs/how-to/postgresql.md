@@ -146,8 +146,8 @@ COMMIT;
   timeout`, and nothing has changed. Stop that process and run it again.
 - **Running it twice is safe.** The second run finds nothing to do.
 - **Older versions of the library work on the new keys**, so you can go back.
-- If it stops with `violates foreign key constraint`, the index holds a row that names a
-  missing node, which the library never writes. Nothing has changed. Rebuild the index with
+- If it stops with `violates foreign key constraint`, the index of one store holds a row that names a
+  node of another store. The old keys allow that, but the library never writes it. Nothing has changed. Rebuild the index with
   {py:func}`zanzibar.store.rebuild_index`, then run the step again.
 
 ## One session per thread

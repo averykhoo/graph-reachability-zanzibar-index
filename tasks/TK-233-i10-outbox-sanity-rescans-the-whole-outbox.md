@@ -4,7 +4,7 @@ id: TK-233
 aliases: [R6-7]
 title: I10 outbox-sanity rescans the WHOLE outbox every commit despite a watermark (20.7%)
 brief: 'CO-DESIGN TRIPLE with R6-16 + R6-8: take all three in one session or none -- see R6-16'
-pri: NEXT
+pri: LATER
 state: open
 size: S
 deps: []
@@ -16,8 +16,8 @@ source_hash:
 created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
-moved: 2026-12-12a
-updated: 2026-12-22a
+moved: 2026-12-23a
+updated: 2026-12-23a
 ---
 
 `src/zanzibar/graphindex/invariants.py::_check_outbox_sanity`

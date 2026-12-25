@@ -47,7 +47,7 @@ class Node(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint('store_id', 'predicate', 'type', 'name', 'wildcard',
                          name='zanzibar_node_unique_constraint'),
-        # The key `Edge`'s two foreign keys point at (row 353). It also serves the `store_id`
+        # The key `Edge`'s two foreign keys point at (TK-353). It also serves the `store_id`
         # foreign key as a prefix, so it replaces the old index on `store_id` alone.
         Index('ix_zanzibar_node_store_id_id', 'store_id', 'id', unique=True),
         # TK154: SQLite must never re-hand a deleted node's id (rowid = max+1 reuses it), so
@@ -95,7 +95,7 @@ class Edge(SQLModel, table=True):
         # `(store_id, object_id)` without `subject_id`, so the unique constraint's
         # prefix cannot serve them; this composite does (N5 audit 2026-07-14).
         Index('ix_zanzibar_edge_store_object', 'store_id', 'object_id'),
-        # `store_id` is part of both keys on purpose (row 353). When a node is deleted the
+        # `store_id` is part of both keys on purpose (TK-353). When a node is deleted the
         # database looks for edges that still name it, once per key. On `subject_id` or
         # `object_id` alone no index serves that and PostgreSQL reads the whole table per
         # deleted node; with `store_id` first the two indexes above serve it. Databases made
@@ -248,11 +248,21 @@ class IndexGeneration(SQLModel, table=True):
     generation: int = Field(sa_column=Column(BigInteger, nullable=False))
 
 
+#: ``DeltaOutbox.action`` of the one row that stands for a whole build of the closure. It
+#: names no pair: its node ids are 0 and its endpoint columns are empty.
+OUTBOX_SNAPSHOT = 'SNAPSHOT'
+
+
 class DeltaOutbox(SQLModel, table=True):
     """The delta stream: every reachability flip inserts a row
     inside the writing transaction. The autoincrement id is the cursor; the cascade
     reads by keyset pagination from its starting watermark. Replayable, memory-flat,
     and the seam for a future async worker.
+
+    A build of the whole index in one step is the exception: it writes ONE row with the
+    action ``'SNAPSHOT'`` instead of a row per pair. Everything the stream said before that
+    row is void, and what the build stored is not listed, so a reader that starts before it
+    must take a snapshot (``outbox_rows`` and ``drain_deltas`` raise ``SnapshotRequired``).
 
     Endpoints are denormalized (type/name/predicate captured at emission): implicit-
     node GC can delete an endpoint's node row inside the same transaction, and the
@@ -272,7 +282,7 @@ class DeltaOutbox(SQLModel, table=True):
     store_id: str
     subject_node_id: int
     object_node_id: int
-    action: str                          # 'ADDED' | 'REMOVED'
+    action: str                          # 'ADDED' | 'REMOVED' | OUTBOX_SNAPSHOT
     subject_type: str = Field(default='')
     subject_name: str = Field(default='')
     subject_predicate: str = Field(default='')

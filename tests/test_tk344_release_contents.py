@@ -1,41 +1,23 @@
-"""TK-344 (2026-12-23): the wheel and the sdist hold the library, and not the prototype.
+"""TK-344 (2026-12-23): the wheel and the sdist hold the whole library and nothing else.
 
-``src/zanzibar/bitmapengine`` is an unfinished prototype with a declared stale-ALLOW limit. It
-stays in the repository and must not reach a user: not in either artifact, not imported by
-anything that ships, not named in the user docs. ``pyproject.toml`` (``packages.find`` exclude)
-keeps it out of both artifacts and ``MANIFEST.in`` (``prune``) out of the sdist a second time.
+Until 2026-12-25 this module kept ``src/zanzibar/bitmapengine`` out of both artifacts, as an
+unfinished prototype. It ships in 0.1.4, so the rule is now the plain one: what is under
+``src/zanzibar`` ships, all of it, and works from the wheel alone; tests, benchmarks (the
+prototypes in them included), scripts, proofs and docs do not ship.
 
 Both artifacts are really BUILT here, from a copy of the files a build reads, by calling the
-build backend directly: no build isolation, so no network. The expected contents are derived
-from ``src/`` on disk, so a new module needs no edit here and a package that falls out of the
-build is red.
+build backend directly: no build isolation, so no network. The copy also holds a small file in
+each directory that must stay out, so that leaving them out is seen and not assumed. The
+expected contents are derived from ``src/`` on disk, so a new module needs no edit here and a
+package that falls out of the build is red.
 
-Sabotage evidence (2026-12-23), each applied alone to the real file and reverted; control
-``4 passed``:
+Sabotage (2026-12-25, pytest's own summary):
 
-    S1 pyproject.toml's ``exclude`` line deleted -> ``2 failed, 2 passed``:
-         AssertionError: the prototype is in the wheel
-         assert not ['zanzibar/bitmapengine/evaluator.py', 'zanzibar/bitmapengine/models.py',
-                     'zanzibar/bitmapengine/storage.py', ...]
-         AssertionError: shipped modules name the prototype: ['zanzibar/bitmapengine/__init__.py']
-       (the sdist stays clean: MANIFEST.in still prunes it)
-    S2 ``exclude`` keeps only ``zanzibar.bitmapengine.*`` (the package itself comes back)
-         -> ``2 failed, 2 passed``, the same two messages.
-    S3 S1 plus MANIFEST.in's ``prune src/zanzibar/bitmapengine`` deleted -> ``3 failed, 1 passed``:
-         AssertionError: the prototype is in the sdist
-         assert not ['src/zanzibar/bitmapengine/storage.py', ...]
-    S4 ``exclude`` also takes ``zanzibar.s*`` (real packages lost) -> ``3 failed, 1 passed``:
-         Extra items in the right set:
-    S5 ``from zanzibar.bitmapengine import BitmapEngine`` in setengine/__init__.py
-         -> ``1 failed, 3 passed``:
-         AssertionError: shipped modules name the prototype: ['zanzibar/setengine/__init__.py']
-    S6 "bitmap engine" in the title of userdocs/how-to/index.md -> ``1 failed, 3 passed``:
-         AssertionError: user pages mention the unreleased prototype: ['userdocs/how-to/index.md']
-    S7 src/zanzibar/py.typed moved away -> ``1 failed, 3 passed``:
-         AssertionError: assert 'zanzibar/py.typed' in {'zanzibar/__init__.py', ...}
-    INERT, both green (``4 passed``): the MANIFEST.in ``prune`` deleted alone (the exclude already
-    covers the sdist; it is a second lock), and ``package-data`` emptied (setuptools 84 ships
-    ``py.typed`` without being told).
+* ``exclude = ["zanzibar.bitmapengine", "zanzibar.bitmapengine.*"]`` put back in
+  ``pyproject.toml`` -> ``3 failed, 1 passed``: the wheel and the sdist miss the package's files, and
+  the wheel alone dies with ``ModuleNotFoundError: No module named 'zanzibar.bitmapengine'``.
+* ``prune src/zanzibar/bitmapengine`` put back in ``MANIFEST.in`` -> ``1 failed, 3 passed``, the sdist.
+* ``graft tests`` added to ``MANIFEST.in`` -> ``1 failed, 3 passed``, the sdist.
 """
 from __future__ import annotations
 
@@ -53,15 +35,12 @@ import zanzibar
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-UNRELEASED = "bitmapengine"
-#: The front door of the bitmap engine, finished before the rest of it. It ships as a file and
-#: cannot be imported without the prototype; nothing that ships imports it or names it. The stage
-#: that releases the engine empties this set and lifts the two exclusions.
-WAITING = {"zanzibar/store/bitmap.py"}
 #: What the build reads besides ``src/``. ``README.md`` is here because setuptools adds one to
 #: an sdist on its own.
 BUILD_INPUTS = ("pyproject.toml", "MANIFEST.in", "LICENSE", "PYPI_README.md", "README.md",
                 "CHANGELOG.md")
+#: Directories of the repository that no artifact holds.
+STAYS_HOME = ("tests", "formal", "benchmarks", "scripts", "docs", "tasks", "userdocs")
 
 _BUILD = """
 import sys
@@ -73,12 +52,11 @@ print("SDIST=" + build_meta.build_sdist(out))
 
 
 def _package_files() -> set[str]:
-    """Every file of the package on disk, as ``zanzibar/...``, the prototype left out."""
+    """Every file of the package on disk, as ``zanzibar/...``."""
     files = {p.relative_to(SRC).as_posix() for p in (SRC / "zanzibar").rglob("*")
              if p.is_file() and "__pycache__" not in p.parts}
-    released = {f for f in files if not f.startswith(f"zanzibar/{UNRELEASED}/")}
-    assert files - released, "the prototype is gone from src/: delete this module's exclusions"
-    return released
+    assert {"zanzibar/store/bitmap.py", "zanzibar/bitmapengine/storage.py"} <= files
+    return files
 
 
 @pytest.fixture(scope="module")
@@ -89,6 +67,11 @@ def built(tmp_path_factory) -> dict[str, Path]:
         shutil.copy2(ROOT / name, tree / name)
     shutil.copytree(SRC, tree / "src",
                     ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+    for name in STAYS_HOME:
+        assert (ROOT / name).is_dir(), name
+        (tree / name).mkdir()
+        for file in ("__init__.py", "note.md"):
+            (tree / name / file).write_text("# not for a release\n", encoding="utf-8")
     r = subprocess.run([sys.executable, "-c", _BUILD, str(out)], cwd=tree,
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, ("the build failed (setuptools>=77 is in requirements.txt)\n"
@@ -98,24 +81,17 @@ def built(tmp_path_factory) -> dict[str, Path]:
     return {kind: out / name for kind, name in names.items()}
 
 
-def test_the_wheel_is_the_package_without_the_prototype(built):
+def test_the_wheel_is_the_package(built):
     with zipfile.ZipFile(built["WHEEL"]) as z:
         names = {n for n in z.namelist() if not n.endswith("/")}
-    package = {n for n in names if ".dist-info/" not in n}
-    assert not [n for n in names if UNRELEASED in n], "the prototype is in the wheel"
-    assert package == _package_files()
-    assert "zanzibar/py.typed" in package
+    assert {n for n in names if ".dist-info/" not in n} == _package_files()
+    assert "zanzibar/py.typed" in names
 
 
-def test_the_sdist_is_the_package_without_the_prototype(built):
+def test_the_sdist_is_the_package_and_its_build_files(built):
     top = f"zanzibar_index-{zanzibar.__version__}/"
     with tarfile.open(built["SDIST"]) as t:
         names = {m.name.removeprefix(top) for m in t.getmembers() if m.isfile()}
-        sources = t.extractfile(top + "src/zanzibar_index.egg-info/SOURCES.txt")
-        assert sources is not None
-        listed = sources.read().decode()
-    assert not [n for n in names if UNRELEASED in n], "the prototype is in the sdist"
-    assert UNRELEASED not in listed
     in_src = {n.removeprefix("src/") for n in names
               if n.startswith("src/") and ".egg-info/" not in n}
     assert in_src == _package_files()
@@ -123,44 +99,45 @@ def test_the_sdist_is_the_package_without_the_prototype(built):
     assert outside == {*BUILD_INPUTS, "PKG-INFO", "setup.cfg"}
 
 
-def test_what_ships_works_without_the_prototype(built, tmp_path):
-    """No shipped module names it but those that wait for it, every other shipped module imports
-    from the wheel alone, and one that waits says what is missing."""
+_USE = """
+import importlib, warnings
+import zanzibar
+for m in MODULES: importlib.import_module(m)
+from sqlmodel import SQLModel, Session, create_engine
+from zanzibar.store.bitmap import BitmapStore
+engine = create_engine("sqlite://")
+SQLModel.metadata.create_all(engine)
+store = BitmapStore(Session(engine), "s", schema=(
+    "type user\\ntype doc\\n  relations\\n    define viewer: [user]\\n"))
+store.add_tuple("user:alice", "viewer", "doc:1")
+assert store.check("user:alice", "viewer", "doc:1") is True
+assert store.check("user:bob", "viewer", "doc:1") is False
+print("FROM", zanzibar.__file__)
+"""
+
+
+def test_the_wheel_works_alone(built, tmp_path):
+    """Every module imports from the wheel, with nothing of the repository on the path, and the
+    bitmap store in it stores and answers."""
     with zipfile.ZipFile(built["WHEEL"]) as z:
         z.extractall(tmp_path / "site")
-        naming = [n for n in z.namelist() if n.endswith(".py") and UNRELEASED.encode() in z.read(n)]
         modules = sorted(n.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
                          for n in z.namelist() if n.endswith(".py"))
-    assert set(naming) == WAITING, f"shipped modules name the prototype: {naming}"
-    waiting = sorted(n.removesuffix(".py").replace("/", ".") for n in WAITING)
-    modules = [m for m in modules if m not in waiting]
-    code = ("import importlib, importlib.util, sys, zanzibar\n"
-            f"for m in {modules!r}: importlib.import_module(m)\n"
-            f"for m in {waiting!r}:\n"
-            "    assert m not in sys.modules, m\n"
-            "    try:\n"
-            "        importlib.import_module(m)\n"
-            "    except ModuleNotFoundError as e:\n"
-            f"        assert e.name == 'zanzibar.{UNRELEASED}', e\n"
-            "    else:\n"
-            "        raise AssertionError(m + ' imports: take it out of WAITING')\n"
-            f"assert importlib.util.find_spec('zanzibar.{UNRELEASED}') is None\n"
-            "print('FROM', zanzibar.__file__)\n")
-    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+    assert "zanzibar.store.bitmap" in modules
+    r = subprocess.run([sys.executable, "-c", _USE.replace("MODULES", repr(modules))],
+                       cwd=tmp_path, capture_output=True, text=True,
                        env={**os.environ, "PYTHONPATH": str(tmp_path / "site")}, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
     assert str(tmp_path / "site") in r.stdout, "imported another copy: " + r.stdout
 
 
-def test_the_user_docs_do_not_mention_the_prototype():
+def test_the_user_docs_present_what_ships():
+    """The bitmap store has its page, and no page still calls it unreleased."""
     pages = [ROOT / "PYPI_README.md",
              *(p for p in (ROOT / "userdocs").rglob("*.md") if "_build" not in p.parts)]
     assert len(pages) > 20, pages
-    hits = [str(p.relative_to(ROOT)) for p in pages
-            if any(w in p.read_text(encoding="utf-8").lower()
-                   for w in (UNRELEASED, "bitmap engine", "zanzibar_bm_"))]
-    assert not hits, f"user pages mention the unreleased prototype: {hits}"
-    # The refused-shapes page renders every such block under src/zanzibar/.
-    blocks = [p.name for p in (SRC / "zanzibar" / UNRELEASED).glob("*.py")
-              if "# REFUSED SHAPE" in p.read_text(encoding="utf-8")]
-    assert not blocks, f"the docs site would publish refusals of the prototype: {blocks}"
+    texts = {p.relative_to(ROOT).as_posix(): " ".join(p.read_text(encoding="utf-8").split())
+             for p in pages}
+    assert "BitmapStore" in texts["userdocs/how-to/bitmap-store.md"]
+    old = [p for p, text in texts.items() if "not part of a release" in text]
+    assert not old, f"user pages call something that ships unreleased: {old}"

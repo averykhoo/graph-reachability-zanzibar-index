@@ -606,8 +606,9 @@ def test_the_entity_table_keeps_the_map_contract(engine, seed):
         assert len(watch.order) > 3 and watch.commits > 100
 
 
-def test_a_big_rebuild_analyzes_the_map_on_postgresql(engine):
-    """Without statistics PostgreSQL walked the whole map for "the newest 50 allowed"."""
+def test_a_big_rebuild_analyzes_the_view_on_postgresql(engine):
+    """Without statistics PostgreSQL walked the whole map for "the newest 50 allowed", and read
+    every row of a type for the few of one page (docs/roaring-faster-check-2026-12-24.md)."""
     asked = []
     with Session(engine) as s:
         rows = [dict(store_id='s', subject_predicate='...', subject_type='user',
@@ -626,7 +627,8 @@ def test_a_big_rebuild_analyzes_the_map_on_postgresql(engine):
         eng.rebuild()
         event.remove(engine, 'before_cursor_execute', note)
         s.commit()
-        assert asked == (['ANALYZE zanzibar_bm_entity'] if SERVER else [])
+        assert asked == ([f'ANALYZE zanzibar_bm_{t}' for t in ('entity', 'subj', 'obj')]
+                         if SERVER else [])
         if SERVER:
             assert s.execute(text("select n_distinct from pg_stats where attname = 'name' "
                                   "and tablename = 'zanzibar_bm_entity'")).scalar() is not None

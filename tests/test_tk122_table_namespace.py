@@ -38,7 +38,7 @@ index numbers its names in `zanzibar_index_entity`, under `zanzibar_index_genera
        (test_the_library_declares_exactly_sixteen_tables,
         test_every_table_and_named_constraint_is_prefixed: "AssertionError: index_generation")
 
-2026-12-25 (row 353): the edge table's two keys to the node table are the first NAMED foreign keys. Observed:
+2026-12-25 (TK-353): the edge table's two keys to the node table are the first NAMED foreign keys. Observed:
 
     S7 un-prefix 'zanzibar_edge_store_subject_fkey'  -> test_every_table_and_named_constraint_is_prefixed:
        "AssertionError: ('zanzibar_edge', 'edge_store_subject_fkey')"

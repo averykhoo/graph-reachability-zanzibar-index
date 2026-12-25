@@ -67,10 +67,9 @@ lint = ["ruff==0.17.3", "mypy==2.4.1"]
 version = { attr = "zanzibar.__version__" }
 
 [tool.setuptools.packages.find]
+# Every package under src/ ships. tests/test_tk344_release_contents.py builds the wheel and the
+# sdist and compares them with src/.
 where = ["src"]
-# An unfinished prototype that is not released: it stays in the repository only. MANIFEST.in
-# prunes it from the sdist; tests/test_tk344_release_contents.py builds both and looks.
-exclude = ["zanzibar.bitmapengine", "zanzibar.bitmapengine.*"]
 
 [tool.setuptools.package-data]
 zanzibar = ["py.typed"]

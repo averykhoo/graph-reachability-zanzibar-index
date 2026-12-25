@@ -1,12 +1,12 @@
 """
 bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 
-STATUS: unfinished, and not part of a release yet. An application uses
-``zanzibar.store.bitmap.BitmapStore``, which owns the transactions, the locks, the tuple log and
-the snapshots. This package is what it is made of: the view and its upkeep (``storage.py``), which
-writes are accepted (``admission.py``), "what can this subject reach" (``lookup``, in
-``evaluator.py``), "who can" and ``check`` (``objects.py``), and ``BitmapEngine``, which puts the
-reads behind one door (``engine.py``). Each module says how, and its limits.
+Internal: an application uses ``zanzibar.store.bitmap.BitmapStore``, which owns the transactions,
+the locks, the tuple log and the snapshots. This package is what it is made of: the view and its
+upkeep (``storage.py``), which writes are accepted (``admission.py``), "what can this subject
+reach" (``lookup``, in ``evaluator.py``), "who can" and ``check`` (``objects.py``), and
+``BitmapEngine``, which puts the reads behind one door (``engine.py``). Each module says how, and
+its limits.
 
 What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 ``zanzibar_relation_tuple``, which stays the source of truth)
@@ -33,8 +33,10 @@ Writes
 ``BitmapView.apply_add`` / ``apply_remove`` put one raw tuple in or take it out, in the caller's
 transaction, with the id of the log row it comes from. They return False, with nothing changed,
 on a no-op, and ask no question about the schema: ``Admission`` does that, from the same tables.
-``rebuild()`` makes the view again from ``RelationTuple``. No memory of the tuples is kept
-between calls, so a rollback, whole or to a savepoint, leaves nothing to repair.
+``rebuild()`` makes the view again from ``RelationTuple``; with an ``Order`` per type
+(``BitmapSchema.order``) it numbers the entities so that those of one group are neighbours, and
+the children of neighbours too. No answer depends on the numbering. No memory of the tuples is
+kept between calls, so a rollback, whole or to a savepoint, leaves nothing to repair.
 
 A write or rebuild that an interrupt (``KeyboardInterrupt`` and the like) cuts off makes the
 caller's commit raise ``InterruptedWrite`` until the session is rolled back.
@@ -59,8 +61,11 @@ in the caller's session; a missing key reads as an empty bitmap. ``Row`` is
   entities, chunked, and returns only keys that have rows.
 * ``obj_shapes(obj_type, relation, obj_ord) -> {(subj_type, subj_pred): Row}``: everything
   granted on one object key (the usersets stored at a leaf are the non-``'...'`` shapes).
+* ``obj_many([(obj_type, relations, obj_ords), ...]) -> {(obj_type, relation, obj_ord): shapes}``:
+  the same for many keys in one statement. ``ancestors(type, relations, ordinals)``: the ordinals
+  above some in a tree, all levels in one statement; a hint, which can miss some.
 * ``ordinal(type, name)`` (``STAR`` for ``'*'``, None if never mentioned),
-  ``ordinals(type, names)``, ``names(type, ordinals)`` and ``nonces(type, ordinals)`` (IN
+  ``ordinals(type, names)``, ``ordinals_of({type: names})``, ``names(type, ordinals)`` and ``nonces(type, ordinals)`` (IN
   reads), ``mentions``,
   ``population(type)`` (``POP[T]``), ``next_ordinal(type)``.
 * ``header(log_head=None) -> Header | None``: the ``BmStore`` row in one statement, and with
@@ -87,9 +92,9 @@ from .admission import Admission
 from .engine import BitmapEngine, BitmapSchema, ObjectMembers
 from .models import MAX_ORDINAL, STAR, VIRTUAL, WHOLE, BmEntity, BmObj, BmStore, BmSubj
 from .objects import ObjectEvaluator
-from .storage import BitmapView, Header, Row, SEGMENT_THRESHOLD
+from .storage import BitmapView, Header, Order, Row, SEGMENT_THRESHOLD
 
 __all__ = ['Admission', 'BitmapEngine', 'BitmapSchema', 'ObjectMembers', 'ObjectEvaluator',
-           'BitmapView', 'Header', 'Row', 'STAR', 'WHOLE', 'VIRTUAL', 'MAX_ORDINAL',
+           'BitmapView', 'Header', 'Order', 'Row', 'STAR', 'WHOLE', 'VIRTUAL', 'MAX_ORDINAL',
            'SEGMENT_THRESHOLD',
            'BmEntity', 'BmObj', 'BmStore', 'BmSubj']

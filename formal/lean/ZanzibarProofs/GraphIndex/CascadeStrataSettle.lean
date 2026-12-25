@@ -1,4 +1,4 @@
-import ZanzibarProofs.GraphIndex.CascadeStrata
+import ZanzibarProofs.GraphIndex.CascadeScope
 
 /-!
 # W3d-2 item 3b — the stratum-staged shadow and the routed read bridge (ROADMAP W3d-2)
@@ -356,16 +356,16 @@ theorem untaintedShadow_applyLoggedR {S : Schema} {T : Store} {σ σ0 : GraphSta
     rw [pushDelta_edges] at hab
     unfold W3cJob.applyDR at hab
     exact reconcileStarsKeyDR_edge_sound T j.dt j.on j.R j.e (wildcardShapes S)
-      j.cands j.negCands j.uposCands σ a b hab
+      j.cands j.negCands j.uposCands j.scope σ a b hab
   have hEfix : (j.applyLoggedR S T σ).edges
       = ((σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-          j.uposCands).reconcileKeyDR T j.dt j.on j.R j.e j.cands).edges := by
+          j.uposCands j.scope).reconcileKeyDR T j.dt j.on j.R j.e j.cands).edges := by
     unfold W3cJob.applyLoggedR
     rw [pushDelta_edges]
     rfl
   have hNfix : (j.applyLoggedR S T σ).nodes
       = ((σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-          j.uposCands).reconcileKeyDR T j.dt j.on j.R j.e j.cands).nodes := by
+          j.uposCands j.scope).reconcileKeyDR T j.dt j.on j.R j.e j.cands).nodes := by
     unfold W3cJob.applyLoggedR
     rw [pushDelta_nodes]
     rfl
@@ -410,7 +410,7 @@ theorem untaintedShadow_applyLoggedR {S : Schema} {T : Store} {σ σ0 : GraphSta
     rw [hNfix]
     refine reconcileKeyDR_nodes_mono T j.dt j.on j.R j.e j.cands _ k ?_
     show k ∈ (σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-      j.uposCands).nodes
+      j.uposCands j.scope).nodes
     rw [reconcileResidueKeyR_nodes]
     exact hsh.nodesSub k hk
   · -- closed
@@ -1338,16 +1338,16 @@ theorem untaintedShadow_applyLoggedR_d {S : Schema} {T : Store} {σ σ0 : GraphS
     rw [pushDelta_edges] at hab
     unfold W3cJob.applyDR at hab
     exact reconcileStarsKeyDR_edge_sound T j.dt j.on j.R j.e (wildcardShapes S)
-      j.cands j.negCands j.uposCands σ a b hab
+      j.cands j.negCands j.uposCands j.scope σ a b hab
   have hEfix : (j.applyLoggedR S T σ).edges
       = ((σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-          j.uposCands).reconcileKeyDR T j.dt j.on j.R j.e j.cands).edges := by
+          j.uposCands j.scope).reconcileKeyDR T j.dt j.on j.R j.e j.cands).edges := by
     unfold W3cJob.applyLoggedR
     rw [pushDelta_edges]
     rfl
   have hNfix : (j.applyLoggedR S T σ).nodes
       = ((σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-          j.uposCands).reconcileKeyDR T j.dt j.on j.R j.e j.cands).nodes := by
+          j.uposCands j.scope).reconcileKeyDR T j.dt j.on j.R j.e j.cands).nodes := by
     unfold W3cJob.applyLoggedR
     rw [pushDelta_nodes]
     rfl
@@ -1392,7 +1392,7 @@ theorem untaintedShadow_applyLoggedR_d {S : Schema} {T : Store} {σ σ0 : GraphS
     rw [hNfix]
     refine reconcileKeyDR_nodes_mono T j.dt j.on j.R j.e j.cands _ k ?_
     show k ∈ (σ.reconcileResidueKeyR T j.dt j.on j.R j.e (wildcardShapes S) j.negCands
-      j.uposCands).nodes
+      j.uposCands j.scope).nodes
     rw [reconcileResidueKeyR_nodes]
     exact hsh.nodesSub k hk
   · -- closed
@@ -2440,7 +2440,7 @@ theorem applyLoggedR_other_key_fixed {S : Schema} {T : Store} {σ : GraphState}
   constructor
   · rw [hres]
     show (σ.reconcileStarsKeyDR T j.dt j.on j.R j.e (wildcardShapes S) j.cands
-      j.negCands j.uposCands).residue (objNode ⟨dt, on⟩ R) R = _
+      j.negCands j.uposCands j.scope).residue (objNode ⟨dt, on⟩ R) R = _
     exact reconcileStarsKeyDR_residue_other (fun h => hne_node h.1)
   · intro u
     rw [hedges]
@@ -2448,7 +2448,7 @@ theorem applyLoggedR_other_key_fixed {S : Schema} {T : Store} {σ : GraphState}
     · intro h
       unfold W3cJob.applyDR at h
       rcases reconcileStarsKeyDR_edge_sound T j.dt j.on j.R j.e (wildcardShapes S)
-        j.cands j.negCands j.uposCands σ u _ h with hold | ⟨c, _, _, h2⟩
+        j.cands j.negCands j.uposCands j.scope σ u _ h with hold | ⟨c, _, _, h2⟩
       · exact hold
       · exact absurd h2 hne_node
     · intro h
@@ -2985,13 +2985,12 @@ theorem reconcileJobsLR_outbox_mono (S : Schema) (T : Store) :
     rw [W3cJob.applyDR_outbox]
     exact hd
 
-/-- **Every job of a routed logged batch emits a row** at its own derived key, with
-    an id strictly above the pre-batch frontier — the introduction form dual to
-    `reconcileJobsLR_outbox_sound`. -/
-theorem reconcileJobsLR_emits (S : Schema) (T : Store) :
+/-- **Every job of a routed logged batch emits a row** at its own derived key, carrying
+    its own scope, with an id strictly above the pre-batch frontier. -/
+theorem reconcileJobsLR_emits_scoped (S : Schema) (T : Store) :
     ∀ (jobs : List W3cJob) (σ : GraphState), ∀ j ∈ jobs,
       ∃ d ∈ (reconcileJobsLR S T σ jobs).outbox,
-        d.node = objNode ⟨j.dt, j.on⟩ j.R ∧ d.relation = j.R ∧
+        d.node = objNode ⟨j.dt, j.on⟩ j.R ∧ d.relation = j.R ∧ d.scope = j.scope ∧
         max σ.maxOutboxId σ.watermark < d.id := by
   intro jobs
   induction jobs with
@@ -3004,7 +3003,7 @@ theorem reconcileJobsLR_emits (S : Schema) (T : Store) :
       rw [List.foldl_cons]
     rw [hfold]
     have hout1 : (j0.applyLoggedR S T σ).outbox
-        = ⟨σ.nextDeltaId, objNode ⟨j0.dt, j0.on⟩ j0.R, j0.R, false⟩ :: σ.outbox := by
+        = ⟨σ.nextDeltaId, objNode ⟨j0.dt, j0.on⟩ j0.R, j0.R, false, j0.scope⟩ :: σ.outbox := by
       unfold W3cJob.applyLoggedR
       rw [pushDelta_outbox, W3cJob.applyDR_outbox, W3cJob.applyDR_nextDeltaId]
     have hwm1 : (j0.applyLoggedR S T σ).watermark = σ.watermark := by
@@ -3015,16 +3014,26 @@ theorem reconcileJobsLR_emits (S : Schema) (T : Store) :
       rw [pushDelta_maxOutboxId, W3cJob.applyDR_nextDeltaId]
     have hnext : σ.nextDeltaId = max σ.maxOutboxId σ.watermark + 1 := rfl
     rcases List.mem_cons.mp hj with rfl | hjr
-    · refine ⟨⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false⟩, ?_, rfl, rfl, ?_⟩
+    · refine ⟨⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false, j.scope⟩, ?_, rfl, rfl, rfl, ?_⟩
       · refine reconcileJobsLR_outbox_mono S T rest _ _ ?_
         rw [hout1]
         exact List.mem_cons_self
       · show max σ.maxOutboxId σ.watermark < σ.nextDeltaId
         omega
-    · obtain ⟨d, hd, hn, hr, hgt⟩ := ih (j0.applyLoggedR S T σ) j hjr
-      refine ⟨d, hd, hn, hr, ?_⟩
+    · obtain ⟨d, hd, hn, hr, hs, hgt⟩ := ih (j0.applyLoggedR S T σ) j hjr
+      refine ⟨d, hd, hn, hr, hs, ?_⟩
       rw [hmax1, hwm1] at hgt
       omega
+
+/-- …the same without the scope — the introduction form dual to
+    `reconcileJobsLR_outbox_sound`. -/
+theorem reconcileJobsLR_emits (S : Schema) (T : Store) (jobs : List W3cJob)
+    (σ : GraphState) (j : W3cJob) (hj : j ∈ jobs) :
+    ∃ d ∈ (reconcileJobsLR S T σ jobs).outbox,
+      d.node = objNode ⟨j.dt, j.on⟩ j.R ∧ d.relation = j.R ∧
+      max σ.maxOutboxId σ.watermark < d.id := by
+  obtain ⟨d, hd, hn, hr, _, hgt⟩ := reconcileJobsLR_emits_scoped S T jobs σ j hj
+  exact ⟨d, hd, hn, hr, hgt⟩
 
 /-- **A round-1 pass at an operand key re-dirties its readers for round 2**: if some
     round-1 job targets `(dt, r', on)` and `(dt, R)`'s def reads `r'` as a computed
@@ -3160,9 +3169,11 @@ inductive ReachedByW3d2C : GraphState → Schema → Store → Prop where
           (σ.frontierMax σ.watermark), ∃ j ∈ jobs2, j.key = k)
       (hscope2 : ∀ j ∈ jobs2, j.key ∈ cascadeKeysAbove S (reconcileJobsLR S T σ jobs1)
           (σ.frontierMax σ.watermark))
-      (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCoverage S T σ j)
+      (hkeys1 : jobs1.Pairwise (fun j j' => j.key ≠ j'.key))
+      (hkeys2 : jobs2.Pairwise (fun j j' => j.key ≠ j'.key))
+      (hcovg1 : ∀ j ∈ jobs1, W3dJobOpsSettled S T σ j → W3dJobCovered S T σ j)
       (hcovg2 : ∀ j ∈ jobs2, W3dJobOpsSettled S T (reconcileJobsLR S T σ jobs1) j →
-          W3dJobCoverage S T (reconcileJobsLR S T σ jobs1) j)
+          W3dJobCovered S T (reconcileJobsLR S T σ jobs1) j)
       (hprev : ReachedByW3d2C σ S T) :
       ReachedByW3d2C (runCascade2 S T σ jobs1 jobs2) S T
 
@@ -3171,11 +3182,11 @@ inductive ReachedByW3d2C : GraphState → Schema → Store → Prop where
     lookup) so its `W3dJobOpsSettled` is exactly the key's baseline. -/
 theorem covg_of_opsSettled {S : Schema} {T : Store} {σ : GraphState}
     {jobs : List W3cJob} (hjv : ∀ j ∈ jobs, W3cJobValid S j)
-    (hcovg : ∀ j ∈ jobs, W3dJobOpsSettled S T σ j → W3dJobCoverage S T σ j)
+    (hcovg : ∀ j ∈ jobs, W3dJobOpsSettled S T σ j → W3dJobCovered S T σ j)
     {dt on R : String} {e : Expr} (hlk : S.lookup (dt, R) = some e)
     (hops : ∀ r' ∈ computedRefs e, isDerived S (dt, r') = true →
       SettledKey S T σ dt on r' ∧ CompleteKey S T σ dt on r') :
-    ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCoverage S T σ j := by
+    ∀ j ∈ jobs, j.keyMatch dt on R → W3dJobCovered S T σ j := by
   intro j hj hkm
   refine hcovg j hj ?_
   obtain ⟨h1, h2, h3⟩ := hkm
@@ -3198,7 +3209,7 @@ theorem reachedByW3d2C_toW3d2 {σ : GraphState} {S : Schema} {T : Store}
   | write t hadm _ ih => exact ReachedByW3d2.write t hadm ih
   | remove t hadm hdrain hSVT hBST hTST htermT _ ih =>
     exact ReachedByW3d2.remove t hadm hdrain hSVT hBST hTST htermT ih
-  | cascade jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2 hscope2 _ _ _ ih =>
+  | cascade jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2 hscope2 _ _ _ _ _ ih =>
     exact ReachedByW3d2.cascade jobs1 jobs2 hjv1 hjv2 hcover1 hscope1 hcover2
       hscope2 ih
 
@@ -3977,7 +3988,7 @@ private theorem mem_outbox_foldl_writeLoggedOne :
       have hstep : σ.writeLoggedOne a
           = ((σ.bridgePreLogged a).addEdge (subjNode a.subject)
               (objNode a.object a.relation)).pushDelta
-              (objNode a.object a.relation) a.relation true := by
+              (objNode a.object a.relation) a.relation true (some [subjNode a.subject]) := by
         unfold GraphState.writeLoggedOne; rw [if_pos h1']
       have hwm : (σ.writeLoggedOne a).watermark = σ.watermark := writeLoggedOne_watermark σ a
       have hfa' : FoldAdmitsBridged (σ.writeLoggedOne a) rest :=
@@ -3986,7 +3997,7 @@ private theorem mem_outbox_foldl_writeLoggedOne :
       rcases List.mem_cons.mp hu with rfl | hu'
       · refine ⟨⟨((σ.bridgePreLogged u).addEdge (subjNode u.subject)
             (objNode u.object u.relation)).nextDeltaId,
-            objNode u.object u.relation, u.relation, true⟩,
+            objNode u.object u.relation, u.relation, true, some [subjNode u.subject]⟩,
           ?_, rfl, rfl, ?_⟩
         · refine foldl_writeLoggedOne_outbox_mono rest (σ.writeLoggedOne u) _ ?_
           rw [hstep, pushDelta_outbox]
@@ -4004,7 +4015,7 @@ private theorem mem_outbox_foldl_writeLoggedOne :
 
 /-- The seed list sits inside its own leaf-routed closure (fuel is `|keys| + 1 ≥ 1`, and
     `rewriteClosureAuxL`'s successor arm is `cur ++ …`). -/
-private theorem mem_rewriteClosureL_of_mem_seeds {S : Schema} {seeds : List Tuple}
+theorem mem_rewriteClosureL_of_mem_seeds {S : Schema} {seeds : List Tuple}
     {u : Tuple} (h : u ∈ seeds) : u ∈ rewriteClosureL S seeds := by
   rw [mem_rewriteClosureL_iff]
   show u ∈ rewriteClosureAuxL S (S.keys.length + 1) seeds

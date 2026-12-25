@@ -558,7 +558,7 @@ GATE_HEARTBEAT_PID=$!
 #   SUM; see the MIN_TESTS_ALL comment and doc_counts.py::ratchet_floors for why ALL is
 #   derived rather than ratcheted on its own. Measured 2026-10-13: 1093 == live, zero
 #   headroom, so the ratchet changes nothing here on landing.
-MIN_CONF_ALL=1291
+MIN_CONF_ALL=1297
 
 # Minimum tests `tests/` must COLLECT. Measured 2026-07-27 with
 # `pytest tests/ -q --collect-only`: 728.
@@ -766,7 +766,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=6287
+MIN_TESTS_ALL=6758
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -820,15 +820,16 @@ MAX_TESTS_XFAILED=0
 # DSN tiles split the four between them, so no tile need ever have gone over it.
 MAX_TESTS_SKIPPED_ON_RDBMS=4
 
-# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 22 modules (raised by TK-344, TK-347, TK-318, TK-332):
-#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (903). MIN_TESTS_ALL
+# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 40 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353):
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1334). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (741). The rest are SQLite-only
-#                     skips, sqlite3-driver tests and tests that need no database.
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (919, by the green `postgres` CI job
+#                     on a9ecb46). The rest are SQLite-only skips, sqlite3-driver tests and
+#                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
-MIN_PG_ALL=903
-MIN_PG_ON_SERVER=741
+MIN_PG_ALL=1334
+MIN_PG_ON_SERVER=919
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
@@ -866,7 +867,7 @@ HEAVY_CONF="formal/conformance/test_conformance_remove.py"
 #   construction. A test moving from REST into HEAVY_CONF leaves REST's floor where it
 #   was, so the gate goes red: lower REST by hand if that move was intended.
 MIN_CONF_HEAVY=150
-MIN_CONF_REST=1141
+MIN_CONF_REST=1147
 
 # Machine-enforced tiling identity for the legacy split: the two floors must add up
 # to the whole-directory floor, so nobody can bump one and quietly leave a hole in

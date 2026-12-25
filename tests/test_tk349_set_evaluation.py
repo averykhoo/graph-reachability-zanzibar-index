@@ -6,7 +6,7 @@ equal verdicts, equal ``changed`` flags of every reconcile call, equal node, edg
 rows, equal outbox rows of the batch (all by name), answers equal to the oracle's, and the
 set context equal to ``_EvalContext`` on every live key, subject by subject and star by star.
 
-SABOTAGES. Eleven weakenings of the set are permanent in ``test_each_weakened_set_is_seen``, each with
+SABOTAGES. Twelve weakenings of the set are permanent in ``test_each_weakened_set_is_seen``, each with
 its literal verdict in ``VERDICTS``. Four more were run once, 2026-12-24, on SQLite, against
 ``test_no_statement_takes_more_ids_than_the_limit``: a read that sends only its FIRST piece.
 
@@ -15,6 +15,13 @@ its literal verdict in ``VERDICTS``. Four more were run once, 2026-12-24, on SQL
     _closure_rows      red: the set differs from one subject: (('doc', 'shared', 'd'), 'named')
     _residue_states    red: 0 stale ALLOW, 6 wrong deny
                        (GREEN with 9 parents, under the limit of 12: hence the 15)
+
+Run once in the source, 2026-12-25, SQLite, this whole file: the last line of ``_SetContext._member`` as
+``any(shape in stars for stars, _ in ops.starred) and any(s_id not in neg for _, neg in ops.starred)``.
+1 failed, 43 passed; only the witness "a user blocked in one folder, the other open to bots only" sees it:
+
+    AssertionError: assert ('1 stale ALL...g deny', None) == (None, 'ok')
+      At index 0 diff: '1 stale ALLOW, 0 wrong deny' != None
 """
 
 from collections import Counter
@@ -100,6 +107,25 @@ OPEN_GRID = [('...', 'user', u, r, 'doc', 'd') for u in ('a', 'b', 'c', '*')
              for r in ('viewer', 'only')]
 
 
+# One folder open to every user but some, the other to every bot: the star of one operand and
+# the exceptions of the other must not be put together, or a blocked user gets in.
+TWO_KINDS_OF_STAR = '''model
+  schema 1.1
+type user
+type bot
+type folder
+  relations
+    define blocked: [user, bot]
+    define viewer: [user:*, bot:*] but not blocked
+type doc
+  relations
+    define parent: [folder]
+    define hidden: [user]
+    define viewer: viewer from parent but not hidden
+'''
+KINDS_GRID = [('...', t, u, 'viewer', 'doc', 'd') for t in ('user', 'bot') for u in ('a', 'b', '*')]
+
+
 def _step(new, old, ops, grid):
     """Run one batch through both worlds; what differs, or None, and the verdict."""
     verdicts, sent, flags = [], [], []
@@ -151,7 +177,12 @@ WITNESSES = {**{name: case[:2] for name, case in CASES.items()},
                  [IN_F, ('...', 'folder', 'g', 'parent', 'doc', 'd'), bare('a', 'base', 'doc:d'),
                   bare('*', 'viewer', 'folder:f'), bare('*', 'viewer', 'folder:g')],
                  adds(bare('a', 'blocked', 'folder:f'), bare('b', 'blocked', 'folder:f')),
-                 TWO_OPEN_FOLDERS, OPEN_GRID)}
+                 TWO_OPEN_FOLDERS, OPEN_GRID),
+             'a user blocked in one folder, the other open to bots only': (
+                 [IN_F, ('...', 'folder', 'g', 'parent', 'doc', 'd'),
+                  bare('*', 'viewer', 'folder:f'), ('...', 'bot', '*', 'viewer', 'folder', 'g')],
+                 adds(bare('a', 'blocked', 'folder:f')),
+                 TWO_KINDS_OF_STAR, KINDS_GRID)}
 
 
 def _witness(name):
@@ -281,6 +312,19 @@ def pool_the_exceptions(proc, monkeypatch):
     monkeypatch.setattr(_SetContext, '_member', member)
 
 
+def part_the_stars_from_the_exceptions(proc, monkeypatch):
+    """``any(shape in stars ...) and any(s_id not in neg ...)``: the star of one operand, and
+    not being an exception of ANOTHER, let a person in. The other way round of pooling."""
+    real = _SetContext._member
+
+    def member(self, ops, s):
+        weak = copy(ops)
+        every = frozenset().union(*(stars for stars, _ in ops.starred))
+        weak.starred = [(every, neg) for _, neg in ops.starred]
+        return real(self, weak, s)
+    monkeypatch.setattr(_SetContext, '_member', member)
+
+
 def read_the_first_key_only(proc, monkeypatch):
     real = processor._Operands
     monkeypatch.setattr(processor, '_Operands', lambda keys, stars=(): real(list(keys)[:1], stars))
@@ -292,6 +336,7 @@ SABOTAGES = {
     "an operand's exceptions are ignored": _members(
         lambda ops, s: setattr(ops, 'starred', [(stars, frozenset()) for stars, _ in ops.starred])),
     'the exceptions of one operand count for all': pool_the_exceptions,
+    'the star of one operand undoes the exception of another': part_the_stars_from_the_exceptions,
     "an operand's stars are ignored": _members(lambda ops, s: setattr(ops, 'starred', [])),
     'a userset is looked up in the edges': _members(lambda ops, s: setattr(ops, 'upos', ops.edges)),
     'only the first parent of a leaf is read': read_the_first_key_only,
@@ -313,6 +358,9 @@ VERDICTS = {
         ('two of everyone are blocked', '6 stale ALLOW, 0 wrong deny'),
     'the exceptions of one operand count for all':
         ('one of two open folders blocks a person', '1 stale ALLOW, 1 wrong deny'),
+    'the star of one operand undoes the exception of another':
+        ('a user blocked in one folder, the other open to bots only',
+         '1 stale ALLOW, 0 wrong deny'),
     "an operand's stars are ignored":
         ('one of everyone is unblocked', '0 stale ALLOW, 3 wrong deny'),
     'a userset is looked up in the edges':

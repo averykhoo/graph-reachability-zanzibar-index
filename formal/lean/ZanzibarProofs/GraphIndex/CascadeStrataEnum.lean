@@ -240,7 +240,8 @@ def enum2Base (σ : GraphState) (dt on : String) (e : Expr) : List SubjectRef :=
     adds (pre-flip control, 16.4 s at the fifth), and 4, 26, 92, 408, 2026 (176.8 s,
     past the harness's 120 s zcli timeout) after leg 7's write-path flip doubled the
     base — with the round's key list already deduplicated (`cascadeKeysAbove`). With
-    the set the growth is at most +1 per reconcile of the key. -/
+    the set the growth is at most +1 per reconcile of the key, and since `TK-349` only for the
+    subjects in the job's scope. -/
 def enumJob2 (σ : GraphState) (dt on R : String) (e : Expr) : W3cJob :=
   { dt := dt, on := on, R := R, e := e,
     cands := ((enum2Base σ dt on e).filter (fun u => u.predicate == BARE)

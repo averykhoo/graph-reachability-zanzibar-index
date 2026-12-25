@@ -4,7 +4,9 @@ Every permission question can be answered in one of two ways: work out the answe
 someone asks, or work it out in advance, every time the data changes, so that asking is
 just reading. This library does both. It has two evaluation backends that give the same
 answers and spend their effort in opposite places, and a {py:class}`zanzibar.Store` uses
-them together. This page explains why.
+them together. This page explains why. Since 0.1.4 there is
+also [a second kind of store](#a-store-without-the-graph-index), for data on which the graph index
+would cost too much.
 
 ## Two places to do the work
 
@@ -169,6 +171,28 @@ print(store.check("user:alice", "viewer", "doc:1"))  # -> True
 store.remove_tuple("user:alice", "viewer", "doc:1")  # undo it explicitly
 print(store.check("user:alice", "viewer", "doc:1"))  # -> False
 ```
+
+## A store without the graph index
+
+The set engine makes writes cheap, but it holds every tuple in the memory of every process. The
+graph index needs no such memory, but one write to it can touch millions of rows. A
+{py:class}`zanzibar.store.bitmap.BitmapStore` avoids both. It has the set engine's cost model,
+and it keeps its bitmaps in the database.
+
+- **A write** stores the tuple, its log row and the few bitmaps it changes, in one transaction.
+  The number of rows does not depend on how many people the write reaches. Each bitmap it changes
+  is read and written whole, so adding a member to a very large group costs more than to a small
+  one.
+- **A read** fetches the bitmaps that the question needs, and evaluates the schema over them, in
+  one snapshot of the database. That is slower than reading one row of the graph index.
+- **The tuples and the tuple log are still the source of truth.** The bitmaps are derived from
+  them and can be built again.
+
+It writes, checks and looks up with the same calls as a `Store` and gives the same answers. It has no
+`adopt`, `index_stalled` or `stall_error`. The two can also share one store id: the `Store` then does
+the writing and the `BitmapStore` follows its log.
+[Keep permissions as bitmaps in the database](../how-to/bitmap-store.md) says how to choose and
+how to use it.
 
 ## Seeing both answer
 

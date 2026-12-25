@@ -1,4 +1,5 @@
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,15 @@ def pytest_configure(config: pytest.Config) -> None:
 if not (os.environ.get('ZANZIBAR_TEST_DSN')
         or os.environ.get('ZANZIBAR_PG_REQUIRED', '') not in ('', '0', 'false', 'False')):
     collect_ignore = ['test_postgres_ha.py']
+
+
+@pytest.fixture(autouse=True)
+def _no_benchmark_watchdog_left_running():
+    """A benchmark ``Watchdog`` that outlives its test kills this process at its deadline with
+    ``os._exit(3)``: no failed test, no message (gate run 51650215457, 2026-12-24)."""
+    yield
+    left = [t for t in threading.enumerate() if type(t).__name__ == 'Watchdog']
+    assert not left, f'the test left a benchmark watchdog running: {left}'
 
 
 @pytest.fixture(scope="session")

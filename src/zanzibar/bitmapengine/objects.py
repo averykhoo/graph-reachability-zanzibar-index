@@ -3,8 +3,10 @@ The object-bound, set-at-a-time evaluator: ``check``, ``check_many`` and "who ca
 
 One read fixes an OBJECT KEY ``(T, o, r)``: relation ``r`` on object ``o`` of type ``T``. Its
 CONE is every object key its answer depends on: other relations of ``o``, the usersets stored
-on it, its parents, and so on. The cone is walked breadth first, with one query per relation
-and level (``zanzibar_bm_obj`` rows of the whole frontier, plus the row of ``T:*``), then
+on it, its parents, and so on. The cone is walked breadth first from object to object. A step
+reads everything its objects need (their ``zanzibar_bm_obj`` rows, plus those of ``T:*``) in one
+statement, or a few when they are many; and when the objects are in a tree (the parents of a
+page), the next step reads all that is above them at once, however deep. Then the cone is
 evaluated component by component, dependencies first; a component that is a cycle in the data
 is iterated from empty until nothing changes. Recursion through ``but not`` is refused at
 parse, so that is the least fixpoint.
@@ -38,6 +40,7 @@ that ``zanzibar.store.source.snapshot_read`` yields.
 # Provenance: TK-332, docs/tk332-finish-plan-2026-12-23.md D8 (the shape its probe P1 ran), with
 # the listed / all-but-listed form in place of the probe's bitmap over the known ordinals. The
 # pointwise rule each leaf transposes is tests/oracle.py::Oracle.check. ``disagreements`` is BI3.
+# One statement per step, and what was tried and left out: docs/roaring-faster-check-2026-12-24.md.
 
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ from zanzibar.schema import TTU, Computed, Direct, Exclusion, Intersection, Unio
 from . import evaluator as ev_mod
 from .evaluator import Evaluation, Plan, RelKey, components
 from .models import STAR, VIRTUAL
-from .storage import OBJ, BitmapView, Row
+from .storage import OBJ, Arm, BitmapView, Row, Shapes
 
 Key = tuple[str, int, str]                  # (type, ordinal, relation)
 Shape = tuple[str, str]                     # (type, predicate); '...' for a bare entity
@@ -61,6 +64,11 @@ class Part(NamedTuple):
     star: bool
     ids: Any                                # a FrozSet of ordinals
 
+
+# What is wanted of more objects than this is not put in one statement with anything else:
+# PostgreSQL runs a large UNION ALL with parallel workers, and starting them takes longer than
+# the read.
+_FEW = 50
 
 Members = dict[Shape, Part]                 # a shape with no member is absent
 
@@ -167,6 +175,7 @@ class Cone:
         self._merged: dict[Key, dict[Shape, Row]] = {}
         self._instances: dict[str, list[int]] = {}
         self._size: dict[str, int] = {}
+        self._tops: set[tuple[str, tuple[str, ...]]] = set()
 
     # -- rows ------------------------------------------------------------ #
 
@@ -177,13 +186,16 @@ class Cone:
             got = self._instances[t] = sorted(self.view.population(t))
         return got
 
-    def _fetch(self, frontier: Iterable[Key]) -> None:
-        """The rows the keys read, and those of ``T:*``: one query per relation (more when over
-        500 objects are asked), or one range scan when that is a good part of the type."""
+    def _fetch(self, keys: Iterable[Key]) -> None:
+        """The rows the keys read, and those of ``T:*``. One statement for everything, except
+        what is wanted of more than ``_FEW`` objects: that is one of its own (several over 500
+        objects), or a range scan of the relation when it is a good part of the type."""
         need: dict[RelKey, set[int]] = {}
-        for t, o, rel in frontier:
+        for t, o, rel in keys:
             for read in self.plan.reads[(t, rel)]:
                 need.setdefault((t, read), {STAR}).add(o)
+        # relations of a type that are wanted of the same objects go together
+        arms: dict[tuple[str, tuple[int, ...]], list[str]] = {}
         for fam, ordinals in need.items():
             have = self._rows.setdefault(fam, {})
             if fam in self._scanned:
@@ -191,16 +203,44 @@ class Cone:
             missing = sorted(i for i in ordinals if i not in have and i != VIRTUAL)
             if not missing:
                 continue
-            fixed = {'obj_type': fam[0], 'relation': fam[1]}
-            if self._is_scan(fam[0], len(missing)):
-                got = self.view._scan(OBJ, fixed)
-                self._scanned.add(fam)
-            else:
-                got = self.view._scan(OBJ, fixed, 'obj_ord', missing)
             for i in missing:
                 have[i] = {}
-            for (o, u, p), row in got.items():
-                have.setdefault(o, {})[(u, p)] = row
+            if self._is_scan(fam[0], len(missing)):
+                self._scanned.add(fam)
+                for (o, u, p), row in self.view._scan(
+                        OBJ, {'obj_type': fam[0], 'relation': fam[1]}).items():
+                    have.setdefault(o, {})[(u, p)] = row
+            else:
+                arms.setdefault((fam[0], tuple(missing)), []).append(fam[1])
+        few: list[Arm] = []
+        for (t, wanted), relations in arms.items():
+            arm = (t, relations, wanted)
+            if len(wanted) > _FEW:
+                self._take(self.view.obj_many([arm]))
+            else:
+                few.append(arm)
+        self._take(self.view.obj_many(few))
+
+    def _take(self, got: dict[tuple[str, str, int], Shapes]) -> None:
+        for (t, relation, o), shapes in got.items():
+            self._rows[(t, relation)][o] = shapes
+
+    def _ahead(self, frontier: Iterable[Key]) -> Iterator[Key]:
+        """What the keys will ask of the objects above them in a tree of their own type, so that
+        a deep tree is read in one step. It changes only WHEN rows are read: an answer still goes
+        from parent to parent, by the rows, and what this did not foresee is read later."""
+        for (t, rel), (tuplesets, targets) in self.plan.climbs.items():
+            if (t, tuplesets[0]) in self._scanned:
+                continue
+            have = self._rows.get((t, tuplesets[0]), {})
+            start = [o for of, o, r in frontier
+                     if (of, r) == (t, rel) and o not in have and o != VIRTUAL]
+            if start and (t, tuplesets) not in self._tops:
+                above = self.view.ancestors(t, tuplesets, start)
+                if not above:
+                    self._tops.add((t, tuplesets))      # not worth asking again in this read
+                yield from ((t, o, r) for target in targets
+                            for r in self.plan.same_object[(t, target)] for o in above)
 
     def _is_scan(self, t: str, wanted: int) -> bool:
         if wanted < ev_mod._SCAN_MIN:
@@ -265,17 +305,28 @@ class Cone:
         """Walk everything ``roots`` depend on. With ``hit``: stop, and say True, as soon as a
         key's own rows let that subject in; right only where nothing can take it away again."""
         frontier = [k for k in dict.fromkeys(roots) if k not in self.deps]
+        ahead: list[Key] = []                   # nothing at first: many objects have no parent
         while frontier:
-            self._fetch(frontier)
+            # with what they take in by name, so that one object is read once
+            layer = [k for k in dict.fromkeys(
+                (t, o, r) for t, o, rel in frontier for r in self.plan.same_object[(t, rel)])
+                if k not in self.deps]
+            self._fetch([*layer, *ahead])
             if hit is not None and any(
                     hit.own(k) or any(self.granted(hit, leaf, k))
-                    for k in frontier for leaf in self.plan.leaves[(k[0], k[2])]):
+                    for k in layer for leaf in self.plan.leaves[(k[0], k[2])]):
                 return True
             found: dict[Key, None] = {}
-            for key in frontier:
+            for key in layer:
                 self.deps[key] = got = tuple(dict.fromkeys(self._reads(key)))
                 found.update(dict.fromkeys(got))
             frontier = [k for k in found if k not in self.deps]
+            ahead = list(self._ahead(frontier))
+            if hit is None:
+                # Walked now, so that what THEY name is read together too. One that is in fact not
+                # above a root does no harm: ``evaluate`` starts at the roots. A ``hit`` on one
+                # would, so there only the rows are read ahead.
+                frontier = list(dict.fromkeys([*frontier, *(k for k in ahead if k not in self.deps)]))
         return False
 
     def _reads(self, key: Key) -> Iterator[Key]:
@@ -351,8 +402,7 @@ class ObjectEvaluator:
         for _p, st, sn, _r, ot, on in requests:
             names.setdefault(st, set()).add(sn)
             names.setdefault(ot, set()).add(on)
-        known = {(t, n): o for t, of_type in names.items()
-                 for n, o in self.view.ordinals(t, of_type - {'*'}).items()}
+        known = self.view.ordinals_of({t: of_type - {'*'} for t, of_type in names.items()})
 
         roots: list[Key] = []
         subjects: dict[_SubjectKey, list[int]] = {}

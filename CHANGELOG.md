@@ -6,36 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
-## [Unreleased]
-
-### Upgrading
-
-**On PostgreSQL there is one optional step.** Without it a database made by an earlier version works as
-before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
-node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
-`userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
-
-### Changed
-- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
-  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
-  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones.
-- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
-  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
-  same. A write that commits during such a lookup now makes it start again (twice at most, then it reads as before).
-
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
 first: for some stores, installing 0.1.4 is not enough.
 
-This release also refuses, on a standalone `SetEngine`, a few schemas it used to accept, and
-warns about more schemas. Both are under "Changed".
+This release also adds a second kind of store, `BitmapStore`, which keeps compressed bitmaps in the
+database instead of a graph index (under "Added"). **An existing database needs new tables**: run
+`create_all` once after you upgrade (under "Upgrading", 4). And a standalone `SetEngine` now refuses
+a few schemas it used to accept, and more schemas get a warning; both are under "Changed".
 
 ### Upgrading
 
-There are three groups of users with something to repair. If you are in none, you only need to
-upgrade. All three bugs were run and confirmed in every release from 0.1.0 to 0.1.3. The 0.0.x
-releases were not run: treat them as affected.
+There are three groups of users with something to repair: 1, 2 and 3. If you are in none, you only
+need to upgrade, with the steps under 4 and 5; 6 is optional. All three bugs were run and confirmed in every release
+from 0.1.0 to 0.1.3. The 0.0.x releases were not run: treat them as affected.
 
 **1. An index was written or built through a session with autoflush off.** That is
 `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
@@ -58,14 +43,15 @@ repair an index that is already wrong. Rebuild it:
 
 1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
    them. A process still on an older version can damage the index again.
-2. Rebuild the index of each store. The call commits by itself. If it raises, the cause is in the
-   message; fix it and run it again:
+2. Create the new tables (see 4), then rebuild the index of each store. The call commits by itself.
+   If it raises, the cause is in the message; fix it and run it again:
 
    ```python
-   from sqlmodel import Session, create_engine
+   from sqlmodel import Session, SQLModel, create_engine
    from zanzibar.store import rebuild_index
 
    engine = create_engine(DATABASE_URL)   # your database, WITHOUT isolation_level="AUTOCOMMIT"
+   SQLModel.metadata.create_all(engine)   # adds the tables that are new in 0.1.4
    with Session(engine) as session:       # a new session, with nothing pending
        rebuild_index(session, "my-app")   # your store id
    ```
@@ -137,6 +123,45 @@ open transaction, and what happened next decides what is wrong now:
 - **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
   that was right.
 
+**4. Everybody with an existing database: run `create_all` once.** 0.1.4 has two new tables for every
+store, `zanzibar_index_entity` and `zanzibar_index_generation`. Without them a `Store` does not open:
+it raises `TablesNotCreated`, which names them. `SQLModel.metadata.create_all(engine)`, after
+`import zanzibar.store`, creates only the missing tables and changes no other.
+
+- The first `Store` that opens on a store with an index then gives every name in the index a number,
+  once.
+- A process on 0.1.3 that still writes adds names without a number. `lookup_bitmap` lists them in
+  `unmapped`, or raises `ValueError` if it would have to exclude one. The next time a `Store` of 0.1.4
+  opens, they get one.
+- If you drive a `WildcardIndex` without a `Store`, nothing does this for you. Call `open_id_map(widx.idx)`
+  from `zanzibar.graphindex.id_map` once and commit, for a new index too, before you use
+  `lookup_bitmap` or `lookup_reverse_bitmap` without `ids=`. Until then they raise `ValueError` ("has no
+  id map"). An index that `build_index` or `rebuild_index` of 0.1.4 made already has its numbers.
+- Four more tables, `zanzibar_bm_store`, `zanzibar_bm_entity`, `zanzibar_bm_subj` and
+  `zanzibar_bm_obj`, belong to `BitmapStore`. They exist only if you import `zanzibar.store.bitmap`
+  before `create_all`. Nothing else needs them.
+
+**5. Only if code of yours follows the change outbox** (`outbox_rows`, `drain_deltas`, or your own SQL
+on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row with the action
+`SNAPSHOT`, not one row for each pair. That is so with the default `bulk=True`. With `bulk=False`, and
+for a schema where a relation using `and` / `but not` is recursive, they still write a row for each
+pair. A `SNAPSHOT` row then comes before those rows if the build replaces an index or the outbox
+already has rows, and a first build writes none.
+
+- Upgrade every process that reads, prunes or writes the outbox before you use 0.1.4 to build an
+  index. An older version does not know the row. Its `drain_deltas` returns it as an ordinary change,
+  its `prune_outbox` can delete it, and its `full` paranoia refuses every write on such a store.
+- Then take one new copy of the index, and read on from there. A rebuild done by an older version left
+  no mark, so nothing can tell you that your copy missed it.
+- Your own SQL must treat a `SNAPSHOT` row as "everything before this is void: take a new copy". If it
+  skips the row, it keeps permissions that were revoked. How to take a copy:
+  [Follow the outbox yourself](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/prune-outbox.html#follow-the-outbox-yourself).
+
+**6. Optional, on PostgreSQL only: faster removals.** Without this step a database made by an earlier version works as
+before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
+node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
+`userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
+
 ### Fixed
 - **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
   SQLite, below. An interrupt still reaches
@@ -178,8 +203,33 @@ open transaction, and what happened next decides what is wrong now:
   rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
 - `SetEngine.remove_tuple` and `TupleSource.remove` on a session with autoflush off no longer raise
   `UnmappedInstanceError` for a tuple added in the same transaction.
+- On PostgreSQL, opening a `Store` for the first time while `build_index` or `Store.adopt` runs on the
+  same id no longer ends in a deadlock, and several first opens at the same moment all succeed.
 
 ### Changed
+- **A build of the index in one step writes one outbox row** (Upgrading, 5). Building an index of
+  182,030 pairs used to leave an outbox of 26.7 MB on PostgreSQL and 15.6 MB on SQLite; it is now
+  49 KB and 8 KB. `outbox_rows` and `drain_deltas` raise the new `SnapshotRequired` when a build lies
+  after the position they read from, and `DeltaProcessor.run_cascade(0)` does so on every store that
+  was built this way. `prune_outbox` keeps the newest `SNAPSHOT` row.
+- **Writes on a schema with `and` / `but not` do less work.** A change is worked out again only for the
+  people it can affect, not for everyone on each object it reaches; they are evaluated together, and the
+  index rows one object gains or loses are written together. Same answers and same index rows.
+- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
+  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
+  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
+  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
+- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
+  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
+  same. A write that commits during such a lookup makes it start again, twice at most. The third attempt is not checked:
+  if writes commit during all three, the answer can mix their moments and list someone who never had access. In earlier versions
+  writes during the one attempt were enough. See "When writes land during a lookup" in `userdocs/how-to/query-access.md`.
+- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
+  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
+  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
+  (Upgrading, 6).
+- `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
+  failing when one of them writes meanwhile.
 - **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A
   wildcard feature that reaches a relation using `and` / `but not` now raises
   `UnsupportedByGraphIndex` when the engine is built. The features are a `[group:*#member]`
@@ -212,6 +262,42 @@ open transaction, and what happened next decides what is wrong now:
   folders; its answers are unchanged.
 
 ### Added
+- **`BitmapStore`, a store without a graph index** (`from zanzibar.store.bitmap import BitmapStore`). It
+  writes, checks and looks up with the same calls as a `Store` and gives the same answers. `Store.adopt`
+  (use `build_bitmap_view`), `index_stalled` and `stall_error` are missing. It keeps your tuples as compressed bitmaps
+  (roaring bitmaps) in the database, and works each answer out from them.
+  - *How to choose.* The graph index makes a check a few indexed reads, but one write can change
+    millions of rows. A `BitmapStore` write is a few row updates, however many people it reaches, and
+    its check costs more. Take it when many people can see many objects, when groups or folders are
+    large, or when writes are frequent. Take `Store` when your data is small enough that writes to it
+    stay fast. A `BitmapStore` holds no tuples in memory, and needs no worker.
+  - *Measured, not promised*, 2026-12-24, on a shared 4-core cloud machine with PostgreSQL 16 on the
+    same machine, generated data of 3.1 to 3.7 million tuples, and the store object kept open. Median
+    of one check: on a Jira-like schema 2.7 ms on PostgreSQL and 1.4 ms on SQLite; for a wiki page 14
+    levels down 5.3 ms and 3.1 ms. A new store object for every check adds about 5 ms on PostgreSQL, so
+    keep one open. Writes have not been timed at that size.
+  - `build_bitmap_view` builds the bitmaps for a store that already has tuples. `rebuild()` makes
+    lookups cheaper after many writes, `verify()` compares the bitmaps with the tuples, and
+    `lookup_page` lists names a page at a time. After a rebuild, an old page cursor raises the new
+    `StaleCursor`.
+  - Both kinds of store can share one id. The `Store` must then do the writing: a `BitmapStore` refuses
+    with the new `GraphIndexOwnsWrites`. To add a graph index to a store of bitmaps, run `build_index`
+    first and open the `Store` after it. A `Store` opened earlier denies everybody until its
+    `catch_up()` or its next write.
+  - The formal proofs do not cover it. It is tested against both other backends and the independent
+    reference. It gives the same `UnprovenExtensionWarning`.
+  - How to use it: [Keep permissions as bitmaps in the database](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/bitmap-store.html).
+- **`lookup_bitmap` and `lookup_reverse_bitmap`** on `Store` and `BitmapStore`: the whole answer of a
+  lookup as one compressed set of numbers, a `BitmapLookup`. `join_allowed` turns it into a SQL
+  condition, so your own query can sort, count and page over only the rows a user may see. The numbers
+  come from a map in the database, or are your own ids if you pass `ids=BitmapIds(...)`;
+  `allowed_ids_clause` is the condition for those. All four names are exported from `zanzibar`.
+  `SetEngine` has the two methods too, and there `ids=` is required.
+  - `unmapped` lists allowed names that have no number. **A filter that ignores it leaves their rows
+    out, without an error.**
+  - The answer is a snapshot. Run `check_many` on the rows you are about to show.
+  - A rebuild gives every name a new number. An old answer then matches no row in `join_allowed`. Do
+    not store the numbers.
 - **Recursion through `and`, and through the kept side of `but not`, is accepted**, by `Store`,
   `build_index` and `parse_openfga_schema`. Both `define member: [user, group#member] but not banned`
   and `define viewer: ([user] or viewer from parent) but not blocked` used to raise

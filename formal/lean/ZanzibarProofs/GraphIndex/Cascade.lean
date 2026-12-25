@@ -152,28 +152,29 @@ def GraphState.nextDeltaId (σ : GraphState) : Nat :=
     provenance (Python LeafFamily vs DerivedFamily, see `Delta`): reconcile emissions
     default to `false`; raw leaf-routed writes/removes pass `true`. Only `affectedKeys`
     reads it, so every other observation is `leaf`-agnostic (the simp lemmas quantify
-    over it). -/
+    over it). `scope` is the row's `Delta.scope`; its default, everyone, is the safe one,
+    and only `CascadeStrata.lean::GraphState.roundScope` reads it. -/
 def GraphState.pushDelta (σ : GraphState) (k : NodeKey) (r : String)
-    (leaf : Bool := false) : GraphState :=
-  { σ with outbox := ⟨σ.nextDeltaId, k, r, leaf⟩ :: σ.outbox }
+    (leaf : Bool := false) (scope : Scope := none) : GraphState :=
+  { σ with outbox := ⟨σ.nextDeltaId, k, r, leaf, scope⟩ :: σ.outbox }
 
-@[simp] theorem pushDelta_schema (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).schema = σ.schema := rfl
-@[simp] theorem pushDelta_edges (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).edges = σ.edges := rfl
-@[simp] theorem pushDelta_nodes (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).nodes = σ.nodes := rfl
-@[simp] theorem pushDelta_residue (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).residue = σ.residue := rfl
-@[simp] theorem pushDelta_watermark (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).watermark = σ.watermark := rfl
-@[simp] theorem pushDelta_outbox (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).outbox = ⟨σ.nextDeltaId, k, r, b⟩ :: σ.outbox := rfl
+@[simp] theorem pushDelta_schema (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).schema = σ.schema := rfl
+@[simp] theorem pushDelta_edges (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).edges = σ.edges := rfl
+@[simp] theorem pushDelta_nodes (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).nodes = σ.nodes := rfl
+@[simp] theorem pushDelta_residue (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).residue = σ.residue := rfl
+@[simp] theorem pushDelta_watermark (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).watermark = σ.watermark := rfl
+@[simp] theorem pushDelta_outbox (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).outbox = ⟨σ.nextDeltaId, k, r, b, sc⟩ :: σ.outbox := rfl
 
 /-- Pushing a row moves `maxOutboxId` to exactly the fresh id. -/
-theorem pushDelta_maxOutboxId (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) :
-    (σ.pushDelta k r b).maxOutboxId = σ.nextDeltaId := by
-  show (⟨σ.nextDeltaId, k, r, b⟩ :: σ.outbox).foldl (fun m d => max m d.id) 0
+theorem pushDelta_maxOutboxId (σ : GraphState) (k : NodeKey) (r : String) (b : Bool) (sc : Scope) :
+    (σ.pushDelta k r b sc).maxOutboxId = σ.nextDeltaId := by
+  show (⟨σ.nextDeltaId, k, r, b, sc⟩ :: σ.outbox).foldl (fun m d => max m d.id) 0
     = σ.nextDeltaId
   rw [List.foldl_cons, foldl_max_comm]
   show max (max 0 σ.nextDeltaId) σ.maxOutboxId = σ.nextDeltaId
@@ -216,7 +217,7 @@ nothing measured here forbids it. -/
     `add_edge_by_id`, which that call never reaches). -/
 def GraphState.ensureInBridgesLogged (σ : GraphState) (c : NodeKey) : GraphState :=
   if (σ.ensureInBridges c).edges = σ.edges then σ.ensureInBridges c
-  else (σ.ensureInBridges c).pushDelta (wAnyNode (c.type, c.pred)) c.pred true
+  else (σ.ensureInBridges c).pushDelta (wAnyNode (c.type, c.pred)) c.pred true (some [c])
 
 /-- **Is `c` now nothing but its own in-bridge?** The guard of
     `src/zanzibar/graphindex/wildcard.py::WildcardIndex._maybe_remove_bridges` (`:363-386`) — "implicit and
@@ -255,7 +256,7 @@ def GraphState.releaseInBridges (σ : GraphState) (c : NodeKey) : GraphState :=
     uses, so a bridge that comes and goes leaves a balanced pair of rows. -/
 def GraphState.releaseInBridgesLogged (σ : GraphState) (c : NodeKey) : GraphState :=
   if (σ.releaseInBridges c).edges = σ.edges then σ.releaseInBridges c
-  else (σ.releaseInBridges c).pushDelta (wAnyNode (c.type, c.pred)) c.pred true
+  else (σ.releaseInBridges c).pushDelta (wAnyNode (c.type, c.pred)) c.pred true (some [c])
 
 /-! ### ★ Red-to-green witnesses for the bridge legs (`P6` step 2)
 
@@ -306,7 +307,7 @@ def logged2 : GraphState := logged1.ensureInBridgesLogged c0
 /-- **NON-VACUITY**: the leg FIRES — one row, at the bridge TARGET, carrying the concrete's
     predicate and the leaf flag `writeLoggedOne` uses. Pin the whole row, not its length:
     a row at the wrong key would keep a length pin green. -/
-theorem logged_emits : logged1.outbox = [⟨1, w0, "viewer", true⟩] := by decide
+theorem logged_emits : logged1.outbox = [⟨1, w0, "viewer", true, some [c0]⟩] := by decide
 
 /-- ★ **The presence guard, observed through the OUTBOX**: a redundant call is not a flip,
     so it emits nothing. Reds if the guard in `UsStarWrite.lean::ensureInBridges` is
@@ -342,7 +343,7 @@ theorem release_arms_differ : bridgedOnly.edges ≠ stillLive.edges := by decide
 /-- The logged release emits exactly one row when it fires, at the same key the write side
     uses — so a bridge that comes and goes leaves a balanced pair. -/
 theorem release_logged_emits :
-    (bridgedOnly.releaseInBridgesLogged c0).outbox = [⟨1, w0, "viewer", true⟩] := by decide
+    (bridgedOnly.releaseInBridgesLogged c0).outbox = [⟨1, w0, "viewer", true, some [c0]⟩] := by decide
 
 /-- **ATTRIBUTION**: and nothing at all when it declines. -/
 theorem release_logged_silent_when_declined :
@@ -533,6 +534,7 @@ def GraphState.writeLoggedOne (σ : GraphState) (t : Tuple) : GraphState :=
   if (σ.bridgePreLogged t).admitEdge (subjNode t.subject) (objNode t.object t.relation)
   then ((σ.bridgePreLogged t).addEdge (subjNode t.subject)
     (objNode t.object t.relation)).pushDelta (objNode t.object t.relation) t.relation true
+      (some [subjNode t.subject])
   else σ
 
 /-- **The logged rule-routed write**: the LEAF-ROUTED fold with a delta row per accepted
@@ -697,6 +699,7 @@ theorem writeBridgedOne_logged_evalEq {σ' σ : GraphState} (h : EvalEq σ' σ) 
       (if (σ'.bridgePreLogged t).admitEdge (subjNode t.subject) (objNode t.object t.relation)
         then ((σ'.bridgePreLogged t).addEdge (subjNode t.subject)
           (objNode t.object t.relation)).pushDelta (objNode t.object t.relation) t.relation true
+      (some [subjNode t.subject])
         else σ')
       (σ.writeBridgedOne t) := by
   have hp := bridgePreLogged_evalEq h t
@@ -848,12 +851,12 @@ theorem ensureInBridgesLogged_edge_delta (σ : GraphState) (c : NodeKey) :
   · rcases ensureInBridges_edges_mem hab with hold | ⟨heq, _⟩
     · exact Or.inl hold
     · have hob : (σ.ensureInBridgesLogged c).outbox
-          = ⟨(σ.ensureInBridges c).nextDeltaId, wAnyNode (c.type, c.pred), c.pred, true⟩
+          = ⟨(σ.ensureInBridges c).nextDeltaId, wAnyNode (c.type, c.pred), c.pred, true, some [c]⟩
             :: (σ.ensureInBridges c).outbox := by
         unfold GraphState.ensureInBridgesLogged
         rw [if_neg hEq, pushDelta_outbox]
       refine Or.inr ⟨⟨(σ.ensureInBridges c).nextDeltaId, wAnyNode (c.type, c.pred),
-        c.pred, true⟩, ?_, ?_, ?_⟩
+        c.pred, true, some [c]⟩, ?_, ?_, ?_⟩
       · rw [hob]; exact List.mem_cons_self
       · show σ.watermark < (σ.ensureInBridges c).nextDeltaId
         have h1 : (σ.ensureInBridges c).nextDeltaId
@@ -861,7 +864,7 @@ theorem ensureInBridgesLogged_edge_delta (σ : GraphState) (c : NodeKey) :
         have h2 : (σ.ensureInBridges c).watermark = σ.watermark := ensureInBridges_watermark σ c
         omega
       · show (⟨(σ.ensureInBridges c).nextDeltaId, wAnyNode (c.type, c.pred),
-          c.pred, true⟩ : Delta).node = ab.2
+          c.pred, true, some [c]⟩ : Delta).node = ab.2
         rw [heq]
 
 /-- …and the same fact for the whole prologue: an edge of `bridgePreLogged` is old, or one
@@ -978,7 +981,7 @@ def GraphState.releasePostLogged (σ : GraphState) (t : Tuple) : GraphState :=
 def GraphState.removeLoggedOne (σ : GraphState) (t : Tuple) : GraphState :=
   if (subjNode t.subject, objNode t.object t.relation) ∈ σ.edges
   then ((σ.removeEdgeOne (subjNode t.subject) (objNode t.object t.relation)).pushDelta
-    (objNode t.object t.relation) t.relation true).releasePostLogged t
+    (objNode t.object t.relation) t.relation true (some [subjNode t.subject])).releasePostLogged t
   else σ
 
 /-- **The logged rule-routed retraction**: the retract mirror of `writeLoggedRules` — fold
@@ -1217,12 +1220,12 @@ theorem releaseInBridgesLogged_edge_delta (σ : GraphState) (c : NodeKey) :
       intro h
       exact hout (by rw [h]; exact hin)
     have hob : (σ.releaseInBridgesLogged c).outbox
-        = ⟨(σ.releaseInBridges c).nextDeltaId, wAnyNode (c.type, c.pred), c.pred, true⟩
+        = ⟨(σ.releaseInBridges c).nextDeltaId, wAnyNode (c.type, c.pred), c.pred, true, some [c]⟩
           :: (σ.releaseInBridges c).outbox := by
       unfold GraphState.releaseInBridgesLogged
       rw [if_neg hEq, pushDelta_outbox]
     refine ⟨⟨(σ.releaseInBridges c).nextDeltaId, wAnyNode (c.type, c.pred),
-      c.pred, true⟩, ?_, ?_, ?_⟩
+      c.pred, true, some [c]⟩, ?_, ?_, ?_⟩
     · rw [hob]; exact List.mem_cons_self
     · show σ.watermark < (σ.releaseInBridges c).nextDeltaId
       have h1 : (σ.releaseInBridges c).nextDeltaId
@@ -1230,7 +1233,7 @@ theorem releaseInBridgesLogged_edge_delta (σ : GraphState) (c : NodeKey) :
       have h2 : (σ.releaseInBridges c).watermark = σ.watermark := releaseInBridges_watermark σ c
       omega
     · show (⟨(σ.releaseInBridges c).nextDeltaId, wAnyNode (c.type, c.pred),
-        c.pred, true⟩ : Delta).node = ab.2
+        c.pred, true, some [c]⟩ : Delta).node = ab.2
       rw [habeq]
   · exact absurd (by
       show ab ∈ (σ.releaseInBridges c).edges
@@ -1284,7 +1287,8 @@ def pre2 : GraphState := pre1.bridgePreLogged BridgedWriteWitness.tThru2
 /-- **NON-VACUITY**: the prologue FIRES — one row, at the bridge target, carrying the
     concrete's predicate and the leaf flag `writeLoggedOne` uses. The whole row is pinned,
     not its length: a row at the wrong key would keep a length pin green. -/
-theorem prologue_emits : pre1.outbox = [⟨1, BridgedWriteWitness.w0, "viewer", true⟩] := by
+theorem prologue_emits : pre1.outbox
+      = [⟨1, BridgedWriteWitness.w0, "viewer", true, some [InBridgeIdemWitness.c0]⟩] := by
   decide
 
 /-- ★ **The presence guard, through the COMPOSED prologue**: a second member sharing the
@@ -1430,7 +1434,7 @@ theorem writeLoggedOne_creates_the_bridge :
     whole row is pinned, not its length: a row at the wrong key would keep a length pin
     green. -/
 theorem writeLoggedOne_emits_the_bridge_row :
-    ⟨1, BridgedWriteWitness.w0, "viewer", true⟩
+    ⟨1, BridgedWriteWitness.w0, "viewer", true, some [subjNode BridgedWriteWitness.tThru.subject]⟩
       ∈ (base.writeLoggedOne BridgedWriteWitness.tThru).outbox := by decide
 
 /-- ★ **ATTRIBUTION CONTROL for re-point #1**: at a member with no bridged-in endpoint the
@@ -1825,7 +1829,7 @@ theorem reconcileJobsL_outbox_sound (S : Schema) (T : Store) :
       rw [List.foldl_cons]
     rw [hfold] at hd
     have hout1 : (j.applyLogged S T σ).outbox
-        = ⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false⟩ :: σ.outbox := by
+        = ⟨σ.nextDeltaId, objNode ⟨j.dt, j.on⟩ j.R, j.R, false, none⟩ :: σ.outbox := by
       unfold W3cJob.applyLogged
       rw [pushDelta_outbox, W3cJob.applyD_outbox]
       have := W3cJob.applyD_nextDeltaId S T σ j

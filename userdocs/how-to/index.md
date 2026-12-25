@@ -21,11 +21,13 @@ signatures and every option, see [the reference](../reference/index.md).
   tuples you already have.
 - [Find who can access what](query-access.md): list the users of an object, or the
   objects a user can reach.
+- [Keep permissions as bitmaps in the database](bitmap-store.md): the store to use when a
+  write to the graph index would be too large; also how to filter your own table by what a
+  user may see.
 - [Use async mode and freshness tokens](async-tokens.md): write without waiting for the
   index, and read your own writes.
 - [Use the backends directly](backends-direct.md): open a set engine without a `Store`:
-  for tooling, experiments, and write-heavy loads where the graph index is the wrong trade
-  (see [Limits](../explanation/limits.md#when-not-to-use-this-library)).
+  for tooling and experiments.
 
 **Run in production**
 
@@ -51,6 +53,7 @@ change-schema
 test-permissions
 bulk-load-adopt
 query-access
+bitmap-store
 async-tokens
 backends-direct
 postgresql

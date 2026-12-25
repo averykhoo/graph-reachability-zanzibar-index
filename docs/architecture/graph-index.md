@@ -22,7 +22,8 @@ same products — that is why removal is exact with no re-derivation. Consequenc
 * Reachability flips (0→positive = ADDED, →0 = REMOVED) are emitted as
   **outbox rows** (`DeltaOutbox`, `_emit`) inside the writing transaction. No write
   path returns delta lists; drain with `zanzibar.graphindex.outbox.drain_deltas(session, store,
-  watermark)`. Outbox rows denormalize both endpoints (type/name/predicate) because
+  watermark)`. A build of the whole index in one step writes one `SNAPSHOT` row instead, and
+  draining across it raises `SnapshotRequired`. Outbox rows denormalize both endpoints (type/name/predicate) because
   implicit-node GC can delete a node row in the same transaction.
 
 **Node identity** is `(store_id, predicate, type, name, wildcard)`; `wildcard ∈

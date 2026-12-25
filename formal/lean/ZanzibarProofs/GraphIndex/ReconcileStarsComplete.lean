@@ -78,7 +78,12 @@ theorem reconcileStarsKey_edges_mono {σ : GraphState} (T : Store) (dt on R : St
 /-- A W3c reconcile job: settle one derived key/object with a full `reconcileStarsKey` pass
     (residue recompute over `wildcardShapes S`/`negCands`/`uposCands`, then the covered-guarded
     edge audit over `cands`). Faithful to
-    `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile`. -/
+    `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile`.
+
+    `scope` is whom the job was scheduled for, `none` meaning everyone; only the shipped
+    routed pass reads it (`CascadeStrata.lean::GraphState.reconcileResidueKeyR` and the
+    row `CascadeStrata.lean::W3cJob.applyLoggedR` emits). The passes of this file are the
+    whole-object ones. -/
 structure W3cJob where
   dt : String
   on : String
@@ -87,6 +92,7 @@ structure W3cJob where
   cands : List SubjectRef
   negCands : List SubjectRef
   uposCands : List SubjectRef
+  scope : Scope := none
 deriving Repr
 
 /-- Apply one W3c job (shapes fixed to the schema's declared `wildcardShapes`). -/
@@ -822,17 +828,17 @@ theorem reconcileJobsC_neg_complete {S : Schema} {T : Store}
     · exact absurd hj List.not_mem_nil
   | cons j js ih =>
     intro σ hσ hv hcand h
-    obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+    obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
     obtain ⟨hRne, hcb, hcS, hnegS, huP, huS, hder, hlke, honj⟩ := hv _ List.mem_cons_self
-    have hfold : reconcileJobsC S T σ (⟨jdt, jon, jR, je, jc, jn, ju⟩ :: js)
-        = reconcileJobsC S T (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju⟩) js := by
+    have hfold : reconcileJobsC S T σ (⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ :: js)
+        = reconcileJobsC S T (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩) js := by
       unfold reconcileJobsC; rw [List.foldl_cons]
     rw [hfold]
-    have hstep : ReachedByW3c (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju⟩) S T :=
+    have hstep : ReachedByW3c (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩) S T :=
       ReachedByW3c.reconcileS jdt jon jR je jc jn ju hRne hcb hcS hnegS huP huS hder hlke honj hσ
     apply ih _ hstep (fun j' hj' => hv j' (List.mem_cons_of_mem _ hj'))
       (fun j' hj' => hcand j' (List.mem_cons_of_mem _ hj'))
-    by_cases hkm : W3cJob.keyMatch ⟨jdt, jon, jR, je, jc, jn, ju⟩ dt on R
+    by_cases hkm : W3cJob.keyMatch ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ dt on R
     · -- the job targets the key: it rewrites the row WITH s in `neg`
       obtain ⟨h1, h2, h3⟩ := hkm
       have h1' : dt = jdt := h1.symm
@@ -914,17 +920,17 @@ theorem reconcileJobsC_upos_complete {S : Schema} {T : Store}
     · exact absurd hj List.not_mem_nil
   | cons j js ih =>
     intro σ hσ hv hcand h
-    obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+    obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
     obtain ⟨hRne, hcb, hcS, hnegS, huP, huS, hder, hlke, honj⟩ := hv _ List.mem_cons_self
-    have hfold : reconcileJobsC S T σ (⟨jdt, jon, jR, je, jc, jn, ju⟩ :: js)
-        = reconcileJobsC S T (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju⟩) js := by
+    have hfold : reconcileJobsC S T σ (⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ :: js)
+        = reconcileJobsC S T (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩) js := by
       unfold reconcileJobsC; rw [List.foldl_cons]
     rw [hfold]
-    have hstep : ReachedByW3c (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju⟩) S T :=
+    have hstep : ReachedByW3c (W3cJob.apply S T σ ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩) S T :=
       ReachedByW3c.reconcileS jdt jon jR je jc jn ju hRne hcb hcS hnegS huP huS hder hlke honj hσ
     apply ih _ hstep (fun j' hj' => hv j' (List.mem_cons_of_mem _ hj'))
       (fun j' hj' => hcand j' (List.mem_cons_of_mem _ hj'))
-    by_cases hkm : W3cJob.keyMatch ⟨jdt, jon, jR, je, jc, jn, ju⟩ dt on R
+    by_cases hkm : W3cJob.keyMatch ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ dt on R
     · obtain ⟨h1, h2, h3⟩ := hkm
       have h1' : dt = jdt := h1.symm
       have h2' : on = jon := h2.symm
@@ -1065,7 +1071,7 @@ theorem w3cComplete_derived_edge {S : Schema} {T : Store} {σ : GraphState}
     (subjNode s, objNode ⟨dt, on⟩ R) ∈ σ.edges := by
   obtain ⟨σ0, jobs, h0, hσeq, hv, hcovE, _hcovU, _hcovN, _hrowEx⟩ := h
   obtain ⟨j, hj, hkm, hjs⟩ := hcovE dt on R e hlk hder s hsb hss hon hsem
-  obtain ⟨jdt, jon, jR, je, jc, jn, ju⟩ := j
+  obtain ⟨jdt, jon, jR, je, jc, jn, ju, jsc⟩ := j
   obtain ⟨hRne, hjcb, hjcS, _hjnS, _hjuP, _hjuS, hjder, hjlke, hjon⟩ := hv _ hj
   obtain ⟨h1, h2, h3⟩ := hkm
   have h1' : dt = jdt := h1.symm
@@ -1088,7 +1094,7 @@ theorem w3cComplete_derived_edge {S : Schema} {T : Store} {σ : GraphState}
   set σ1 := σpre.reconcileResidueKey T dt on R e (wildcardShapes S) jn ju with hσ1
   have hσ1e : σ1.edges = σpre.edges := by rw [hσ1]; rfl
   have hσ1n : σ1.nodes = σpre.nodes := by rw [hσ1]; rfl
-  have hcoll : W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju⟩
+  have hcoll : W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju, jsc⟩
       = σ1.reconcileKey T dt on R e
           (jc.filter (fun c => !(σ1.coveredAt (objNode ⟨dt, on⟩ R) R c.shape))) := by
     show σpre.reconcileStarsKey T dt on R e (wildcardShapes S) jc jn ju = _
@@ -1169,10 +1175,10 @@ theorem w3cComplete_derived_edge {S : Schema} {T : Store} {σ : GraphState}
     exact hsem
   -- the covering job materialises the edge; it persists through the tail
   have hedge_j : (subjNode s, objNode ⟨dt, on⟩ R)
-      ∈ (W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju⟩).edges := by
+      ∈ (W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju, jsc⟩).edges := by
     rw [hcoll]
     exact reconcileKey_edge_present hRne _ σ1 hfilbare hsfil hRns1 hguard
-  have hσeq2 : σ = reconcileJobsC S T (W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju⟩) post := by
+  have hσeq2 : σ = reconcileJobsC S T (W3cJob.apply S T σpre ⟨dt, on, R, e, jc, jn, ju, jsc⟩) post := by
     rw [hσeq, hsplit, hσpre_def]
     unfold reconcileJobsC
     rw [List.foldl_append, List.foldl_cons]

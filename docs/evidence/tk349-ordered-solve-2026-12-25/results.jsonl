@@ -1,0 +1,144 @@
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "built", "rows": "b3c95e2b020e"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "move", "client_ms": 29, "server_ms": 0, "statements": 55, "outbox": 2, "rows": "78ce1d6a025e"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "move back", "client_ms": 18, "server_ms": 0, "statements": 51, "outbox": 2, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "site join", "client_ms": 728, "server_ms": 0, "statements": 1910, "outbox": 99, "rows": "fd22fb34ea18"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "site leave", "client_ms": 732, "server_ms": 0, "statements": 1908, "outbox": 99, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "restrict", "client_ms": 277, "server_ms": 0, "statements": 740, "outbox": 2170, "rows": "ffdaff73ad5a"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "lift", "client_ms": 338, "server_ms": 0, "statements": 748, "outbox": 2170, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "new page", "client_ms": 102, "server_ms": 0, "statements": 385, "outbox": 218, "rows": "2a6a512f9adf"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 40, "write": "page removed", "client_ms": 78, "server_ms": 0, "statements": 298, "outbox": 218, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "built", "rows": "b3c95e2b020e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "move", "client_ms": 369, "server_ms": 0, "statements": 941, "outbox": 2628, "rows": "78ce1d6a025e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "move back", "client_ms": 343, "server_ms": 0, "statements": 941, "outbox": 2628, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "site join", "client_ms": 2013, "server_ms": 0, "statements": 3657, "outbox": 8179, "rows": "fd22fb34ea18"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "site leave", "client_ms": 1244, "server_ms": 0, "statements": 3656, "outbox": 8179, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "restrict", "client_ms": 461, "server_ms": 0, "statements": 1304, "outbox": 2716, "rows": "ffdaff73ad5a"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "lift", "client_ms": 655, "server_ms": 0, "statements": 1312, "outbox": 2716, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "new page", "client_ms": 130, "server_ms": 0, "statements": 370, "outbox": 218, "rows": "2a6a512f9adf"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 40, "write": "page removed", "client_ms": 135, "server_ms": 0, "statements": 299, "outbox": 218, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "built", "rows": "10fbe9241834"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "move", "client_ms": 21, "server_ms": 0, "statements": 55, "outbox": 2, "rows": "d600a8631884"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "move back", "client_ms": 35, "server_ms": 0, "statements": 51, "outbox": 2, "rows": "10fbe9241834"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "site join", "client_ms": 1002, "server_ms": 0, "statements": 1910, "outbox": 99, "rows": "ce500532003e"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "site leave", "client_ms": 914, "server_ms": 0, "statements": 1908, "outbox": 99, "rows": "10fbe9241834"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "restrict", "client_ms": 807, "server_ms": 0, "statements": 740, "outbox": 7370, "rows": "490f0aedda01"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "lift", "client_ms": 857, "server_ms": 0, "statements": 748, "outbox": 7370, "rows": "10fbe9241834"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "new page", "client_ms": 209, "server_ms": 0, "statements": 385, "outbox": 618, "rows": "3b8a64d0b49f"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 40, "write": "page removed", "client_ms": 201, "server_ms": 0, "statements": 298, "outbox": 618, "rows": "10fbe9241834"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "built", "rows": "10fbe9241834"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "move", "client_ms": 858, "server_ms": 0, "statements": 941, "outbox": 7828, "rows": "d600a8631884"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "move back", "client_ms": 896, "server_ms": 0, "statements": 941, "outbox": 7828, "rows": "10fbe9241834"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "site join", "client_ms": 3740, "server_ms": 0, "statements": 3657, "outbox": 24179, "rows": "ce500532003e"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "site leave", "client_ms": 3901, "server_ms": 0, "statements": 3656, "outbox": 24179, "rows": "10fbe9241834"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "restrict", "client_ms": 942, "server_ms": 0, "statements": 1304, "outbox": 7916, "rows": "490f0aedda01"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "lift", "client_ms": 841, "server_ms": 0, "statements": 1312, "outbox": 7916, "rows": "10fbe9241834"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "new page", "client_ms": 124, "server_ms": 0, "statements": 370, "outbox": 618, "rows": "3b8a64d0b49f"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 40, "write": "page removed", "client_ms": 96, "server_ms": 0, "statements": 299, "outbox": 618, "rows": "10fbe9241834"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "built", "rows": "4a4d58a366e3"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "move", "client_ms": 32, "server_ms": 0, "statements": 55, "outbox": 2, "rows": "0f5217e26733"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "move back", "client_ms": 15, "server_ms": 0, "statements": 51, "outbox": 2, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "site join", "client_ms": 2443, "server_ms": 0, "statements": 5609, "outbox": 261, "rows": "1560c28fef61"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "site leave", "client_ms": 3273, "server_ms": 0, "statements": 5607, "outbox": 261, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "restrict", "client_ms": 1139, "server_ms": 0, "statements": 1919, "outbox": 6490, "rows": "fa4348bb4915"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "lift", "client_ms": 1033, "server_ms": 0, "statements": 1927, "outbox": 6490, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "new page", "client_ms": 118, "server_ms": 0, "statements": 389, "outbox": 218, "rows": "9c42532610a2"}
+{"label": "after", "db": "sqlite", "people": 100, "pages": 121, "write": "page removed", "client_ms": 96, "server_ms": 0, "statements": 298, "outbox": 218, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "built", "rows": "4a4d58a366e3"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "move", "client_ms": 1754, "server_ms": 0, "statements": 2939, "outbox": 8082, "rows": "0f5217e26733"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "move back", "client_ms": 1403, "server_ms": 0, "statements": 2939, "outbox": 8082, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "site join", "client_ms": 5561, "server_ms": 0, "statements": 11232, "outbox": 24703, "rows": "1560c28fef61"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "site leave", "client_ms": 5335, "server_ms": 0, "statements": 11231, "outbox": 24703, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "restrict", "client_ms": 1572, "server_ms": 0, "statements": 3788, "outbox": 8170, "rows": "fa4348bb4915"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "lift", "client_ms": 1504, "server_ms": 0, "statements": 3796, "outbox": 8170, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "new page", "client_ms": 98, "server_ms": 0, "statements": 370, "outbox": 218, "rows": "9c42532610a2"}
+{"label": "before", "db": "sqlite", "people": 100, "pages": 121, "write": "page removed", "client_ms": 91, "server_ms": 0, "statements": 299, "outbox": 218, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "built", "rows": "b762911222d6"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "move", "client_ms": 21, "server_ms": 0, "statements": 55, "outbox": 2, "rows": "7c6750512326"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "move back", "client_ms": 17, "server_ms": 0, "statements": 51, "outbox": 2, "rows": "b762911222d6"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "site join", "client_ms": 2279, "server_ms": 0, "statements": 5609, "outbox": 261, "rows": "9a94f90aab54"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "site leave", "client_ms": 2822, "server_ms": 0, "statements": 5607, "outbox": 261, "rows": "b762911222d6"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "restrict", "client_ms": 2345, "server_ms": 0, "statements": 1919, "outbox": 22490, "rows": "5f7f982aef95"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "lift", "client_ms": 2780, "server_ms": 0, "statements": 1927, "outbox": 22490, "rows": "b762911222d6"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "new page", "client_ms": 163, "server_ms": 0, "statements": 389, "outbox": 618, "rows": "bd65343cd031"}
+{"label": "after", "db": "sqlite", "people": 300, "pages": 121, "write": "page removed", "client_ms": 125, "server_ms": 0, "statements": 298, "outbox": 618, "rows": "b762911222d6"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "built", "rows": "b762911222d6"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "move", "client_ms": 2144, "server_ms": 0, "statements": 2939, "outbox": 24082, "rows": "7c6750512326"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "move back", "client_ms": 2395, "server_ms": 0, "statements": 2939, "outbox": 24082, "rows": "b762911222d6"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "site join", "client_ms": 7762, "server_ms": 0, "statements": 11232, "outbox": 73103, "rows": "9a94f90aab54"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "site leave", "client_ms": 8161, "server_ms": 0, "statements": 11231, "outbox": 73103, "rows": "b762911222d6"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "restrict", "client_ms": 3028, "server_ms": 0, "statements": 3788, "outbox": 24170, "rows": "5f7f982aef95"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "lift", "client_ms": 3567, "server_ms": 0, "statements": 3796, "outbox": 24170, "rows": "b762911222d6"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "new page", "client_ms": 137, "server_ms": 0, "statements": 370, "outbox": 618, "rows": "bd65343cd031"}
+{"label": "before", "db": "sqlite", "people": 300, "pages": 121, "write": "page removed", "client_ms": 156, "server_ms": 0, "statements": 299, "outbox": 618, "rows": "b762911222d6"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "built", "rows": "b3c95e2b020e"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "move", "client_ms": 24, "server_ms": 8, "statements": 55, "outbox": 2, "rows": "78ce1d6a025e"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "move back", "client_ms": 22, "server_ms": 7, "statements": 51, "outbox": 2, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "site join", "client_ms": 865, "server_ms": 293, "statements": 1910, "outbox": 99, "rows": "fd22fb34ea18"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "site leave", "client_ms": 835, "server_ms": 302, "statements": 1908, "outbox": 99, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "restrict", "client_ms": 411, "server_ms": 154, "statements": 740, "outbox": 2170, "rows": "ffdaff73ad5a"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "lift", "client_ms": 443, "server_ms": 194, "statements": 748, "outbox": 2170, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "new page", "client_ms": 147, "server_ms": 53, "statements": 382, "outbox": 218, "rows": "2a6a512f9adf"}
+{"label": "after", "db": "pg", "people": 100, "pages": 40, "write": "page removed", "client_ms": 113, "server_ms": 39, "statements": 298, "outbox": 218, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "built", "rows": "b3c95e2b020e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "move", "client_ms": 631, "server_ms": 290, "statements": 928, "outbox": 2628, "rows": "78ce1d6a025e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "move back", "client_ms": 665, "server_ms": 319, "statements": 928, "outbox": 2628, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "site join", "client_ms": 1972, "server_ms": 901, "statements": 3617, "outbox": 8179, "rows": "fd22fb34ea18"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "site leave", "client_ms": 2497, "server_ms": 1209, "statements": 3616, "outbox": 8179, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "restrict", "client_ms": 760, "server_ms": 328, "statements": 1291, "outbox": 2716, "rows": "ffdaff73ad5a"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "lift", "client_ms": 826, "server_ms": 360, "statements": 1299, "outbox": 2716, "rows": "b3c95e2b020e"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "new page", "client_ms": 138, "server_ms": 64, "statements": 367, "outbox": 218, "rows": "2a6a512f9adf"}
+{"label": "before", "db": "pg", "people": 100, "pages": 40, "write": "page removed", "client_ms": 97, "server_ms": 31, "statements": 299, "outbox": 218, "rows": "b3c95e2b020e"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "built", "rows": "10fbe9241834"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "move", "client_ms": 47, "server_ms": 16, "statements": 55, "outbox": 2, "rows": "d600a8631884"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "move back", "client_ms": 40, "server_ms": 13, "statements": 51, "outbox": 2, "rows": "10fbe9241834"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "site join", "client_ms": 1644, "server_ms": 512, "statements": 1910, "outbox": 99, "rows": "ce500532003e"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "site leave", "client_ms": 1556, "server_ms": 464, "statements": 1908, "outbox": 99, "rows": "10fbe9241834"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "restrict", "client_ms": 832, "server_ms": 428, "statements": 740, "outbox": 7370, "rows": "490f0aedda01"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "lift", "client_ms": 842, "server_ms": 613, "statements": 748, "outbox": 7370, "rows": "10fbe9241834"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "new page", "client_ms": 168, "server_ms": 63, "statements": 382, "outbox": 618, "rows": "3b8a64d0b49f"}
+{"label": "after", "db": "pg", "people": 300, "pages": 40, "write": "page removed", "client_ms": 130, "server_ms": 44, "statements": 298, "outbox": 618, "rows": "10fbe9241834"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "built", "rows": "10fbe9241834"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "move", "client_ms": 810, "server_ms": 419, "statements": 928, "outbox": 7828, "rows": "d600a8631884"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "move back", "client_ms": 783, "server_ms": 424, "statements": 928, "outbox": 7828, "rows": "10fbe9241834"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "site join", "client_ms": 4595, "server_ms": 3138, "statements": 3617, "outbox": 24179, "rows": "ce500532003e"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "site leave", "client_ms": 3650, "server_ms": 2557, "statements": 3616, "outbox": 24179, "rows": "10fbe9241834"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "restrict", "client_ms": 1461, "server_ms": 858, "statements": 1291, "outbox": 7916, "rows": "490f0aedda01"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "lift", "client_ms": 1724, "server_ms": 988, "statements": 1299, "outbox": 7916, "rows": "10fbe9241834"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "new page", "client_ms": 332, "server_ms": 153, "statements": 367, "outbox": 618, "rows": "3b8a64d0b49f"}
+{"label": "before", "db": "pg", "people": 300, "pages": 40, "write": "page removed", "client_ms": 284, "server_ms": 125, "statements": 299, "outbox": 618, "rows": "10fbe9241834"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "built", "rows": "4a4d58a366e3"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "move", "client_ms": 19, "server_ms": 6, "statements": 55, "outbox": 2, "rows": "0f5217e26733"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "move back", "client_ms": 20, "server_ms": 6, "statements": 51, "outbox": 2, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "site join", "client_ms": 3395, "server_ms": 1356, "statements": 5609, "outbox": 261, "rows": "1560c28fef61"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "site leave", "client_ms": 2397, "server_ms": 831, "statements": 5607, "outbox": 261, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "restrict", "client_ms": 1720, "server_ms": 959, "statements": 1919, "outbox": 6490, "rows": "fa4348bb4915"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "lift", "client_ms": 1923, "server_ms": 1022, "statements": 1927, "outbox": 6490, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "new page", "client_ms": 133, "server_ms": 49, "statements": 386, "outbox": 218, "rows": "9c42532610a2"}
+{"label": "after", "db": "pg", "people": 100, "pages": 121, "write": "page removed", "client_ms": 103, "server_ms": 39, "statements": 298, "outbox": 218, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "built", "rows": "4a4d58a366e3"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "move", "client_ms": 2111, "server_ms": 1153, "statements": 2899, "outbox": 8082, "rows": "0f5217e26733"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "move back", "client_ms": 1850, "server_ms": 1027, "statements": 2899, "outbox": 8082, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "site join", "client_ms": 7562, "server_ms": 5088, "statements": 11111, "outbox": 24703, "rows": "1560c28fef61"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "site leave", "client_ms": 6844, "server_ms": 4959, "statements": 11110, "outbox": 24703, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "restrict", "client_ms": 1716, "server_ms": 859, "statements": 3748, "outbox": 8170, "rows": "fa4348bb4915"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "lift", "client_ms": 1798, "server_ms": 966, "statements": 3756, "outbox": 8170, "rows": "4a4d58a366e3"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "new page", "client_ms": 175, "server_ms": 76, "statements": 367, "outbox": 218, "rows": "9c42532610a2"}
+{"label": "before", "db": "pg", "people": 100, "pages": 121, "write": "page removed", "client_ms": 147, "server_ms": 57, "statements": 299, "outbox": 218, "rows": "4a4d58a366e3"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "built", "rows": "b762911222d6"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "move", "client_ms": 21, "server_ms": 6, "statements": 55, "outbox": 2, "rows": "7c6750512326"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "move back", "client_ms": 21, "server_ms": 6, "statements": 51, "outbox": 2, "rows": "b762911222d6"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "site join", "client_ms": 2554, "server_ms": 752, "statements": 5609, "outbox": 261, "rows": "9a94f90aab54"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "site leave", "client_ms": 2863, "server_ms": 905, "statements": 5607, "outbox": 261, "rows": "b762911222d6"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "restrict", "client_ms": 2443, "server_ms": 1723, "statements": 1919, "outbox": 22490, "rows": "5f7f982aef95"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "lift", "client_ms": 2595, "server_ms": 2094, "statements": 1927, "outbox": 22490, "rows": "b762911222d6"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "new page", "client_ms": 167, "server_ms": 66, "statements": 386, "outbox": 618, "rows": "bd65343cd031"}
+{"label": "after", "db": "pg", "people": 300, "pages": 121, "write": "page removed", "client_ms": 128, "server_ms": 47, "statements": 298, "outbox": 618, "rows": "b762911222d6"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "built", "rows": "b762911222d6"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "move", "client_ms": 3871, "server_ms": 2985, "statements": 2899, "outbox": 24082, "rows": "7c6750512326"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "move back", "client_ms": 3124, "server_ms": 2310, "statements": 2899, "outbox": 24082, "rows": "b762911222d6"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "site join", "client_ms": 12963, "server_ms": 13809, "statements": 11111, "outbox": 73103, "rows": "9a94f90aab54"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "site leave", "client_ms": 16757, "server_ms": 19352, "statements": 11110, "outbox": 73103, "rows": "b762911222d6"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "restrict", "client_ms": 5565, "server_ms": 8147, "statements": 3748, "outbox": 24170, "rows": "5f7f982aef95"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "lift", "client_ms": 4320, "server_ms": 3404, "statements": 3756, "outbox": 24170, "rows": "b762911222d6"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "new page", "client_ms": 333, "server_ms": 163, "statements": 367, "outbox": 618, "rows": "bd65343cd031"}
+{"label": "before", "db": "pg", "people": 300, "pages": 121, "write": "page removed", "client_ms": 262, "server_ms": 117, "statements": 299, "outbox": 618, "rows": "b762911222d6"}

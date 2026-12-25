@@ -59,11 +59,11 @@ What this does NOT cover, said plainly:
     `test_built_index_equals_live_maintained` is a bulk build whose own LOG
     interleaves removes: that arm re-writes the survivors fresh through a
     `TupleSource`, so `build_index` still reads an add-only snapshot.
-  * **The outbox.** `bulk_build.py` writes exactly one `ADDED` row per final
-    closure pair by design (Phase W (3)); the incremental path's outbox is a
+  * **The outbox.** `bulk_build.py` writes exactly one `SNAPSHOT` row for the
+    whole build by design; the incremental path's outbox is a
     per-write delta history. Neither is in the canonical state, and the Lean
-    `graph-state` dump has no outbox channel. `tests/test_bulk_build.py`
-    compares the outbox as a multiset against `bulk=False`.
+    `graph-state` dump has no outbox channel. `tests/test_bulk_build.py` and
+    `tests/test_outbox_snapshot.py` pin that row.
   * **Bridges / crossable middles (P2, I14).** Measured 2026-09-06: every one
     of the 25 corpora then in the fragment compiled EMPTY `bridged_in_shapes` /
     `bridged_out_shapes` (`extractor.py` P2 paragraph, re-measured 2026-08-09),

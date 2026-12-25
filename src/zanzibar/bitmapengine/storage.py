@@ -26,24 +26,28 @@ Honest limits of this layer (see the package docstring for the API):
   another one. So an ordinal read inside a write transaction means nothing until that commits.
 """
 # Provenance: TK-332, design stage 1 (docs/tk332-bitmap-engine-design-2026-12-12.md 4.2, 7.2); the locks,
-# the streaming rebuild and the watermark: docs/tk332-finish-plan-2026-12-23.md D6 and D7.
+# the streaming rebuild and the watermark: docs/tk332-finish-plan-2026-12-23.md D6 and D7; the order of
+# a rebuild: D10 there and the update on M-P in docs/roaring-build-plan-2026-12-23.md.
 
 from __future__ import annotations
 
 import functools
 import hashlib
 import secrets
+from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import groupby
 from typing import Any, NamedTuple, TypeVar, cast
 
-from sqlalchemy import (BigInteger, and_, delete, func, insert, inspect, literal, null, select,
-                        union_all, update)
+from sqlalchemy import (BigInteger, and_, bindparam, case, delete, func, insert, inspect,
+                        literal, null, select, union_all, update)
 from sqlalchemy import cast as sql_cast
 from sqlmodel import Session
 
 from zanzibar._interrupt import run_marked
-from zanzibar.graphindex.core import analyze_table, take_row_write_lock, try_row_write_lock
+from zanzibar.graphindex.core import (analyze_table, blob_byte, is_sqlite, take_row_write_lock,
+                                      try_row_write_lock)
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
@@ -64,6 +68,10 @@ _REMEDY = ('Rebuild it; nothing is lost, the view is derived from the stored tup
            'zanzibar.store.bitmap.build_bitmap_view(session, store_id)')
 
 _IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
+_PARAMS = 900                       # ... and per statement that has several lists
+_ARM_RELATIONS = 200                # ... of which relations of one object, at most
+_FEW_NAMES = 50                     # names and types asked for in one statement at most
+_ANCESTORS = 1000                   # ordinals one ``ancestors`` returns at most
 _INSERT_CHUNK = 5000
 _INSERT_BYTES = 4 << 20             # ... or this many bytes of bitmaps, whichever comes first
 _READ_CHUNK = 5000                  # rows a rebuild holds at a time, of any table it reads
@@ -112,6 +120,24 @@ class Row(NamedTuple):
     star: bool
 
 
+class Order(NamedTuple):
+    """How ``rebuild`` numbers the entities of one type. No answer depends on it; it decides
+    which rows lie next to each other.
+
+    ``group`` names a relation of the type: entities whose stored subject of ANOTHER type under it
+    is the same get one unbroken stretch of ordinals (the tickets of a project).
+
+    ``tree`` names a relation that stores a parent of the SAME type (the parent of a page). Inside
+    a group, the children of a stretch of parents are then a stretch themselves, siblings side by
+    side, and so on down. ``apart`` names relations that can let a subject see one child and not
+    its sibling (the restrictions of a page): each such stretch is ordered by what is stored
+    under them, so that children the same subjects see lie together, and so do THEIR children. An
+    entity without a group of its own is in its parent's."""
+    group: str | None = None
+    tree: str | None = None
+    apart: frozenset[str] = frozenset()
+
+
 class Header(NamedTuple):
     """The ``BmStore`` row, from one statement. See the model for what each field promises.
     ``log_head`` is the caller's ``log_head`` expression as evaluated in that statement."""
@@ -143,6 +169,8 @@ SUBJ = _Family('subj', BmSubj, ('obj_type', 'relation', 'subj_type', 'subj_pred'
 OBJ = _Family('obj', BmObj, ('obj_type', 'relation', 'obj_ord', 'subj_type', 'subj_pred'))
 
 Key = tuple[Any, Any, Any, Any, Any]
+Arm = tuple[str, Sequence[str], Sequence[int]]  # (type, relations, object ordinals)
+Shapes = dict[tuple[str, str], Row]             # what one object key grants, by subject shape
 Stored = dict[int, tuple[bool, bytes]]          # seg -> (star, blob)
 
 
@@ -198,6 +226,73 @@ def _layout(ops: SetOps, values: list[int], star: bool, threshold: int) -> Store
             for seg, (flag, vals) in _plan(values, star, threshold).items()}
 
 
+# The statements of the reads. Putting a statement together costs more than running it, so each
+# exists ONCE per shape, with a named parameter wherever a value goes, and the store's id is one
+# of those. Text only: nothing that was read is kept here.
+
+@functools.lru_cache(maxsize=8)
+def _header_statement(log_head: Any) -> Any:
+    t = _table(BmStore)
+    return select(
+        t.c.format_version, t.c.encoding, t.c.stamp, t.c.generation, t.c.watermark,
+        t.c.fingerprint, t.c.stalled_after, t.c.stall_error,
+        (null() if log_head is None else log_head).label('log_head')
+    ).where(t.c.store_id == bindparam('store'))
+
+
+@functools.lru_cache(maxsize=64)                # 12 shapes today
+def _scan_statement(label: str, fixed: tuple[str, ...], in_col: str | None) -> Any:
+    fam = SUBJ if label == SUBJ.label else OBJ
+    t = fam.table
+    order = [t.c[c] for c in fam.key_cols]
+    q = select(*order, t.c.seg, t.c.star, t.c.blob).where(
+        t.c.store_id == bindparam('store'), *[t.c[c] == bindparam(f'is_{c}') for c in fixed])
+    if in_col is not None:
+        q = q.where(t.c[in_col].in_(bindparam('wanted', expanding=True)))
+    return q.order_by(*order, t.c.seg)
+
+
+@functools.lru_cache(maxsize=64)
+def _arms_statement(n: int) -> Any:
+    """``BitmapView.obj_many`` for ``n`` arms."""
+    c = OBJ.table.c
+    arms = [select(c.obj_type, c.relation, c.obj_ord, c.subj_type, c.subj_pred, c.star, c.blob)
+            .where(c.store_id == bindparam('store'), c.obj_type == bindparam(f'type_{i}'),
+                   c.relation.in_(bindparam(f'relations_{i}', expanding=True)),
+                   c.obj_ord.in_(bindparam(f'objects_{i}', expanding=True))) for i in range(n)]
+    return arms[0] if n == 1 else union_all(*arms)
+
+
+@functools.lru_cache(maxsize=2)
+def _ancestors_statement(sqlite: bool) -> Any:
+    """``BitmapView.ancestors``. A blob of 18 bytes is a bitmap of ONE value in a single array
+    container: its high 16 bits are bytes 8 and 9, its low 16 bits bytes 16 and 17."""
+    def parent(t: Any) -> Any:
+        def byte(i: int) -> Any:
+            return sql_cast(blob_byte(sqlite, t.c.blob, i), BigInteger)
+        value = byte(8) * 65536 + byte(9) * 16777216 + byte(16) + byte(17) * 256
+        return case((func.length(t.c.blob) == 18, value), else_=None)
+
+    def stored(t: Any) -> Any:
+        return and_(t.c.store_id == bindparam('store'), t.c.obj_type == bindparam('type'),
+                    t.c.relation.in_(bindparam('relations', expanding=True)),
+                    t.c.subj_type == bindparam('type'), t.c.subj_pred == '...')
+    first, more = OBJ.table.alias('first'), OBJ.table.alias('more')
+    up = select(parent(first).label('ordinal')).where(
+        stored(first), first.c.obj_ord.in_(bindparam('wanted', expanding=True))
+    ).cte('up', recursive=True)
+    up = up.union(select(parent(more)).where(stored(more), more.c.obj_ord == up.c.ordinal))
+    return select(up.c.ordinal).limit(bindparam('most'))
+
+
+@functools.lru_cache(maxsize=1)
+def _ordinals_statement() -> Any:
+    t = _table(BmEntity)
+    return select(t.c.type, t.c.name, t.c.ordinal).where(
+        t.c.store_id == bindparam('store'), t.c.type.in_(bindparam('types', expanding=True)),
+        t.c.name.in_(bindparam('names', expanding=True)))
+
+
 class BitmapView:
     """The L0 view of one store. ``session`` is the caller's, ``ops`` the ``SetOps`` used
     for every bitmap; ``segment_threshold`` is the whole-versus-segments cut in bytes
@@ -244,14 +339,11 @@ class BitmapView:
         nothing is ever written into a view of another format.
 
         ``log_head`` is an optional scalar SELECT, for the newest id of whatever log feeds the
-        view: read in the same statement, it can be compared with ``watermark``. Raises
-        ``RuntimeError`` for a view of another format or encoding."""
-        t = _table(BmStore)
-        head = null() if log_head is None else log_head
-        row = self.session.execute(select(
-            t.c.format_version, t.c.encoding, t.c.stamp, t.c.generation, t.c.watermark,
-            t.c.fingerprint, t.c.stalled_after, t.c.stall_error, head.label('log_head'))
-            .where(t.c.store_id == self.store_id)).first()
+        view: read in the same statement, it can be compared with ``watermark``. It may name the
+        store by the parameter ``store``; the statement is kept per expression object, so pass
+        the same one every time. Raises ``RuntimeError`` for a view of another format or
+        encoding."""
+        row = self.session.execute(_header_statement(log_head), {'store': self.store_id}).first()
         if row is None:
             return None
         self._require_format(row.format_version, row.encoding)
@@ -329,6 +421,19 @@ class BitmapView:
                 t.c.name.in_(wanted[i:i + _IN_CHUNK]))
             out.update((r.name, r.ordinal) for r in self.session.execute(q))
         return out
+
+    def ordinals_of(self, names: Mapping[str, Iterable[str]]) -> dict[tuple[str, str], int]:
+        """``ordinals`` over several types, ``{(type, name): ordinal}``: in one statement when
+        few names are asked for."""
+        wanted = {t: set(of_type) for t, of_type in names.items() if of_type}
+        every = set().union(*wanted.values()) if wanted else set()
+        if len(wanted) < 2 or len(wanted) + len(every) > _FEW_NAMES:
+            return {(t, n): o for t, of_type in wanted.items()
+                    for n, o in self.ordinals(t, of_type).items()}
+        # every name under every type: at worst a few rows more than were asked for
+        rows = self.session.execute(_ordinals_statement(), dict(
+            store=self.store_id, types=sorted(wanted), names=sorted(every)))
+        return {(t, n): o for t, n, o in rows if n in wanted[t]}
 
     def names(self, entity_type: str, ordinals: Iterable[int]) -> dict[int, str]:
         """IN read: ordinal to name for the ordinals that have an entity row."""
@@ -459,22 +564,17 @@ class BitmapView:
               in_values: Iterable[Any] | None = None) -> dict[tuple, Row]:
         """Rows whose key matches ``fixed`` (and, if given, ``in_col`` in ``in_values``),
         keyed by the key columns that are NOT fixed, in key order."""
-        t = fam.table
         free = [c for c in fam.key_cols if c not in fixed]
-        chunks: list[list[Any] | None]
-        if in_col is None:
-            chunks = [None]
-        else:
+        q = _scan_statement(fam.label, tuple(fixed), in_col)
+        params = {'store': self.store_id, **{f'is_{c}': v for c, v in fixed.items()}}
+        chunks: list[dict[str, Any]] = [params]
+        if in_col is not None:
             wanted = sorted(set(in_values or ()))
-            chunks = [wanted[i:i + _IN_CHUNK] for i in range(0, len(wanted), _IN_CHUNK)]
+            chunks = [{**params, 'wanted': wanted[i:i + _IN_CHUNK]}
+                      for i in range(0, len(wanted), _IN_CHUNK)]
         acc: dict[tuple, list] = {}
-        order = [t.c[c] for c in fam.key_cols]
         for chunk in chunks:
-            cond = self._cond(fam, fixed)
-            if chunk is not None:
-                cond = and_(cond, t.c[in_col].in_(chunk))
-            q = select(*order, t.c.seg, t.c.star, t.c.blob).where(cond).order_by(*order, t.c.seg)
-            for r in self.session.execute(q):
+            for r in self.session.execute(q, chunk):
                 full = dict(zip(fam.key_cols, r[:len(fam.key_cols)], strict=True))
                 k = tuple(full[c] for c in free)
                 ent = acc.get(k)
@@ -532,6 +632,52 @@ class BitmapView:
         not ``'...'``."""
         got = self._scan(OBJ, {'obj_type': obj_type, 'relation': relation, 'obj_ord': obj_ord})
         return dict(got)
+
+    def obj_many(self, arms: Iterable[Arm]) -> dict[tuple[str, str, int], Shapes]:
+        """``obj_shapes`` for many object keys at once: for every arm ``(type, relations,
+        ordinals)`` each of its relations on each of its objects (``STAR`` is one). Keyed by
+        ``(type, relation, ordinal)``; a key that grants nothing is absent.
+
+        ONE statement, unless the arms need more than ``_PARAMS`` parameters. Give an arm with
+        many objects a call of its own: a large UNION ALL gets parallel workers on PostgreSQL,
+        which take longer to start than the read takes."""
+        todo = [(t, tuple(relations[i:i + _ARM_RELATIONS]), tuple(ordinals[k:k + _IN_CHUNK]))
+                for t, relations, ordinals in arms
+                for i in range(0, len(relations), _ARM_RELATIONS)
+                for k in range(0, len(ordinals), _IN_CHUNK)]
+        acc: dict[tuple[str, str, int], dict[tuple[str, str], list]] = {}
+        while todo:
+            size, n = 0, 0
+            while n < len(todo) and (size := size + 2 + sum(map(len, todo[n][1:]))) <= _PARAMS:
+                n += 1
+            now, todo = todo[:n], todo[n:]
+            params: dict[str, Any] = {'store': self.store_id}
+            for i, (t, relations, ordinals) in enumerate(now):
+                params |= {f'type_{i}': t, f'relations_{i}': relations, f'objects_{i}': ordinals}
+            for t, rel, o, st, sp, star, blob in self.session.execute(_arms_statement(n), params):
+                ent = acc.setdefault((t, rel, o), {}).setdefault((st, sp), [self.ops.new(), False])
+                self.ops.update(ent[0], self.ops.deserialize(bytes(blob)))
+                ent[1] = ent[1] or bool(star)
+        return {key: {shape: Row(*ent) for shape, ent in shapes.items()}
+                for key, shapes in acc.items()}
+
+    def ancestors(self, entity_type: str, relations: Iterable[str],
+                  ordinals: Iterable[int]) -> list[int]:
+        """The ordinals above ``ordinals`` in the tree that ``relations`` store (they name a
+        parent of the SAME type), all levels in one statement. The start is not among them.
+
+        A HINT about what to read next, never an answer: SQL cannot look into a compressed
+        bitmap, except into one that holds a single value, so the climb ends at an object with
+        two parents or a wildcard one, and after ``_ANCESTORS`` objects. What it returns is what
+        the view's own rows say in this very snapshot."""
+        wanted = sorted(set(ordinals))
+        out: set[int] = set()
+        for i in range(0, len(wanted), _IN_CHUNK):
+            rows = self.session.execute(_ancestors_statement(is_sqlite(self.session)), dict(
+                store=self.store_id, type=entity_type, relations=sorted(relations),
+                wanted=wanted[i:i + _IN_CHUNK], most=_ANCESTORS))
+            out.update(o for (o,) in rows if o is not None)
+        return sorted(out)
 
     # ------------------------------------------------------------------ #
     # Writes
@@ -615,7 +761,8 @@ class BitmapView:
     # ------------------------------------------------------------------ #
 
     @marked
-    def rebuild(self, watermark: int | None = None) -> None:
+    def rebuild(self, watermark: int | None = None,
+                order: Mapping[str, Order] | None = None) -> None:
         """Drop every ``zanzibar_bm_*`` row of the store and build the view again from
         ``RelationTuple``: ordinals are allocated per type in first-mention order over
         ``RelationTuple.id`` (subject before object within a tuple, the order an incremental add
@@ -624,10 +771,15 @@ class BitmapView:
         version's. ``watermark`` is the id of the last log row that ``RelationTuple`` reflects;
         None leaves it as it was (0 for a new view).
 
-        The caller keeps ``RelationTuple`` and this view still while it runs, by holding both
-        write locks (see ``lock``): it reads the tuples three times.
+        ``order`` numbers the types it names otherwise (see ``Order``), one after the other as it
+        lists them; list a type after the one its ``group`` relation points at, so that groups
+        with neighbouring ordinals have neighbouring stretches. ``BitmapSchema.order`` makes one.
 
-        In memory: the name and ordinal of every entity, one group, and a batch of rows. The
+        The caller keeps ``RelationTuple`` and this view still while it runs, by holding both
+        write locks (see ``lock``): it reads the tuples three times, and those that ``order`` names
+        once more.
+
+        In memory: the name and a few numbers of every entity, one group, and a batch of rows. The
         tuples are streamed, through a server-side cursor on PostgreSQL. Refuses, with
         ``RuntimeError``, tables that an older version created (``create_all`` does not change a
         table)."""
@@ -636,7 +788,7 @@ class BitmapView:
         self._require_tables()
         for model in (BmSubj, BmObj, BmEntity):
             self.session.execute(delete(_table(model)).where(_table(model).c.store_id == sid))
-        ords = self._allocate()
+        ords = self._allocate(order or {})
         total = self._build_side(SUBJ, ords)
         if self._build_side(OBJ, ords) != total:
             raise self._moved()
@@ -650,8 +802,10 @@ class BitmapView:
             self.session.execute(insert(_table(BmStore)).values(
                 {'store_id': sid, 'watermark': 0, **state}))
         if sum(map(len, ords.values())) >= _ANALYZE_MIN:
-            # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed".
-            analyze_table(self.session, _table(BmEntity).name)
+            # Without statistics PostgreSQL can walk the whole map for "the newest 50 allowed", and
+            # every row of a type for the few that one object has.
+            for model in (BmEntity, BmSubj, BmObj):
+                analyze_table(self.session, _table(model).name)
 
     def one_tuple_of_each_kind(self) -> Iterator[tuple[str, str, str, str, str, str]]:
         """A stored tuple for every combination of types, relation, predicate and ``*`` in use:
@@ -675,7 +829,7 @@ class BitmapView:
                             f'was built: something writes them without the write lock. Stop it, '
                             f'roll back and rebuild again')
 
-    def _allocate(self) -> dict[str, dict[str, int]]:
+    def _allocate(self, order: Mapping[str, Order]) -> dict[str, dict[str, int]]:
         """Write the entity rows; ``{type: {name: ordinal}}``."""
         t = _table(RelationTuple)
         # Twice the id, in 64 bits: the subject of a tuple comes before its object.
@@ -687,20 +841,111 @@ class BitmapView:
                                      (1, t.c.object_type, t.c.object_name)))).subquery()
         first = func.min(sides.c.place)
         ords: dict[str, dict[str, int]] = defaultdict(dict)
-        nonce = _token()
-        rows: list[dict] = []
+        mentions: dict[str, array] = defaultdict(lambda: array('q'))
         for r in self._stream(select(sides.c.type, sides.c.name, func.count().label('mentions'))
                               .group_by(sides.c.type, sides.c.name).order_by(first)):
             by_name = ords[r.type]
             if len(by_name) > MAX_ORDINAL:
                 raise OverflowError(f'entity type {r.type!r} exceeds {MAX_ORDINAL + 1} ordinals')
             by_name[r.name] = len(by_name)
-            rows.append(dict(store_id=self.store_id, type=r.type, name=r.name,
-                             ordinal=by_name[r.name], mentions=r.mentions, nonce=nonce))
-            if len(rows) >= _INSERT_CHUNK:
-                self._bulk(_table(BmEntity), rows)
+            mentions[r.type].append(r.mentions)
+        for entity_type, how in order.items():
+            if entity_type in ords:
+                self._reorder(entity_type, how, ords)
+        nonce = _token()
+        rows: list[dict] = []
+        for entity_type, by_name in ords.items():
+            for (name, ordinal), count in zip(by_name.items(), mentions[entity_type], strict=True):
+                rows.append(dict(store_id=self.store_id, type=entity_type, name=name,
+                                 ordinal=ordinal, mentions=count, nonce=nonce))
+                if len(rows) >= _INSERT_CHUNK:
+                    self._bulk(_table(BmEntity), rows)
         self._bulk(_table(BmEntity), rows)
         return ords
+
+    def _reorder(self, entity_type: str, how: Order, ords: dict[str, dict[str, int]]) -> None:
+        """Give the entities of the type, numbered by first mention, the ordinals of ``how``. Of
+        several groups or parents of one entity the first stored counts."""
+        by_name = ords[entity_type]
+        n = len(by_name)
+        offset: dict[str, int] = {}                     # one number line for groups of any type
+        end = 0
+        for of, names in ords.items():
+            offset[of], end = end, end + len(names)
+        # -1: none. Entities without a group come first. ``grants``: what is stored under
+        # ``how.apart``, as one number; two that are equal by chance only lie side by side.
+        group, parent, grants = (array('q', [-1]) * n for _ in range(3))
+        t = _table(RelationTuple)
+        for r in self._stream(
+                select(t.c.subject_predicate, t.c.subject_type, t.c.subject_name, t.c.relation,
+                       t.c.object_name)
+                .where(t.c.store_id == self.store_id, t.c.object_type == entity_type,
+                       t.c.relation.in_({how.group, how.tree, *how.apart} - {None}),
+                       t.c.object_name != '*').order_by(t.c.id)):
+            same = r.subject_type == entity_type
+            try:
+                child = by_name[r.object_name]
+                if r.relation in how.apart:
+                    grants[child] = (grants[child] + tuple_digest(
+                        r.subject_predicate, r.subject_type, r.subject_name, r.relation, '', '')
+                                     ) % (1 << 63)
+                if r.subject_name == '*' or r.relation != (how.tree if same else how.group):
+                    continue
+                above = ords[r.subject_type][r.subject_name]
+            except KeyError:
+                raise self._moved() from None
+            if same:
+                if parent[child] < 0 and above != child:
+                    parent[child] = above
+            elif group[child] < 0:
+                group[child] = offset[r.subject_type] + above
+        # The children of an entity as a chain, the first mentioned first.
+        child_of, next_of = (array('q', [-1]) * n for _ in range(2))
+        for i in range(n - 1, -1, -1):
+            if parent[i] >= 0:
+                next_of[i], child_of[parent[i]] = child_of[parent[i]], i
+        # Breadth first, one stretch of parents at a time: a lookup that follows the tree reads one
+        # level at a time. ``line`` is the new order, ``ends`` where its stretches end.
+        line, ends, placed = array('q'), array('q'), bytearray(n)
+
+        def lay(entities: Iterable[int]) -> None:
+            stretches: dict[int, array] = {}
+            for i in entities:
+                if not placed[i]:
+                    placed[i] = 1
+                    stretches.setdefault(grants[i], array('q')).append(i)
+            for stretch in stretches.values():
+                line.extend(stretch)
+                ends.append(len(line))
+
+        def children(parents: Iterable[int]) -> Iterator[int]:
+            for above in parents:
+                child = child_of[above]
+                while child >= 0:
+                    if not placed[child] and group[child] < 0:
+                        group[child] = group[above]
+                    yield child
+                    child = next_of[child]
+
+        def walk(roots: Iterable[int]) -> None:
+            at, start = len(ends), len(line)
+            lay(roots)
+            while at < len(ends):
+                lay(children(line[start:ends[at]]))
+                at, start = at + 1, ends[at]
+
+        for _, roots in groupby(sorted((i for i in range(n) if parent[i] < 0),
+                                       key=group.__getitem__), key=group.__getitem__):
+            walk(roots)
+        for i in range(n):
+            if not placed[i]:                           # its parents form a circle
+                walk((i,))
+        # Stable, so that neighbours in one group stay neighbours.
+        ordinal = array('q', [0]) * n
+        for new, i in enumerate(sorted(line, key=group.__getitem__)):
+            ordinal[i] = new
+        for i, name in enumerate(by_name):
+            by_name[name] = ordinal[i]
 
     def _build_side(self, fam: _Family, ords: dict[str, dict[str, int]]) -> int:
         """Write one adjacency table from the tuples read in its key order; the sum of their

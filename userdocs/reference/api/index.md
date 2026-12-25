@@ -1,7 +1,7 @@
 # Python API
 
 The public Python API. A name is public if it is exported from the top-level `zanzibar`
-package or listed in a subpackage's `__all__`; anything else can change without notice.
+package or listed in the `__all__` of a subpackage or of `zanzibar.store.bitmap`; anything else can change without notice.
 Each subpackage's `__all__` is its public surface. A name that starts with an underscore
 is internal, even where a module happens to make it importable.
 Most entries are generated from the docstrings; a few (type aliases, constants, and
@@ -25,6 +25,8 @@ backends. `parse_openfga_schema` and the exceptions and warning defined in
 | `Store` | class | {py:class}`zanzibar.Store` (on the [zanzibar.store](store.md) page) |
 | `ExpandResult` | class | {py:class}`zanzibar.ExpandResult` (on the [zanzibar.store](store.md) page) |
 | `LookupResult` | class | {py:class}`zanzibar.LookupResult` (on the [zanzibar.graphindex](graphindex.md) page) |
+| `BitmapLookup`, `BitmapIds` | classes | {py:class}`zanzibar.BitmapLookup`, {py:class}`zanzibar.BitmapIds` (on the [bitmap answers](bitmaps.md) page) |
+| `join_allowed`, `allowed_ids_clause` | functions | {py:func}`zanzibar.join_allowed`, {py:func}`zanzibar.allowed_ids_clause` (on the [bitmap answers](bitmaps.md) page) |
 | `parse_openfga_schema` | function | {py:func}`zanzibar.parse_openfga_schema` (on the [zanzibar.schema](schema.md) page) |
 | `__version__` | string | {py:data}`zanzibar.__version__`, below |
 | every exception, and `UnprovenExtensionWarning` | exception classes | the [Exceptions](../exceptions.md) page |
@@ -58,6 +60,7 @@ print("sqlmodel" in sys.modules)  # -> True
 | Subpackage | Contents |
 |---|---|
 | [zanzibar.store](store.md) | The composed store: the tuple log, the schema record, `Store`, and the offline build functions. Start here. |
+| [zanzibar.store.bitmap](bitmaps.md) | `BitmapStore`, the store that keeps bitmaps in the database instead of a graph index. A module you import by itself, because it registers four more tables. |
 | [zanzibar.schema](schema.md) | Parsing, converting and compiling schemas; the schema AST; identifier helpers. |
 | [zanzibar.setengine](setengine.md) | The set engine: stores raw tuples and computes answers on each read. |
 | [zanzibar.graphindex](graphindex.md) | The graph index: a precomputed closure, so a check is a few indexed lookups. |
@@ -186,6 +189,7 @@ How to read markers in practice is covered in
 :hidden:
 
 store
+bitmaps
 schema
 setengine
 graphindex

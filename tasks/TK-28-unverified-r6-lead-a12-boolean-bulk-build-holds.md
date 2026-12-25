@@ -4,7 +4,7 @@ id: TK-28
 aliases: [TK28]
 title: 'unverified R6 lead A12: boolean bulk build holds three full-closure copies in RAM at once'
 brief:
-pri: SOMEDAY
+pri: NEXT
 state: open
 size: '?'
 deps: []
@@ -17,8 +17,8 @@ created: 2026-08-21
 taskpy_created: 2026-08-21b
 taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
-moved: 2026-11-25a
-updated: 2026-11-25a
+moved: 2026-12-23a
+updated: 2026-12-23a
 ---
 
 `src/zanzibar/graphindex/bulk_build.py::bulk_build` — lead **A12** of the 16-item appendix, `docs/perf-round6-audit-2026-08.md:895`.
@@ -60,3 +60,6 @@ Verified first-hand: `benchmarks/profile_r6_write.py::target_space` (:600) is an
 
 Wording was chosen to avoid a self-contradiction the adversarial pass flagged: the doc's own :32 advertises `profile_r6_write.py` as covering "space", so the landed text says the profilers are not a RAM instrument and names what `target_space` actually measures, rather than claiming the doc has no space target.
 - 2026-11-25a (claude-code/claude-opus-5-5): rerank 2026-11-25a, applying the 2026-11-24b proposal on the owner yes (ASK-13): HOLD -> SOMEDAY. Unverified lead (space, not time); the HOLD cited a reopening rule, not a recorded decision.
+- 2026-12-23a (claude-code/cloud): Needed now: the owner wants the graph index on the full Jira and Confluence sites (2026-12-25, words on TK-350). The builder needs 260 to 600 bytes of memory per pair, over 1 TB at full size (RUN on small worlds, docs/tk350-smaller-closure-2026-12-24.md on wt/col), so it must stream. Lead A12 alone is not enough.
+- 2026-12-23a (claude-code/cloud): Full-size builder prototype (agent scale-builder, RUN by it, not yet independently checked): Jira open 4,527,357,990 pairs built in 300 CPU s at 552 MB peak into a 692 MB file; Confluence 87,406,978 pairs in 114 CPU s at 398 MB. Report and code: docs/evidence/full-size-studies-2026-12-25/scale-builder/. Next: the plan being decided on wt/scale, then its prototype and check.
+- 2026-12-23a (claude-code/cloud): Started: the streaming builder writing the tables of today, in src/ on wt/stream from wt/merge a0832ad, after the id repair in the prototype was confirmed. Builder, then independent check, in one workflow.

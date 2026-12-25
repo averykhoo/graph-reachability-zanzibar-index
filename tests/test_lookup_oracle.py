@@ -101,6 +101,15 @@ it drops information:
       still lists it, so G3/G4 still pin it against the oracle. Deterministic reach:
       ``test_lookup_oracle_gate_undeclared_from_chain_userset_unlisted``.
 
+Bitmap store (``BitmapStore``, TK-332 stage E5, 2026-12-24) -- through its front door, by name:
+  B1  lookup: every key is concrete, declared and O-true; every marker is O-true of the '*' object;
+      every excluded key is concrete, marker-covered and O-false; and over EVERY candidate
+      object, [key, or marker-covered and not excluded] == O.
+  B2  expand / lookup_reverse: the two give the same three parts, and the same four rules hold over
+      every candidate subject (under ``_listed``, like S1-S3).
+  An undeclared subject is refused with the set engines' own message. What shows that these
+  read the stored bitmaps: ``test_tamper_bitmap_rows_and_results_are_caught``.
+
 Genuine-divergence inventory (each was a wrong/undefined read answer when
 found; FIXED entries are pinned as plain regression tests below, open ones as
 strict xfails -- NOT worked around; see the tests for full repros):
@@ -162,6 +171,7 @@ import os
 import random
 
 import pytest
+from sqlalchemy import delete
 from hypothesis import HealthCheck, assume, given, settings, strategies as st
 
 # Deep-aware cap for the (expensive, brute-force-referenced) generated-schema gate: a real
@@ -169,6 +179,7 @@ from hypothesis import HealthCheck, assume, given, settings, strategies as st
 _GATE_MAX_EXAMPLES = 30 if os.environ.get('HYPOTHESIS_PROFILE') == 'deep' else 6
 
 from zanzibar import UndeclaredTypeOrRelation
+from zanzibar.bitmapengine.models import BmObj, BmSubj
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from zanzibar.setengine.memberset import MemberSet
 from zanzibar.schema import (Direct, TTU, Union, Intersection, Exclusion, Computed, Restriction,
@@ -178,7 +189,7 @@ from zanzibar.schema import (Direct, TTU, Union, Intersection, Exclusion, Comput
                                DoublyBridgedShapeError,
                                wildcard_userset_restriction_shapes)
 from tests.oracle import Oracle, OracleTuple
-from tests.parity import _GraphSide, _SetSide, GHOST_NAME, _fresh_session
+from tests.parity import _BitmapSide, _GraphSide, _SetSide, GHOST_NAME, _fresh_session
 from tests.test_hypothesis import (schema_asts, _op_pool, _schema_ast, _RandomChoices,
                                    _TUPLESET_KINDS)
 from tests.genswarm import match_rejection
@@ -548,6 +559,50 @@ def _check_set_forward(se, oc, subject, objects, res):
 
 
 # ---------------------------------------------------------------------------
+# Bitmap-side checkers (B1, B2): by NAME, as a caller of ``BitmapStore`` sees a result
+# ---------------------------------------------------------------------------
+
+def _check_bitmap_parts(what, truth, declared, candidates, keys, markers, excluded):
+    """One result of three parts against ``truth(type, name, predicate)``. ``candidates`` are
+    ``(type, name, predicate)`` keys, a name of ``'*'`` asking for the marker."""
+    for (t, n, p) in keys:
+        assert n != '*' and declared(t, p), f'{what}: {t}:{n}#{p} is a star or undeclared'
+        assert truth(t, n, p), f'{what} leaked {t}:{n}#{p} (oracle says no access)'
+    for (t, p) in markers:
+        assert declared(t, p) and truth(t, '*', p), f'{what}: marker ({t},{p}) is oracle-false'
+    for (t, n, p) in excluded:
+        assert n != '*' and (t, p) in markers and (t, n, p) not in keys, (
+            f'{what} excluded {t}:{n}#{p}, which is star-only, listed or marker-uncovered')
+        assert not truth(t, n, p), f'{what} excluded {t}:{n}#{p}, which is oracle-TRUE'
+    for (t, n, p) in candidates:
+        expected = truth(t, n, p)
+        got = (t, p) in markers if n == '*' else (t, n, p) in keys or (
+            (t, p) in markers and (t, n, p) not in excluded)
+        assert got == expected, (
+            f'{what} vs oracle on {t}:{n}#{p}: bitmap={got} oracle={expected}')
+
+
+def _check_bitmap_forward(store, ast, oc, subject, objects, res):
+    _check_bitmap_parts(
+        f'bitmap.lookup{subject}', lambda t, n, p: oc(*subject, p, t, n),
+        lambda t, p: (t, p) in ast, [(ot, on, rel) for (rel, ot, on) in objects],
+        store.result_keys(res), res.markers, store.excluded_keys(res))
+
+
+def _check_bitmap_reverse(store, ast, oc, subjects, obj, unlisted):
+    m, res = store.expand(*obj), store.lookup_reverse(*obj)
+    parts = store.result_keys(res), res.markers, store.excluded_keys(res)
+    assert (m.keys, m.markers, m.excluded_keys) == parts, (
+        f'bitmap.lookup_reverse{obj} != expand: {parts} != {m}')
+    oc = _listed(oc, unlisted)
+    _check_bitmap_parts(
+        f'bitmap.lookup_reverse{obj}', lambda t, n, p: oc(p, t, n, *obj),
+        lambda t, p: p == '...' or (t, p) in ast,
+        [(st, sn, sp) for (sp, st, sn) in subjects], *parts)
+    return parts
+
+
+# ---------------------------------------------------------------------------
 # The gate: seeded walk (adds + removals, drained to empty), asserting all
 # surfaces on all backends against the oracle after every accepted op
 # ---------------------------------------------------------------------------
@@ -570,7 +625,7 @@ def _set_lookup_refusal(se, subject):
 
 
 class _Gate:
-    """Graph + both set engines in lockstep, with the full lookup-surface-vs-oracle
+    """Graph + both set engines + the bitmap store in lockstep, with the full lookup-surface-vs-oracle
     assertion battery runnable at any state."""
 
     def __init__(self, schema, object_wc, pool, *, allow_graph_absent=False, with_graph=True):
@@ -590,6 +645,7 @@ class _Gate:
                 raise
             self.graph = None
         self.sets = [_SetSide(schema, object_wc, ops) for ops in ALL_SETOPS]
+        self.bitmap = _BitmapSide(schema, object_wc)
         self.ast = parse_schema_ast(schema)
         names = _names_by_type(pool)
         self.subjects = _subject_candidates(self.ast, names)
@@ -634,11 +690,13 @@ class _Gate:
         self.set_reverse_neg_graph_joined = 0
         self.graph_reverse_excl = 0
         self.set_forward_excl = 0
+        # the bitmap store's own counters, the same two shapes and its refusals
+        self.bitmap_checks = self.bitmap_reverse_excl = self.bitmap_lookup_refused = 0
 
     def apply(self, op, raw):
         first = self.graph or self.sets[0]
         ok = first.apply(raw, op)
-        for side in self.sets:
+        for side in [*self.sets, self.bitmap]:
             if side is first:
                 continue
             ok_s = side.apply(raw, op)
@@ -694,9 +752,22 @@ class _Gate:
                     # list (so the pruning half of S1/S3 had something to catch)
                     self.set_unlisted_true += sum(
                         1 for s in self.undeclared_subjects if oc(*s, *obj))
+            store = self.bitmap.store
+            self.bitmap_checks += 1
+            for subject in self.subjects:
+                if subject in self.undeclared_subjects:
+                    refusals.setdefault(subject, set()).add(_set_lookup_refusal(store, subject))
+                    self.bitmap_lookup_refused += 1
+                else:
+                    _check_bitmap_forward(store, self.ast, oc, subject, self.objects,
+                                          store.lookup(*subject))
+            for obj in self.objects:
+                _keys, _markers, excluded = _check_bitmap_reverse(
+                    store, self.ast, oc, self.subjects, obj, self.unlisted)
+                self.bitmap_reverse_excl += bool(excluded)
             for subject, messages in refusals.items():
                 assert len(messages) == 1, (
-                    f'set sides refuse lookup{subject} differently: {messages}')
+                    f'the strict sides refuse lookup{subject} differently: {messages}')
         except AssertionError as e:
             pytest.fail(f'lookup/oracle divergence ({context}): {e}\nhistory:\n'
                         + '\n'.join(f'  {op} {raw}' for op, raw in self.history))
@@ -704,7 +775,7 @@ class _Gate:
     def close(self):
         if self.graph:
             self.graph.close()
-        for side in self.sets:
+        for side in [*self.sets, self.bitmap]:
             side.close()
 
 
@@ -743,16 +814,17 @@ def _run_gate(schema, object_wc, pool, seed, walk_steps, *, allow_graph_absent=F
 
 def _assert_exclusions_reached(gate, where, recipe):
     """TK142 tripwire: a gate that exists to cover the exclusion halves of S3 and G3/G4
-    must actually visit a state with an exclusion, on BOTH backends. Counts, not
+    must actually visit a state with an exclusion, on EVERY backend. Counts, not
     correctness: the oracle battery does the catching, this proves it had something to
     catch. ``recipe`` says how to re-pick when a pool or walk drift loses the shape."""
     assert gate.set_reverse_neg > 0 and gate.set_reverse_neg_graph_joined > 0 \
-        and gate.graph_reverse_excl > 0, (
+        and gate.graph_reverse_excl > 0 and gate.bitmap_reverse_excl > 0, (
             f'TK142 tripwire ({where}): the walk never reached an exclusion state '
             f'(set_reverse_neg={gate.set_reverse_neg}, set_reverse_neg_graph_joined='
             f'{gate.set_reverse_neg_graph_joined}, graph_reverse_excl='
-            f'{gate.graph_reverse_excl}), so a dropped lookup_reverse exclusion on either '
-            f'backend would stay green here. Do NOT delete this assertion; re-pick: '
+            f'{gate.graph_reverse_excl}, bitmap_reverse_excl={gate.bitmap_reverse_excl}), so a '
+            f'dropped lookup_reverse exclusion on some backend would stay green here. Do NOT '
+            f'delete this assertion; re-pick: '
             f'{recipe} (docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md section 4.1).')
 
 
@@ -1173,6 +1245,7 @@ def test_lookup_oracle_gate_undeclared_from_chain_subject_refused():
     per_battery = len(gate.undeclared_subjects) * len(ALL_SETOPS)
     assert gate.set_lookup_refused > 0 and gate.set_lookup_refused % per_battery == 0
     assert gate.set_lookup_refused == per_battery * (gate.set_checks // len(ALL_SETOPS))
+    assert gate.bitmap_lookup_refused == len(gate.undeclared_subjects) * gate.bitmap_checks > 0
 
 
 
@@ -1479,6 +1552,55 @@ def test_tamper_set_reverse_is_caught(ops):
 # then flip them); fixed ones stay as plain regression pins of the exact repro.
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize('what, seen', [
+    # a stored bitmap is gone (tuple, log and header untouched), and u1 is no longer blocked
+    (BmSubj, r"bitmap\.lookup\('\.\.\.', 'user', 'u1'\)"),
+    (BmObj, r"bitmap\.lookup_reverse\('blocked', 'doc', 'd1'\)"),
+    # the rows are right, the result is not
+    ('result_keys', r'bitmap\.lookup\(.* vs oracle on .*: bitmap=False oracle=True'),
+    ('excluded_keys', r'bitmap\.lookup_reverse.* != expand')],
+    ids=['subject side row', 'object side row', 'dropped keys', 'dropped exclusions'])
+def test_tamper_bitmap_rows_and_results_are_caught(load_fga_schema, monkeypatch, what, seen):
+    """The battery reads the STORED bitmaps and both halves of a result (``_Gate`` never calls
+    ``BitmapStore.verify``).
+
+    Sabotage of the bitmap store under the seeded gates (2026-12-24, one mutant at a time, this
+    module with ``-x --hypothesis-seed=1`` and without its tamper tests; unmutated: green)::
+
+        ``but not`` subtracts nothing in ``lookup``, gate_boolean[4]
+          bitmap.lookup('...', 'user', 'u1') leaked doc:d1#viewer (oracle says no access)
+        ... in ``expand`` / ``lookup_reverse``, the same test
+          bitmap.lookup_reverse('viewer', 'doc', 'd1') vs oracle on user:u1#...: bitmap=True
+          oracle=False
+        ``excluded_keys`` returns nothing, the same test
+          bitmap.lookup_reverse('viewer', 'doc', 'd1') != expand: ({...}, {('user', '...')}, set())
+        an object forgets what is granted on ``T:*``, gate_wildcards[0]
+          bitmap.lookup_reverse('viewer', 'folder', 'f1') vs oracle on group:g1#member:
+          bitmap=False oracle=True
+        a removal leaves the bit on the subject side, or on the object side, gate_wildcards[0]
+          bitmap.lookup('...', 'user', 'u1') leaked document:d2#viewer (oracle says no access)
+          bitmap.lookup_reverse('viewer', 'document', 'd2') leaked user:u1#... (oracle says ...
+        admission looks for no cycle, test_reg9_same_type_star_parent_accept_reject_parity
+          bitmap:roaring accepted the same-type star parent
+    """
+    pool = [('...', 'user', '*', 'public', 'doc', 'd1'), ('...', 'user', 'u1', 'blocked', 'doc', 'd1')]
+    gate = _Gate(load_fga_schema('boolean_wildcards.fga'), frozenset(), pool)
+    for raw in pool:
+        assert gate.apply('add', raw)
+    gate.assert_surfaces(context='honest control')
+    assert gate.bitmap_reverse_excl > 0
+    if isinstance(what, str):
+        monkeypatch.setattr(gate.bitmap.store, what, lambda res: set())
+    else:
+        row = what.__table__
+        gone = gate.bitmap.session.execute(delete(row).where(row.c.relation == 'blocked'))
+        assert gone.rowcount == 1
+        gate.bitmap.session.commit()
+    with pytest.raises(pytest.fail.Exception, match=seen):
+        gate.assert_surfaces(context='tampered')
+    gate.close()
+
+
 def test_set_lookup_forward_ttu_completeness_gap(load_fga_schema):
     """Regression pin for the FIXED gap X1: forward lookup used to enumerate
     candidates from the interned keys only, silently dropping objects reachable
@@ -1630,7 +1752,8 @@ def test_graph_from_chain_userset_through_boolean_ttu_arm():
               '    define r2: r1\n')
     rs = parse_openfga_schema(schema)
     graph = _GraphSide(rs, paranoia=True)
-    sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS]
+    sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS] \
+        + [_BitmapSide(schema, frozenset())]
     write = ('...', 'doc', 'd1', 'parent', 'doc', 'd1')
     query = ('r0', 'doc', 'd1', 'r2', 'doc', 'd1')
     try:
@@ -1641,7 +1764,7 @@ def test_graph_from_chain_userset_through_boolean_ttu_arm():
         # The from-chain userset subject IS granted by set engines and the oracle:
         assert oracle.check(*query) is True
         for s in sets:
-            assert s.se.check(*query) is True
+            assert s.check(query) is True
         # Fixed by the _leaf_concretes upos lift (derived-computed branch):
         assert graph.widx.check(*query) is True
     finally:
@@ -1699,7 +1822,8 @@ def test_graph_userset_subject_through_derived_wildcard_gap():
     query = ('r0', 'doc', 'd1', 'r3', 'doc', 'd2')        # is doc:d1#r0 a member of r3@d2?
     rs = parse_openfga_schema(schema)
     graph = _GraphSide(rs, paranoia=True)
-    sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS]
+    sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS] \
+        + [_BitmapSide(schema, frozenset())]
     try:
         for w in writes:
             assert graph.apply(w, 'add') is True
@@ -1708,7 +1832,7 @@ def test_graph_userset_subject_through_derived_wildcard_gap():
         oracle = Oracle(schema, [OracleTuple(*w) for w in writes])
         assert oracle.check(*query) is True
         for s in sets:
-            assert s.se.check(*query) is True
+            assert s.check(query) is True
         # Fixed by the _leaf_concretes upos lift (derived-userset branch):
         assert graph.widx.check(*query) is True
     finally:
@@ -1744,7 +1868,8 @@ def test_graph_userset_member_through_granted_userset_over_derived():
     for order in ([0, 1], [1, 0]):
         rs = parse_openfga_schema(schema)
         graph = _GraphSide(rs, paranoia=True)
-        sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS]
+        sets = [_SetSide(schema, frozenset(), ops) for ops in ALL_SETOPS] \
+            + [_BitmapSide(schema, frozenset())]
         try:
             for i in order:
                 assert graph.apply(writes[i], 'add') is True
@@ -1753,7 +1878,7 @@ def test_graph_userset_member_through_granted_userset_over_derived():
             oracle = Oracle(schema, [OracleTuple(*w) for w in writes])
             assert oracle.check(*query) is True
             for s in sets:
-                assert s.se.check(*query) is True
+                assert s.check(query) is True
             # Fixed by the _leaf_concretes upos lift (derived-userset branch):
             assert graph.widx.check(*query) is True
         finally:
@@ -1772,8 +1897,8 @@ def test_graph_userset_member_through_granted_userset_over_derived():
 # ---------------------------------------------------------------------------
 
 def _assert_set_forward_vs_oracle(schema, object_wc, tuples, *, subjects=None):
-    """Build a ``SetEngine`` on ``tuples`` under BOTH ``SetOps`` and assert its
-    forward ``lookup`` surface exactly two-sided against the oracle over the
+    """Build a ``SetEngine`` on ``tuples`` under BOTH ``SetOps``, and a ``BitmapStore``, and
+    assert the forward ``lookup`` surface exactly two-sided against the oracle over the
     schema-derived candidate grid (reusing the gate's ``_check_set_forward``)."""
     from sqlmodel import Session, SQLModel, create_engine
     ast = parse_schema_ast(schema)
@@ -1798,6 +1923,13 @@ def _assert_set_forward_vs_oracle(schema, object_wc, tuples, *, subjects=None):
             session.commit()
             for subj in subj_grid:
                 _check_set_forward(se, oc, subj, objects, se.lookup(*subj))
+
+    bitmap = _BitmapSide(schema, object_wc)
+    for t in tuples:
+        assert bitmap.apply(t, 'add'), f'the bitmap store refused {t}'
+    for subj in subj_grid:
+        _check_bitmap_forward(bitmap.store, ast, oc, subj, objects, bitmap.store.lookup(*subj))
+    bitmap.close()
 
 
 def _forward_keys(schema, object_wc, tuples, subject, ops=None):
@@ -2045,7 +2177,8 @@ def test_reg9_same_type_star_parent_accept_reject_parity(load_fga_schema):
     same_type = ('...', 'folder', '*', 'parent', 'folder', 'f2')
     cross_type = ('...', 'folder', '*', 'parent', 'doc', 'd1')
     backends = [GraphBackend(schema, OWC_STAR_TTU_SHAPES)] + [
-        SetBackend(schema, OWC_STAR_TTU_SHAPES, ops) for ops in ALL_SETOPS]
+        SetBackend(schema, OWC_STAR_TTU_SHAPES, ops) for ops in ALL_SETOPS] + [
+        _BitmapSide(schema, OWC_STAR_TTU_SHAPES)]
     try:
         for b in backends:
             assert b.apply(same_type, 'add') is False, (
@@ -2092,7 +2225,8 @@ def test_reg10_multihop_star_bridge_cycle_accept_reject_parity():
 
     for W2_case, expect, label in ((W2, False, 'cycle'), (CTRL, True, 'acyclic control')):
         backends = [GraphBackend(REG10_SCHEMA)] + [
-            SetBackend(REG10_SCHEMA, frozenset(), ops) for ops in ALL_SETOPS]
+            SetBackend(REG10_SCHEMA, frozenset(), ops) for ops in ALL_SETOPS] + [
+            _BitmapSide(REG10_SCHEMA, frozenset())]
         try:
             for b in backends:
                 assert b.apply(W1, 'add') is True, (
@@ -2151,7 +2285,8 @@ def test_reg11_out_bridge_object_wildcard_self_cycle_accept_reject_parity():
     for W_case, expect, label in ((W_OUT, False, 'out-bridge cycle'),
                                   (CTRL, True, 'acyclic control')):
         backends = [GraphBackend(REG11_SCHEMA, REG11_OWC_SHAPES)] + [
-            SetBackend(REG11_SCHEMA, REG11_OWC_SHAPES, ops) for ops in ALL_SETOPS]
+            SetBackend(REG11_SCHEMA, REG11_OWC_SHAPES, ops) for ops in ALL_SETOPS] + [
+            _BitmapSide(REG11_SCHEMA, REG11_OWC_SHAPES)]
         try:
             for b in backends:
                 assert b.apply(W_case, 'add') is expect, (
@@ -2405,7 +2540,8 @@ def _reg13_unanimous(schema, raw, expect, owc=frozenset()):
     """Every backend (graph + both set ops) must agree accept/reject on `raw`."""
     from tests.test_matrix import GraphBackend, SetBackend
     backends = [GraphBackend(schema, owc)] + [
-        SetBackend(schema, owc, ops) for ops in ALL_SETOPS]
+        SetBackend(schema, owc, ops) for ops in ALL_SETOPS] + [
+        _BitmapSide(schema, owc)]
     try:
         for b in backends:
             got = b.apply(raw, 'add')

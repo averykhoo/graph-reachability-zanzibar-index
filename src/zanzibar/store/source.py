@@ -474,7 +474,9 @@ def lock_source(session: Session, store_id: str, held: LockMemo | None = None) -
     writers of different stores do not wait for each other.
 
     LOCK ORDER: this lock first, then any other of the store (the graph index's ``IndexStore``
-    row, taken inside ``advance_index``). One order everywhere, so no deadlock.
+    row, taken inside ``advance_index``; the bitmap view's row). One order everywhere, so no
+    deadlock. A row that is being INSERTED is a lock too, on its key: whoever makes a graph
+    index takes this lock, then makes the ``IndexCursor`` row, then the ``IndexStore`` row.
 
     On PostgreSQL the row lock blocks other writers of the store. On SQLite, where
     ``with_for_update()`` renders to nothing, a no-op UPDATE of the same row takes the

@@ -271,11 +271,46 @@ theorem w3cJobValid_enumJob2DT {S : Schema} {σ : GraphState} {T : Store}
 
 /-! ## 3. The re-pointed scheduler pieces -/
 
-/-- `CascadeStrataAssemble.lean::enumJobs2At` over the widened job. -/
+/-- A tupleset feeder is among the round's changes: some row's cone holds the tupleset node of
+    a non-pure TTU member of `k`, on `k`'s own object. -/
+def tuplesetRow (S : Schema) (σ : GraphState) (n : Nat) (k : String × String × String) : Bool :=
+  (σ.frontierRowsAbove n).any (fun d => (σ.affectedObjects d).any (fun v =>
+    v.type == k.1 && v.name == k.2.2 && match S.lookup (k.1, k.2.1) with
+      | none => false
+      | some e => (derivedTtus S k.1 e).any (fun p => p.2 == v.pred)))
+
+/-- **The scope of a key in the T driver** (`TK-349`): the round's scope, except that a key whose
+    own tupleset changed is reconciled for everyone. The row of a parent tuple names the PARENT
+    as its source, and a changed parent moves whoever the old or the new one admits, none of
+    whom reaches the parent node. `src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys`
+    schedules its `tupleset_feeders` with scope `None` for the same reason. Without this
+    clause a removed parent leaves its viewers with access
+    (`ScopeWitness.lean::tupleset_needs_everyone`). -/
+def scopeOfT (S : Schema) (σ : GraphState) (n : Nat) (k : String × String × String) : Scope :=
+  if tuplesetRow S σ n k then none else σ.roundScope n
+
+/-- On a `ComputedOrDirect` def no tupleset feeds the key directly. -/
+theorem tuplesetRow_false {S : Schema} {σ : GraphState} {n : Nat} {k : String × String × String}
+    (hCD : ∀ k e, S.lookup k = some e → isDerived S k = true → ComputedOrDirect e)
+    (hd : isDerived S (k.1, k.2.1) = true) : tuplesetRow S σ n k = false := by
+  unfold tuplesetRow
+  cases hlk : S.lookup (k.1, k.2.1) with
+  | none => simp
+  | some e => simp [derivedTtus, exprTtus_nil_of_computedOrDirect (hCD _ e hlk hd)]
+
+/-- …so its scope is the round's. -/
+theorem scopeOfT_eq {S : Schema} {σ : GraphState} {n : Nat} {k : String × String × String}
+    (hCD : ∀ k e, S.lookup k = some e → isDerived S k = true → ComputedOrDirect e)
+    (hd : isDerived S (k.1, k.2.1) = true) : scopeOfT S σ n k = σ.roundScope n := by
+  simp [scopeOfT, tuplesetRow_false hCD hd]
+
+/-- `CascadeStrataAssemble.lean::enumJobs2At` over the widened job, with a scope per key
+    (`scopeOfT`: the round's or everyone, never something smaller than the round's). -/
 def enumJobs2AtT (S : Schema) (T : Store) (σe : GraphState)
+    (sc : String × String × String → Scope)
     (keys : List (String × String × String)) : List W3cJob :=
   keys.filterMap (fun k =>
-    (S.lookup (k.1, k.2.1)).map (fun e => enumJob2DT σe T k.1 k.2.2 k.2.1 e))
+    (S.lookup (k.1, k.2.1)).map (fun e => (enumJob2DT σe T k.1 k.2.2 k.2.1 e).restrict (sc k)))
 
 /-- `CascadeStrata.lean::cascadeKeysAbove` over `affectedKeysT` (deduplicated, as there). -/
 def cascadeKeysAboveT (S : Schema) (σ : GraphState) (n : Nat) : List (String × String × String) :=
@@ -309,11 +344,12 @@ def drainedBT (S : Schema) (σ : GraphState) : Bool :=
 
 /-- Round-1 jobs (`CascadeStrataAssemble.lean::enumJobs2R1`). -/
 def enumJobs2R1T (S : Schema) (T : Store) (σ : GraphState) : List W3cJob :=
-  enumJobs2AtT S T σ (cascadeKeysAboveT S σ σ.watermark)
+  enumJobs2AtT S T σ (scopeOfT S σ σ.watermark) (cascadeKeysAboveT S σ σ.watermark)
 
 /-- Round-2 jobs (`CascadeStrataAssemble.lean::enumJobs2R2`). -/
 def enumJobs2R2T (S : Schema) (T : Store) (σ : GraphState) : List W3cJob :=
   enumJobs2AtT S T (reconcileJobsLR S T σ (enumJobs2R1T S T σ))
+    (scopeOfT S (reconcileJobsLR S T σ (enumJobs2R1T S T σ)) (σ.frontierMax σ.watermark))
     (cascadeKeysAboveT S (reconcileJobsLR S T σ (enumJobs2R1T S T σ))
       (σ.frontierMax σ.watermark))
 
@@ -345,18 +381,20 @@ def graphRunOpsAuxT (S : Schema) : List GraphOp → GraphState → Store →
 
 /-! ## 5. The whole T-driver IS the proved driver on the fragment (schema-level hypothesis only) -/
 
-/-- On derived keys of a fragment schema the T job list IS the proved one. -/
+/-- On derived keys of a fragment schema the T job list IS the proved one, whenever the keys'
+    scopes are the round's. -/
 theorem enumJobs2AtT_eq_enumJobs2At {S : Schema} {T : Store} {σe : GraphState}
+    {sck : String × String × String → Scope} {sc : Scope}
     {keys : List (String × String × String)}
     (hCD : ∀ k e, S.lookup k = some e → isDerived S k = true → ComputedOrDirect e)
-    (hder : ∀ k ∈ keys, isDerived S (k.1, k.2.1) = true) :
-    enumJobs2AtT S T σe keys = enumJobs2At S T σe keys := by
+    (hder : ∀ k ∈ keys, isDerived S (k.1, k.2.1) = true) (hsc : ∀ k ∈ keys, sck k = sc) :
+    enumJobs2AtT S T σe sck keys = enumJobs2At S T σe sc keys := by
   unfold enumJobs2AtT enumJobs2At
   apply List.filterMap_congr
   intro k hk
   cases hlk : S.lookup (k.1, k.2.1) with
   | none => rfl
-  | some e => simp [enumJob2DT_eq_enumJob2D (hCD _ e hlk (hder k hk))]
+  | some e => simp [enumJob2DT_eq_enumJob2D (hCD _ e hlk (hder k hk)), hsc k hk]
 
 /-- Round 1 is unchanged on the fragment. -/
 theorem enumJobs2R1T_eq {S : Schema} {T : Store} {σ : GraphState}
@@ -365,6 +403,7 @@ theorem enumJobs2R1T_eq {S : Schema} {T : Store} {σ : GraphState}
   unfold enumJobs2R1T enumJobs2R1
   rw [cascadeKeysAboveT_eq hCD]
   exact enumJobs2AtT_eq_enumJobs2At hCD (fun k hk => (mem_cascadeKeysAbove_props hk).1)
+    (fun k hk => scopeOfT_eq hCD (mem_cascadeKeysAbove_props hk).1)
 
 /-- Round 2 is unchanged on the fragment. -/
 theorem enumJobs2R2T_eq {S : Schema} {T : Store} {σ : GraphState}
@@ -373,6 +412,7 @@ theorem enumJobs2R2T_eq {S : Schema} {T : Store} {σ : GraphState}
   unfold enumJobs2R2T enumJobs2R2
   rw [enumJobs2R1T_eq hCD, cascadeKeysAboveT_eq hCD]
   exact enumJobs2AtT_eq_enumJobs2At hCD (fun k hk => (mem_cascadeKeysAbove_props hk).1)
+    (fun k hk => scopeOfT_eq hCD (mem_cascadeKeysAbove_props hk).1)
 
 /-- The two-round pass is unchanged on the fragment. -/
 theorem runCascade2T_eq {S : Schema} {T : Store} {σ : GraphState} {j1 j2 : List W3cJob}
