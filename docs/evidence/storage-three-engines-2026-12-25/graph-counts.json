@@ -1,0 +1,86 @@
+{
+ "jira-open-0.1": {
+  "objects": 100000,
+  "facts": 311487,
+  "pairs": 452296844,
+  "node_rows": 2103349,
+  "residue_and_ref_rows": 1259252
+ },
+ "jira-scoped-0.1": {
+  "objects": 100000,
+  "facts": 311475,
+  "pairs": 347062249,
+  "node_rows": 2096704,
+  "residue_and_ref_rows": 1027336
+ },
+ "confluence-0.1": {
+  "objects": 60240,
+  "facts": 372514,
+  "pairs": 9879071,
+  "node_rows": 840909,
+  "residue_and_ref_rows": 551701
+ },
+ "jira-open-1.0": {
+  "objects": 1000000,
+  "facts": 3077807,
+  "pairs": 4527357990,
+  "node_rows": 21055304,
+  "residue_and_ref_rows": 12364204
+ },
+ "jira-scoped-1.0": {
+  "objects": 1000000,
+  "facts": 3077785,
+  "pairs": 3444316657,
+  "node_rows": 20959698,
+  "residue_and_ref_rows": 10174853
+ },
+ "jira-team-1.0": {
+  "objects": 240397,
+  "facts": 714773,
+  "pairs": 515221356,
+  "node_rows": 4862420,
+  "residue_and_ref_rows": 1461836
+ },
+ "confluence-1.0": {
+  "objects": 600800,
+  "facts": 3674054,
+  "pairs": 87406978,
+  "node_rows": 8287561,
+  "residue_and_ref_rows": 5498923
+ },
+ "jira-open-500": {
+  "objects": 500,
+  "facts": 5294,
+  "pairs": 2453290,
+  "node_rows": 11934,
+  "residue_and_ref_rows": 7411
+ },
+ "jira-scoped-500": {
+  "objects": 500,
+  "facts": 5286,
+  "pairs": 1863281,
+  "node_rows": 11977,
+  "residue_and_ref_rows": 4631
+ },
+ "jira-team-2408": {
+  "objects": 2408,
+  "facts": 10447,
+  "pairs": 5737787,
+  "node_rows": 55718,
+  "residue_and_ref_rows": 16082
+ },
+ "confluence-0.0005": {
+  "objects": 380,
+  "facts": 5803,
+  "pairs": 179799,
+  "node_rows": 6710,
+  "residue_and_ref_rows": 3513
+ },
+ "jira-team-0.1": {
+  "objects": 22794,
+  "facts": 68103,
+  "pairs": 6644733,
+  "node_rows": 461857,
+  "residue_and_ref_rows": 138730
+ }
+}
