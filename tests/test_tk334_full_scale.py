@@ -33,6 +33,11 @@ SABOTAGES (2026-12-25, one break at a time in ``benchmarks/full_scale.py`` or ``
 * two cells may run at once: ``Failed: DID NOT RAISE SystemExit``; the build does not wait for a quiet machine: ``assert (False)``
 * answers are never compared: ``KeyError: ('bitmap', 'sqlite')``
 * the graph index writes nothing; the roaring engine allows everything; its lookup in its own numbers loses one: ``assert (1, [{'phase'...', ...}, ...]) == (0, [])``, three times
+* the checks are asked kind by kind: ``assert 1 >= 4``; in another order for every engine: ``At index 0 diff: ('kind3', '390') != ('kind2', '264')``;
+  every call counts as a different check: ``assert (967, 500) == (500, 500)``; the report does not say how many: ``7 people; 1 cut at the end |'} != {... 7 people; 40 of 1,200 checks; 1 cut at the end |'}``
+* repeats that the time box, or a cut call, ended look whole: ``At index 1 diff: None != 'after 7 of 12: the time box of 6.5 s was used up'``, ``None != 'after 4 of 12: one call was cut at 5 s'``;
+  look like a cut first pass: ``At index 0 diff: 'after 7 of 12: ...' != None``; are in the record and not in the report, or there without their number: ``assert (... in ...) == True``
+* the data directory alone will do, without its WAL: ``Failed: DID NOT RAISE Unreadable``, three times
 """
 from __future__ import annotations
 
@@ -254,6 +259,80 @@ def test_the_mix_asks_for_every_person(clients, tmp_path, monkeypatch, capsys):
         target.dispose()
 
 
+def test_the_checks_are_asked_in_one_mixed_order_by_every_engine(tmp_path, monkeypatch, capsys):
+    """They come kind by kind, and a slow engine that gets through the first few only was measured on other kinds than a fast one."""
+    asked: list = []
+
+    class Fast:
+        pause = 0.0005
+
+        def __init__(self, session):
+            pass
+
+        def catch_up(self):
+            pass
+
+        def check(self, *q):
+            asked.append(q[2:6:3])
+            time.sleep(self.pause)
+            return True
+
+    class Slow(Fast):
+        pause = 0.02
+    known = tmp_path / 'known.json'
+    known.write_text(json.dumps([['...', 'user', f'kind{n // 100}', 'can_view', 'ticket', str(n), True] for n in range(500)]))
+    target = shared_engine(tmp_path, 'client.sqlite')
+    orders = []
+    try:
+        for side in (Fast, Slow):
+            asked.clear()
+            stage = types.SimpleNamespace(spec=dict(role='check', client=0, known=str(known)), side=side, obj='ticket', connect=lambda: target, a=types.SimpleNamespace(client_grace=5.0, seed=1),
+                                          meter=types.SimpleNamespace(mine=set()), questions=lambda: dict(lookups=[['typical', 'u']], writes=[dict(reps=[dict(ops=[])])]))
+            now = time.monotonic()
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(f'{now} {now + 0.6}\n'))
+            fs.Stage.client(stage)
+            got = json.loads(capsys.readouterr().out.splitlines()[-1])
+            orders.append(asked[1:])                        # the first call is the one before "ready"
+            assert (len(got['checks']), got['checks_known']) == (len(set(asked[1:])), 500)
+    finally:
+        target.dispose()
+    fast, slow = orders
+    assert len(fast) > len(slow) >= 5 and fast[:len(slow)] == slow
+    assert len({kind for kind, _ in fast[:20]}) >= 4, fast[:20]
+
+
+# -- a read that the time box cuts ------------------------------------------------- #
+
+@pytest.mark.parametrize('box, breaks_at, first, repeats, n', [
+    (100, None, None, None, 12),
+    (6.5, None, None, 'after 7 of 12: the time box of 6.5 s was used up', 7),
+    (100, 9, None, 'after 4 of 12: one call was cut at 5 s', 4),
+    (100, 5, None, 'after 0 of 12: one call was cut at 5 s', 4),
+    (2.5, None, 'after 3 of 4: the time box of 2.5 s was used up', None, 3)])
+def test_repeats_that_were_cut_are_said_apart_from_a_cut_first_pass(box, breaks_at, first, repeats, n, tmp_path, monkeypatch):
+    """Four questions, three times again, a second each by a clock of our own. A figure of half the repeats looked like one of all of them."""
+    clock, recs = [0], []
+    monkeypatch.setattr(fs, 'time', types.SimpleNamespace(perf_counter=lambda: clock[0], perf_counter_ns=lambda: clock[0] * 10**9, process_time_ns=lambda: 0))
+
+    def call(q):
+        clock[0] += 1
+        if clock[0] == breaks_at:
+            raise fs.Cut
+        return 7
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=box), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, expect=lambda ok, what, **_: ok,
+                                  meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)), eng=types.SimpleNamespace(dispose=lambda: None),
+                                  emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
+    fs.Stage.ask(stage, 'who can see Y', list('abcd'), call, lambda got: (got, got), int, 3, cap=5)
+    r, = recs
+    assert (r['stopped'], r['repeats_stopped'], r['count'], r['which']) == (first, repeats, n, 'repeat' if n in (12, 7) or breaks_at == 9 else 'first pass')
+    page = _written(tmp_path / 'r', dict(engine='set', db='pg', **r))
+    row = next(x for x in page.splitlines() if x.startswith('| who can see Y |'))
+    assert (f'; repeats stopped {repeats}' in row) == bool(repeats) == ('repeats stopped' in row) and f'n={n})' in row
+    # With 100 calls the count was left out, for a p99 there is; a cut one says it still.
+    page = _written(tmp_path / 'r', dict(engine='set', db='pg', **{**r, 'count': 513, 'p95_ms': 2.0, 'p99_ms': 3.0}))
+    assert ('| 1,000 / 2 / 3 (n=513)' in page) == bool(repeats)
+
+
 # -- sizes ------------------------------------------------------------------------ #
 
 def test_the_tables_come_from_the_models_so_a_new_one_is_counted(tmp_path):
@@ -355,6 +434,8 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
         assert list(flow) == [f'{op}, {k}' for op in ('check', 'lookup') for k in ('1 client', '2 clients')[:1 + (engine == 'graph')]] + [mix]
         assert all(sum(o['done'] for o in r['ops'].values()) > 0 and not r['wrong'] for r in flow.values())
         assert {'check', 'lookup', 'write'} == set(flow[mix]['ops']) and all(r['checks_compared'] for k, r in flow.items() if 'lookup' not in k)
+        assert all((0 < r['checks_different'] <= r['checks_known']) if 'lookup' not in k else r['checks_different'] == 0 for k, r in flow.items())
+        assert all(r['repeats_stopped'] is None for r in ops.values() if not r['op'].startswith(('insert', 'delete')))
         own = next(r for r in recs if r['phase'] == 'disk')['by_owner']['engine']
         assert (own['tables_mb'] > 0) == (engine != 'set')
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
@@ -460,6 +541,36 @@ def test_the_disk_of_the_server_is_watched_too(cell, tmp_path, monkeypatch):
     assert (rc, _stopped_before_it_began(recs)) == (3, f'free disk of {theirs} (floor 1 MB)')
 
 
+@pytest.mark.parametrize('lost, error', [('', PermissionError(13, 'Permission denied')), ('pg_wal', PermissionError(13, 'Permission denied')), ('pg_wal', None), (None, None)])
+def test_a_wal_directory_that_cannot_be_examined_is_not_passed_over(lost, error, tmp_path, monkeypatch):
+    """An ordinary user may look at the data directory and not into it: the WAL was then not watched, and nothing said so."""
+    data, real = tmp_path / 'data', shutil.disk_usage
+    data.mkdir()
+    if error or lost is None:
+        (data / 'pg_wal').mkdir()                       # else it is a link to nowhere here, or not there
+
+    def usage(p):
+        if error and Path(str(p).removeprefix('/proc/77/root')) == data / lost:
+            raise error
+        return real(p)
+
+    class Conn:
+        connection = types.SimpleNamespace(dbapi_connection=types.SimpleNamespace(get_backend_pid=lambda: 77))
+        execute = __enter__ = lambda self, *_: self
+        __exit__ = lambda self, *_: None
+        scalar_one = lambda self: str(data)
+    monkeypatch.setattr(fs, 'create_engine', lambda *_, **__: types.SimpleNamespace(connect=Conn))
+    monkeypatch.setattr(fs.server_cpu, 'Cluster', lambda pid: types.SimpleNamespace(postmaster=pid))
+    monkeypatch.setattr(fs.shutil, 'disk_usage', usage)
+    target = types.SimpleNamespace(kind='pg', dsn='')
+    if lost is None:
+        assert [str(p).removeprefix('/proc/77/root') for p in fs.server_disks(target)] == [str(data), str(data / 'pg_wal')]
+    else:
+        with pytest.raises(fs.Unreadable) as got:
+            fs.server_disks(target)
+        assert f"cannot be watched: {data / lost}: {'Permission denied' if error else 'No such file or directory'}" in str(got.value)
+
+
 def _written(path: Path, *recs) -> str:
     key = dict(site='jira', profile='open', scale=1.0, share=None, users=1000, seed=1, at='2026-12-25T10:00:00')
     path.write_text(''.join(json.dumps({**key, 'run': r['engine'] + r['db'], **r}) + '\n' for r in recs))
@@ -496,12 +607,12 @@ def test_a_figure_that_is_not_clean_is_marked(tmp_path):
 
 def test_work_that_nobody_finished_is_zero_and_said(tmp_path):
     """A writer whose first write outlasts the window has no entry in the record."""
-    flow = dict(engine='graph', db='pg', phase='throughput', clean=True, client_cpu_cores=1.0, server_cpu_cores=0.5, ended_cpu_cores=0.05, people_asked=7, retries={}, wrong=0)
+    flow = dict(engine='graph', db='pg', phase='throughput', clean=True, client_cpu_cores=1.0, server_cpu_cores=0.5, ended_cpu_cores=0.05, people_asked=7, checks_different=40, checks_known=1200, retries={}, wrong=0)
     page = _written(tmp_path / 'r', dict(flow, what='mix, 4 clients and a writer', ops=dict(check=dict(per_s=147.0), lookup=dict(per_s=16.0)), errors={}, cut_at_the_end=1),
-                    dict(flow, what='lookup, 1 client', ops={}, errors=dict(ValueError=3), cut_at_the_end=0),
+                    dict(flow, what='lookup, 1 client', checks_different=0, ops={}, errors=dict(ValueError=3), cut_at_the_end=0),
                     dict(flow, what='check, 4 clients', not_run='4 processes need 40000 MB, 13000 MB are to be had'))
     got = {x.split(' | ')[0]: x.split(' | ')[-1] for x in page.splitlines() if x.startswith('| ') and 'per second' in x}
-    assert got == {'| mix, 4 clients and a writer: per second': 'check 147, lookup 16, write 0; cores 1 + 0.5; no error, no retry; 7 people; 1 cut at the end |',
+    assert got == {'| mix, 4 clients and a writer: per second': 'check 147, lookup 16, write 0; cores 1 + 0.5; no error, no retry; 7 people; 40 of 1,200 checks; 1 cut at the end |',
                    '| lookup, 1 client: per second': '0; cores 1 + 0.5; errors 3 |',
                    '| check, 4 clients: per second': 'not run: 4 processes need 40000 MB, 13000 MB are to be had |'}
 

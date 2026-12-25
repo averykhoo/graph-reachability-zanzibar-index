@@ -200,7 +200,8 @@ class Meter:
 
 
 def server_disks(target: base.Target) -> list:
-    """Where the server writes: its data directory and its WAL, which may lie on another disk."""
+    """Where the server writes: its data directory and its WAL, which may lie on another disk. Both or neither:
+    a full disk of the WAL stops the server just as well, and one that is not watched must not pass for watched."""
     if target.kind != 'pg':
         return []
     with create_engine(target.dsn).connect() as c:
@@ -209,16 +210,16 @@ def server_disks(target: base.Target) -> list:
             data = c.execute(text('show data_directory')).scalar_one()
         except Exception as exc:
             raise Unreadable(f'the disk of the server cannot be watched: {str(exc).splitlines()[0]}') from None
-    got = []
     # As the server sees the path, when we may look; else the path as it is.
     for root in (f'/proc/{server_cpu.Cluster(pid).postmaster}/root', ''):
-        for p in (Path(root + data), Path(root + data) / 'pg_wal'):
-            with contextlib.suppress(OSError):
+        got = [Path(root + data), Path(root + data) / 'pg_wal']
+        try:
+            for p in got:
                 shutil.disk_usage(p)
-                got.append(p)
-        if got:
             return got
-    raise Unreadable(f'the disk of the server cannot be watched: {data} cannot be reached')
+        except OSError as exc:
+            why = f'{p}: {exc.strerror}'
+    raise Unreadable(f'the disk of the server cannot be watched: {why} (run as root or as the user of the server)')
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +600,7 @@ class Stage:
         figures (the first pass's when nothing else was in the time box). ``answer`` turns a result into
         what the engines are compared by, outside the time. ``split``: a record per class of answer."""
         box, answers, first, stopped = self.a.op_box, {}, [], None
+        used_up = f'the time box of {box:g} s was used up'
 
         def one(q) -> tuple:
             self.at(f'{op} {name(q)}')
@@ -608,14 +610,14 @@ class Stage:
             c1, t1 = time.process_time_ns(), time.perf_counter_ns()
             return t1 - t0, c1 - c0, self.stmts.n - n0, got
 
-        def record(part: str, runs: list, spent: dict, which: str) -> None:
+        def record(part: str, runs: list, spent: dict, which: str, cut: str | None) -> None:
             n, server = len(runs), spent['server_cpu_s']
             serve = serving(server)
             keep = {r[4] for r in runs}
             firsts = latency([r[0] for r in first if r[4] in keep])
             self.emit('op', op=op + part, **latency([r[0] for r in runs]),
                       first_p50_ms=firsts['p50_ms'], first_max_ms=firsts['max_ms'],
-                      which=which, distinct=len({r[4] for r in runs}), asked=len(questions), stopped=stopped,
+                      which=which, distinct=len({r[4] for r in runs}), asked=len(questions), stopped=stopped, repeats_stopped=cut,
                       size_p50=percentile([r[3] for r in runs], 0.5), size_max=max(r[3] for r in runs),
                       statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max(r[2] for r in runs),
                       client_cpu_ms=round(sum(r[1] for r in runs) / n / 1e6, 4), server_cpu_ms=None if serve is None else round(serve / n * 1e3, 4),
@@ -625,7 +627,7 @@ class Stage:
         mark, began = self.meter.now(), time.perf_counter()
         for q in questions:
             if time.perf_counter() - began > box:
-                stopped = f'after {len(first)} of {len(questions)}: the time box of {box:g} s was used up'
+                stopped = f'after {len(first)} of {len(questions)}: {used_up}'
                 break
             try:
                 ns, cpu, sent, got = one(q)
@@ -649,19 +651,23 @@ class Stage:
         for part, qs in parts.items():
             runs, mark, began = [], self.meter.now(), time.perf_counter()
             changed: list = []
-            with contextlib.suppress(Cut):
-                for q in (q for _ in range(0 if stopped else rounds) for q in qs):
+            again, cut = [] if stopped else qs * rounds, None       # after a cut first pass there are none
+            try:
+                for q in again:
                     if time.perf_counter() - began > box:
+                        cut = f'after {len(runs)} of {len(again)}: {used_up}'
                         break
                     ns, cpu, sent, got = one(q)
                     n = size(got)
                     if n != known[name(q)]:
                         changed.append((name(q), known[name(q)], n))
                     runs.append((ns, cpu, sent, n, name(q)))
+            except Cut:
+                cut = f'after {len(runs)} of {len(again)}: one call was cut at {cap:g} s'
             own = self.meter.since(mark) if runs else spent
             self.expect(not changed, 'the same question twice, two answers', op=op, changed=changed[:5])
             keep = {name(q) for q in qs}
-            record(part, runs or [r for r in first if r[4] in keep], own, 'repeat' if runs else 'first pass')
+            record(part, runs or [r for r in first if r[4] in keep], own, 'repeat' if runs else 'first pass', cut)
         return list(answers)
 
     def reads(self) -> None:
@@ -829,10 +835,12 @@ class Stage:
         known = json.loads(Path(self.spec['known']).read_text())
         qs = self.questions()
         people = [u for label, u in qs['lookups'] if label != 'ghost']
-        random.Random(self.a.seed).shuffle(people)          # they come kind by kind, and a slow engine gets through the first few only
+        for x in (known, people):       # they come kind by kind, and a slow engine gets through the first few only
+            random.Random(self.a.seed).shuffle(x)           # the same order for every engine
         issue = qs['writes'][0]['reps'][0]['ops']
         eng = self.connect()
         out: dict = dict(done={}, ns={}, errors={}, retries={}, wrong=0, asked=0, cut=0, people=[])
+        checked: set = set()
         with Session(eng) as s:
             e = self.side(s)
             e.check(*known[0][:6])
@@ -855,9 +863,11 @@ class Stage:
                     if who not in out['people']:
                         out['people'].append(who)
                     return
-                q = known[turn[kind] % len(known)]
+                at = turn[kind] % len(known)
+                q = known[at]
                 out['asked'] += 1
                 out['wrong'] += e.check(*q[:6]) != q[6]
+                checked.add(at)
             over = end + self.a.client_grace
             with contextlib.suppress(Cut), limit(max(0.01, over - time.monotonic())):
                 while time.monotonic() < end:
@@ -888,7 +898,7 @@ class Stage:
                     out['cut'] = 0
                     i += 1
                     turn[kind] += 1
-        out.update(pids=sorted(self.meter.mine), rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'))
+        out.update(checks=sorted(checked), checks_known=len(known), pids=sorted(self.meter.mine), rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'))
         print(json.dumps(out), flush=True)
 
 
@@ -1227,6 +1237,7 @@ class Cell:
                   wrong=wrong, wrong_may_be_a_killed_write=self.dirty, checks_compared=sum(c['asked'] for c in got), cut_at_the_end=sum(c['cut'] for c in got),
                   client_cpu_cores=round(spent['client_cpu_s'] / spent['seconds'], 2), server_cpu_cores=None if serve is None else round(serve / spent['seconds'], 2),
                   ended_cpu_cores=None if serve is None else round(server['ended'] / spent['seconds'], 2), people_asked=len({p for c in got for p in c['people']}),
+                  checks_different=len({n for c in got for n in c['checks']}), checks_known=got[0]['checks_known'],
                   cpu_ms_per_op=round((spent['client_cpu_s'] + (serve or 0.0)) / done * 1e3, 4) if done else None, wal_bytes=wal,
                   rss_settled_mb=[c['rss_settled_mb'] for c in got], rss_peak_mb=[c['rss_peak_mb'] for c in got],
                   freshness=SIDES[a.backend].freshness, writers='one at a time in the whole database: they serialise' if a.db == 'sqlite' else
@@ -1307,7 +1318,9 @@ def one_table(cells: dict) -> list:
 
     def times(r: dict) -> str:
         t = ' / '.join(num(r[k]) for k in ('p50_ms', 'p95_ms', 'p99_ms'))
-        return t if r['p99_ms'] is not None else f"{t} (max {num(r['max_ms'])}, n={r['count']})"
+        few = r['p99_ms'] is None
+        said = [f"max {num(r['max_ms'])}"] * few + [f"n={r['count']}"] * (few or bool(r.get('repeats_stopped')))
+        return f"{t} ({', '.join(said)})" if said else t
 
     def ended(part, whole) -> str:
         """Said when it could change the figure: more than a twentieth of it."""
@@ -1363,7 +1376,8 @@ def one_table(cells: dict) -> list:
             put(name, col, mark(r, f"{times(r)}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
                                 + ended(r.get('ended_cpu_ms'), r['client_cpu_ms'] + (r['server_cpu_ms'] or 0)) + size
                                 + (f"; WAL {num(r['wal_bytes'] / 1024)} KB" if r.get('wal_bytes') is not None else '')
-                                + (f"; stopped {r['stopped']}" if r['stopped'] else '')))
+                                + (f"; stopped {r['stopped']}" if r['stopped'] else '')
+                                + (f"; repeats stopped {r['repeats_stopped']}" if r.get('repeats_stopped') else '')))
         for r in of('memory'):
             put('one process after the reads: memory settled / peak MB', col, f"{num(r['rss_settled_mb'])} / {num(r['rss_peak_mb'])}"
                 + (f"; its server processes {num(r['server_mb'])}" if r['server_mb'] else ''))
@@ -1380,6 +1394,7 @@ def one_table(cells: dict) -> list:
             put(name, col, mark(r, f"{what}; cores {num(r['client_cpu_cores'])} + {num(r['server_cpu_cores'])}"
                                 + ended(r.get('ended_cpu_cores'), r['client_cpu_cores'] + (r['server_cpu_cores'] or 0))
                                 + f"; {', '.join(trouble) or 'no error, no retry'}" + (f"; {r['people_asked']} people" if 'lookup' in r['ops'] else '')
+                                + (f"; {num(r['checks_different'])} of {num(r['checks_known'])} checks" if r.get('checks_different') else '')
                                 + (f"; {r['cut_at_the_end']} cut at the end" if r.get('cut_at_the_end') else '')
                                 + (f"; {r['wrong']} answers {'after a killed write' if r['wrong_may_be_a_killed_write'] else 'WRONG'}" if r['wrong'] else '')))
         for r in of('not_run'):
@@ -1421,7 +1436,9 @@ LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" w
           'maximum of asking each question for the first time in that process. That is the nearest thing here to a cold read, and not really one: the disk cache is not emptied. '
           '`st`: statements sent (p50). `mean`: the mean time per operation, for comparison with `cpu a + b` beside it, which is a mean over all calls too, as is WAL: CPU of the client '
           'and of the server processes that served it, ms per operation. "-" on SQLite, which works inside the client. Autovacuum and the other processes of the server are not in it. '
-          'Throughput: `cores` is CPU used per second by clients + server; `people`: how many different ones the lookups asked for. **`~` marks a figure that is NOT CLEAN**: the machine '
+          'Throughput: `cores` is CPU used per second by clients + server; `people`: how many different ones the lookups asked for; `n of m checks`: how many '
+          'different ones of the list were asked. `repeats stopped`: the time box cut the repeats short, so the figure is of the `n` calls before that, and not every question has the '
+          'same weight in it. **`~` marks a figure that is NOT CLEAN**: the machine '
           f'was not idle before it, or others used more than {OTHERS_MAX} cores meanwhile.')
 
 

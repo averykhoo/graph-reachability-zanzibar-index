@@ -3,6 +3,9 @@
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
 > **Corrected 2026-12-25 after an independent check** (seven faults, all real): autovacuum was charged to the calls; a server whose CPU cannot be read did not
 > stop the cell; the mix asked for 3 of 30 people; the rest is in the commit that added `benchmarks/server_cpu.py`.
+> **Corrected 2026-12-25 after a second check** (three small faults): the throughput clients took the checks kind by kind; repeats cut by the time box were not said to be cut;
+> a WAL directory that could not be examined was dropped without a word, and now stops the cell. The sample in section 4 is from before this and was not taken again (only the legend of its report is new): two of its
+> figures are of cut repeats and do not say so (READ in its records): "what can X see", Jira, set engine on SQLite, 42 calls of 56; "check, refused", Confluence, roaring engine on PostgreSQL, 513 of 550.
 > Code: `benchmarks/full_scale.py` and `benchmarks/server_cpu.py`, reached through `benchmarks/atlassian_scale_bench.py --mode full`. Tests, with the breaks they were seen to
 > catch: `tests/test_tk334_full_scale.py`. Labels: **RUN**, **READ**, **REASONED**.
 
@@ -17,9 +20,9 @@ seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuu
 |---|---|
 | operations | check (allowed and refused apart), what can X see, who can see Y, expand, insert and delete: one new issue or page, one person in a small group, a big group on a project or space, a page restriction |
 | per operation | count, mean, p50, p95 (from 20 calls), p99 (from 100), max, result size or pairs changed (graph index), statements, client and server CPU and WAL bytes per write. CPU and WAL are means over all calls: compare them with the mean, not with the p50 |
-| first pass and figures | every question is asked once, then again `--check-rounds` or `--lookup-reps` times; **the repeats are the figures, so they are warm**, and the first pass's p50 and maximum stand beside them. At full size the set engine still holds everything in memory and the other two do not, so read both. "First pass" only means first in that process: the disk cache is not emptied |
+| first pass and figures | every question is asked once, then again `--check-rounds` or `--lookup-reps` times; **the repeats are the figures, so they are warm**, and the first pass's p50 and maximum stand beside them. At full size the set engine still holds everything in memory and the other two do not, so read both. "First pass" only means first in that process: the disk cache is not emptied. When `--op-box` or `--call-cap` cuts a first pass the report says `stopped`, and there are no repeats; when it cuts the repeats it says `repeats stopped after n of m`, and the figure is of those n calls |
 | server CPU (PostgreSQL) | `/proc/<pid>/schedstat` of the children of the postmaster that serves our connection. Serving: our backends and their parallel workers, also those that ended meanwhile. Autovacuum, WAL writer, checkpointer and background writer stand apart; the benchmark's own connection and other servers are not counted. A small process of its own (about 1.5% of a core, RUN) looks every 50 ms to know who ended; what came and went between two looks belongs to nobody and is printed as "up to ... ended unseen" once it is more than 5% of the figure |
-| throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. The report says how many different people the lookups asked for: a slow engine does not get through all of them. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
+| throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. Checks and people are asked in an order shuffled by `--seed`, the same for every engine: a slow one does not get through all of them, and must not be left with the first few kinds. The report says how many different people and how many different checks were asked. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
 | memory | settled and peak per process and stage; `shared_buffers` in the record. A client count that does not fit in memory is recorded as not run |
 | disk | tables and indexes apart: before the writes, after them, after vacuum. The list comes from the models of the engine's package, so the graph index's second stored form is counted once it has models there; a `zanzibar_*` table nobody lists is counted and named |
 | answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG |
@@ -49,7 +52,8 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 - Exit 0: complete. 1: a check of the benchmark failed. 3: something was stopped or not run, and is in the record. The report takes the LAST run of a cell.
 - **Each Confluence figure belongs to a share of restricted pages.** The report prints one table per share; 5% and 20% are asked for next to the stress case of 50%.
 - `--dsn` must be a server on this machine, and not in a container with process numbers of its own. Otherwise its CPU cannot be read, and the cell stops before the seed:
-  exit 3, NOT BUILT, with the reason (RUN with a server in its own pid namespace). It also stops when the server's data directory cannot be reached.
+  exit 3, NOT BUILT, with the reason (RUN with a server in its own pid namespace). It also stops when the server's data directory or the
+  `pg_wal` in it cannot be examined, which is so for an ordinary user on most installations: run as root or as the user of the server.
 - `--disk-floor-mb` watches the disk of `--dbdir` and, on PostgreSQL, those of the data directory and of the WAL. Tables in another tablespace are not watched.
 - `--scale 1.0` is 1,000,000 issues or 600,800 pages.
 
