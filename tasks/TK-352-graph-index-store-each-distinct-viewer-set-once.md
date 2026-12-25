@@ -22,3 +22,7 @@ Build it only if the roaring engine proves too slow: over about 10 ms per check 
 ## Traps
 - The gain rests on guessed parameters: 260x as generated, 27x with 30% of issues on 8 shared security levels, 1.0x if every issue has its own. Count it on real data first.
 - A wrong pointer grants a whole set. Which sets a tuple touches is not designed yet, and that is where a stale ALLOW would hide.
+
+## Log
+
+- 2026-12-23a (claude-code/cloud): Decision (PROVISIONAL, agent, 2026-12-25): not built. Its trigger was a check over 10 ms on PostgreSQL or a typical Confluence lookup over 0.5 s; the medians are now 2.1 to 7.8 ms with the store kept open (TK-334), and the typical lookup was 0.40 s, the heaviest people 0.67 s. Reopen if the final benchmark puts the typical lookup over 0.5 s, and count real data first.
