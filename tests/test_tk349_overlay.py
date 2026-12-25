@@ -23,6 +23,12 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
     the lock is taken after the first read      ..._locks_come_first_and_in_their_order: 9 < 0
     the bound is not asked                      ..._than_the_bound: 301 <= 40, 301 <= 7
     the region is read before the limit         ..._is_not_read_first: 60 <= 21
+    the same                                    ..._read_and_held_whatever_the_edge: 600 == 0
+    a large side is kept                        the same one: 600 <= 500
+    nothing read is let go                      the same one: 601 <= 500
+    the residues are read to see who is named   ..._does_not_read_the_others: 240 <= 3
+    the people come in the order of their ids   ..._are_read_through_their_index: USING INDEX
+                                                sqlite_autoindex_zanzibar_edge_1 (store_id=?)
     the sum of the ways is not asked            DID NOT RAISE PathCountExceeded
 """
 
@@ -41,7 +47,7 @@ from zanzibar.graphindex import core, overlay, processor
 from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node
+from zanzibar.graphindex.models import Edge, Node, Residue
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import Entity, RelationalTriple
@@ -852,6 +858,91 @@ UPWARDS = HEAD + '''type page
     define view: (v or view from up) but not no
 '''
 A_VIEWS, A_TOP = bare('a', 'v', 'folder:f'), bare('a', 'v', 'page:top')
+
+def test_little_is_read_and_held_whatever_the_edge(worlds, bound, opened, monkeypatch):
+    """600 people, objects or pages behind one edge at a bound of 100. A refused edge reads no
+    pair, also after an edge that went before it; the rest hold about four times the bound."""
+    read = [0]
+    real = Overlay._add
+
+    def add_(self, rows):
+        rows = list(rows)
+        read[0] += len(rows)
+        real(self, rows)
+    monkeypatch.setattr(Overlay, '_add', add_)
+    n, got = 600, {}
+
+    def measured(name, w, ops, refused=False):
+        del opened[:]
+        read[0] = 0
+        with pytest.raises(ClosureFanoutExceeded) if refused else nullcontext():
+            w.run(*ops)
+        got[name] = max(m.most_held for m in opened)
+        assert not refused or read[0] == 0, name
+    flat = HEAD + 'type doc\n  relations\n    define r: [group#member]\n'
+    crowd, wide, deep = (worlds(s, paranoia='off') for s in (flat, flat, UPWARDS))
+    crowd.run(*add(*(bare(f'u{i}', 'member', 'group:g') for i in range(n))))
+    wide.run(*add(bare('a', 'member', 'group:g'), *(grant('g', 'r', f'doc:d{i}') for i in range(n))))
+    deep.run(*add(*(('...', 'page', f'p{(i - 1) // 3}' if i else 'top', 'up', 'page', f'p{i}')
+                    for i in range(n))))
+    bound(100)
+    small, large = bare('z', 'member', 'group:h'), grant('g', 'r', 'doc:d')
+    crowd.widx.idx.max_closure_fanout = n // 2
+    measured('refused', crowd, add(large), refused=True)
+    measured('refused after a small one', crowd, add(small, large), refused=True)
+    crowd.widx.idx.max_closure_fanout = 10 ** 6
+    measured('accepted after a small one', crowd, add(small, large))
+    measured('the last person leaves', wide, remove(bare('a', 'member', 'group:g')))
+    measured('pages below one', deep, add(A_TOP))
+    measured('and back', deep, remove(A_TOP))
+    assert max(got.values()) <= 500, got
+
+
+def test_one_grant_less_does_not_read_the_others(worlds, opened, monkeypatch):
+    """A group with a blocked member has ``e`` on 60 documents and loses it on one. The other 59
+    residues name the group and the member too, and whether one does is all that is asked."""
+    w = worlds(DOC, paranoia='off')
+    grants = [grant('g', 'e', f'doc:d{i}') for i in range(60)]
+    w.run(*add(bare('a', 'member', 'group:g'), *grants,
+               *(bare('a', 'no', f'doc:d{i}') for i in range(60))))
+    assert w.session.execute(select(func.count()).select_from(Residue).where(
+        Residue.store_id == w.store_id)).scalar_one() >= 60
+    w.session.expunge_all()
+    del opened[:]
+    named = []
+    real = Overlay._recorders_stored
+    monkeypatch.setattr(Overlay, '_recorders_stored', lambda self, ids: [
+        named.append(row) or row for row in real(self, ids)])
+    w.run(*remove(grants[7]))
+    read = (max(m.most_held for m in opened), max(len(m.records) for m in opened), len(named))
+    assert read[0] <= 10 and read[1] <= 3 and read[2] <= 3, read
+
+
+def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, monkeypatch):
+    """The database may not walk the pairs of the whole store for them. Asked of SQLite without
+    statistics, where the prototype did."""
+    w = worlds(HEAD + 'type doc\n  relations\n    define r: [group#member]\n', paranoia='off')
+    w.run(*add(*(bare(f'u{i}', 'member', 'group:g') for i in range(30))))
+    bound(5)
+    said = []
+    hook = lambda conn, cur, sql, params, *_: said.append((sql, params))
+    event.listen(w.engine, 'before_cursor_execute', hook)
+    try:
+        w.run(('add', grant('g', 'r', 'doc:d')))
+    finally:
+        event.remove(w.engine, 'before_cursor_execute', hook)
+    reads = [(sql, p) for sql, p in said if sql.startswith('SELECT zanzibar_edge.subject_id, '
+                                                           'zanzibar_edge.indirect_edge_count')]
+    assert reads
+    if w.engine.dialect.name != 'sqlite':
+        w.session.rollback()
+        return                                  # its plan needs a store of a real size
+    raw = w.session.connection().connection.driver_connection
+    for sql, params in reads:
+        plan = ' '.join(r[3] for r in raw.execute('explain query plan ' + sql, params))
+        assert 'ix_zanzibar_edge_store_object (store_id=? AND object_id=?)' in plan, plan
+    w.session.rollback()
+
 
 #: name -> (schema, tuples for a size, the write whose statements are counted)
 GROWTH = {
