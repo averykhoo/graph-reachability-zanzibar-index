@@ -3,7 +3,7 @@ type: Task
 id: TK-351
 title: 'Graph index: do not write people out against the internal leaf nodes of boolean rules'
 brief: Same answers with 43% to 81% fewer rows; needs TK-349 and four more conditions
-pri: LATER
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-23a

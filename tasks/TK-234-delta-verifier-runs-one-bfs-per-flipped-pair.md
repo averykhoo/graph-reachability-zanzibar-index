@@ -4,7 +4,7 @@ id: TK-234
 aliases: [R6-8]
 title: delta verifier runs one BFS per flipped PAIR instead of per distinct source (11.0%)
 brief: 'CO-DESIGN TRIPLE with R6-16 + R6-7: take all three in one session or none -- see R6-16'
-pri: NEXT
+pri: LATER
 state: open
 size: '?'
 deps: []
@@ -16,8 +16,8 @@ source_hash:
 created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
-moved: 2026-12-12a
-updated: 2026-12-22a
+moved: 2026-12-23a
+updated: 2026-12-23a
 ---
 
 `src/zanzibar/graphindex/invariants.py::verify_outbox_deltas`

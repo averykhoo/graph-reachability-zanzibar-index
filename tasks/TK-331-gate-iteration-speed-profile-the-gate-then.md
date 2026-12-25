@@ -3,13 +3,13 @@ type: Task
 id: TK-331
 title: 'Gate iteration speed: profile the gate, then tiers of gates and how often each runs'
 brief: A lighter tier must never report the full gate COVERED; no floor lowered
-pri: NEXT
+pri: LATER
 state: open
 deps: []
 source: session 2026-12-12a
 created: 2026-12-12
-moved: 2026-12-12a
-updated: 2026-12-22a
+moved: 2026-12-23a
+updated: 2026-12-23a
 ---
 
 Gate iteration speed: tiers of gates and how often each runs
