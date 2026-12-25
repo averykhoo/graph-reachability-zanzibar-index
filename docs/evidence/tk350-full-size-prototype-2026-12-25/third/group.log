@@ -1,0 +1,20 @@
+$ python -m benchmarks.closure_sets_scale facts jira open 0.001 g0.001.db
+{"cell": "facts", "world": "jira", "profile": "open", "f": "0.001", "facts": 6825, "counts": {"issues": 1000, "projects": 5, "schemes": 25, "levels": 5, "leveled_issues": 29, "subtasks": 122, "users": 1000}, "facts_and_log_bytes": 1437696, "roaring_view_bytes": 892928, "roaring_view_cpu": 0.1, "peak_mb": 70}
+exit 0
+$ python -m benchmarks.closure_sets_scale build g0.001.db g0.001-g.db
+{"cell": "build", "target": "sqlite", "src": ["jira", "open", "0.001"], "facts": 6825, "cpu": 0.6, "server_cpu": 0, "wall": 1, "peak_mb": 88, "start_mb": 63, "builder": {"facts": 6825, "entities": 2096, "largest_group": 0}, "pairs": 4825706, "object_nodes": 21115, "in_rows": 21115, "in_bytes": 637050, "audiences": 131, "paths_over_1": 13086, "residues": 2265, "residue_refs": 12779, "out_rows": 6392, "out_bytes": 200331, "out_pairs": 4825706, "out_distinct": 5187, "where_rows": 18667, "nodes": 22295, "family_rows": 98, "family_bytes": 2055, "max_id": 34641, "first_id": 1, "ids_drawn": 34641, "rows": {"zanzibar_reach_in": 21115, "zanzibar_node": 22295, "zanzibar_residue": 2265, "zanzibar_residue_ref": 12779, "zanzibar_reach_out": 6392, "zanzibar_reach_where": 18667, "zanzibar_index_entity": 2096, "zanzibar_reach_family": 98}, "analyze_cpu": 0.0}
+{"cell": "sizes", "file": 5103616, "zanzibar_reach_in": 962560, "zanzibar_node": 954368, "sqlite_autoindex_zanzibar_node_1": 901120, "zanzibar_reach_where": 634880, "zanzibar_reach_out": 294912, "ix_zanzibar_node_store_id": 225280, "sqlite_autoindex_zanzibar_residue_ref_1": 212992, "zanzibar_residue_ref": 196608, "ix_zanzibar_residue_ref_store_object": 176128, "zanzibar_residue": 139264, "sqlite_autoindex_zanzibar_index_entity_1": 57344, "zanzibar_index_entity": 53248, "sqlite_autoindex_zanzibar_index_entity_2": 49152, "sqlite_autoindex_zanzibar_residue_1": 32768}
+exit 0
+$ python -m benchmarks.closure_sets_scale group g0.001.db g0.001-g.db
+{"cell": "what can a group see", "group": "g0", "answers": 0, "checks": 8026, "client_ms": 17205}
+exit 0
+$ python -m benchmarks.closure_sets_scale facts jira open 0.002 g0.002.db
+{"cell": "facts", "world": "jira", "profile": "open", "f": "0.002", "facts": 9916, "counts": {"issues": 2000, "projects": 5, "schemes": 25, "levels": 7, "leveled_issues": 59, "subtasks": 264, "users": 1000}, "facts_and_log_bytes": 2027520, "roaring_view_bytes": 1372160, "roaring_view_cpu": 0.2, "peak_mb": 74}
+exit 0
+$ python -m benchmarks.closure_sets_scale build g0.002.db g0.002-g.db
+{"cell": "build", "target": "sqlite", "src": ["jira", "open", "0.002"], "facts": 9916, "cpu": 1.1, "server_cpu": 0, "wall": 1, "peak_mb": 115, "start_mb": 64, "builder": {"facts": 9916, "entities": 3098, "largest_group": 0}, "pairs": 9533962, "object_nodes": 41736, "in_rows": 41736, "in_bytes": 1260369, "audiences": 168, "paths_over_1": 25398, "residues": 4499, "residue_refs": 19699, "out_rows": 12304, "out_bytes": 340124, "out_pairs": 9533962, "out_distinct": 10140, "where_rows": 19716, "nodes": 43081, "family_rows": 102, "family_bytes": 2798, "max_id": 67651, "first_id": 1, "ids_drawn": 67651, "rows": {"zanzibar_reach_in": 41736, "zanzibar_node": 43081, "zanzibar_residue": 4499, "zanzibar_residue_ref": 19699, "zanzibar_reach_out": 12304, "zanzibar_reach_where": 19716, "zanzibar_index_entity": 3098, "zanzibar_reach_family": 102}, "analyze_cpu": 0.0}
+{"cell": "sizes", "file": 8925184, "zanzibar_reach_in": 1900544, "zanzibar_node": 1867776, "sqlite_autoindex_zanzibar_node_1": 1761280, "zanzibar_reach_where": 671744, "zanzibar_reach_out": 524288, "ix_zanzibar_node_store_id": 479232, "sqlite_autoindex_zanzibar_residue_ref_1": 331776, "zanzibar_residue_ref": 307200, "ix_zanzibar_residue_ref_store_object": 282624, "zanzibar_residue": 237568, "sqlite_autoindex_zanzibar_index_entity_1": 81920, "zanzibar_index_entity": 77824, "sqlite_autoindex_zanzibar_index_entity_2": 73728, "sqlite_autoindex_zanzibar_residue_1": 65536}
+exit 0
+$ python -m benchmarks.closure_sets_scale group g0.002.db g0.002-g.db
+{"cell": "what can a group see", "group": "g0", "answers": 0, "checks": 16026, "client_ms": 36132}
+exit 0

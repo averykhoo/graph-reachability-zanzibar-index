@@ -1,0 +1,24 @@
+$ python -m benchmarks.closure_sets_check upgrade old013
+{'tables made by': '0.1.3', 'on': 'sqlite', 'the index after create_all': False, 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade old013 PG
+{'tables made by': '0.1.3', 'on': 'pg', 'the index after create_all': False, 'broken off': 'QueryCanceled', 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade -
+{'tables made by': '0.1.4', 'on': 'sqlite', 'the index after create_all': False, 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade - PG
+{'tables made by': '0.1.4', 'on': 'pg', 'the index after create_all': False, 'broken off': 'QueryCanceled', 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade old0.1.0 
+{'tables made by': '0.1.0', 'on': 'sqlite', 'the index after create_all': False, 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade old0.1.0 PG
+{'tables made by': '0.1.0', 'on': 'pg', 'the index after create_all': False, 'broken off': 'QueryCanceled', 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade old0.1.2 
+{'tables made by': '0.1.2', 'on': 'sqlite', 'the index after create_all': False, 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check upgrade old0.1.2 PG
+{'tables made by': '0.1.2', 'on': 'pg', 'the index after create_all': False, 'broken off': 'QueryCanceled', 'tables compared with a fresh database': 20, 'checks, yes': (533, 180), 'the store that stayed, written by the old library': (533, 192), 'wrong': []}
+exit 0

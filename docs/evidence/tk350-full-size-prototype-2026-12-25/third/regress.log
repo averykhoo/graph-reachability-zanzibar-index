@@ -1,0 +1,34 @@
+$ python -m benchmarks.closure_sets_check numbers
+{'on': 'sqlite', 'ids': 344, 'written meanwhile, gaps left in each build': 0, 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check numbers PG
+{'on': 'pg', 'ids': 344, 'written meanwhile, gaps left in each build': (608, [34, 6]), 'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check edge
+boundaries equal
+exit 0
+$ python -m benchmarks.closure_sets_check wide
+{'wrong': []}
+exit 0
+$ python -m benchmarks.closure_sets_check race PG
+{'locked': True, 'transactions': 80, 'pairs': 349, 'wrong': 0, 'errors': []}
+{'locked': False, 'transactions': 80, 'pairs': 349, 'wrong': 100, 'errors': []}
+exit 0
+$ python -m benchmarks.closure_sets_check reads corpora
+['reads', 'corpora'] {'equal': 8} {'oracle': 480, 'oracle_yes': 64, 'forward': 848, 'reverse': 650, 'checks': 11174, 'yes': 800, 'pairs': 644, 'dense': 5, 'runs cut': 1, 'stores over one row': 7}
+exit 0
+$ python -m benchmarks.closure_sets_check writes corpora
+['writes', 'corpora'] {'equal': 8} {'writes': 480, 'changed': 2770, 'object chunks': 14, 'subject chunks': 5, 'checks': 2614, 'yes': 134, 'rolled_back': 48}
+exit 0
+$ python -m benchmarks.closure_sets_check reads rand 400 412
+['reads', 'rand', '400', '412'] {'equal': 10, 'refused schema UnsupportedByGraphIndex': 2} {'oracle': 600, 'oracle_yes': 56, 'forward': 1040, 'reverse': 1045, 'checks': 7305, 'yes': 346, 'pairs': 198, 'dense': 7, 'runs cut': 2, 'stores over one row': 7}
+exit 0
+$ python -m benchmarks.closure_sets_check writes rand 400 408
+['writes', 'rand', '400', '408'] {'equal': 7, 'refused schema UnsupportedByGraphIndex': 1} {'writes': 420, 'rolled_back': 51, 'changed': 832, 'object chunks': 2, 'subject chunks': 2, 'checks': 2433, 'yes': 94}
+exit 0
+$ python -m benchmarks.closure_sets_check reads rand 400 405 PG
+['reads', 'rand', '400', '405'] {'equal': 4, 'refused schema UnsupportedByGraphIndex': 1} {'oracle': 240, 'oracle_yes': 22, 'forward': 424, 'reverse': 410, 'checks': 3150, 'yes': 172, 'pairs': 114, 'dense': 2, 'runs cut': 1, 'stores over one row': 3}
+exit 0
+$ python -m benchmarks.closure_sets_check writes rand 400 404 PG
+['writes', 'rand', '400', '404'] {'equal': 3, 'refused schema UnsupportedByGraphIndex': 1} {'writes': 180, 'rolled_back': 22, 'changed': 436, 'object chunks': 2, 'subject chunks': 2, 'checks': 1028, 'yes': 37}
+exit 0
