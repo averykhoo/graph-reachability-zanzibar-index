@@ -133,13 +133,20 @@ it raises `TablesNotCreated`, which names them. `SQLModel.metadata.create_all(en
 - A process on 0.1.3 that still writes adds names without a number. `lookup_bitmap` lists them in
   `unmapped`, or raises `ValueError` if it would have to exclude one. The next time a `Store` of 0.1.4
   opens, they get one.
+- If you drive a `WildcardIndex` without a `Store`, nothing does this for you. Call `open_id_map(widx.idx)`
+  from `zanzibar.graphindex.id_map` once and commit, for a new index too, before you use
+  `lookup_bitmap` or `lookup_reverse_bitmap` without `ids=`. Until then they raise `ValueError` ("has no
+  id map"). An index that `build_index` or `rebuild_index` of 0.1.4 made already has its numbers.
 - Four more tables, `zanzibar_bm_store`, `zanzibar_bm_entity`, `zanzibar_bm_subj` and
   `zanzibar_bm_obj`, belong to `BitmapStore`. They exist only if you import `zanzibar.store.bitmap`
   before `create_all`. Nothing else needs them.
 
 **5. Only if code of yours follows the change outbox** (`outbox_rows`, `drain_deltas`, or your own SQL
 on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row with the action
-`SNAPSHOT`, not one row for each pair.
+`SNAPSHOT`, not one row for each pair. That is so with the default `bulk=True`. With `bulk=False`, and
+for a schema where a relation using `and` / `but not` is recursive, they still write a row for each
+pair. A `SNAPSHOT` row then comes before those rows if the build replaces an index or the outbox
+already has rows, and a first build writes none.
 
 - Upgrade every process that reads, prunes or writes the outbox before you use 0.1.4 to build an
   index. An older version does not know the row. Its `drain_deltas` returns it as an ordinary change,
@@ -191,6 +198,8 @@ on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row
   rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
 - `SetEngine.remove_tuple` and `TupleSource.remove` on a session with autoflush off no longer raise
   `UnmappedInstanceError` for a tuple added in the same transaction.
+- On PostgreSQL, opening a `Store` for the first time while `build_index` or `Store.adopt` runs on the
+  same id no longer ends in a deadlock, and several first opens at the same moment all succeed.
 
 ### Changed
 - **A build of the index in one step writes one outbox row** (Upgrading, 5). Building an index of
@@ -231,12 +240,10 @@ on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row
   conditions, what to write instead. `SetEngine.lookup` repeats less work on nested groups and
   folders; its answers are unchanged.
 
-- On PostgreSQL, opening a `Store` for the first time while `build_index` or `Store.adopt` runs on the
-  same id no longer ends in a deadlock, and several first opens at the same moment all succeed.
-
 ### Added
 - **`BitmapStore`, a store without a graph index** (`from zanzibar.store.bitmap import BitmapStore`). It
-  has the methods of a `Store` and gives the same answers. It keeps your tuples as compressed bitmaps
+  writes, checks and looks up with the same calls as a `Store` and gives the same answers. `Store.adopt`
+  (use `build_bitmap_view`), `index_stalled` and `stall_error` are missing. It keeps your tuples as compressed bitmaps
   (roaring bitmaps) in the database, and works each answer out from them.
   - *How to choose.* The graph index makes a check a few indexed reads, but one write can change
     millions of rows. A `BitmapStore` write is a few row updates, however many people it reaches, and

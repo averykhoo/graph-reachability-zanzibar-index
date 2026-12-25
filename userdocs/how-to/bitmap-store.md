@@ -1,8 +1,8 @@
 # Keep permissions as bitmaps in the database
 
-New in 0.1.4. {py:class}`zanzibar.store.bitmap.BitmapStore` is a second kind of store. It has
-the methods of a {py:class}`zanzibar.Store` and gives the same answers, but it keeps no graph
-index. It stores compressed bitmaps (roaring bitmaps) of your tuples in the database, and works
+New in 0.1.4. {py:class}`zanzibar.store.bitmap.BitmapStore` is a second kind of store. It writes,
+checks and looks up with the same calls as a {py:class}`zanzibar.Store` and gives the same answers
+([what is missing](#write-and-check)), but it keeps no graph index. It stores compressed bitmaps (roaring bitmaps) of your tuples in the database, and works
 each answer out from them.
 
 ## Choose a store
@@ -19,8 +19,14 @@ each answer out from them.
   large, or when writes are frequent. An issue tracker or a wiki is such a case.
 - **Choose `Store`** when the data is small enough that its writes stay fast, or when each
   `check` must be as fast as possible.
-- **Not sure?** Load your own data into both and time your own reads and writes. Moving from one
-  to the other later is one call (below).
+- **Not sure?** Load your own data into both and time your own reads and writes. You can move later,
+  in either direction, and your tuples stay where they are:
+  - From `Store` to `BitmapStore`: build the bitmaps with one call, close every `Store` on the id, and
+    delete the graph index's rows with SQL. Until you delete them the `BitmapStore` can read but not
+    write. See [Move an existing store to bitmaps](#move-an-existing-store-to-bitmaps).
+  - From `BitmapStore` to `Store`: build the graph index with one call, then open a `Store` and write
+    through it. The build can take long on large data. See
+    [Add a graph index to a store of bitmaps](#add-a-graph-index-to-a-store-of-bitmaps).
 
 ### What we measured
 
@@ -41,9 +47,10 @@ shared the machine. The store object was kept open. Median, with the slowest 1% 
   PostgreSQL. **Keep one store object open** per thread, as in the next section.
 - A database on another machine adds one network round trip for every statement.
 - The graph index was built from a much smaller data set, because it was too slow to build on
-  the large one. With 1,000 people and 1,000 issues, one change to a team took up to 719 s on
-  SQLite and 1,188 s on PostgreSQL (2026-12-24, the same kind of machine, with nothing else
-  running). Writes to a `BitmapStore` have not been timed at full size yet.
+  the large one. With 1,000 people and 1,000 issues, we timed adding a person to a team three times
+  on each database. The slowest took 719 s on SQLite and 1,188 s on PostgreSQL; the other two took
+  5 s or less on SQLite and 10 s or less on PostgreSQL. The runtime checks were at
+  `ZANZIBAR_PARANOIA=residue` (2026-12-24, the same kind of machine, with nothing else running). Writes to a `BitmapStore` have not been timed at full size yet.
 
 ## Create one
 
@@ -109,6 +116,13 @@ print(store.check_many([("user:alice", "viewer", "ticket:T-1"), ("user:bob", "vi
 
 There is no `sync=False` and no worker to run. A read without a token sees everything that was
 committed when it began. It does not see what your own session has not committed yet.
+
+These parts of a `Store` are missing:
+
+- `Store.adopt`: use `build_bitmap_view` ([below](#move-an-existing-store-to-bitmaps)).
+- `index_stalled` and `stall_error`: if the bitmaps cannot follow the log of a `Store` on the same id,
+  a read that needs the missing part raises {py:exc}`zanzibar.IndexStalled`, which gives the cause.
+- The arguments `sync` and `paranoia`.
 
 `lookup`, `lookup_reverse`, `expand`, `result_keys` and `excluded_keys` are there too, and are
 read as [Find who can access what](query-access.md) describes. One difference: a result of
@@ -285,7 +299,11 @@ print(follower.verify() > 0)  # -> True
 
 - By default the schema decides what belongs together. `rebuild(group_by={"ticket": "project"})`
   says it yourself. The setting is not saved, so pass it every time.
-- Writers wait until a rebuild is done. Readers go on with the old bitmaps.
+- On PostgreSQL, writers wait until a rebuild is done. **On SQLite they wait only for a limited time**,
+  about 40 seconds with the library's own settings (four tries of 10 seconds, or of your busy timeout if
+  it is longer). Then the write fails with `database is locked` and nothing is stored, so make it again.
+  Rebuild a large store on SQLite when nobody writes. The same goes for `build_bitmap_view`.
+- Readers go on with the old bitmaps.
 - After a rebuild, old lookup results, cursors and bitmap answers are refused or match nothing.
 - `verify()` compares the bitmaps with every stored tuple, and raises
   {py:exc}`zanzibar.InvariantViolation` if they differ. It returns the number of questions it

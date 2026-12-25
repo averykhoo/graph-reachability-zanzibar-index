@@ -188,8 +188,9 @@ and it keeps its bitmaps in the database.
 - **The tuples and the tuple log are still the source of truth.** The bitmaps are derived from
   them and can be built again.
 
-It has the methods of a `Store` and gives the same answers. The two can also share one store id:
-the `Store` then does the writing and the `BitmapStore` follows its log.
+It writes, checks and looks up with the same calls as a `Store` and gives the same answers. It has no
+`adopt`, `index_stalled` or `stall_error`. The two can also share one store id: the `Store` then does
+the writing and the `BitmapStore` follows its log.
 [Keep permissions as bitmaps in the database](../how-to/bitmap-store.md) says how to choose and
 how to use it.
 

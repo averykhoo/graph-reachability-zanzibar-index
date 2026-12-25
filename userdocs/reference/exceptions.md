@@ -118,7 +118,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a {py:class}`~zanzibar.store.bitmap.BitmapStore` is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. To add an index to a store of bitmaps, build it before you open the `Store`; see [Add a graph index to a store of bitmaps](../how-to/bitmap-store.md#add-a-graph-index-to-a-store-of-bitmaps). |
 | {py:exc}`~zanzibar.StaleCursor` | {py:meth}`BitmapStore.lookup_page <zanzibar.store.bitmap.BitmapStore.lookup_page>` is asked for the next page of a listing, and the store was rebuilt since the page before. Start the listing again, without a cursor. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
-| {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`. Raised when the store opens. |
+| {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`; or, for a {py:class}`~zanzibar.store.bitmap.BitmapStore` on either database, its session cannot get a second database connection to read on. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again. A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
@@ -655,6 +655,11 @@ print(missing_id)  # -> 'no-such-store'
    A PostgreSQL session runs at an isolation level other than ``READ COMMITTED``, under
    which a committed write can stay invisible to the store. Raised when the store opens.
    The message names the fix. See :doc:`environments`.
+
+   A :py:class:`~zanzibar.store.bitmap.BitmapStore` raises it too, on SQLite as well as on
+   PostgreSQL, when its session has no second database connection to read on: the session is
+   bound to a ``Connection``, or its engine uses a ``StaticPool`` or a ``SingletonThreadPool``.
+   Open the session on an engine with an ordinary pool. A SQLite database in memory is accepted.
 
 .. py:exception:: zanzibar.WriteLockUnsafe
 

@@ -766,7 +766,7 @@ MIN_CONF_ALL=1291
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=6541
+MIN_TESTS_ALL=6542
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -824,12 +824,12 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1116). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (870, by the green `postgres` CI job
-#                     on db2750a). The rest are SQLite-only skips, sqlite3-driver tests and
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (919, by the green `postgres` CI job
+#                     on a9ecb46). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
 MIN_PG_ALL=1116
-MIN_PG_ON_SERVER=870
+MIN_PG_ON_SERVER=919
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
