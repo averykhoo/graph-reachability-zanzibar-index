@@ -1,14 +1,15 @@
 """Private prototype: the glue on the seam.  ``install()`` patches the shipped classes; every patch is used only inside an open write
-call (``seam.call``), so without one the shipped code runs.  Three parts: the reads and writes of the write path answered by the
-overlay; one batch per stratum (the 3a + 3b prototype's cascade loop, ``../tk349-step3-shape-2026-12-25/step3.py``, on the overlay);
-a recursive component solved in dependency order, for the named people, one batch per depth (plan section 4, steps 2 and 4)."""
+call (``seam.call``), so without one the shipped code runs.  Four parts: the reads and writes of the write path answered by the
+overlay; a change handed on in blocks (``mapping``, ``below``); the rounds of the cascade, each stratum evaluated a relation at a time along
+the longer side (``work``, over sets.py) and written as blocks; a recursive component solved in dependency order, one batch per depth."""
 import os, sys
 from pathlib import Path
 from collections import Counter, deque
-HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), str(HERE.parent / 'tk349-step3-shape-2026-12-25')]
-import seam
-from seam import pieces, RI, DP, WI, P, WC, OB, FAKE, STAT, SAB, NONE, NOROWS, FEW, ov, call, plain, Inc
+HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE)]
+import seam, sets
+from seam import pieces, RI, DP, WI, P, OB, FAKE, STAT, SAB, NONE, NOROWS, FEW, ov, call, plain, Inc
 from zanzibar.graphindex.cascade_mark import note_write
+from zanzibar.schema.boolean import LeafFamily, DerivedFamily
 def over(cls, name):
     real = getattr(cls, name)
     def deco(f):
@@ -22,7 +23,7 @@ def reads():
     @over(RI, '_closure_rows')
     def _(self, m, object_ids, subject_ids):
         objs = sorted(object_ids)
-        if subject_ids is None: m.load_in(objs); return [(o, s, r.d) for o in objs for s, r in m.by_o.get(o, NOROWS).items() if r is not None and r.n > 0]
+        if subject_ids is None: m.load_in(objs); return [(o, s, r.d) for o in objs for s, r in m.by_o.get(o, NOROWS).items() if r.n > 0]
         subs = sorted(subject_ids); m.load_rect(objs, subs); return [(o, s, r.d) for o in objs for at in (m.by_o.get(o),) if at for s in subs for r in (at.get(s),) if r is not None and r.n > 0]
     @over(RI, 'node')
     def _(self, m, predicate, entity_type, entity_name, *, create_if_missing, implicit=None, wildcard=''):
@@ -88,7 +89,7 @@ def reads():
                 ch = (neg ^ b) | (upos ^ c); d = m.ids(ch)
                 if all(d[j] is not None for j in ch): names = {d[j].key[:3] for j in ch}
             if self.compiled.dependents.get((t, rel)): self._schedule(self._bumped, (t, rel, name), names)
-            if self.__dict__.get('_moved') is not None: moved(self, (t, rel, name), names)
+            if self.__dict__.get('_moved') is not None: self._moved.add((t, rel), (name,), names)
         m.set_residue(x.id, new)
     # -- nodes that die
     @over(DP, '_gc_subject_node')
@@ -126,157 +127,370 @@ def gc_many(self, one):
         elif x.reference_count == 0: m.kill(x); self.widx._sync_entity_middles(x.type, x.name)
         elif not x.implicit: x.implicit = True; m.touched[x.id] = x
 
-# ------------------------------------------------------------------------------------------------ evaluation: what many keys will read, together; a few people leaf by leaf
-def operands(self, k):
-    """The keys the plan of ``k`` reads, given its stored parents and grants (already in memory after ``structure``)."""
-    t, rel, n = k; plan = self.compiled.plans[t, rel]; ops = set()
-    for spec, node in zip(plan.leaves, plan.leaf_nodes):
-        if spec.kind == 'closure': ops.add((t, node.predicate, n))
-        elif spec.kind == 'derived-computed': ops.add((t, node.relation, n))
-        elif spec.kind == 'derived-userset': ops |= {(node.subject_type, node.subject_predicate, x) for x in self.stored_userset_subjects(t, n, node.predicate, node.subject_type, node.subject_predicate)}
-        else: ops |= {(a, node.target_rel, b) for a, b in self._expand_tupleset_parents(*self._stored_tupleset_subjects(t, n, node.tupleset_rel, node.parent_types))}
-    return ops
-def structure(self, m, ks):
-    """Read the stored parents and grants of ``ks`` together."""
-    at = []
-    for t, rel, n in ks:
-        plan = self.compiled.plans[t, rel]
-        for spec, node in zip(plan.leaves, plan.leaf_nodes):
-            if spec.kind == 'derived-ttu': at.append((node.tupleset_rel, t, n, ''))
-            elif spec.kind == 'derived-userset': at.append((node.predicate, t, n, ''))
-    if at: d = m.keys(at); o = [d[k].id for k in at if d[k] is not None]; m.load_direct(o); m.ids(s for x in o for s, _ in m.direct(x))
-def prefetch(self, ks, keys):
-    m = ov(self.idx); tainted = self.compiled.tainted; ks = sorted(ks); structure(self, m, ks); groups, everyone, want = {}, set(), set()
-    for k in ks:
-        ops = operands(self, k) | {k}; want |= ops
-        if keys[k] is None: everyone |= ops
-        else: groups.setdefault(frozenset(keys[k]), set()).update(ops)
-    stars = [(p, t, '*', 'any') for t, p in self.subject_shapes]; names = set().union(*groups) if groups else set()
-    d = m.keys([(r, t, n, '') for t, r, n in sorted(want)] + stars + [(*s, '') for s in sorted(names)]); idof = lambda xs: [d[r, t, n, ''].id for t, r, n in xs if d[r, t, n, ''] is not None]
-    m.residues(idof(k for k in want if k[:2] in tainted)); m.load_in(idof(everyone))
-    for who, ops in groups.items(): m.load_rect(idof(ops), [d[k].id for k in [*stars, *((*s, '') for s in who)] if d[k] is not None])      # a rectangle for ANY named scope (correction 6)
-def stretch(): return max(1, min(2000, seam.BOUND))                 # keys whose stored parents are read together
-def cut(self, ks, keys):
-    """The keys of one stratum (or of one depth of a component) in pieces that each read at most the bound.  They do not read each other, and the shipped
-    loop writes each before it reads the next, so any cut is right.  Named people: names times operands.  Everyone: the operands' sides, counted when there are many."""
-    m = ov(self.idx); ks = sorted(ks)
-    for some in pieces(ks, stretch()):
-        m.bound(); structure(self, m, some); ops = {k: operands(self, k) | {k} for k in some}; every = [k for k in some if keys[k] is None]; size = {}
-        if len(every) > FEW:
-            at = {x: (x[1], x[0], x[2], '') for k in every for x in ops[k]}; d = m.keys(at.values()); have = {x: d[a].id for x, a in at.items() if d[a] is not None}; m.sizes(have.values(), ()); size = {x: m.ahead(i) for x, i in have.items()}
-        for part, w in m.cut(some, lambda k: sum(size.get(x, 0) for x in ops[k]) if keys[k] is None else len(ops[k]) * (len(keys[k]) + len(self.subject_shapes))): yield part, w
-def stage(self, ks, keys):
-    """The stratum loop asks for a whole stratum before its first key; here only the first piece is read, and ``step`` reads the next when a key of it comes up."""
-    self._stage, self._here, self._keys, self._mine = cut(self, ks, keys), set(), keys, ov(self.idx)
-def step(self, k):
-    while self.__dict__.get('_stage') is not None and self._mine is ov(self.idx) and k not in self._here:
-        part = next(self._stage, None)
-        if part is None: self._stage = None; return
-        self._drain(); ov(self.idx).bound(part[1]); prefetch(self, part[0], self._keys); self._here = set(part[0])
-        if ov(self.idx).marks: self._stored_cache.clear()
-class Lean:
-    """The answers of a few named subjects of one object, asked of the rows in memory, leaf by leaf, as far as the plan needs them."""
-    __slots__ = 'p m t n'.split()
-    def __init__(self, p, m, key): self.p, self.m, self.t, self.n = p, m, key[0], key[2]
-    def holds(self, x, y):
-        m = self.m; at = m.by_o.get(x.id, NOROWS)
-        if y.id not in at and m.unknown(y.id, x.id): m.load_rect([x.id], [y.id]); at = m.by_o.get(x.id, NOROWS)
-        r = at.get(y.id); return r is not None and (r.n > 0 or 'row_stale' in SAB and r.n0 > 0)
-    def member(self, t, r, n, s):
-        m = self.m; k = (r, t, n, ''); x = m.bykey[k] if k in m.bykey else m.keys([k])[k]
-        if x is None: return False
-        sk = (*s, ''); y = m.bykey[sk] if sk in m.bykey else m.keys([sk])[sk]; st = (s[1], s[0])
-        if (t, r) in self.p.compiled.tainted:
-            res = m.residues([x.id])[x.id]
-            if y is not None:
-                if s[0] == '...':
-                    if self.holds(x, y): return True
-                elif res is not None and y.id in res[2]: return True
-            return res is not None and st in res[0] and (y is None or y.id not in res[1])
-        if y is not None and self.holds(x, y): return True
-        if st not in self.p.subject_shapes: return False
-        k = (s[0], st[0], '*', 'any'); z = m.keys([k])[k]; return z is not None and self.holds(x, z)
-    def leaf_check(self, leaf, s): return self.member(self.t, leaf, self.n, s)
-    derived_check = leaf_check
-    def userset_check(self, leaf, t, p, s):
-        xs = self.p.stored_userset_subjects(self.t, self.n, leaf, t, p); return (s[0] == p and s[1] == t and s[2] in xs) or any(self.member(t, p, x, s) for x in xs)
-    def ttu_check(self, target, ts, types, s):
-        con, stars = self.p._stored_tupleset_subjects(self.t, self.n, ts, types); ps = self.p._expand_tupleset_parents(con, stars) if stars else con
-        return (s[0] == target and (s[1] in stars or (s[1], s[2]) in ps)) or any(self.member(a, target, b, s) for a, b in ps)
-def few():
-    @over(DP, '_reconcile_subjects')
-    def _(self, m, t, rel, name, subjects):
-        if len(subjects) > FEW: return WIDE(self, t, rel, name, subjects)
-        key = t, rel, name; x = m.keys([(rel, t, name, '')])[rel, t, name, '']; stars, neg, upos = (m.residues([x.id])[x.id] if x else None) or NONE; d = m.keys([(*s, '') for s in subjects])
-        if (neg or upos) and any(d[*s, ''] is None for s in subjects) and self._residue_records_dead_id(t, rel, name): return self._reconcile(t, rel, name)       # the dead-node barrier
-        ctx = Lean(self, m, key); check = self.compiled.plans[t, rel].check_fn; edges, n2, u2, freed = [], None, None, []
-        for s in sorted(subjects):
-            y = d[*s, '']; should = bool(check(ctx, s)); covered = (s[1], s[0]) in stars; i = y.id if y is not None else None
-            if s[0] == '...':
-                r = None if y is None or x is None else (m.load_rect([x.id], [i]) or m.row(i, x.id)); want = should and not covered
-                if want != (r is not None and r.d > 0): edges.append((s, want))
-                if y is None: continue
-            a, b = covered and not should, s[0] != '...' and should and not covered
-            if (a or b) and s[0] != '...':
-                y = self.idx.node(*s, create_if_missing=True, implicit=False)
-                if i is None: self.widx._ensure_bridges(y); i = y.id
-            if i is not None and (a != (i in neg) or b != (i in upos)):
-                if n2 is None: n2, u2 = set(neg), set(upos)
-                (n2.add if a else n2.discard)(i); (u2.add if b else u2.discard)(i)
-                if s[0] != '...' and not a and not b: freed.append(i)
-        if n2 is not None: self._store_residue(t, rel, name, stars, n2, u2)
-        if n2 is None and not edges: return False
-        def tail():
-            for i in sorted(freed): self._gc_subject_node(i)
-            self._gc_public_node(t, rel, name)
-        self._later(key, edges, tail); return True
-def prime(self, changed):
-    """Pass 2 of ``_map_deltas_to_keys`` asks what hangs off each changed object: read it for all of them at once."""
-    m = ov(self.idx)
-    if m is None or not changed: return
-    want = []
-    for t, r, name in changed:
-        for e in self.compiled.dependents.get((t, r), ()):
-            if e.via == 'ttu': want.append((('...', t, name, ''), e.dependent[0], e.tupleset_rel))
-            elif e.via == 'userset': want.append(((r, t, name, ''), e.dependent[0], e.leaf))
-        for e in self.compiled.target_feeders.get((t, r), ()):
-            if e.via != 'computed': want += [((('...', t, name, '')), e.dependent[0], e.tupleset_rel), (('...', t, '*', 'any'), e.dependent[0], e.tupleset_rel)]
-    d = m.keys(k for k, _, _ in want); by = {}
-    for k, t, p in want:
-        if d[k] is not None: by.setdefault((t, p), set()).add(d[k].id)
+# ------------------------------------------------------------------------------------------------ what must be evaluated, or what changed
+MISSING = object()
+class Scopes:
+    """What must be evaluated, or what changed: ``{(type, relation): {name: scope}}``.  A scope is a frozenset of people, or None for EVERYONE; equal scopes are ONE object, so that
+    whatever carries the same change can be taken together, by identity."""
+    def __init__(self): self.at, self.same, self.both = {}, {}, {}
+    def one(self, scope): return None if scope is None else self.same.setdefault(scope, scope)
+    def add(self, k, names, scope):
+        if scope is not None:
+            if not scope: return
+            scope = self.one(scope if type(scope) is frozenset else frozenset(scope))
+        at = self.at.setdefault(k, {})
+        for n in names:
+            have = at.get(n, MISSING)
+            if have is MISSING: at[n] = scope
+            elif have is scope or have is None: pass
+            elif scope is None: at[n] = None
+            else:
+                x = self.both.get((id(have), id(scope)))
+                if x is None: x = self.both[id(have), id(scope)] = self.one(have | scope)
+                at[n] = x
+    def flat(self): return {(*k, n): s for k, at in self.at.items() for n, s in at.items()}
+def below(self, m, changed, out, feeders):
+    """The dependents of what changed, a relation at a time: each gets the scope of the object above it (``_fan_out``, and pass 2 of ``_map_deltas_to_keys``, whose comments say why each scope is enough)."""
+    c = self.compiled; want = []
+    for k, at in changed.at.items():
+        t, r = k
+        for e in (c.dependents.get(k, ()) if isinstance(c.namespace.get(k), DerivedFamily) else ()): want.append((k, at, e, 'computed' if e.via == 'computed' else e.via))
+        if feeders:
+            for e in c.tupleset_feeders.get(k, ()): out.add(e.dependent, at, None)              # a changed parent moves whoever the old or the new one admits
+            for e in c.target_feeders.get(k, ()): want.append((k, at, e, e.via)); e.via == 'computed' or want.append((k, at, e, 'star'))
+    ask = {}
+    for k, at, e, via in want:
+        if via == 'ttu': src = m.family('...', k[0], at); ids = [x.id for n in at if (x := src[n]) is not None]
+        elif via == 'userset': src = m.family(k[1], k[0], at); ids = [x.id for n in at if (x := src[n]) is not None]
+        elif via == 'star': x = m.keys([('...', k[0], '*', 'any')])['...', k[0], '*', 'any']; ids = [x.id] if x else []
+        else: continue
+        ask.setdefault((e.dependent[0], e.leaf if via == 'userset' else e.tupleset_rel), set()).update(ids)
     again = {}
-    for tp, ids in by.items(): again.setdefault(frozenset(ids), set()).add(tp)
-    for ids, tps in again.items(): m.reach(sorted(ids), {t for t, _ in tps}, {p for _, p in tps})
+    for tp, ids in ask.items(): again.setdefault(frozenset(ids), set()).add(tp)
+    for ids, tps in again.items():
+        if ids: m.reach(sorted(ids), {t for t, _ in tps}, {p for _, p in tps})                 # asked for all of them at once
+    for k, at, e, via in want:
+        if via == 'computed':
+            by = {}
+            for n, s in at.items(): by.setdefault(s, []).append(n)
+            for s, ns in by.items(): out.add(e.dependent, ns, s)
+            continue
+        if via == 'star':
+            x = m.keys([('...', k[0], '*', 'any')])['...', k[0], '*', 'any']
+            if x is not None: out.add(e.dependent, m.names(x.id, e.dependent[0], e.tupleset_rel), None)
+            continue
+        src = m.family('...' if via == 'ttu' else k[1], k[0], at); scope = {src[n].id: s for n, s in at.items() if src[n] is not None}
+        for i, names in m.leads(list(scope), e.dependent[0], e.leaf if via == 'userset' else e.tupleset_rel): out.add(e.dependent, names, scope[i])
+def mapping(self, m, blocks):
+    """``_map_deltas_to_keys`` on blocks: the people of a block are named once, its objects are taken a relation at a time.  Same answer: a key's scope is the union over its pairs."""
+    c = self.compiled; out, changed = Scopes(), Scopes(); blocks = list(blocks); ids = {x.id for b in blocks for x in b.subs}; got = m.ids(ids); dead = [i for i in ids if got[i] is None]
+    if dead:                                                            # (A) whoever still records a dead subject
+        refs = m.referencing(dead); at = m.ids(o for i in dead for o in refs[i])
+        for i in dead:
+            for o in refs[i]:
+                if at[o] is not None: out.add((at[o].type, at[o].predicate), (at[o].name,), None)
+    ok, said = {}, {}
+    def scope(subs):
+        got = said.get(subs)
+        if got is None:
+            who = [(x.predicate, x.type, x.name) for x in subs]
+            for s in who:
+                if s not in ok: ok[s] = self._nameable(s)
+            got = said[subs] = (frozenset(who) if all(ok[s] for s in who) else None, any(s[0] != '...' for s in who))
+        return got
+    for b in blocks:
+        who, usersets = scope(b.subs); fams = {}
+        for o in b.objs: fams.setdefault((o.type, o.predicate), []).append(o.name)
+        for k, names in fams.items():
+            fam = c.namespace.get(k)
+            if isinstance(fam, LeafFamily):
+                if '*' in names: raise P.InvariantViolation('wildcard-object delta mapped to a derived key (a wildcard-object shape the compiler should have refused reached the cascade)')
+                out.add((k[0], fam.owner_relation), names, None if fam.kind == 'userset-storage' and usersets else who)
+            if c.tupleset_feeders.get(k) or c.target_feeders.get(k) or c.dependents.get(k): changed.add(k, names, who)
+    below(self, m, changed, out, True); return out
 
-# ------------------------------------------------------------------------------------------------ one batch per stratum: step3.py's loop with the overlay under it
-def stratum():
-    import step3
-    def batch(proc, pairs, sign, how):
-        proc.widx.processor_writes = True
-        try: note_write(proc.widx, 'add_tuple' if sign > 0 else 'remove_tuple', derived_write=True)
-        finally: proc.widx.processor_writes = False
-        ov(proc.idx).edges(pairs, sign, True)
-    step3.CR = lambda idx, o, s: idx._closure_rows(o, s); step3.batch, step3.prefetch, step3.gc_many = batch, stage, gc_many
-    real, closure = DP._gc_public_node, RI._closure_rows; step3.install('RpAG'); DP._gc_public_node, RI._closure_rows = real, closure
-    done = step3.finish
-    def finish(proc, jobs, how):
-        """The batch's new public nodes are made together; the names that moved are kept for the ordered solve."""
-        m = ov(proc.idx); keys = [(k[1], k[0], k[2], '') for k, es, _ in jobs if any(a for _, a in es)]; d = m.keys(keys); new = [k for k in dict.fromkeys(keys) if d[k] is None]
-        if new: m.create(new, implicit=False)
-        if proc.__dict__.get('_moved') is not None:
-            for k, es, _ in jobs: moved(proc, k, {s for s, _ in es})
-        done(proc, jobs, how)
-    step3.finish = finish
-def moved(proc, k, names):
-    have = proc._moved.get(k, set()); proc._moved[k] = None if names is None or have is None else have | names
+# ------------------------------------------------------------------------------------------------ a stratum: read together, evaluated by sets, written as blocks
+class Out:
+    """What an evaluation changes: ``edges`` [(gained, type, relation, person ids, people without a node, objects)], ``notes`` {(type, relation, object): (stars, neg, upos, userset records)}, ``whole`` the keys evaluated for everyone."""
+    def __init__(self): self.edges, self.notes, self.whole = [], {}, set()
+def stretches(self, m, todo):
+    """The keys in stretches whose stored parents are read together, each with its frames: ``[{(t, rel): (frame, {name: scope})}]``."""
+    top = max(1, min(2000, seam.BOUND)); units = [(k, n) for k in sorted(todo) for n in sorted(todo[k])]
+    for some in pieces(units, top):
+        by = {}
+        for k, n in some: by.setdefault(k, []).append(n)
+        yield by
+def frames(self, m, by):
+    asks = {}
+    for (t, rel), names in by.items():
+        for n in self.compiled.plans[t, rel].leaf_nodes:
+            k = sets.key_of(n)
+            if k[0] in ('userset', 'ttu'): asks.setdefault(t, {}).setdefault(k[1] if k[0] == 'userset' else k[2], {}).update(dict.fromkeys(names))
+    for t, a in asks.items(): sets.stored(self, m, t, a)
+    return {k: sets.Frame(self, m, *k, names) for k, names in by.items()}
+def cut(self, m, todo):
+    """The keys of one stratum (or of one depth of a component) in pieces that each read at most the bound.  They do not read each other, so any cut is right.  Named people: names times
+    operands.  Everyone: the operands' sides, counted when there are many."""
+    for by in stretches(self, m, todo):
+        m.bound(); fs = frames(self, m, by); wide = len(self.subject_shapes); size = {}; every = [(k, n) for k, ns in by.items() for n in ns if todo[k][n] is None]
+        if len(every) > FEW:
+            ops = {x for k, n in every for x in [*fs[k].operands(n), (*k, n)]}; d = m.keys([(r, t, n, '') for t, r, n in ops]); have = {x: d[x[1], x[0], x[2], ''].id for x in ops if d[x[1], x[0], x[2], ''] is not None}; m.sizes(have.values(), ()); size = {x: m.ahead(i) for x, i in have.items()}
+        def weigh(u):
+            k, n = u; s = todo[k][n]; return sum(size.get(x, 0) for x in [*fs[k].operands(n), (*k, n)]) if s is None and size else 0 if s is None else fs[k].weight(n) * (len(s) + wide)
+        units = [(k, n) for k, ns in by.items() for n in ns]; parts = m.cut(units, weigh)
+        if len(parts) == 1: yield fs, by, parts[0][1]; continue
+        for part, w in parts:
+            some = {}
+            for k, n in part: some.setdefault(k, []).append(n)
+            yield None, some, w
+def work(self, m, todo):
+    """Evaluate ``{(type, relation): {object: scope}}``, none of which reads another, and write what changed.  Whether anything did."""
+    changed = False
+    for fs, by, w in cut(self, m, todo):
+        epoch = m.memo; m.bound(w)
+        if fs is None or m.memo is not epoch: fs = frames(self, m, by)       # forgotten in between
+        changed |= write_out(self, m, evaluate(self, m, fs, todo))
+    return changed
+def evaluate(self, m, fs, todo):
+    # ---- everything that will be read, together
+    groups = []                                                         # [frame, scope, names]
+    for k, f in fs.items():
+        by = {}
+        for n in f.names: by.setdefault(todo[k][n], []).append(n)
+        groups += [[f, s, ns] for s, ns in by.items()]
+    STAT['evaluations'] += len(groups); STAT['keys'] += sum(len(g[2]) for g in groups); scopes = {g[1] for g in groups if g[1] is not None}; stars = [(p, t, '*', 'any') for t, p in self.subject_shapes]
+    m.keys([(r, t, n, '') for f in fs.values() for (t, r), ns in f.reads.items() for n in ns] + stars + [(*s, '') for who in scopes for s in who]); d = m.bykey; tainted = self.compiled.tainted
+    m.residues([x.id for f in fs.values() for (t, r), ns in f.reads.items() if (t, r) in tainted for at in (m.fam[r, t],) for n in ns if (x := at[n]) is not None])
+    gone = {s for who in scopes for s in who if d[*s, ''] is None}
+    if gone:                                                            # THE DEAD-NODE BARRIER: a person without a node, and a residue that records a dead id: nothing says whose it was, so everyone
+        more = []
+        for g in groups:
+            f, who, ns = g
+            if who is None or not who & gone: continue
+            at = {n: m.res[x.id] for n in ns if (x := m.fam[f.rel, f.t][n]) is not None and m.res.get(x.id) is not None}; ids = {i for r in at.values() for i in (*r[1], *r[2])}; got = m.ids(ids)
+            bad = {n for n, r in at.items() if any(got[i] is None for i in (*r[1], *r[2]))}
+            if bad and 'nobarrier' not in SAB: g[2] = [n for n in ns if n not in bad]; more.append([f, None, sorted(bad)])
+        groups += more
+    rects, whole = {}, []; star_ids = [d[k].id for k in stars if d[k] is not None]
+    def reads_of(f, ns):
+        if len(ns) == len(f.names): return f.ids()
+        t, r = f.t, f.rel; return [x.id for n in ns for a, b, c in [(t, r, n), *f.operands(n)] if (x := m.fam[b, a][c]) is not None]
+    for f, who, ns in groups:
+        if ns: whole.extend(reads_of(f, ns)) if who is None else rects.setdefault(who, []).extend(reads_of(f, ns))
+    if whole: m.load_in(whole)
+    for who, ids in rects.items(): m.load_rect(ids, star_ids + [d[*s, ''].id for s in who if d[*s, ''] is not None])            # two lists, for ANY named scope (correction 6)
+    if whole:                                                           # who reaches an operand of an object evaluated for everyone, and whom its residues name
+        ids = set()
+        for o in whole:
+            ids.update(m.by_o.get(o, NOROWS)); r = m.res.get(o)
+            if r is not None: ids |= r[1]; ids |= r[2]
+        m.ids(ids); m.keys([s for f, who, ns in groups if who is None for n in ns for s in named_by(f, n)])
+    # ---- and now nothing is
+    out = Out(); m.closed = 'blind' not in SAB; must = m.must
+    if 'blind' in SAB:
+        m.must = lambda *a: None
+    try:
+        for f in fs.values(): f.resolve()
+        for f, who, ns in groups:
+            if not ns: continue
+            if who is None:
+                for n in ns: everyone(self, m, f, n, out)
+            else: named(self, m, f, who, ns, out)
+    finally:
+        m.closed = False
+        if 'blind' in SAB: del m.must
+    return out
+def named_by(f, n):
+    """The usersets an object's own grants and parents name, as node keys: they may have no node."""
+    return [(r, a, x, '') for l in f.many for a, r, x in l.of[n]]
+def named(self, m, f, who, ns, out):
+    """One (relation, change): the people of ``who`` on the objects ``ns``, once, along the longer side."""
+    t, rel, d, res = f.t, f.rel, m.bykey, f.res; U, gone, usersets = {}, {}, []
+    for s in who:
+        if s[0] != '...': usersets.append(s); continue
+        x = d[*s, '']; shape = s[1], s[0]
+        if x is not None: U.setdefault(shape, set()).add(x.id)
+        else:                                                           # nobody records them, so the star answers for them: one stand-in for all of a type
+            i = -1 - self.subject_shapes_at(shape); U.setdefault(shape, set()).add(i); gone.setdefault(i, []).append(s)
+    every = set().union(*U.values()); live = [i for i in every if i > 0]; mine = f.idof; whole = len(ns) == len(f.names); inside = None if whole else set(ns)
+    if live:
+        for l in f.leaves.values():
+            for at in (l.plain, l.derived): at and m.must(at if whole else [i for n in ns for i in f.at(l, n) if i in at], live)
+        m.must([mine[n] for n in ns if n in mine], live)
+    noted = [(n, *r[:2]) for n in ns if (r := res.get(n)) is not None and (r[0] or r[1])]; fix = {}
+    if (len(every) <= len(ns) if SIDE is None else SIDE == 'across'):
+        STAT['across'] += len(every); gain, loss = {}, {}
+        for shape, ids in U.items():
+            cov = {n for n, stars, _ in noted if shape in stars}
+            for i in ids:
+                should = f.across(i, shape)
+                if inside is not None: should = should & inside
+                rows = m.by_s.get(i, NOROWS); held = {f.own[o] for o in f.own.keys() & rows.keys() if rows[o].d > 0}
+                if inside is not None: held &= inside
+                want = should - cov if cov else should
+                if want != held:
+                    if (a := want - held): gain.setdefault(frozenset(a), []).append(i)
+                    if (b := held - want): loss.setdefault(frozenset(b), []).append(i)
+                if i > 0:
+                    for n, stars, neg in noted:
+                        a = shape in stars and n not in should
+                        if a != (i in neg): fix.setdefault(n, []).append((i, a))
+        for how, by in ((True, gain), (False, loss)):
+            for names, ids in by.items(): out.edges.append((how, t, rel, frozenset(i for i in ids if i > 0), [s for i in ids if i < 0 for s in gone[i]], sorted(names)))
+    else:
+        STAT['down'] += len(ns); memo = {}; notes = {n: r for n, *r in noted}; by = {}
+        for n in ns:
+            should = f.down(n, U, every, memo); stars, neg = notes.get(n, (NONE[0], NONE[0])); cov = set().union(*(U[x] for x in stars if x in U)) if stars else ()
+            at = m.by_o.get(mine[n], NOROWS) if n in mine else NOROWS; held = {i for i in at.keys() & every if at[i].d > 0}; want = should.difference(cov) if cov else should
+            if want != held:
+                for how, x in ((True, want - held), (False, held - want)):
+                    if x: by.setdefault((how, frozenset(x)), []).append(n)
+            if n in notes:
+                now = {i for i in cov if i > 0 and i not in should}; was = neg & every
+                if now != was: fix[n] = [(i, True) for i in now - was] + [(i, False) for i in was - now]
+        for (how, ids), names in by.items(): out.edges.append((how, t, rel, frozenset(i for i in ids if i > 0), [s for i in ids if i < 0 for s in gone[i]], names))
+    for n in ns if usersets else fix:
+        stars, neg, upos = res.get(n, NONE); n2 = neg
+        if n in fix: n2 = set(neg); n2.difference_update(i for i, a in fix[n] if not a); n2.update(i for i, a in fix[n] if a)
+        say = {}
+        for s in usersets:
+            y = d[*s, '']; should = f.one(n, s, y); cov = (s[1], s[0]) in stars; a, b = cov and not should, should and not cov; i = y.id if y is not None else None
+            if (a or b) and i is None or i is not None and (a != (i in neg) or b != (i in upos)): say[s] = a, b
+        if n2 is not neg or say: out.notes[t, rel, n] = stars, n2, upos, say
+def everyone(self, m, f, n, out):
+    """One object for everyone who can need a record: whoever reaches an operand, whoever a residue names, whoever holds an edge; the rest have the star's answer."""
+    STAT['everyone'] += 1; t, rel = f.t, f.rel; own = f.idof.get(n); old = f.res.get(n, NONE); mine = m.by_o.get(own, NOROWS) if own is not None else NOROWS
+    held = {i for i, r in mine.items() if r.d > 0}; ids = {*held, *old[1], *old[2]}
+    for l in f.leaves.values():
+        for o in f.at(l, n):
+            m.must((o,), ()); ids.update(i for i, r in m.by_o.get(o, NOROWS).items() if r.n > 0); r = m.res[o] if o in l.derived else None
+            if o not in m.full_o: raise seam.UndeclaredRead(f'who reaches node {o} was never read')
+            if r is not None: ids |= r[1]; ids |= r[2]
+    U, usersets = {}, dict.fromkeys(k[:3] for k in named_by(f, n))
+    for i in ids:
+        x = m.byid[i]
+        if x is None or x.wildcard != '': continue
+        if x.predicate == '...': U.setdefault((x.type, '...'), set()).add(i)
+        else: usersets[x.key[:3]] = None
+    every = set().union(*U.values()); should = f.down(n, U, every, {}); stars = frozenset(f.star_shapes(n)); cov = set().union(*(U[x] for x in stars if x in U))
+    want = should - cov; held &= every; neg, say = cov - should, {}
+    for how, x in ((True, want - held), (False, held - want)):
+        if x: out.edges.append((how, t, rel, frozenset(x), [], [n]))
+    for s in sorted(usersets):
+        y = m.bykey[*s, '']; ok = f.one(n, s, y); c = (s[1], s[0]) in stars
+        if ok != c: say[s] = c, ok
+    out.whole.add((t, rel, n)); out.notes[t, rel, n] = stars, neg, frozenset(), say
+def write_out(self, m, out):
+    """The records, then all gains, then all losses, then the nodes nobody needs any more."""
+    freed, public, idx = set(), {}, self.idx
+    for (t, rel, n), (stars, neg, upos, say) in out.notes.items():
+        x = m.bykey.get((rel, t, n, '')); old = (m.residues([x.id])[x.id] if x else None) or NONE; whole = (t, rel, n) in out.whole; neg, upos = set(neg), set(upos)
+        for s, (a, b) in say.items():
+            y = m.bykey[*s, ''] if (*s, '') in m.bykey else m.keys([(*s, '')])[*s, '']; i = y.id if y is not None else None
+            if a or b:                                                  # a recorded userset lives on its record alone: explicit
+                y = idx.node(*s, create_if_missing=True, implicit=False)
+                if i is None: self.widx._ensure_bridges(y); i = y.id
+            if i is None: continue
+            (neg.add if a else neg.discard)(i); (upos.add if b else upos.discard)(i)
+            if not whole and not a and not b: freed.add(i)
+        if (stars, neg, upos) == old: continue
+        self._store_residue(t, rel, n, stars, neg, upos); public[t, rel, n] = None
+        if whole: freed |= (old[1] | old[2]) - neg - upos
+    for how, t, rel, _, _, names in out.edges:
+        if not how: public.update(dict.fromkeys((t, rel, n) for n in names))
+    if not out.edges and not public: return False
+    finish(self, m, out.edges)
+    self._gc = []
+    for i in sorted(freed): self._gc_subject_node(i)
+    self._gc += public; gc_many(self, None); return True
+def finish(self, m, edges):
+    """Derived edges as blocks, all gains before all losses."""
+    if not edges: return
+    info = self.widx.schema_info; crossed = {t for t, _ in info.crossable_shapes}; bridged = {*info.bridged_in_shapes, *info.bridged_out_shapes}; mine = self.__dict__.get('_moved'); new = []
+    for how, t, rel, ids, gone, names in edges:
+        if mine is not None: mine.add((t, rel), names, frozenset(gone) | {m.byid[i].key[:3] for i in ids})
+        if how: at = m.family(rel, t, names); new += [(rel, t, n, '') for n in names if at[n] is None]
+    if new: m.create(list(dict.fromkeys(new)), implicit=False)
+    if 'losssign' in SAB: edges = [(True, *e[1:]) for e in edges]; STAT['sabotaged'] += 1
+    for want, sign in ((True, 1), (False, -1)):
+        by = {}
+        for how, t, rel, ids, gone, names in edges:
+            if how != want: continue
+            at = m.family(rel, t, names); objs = [at[n] for n in names]
+            if want:
+                for x in objs:
+                    if x.implicit: x.implicit = False; m.touched[x.id] = x
+                    if t in crossed or (t, rel) in bridged: self.widx._ensure_bridges(x)
+            odd = [s for i in ids if (s := m.byid[i].key[:3])[1] in crossed] if crossed else []
+            for s in (*gone, *odd):
+                for n in names: STAT['odd'] += 1; self._write_derived(s, t, rel, n, add=want)
+            if odd: ids = frozenset(i for i in ids if m.byid[i].type not in crossed)
+            if ids: by.setdefault(ids, []).extend(x.id for x in objs)
+        if by:
+            self.widx.processor_writes = True
+            try: note_write(self.widx, 'add_tuple' if want else 'remove_tuple', derived_write=True)
+            finally: self.widx.processor_writes = False
+            m.people(list(by.items()), sign)
+
+# ------------------------------------------------------------------------------------------------ the rounds
+def bumped(self, m, out):
+    was, self._bumped = self._bumped, {}
+    if was:
+        ch = Scopes()
+        for (t, r, n), s in was.items(): ch.add((t, r), (n,), s)
+        below(self, m, ch, out, False)
+def one(self, m, k, scope): return work(self, m, {k[:2]: {k[2]: scope if scope is None else frozenset(scope)}})
+def cascade():
+    DP.subject_shapes_at = lambda self, s: self.__dict__.setdefault('_shape_no', {}).setdefault(s, len(self._shape_no))
+    over(DP, '_reconcile')(lambda self, m, t, rel, n: one(self, m, (t, rel, n), None))
+    over(DP, '_reconcile_subjects')(lambda self, m, t, rel, n, who: one(self, m, (t, rel, n), frozenset(who)))
+    over(DP, '_solve_scc')(lambda self, m, sid, scheduled: solve(self, sid, dict.fromkeys(scheduled)))
+    over(DP, '_run_cascade')(run)
+def run(self, m, start):
+    """The shipped rounds (``DeltaProcessor._run_cascade``, whose comments give the reasons), on blocks: map what flipped, park the recursive components, evaluate stratum by stratum."""
+    c = self.compiled; plans = c.plans; parked, settled = {}, set()
+    if id(c) not in CHECKED and 'notables' not in SAB: sets.check_tables(self); CHECKED[id(c)] = c
+    def hear():
+        nonlocal start
+        blocks = P.outbox_rows(self.session, self.store_id, start); todo = None
+        if m.spilt or m.flips or blocks:
+            last = max((b.id for b in blocks), default=start); start = last
+        todo = mapping(self, m, blocks); bumped(self, m, todo)
+        if self._tier_union is not None: self._tier_schedule(todo.flat())
+        return todo.at
+    while True:
+        for _ in c.strata:
+            todo = hear()
+            for k in [k for k in todo if plans[k].scc is not None]:
+                at = todo.pop(k); sid = plans[k].scc
+                if sid not in settled: parked.setdefault(sid, Scopes()).at.setdefault(k, {}); [parked[sid].add(k, (n,), s) for n, s in at.items()]
+            if not todo: break
+            by = {}
+            for k, at in todo.items(): by.setdefault(plans[k].stratum, {})[k] = at
+            for level in sorted(by): work(self, m, by[level])
+        if not parked: break
+        sid = self._next_parked_scc(parked)
+        if sid in settled: raise P.InvariantViolation(f'cascade solved recursive SCC {sid} twice')
+        solve(self, sid, parked.pop(sid).flat()); settled.add(sid)
+    left = hear(); self._settle = None
+    if not left: return
+    keys = tuple(sorted((*k, n) for k, at in left.items() for n in at)); changed = tuple(k for k in keys if one(self, m, k, None)); self._settle = P.SettlePass(keys=keys, changed=changed)
+    if changed: raise P.InvariantViolation(f'cascade failed to quiesce after {len(c.strata)} strata rounds; the settle pass CHANGED derived state at {list(changed)}')
+    tail = hear()
+    if tail: raise P.InvariantViolation(f'cascade failed to quiesce: the settle pass was a fixpoint at {list(keys)} but still emitted deltas')
+CHECKED = {}; SIDE = os.environ.get('SIDE')                          # across | down: force one way of evaluating named people (the fuzz runs both)
 
 # ------------------------------------------------------------------------------------------------ a recursive component, in dependency order
-def solve(self, sid, scheduled):
+def nest(flat):
+    out = {}
+    for (t, r, n), s in flat.items(): out.setdefault((t, r), {})[n] = s if s is None else frozenset(s)
+    return out
+def solve(self, sid, waiting):
     """Evaluate the scheduled keys and, below them, only the keys an input of which changed; each key once, after every changed key it can
     depend on.  A key is READY when none of the keys above it (its transitive inputs in the component) is waiting.  Reads go UP from the
     waiting keys, never through the whole subtree.  A key above itself is on a data cycle: its cycle is cleared for the people in question
     and iterated from empty, because a pair on a cycle can hold itself up."""
-    m = ov(self.idx); members = set(self.compiled.sccs[sid]); given = self.__dict__.get('_scc_scope', {}).pop(sid, {}); waiting = {k: given.get(k) for k in scheduled}; STAT['solves'] += 1
+    m = ov(self.idx); members = set(self.compiled.sccs[sid]); waiting = dict(waiting); STAT['solves'] += 1
     for k in waiting:
         if k[:2] not in members: raise P.InvariantViolation(f'_solve_scc({sid}): key {k} is not a member of SCC {sorted(members)}')
     inputs, above = {}, {}; rounds = 0
@@ -284,10 +498,11 @@ def solve(self, sid, scheduled):
         """``above[k]`` for every k of ``ks``: read level by level, everything of one level together."""
         new = [k for k in ks if k not in inputs]
         while new:
-            nxt = set()
-            for some in pieces(new, stretch()) if 'climbread' not in SAB else [new]:      # their stored parents and grants, forgotten again when there are many; only names are kept
-                m.bound(); structure(self, m, some)
-                for k in some: inputs[k] = {o for o in operands(self, k) if o[:2] in members}; nxt |= inputs[k]
+            nxt = set(); at = nest(dict.fromkeys(new))
+            for by in stretches(self, m, at) if 'climbread' not in SAB else [{k: sorted(v) for k, v in at.items()}]:      # their stored parents and grants, forgotten again when there are many; only names are kept
+                m.bound()
+                for k, f in frames(self, m, by).items():
+                    for n in f.names: inputs[*k, n] = {o for o in f.operands(n) if o[:2] in members}; nxt |= inputs[*k, n]
             new = sorted(k for k in nxt if k not in inputs)
         for k in ks:
             if k in above: continue
@@ -299,7 +514,7 @@ def solve(self, sid, scheduled):
                 if x in above: seen |= above[x]
                 else: todo += inputs[x]
             above[k] = seen
-    self._moved = {}; self._batching = True
+    self._moved = Scopes()
     try:
         while waiting:
             rounds += 1; climb(sorted(waiting)); STAT['solve_rounds'] += 1
@@ -311,61 +526,45 @@ def solve(self, sid, scheduled):
             assert ready, 'no key is ready'
             plain_, loops = {k: waiting[k] for k in ready if k not in cyc}, {}
             for k in ready:
-                if k in cyc: loops[cyc[k]] = None if waiting[k] is None or loops.get(cyc[k], 0) is None else waiting[k] | (loops.get(cyc[k]) or set())
+                if k in cyc: loops[cyc[k]] = None if waiting[k] is None or loops.get(cyc[k], 0) is None else waiting[k] | (loops.get(cyc[k]) or frozenset())
             for k in [*plain_, *(x for c in loops for x in c)]: waiting.pop(k, None)
-            self._moved = {}; STAT['solve_keys'] += len(plain_)
-            for part, w in cut(self, plain_, plain_):
-                m.bound(w); prefetch(self, part, plain_)
-                for k in part: self.reconcile(*k) if plain_[k] is None else self.reconcile_subjects(*k, plain_[k])
-                self._drain()
+            self._moved = Scopes(); STAT['solve_keys'] += len(plain_)
+            if plain_: work(self, m, nest(plain_))
             for c, names in loops.items(): cycle(self, m, c, names)
-            told = {k: s for k, s in self._moved.items() if s is None or s}; self._moved = {}; prime(self, told); below = {}
-            for k, s in told.items():
-                if 'nodirty' in SAB: break
-                if 'onename' in SAB and s and len(s) > 1: s = set(sorted(s)[1:]); STAT['sabotaged'] += 1
-                self._fan_out(k[:2], k[2], below, s)
-            for k, s in below.items():
+            told, down = self._moved, Scopes(); self._moved = Scopes()
+            if 'onename' in SAB:
+                for at in told.at.values():
+                    for n, s in at.items():
+                        if s and len(s) > 1: at[n] = frozenset(sorted(s)[1:]); STAT['sabotaged'] += 1
+            if 'nodirty' not in SAB: below(self, m, told, down, False)
+            for k, s in down.flat().items():
                 if k[:2] in members and not any(k in c for c in loops): self._schedule(waiting, k, s)
-    finally: self._moved = None; self._batching = False
+    finally: self._moved = None
 def cycle(self, m, part, names):
     """The least fixpoint of the keys of one data cycle: for ``names``, or for everyone."""
     STAT['cycles'] += 1; ks = sorted(part); m.bound()
     if names is not None and any(s[0] != '...' or self._node(*s) is None for s in names): names = None
-    prefetch(self, ks, dict.fromkeys(ks, names)); before = {}
     if 'noclear' not in SAB:
         for k in ks:
-            if names is None: self._clear_derived_key(k); moved(self, k, None); continue
+            if names is None: self._clear_derived_key(k); self._moved.add(k[:2], (k[2],), None); continue
             node = self._node(k[1], k[0], k[2]); stars, neg, upos = self._residue_state(*k); n2, out = set(neg), []
             if node is None: continue
+            m.load_rect([node.id], [self._node(*s).id for s in names])
             for s in sorted(names):
                 n = self._node(*s)
                 if (n.type, n.predicate) in stars: n2.add(n.id)
-                elif (m.load_rect([node.id], [n.id]) or m.row(n.id, node.id)) and m.row(n.id, node.id).d: out.append((s, False))
+                elif (r := m.row(n.id, node.id)) and r.d: out.append(n.id)
             if n2 != set(neg): self._store_residue(*k, stars, n2, set(upos))
-            if out: self._later(k, out, lambda k=k: self._gc_public_node(*k))
-        self._drain()
-    work, steps = deque(ks), 0
-    while work:
-        k = work.popleft(); steps += 1; before = self._moved; self._moved = {}
+            if out: finish(self, m, [(False, *k[:2], frozenset(out), [], [k[2]])]); self._gc_public_node(*k)
+    work_, steps = deque(ks), 0
+    while work_:
+        k = work_.popleft(); steps += 1
         if steps > (len(ks) + 1) * (len(m.byid) + 10): raise P.InvariantViolation(f'recursive component did not converge (cycle {ks[:4]})')
-        changed = self.reconcile(*k) if names is None else self.reconcile_subjects(*k, names); self._drain(); now, self._moved = self._moved, before
-        for x, s in now.items(): moved(self, x, s)
-        if changed:
-            below = {}; self._fan_out(k[:2], k[2], below, None)
-            for x in self._scc_requeue({k: sorted(below)}, k):
-                if x in part and x not in work: work.append(x)
+        if one(self, m, k, names):
+            told = {}; self._fan_out(k[:2], k[2], told, None)
+            for x in self._scc_requeue({k: sorted(told)}, k):
+                if x in part and x not in work_: work_.append(x)
     for k in ks: self._gc_public_node(*k)
-def component():
-    over(DP, '_solve_scc')(lambda self, m, sid, scheduled: solve(self, sid, scheduled))
-    park = DP._park_scc_keys
-    def _park(self, keys, parked, settled):
-        if ov(self.idx) is not None:
-            for k in keys:
-                sid = self.compiled.plans[k[:2]].scc
-                if sid is not None and sid not in settled:
-                    at = self.__dict__.setdefault('_scc_scope', {}).setdefault(sid, {}); at[k] = None if keys[k] is None or at.get(k, 0) is None else (at.get(k) or set()) | keys[k]
-        park(self, keys, parked, settled)
-    DP._park_scc_keys = _park
 
 # ------------------------------------------------------------------------------------------------ the write call
 def triples(ruleset, ops):
@@ -392,9 +591,6 @@ def calls():
     for n in ('add_tuple', 'remove_tuple', '_add_tuple_trusted', '_remove_tuple_trusted'): as_call(WI, n, call)
     for n in ('add_edge', 'remove_edge', 'add_edge_by_id', 'remove_edge_by_id'): as_call(RI, n, call)
     for n in ('run_cascade', 'reconcile', 'reconcile_subjects', 'reconcile_subject'): as_call(DP, n, call)
-    for n in ('reconcile', 'reconcile_subjects'):
-        def staged(self, t, rel, name, *a, real=getattr(DP, n)): step(self, (t, rel, name)); return real(self, t, rel, name, *a)
-        staged.__name__ = n; setattr(DP, n, staged)
     as_call(RI, 'remove_node', plain); as_call(WI, 'remove_node', plain); as_call(WI, 'backfill', plain); as_call(DP, 'backfill', plain); as_call(DP, 'audit_fixpoint', plain)
 def outbox():
     real_rows, real_wm = OB.outbox_rows, OB.outbox_watermark
@@ -411,30 +607,11 @@ LIVE = []
 def opened(session, store_id): return next((m for m in LIVE if m.s is session and m.st == store_id and ov(m.idx) is m), None)
 
 def install():
-    global WIDE
     was = {c: dict(vars(c)) for c in (RI, DP, WI)}
     init = seam.Overlay.__init__
     def live(self, idx): init(self, idx); LIVE[:] = [m for m in LIVE if ov(m.idx) is m] + [self]
     seam.Overlay.__init__ = live
-    rows = outbox(); reads(); stratum()
-    # the rows of a round come from the overlay, in every copy of the function the step 3 loop made
-    seen = set()
-    def dig(f):
-        if id(f) in seen or not hasattr(f, '__globals__'): return
-        seen.add(id(f))
-        if 'outbox_rows' in f.__globals__: f.__globals__['outbox_rows'] = rows
-        for c in f.__closure__ or (): dig(c.cell_contents)
-    dig(DP._run_cascade); P.outbox_rows = rows
-    text = MAP(); ns = dict(vars(P), prime=prime, outbox_rows=rows, ov=ov); exec(text, ns); DP._map_deltas_to_keys = ns['_map_deltas_to_keys']
-    bumped = DP._fan_out_bumped
-    def _bumped(self, keys): prime(self, self._bumped); bumped(self, keys)
-    DP._fan_out_bumped = _bumped
-    later = DP._later
-    def _later(self, key, edges, tail):
-        if self.__dict__.get('_batching'): self.__dict__.setdefault('_jobs', []).append((key, edges, tail)); return
-        later(self, key, edges, tail)
-    DP._later = _later
-    WIDE = DP._reconcile_subjects; few(); component(); calls()
+    P.outbox_rows = outbox(); reads(); cascade(); calls()
     # without an open call every method that existed is the shipped one
     for c, old in was.items():
         for name, new in list(vars(c).items()):
@@ -443,9 +620,3 @@ def install():
             def pick(self, *x, _a=a, _n=new, _c=c, **k): return (_a if ov(self if _c is RI else self.idx) is None else _n)(self, *x, **k)
             pick.__name__ = name; setattr(c, name, pick)
 PUBLIC = {'add_tuple', 'remove_tuple', '_add_tuple_trusted', '_remove_tuple_trusted', 'add_edge', 'remove_edge', 'add_edge_by_id', 'remove_edge_by_id', 'run_cascade', 'reconcile', 'reconcile_subjects', 'reconcile_subject', 'remove_node', 'backfill', 'audit_fixpoint'}
-def MAP():
-    import inspect, textwrap
-    s = textwrap.dedent(inspect.getsource(SHIP_MAP)); a = '    node_by_id: dict[int, Node | None] = {}\n'; b = '    for (o_type, o_pred, o_name), scope in changed.items():\n'; assert s.count(a) == s.count(b) == 1
-    s = s.replace(a, '    _ids = {r.subject_node_id for r in rows}; _got = self.idx._load_nodes(sorted(_ids)); node_by_id = {i: _got.get(i) for i in _ids}\n    if ov(self.idx): ov(self.idx).referencing([i for i in _ids if node_by_id[i] is None])\n')
-    return s.replace(b, '    prime(self, changed)\n' + b)
-SHIP_MAP = DP._map_deltas_to_keys

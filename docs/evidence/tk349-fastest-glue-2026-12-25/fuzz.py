@@ -86,5 +86,5 @@ def main():
         except Exception as e:
             if STOP: print('CASE', i, flush=True); raise
             C[f'failed: {type(e).__name__}'] += 1; C['wrong cases'] += 1; print('FAIL', i, type(e).__name__, str(e)[:160].replace('\n', ' '), flush=True)
-    print(dict(first=first, n=n, paranoia=PAR, bound=os.environ.get('SEAM_BOUND'), cap=CAP or None, paths=os.environ.get('PATHS'), back=os.environ.get('SEAM_BACK'), form=os.environ.get('ZFS'), sabotage=os.environ.get('SEAM_SAB'), db='pg' if dsn else 'sqlite', cpu=round(time.process_time() - t), **C), {k: v for k, v in seam.STAT.items() if k in ('calls', 'early', 'cycles', 'solves', 'solve_keys', 'wide', 'spills', 'twin_batches', 'twin_reads', 'twin_pairs', 'sabotaged')}, flush=True)
+    print(dict(first=first, n=n, paranoia=PAR, bound=os.environ.get('SEAM_BOUND'), cap=CAP or None, paths=os.environ.get('PATHS'), back=os.environ.get('SEAM_BACK'), form=os.environ.get('ZFS'), sabotage=os.environ.get('SEAM_SAB'), db='pg' if dsn else 'sqlite', cpu=round(time.process_time() - t), **C), {k: v for k, v in seam.STAT.items() if k in ('calls', 'early', 'cycles', 'solves', 'solve_keys', 'wide', 'spills', 'twin_batches', 'twin_reads', 'twin_pairs', 'sabotaged', 'across', 'down', 'everyone', 'keys')}, flush=True)
 if __name__ == '__main__': main()

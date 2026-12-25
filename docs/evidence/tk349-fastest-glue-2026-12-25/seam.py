@@ -4,6 +4,9 @@ Two layers.  ``Overlay`` is one write call kept in memory: the rows it read (wit
 rows it changed, the flips, the nodes and the residues.  Under it a small backend that owns every statement on closure pairs:
 ``Rows`` is today's edge table; ``packed.py`` has a toy second form.  The glue asks the overlay only.
 
+The unit is a BLOCK, a set of subjects times a set of objects, with a sign: a change goes in as blocks (``people``, ``bump``) and the pairs that flipped
+come out as blocks (``Block``); a pair exists by itself only as the row the storage keeps.
+
 The three rules of the plan's section 2.  (a) No other statement touches these tables while a call is open: ``GUARD`` makes the
 engine refuse one (it sees Core and raw text too).  (b) The overlay lives for one call (``call``) and is sent before the call
 returns.  (c) Its own reads answer from pending rows first.  Patched onto c1128f0's classes; without an open call every method is
@@ -47,12 +50,12 @@ class Rows:
     UPD = update(tE).where(KEY).values(direct_edge_count=B('d'), indirect_edge_count=B('n'), derived=B('v'))
     def __init__(self, con, st): self.con, self.st = con, st
     def ex(self, q, **p): STAT['ex'] += 1; return self.con.execute(q, dict(st=self.st, **p))
-    def into(self, objs, direct=False): return [r for c in pieces(objs) for r in self.ex(self.DIR if direct else self.IN, x=c)]
+    def into(self, objs, direct=False): return [r for c in pieces(objs) for r in self.ex(self.DIR if direct else self.IN, x=c).fetchall()]
     COUNT = lambda far, a: sel(N.id, far, sel(func.count()).select_from(tE).where(E.store_id == B('st'), a == N.id).correlate(tN).scalar_subquery()).where(N.id.in_(many(f'x{far}')))
     SIZES = COUNT(literal_column('0'), E.object_id).union_all(COUNT(literal_column('1'), E.subject_id))
     def sizes(self, objs, subs):
         """``[(id, side, pairs)]``: how many pairs point at each of ``objs`` (side 0) and leave each of ``subs`` (side 1), counted on the index and not read."""
-        a, b = pieces(objs), pieces(subs); return [r for i in range(max(len(a), len(b))) for r in self.ex(self.SIZES, x0=a[i] if i < len(a) else [], x1=b[i] if i < len(b) else [])]
+        a, b = pieces(objs), pieces(subs); return [r for i in range(max(len(a), len(b))) for r in self.ex(self.SIZES, x0=a[i] if i < len(a) else [], x1=b[i] if i < len(b) else []).fetchall()]
     PAGE = sel(E.object_id, E.indirect_edge_count).where(E.store_id == B('st'), E.subject_id == B('k'), E.object_id > B('after')).order_by(E.object_id).limit(B('top'))
     def page(self, k, after, top): return self.ex(self.PAGE, k=k, after=after, top=top).fetchall()        # one stretch of what ``k`` leads to, by id: the unique index (store, subject, object) in its own order
     WHO = sel(E.subject_id, E.indirect_edge_count).where(E.store_id == B('st'), E.object_id == B('k'))
@@ -74,18 +77,14 @@ class Rows:
     def out(self, subs):
         """With 900 ids in the list PostgreSQL expects each to lead to as much as the average source and reads the WHOLE edge table; one index probe an id, spelled out, cannot."""
         if RAW and self.con.dialect.name == 'postgresql': STAT['ex'] += 1; return self.con.exec_driver_sql(self.LATERAL, (list(subs), self.st)).fetchall()
-        return [r for c in pieces(subs) for r in self.ex(self.OUT, x=c)]
-    def rect(self, subs, objs): return [r for a in pieces(subs, SIZE // 2) for b in pieces(objs, SIZE // 2) for r in self.ex(self.RECT, x=a, y=b)]
-    def reach(self, subs, types, preds): return [r for c in pieces(subs) for r in self.ex(self.REACH, x=c, t=types, p=preds)]
+        return [r for c in pieces(subs) for r in self.ex(self.OUT, x=c).fetchall()]
+    def rect(self, subs, objs): return [r for a in pieces(subs, SIZE // 2) for b in pieces(objs, SIZE // 2) for r in self.ex(self.RECT, x=a, y=b).fetchall()]
+    def reach(self, subs, types, preds): return [r for c in pieces(subs) for r in self.ex(self.REACH, x=c, t=types, p=preds).fetchall()]
     def write(self, new, changed, dead):
         """ONE batch: lists of (subject, object, direct, paths, derived), and (subject, object) for the dead."""
-        by_o, by_s = {}, {}                             # a removal is a rectangle too: one statement per object or per person, whichever are fewer
-        for s, o in dead: by_o.setdefault(o, []).append(s); by_s.setdefault(s, []).append(o)
-        groups = {}; per_object = len(by_o) <= len(by_s); a_col, b_col = (E.object_id, E.subject_id) if per_object else (E.subject_id, E.object_id)
-        for a, bs in (by_o if per_object else by_s).items(): groups.setdefault(tuple(sorted(bs)), []).append(a)
-        for bs, as_ in groups.items():                  # equal other sides go together: exact, because every pair of the rectangle is dead
-            for x in pieces(as_, SIZE // 2):
-                for y in pieces(bs, SIZE // 2): self.ex(delete(tE).where(E.store_id == B('st'), a_col.in_(many('a')), b_col.in_(many('b'))), a=x, b=y)
+        for subs, objs in blocks_of(dead):               # a removal is a block too: one statement each, exact because every pair of it is dead
+            for x in pieces(objs, SIZE // 2):
+                for y in pieces(subs, SIZE // 2): self.ex(delete(tE).where(E.store_id == B('st'), E.object_id.in_(many('a')), E.subject_id.in_(many('b'))), a=x, b=y)
         if changed: STAT['ex'] += 1; self.con.execute(self.UPD, [dict(st=self.st, s=s, o=o, d=d, n=n, v=v) for s, o, d, n, v in changed])
         if new: bulk(self.con, tE, PAIR, [(self.st, *r) for r in new])
     def drop(self, ids): pass                           # a dead node has no direct edge, hence no pair
@@ -108,21 +107,54 @@ class Nd:
     def key(self): return self.predicate, self.type, self.name, self.wildcard
     @property
     def person(self): return self.predicate == '...' and self.wildcard == ''
-Flip = namedtuple('Flip', 'id subject_node_id object_node_id action subject_type subject_name subject_predicate object_type object_name object_predicate')
+Block = namedtuple('Block', 'id gained subs objs')           # every pair of ``subs`` x ``objs`` (nodes) flipped, all the same way; ``id`` its place in the write, not an outbox id
 Inc = namedtuple('Inc', 'subject_id direct_edge_count')
 NONE = (frozenset(), frozenset(), frozenset()); NOROWS = {}
 class Row:
-    __slots__ = 's o d n v d0 n0 v0'.split()            # the same three as stored; n0 == 0: not stored
-    def __init__(self, s, o, d, n, v, stored): self.s, self.o, self.d, self.n, self.v = s, o, d, n, v; self.d0, self.n0, self.v0 = (d, n, v) if stored else (0, 0, False)
+    __slots__ = 's o d n v d0 n0 v0 p'.split()          # the same three as stored; n0 == 0: not stored; p: on the pending list
+    def __init__(self, s, o, d, n, v, stored):
+        self.s = s; self.o = o; self.d = d; self.n = n; self.v = v; self.p = False
+        if stored: self.d0 = d; self.n0 = n; self.v0 = v
+        else: self.d0 = self.n0 = 0; self.v0 = False
+def blocks_of(pairs):
+    """(subject, object, *rest) as blocks ``(subjects, objects, *rest)``: exact, grouped along the side that is shorter."""
+    kinds = {}
+    for s, o, *rest in pairs: kinds.setdefault(tuple(rest), []).append((s, o))
+    for rest, ps in kinds.items():
+        by_o, by_s, groups = {}, {}, {}
+        for s, o in ps: by_o.setdefault(o, []).append(s); by_s.setdefault(s, []).append(o)
+        per_object = len(by_o) <= len(by_s)
+        for a, bs in (by_o if per_object else by_s).items(): groups.setdefault(tuple(sorted(bs)), []).append(a)
+        for bs, as_ in groups.items(): yield (bs, as_, *rest) if per_object else (as_, bs, *rest)
+class UndeclaredRead(core.InvariantViolation): pass
 class Overlay:
     def __init__(self, idx):
         self.idx, self.s, self.st = idx, idx.session, idx.store_id; self.s.flush(); self.con = self.s.connection(); self.store = BACKEND(self.con, self.st)
-        self.gone, self.touched, self.on, self.off, self.dirty, self.pin, self.pout = [], {}, {}, {}, {}, Counter(), Counter(); self.flips, self.sent, self.wm0, self.first, self.spilt, self.marks = [], 0, None, None, 0, []; self.forget()
+        self.closed = False; self.gone, self.touched, self.on, self.off, self.dirty, self.pin, self.pout = [], {}, {}, {}, [], Counter(), Counter(); self.flips, self.pairs, self.sent, self.wm0, self.first, self.marks, self.ends = [], 0, 0, None, None, [], array('q'); self.forget()
     def forget(self):
         """Everything read goes, nodes and residues too.  Only with nothing pending (at the start, or after ``send``): what is read again is what was written."""
-        assert not (self.dirty or self.touched or self.gone or self.on or self.off); self.byid, self.bykey, self.res, self.res0, self.refs, self.one, self.named, self.nin, self.nout = {}, {}, {}, {}, {}, {}, set(), {}, {}
-        if len(self.flips) > 4 * BOUND: self.marks.append((self.spilt + len(self.flips) - 1, shipped(OB_WM, self.s, self.st))); self.spilt += len(self.flips); self.flips = []; self.sent = 0; STAT['spills'] += 1
-        self.by_o, self.by_s, self.full_o, self.full_s, self.dir_o, self.reached, self.loaded = {}, {}, set(), set(), set(), {}, 0
+        assert not (self.dirty or self.touched or self.gone or self.on or self.off); self.byid, self.bykey, self.fam, self.res, self.res0, self.refs, self.one, self.named, self.nin, self.nout = {}, {}, {}, {}, {}, {}, {}, set(), {}, {}
+        if self.pairs > 4 * BOUND:                                      # ``ends``: how many pairs the spilt blocks hold up to and with each
+            was = self.ends[-1] if self.ends else 0
+            for b in self.flips: was += len(b.subs) * len(b.objs); self.ends.append(was)
+            self.marks.append((was - 1, shipped(OB_WM, self.s, self.st))); self.flips = []; self.pairs = self.sent = 0; STAT['spills'] += 1
+        self.by_o, self.by_s, self.full_o, self.full_s, self.dir_o, self.reached, self.loaded = {}, {}, set(), set(), set(), {}, 0; self.rect_s, self.rect_o, self.memo = {}, {}, {}      # rectangles read, along the side that was longer; ``memo``: what the glue derives from rows, to be forgotten with them
+    def asked(self, miss, what):
+        """Every place that reads because something is not in memory comes through here first."""
+        if miss and self.closed: raise UndeclaredRead(f'{what} read during an evaluation, and not declared before it: {list(miss)[:4]}')
+        return miss
+    def must(self, objs, subs):
+        """Refuse unless every pair of ``subs`` x ``objs`` was read: a row that is not in memory is then a row that does not exist."""
+        rest = [o for o in objs if o not in self.full_o]
+        if not rest: return
+        for s in subs:
+            if s in self.full_s: continue
+            seen = self.rect_s.get(s, NOROWS); left = [o for o in rest if o not in seen and s not in self.rect_o.get(o, NOROWS) and s not in self.by_o.get(o, NOROWS)]
+            if left: raise UndeclaredRead(f'who reaches {left[:4]} was never read for node {s}')
+    def star(self, shape):
+        k = (shape[1], shape[0], '*', 'any'); x = self.bykey[k] if k in self.bykey else self.keys([k])[k]; return None if x is None else x.id
+    @property
+    def spilt(self): return len(self.ends)
     def ex(self, q, p=None): STAT['ex'] += 1; return self.con.execute(q, p)
     def bound(self, more=0):
         """Called where nobody holds a row, before a piece of ``more`` pairs: if it would not fit, send what is pending and forget what was read."""
@@ -142,26 +174,33 @@ class Overlay:
         x = self.byid.get(r[0])
         if x is not None or r[0] in self.byid: return x             # None: dead in this call
         x = Nd(); x.id, x.predicate, x.type, x.name, x.wildcard, x.implicit, x.reference_count = r; x.store_id = self.st; x.imp0, x.ref0 = x.implicit, x.reference_count; self.byid[x.id] = x; self.bykey[x.key] = x
+        if x.wildcard == '': self.fam.setdefault((x.predicate, x.type), {})[x.name] = x
         if new: self.full_o.add(x.id); self.full_s.add(x.id); self.res[x.id] = self.res0[x.id] = None; self.refs[x.id] = set()
         return x
     def ids(self, ids):
-        miss = [i for i in dict.fromkeys(ids) if i not in self.byid]
+        miss = self.asked([i for i in dict.fromkeys(ids) if i not in self.byid], 'a node')
         for c in pieces(miss):
-            for r in self.ex(Q_ID, dict(st=self.st, x=c)): self.nd(r)
+            for r in self.ex(Q_ID, dict(st=self.st, x=c)).fetchall(): self.nd(r)
         for i in miss: self.byid.setdefault(i, None)
         return self.byid
     def keys(self, keys):
-        fam = {}; miss = [k for k in dict.fromkeys(keys) if k not in self.bykey]
+        fam = {}; miss = self.asked([k for k in dict.fromkeys(keys) if k not in self.bykey], 'a node')
         for k in miss: fam.setdefault((k[0], k[1], k[3]), []).append(k)
         few = [k for ks in fam.values() if len(ks) < 5 for k in ks]                # a list of names per family; 4-part tuples only for a handful (TK-349 profile: 27 against 1 ms on PostgreSQL)
         for c in pieces(few, 60):
-            for r in self.ex(Q_KEY, dict(st=self.st, x=c)): self.nd(r)
+            for r in self.ex(Q_KEY, dict(st=self.st, x=c)).fetchall(): self.nd(r)
         for (p, t, w), ks in fam.items():
             if len(ks) >= 5:
                 for c in pieces([k[2] for k in ks]):
-                    for r in self.ex(Q_FAM, dict(st=self.st, p=p, t=t, w=w, x=c)): self.nd(r)
-        for k in miss: self.bykey.setdefault(k, None)
+                    for r in self.ex(Q_FAM, dict(st=self.st, p=p, t=t, w=w, x=c)).fetchall(): self.nd(r)
+        for k in miss:
+            if self.bykey.setdefault(k, None) is None and k[3] == '': self.fam.setdefault((k[0], k[1]), {})[k[2]] = None
         return self.bykey
+    def family(self, p, t, names):
+        """``{name: node or None}`` of one relation: at least ``names`` are in it."""
+        at = self.fam.setdefault((p, t), {}); miss = [n for n in names if n not in at]
+        if miss: self.keys([(p, t, n, '') for n in miss])
+        return at
     def create(self, keys, implicit=True):
         dead = {k for _, k in self.gone}
         if any(k in dead for k in keys): self.send()                                # the name is taken until its dead node is deleted
@@ -178,45 +217,53 @@ class Overlay:
         for g in self.guards(): self.tell_node(g, keys)
         return [self.nd((i, *k, implicit, 0), new=True) for (i,), k in zip(got, keys)]
     def kill(self, x):
-        self.byid[x.id] = None; self.bykey[x.key] = None; self.gone.append((x.id, x.key)); self.touched.pop(x.id, None)
+        self.byid[x.id] = None; self.bykey[x.key] = None
+        if x.wildcard == '': self.fam[x.predicate, x.type][x.name] = None
+        self.gone.append((x.id, x.key)); self.touched.pop(x.id, None)
         for g in self.guards(): self.tell_node(g, [x.key])
     def entity(self, t, n):
         for r in self.ex(Q_ENT, dict(st=self.st, t=t, n=n)).fetchall(): self.nd(r)
         return [x for k, x in list(self.bykey.items()) if x is not None and k[1] == t and k[2] == n and k[3] == '']
     # ---- closure rows
     def put(self, rows):
-        by_o, by_s, dirty = self.by_o, self.by_s, self.dirty; self.loaded += len(rows); STAT['peak_read'] = max(STAT['peak_read'], self.loaded)
+        by_o, by_s = self.by_o, self.by_s; self.loaded += len(rows); STAT['peak_read'] = max(STAT['peak_read'], self.loaded)
         for s, o, d, n, v in rows:
             at = by_o.get(o)
             if at is None: at = by_o[o] = {}
-            if at.get(s) is None:
-                if (s, o) in dirty: r = dirty[s, o]                                   # only after ``forget``: the pending row wins
-                else: r = Row(s, o, d, n, bool(v), True)
-                at[s] = r; by_s.setdefault(s, {})[o] = r
+            if s not in at:                                              # one that is there may be pending: it wins.  After ``forget`` nothing is pending
+                to = by_s.get(s)
+                if to is None: to = by_s[s] = {}
+                at[s] = to[o] = Row(s, o, d, n, bool(v), True)
     def load_in(self, objs):
-        ask = [o for o in dict.fromkeys(objs) if o not in self.full_o]
+        ask = self.asked([o for o in dict.fromkeys(objs) if o not in self.full_o], 'a side')
         if ask: self.put(self.store.into(ask)); self.full_o.update(ask)
     def load_out(self, subs):
-        ask = [s for s in dict.fromkeys(subs) if s not in self.full_s]
+        ask = self.asked([s for s in dict.fromkeys(subs) if s not in self.full_s], 'a side')
         if ask: self.put(self.store.out(ask)); self.full_s.update(ask)
     def load_direct(self, objs):
-        ask = [o for o in dict.fromkeys(objs) if o not in self.full_o and o not in self.dir_o]
+        ask = self.asked([o for o in dict.fromkeys(objs) if o not in self.full_o and o not in self.dir_o], 'a side')
         if ask: self.put(self.store.into(ask, direct=True)); self.dir_o.update(ask)
-    def unknown(self, s, o): return s not in self.full_s and o not in self.full_o and s not in self.by_o.get(o, NOROWS)
+    def unknown(self, s, o): return not (s in self.full_s or o in self.full_o or o in self.rect_s.get(s, NOROWS) or s in self.rect_o.get(o, NOROWS) or s in self.by_o.get(o, NOROWS))
     def load_rect(self, objs, subs):
-        """The rows of ``subs`` x ``objs``: ALWAYS two lists, never a list of pairs (correction 1 of the plan's section 3)."""
-        subs = [s for s in dict.fromkeys(subs) if s not in self.full_s]
-        if not subs: return
-        objs = [o for o in dict.fromkeys(objs) if o not in self.full_o and any(s not in self.by_o.get(o, NOROWS) for s in subs)]
-        if not objs: return
-        got = self.store.rect(subs, objs); self.put(got); self.loaded += len(subs) * len(objs) - len(got)      # an absent pair is remembered too
-        for o in objs:
-            at = self.by_o.setdefault(o, {})
-            for s in subs: at.setdefault(s, None)
+        """The rows of ``subs`` x ``objs``: ALWAYS two lists, never a list of pairs (correction 1 of the plan's section 3).  What was read is remembered as a rectangle, absent pairs with it."""
+        subs = [s for s in dict.fromkeys(subs) if s not in self.full_s]; objs = [o for o in dict.fromkeys(objs) if o not in self.full_o]
+        if len(subs) * len(objs) <= 64: objs = [o for o in objs if any(self.unknown(s, o) for s in subs)]
+        elif len(subs) <= len(objs):
+            seen = None
+            for s in subs: x = self.rect_s.get(s) or set(); seen = x if seen is None else seen & x
+            objs = [o for o in objs if o not in seen]
+        else:
+            if self.rect_o: ask = set(subs); objs = [o for o in objs if o not in self.rect_o or not ask <= self.rect_o[o]]
+        if not subs or not objs: return
+        self.asked(objs, 'a rectangle'); got = self.store.rect(subs, objs); self.put(got); self.loaded += len(subs) * len(objs) - len(got)      # an absent pair counts too
+        if len(subs) <= len(objs):
+            for s in subs: self.rect_s.setdefault(s, set()).update(objs)
+        else:
+            for o in objs: self.rect_o.setdefault(o, set()).update(subs)
     def row(self, s, o): r = self.by_o.get(o, NOROWS).get(s); return r if r is not None and (r.n > 0 or 'row_stale' in SAB and r.n0 > 0) else None
-    def into(self, o): self.load_in([o]); return [(s, r.n) for s, r in self.by_o.get(o, NOROWS).items() if r is not None and r.n > 0]
+    def into(self, o): self.load_in([o]); return [(s, r.n) for s, r in self.by_o.get(o, NOROWS).items() if r.n > 0]
     def outof(self, s): self.load_out([s]); return [(o, r.n) for o, r in self.by_s.get(s, NOROWS).items() if r.n > 0]
-    def direct(self, o): return [(s, r.d) for s, r in self.by_o.get(o, NOROWS).items() if r is not None and r.d > 0]
+    def direct(self, o): return [(s, r.d) for s, r in self.by_o.get(o, NOROWS).items() if r.d > 0]
     def holding(self, objs):
         """Which of ``objs`` have an incoming direct edge now.  A node's reference count is its direct edges in and out, and the write already
         read what the object leads to, so this is arithmetic: asking the table would count edges removed in this call, or read a whole audience."""
@@ -224,23 +271,46 @@ class Overlay:
         if 'heldread' in SAB: self.load_out(live)
         ask = [o for o in live if o not in self.full_s]; stored = dict(self.store.held(ask)) if ask else {}; mine = lambda o: self.by_s.get(o, NOROWS).values()        # not read whole (any more): summed by the database, plus what is pending
         return {o for o in live if d[o].reference_count > (stored[o] + sum(r.d - r.d0 for r in mine(o)) if o in stored else sum(r.d for r in mine(o)))}
-    def change(self, s, o, dd, dn, derived=False):
-        at = self.by_o.get(o)
-        if at is None: at = self.by_o[o] = {}
-        r = at.get(s)
-        if r is None:
-            r = self.dirty.get((s, o)) or Row(s, o, 0, 0, False, False); at[s] = r; self.by_s.setdefault(s, {})[o] = r
-        was = r.n; r.d += dd; r.n += dn
-        if (was > 0) != (r.n > 0):
-            k = 1 if r.n > 0 else -1; self.pin[o] += k; self.pout[s] += k
-            if o in self.nin: self.nin[o] += k
-            if s in self.nout: self.nout[s] += k
-        if not r.n >= r.d >= 0: raise core.InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
+    def bump(self, A, D, sign, derived=False):
+        """One block of change, all of it read before: every pair of ``A`` [(subject, paths)] x ``D`` [(object, paths, 1 when each of ``A`` holds it directly)] gains or loses
+        the product of the paths.  The pairs that flipped are reported as blocks: for each of the shorter side the set of the longer, equal sets together."""
+        across = len(A) <= len(D); far = self.by_s if across else self.by_o; near = self.by_o if across else self.by_s; up, down, dirty = {}, {}, self.dirty
+        outer, inner = ([(a, x, 0) for a, x in A], D) if across else (D, [(a, x, 0) for a, x in A])
+        for p, x, dp in outer:
+            at = far.get(p); on, off = [], []
+            if at is None: at = far[p] = {}
+            for q, y, dq in inner:
+                r = at.get(q)
+                if r is None:
+                    r = at[q] = Row(p, q, 0, 0, False, False) if across else Row(q, p, 0, 0, False, False); to = near.get(q)
+                    if to is None: to = near[q] = {}
+                    to[p] = r
+                was = r.n; r.n = n = was + sign * x * y
+                if dp or dq:
+                    r.d += sign
+                    if r.d == 0: r.v = False
+                    elif derived and sign > 0: r.v = True
+                if not n >= r.d >= 0: raise core.InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
+                if not r.p: r.p = True; dirty.append(r)
+                if not was: on.append(q)
+                elif not n: off.append(q)
+            if on: up.setdefault(tuple(on), []).append(p)
+            if off: down.setdefault(tuple(off), []).append(p)
+        for sets, k in ((up, 1), (down, -1)):
+            if 'lostsign' in SAB and k < 0: k = 1; STAT['sabotaged'] += 1
+            for qs, ps in sets.items(): self.report(ps if across else qs, qs if across else ps, k)
+    def report(self, subs, objs, k):
+        for ids, n, pend, have in ((subs, len(objs) * k, self.pout, self.nout), (objs, len(subs) * k, self.pin, self.nin)):
+            for i in ids:
+                pend[i] += n
+                if i in have: have[i] += n
+        self.flips.append(Block(FAKE + self.spilt + len(self.flips), k > 0, tuple(self.byid[i] for i in subs), tuple(self.byid[i] for i in objs))); self.pairs += len(subs) * len(objs)
+    def direct_by(self, s, o, sign, derived):
+        r = self.by_o[o][s]; r.d += sign
         if r.d == 0: r.v = False
-        elif derived and dd > 0: r.v = True
-        self.dirty[s, o] = r
-        if (was > 0) != (r.n > 0):
-            a, b = self.byid[s], self.byid[o]; self.flips.append(Flip(FAKE + self.spilt + len(self.flips), s, o, 'ADDED' if r.n > 0 else 'REMOVED', a.type, a.name, a.predicate, b.type, b.name, b.predicate))
+        elif derived and sign > 0: r.v = True
+        if not (r.n >= r.d or sign < 0) or r.d < 0: raise core.InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
+        if not r.p: r.p = True; self.dirty.append(r)
     def sizes(self, objs, subs):
         """Count, without reading them, the sides nobody read yet; pairs pending in this call are added, and later changes are counted in ``change``."""
         a = [i for i in dict.fromkeys(objs) if i not in self.full_o and i not in self.nin]; b = [i for i in dict.fromkeys(subs) if i not in self.full_s and i not in self.nout]
@@ -261,13 +331,21 @@ class Overlay:
         if cap and fan > cap:
             if not idx._fanout_cap_suspended.on: idx._raise_closure_fanout(fan, a, d)
             core._log.warning('closure fan-out cap exceeded on a replayed row, materialised anyway: %d closure rows over the limit of %d for store %r', fan, cap, self.st)
-    def limit(self, s, o, n):
-        r = self.row(s, o); was = r.n if r else 0
-        if was + n > core.MAX_PATH_COUNT: raise core.PathCountExceeded(f'path count bound exceeded: {was + n} distinct derivation paths')
-    def count(self, i, sign):
-        x = self.byid.get(i) or self.ids([i])[i]; x.reference_count += sign; self.touched[i] = x
+    def limits(self, A, D):
+        """The path limit over a whole block, before its first change."""
+        D = {b: y for b, y, *_ in D}; top = max(D.values(), default=0)
+        for a, x in A:
+            if x * top > core.MAX_PATH_COUNT: self.too_many(x * top)
+            at = self.by_s.get(a)
+            if at:
+                for b in at.keys() & D.keys():
+                    if at[b].n + x * D[b] > core.MAX_PATH_COUNT: self.too_many(at[b].n + x * D[b])
+    @staticmethod
+    def too_many(n): raise core.PathCountExceeded(f'path count bound exceeded: {n} distinct derivation paths')
+    def count(self, i, by):
+        x = self.byid.get(i) or self.ids([i])[i]; x.reference_count += by; self.touched[i] = x
         if x.reference_count < 0: raise core.InvariantViolation('reference_count would go negative')
-        if x.reference_count == 0 and x.implicit and sign < 0: self.kill(x)
+        if x.reference_count == 0 and x.implicit and by < 0: self.kill(x)
     def ready(self, pairs):
         """Everything the edges ``pairs`` will read, in as few statements as it takes."""
         self.load_in([s for s, _ in pairs]); self.load_out([o for _, o in pairs]); by, who, again = {}, set(), {}
@@ -282,7 +360,6 @@ class Overlay:
         self.sizes([s for s, _ in pairs], [o for _, o in pairs]); w = [self.weight(*p) for p in pairs]; cap = self.idx.max_closure_fanout
         if sum(w) <= BOUND and not (cap and any(x > cap + 1 for x in w)): self.ready(pairs)
     def edges(self, pairs, sign, derived):
-        if derived and all((x := self.byid.get(s)) is not None and x.person for s, _ in pairs): return self.people(pairs, sign)
         self.sizes([s for s, _ in pairs], [o for _, o in pairs]); cap = self.idx.max_closure_fanout if sign > 0 and not self.idx._fanout_cap_suspended.on else 0
         for part, w in self.cut(pairs, lambda p: self.weight(*p)):
             self.bound(w)
@@ -302,21 +379,11 @@ class Overlay:
             self.load_rect([o], [s]); r = self.row(s, o)
             if r is None or r.d == 0: raise AdmissionRejected(f'subject_id={s} has no direct edge to object_id={o}, cannot remove nonexistent edge')
         if self.weight(s, o) > BOUND and 'nobound' not in SAB: return self.wide(s, o, sign, derived)
-        A, D = self.into(s), self.outof(o); region = [(a, b, x * y) for a, x in A for b, y in D] + [(s, b, y) for b, y in D] + [(a, o, x) for a, x in A]
-        if any(self.unknown(a, b) for a, b, _ in region): self.load_rect([o, *(b for b, _ in D)], [s, *(a for a, _ in A)])
-        self.ids([s, o]); self.apply(region, sign, (s, o, derived))
-    def apply(self, region, sign, direct=None):
-        """One edge's region: distinct pairs, all read.  The path limit is asked of all of them before the first is changed."""
-        self.ids(i for x in region for i in x[:2])
-        if sign > 0:
-            for a, b, n in region: self.limit(a, b, n)
-            if direct: self.limit(*direct[:2], 1)
-        elif direct: self.change(*direct[:2], -1, -1)
-        for a, b, n in region: self.change(a, b, 0, sign * n)
-        if direct:
-            s, o, derived = direct
-            if sign > 0: self.change(s, o, 1, 1, derived)
-            self.count(s, sign); self.count(o, sign)
+        A, D = [*self.into(s), (s, 1)], [*((b, y, 0) for b, y in self.outof(o)), (o, 1, 0)]                     # who reaches ``s`` x what ``o`` leads to, both with themselves
+        self.load_rect([b for b, _, _ in D], [a for a, _ in A]); self.ids(i for x in (A, D) for i, *_ in x)
+        if sign > 0: self.limits(A, D); self.bump(A, D, 1); self.direct_by(s, o, 1, derived)
+        else: self.direct_by(s, o, -1, False); self.bump(A, D, -1)
+        self.count(s, sign); self.count(o, sign)
     def stretches(self, k, top):
         """What ``k`` leads to in stretches, ``k`` itself first (one path): asked of the tables, so only with nothing pending on it.  This edge changes no pair of its own two sides."""
         first, after = [(k, 1)], -1
@@ -329,57 +396,81 @@ class Overlay:
         """An edge whose region is larger than the bound: the same pairs, a rectangle at a time, each read, changed, sent and forgotten.  A limit on path
         counts met half way raises after part was sent, as any refusal after an earlier edge of the same write does: the caller rolls back."""
         STAT['wide'] += 1; side = min(self.ahead(s) + 1, 300)
-        if sign < 0: self.load_rect([o], [s]); self.ids([s, o]); self.change(s, o, -1, -1)
+        if sign < 0: self.load_rect([o], [s]); self.ids([s, o]); self.direct_by(s, o, -1, False); self.bump([(s, 1)], [(o, 1, 0)], -1)
         self.send(); self.forget()
         ids, paths = self.store.who(s); ids.append(s); paths.append(1)
         for i in range(0, len(ids), side):
             A = list(zip(ids[i:i + side], paths[i:i + side]))
             for D in self.stretches(o, max(1, BOUND // (2 * side))):
-                region = [(a, b, x * y) for a, x in A for b, y in D if (a, b) != (s, o)]; self.bound(len(region)); self.load_rect([b for b, _ in D], [a for a, _ in A]); self.apply(region, sign)
+                self.bound(len(A) * len(D)); self.load_rect([b for b, _ in D], [a for a, _ in A]); self.ids(i for x in (A, D) for i, _ in x); todo = [(A, [(b, y, 0) for b, y in D])]
+                if any(a == s for a, _ in A) and any(b == o for b, _ in D): todo = [([x for x in A if x[0] != s], todo[0][1]), ([(s, 1)], [x for x in todo[0][1] if x[0] != o])]       # the edge itself is counted apart
+                for a, d in todo:
+                    if a and d: sign < 0 or self.limits(a, d); self.bump(a, d, sign)
         self.bound(1)
-        if sign > 0: self.load_rect([o], [s]); self.ids([s, o]); self.limit(s, o, 1); self.change(s, o, 1, 1, derived)
+        if sign > 0: self.load_rect([o], [s]); self.ids([s, o]); self.limits([(s, 1)], [(o, 1)]); self.bump([(s, 1)], [(o, 1, 0)], 1); self.direct_by(s, o, 1, derived)
         self.count(s, sign); self.count(o, sign)
-    def people(self, pairs, sign):
-        """``edges`` for people: nothing points at them, so no ancestors and no cycle, and one write never changes what an object leads to."""
-        objs = list(dict.fromkeys(o for _, o in pairs)); self.sizes((), objs)
-        if sign > 0:
-            for o in objs: self.capped(0, self.behind(o))
-        for part, w in self.cut(pairs, lambda p: self.behind(p[1]) + 1):
+    def people(self, blocks, sign):
+        """Derived edges, as blocks ``(people, objects)`` that share no pair.  Nothing points at a person, so no ancestors and no cycle, and one write never changes what an object leads to."""
+        objs = list(dict.fromkeys(o for _, os_ in blocks for o in os_)); self.sizes((), objs)
+        if sign > 0 and (cap := self.idx.max_closure_fanout):
+            for o in objs:
+                if (d := self.behind(o)) > cap: self.capped(0, d)
+        units = []                                                      # (people, one object), so narrow that one fits
+        for ss, os_ in blocks:
+            for o in os_:
+                w = self.behind(o) + 1
+                for part in [ss] if len(ss) * w <= BOUND or 'nobound' in SAB else pieces(ss, max(1, BOUND // w)): units.append((tuple(part), o, len(part) * w))
+        for part, w in self.cut(units, lambda u: u[2]):
             if w > BOUND and 'nobound' not in SAB:                     # one pair by itself
-                for s, o in part:
+                for (s,), o, _ in part:
                     self.load_rect([o], [s]); r = self.row(s, o)
-                    if sign < 0 and not (r and r.d): raise AdmissionRejected(f'subject_id={s} has no direct edge to object_id={o}, cannot remove nonexistent edge')
+                    if sign < 0 and not (r and r.d): self.no_edge(s, o)
                     self.nin.setdefault(s, 0); self.wide(s, o, sign, True)
-            else: self.bound(w); self.people_(part, sign)
-    def people_(self, pairs, sign):
-        objs = list(dict.fromkeys(o for _, o in pairs)); self.load_out(objs); D = {o: self.outof(o) for o in objs}; by, same = {}, {}
-        for s, o in pairs: by.setdefault(o, []).append(s)
-        for o, ss in by.items(): same.setdefault(tuple(ss), []).append(o)
-        for ss, os_ in same.items(): self.load_rect([*os_, *{b for o in os_ for b, _ in D[o]}], ss)
-        self.ids([*(b for ds in D.values() for b, _ in ds), *(i for p in pairs for i in p)])
+                continue
+            self.bound(w); same = {}
+            for ss, o, _ in part: same.setdefault(ss, []).append(o)
+            self.people_(list(same.items()), sign)
+    @staticmethod
+    def no_edge(s, o): raise AdmissionRejected(f'subject_id={s} has no direct edge to object_id={o}, cannot remove nonexistent edge')
+    def people_(self, blocks, sign):
+        self.load_out(dict.fromkeys(o for _, os_ in blocks for o in os_)); todo = []
+        for ss, os_ in blocks:
+            to = Counter(os_)
+            for o in os_:
+                if self.by_s.get(o):
+                    for b, n in self.outof(o): to[b] += n
+            mine = set(os_); self.load_rect(to, ss); self.ids([*to, *ss]); todo.append(([(s, 1) for s in ss], [(b, y, b in mine) for b, y in to.items()], os_))
         if sign > 0:                                                    # one pair can be reached through several of these edges: summed, then compared
-            more = Counter()
-            for s, o in pairs:
-                more[s, o] += 1
-                for b, n in D[o]: more[s, b] = n if 'pairlimit' in SAB else more[s, b] + n
-            for (s, b), n in more.items(): self.limit(s, b, n)
-        for s, o in pairs:
-            if sign < 0 and not ((r := self.row(s, o)) and r.d): raise AdmissionRejected(f'subject_id={s} has no direct edge to object_id={o}, cannot remove nonexistent edge')
-            self.change(s, o, sign, sign, True)
-            for b, n in D[o]: self.change(s, b, 0, sign * n)
-            self.count(s, sign); self.count(o, sign)
+            if len({s for ss, _ in blocks for s in ss}) == sum(len(ss) for ss, _ in blocks) or 'pairlimit' in SAB:
+                for A, D, _ in todo: self.limits(A, [(b, 1) for b, _, _ in D] if 'pairlimit' in SAB else D)
+            else:
+                more = {}
+                for A, D, _ in todo:
+                    for s, _ in A: at = more.setdefault(s, Counter()); [at.update({b: y}) for b, y, _ in D]
+                for s, at in more.items(): self.limits([(s, 1)], list(at.items()))
+        for A, D, os_ in todo:
+            if sign < 0:
+                for s, _ in A:
+                    at = self.by_s.get(s, NOROWS)
+                    for o in os_:
+                        if o not in at or not at[o].d: self.no_edge(s, o)
+            self.bump(A, D, sign, True)
+            for s, _ in A: self.count(s, sign * len(os_))
+            for o in os_: self.count(o, sign * len(A))
     # ---- what an object leads to, by name
     def reach(self, srcs, types, preds):
         """``{(source id, type, predicate): [names]}`` for all of them at once."""
-        srcs = list(dict.fromkeys(srcs)); ask = [s for s in srcs if s not in self.full_s and any((s, t, p) not in self.reached for t in types for p in preds)]
+        srcs = [s for s in dict.fromkeys(srcs) if s not in self.full_s]; at = [self.reached.setdefault((t, p), {}) for t in types for p in preds]; ask = [s for s in srcs if any(s not in x for x in at)]
         if ask:
-            for s in ask:
-                for t in types:
-                    for p in preds: self.reached.setdefault((s, t, p), {})
-            for s, o, name, t, p in self.store.reach(ask, sorted(types), sorted(preds)): self.reached[s, t, p][o] = name
+            for x in at:
+                for s in ask: x.setdefault(s, NOROWS)
+            for s, o, name, t, p in self.store.reach(ask, sorted(types), sorted(preds)):
+                x = self.reached[t, p]
+                if not x[s]: x[s] = {}
+                x[s][o] = name
     def names(self, src, t, p):
         if src not in self.full_s: self.reach([src], [t], [p])
-        out = dict(self.reached.get((src, t, p), NOROWS)); mine = self.by_s.get(src, NOROWS)
+        out = dict(self.reached.get((t, p), NOROWS).get(src, NOROWS)); mine = self.by_s.get(src, NOROWS)
         if src in self.full_s: self.ids(mine)
         for o, r in mine.items():
             x = self.byid.get(o)
@@ -389,11 +480,19 @@ class Overlay:
                 if x is None: x = self.ids([o])[o]
                 if x is not None and (x.type, x.predicate) == (t, p): out[o] = x.name
         return list(out.values())
+    def leads(self, srcs, t, p):
+        """``[(source, names)]`` for the sources that lead to anything of that kind; most lead to nothing."""
+        self.reach(srcs, [t], [p]); at = self.reached[t, p]
+        for s in srcs:
+            if at.get(s) or s in self.by_s:
+                got = self.names(s, t, p)
+                if got: yield s, got
     # ---- residues: (stars, neg, upos) or None; the people they name, both ways
     def residues(self, ids):
-        miss = [i for i in dict.fromkeys(ids) if i not in self.res]
+        miss = self.asked([i for i in dict.fromkeys(ids) if i not in self.res], 'a residue'); seen = {}                     # most residues of a site read alike
         for c in pieces(miss):
-            for o, a, b, c2 in self.ex(Q_RES, dict(st=self.st, x=c)): self.res[o] = self.res0[o] = frozenset(tuple(x) for x in json.loads(a)), frozenset(json.loads(b)), frozenset(json.loads(c2))
+            for o, *cols in self.ex(Q_RES, dict(st=self.st, x=c)).fetchall():
+                a, b, c2 = [seen[x] if x in seen else seen.setdefault(x, frozenset(tuple(y) if type(y) is list else y for y in json.loads(x))) for x in cols]; self.res[o] = self.res0[o] = a, b, c2
         for i in miss:
             if i not in self.res: self.res[i] = self.res0[i] = None
         return self.res
@@ -445,16 +544,17 @@ class Overlay:
             if t in ts: g.i14_entities.add((t, n)) if w == '' else g.i14_types.add(t)
     # ---- out
     def rows_after(self, after, real):
-        """The outbox rows above ``after``, sent or not."""
+        """What flipped above ``after``, sent or not: blocks."""
         if after >= FAKE or after == self.wm0:
             k = after - FAKE + 1 if after >= FAKE else 0; return self.flips[k - self.spilt:] if k >= self.spilt else Spilt(self, k)
         old = [x for x in shipped(real, self.s, self.st, after) if self.first is None or x.id <= self.first]
-        return [*old, *self.flips]
+        return [*map(told, old), *self.flips]
     def send(self, last=False):
         """The net change as one batch.  Order: closure rows and residues before the nodes they point at are deleted."""
-        STAT['send'] += 1; STAT['peak_pending'] = max(STAT['peak_pending'], len(self.dirty)); rows, self.dirty = self.dirty, {}; self.pin.clear(); self.pout.clear(); new, chg, dead = [], [], []
+        STAT['send'] += 1; STAT['peak_pending'] = max(STAT['peak_pending'], len(self.dirty)); rows, self.dirty = self.dirty, []; self.pin.clear(); self.pout.clear(); new, chg, dead = [], [], []
         if not last and self.first is None and len(self.flips) > self.sent: self.first = self.wm0 if self.wm0 is not None else shipped(OB_WM, self.s, self.st)
-        for r in rows.values():
+        for r in rows:
+            r.p = False
             if r.n0 == 0:
                 if r.n: new.append((r.s, r.o, r.d, r.n, r.v))
             elif r.n == 0: dead.append((r.s, r.o))
@@ -468,7 +568,8 @@ class Overlay:
         if new or chg or dead: self.store.write(new, chg, dead); STAT['new'] += len(new); STAT['chg'] += len(chg); STAT['dead'] += len(dead)
         flips = self.flips[self.sent:]; self.sent = len(self.flips)
         if 'send_outbox' in SAB and len(flips) > 1: flips.pop(); STAT['sabotaged'] += 1
-        if flips: bulk(self.con, tO, OUTCOLS, [(self.st, *f[1:]) for f in flips])
+        if 'send_outbox' in SAB and flips and len(flips[-1].subs) > 1: flips[-1] = flips[-1]._replace(subs=flips[-1].subs[1:]); STAT['sabotaged'] += 1
+        if flips: bulk(self.con, tO, OUTCOLS, [(st, i, j, act, *a, *b) for f in flips for st, act in ((self.st, 'ADDED' if f.gained else 'REMOVED'),) for os_ in ([(o.id, (o.type, o.name, o.predicate)) for o in f.objs],) for s in f.subs for i, a in ((s.id, (s.type, s.name, s.predicate)),) for j, b in os_])
         self.send_residues()
         by, imp = {}, {}
         for x in self.touched.values():
@@ -510,19 +611,23 @@ class Overlay:
                 for d in pieces(sorted(objs), SIZE // 2): self.ex(delete(tRR).where(RR.store_id == self.st, RR.object_node_id.in_(d), RR.subject_node_id.in_(c)))
         if names_on: self.ex(insert(tRR), names_on)
 OB_WM = OB.outbox_watermark
-OUTCOLS = ('store_id', *Flip._fields[1:])
+OUTCOLS = ('store_id', 'subject_node_id', 'object_node_id', 'action', 'subject_type', 'subject_name', 'subject_predicate', 'object_type', 'object_name', 'object_predicate')
+def named(i, t, n, p): x = Nd(); x.id, x.type, x.name, x.predicate, x.wildcard = i, t, n, p, ''; return x
+def told(r, at=None): return Block(r.id if at is None else at, r.action == 'ADDED', (named(r.subject_node_id, r.subject_type, r.subject_name, r.subject_predicate),), (named(r.object_node_id, r.object_type, r.object_name, r.object_predicate),))
 
 class Spilt:
-    """The flips from position ``k`` on when some of them are only in the outbox table any more: read again a stretch at a time, on every pass over them."""
+    """The blocks from number ``k`` on when some of them are only in the outbox table any more: its rows read again a stretch at a time, on every pass over them."""
     Q = sel(tO.c.id, *(tO.c[n] for n in OUTCOLS[1:])).where(tO.c.store_id == B('st'), tO.c.id > B('after')).order_by(tO.c.id).limit(B('top'))
-    def __init__(self, m, k): self.m, self.k, self.end, self.tail = m, k, m.spilt, m.flips[:]
+    def __init__(self, m, k): self.m, self.k, self.end, self.tail, self.last = m, m.ends[k - 1] if k else 0, m.ends[-1], m.flips[:], FAKE + m.spilt - 1
     def __iter__(self):
         m = self.m; pos, after = max(((p, i) for p, i in [(-1, m.first), *m.marks] if p < self.k), default=(-1, m.first)); pos += 1
         while pos < self.end:
+            by, seen = {}, {}
             for r in m.ex(self.Q, dict(st=m.st, after=after, top=min(5000, self.end - pos))).fetchall():
                 after = r[0]
-                if pos >= self.k: yield Flip(FAKE + pos, *r[1:])
+                if pos >= self.k: seen.setdefault(r[1], named(r[1], *r[4:7])); by.setdefault((r[2], r[3], *r[7:]), []).append(r[1])
                 pos += 1
+            for (o, act, *on), ss in by.items(): yield Block(self.last, act == 'ADDED', tuple(seen[s] for s in ss), (named(o, *on),))
         yield from self.tail
 # ------------------------------------------------------------------------------------------------ the call
 def ov(idx): return idx.__dict__.get('_ov')
