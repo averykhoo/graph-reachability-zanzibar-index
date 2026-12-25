@@ -84,6 +84,72 @@ with Session(engine) as session:
     Store(session, "my-app", schema=SCHEMA)
 ```
 
+(faster-removals)=
+## Speed up removals on a database made by an earlier version
+
+Versions up to 0.1.3 created the table `zanzibar_edge` with two foreign keys that make removals
+slow. When a removal deletes a node of the graph index (removing the last tuple of a document, for
+example), PostgreSQL reads that whole table twice for each deleted node, so the time grows with
+the size of the index. The tables keep these keys when you upgrade the library. To see which
+ones a database has, run `\d zanzibar_edge` in `psql`: the slow ones are named
+`zanzibar_edge_subject_id_fkey` and `zanzibar_edge_object_id_fkey`, the new ones
+`zanzibar_edge_store_subject_fkey` and `zanzibar_edge_store_object_fkey`. SQLite needs nothing.
+
+**The step is optional.** Without it every answer is the same and every write works; removals
+stay slow. `create_all` does not do it, because it never changes a table that exists.
+
+1. Stop the processes that use the store, readers too. A `Store` that has answered a `check` keeps a
+   transaction open, and that alone holds the step up.
+2. Run this as the owner of the tables, with `psql -v ON_ERROR_STOP=1 -f upgrade.sql` for example. It is one
+   transaction: all of it happens or none of it.
+3. Start your processes again.
+
+```postgresql
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE zanzibar_edge, zanzibar_node IN ACCESS EXCLUSIVE MODE;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ix_zanzibar_node_store_id_id
+    ON zanzibar_node (store_id, id);
+
+DO $$
+DECLARE old_key name;
+BEGIN
+    -- the old keys: from the edge table to the node table, on one column
+    FOR old_key IN
+        SELECT conname FROM pg_constraint
+        WHERE contype = 'f' AND conrelid = 'zanzibar_edge'::regclass
+          AND confrelid = 'zanzibar_node'::regclass AND cardinality(conkey) = 1
+    LOOP
+        EXECUTE format('ALTER TABLE zanzibar_edge DROP CONSTRAINT %I', old_key);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'zanzibar_edge'::regclass
+                   AND conname = 'zanzibar_edge_store_subject_fkey') THEN
+        ALTER TABLE zanzibar_edge ADD CONSTRAINT zanzibar_edge_store_subject_fkey
+            FOREIGN KEY (store_id, subject_id) REFERENCES zanzibar_node (store_id, id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'zanzibar_edge'::regclass
+                   AND conname = 'zanzibar_edge_store_object_fkey') THEN
+        ALTER TABLE zanzibar_edge ADD CONSTRAINT zanzibar_edge_store_object_fkey
+            FOREIGN KEY (store_id, object_id) REFERENCES zanzibar_node (store_id, id);
+    END IF;
+END $$;
+
+DROP INDEX IF EXISTS ix_zanzibar_node_store_id;
+COMMIT;
+```
+
+- **How long:** a few seconds for 4 million rows in `zanzibar_edge`, and in proportion for more. It
+  needs next to no extra disk space.
+- **What it locks:** `zanzibar_edge` and `zanzibar_node`, against writes *and* reads, for that long. If
+  something still uses them it gives up after 10 seconds with `canceling statement due to lock
+  timeout`, and nothing has changed. Stop that process and run it again.
+- **Running it twice is safe.** The second run finds nothing to do.
+- **Older versions of the library work on the new keys**, so you can go back.
+- If it stops with `violates foreign key constraint`, the index holds a row that names a
+  missing node, which the library never writes. Nothing has changed. Rebuild the index with
+  {py:func}`zanzibar.store.rebuild_index`, then run the step again.
+
 ## One session per thread
 
 A `Store` commits and rolls back its session itself, and is not safe to share between

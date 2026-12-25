@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased]
+
+### Upgrading
+
+**On PostgreSQL there is one optional step.** Without it a database made by an earlier version works as
+before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
+node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
+`userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
+
+### Changed
+- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
+  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
+  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones.
+
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
