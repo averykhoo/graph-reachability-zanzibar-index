@@ -69,6 +69,9 @@ omitted.
     M0: flip this module's own    RED           green             green   <- control
       `missing == {}` claim         (attributed to the one test that carries the claim)
 
+``bulk_backfill.py`` left the tree on 2026-12-25 (TK-28): the bulk build no longer copies the
+processor, see ``src/zanzibar/graphindex/closure_stream.py``. What is said of it here was measured before.
+
 (!) A PREDICTION OF THE TK78 AUDIT DOC IS WRONG AND THIS IS THE CORRECTION. Doc sec 5
 reasoned that since bulk_backfill.py carries its own copy of the enumerator,
 tests/test_bulk_build.py "compares copy A against copy B and a shared under-enumeration

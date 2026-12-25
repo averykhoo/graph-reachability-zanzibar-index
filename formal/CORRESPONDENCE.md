@@ -1286,8 +1286,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   has no cap. The code refuses where the model would admit:
   - `src/zanzibar/graphindex/core.py::ReachabilityIndex._add_indirect_edges_batch_unsafe` raises
     `PathCountExceeded` when a closure row would exceed `MAX_PATH_COUNT`, the int4 storage
-    ceiling, applied on both dialects. `src/zanzibar/graphindex/bulk_build.py::bulk_build` applies the
-    same bound.
+    ceiling, applied on both dialects. `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._refuse_overflow` applies the
+    same bound in the bulk build.
   - `src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl` raises
     `ClosureFanoutExceeded` (`ZT-P1-6a`, never mapped until now). Since 2026-10-03b it
     does so only outside `ReachabilityIndex.fanout_cap_suspended`; inside, it logs and
@@ -1412,8 +1412,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   tupleset parent (`n.wildcard == ''`); it now splits the two subject shapes
   (`::DeltaProcessor._stored_tupleset_subjects`) and gives the star one the shape rule
   (`::DeltaProcessor.tupleset_star_types`; its derived-tupleset twin
-  `derived_stored_star_types` was deleted by `TK107`, 2026-10-05) plus an ∃-expansion over instances, with the bulk twin in
-  `src/zanzibar/graphindex/bulk_backfill.py::_BulkBackfill._stored_tupleset_subjects`. Neither half has a
+  `derived_stored_star_types` was deleted by `TK107`, 2026-10-05) plus an ∃-expansion over instances, with the bulk build's in
+  `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._compile_ttu` (since 2026-12-25). Neither half has a
   graph-side Lean counterpart, and the exclusions are explicit rather than accidental:
 
   > `GraphIndex/RulesBareStar.lean::TtuStarFree` fences out **every stored star-subject
@@ -1930,8 +1930,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `::DeltaProcessor._gc_public_node`). Node `implicit` flags are
   **projected out** of the state gate by the extractor (P5), so this convergence
   is invisible to the gate by construction — the differential matrix + hypothesis
-  add/remove-restoration net it instead. Both mirrored into
-  `src/zanzibar/graphindex/bulk_backfill.py`. Details: `docs/spec-deviations.md` 2026-07-17.
+  add/remove-restoration net it instead. The bulk build promotes likewise
+  (`src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._build_boolean`). Details: `docs/spec-deviations.md` 2026-07-17.
   (Same-session reg13: `RuleSet.apply` now raises on a raw write matching no
   declared restriction instead of silently dropping it — this only *tightens*
   admission toward the `matchDecl` guarantee `GraphAdmission` already assumes; no
@@ -2374,72 +2374,35 @@ no-Lean-impact change, not perf only.)*
   strict contiguity, with an exact `log_rows` fallback — the same rows in the
   same order reach the same apply loop. Netted by the full differential suite +
   `tests/test_connectedstore_*` + graph conformance (verdict + state).
-* **P13 — bulk closure builder for `build_index`
-  (`src/zanzibar/graphindex/bulk_build.py`, `src/zanzibar/store/build.py`, 2026-07-15).** The
-  offline bootstrap can construct the pre-backfill graph state directly: route
-  the tuple snapshot to a natural-key direct multigraph, topo-sort, compute
-  per-pair path counts by sparse integer DP (`P(a,b) = m(a,b) + Σ_v
-  m(a,v)·P(v,b)` — **T4's closed form computed directly**), bulk-write
-  nodes/edges (and, since 2026-12-24, one outbox row for the whole build). The modeled algorithm (incremental `pathCount_addEdge`
-  maintenance) is unchanged and remains the default for every online write; the
-  bulk path is an **alternative constructor of the same state** behind
-  `build_index(..., bulk=True)`. **The net is the differential identity gate**
-  (`tests/test_bulk_build.py`): same snapshot built both ways, compared on
-  id-independent canonical projections, plus the I1–I13 checker and an oracle
-  read-parity grid — and, since 2026-09-06 (`P17`), the Lean-anchored state
-  differential `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`,
-  which pins the bulk-built state (edges with exact multiplicities on every arm,
-  derived flags, residues) to the write-by-write state over the 25
-  `GRAPH_FRAGMENT` corpora and diffs it directly against the zcli dump. "Every
-  arm" there means the DIRECT multigraph only: the canonical form is
-  `extract_sql_state`'s P1 projection (`direct_edge_count > 0` rows;
-  `indirect_edge_count` never read), so the bulk builder's materialized closure
-  — Phase-P path counts and pure-indirect rows — is outside the conformance
-  module's reach and is pinned only by `tests/test_bulk_build.py` (the module
-  docstring of `test_conformance_bulk_state.py` records both green sabotages). Not
-  covered by either: the I14 crossable-middle loop
-  (`src/zanzibar/graphindex/bulk_build.py::bulk_build`, the Phase-B mirror of
-  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._ensure_entity_middles`) — no bulk-built
-  corpus in the repo has a crossable shape, so disabling it is green everywhere
-  (sabotage 2026-09-06). No modeled definition describes dead code.
-* **R4-BF — bulk boolean backfill for `build_index`
-  (`src/zanzibar/graphindex/bulk_backfill.py`, `src/zanzibar/graphindex/bulk_build.py`,
-  `src/zanzibar/store/build.py`, 2026-07-15).** Same disposition as P13, one layer
-  out. The **incremental backfill/cascade is the modeled algorithm** — the
-  per-flip reconcile + per-stratum cascade (§4/§5) still runs for every online
-  write, and `::DeltaProcessor.backfill()` itself is unchanged (it survives as
-  the repair path and the `bulk=False` reference side). The bulk backfill is an
-  **alternative constructor of the same modeled state**, reusing the compiled plan
-  closures (`plan.check_fn` / `plan.stars_fn` via a `_BulkEvalContext` matching
-  the `_EvalContext` callback protocol). **The net is the extended differential
-  identity gate** (`tests/test_bulk_build.py`, every `_CORPORA` entry, each
-  guarded by anti-vacuity assertions), plus the I1–I13 checker and an oracle read-parity
-  grid, plus (2026-09-06, `P17`) the conformance differential
-  `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`,
-  whose exact residue comparison (stars / neg / upos per key) is a second,
-  Lean-anchored pin on the bulk backfill's Phase-D output
-  (`tests/test_bulk_build.py::_residues_proj` is the first) — dropping `upos`
-  from the bulk residue rows
-  fails it (`2 failed, 24 passed`, `residue_rich` and `taint_union_userset_arm`).
-  *Note (`ZT-P3-6`): bulk build/backfill is the DEFAULT `build_index` path
-  and an entirely separate constructor of index state with no Lean model; until
-  2026-09-06 it was pinned only by a Python↔Python differential and was missing
-  from `FINAL_REVIEW.md` §3 / `ARCHITECTURE.md` §6's residual-surface lists —
-  `FINAL_REVIEW.md` §3.1 item 6 now carries the scope statement.*
-* **N18 — stream the bulk builder's Phase-W writes + Phase-R snapshot read
-  (`src/zanzibar/graphindex/bulk_build.py`, 2026-07-16).** A pure RAM-ceiling optimization on
-  the same alternative constructor; **no rows, no state, and no modeled algorithm
-  change** (the streamed writer's output is what
-  `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`
-  reads back, so a chunking bug that dropped or duplicated a row would now show
-  as a state diff against the write-by-write side). The Phase-P DP is untouched. What changed is *how* the
-  already-computed rows reach the DB: (a) Phase W builds/executes/frees the edge
-  and residue row dicts (and, until 2026-12-24, the outbox ones) in bounded `_WRITE_CHUNK` chunks in the identical
-  order, so per-table auto-increment ids are assigned exactly as the old single
-  INSERT; (b) Phase R streams the snapshot with `yield_per` over the six routed
-  columns in the same `order_by(RelationTuple.id)` order; (c) flushed `Node`
-  instances are expunged after `node_id` capture. The written multiset is
-  byte-identical — pinned by the same differential identity gate.
+* **P13, R4-BF, N18 — the bulk constructor of `build_index` is a second, unmodeled constructor of the
+  same state. Rewritten 2026-12-25 (`TK-28`):** `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder` works the
+  closure out, `src/zanzibar/graphindex/bulk_build.py::bulk_build` writes it. It replaced the in-memory builder
+  of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
+  after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
+  cascade) still run for every online write. How it relates to what is modeled:
+  - *Path counts.* `P(a,b) = m(a,b) + Σ_v m(a,v)·P(v,b)`, T4's closed form, evaluated one object at a
+    time over whole sets, the counts in binary (`src/zanzibar/graphindex/closure_stream.py::add_planes`,
+    `::times`). READ against the formula, not proved.
+  - *Booleans.* The compiled plan tree as union, intersection and difference
+    (`src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._compile`), not the subject-by-subject reconcile; then the
+    canonical split into edges, stars, `neg` and `upos` (`::ClosureBuilder._split`).
+  - *Recursion.* Inputs first; a real data cycle as a least fixpoint
+    (`src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle`), in the steps of
+    `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_cycle` so that residue versions agree. Until this date
+    `build_index` took the tuple-by-tuple load for a recursive schema.
+  - *Order inside one object.* `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._boolean_relations`: each boolean
+    relation after those it reads there. A stratum does not say it, because it holds a whole recursive component. Until this
+    was added (the same day) the builder could lose a member, and so allow through a `but not`.
+  - *Crossable middles (I14)*: `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._find_bridged_nodes`, the counterpart of
+    `src/zanzibar/graphindex/wildcard.py::WildcardIndex._ensure_entity_middles`.
+  **The nets.** `tests/test_tk28_streaming_build.py`: random worlds against the tuple-by-tuple load, all
+  rows with path counts, versions and reference counts, over both kinds of set, and each rule above
+  broken once. `tests/test_bulk_build.py`: the hand-written worlds, with the I1-I13 checker
+  and an oracle grid. And the one Lean-anchored net,
+  `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph` (since 2026-09-06, `P17`):
+  the bulk-built DIRECT multigraph, derived flags and residues over the `GRAPH_FRAGMENT` corpora
+  against the write-by-write state and the zcli dump. Its projection never reads
+  `indirect_edge_count`, so the path counts are pinned by the first two only.
 * **One outbox row for a whole build (`src/zanzibar/graphindex/bulk_build.py`,
   `src/zanzibar/graphindex/outbox.py`, `src/zanzibar/store/build.py`, 2026-12-24).** `bulk_build` wrote
   one `ADDED` row per closure pair; it now writes one `SNAPSHOT` row. **No Lean change.** No Lean

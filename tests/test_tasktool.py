@@ -456,6 +456,9 @@ def sync_tree(name, board=SYNC_BOARD):
 # never skips; gate.yml fetches full history.
 LEGACY_CORPUS_REV = '4826a0151b59a390157208c2ba5bd50c7a479c64'
 _LEGACY = []
+# Files that corpus points at and that have left the repo since: its copies get the file of that day,
+# because a pointer that was right on its day is not what these tests are about.
+GONE_SINCE = ('src/zanzibar/graphindex/bulk_backfill.py',)     # TK-28, 2026-12-25
 
 
 def _legacy_corpus():
@@ -493,6 +496,11 @@ def live_copy(name):
             os.makedirs(os.path.dirname(dest))
         with io.open(dest, 'wb') as fh:
             fh.write(data)
+    for rel in GONE_SINCE:
+        assert not os.path.exists(os.path.join(LIVE_TREE, *rel.split('/'))), rel + ' is back'
+        then = subprocess.run(['git', '-C', LIVE_TREE, 'show', LEGACY_CORPUS_REV + ':' + rel],
+                              capture_output=True, check=True).stdout
+        write(os.path.join(root, *rel.split('/')), then.decode('utf-8'))
     return root
 
 

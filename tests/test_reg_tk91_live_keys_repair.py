@@ -27,7 +27,7 @@ edit, whole-module re-runs) left all of these green:
 The mechanism was measured twice over, not guessed: (i) over 26 conformance corpora x 5
 seeds the mutated line returns a BYTE-IDENTICAL key set on every key reached (dumped and
 ``diff``ed, 18 distinct ``(arm, type, rel)`` keys, 536 enumerated names, both runs); and
-(ii) the bulk arm never executes this copy at all -- ``src/zanzibar/graphindex/bulk_backfill.py`` carries
+(ii) the bulk arm never executes this copy at all -- ``src/zanzibar/graphindex/bulk_backfill.py`` carried
 its own mirror. Those corpora are all driven through a path that cascades in the same
 transaction, so the store is never inconsistent and there is nothing to see.
 ``tests/test_backfill_enumeration.py``'s docstring reports the same result and hands the
@@ -115,6 +115,9 @@ clean afterwards. Baseline is this module unmutated::
 S1 is the mutation this module exists for; the surviving test is the fixture guard, which
 reads the plan rather than the enumerator and is correctly indifferent to it. S2 confirms
 the instrument fails when it should.
+
+NOTE 2026-12-25 (TK-28): the duplicate below is gone. ``bulk_backfill.py`` left the tree on 2026-12-25 (TK-28): the bulk build no longer copies the
+processor, see ``src/zanzibar/graphindex/closure_stream.py``. What is said of it here was measured before.
 
 (!) THE DUPLICATE IS PINNED ELSEWHERE, AND THE HYPOTHESIS THIS PARAGRAPH USED TO CARRY
 IS REFUTED. ``src/zanzibar/graphindex/bulk_backfill.py:811`` carries its own ``preds = [rel] + [...]``

@@ -131,9 +131,10 @@ open transaction, and what happened next decides what is wrong now:
   If you drive a `WildcardIndex` without a `Store`, call `open_id_map(widx.idx)` from
   `zanzibar.graphindex.id_map` once and commit before you use the two lookups. Without it they raise
   `ValueError`, unless you pass `ids=` or 0.1.4 built the index with `build_index`.
+- **`build_index`, `rebuild_index` and `Store.adopt` are faster and need less memory**, which no longer
+  grows with the size of the index. They need room for a temporary file while they run.
 - **`build_index` and `rebuild_index` write one `SNAPSHOT` row to the change outbox**, not one row for
-  each pair. With `bulk=False`, and for a schema where a relation using `and` / `but not` is recursive,
-  they still write a row for each pair. A `SNAPSHOT` row then comes before those rows if the build
+  each pair. With `bulk=False` they still write a row for each pair. A `SNAPSHOT` row then comes before those rows if the build
   replaces an index or the outbox already has rows, and a first build writes none.
   This matters only if code of yours follows the outbox. Upgrade every process first, then
   take one new copy of the index. Reading from before a `SNAPSHOT` row raises

@@ -41,6 +41,17 @@ rule "`READ COMMITTED` only" forbids today, or an error after the last attempt; 
 
 ---
 
+## 2026-12-25 — `TK-28`: the bulk build is one builder over sets, and takes recursive schemas
+
+`src/zanzibar/graphindex/closure_stream.py` and a new `src/zanzibar/graphindex/bulk_build.py` replace the in-memory builder (P13, N18) and
+`bulk_backfill.py` (R4-BF). Same rows as the tuple-by-tuple load, `bulk=False`, which stays as the reference. **Two entries of
+2026-12-08 below no longer hold:** `build_index` does not fall back for a recursive schema, and `bulk_build` does not refuse one.
+One line moved in the processor: `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_cycle` starts from the keys of a data cycle in
+sorted order, so that a residue's `version` (how often it changed on the way) is the same whichever builder made it; answers do not
+depend on it. Design, measurements, limits: `docs/tk28-streaming-builder-2026-12-25.md`.
+
+---
+
 ## 2026-12-25 — `TK-349`: a recursive component is solved inputs first; only a data cycle is cleared
 
 **Spec §1.9 amended in place** (a dated clause). `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc` cleared every
@@ -154,6 +165,7 @@ O(downstream region) per scheduled SCC key (adds included); TK-316 decides wheth
 `ValueError` when `compiled.sccs` is non-empty, so a direct caller (and `_BulkBackfill.run` through it) cannot build a wrong store
 silently; only `_materialise`'s fallback reaches the incremental path. Pinned by
 `tests/test_tk312_scc_cascade.py::test_bulk_build_refuses_a_recursive_schema_called_directly`.
+> **2026-12-25 (`TK-28`):** no longer: it builds one. See the entry of that date.
 
 **The read-path guard returns False on a revisit (verifier fix, 2026-12-08).** Boolean spec §5 says the evaluator's revisit guard raises
 and never returns False. That is the write-side `DeltaProcessor` evaluator and still holds. The read path

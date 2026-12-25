@@ -661,10 +661,10 @@ per-field argument or a Lean witness makes it so.
    one, and the lock discipline is precisely what makes "the log is one serial admitted-op
    sequence" true in the first place. There is no TLA+ phase; CI concurrency coverage is
    SQLite-shaped, where both locks render to no-ops.
-6. **Bulk build / bulk backfill — a second, unmodeled constructor of index state, and it
-   is the DEFAULT path.** `src/zanzibar/graphindex/bulk_build.py` (P13/N18) and
-   `src/zanzibar/graphindex/bulk_backfill.py` (R4-BF) build the final index state **directly** — one
-   in-memory closure pass + bulk INSERTs, T4's closed form evaluated in closed form —
+6. **Bulk build — a second, unmodeled constructor of index state, and it
+   is the DEFAULT path.** `src/zanzibar/graphindex/closure_stream.py` and
+   `src/zanzibar/graphindex/bulk_build.py` (rewritten 2026-12-25, `TK-28`) build the final index state **directly** —
+   object by object with set operations, T4's closed form evaluated in closed form —
    instead of replaying routed triples through the incremental
    `WildcardIndex.add_tuple` / `DeltaProcessor` path that the Lean `ReachedBy` chain
    models. `store.build_index` takes `bulk: bool = True`, so a real bootstrap
@@ -674,13 +674,13 @@ per-field argument or a Lean witness makes it so.
    modeled constructor is the ONLINE one — logged writes each followed by a
    same-transaction cascade. **No Lean model describes the bulk constructor at all.**
    Its net is the Python-vs-Python differential identity gate
-   (`tests/test_bulk_build.py`, every `_CORPORA` entry: the same snapshot built both
+   (`tests/test_tk28_streaming_build.py`, random worlds, and `tests/test_bulk_build.py`, every `_CORPORA` entry: the same snapshot built both
    ways must produce identical state, plus the I1–I13 checker and an oracle read-parity
    grid) and, since 2026-09-06 (`P17`), the Lean-anchored state differential
    `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`,
    which pins the bulk-built DIRECT multigraph + derived flags + residues to the
    model-driven state (the materialized closure is outside its projection and stays
-   pinned only by `tests/test_bulk_build.py`). The scope statement lives in
+   pinned only by those two). The scope statement lives in
    `FINAL_REVIEW.md` §3.1 item 6. Documented in `CORRESPONDENCE.md`
    §7/§8.1 — this list and `FINAL_REVIEW.md` §3 are simply the two honesty ledgers that
    stopped being updated, which is why the 2026-07-26 zero-trust review had to find it.

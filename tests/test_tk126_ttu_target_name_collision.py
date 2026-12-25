@@ -460,11 +460,7 @@ def test_connected_store_and_build_paths_match_the_oracle(name):
         asy.catch_up()
         bulk = build_index(s_src, 'b1', bulk=True)
         incr = build_index(s_src, 'b2', bulk=False)
-        # A recursive schema (TK-312: B_multi, D_self) cannot bulk-build; `build_index`
-        # falls back to the incremental constructor for it, by design.
-        recursive = bool(parse_openfga_schema(schema).compiled.sccs)
-        assert (bulk.constructor, incr.constructor) == (
-            'incremental' if recursive else 'bulk', 'incremental')
+        assert (bulk.constructor, incr.constructor) == ('bulk', 'incremental')
         build_index(s_src, 'b3', bulk=True)
         rebuilt = rebuild_index(s_src, 'b3', bulk=False)
         paths = {'live': live.check, 'live.graph': live.widx.check,

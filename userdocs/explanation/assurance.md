@@ -210,7 +210,7 @@ read them that way. In particular:
 - **`lookup`, `lookup_reverse` and `expand` are not modelled.** Only `check` is proved.
   The lookup surfaces are checked by the lookup gate and by fuzzing.
 - **Building an index in bulk is not modelled.** {py:func}`zanzibar.store.build_index`,
-  and so {py:meth}`zanzibar.Store.adopt`, construct the index in one pass by default rather
+  and so {py:meth}`zanzibar.Store.adopt`, work the whole index out at once by default rather
   than write by write. That path is tested against the write-by-write one, but no proof
   covers it.
 - **The schema compiler's output is trusted.** The models read the schema directly; the

@@ -608,9 +608,8 @@ def test_graph_full_churn_restores(name):
 # ADD-ONLY write-by-write build of the survivors. That fresh build is the same
 # constructor, run again: `graphindex_drive_ops`, routing + same-transaction
 # cascade. The PRODUCTION bootstrap is a different constructor —
-# `store.build_index(bulk=True)` -> `src/zanzibar/graphindex/bulk_build.py` (one
-# in-memory pass, closed-form path counts, `bulk_backfill.py`'s in-memory
-# boolean Phase-D backfill, bulk INSERTs) — and until this arm nothing anywhere
+# `store.build_index(bulk=True)` -> `src/zanzibar/graphindex/bulk_build.py`
+# (`closure_stream.py`: set operations object by object) — and until this arm nothing anywhere
 # bulk-built from a POST-REMOVAL survivor set. `test_conformance_bulk_state.py`
 # runs the bulk constructor only over whole, add-only corpora (its "Remove
 # histories" bullet says so); the survivor sets this file produces are sparse
@@ -619,7 +618,7 @@ def test_graph_full_churn_restores(name):
 
 # Anti-vacuity floors for the bulk arm. `_MIN_SEQ_COMPARISONS` (:69) floors GRID
 # QUERIES, which does NOT cover this arm: `_graph_state` on two EMPTY indexes
-# compares equal, and `bulk_build.py` returns early on an empty node set, so an
+# compares equal, and `bulk_build.py` writes nothing for no tuples, so an
 # empty survivor set would pass having compared no STATE at all. These floor the
 # state instead. Both are set AT the live minimum (no headroom): adding state is
 # free, losing it is loud.
@@ -740,8 +739,8 @@ def test_graph_remove_bulk_build_survivors(name):
           130 — the arm's whole stated subject silently replaced by the
           constructor it was written to differ from.
 
-    WHAT THIS COVERS THAT NOTHING ELSE DID. `bulk_build.py` /
-    `bulk_backfill.py` were pinned only over whole, add-only tuple lists:
+    WHAT THIS COVERS THAT NOTHING ELSE DID (2026-09-20). The bulk build
+    was pinned only over whole, add-only tuple lists:
     `test_conformance_bulk_state.py` (25 `GRAPH_FRAGMENT` corpora, add-only),
     `tests/test_bulk_build.py` (its own `_CORPORA`, add-only), and
     `tests/test_connectedstore_build.py::test_built_index_equals_live_maintained`
@@ -750,7 +749,7 @@ def test_graph_remove_bulk_build_survivors(name):
     recombined `_extras` names left dangling — and nothing bulk-built from one.
     Two secondary widenings, both measured 2026-09-20:
       * the comparison is `snapshot_rows`, which carries
-        `indirect_edge_count`, so Phase P's closed-form path counts ARE
+        `indirect_edge_count`, so the path counts ARE
         compared here; `test_conformance_bulk_state.py`'s canonical form
         (`extract_sql_state`, P1) drops them and says so.
       * this module parametrizes over every `SCHEMAS` entry, and as measured
@@ -814,7 +813,9 @@ def test_graph_remove_bulk_build_survivors(name):
         every cell satisfies `landed == len(tuples)`, neutering that refusal to
         `if False:` is GREEN. It guards a future divergence, not a live
         property, and was not contorted into one.
-      * **Six paths the bulk constructor never takes on this input class.**
+      * **Six paths the bulk constructor never takes on this input class**
+        (the constructor until 2026-12-25; the present one's rules are
+        broken one by one in `tests/test_tk28_streaming_build.py`).
         Each proven dead by an instrumented counter over all 130 cells —
         MEASURED, not inferred: the hit counters were never taken — and each
         MEASURED AND DELIBERATELY NOT PINNED (2026-09-20). Subject-side
@@ -1025,12 +1026,12 @@ def test_graph_remove_bulk_build_survivors(name):
         f'[{name}] ANTI-VACUITY: the bulk arm compared only {n_state_rows} '
         f'graph state row(s) across {len(SEEDS)} seeds, floor '
         f'{_MIN_BULK_STATE_ROWS}. Two EMPTY indexes compare equal and '
-        f'`bulk_build` returns early on an empty node set, so the state '
+        f'`bulk_build` writes nothing for no tuples, so the state '
         f'assertions above can pass having compared nothing.')
     if boolean:
         assert n_derived_state >= _MIN_BULK_DERIVED_STATE, (
             f'[{name}] ANTI-VACUITY: a BOOLEAN corpus whose sweep produced '
             f'{n_derived_state} derived-arm state row(s) (processor-stamped '
             f'edges + residues), floor {_MIN_BULK_DERIVED_STATE} — '
-            f'`bulk_backfill.py` is the half of the bulk constructor this arm '
+            f'the boolean half of the bulk constructor is what this arm '
             f'exists to reach, and it wrote nothing to compare.')

@@ -11,9 +11,9 @@ from `emptyState` by logged writes and cascades.
 
 `store.build_index` — the production bootstrap — does NOT build an
 index that way. Its default `bulk=True` (`src/zanzibar/store/build.py`) hands the
-tuple snapshot to `src/zanzibar/graphindex/bulk_build.py`, which routes every tuple once,
-computes closed-form path counts, runs the in-memory boolean backfill
-(`bulk_backfill.py`) and bulk-INSERTs the final rows. Nothing in the proof
+tuple snapshot to `src/zanzibar/graphindex/bulk_build.py`, which works the closure out
+object by object with set operations (`closure_stream.py`, since TK-28, 2026-12-25; before
+that an in-memory pass plus `bulk_backfill.py`) and writes the final rows. Nothing in the proof
 describes that constructor; and until this module, nothing in
 `formal/conformance/` exercised it either (the only pins were Python-vs-Python:
 `tests/test_bulk_build.py::test_bulk_build_identical_to_incremental` over its
@@ -30,7 +30,7 @@ corpus, `test_state_bulkbuild_vs_pythongraph`:
      Both sides are Python, so there is no P3 exemption on this leg: edge
      MULTIPLICITY is compared exactly on the DERIVED arm too (Python's
      `_reconcile_subject` writes derived edges by presence diff, uniformly 1,
-     and `bulk_backfill` must reproduce exactly that), plus the per-edge
+     and the bulk build must reproduce exactly that), plus the per-edge
      `Edge.derived` flag (I5) and every residue triple.
   2. **`diff_states(lean, bulk)` directly** — the same projections and the same
      P3 derived-arm drop as the existing gate, so the bulk state is ALSO pinned

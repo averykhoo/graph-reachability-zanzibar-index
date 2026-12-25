@@ -143,9 +143,8 @@ it raises `TablesNotCreated`, which names them. `SQLModel.metadata.create_all(en
 
 **5. Only if code of yours follows the change outbox** (`outbox_rows`, `drain_deltas`, or your own SQL
 on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row with the action
-`SNAPSHOT`, not one row for each pair. That is so with the default `bulk=True`. With `bulk=False`, and
-for a schema where a relation using `and` / `but not` is recursive, they still write a row for each
-pair. A `SNAPSHOT` row then comes before those rows if the build replaces an index or the outbox
+`SNAPSHOT`, not one row for each pair. That is so with the default `bulk=True`. With `bulk=False` they
+still write a row for each pair. A `SNAPSHOT` row then comes before those rows if the build replaces an index or the outbox
 already has rows, and a first build writes none.
 
 - Upgrade every process that reads, prunes or writes the outbox before you use 0.1.4 to build an
@@ -228,6 +227,14 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
   `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
   (Upgrading, 6).
+- **`build_index`, `rebuild_index` and `Store.adopt` have a new builder** (`bulk=True`, the default). It
+  works the index out as compressed sets, one object at a time, and then writes the rows, on PostgreSQL
+  with `COPY` inside the same transaction. The rows are the same as before, but for their ids. It is
+  faster, and its memory grows with the tuples and names, no longer with the pairs of the index.
+  Measured on generated Jira data on SQLite: an index of 4.8 million pairs took 24 seconds and 73 MB
+  instead of 265 seconds and 2.3 GB. On PostgreSQL the database does most of the work: 32 seconds
+  instead of 76 for 1.5 million pairs. It needs room for a temporary file while it runs. It takes
+  recursive schemas too.
 - `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
   failing when one of them writes meanwhile.
 - **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A
@@ -302,8 +309,7 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   `build_index` and `parse_openfga_schema`. Both `define member: [user, group#member] but not banned`
   and `define viewer: ([user] or viewer from parent) but not blocked` used to raise
   `CyclicDerivedDependency`. The exclusion applies at every level. Recursion through the subtracted
-  side is still refused. `build_index` and `rebuild_index` use the slower row-by-row constructor for
-  such a schema (`BuildReport.constructor` is `'incremental'`).
+  side is still refused.
 - `Store.check_many(requests, *, at_least=None)`, also on `TupleSource` and `SetEngine`: many checks
   in one call, answered in order, with the same answers as one `check` each. A request is a
   `(user, relation, object)` triple or the six parts; `SetEngine` takes only the six parts. One

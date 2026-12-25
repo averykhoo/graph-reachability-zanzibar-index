@@ -28,18 +28,18 @@ number INTO it over restating it.
 | quantity | value |
 |---|---|
 | `formal/conformance/` collected | **1297** |
-| `tests/` collected | **6773** |
-| whole-repo suite | **8070** |
+| `tests/` collected | **6956** |
+| whole-repo suite | **8253** |
 | differential conformance tests | **1211** across **20** files |
 | gate-tooling conformance tests | **86** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **787** |
 | audit identity pin (`audited_theorems.txt`) | **787** |
 | headline definition pin | **340** rows (**327** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **1009** (**563** Python + **446** Lean) |
+| `CORRESPONDENCE.md` anchors | **1016** (**570** Python + **446** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=6773, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=6956, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
@@ -650,12 +650,11 @@ Everything §7 lists, plus the fragment carries:
    is what makes "the log is one serial admitted-op sequence" true in the first
    place. There is no TLA+ phase; concurrency coverage in CI is SQLite-shaped,
    where both locks render to no-ops.
-6. **Bulk build / bulk backfill — a second, unmodeled constructor of index
-   state, and it is the DEFAULT.** `src/zanzibar/graphindex/bulk_build.py` (P13/N18) and
-   `src/zanzibar/graphindex/bulk_backfill.py` (R4-BF) construct the final pre-backfill and
-   post-backfill index state **directly** — one in-memory closure pass +
-   bulk INSERTs, T4's closed form computed in closed form rather than
-   incrementally — instead of replaying routed triples through the incremental
+6. **Bulk build — a second, unmodeled constructor of index
+   state, and it is the DEFAULT.** `src/zanzibar/graphindex/closure_stream.py` and
+   `src/zanzibar/graphindex/bulk_build.py` (rewritten 2026-12-25, `TK-28`) construct the final
+   index state **directly** — object by object with set operations, T4's closed
+   form computed in closed form rather than incrementally — instead of replaying routed triples through the incremental
    `WildcardIndex.add_tuple` / `DeltaProcessor` path that the Lean `ReachedBy`
    chain models. `store.build_index` takes `bulk: bool = True`, so this
    is the path a real bootstrap takes. Its `bulk=False` side is NOT the modeled
@@ -672,18 +671,13 @@ Everything §7 lists, plus the fragment carries:
    the Lean dump), not by the proof.** "Every arm" means the DIRECT multigraph
    only: the canonical form is `extract_sql_state`'s P1 projection, which keeps
    `direct_edge_count > 0` rows and never reads `indirect_edge_count`, so the
-   bulk builder's materialized closure (Phase-P path counts, pure-indirect rows)
-   is outside that module's reach and is pinned only by `tests/test_bulk_build.py`
-   (its module docstring records the two green sabotages). What that test does not cover: remove
-   histories (only `tests/test_connectedstore_build.py::test_built_index_equals_live_maintained`'s
-   single add+remove history reaches the bulk builder), the outbox rows bulk
-   writes (one ADDED per closure pair; the Lean dump has no outbox channel), and
-   the bridge / I14 crossable-middle phases, which no `GRAPH_FRAGMENT` corpus
-   reaches — bridges are pinned by `tests/test_bulk_build.py`'s `wildcards` and
-   `rc2_star_tupleset` corpora; the I14 loop (`src/zanzibar/graphindex/bulk_build.py:206-221`)
-   is pinned by NOTHING (disabling it was green in every `build_index` caller
-   in `tests/` and in the conformance module — the complete reach of
-   `bulk_build`, which only `src/zanzibar/store/build.py` imports, 2026-09-06).
+   bulk builder's materialized closure (path counts, pure-indirect rows)
+   is outside that module's reach and is pinned by `tests/test_tk28_streaming_build.py`
+   (random worlds, both databases, each rule of the builder broken once) and
+   `tests/test_bulk_build.py`. What the conformance module does not cover: remove
+   histories, the outbox (one `SNAPSHOT` row per build; the Lean dump has no outbox
+   channel), and bridges and I14 crossable middles, which no `GRAPH_FRAGMENT` corpus
+   reaches; the two test modules above cover those against the tuple-by-tuple load.
    The Python-vs-Python identity gate remains as a second net
    (`tests/test_bulk_build.py`, 7 corpora: same snapshot built both ways must
    produce byte-identical state, plus the I1–I13 checker and an oracle

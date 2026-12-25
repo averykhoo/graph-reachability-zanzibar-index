@@ -962,8 +962,9 @@ class ParanoiaGuard:
 
     NOT seen: ``Edge`` writes through ``session.connection()``, ``text()``,
     ``bulk_save_objects`` or the other ``Session.bulk_*`` calls, and an ORM UPDATE of an ``Edge``
-    (``sess.dirty``). The package makes none of these except the last, for counts only,
-    which moves no pair.
+    (``sess.dirty``). The package makes two of these: a bulk build loads its rows through the
+    connection and says so (``note_bulk_load``), and an ORM update changes counts only, which
+    moves no pair.
 
     Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
     not then this transaction's flips: pruning the outbox inside the writing transaction; installing a
@@ -1008,8 +1009,8 @@ class ParanoiaGuard:
 
     def _watch_edge_writes(self) -> None:
         """Attach the ``do_orm_execute`` listener once: an insert / update / delete
-        statement on the ``Edge`` table, aliased or not (bulk_build writes it through
-        Core, which fires no flush record), makes the next check use ``verify_all``."""
+        statement on the ``Edge`` table, aliased or not (Core fires no flush record),
+        makes the next check use ``verify_all``."""
         if self._edge_listener_on:
             return
         self._edge_listener_on = True
@@ -1183,6 +1184,16 @@ def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, 
     if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
         for pair in pairs:
             guard.touched.setdefault(pair, was_present)
+
+
+def note_bulk_load(session: Session, store_id: str) -> None:
+    """Tell the store's guard, if there is one, that nodes and edges were loaded past the
+    session's listeners (``core.py::load_rows``): the full tier then verifies every pair of the
+    store at the commit, and the cheap tier every type with crossing nodes."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and guard.level != PARANOIA_OFF:
+        guard.i14_types |= guard._crossable_types()
+        guard.verify_all = True
 
 
 class _violations_tagged:

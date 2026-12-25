@@ -1,0 +1,4 @@
+jira open 0.03 tuples 95924 pairs 135697091 nodes 630293 residues 71652 gen 0.0 load 0.0 build 6.9s peak 78 MB 0.05 us/pair
+jira open 0.1 tuples 311487 pairs 452296844 nodes 2103349 residues 248685 gen 0.2 load 0.2 build 23.6s peak 131 MB 0.05 us/pair
+confluence open 0.03 tuples 114769 pairs 3715058 nodes 256428 residues 55405 gen 0.1 load 0.1 build 1.6s peak 79 MB 0.44 us/pair
+confluence open 0.1 tuples 372514 pairs 9879071 nodes 840909 residues 183985 gen 0.3 load 0.2 build 5.2s peak 137 MB 0.53 us/pair

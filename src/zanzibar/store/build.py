@@ -1,8 +1,8 @@
 """build_index: the offline bootstrap builder.
 
-Materializes a graph index for an EXISTING tuple store: capture the log watermark,
-bulk-load the ``RelationTuple`` snapshot through the rewrite fan-out, run the delta
-processor's ``backfill()`` (the bulk path), and set the cursor to the watermark.
+Materializes a graph index for an EXISTING tuple store: capture the log watermark, work the
+whole closure of the ``RelationTuple`` snapshot out and write it, and set the cursor to the
+watermark.
 The Leopard paper's offline builder; the async worker then streams the tail.
 Deliberately NOT the async seam -- this is how any index is born, under either
 schedule.
@@ -150,11 +150,13 @@ def build_index(session: Session, source_store_id: str, *,
     Writers of the store wait until it is done. One that writes without the store's lock (SQL of
     your own) makes it refuse with "concurrent writes".
 
-    ``bulk`` (default True) constructs the final pre-backfill state directly via
-    ``zanzibar.graphindex.bulk_build`` -- one in-memory pass + bulk INSERTs -- instead of replaying
-    every routed triple through the incremental ``widx.add_tuple``. ``bulk=False`` keeps
-    that per-tuple loop; it produces the same state, more slowly. Everything else (guards, backfill,
-    watermark re-check, cursor) is shared by both paths.
+    ``bulk`` (default True) works the final state out with set operations, object by object, and
+    then writes it (``zanzibar.graphindex.bulk_build``): on PostgreSQL with ``COPY``, inside
+    this transaction. Every schema the index accepts is built this way, recursive ones too. Its
+    memory grows with the tuples and the names, not with the pairs; the pairs wait in a temporary
+    file (Python's ``tempfile``) until they are written. ``bulk=False`` replays every tuple
+    through the incremental ``widx.add_tuple``; it produces the same state, much more slowly.
+    Everything else (guards, watermark re-check, cursor) is shared by both paths.
 
     Returns a `BuildReport`: the named ``(cursor, widx, ruleset)`` tuple it has always
     returned, plus ``.constructor`` naming which of the two branches ran -- the
@@ -325,11 +327,6 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
     """Load the source snapshot into an EMPTY index store; return which constructor
     ran (``BuildReport.constructor``). Shared by ``build_index`` and ``rebuild_index``
     so the two cannot drift on what they admit. ``replaces``: an index was there before."""
-    if bulk and ruleset.compiled is not None and ruleset.compiled.sccs:
-        # TK-312 (DEC-25): a recursive SCC needs the fixpoint solve, which the bulk
-        # backfill (one reconcile per key per stratum) does not have. Fall back to the
-        # incremental constructor and SAY so: ``BuildReport.constructor`` stays honest.
-        bulk = False
     # Every build numbers the names afresh, under a new generation: bitmaps made before it are
     # refused by the join, and whatever was wrong with the old map is gone.
     restart_id_map(widx.idx)
@@ -341,10 +338,7 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         # hand. Only a first build into an empty outbox needs none: its stream is complete.
         write_snapshot_marker(session, index_store_id)
     if bulk:
-        # P13 + R4-BF: construct the final state directly (one in-memory pass + bulk
-        # INSERTs) -- including, on a boolean schema, the derived state that the
-        # incremental path produces via DeltaProcessor.backfill(). Identical in effect
-        # to the bulk=False reference path below, so this branch skips backfill().
+        # The final state at once, derived relations included, so no backfill() here.
         bulk_build(session, source_store_id, index_store_id, ruleset,
                    widx.schema_info)
         constructor = 'bulk'

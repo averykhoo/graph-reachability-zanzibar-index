@@ -171,8 +171,11 @@ split is honoured there too::
   the bulk half alone takes it from ``7 passed`` to
   ``1 failed, 6 passed`` (``[rc2_star_tupleset] snapshot_rows differ``), where before the
   corpus existed the same one-sided edit left the suite green.
-  ``bulk_backfill.py``'s ``_stored_userset_subjects`` still carries a ``w2 == ''`` clause
+  ``bulk_backfill.py``'s ``_stored_userset_subjects`` still carried a ``w2 == ''`` clause
   for stored USERSETS -- deliberately untouched, and not part of either root cause.
+
+``bulk_backfill.py`` left the tree on 2026-12-25 (TK-28): the bulk build no longer copies the
+processor, see ``src/zanzibar/graphindex/closure_stream.py``. What is said of it here was measured before.
 
 ## Sabotage evidence (docs/sabotage-procedure.md — literal observed output)
 
@@ -215,7 +218,7 @@ split is honoured there too::
 * RC1 and RC2 are **independent**: fixing ``_member_types`` left RC2 red (verified in
   process — RC2 still reported ``oracle=True graph=False sets=[True, True]`` with the RC1
   patch applied), and vice versa. That is why they were fixed and pinned separately.
-* Nothing in THIS file exercises the ``bulk_backfill.py`` copies — that gap is now closed
+* Nothing in THIS file exercises the bulk build — that gap is closed
   elsewhere, by the ``rc2_star_tupleset`` corpus in ``tests/test_bulk_build.py``, which
   was added with the fix precisely because that gate was measured BLIND to this direction.
 * Nothing here is claimed about the Lean model beyond what ``formal/CORRESPONDENCE.md``

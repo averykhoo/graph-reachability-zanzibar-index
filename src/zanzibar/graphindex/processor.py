@@ -1907,6 +1907,9 @@ class DeltaProcessor:
         """Clear the keys of one data cycle and derive them again from empty, by a worklist.
         What they read outside ``part`` is final, so truth only grows and the iteration reaches
         the least fixpoint. ``InvariantViolation`` instead of a loop without end."""
+        # Sorted: a residue's ``version`` counts how often it changed on the way, and the bulk
+        # build takes the same steps (``closure_stream.py::ClosureBuilder._solve_cycle``).
+        part = sorted(part)
         for k in part:
             self._clear_derived_key(k)
         # A fact about one subject has a derivation that passes each key at most once, so it

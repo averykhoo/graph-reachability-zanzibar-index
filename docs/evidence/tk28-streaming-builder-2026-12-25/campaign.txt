@@ -1,0 +1,13 @@
+schemas 100 500 {'equal': 364, 'refused schema': 36} 77 s
+star bridges 100 500 {'refused schema': 125, 'equal': 275} 42 s
+boolean star bridges 100 500 {'equal': 301, 'refused schema': 99} 59 s
+recursive 100 500 {'equal': 400} 118 s
+groups 100 500 {'equal': 400} 151 s
+mixed parents 100 500 {'equal': 400} 131 s
+deep 100 500 {'equal': 400} 249 s
+
+camp_order.py, after the repair of the order inside one object (both kinds of set, versions included):
+sqlite  check_worlds.py seeds 1000..1376: 376 worlds, 184 with boolean pairs or residues, 29 with a version above 1, 0 different, 330 s
+sqlite  helpers seeds 0..361: 361 worlds, 361 with boolean pairs or residues, 161 with a version above 1, 0 different, 150 s
+postgresql  check_worlds.py seeds 1060..1161: 101 worlds, 46 with boolean pairs or residues, 8 with a version above 1, 0 different, 100 s
+postgresql  helpers seeds 1000..1109: 109 worlds, 109 with boolean pairs or residues, 49 with a version above 1, 0 different, 61 s
