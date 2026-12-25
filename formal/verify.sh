@@ -824,7 +824,7 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1533, with the lookup tests). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (1254, by this phase run whole). The rest are SQLite-only skips, sqlite3-driver tests and
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (1269, by the green `postgres` CI job on bf3855e). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
 # RAISED 2026-12-25 (TK-28) by the new tests/test_tk28_streaming_build.py: 158 collected (1492 in
@@ -832,7 +832,7 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # RAISED again the same day by 26 more tests there, and to the measured count of one whole run of this
 #   phase on PostgreSQL 16.16: 1514 passed, 4 skipped, 1254 held a connection (the old 1051 was a sum).
 MIN_PG_ALL=1533
-MIN_PG_ON_SERVER=1254
+MIN_PG_ON_SERVER=1269
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

@@ -1,5 +1,7 @@
 # The streaming bulk builder (TK-28, row 1 of the full-size plan)
 
+FROZEN 2026-12-25 (session 2026-12-23a): TK-28 closed
+
 > **ACTIVE-PLAN**, session 2026-12-23a, freeze at the merge. Plan: `docs/tk350-full-size-plan-2026-12-25.md` on branch
 > `wt/scale`, the build list. Labels: **RUN** (executed for this note, 2026-12-25), **READ**, **REASONED**. Corrections go on
 > top, dated. Scripts and raw figures: `docs/evidence/tk28-streaming-builder-2026-12-25/`.
