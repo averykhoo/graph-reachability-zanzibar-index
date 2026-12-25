@@ -1,5 +1,7 @@
 # The graph index at full size: what to store, in what form, and in what order to build it (TK-350, 2026-12-25)
 
+**Correction 2026-12-25:** the prototype files this plan calls `benchmarks/closure_*.py` are kept in `docs/evidence/tk350-full-size-prototype-2026-12-25/code/` (their README says how to run them).
+
 > **ACTIVE-PLAN**, session 2026-12-23a. Rows: `TK-350` (form), `TK-28` (builder), `TK-351`, `TK-266`, `TK-349` (the write path, planned elsewhere).
 > Corrections are appended dated at the top. Nothing in `src/`, `tests/`, `tasks/` or `formal/` changed.
 > Labels: **RUN** (executed for this note, literal numbers), **READ** (first-hand, in the code or in the named report), **REASONED** (argued, not run).
