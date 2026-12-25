@@ -465,7 +465,8 @@ class DeltaProcessor:
         # ``ReachabilityIndex._node_cache`` (N15) and ``WildcardIndex._residue_cache``
         # (P3): None = NO scope installed, so every read goes to SQL; a dict = a scope
         # is open and the enumerations below are memoized within it. Installed by
-        # ``_stored_cache_scope``, whose docstring carries the correctness argument.
+        # ``_stored_cache_scope``, whose docstring carries the correctness argument, and by
+        # ``WildcardIndex._read_once`` on the private copy one lookup reads through.
         self._stored_cache: dict | None = None
         # Non-vacuity counters for the memo, read by
         # ``benchmarks/profile_r6_write.py::target_cascade``. They exist because a

@@ -2,7 +2,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
@@ -524,7 +524,8 @@ class ReachabilityIndex:
         # ``node`` / ``cached_concrete_node`` resolution behaves exactly as pre-N15
         # (no memoization). Installed only for the bounded duration of one write batch
         # via ``_node_cache_scope`` (an ``advance_index`` apply-loop + cascade, or a
-        # standalone ``run_cascade``); the five Node delete sites evict through
+        # standalone ``run_cascade``), and on the private copy one lookup reads through
+        # (``WildcardIndex._read_once``); the five Node delete sites evict through
         # ``_evict_node`` and the sole creation choke point (``node``) overwrites the
         # negative entry, so a stale hit can never resurrect a dead node. Keyed by the
         # IMMUTABLE identity tuple (only ``implicit`` / ``reference_count`` mutate), so
@@ -1862,3 +1863,19 @@ class ReachabilityIndex:
             select(Edge).where(Edge.store_id == self.store_id).where(Edge.object_id == object_id)
         ).all()
         return {t.subject_id for t in triples if t.indirect_edge_count > 0}
+
+    def usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Node]]:
+        """The nodes other than bare names (``user:alice``, ``user:*``) that can reach each of
+        these nodes, by id."""
+        out: dict[int, dict[int, Node]] = {i: {} for i in object_ids}
+        want = sorted(out)
+        for i in range(0, len(want), IDS_PER_STATEMENT):
+            for object_id, node in self.session.exec(
+                    select(Edge.object_id, Node).join(Node, col(Node.id) == col(Edge.subject_id))
+                    .where(Edge.store_id == self.store_id)
+                    .where(col(Edge.object_id).in_(want[i:i + IDS_PER_STATEMENT]))
+                    .where(Edge.indirect_edge_count > 0)
+                    .where(Node.store_id == self.store_id)
+                    .where(Node.predicate != '...')).all():
+                out[object_id][persisted_id(node)] = node
+        return out

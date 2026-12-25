@@ -14,12 +14,14 @@ restores consistency.
 
 from __future__ import annotations
 
+import copy
 import json
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Integer, String, and_, cast, null, or_, tuple_, union_all
+from sqlalchemy import Integer, String, and_, cast, func, null, or_, tuple_, union_all
 from sqlalchemy import select as _select
 from sqlmodel import col, select
 
@@ -27,7 +29,7 @@ from .cascade_mark import note_write as _note_cascade_owed
 from . import core
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
-from .models import Edge, Node, ResidueRef, Residue
+from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from zanzibar._autoflush import own_autoflush
 from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, require_id_source,
                                     resolve_lookup)
@@ -81,6 +83,19 @@ class LookupResult:
     # TK144 (TK138 D3a): answers / exclusions with no node, as (type, name, predicate).
     implicit_keys: set[tuple[str, str, str]] = field(default_factory=set)
     implicit_excluded_keys: set[tuple[str, str, str]] = field(default_factory=set)
+
+
+#: One lookup keeps at most this many rows of a kind to use again, then starts over.
+ROWS_KEPT = 20_000
+
+
+class _Kept(dict):
+    """What one lookup read, bounded: full, it is emptied, and the rows are read again."""
+
+    def __setitem__(self, key, value) -> None:
+        if len(self) >= ROWS_KEPT:
+            self.clear()
+        super().__setitem__(key, value)
 
 
 class WildcardIndex:
@@ -174,6 +189,9 @@ class WildcardIndex:
         # positive recursion (page:a parent page:b, page:b parent page:a) re-enters as
         # False instead of recursing without end (the oracle's lowlink guard in miniature).
         self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
+        # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
+        # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
+        self._reach: dict[tuple[str, int], Collection[int]] | None = None
 
     @property
     def processor_writes(self) -> bool:
@@ -1030,6 +1048,12 @@ class WildcardIndex:
         if not keys:
             return False
 
+        reach = self._reach
+        if reach is not None and s_pred != '...' and all(
+                ('from', a) in reach or ('to', b) in reach for a, b in keys):
+            return any(b in reach['from', a] if ('from', a) in reach else a in reach['to', b]
+                       for a, b in keys)
+
         # ONE SQL round trip for all probes (boolean spec §1.14 / §6): the candidate
         # keys go into a single row-value IN with LIMIT 1.
         row = self.idx.session.exec(
@@ -1308,6 +1332,13 @@ class WildcardIndex:
         # Provenance (moved out of the docstring, TK123 item 14): spec §6; boolean spec §6.
         s_type, s_name = subject_type, subject_name  # TK123 item 7
         s_pred = _norm_pred(subject_predicate)
+        if (self._reflexive_reads and s_pred != '...' and s_name != '*'
+                and (s_type, s_pred) in self._seed_index):
+            return self._read_once(lambda widx: widx._lookup(s_pred, s_type, s_name))
+        return self._lookup(s_pred, s_type, s_name)
+
+    def _lookup(self, s_pred: str, s_type: str, s_name: str) -> LookupResult:
+        """``lookup``'s body, run on the private copy for a userset subject."""
         result = LookupResult()
 
         # BL-2 symmetric guard -- a CONTRACT, not a repair: no live leak exists
@@ -1447,15 +1478,10 @@ class WildcardIndex:
                 # check path's False (P7 #3) with the empty result instead of the
                 # reserved-name ValueError (lookup gate X2)
                 return result
-            self._collect_reverse(self._get_concrete(relation, o_type, o_name), result)
-            stars, neg, upos = self._residue_state(relation, o_type, o_name)
-            for (t, p) in stars:
-                result.markers.add((t, p, 'any'))
-            result.excluded_node_ids |= neg
-            result.node_ids |= upos            # edge-free userset memberships (P4)
             if self._reflexive_reads:
-                self._self_reverse_derived(relation, o_type, o_name, result)
-            return result
+                return self._read_once(
+                    lambda widx: widx._derived_reverse(relation, o_type, o_name))
+            return self._derived_reverse(relation, o_type, o_name)
 
         if o_name == '*':
             self._collect_reverse(self._w_node(o_type, relation, 'all', create=False), result)
@@ -1465,28 +1491,79 @@ class WildcardIndex:
                 self._collect_reverse(self._w_node(o_type, relation, 'all', create=False), result)
         if self._reflexive_reads:
             self._add_keys(result, self._self_reverse_extra(
-                relation, o_type, o_name, result.node_ids, result.markers))
+                [(relation, o_type, o_name)], self.idx._load_nodes(result.node_ids).values(),
+                result.markers))
         return result
 
-    def _self_reverse_extra(self, relation: str, o_type: str, o_name: str,
-                            rev_ids, markers) -> set[tuple[str, str, str]]:
-        """The userset members OpenFGA's self-relation adds to an UNTAINTED
-        ``(o_type, o_name, relation)`` (a leaf family included, for internal use), given
-        its ordinary reverse result (TK144). Exact, no ``check`` needed: the twin of the
-        read's seed probes. ``T:o#p`` is a member iff some seed ``r1`` of ``(T, p)`` has
+    def _derived_reverse(self, relation: str, o_type: str, o_name: str) -> LookupResult:
+        """``lookup_reverse`` of a derived relation on one concrete object."""
+        result = LookupResult()
+        self._collect_reverse(self._get_concrete(relation, o_type, o_name), result)
+        stars, neg, upos = self._residue_state(relation, o_type, o_name)
+        for (t, p) in stars:
+            result.markers.add((t, p, 'any'))
+        result.excluded_node_ids |= neg
+        result.node_ids |= upos            # edge-free userset memberships (P4)
+        if self._reflexive_reads:
+            self._self_reverse_derived(relation, o_type, o_name, result)
+        return result
+
+    def _read_once(self, answer: Callable[[WildcardIndex], LookupResult]) -> LookupResult:
+        """``answer`` for a lookup that decides many usersets by a ``check`` each, without
+        reading the same rows again for each of them.
+
+        It runs on a private copy of this index that keeps what it read: nodes, stored parents
+        and grants, and who reaches a node. The copy is dropped when the lookup returns or
+        raises, and no other thread, session or store can reach it. When a commit changed the
+        index meanwhile, rows of two moments may have met in it, so the answer is thrown away
+        and made again, the last time without keeping anything."""
+        if self._self_read_proc is None and self.schema_info.compiled is None:
+            return answer(self)
+        for _ in range(2):
+            before = self._position()
+            reader, proc = copy.copy(self), copy.copy(self._read_processor())
+            reader.idx = proc.idx = copy.copy(self.idx)
+            reader._self_read_proc, proc.widx = proc, reader
+            reader._derived_read_active, reader._residue_cache = set(), None
+            proc._stored_cache_stats = dict(proc._stored_cache_stats)
+            kept = reader.idx._node_cache, proc._stored_cache, reader._reach = (
+                _Kept(), _Kept(), _Kept())
+            try:
+                result = answer(reader)
+            finally:    # the copies name each other, so they can outlive this call: empty them
+                for rows in kept:
+                    rows.clear()
+            if self._position() == before:
+                return result
+        return answer(self)
+
+    def _position(self) -> tuple[Any, ...]:
+        """Moves with every commit that changes who reaches what: the newest outbox row (each
+        such change writes one) and the generation (a rebuild starts a new one)."""
+        store = self.idx.store_id
+        newest = _select(func.max(col(DeltaOutbox.id))).where(
+            col(DeltaOutbox.store_id) == store).scalar_subquery()
+        generation = _select(col(IndexGeneration.generation)).where(
+            col(IndexGeneration.store_id) == store).scalar_subquery()
+        return tuple(self.idx.session.execute(_select(newest, generation)).one())
+
+    def _self_reverse_extra(self, targets: list[tuple[str, str, str]], reaching: Iterable[Node],
+                            markers) -> set[tuple[str, str, str]]:
+        """The userset members OpenFGA's self-relation adds to UNTAINTED ``targets``,
+        ``(relation, type, name)`` (a leaf family included, for internal use), given
+        their ordinary reverse result, nodes and markers (TK144). Exact, no ``check``
+        needed: the twin of the read's seed probes. ``T:o#p`` is a member iff some seed ``r1`` of ``(T, p)`` has
         ``(T, o, r1)`` equal to the target or reaching it -- so every plain userset node
         ``(T, o, r1)`` of the reverse result, and the target itself, contributes
         ``T:o#p`` for every ``p`` it is a seed of; a userset ``w_any(T, r1)`` marker
         contributes it for every WITNESSED entity ``T:o`` (seed shapes ``r1 != p`` only:
         the marker already covers its own shape)."""
         out: set[tuple[str, str, str]] = set()
-        targets: list[tuple[str, str, str]] = []
-        if o_name != '*':
-            targets.append((o_type, o_name, relation))
-        for rn in self.idx._load_nodes(rev_ids).values():
+        members = [(t, n, r) for r, t, n in targets if n != '*']
+        for rn in reaching:
             if rn.wildcard == '' and rn.predicate != '...':
-                targets.append((rn.type, rn.name, rn.predicate))
-        for (t, n, r1) in targets:
+                members.append((rn.type, rn.name, rn.predicate))
+        for (t, n, r1) in members:
             for p in self._sub_index.get((t, r1), ()):
                 out.add((t, n, p))
         for (t, r1, variant) in sorted(markers):
@@ -1499,20 +1576,23 @@ class WildcardIndex:
                 out.update((t, n, p) for p in subs)
         return out
 
-    def _untainted_reverse_userset_keys(self, relation: str, o_type: str,
-                                        o_name: str) -> set[tuple[str, str, str]]:
-        """Every userset member (as a key) of an untainted ``(o_type, o_name, relation)``,
+    def _untainted_reverse_userset_keys(self, targets: list[tuple[str, str, str]]
+                                        ) -> set[tuple[str, str, str]]:
+        """Every userset member (as a key) of these untainted ``(relation, type, name)``,
         leaf families included, under the self-relation (TK144): the ordinary reverse
         closure plus ``_self_reverse_extra``. A candidate source for the derived case."""
-        tmp = LookupResult()
-        self._collect_reverse(self._get_concrete(relation, o_type, o_name), tmp)
-        if (o_type, relation) in self.schema_info.object_wildcard_shapes:
-            self._collect_reverse(self._w_node(o_type, relation, 'all', create=False), tmp)
-        out = {(n.type, n.name, n.predicate)
-               for n in self.idx._load_nodes(tmp.node_ids).values()
-               if n.wildcard == '' and n.predicate != '...'}
-        out |= self._self_reverse_extra(relation, o_type, o_name, tmp.node_ids, tmp.markers)
-        return out
+        reached = self.idx.usersets_reaching(self.idx.resolve_node_ids(
+            [(r, t, n, '') for r, t, n in targets]
+            + [(r, t, '*', 'all') for r, t, _n in targets
+               if (t, r) in self.schema_info.object_wildcard_shapes]).values())
+        if self._reach is not None:
+            for object_id, nodes in reached.items():
+                self._reach['to', object_id] = set(nodes)
+        found = [n for nodes in reached.values() for n in nodes.values()
+                 if (n.type, n.predicate) not in self.schema_info.leaf_families]
+        return ({(n.type, n.name, n.predicate) for n in found if n.wildcard == ''}
+                | self._self_reverse_extra(targets, found, {
+                    (n.type, n.predicate, n.wildcard) for n in found if n.wildcard != ''}))
 
     def _derived_reverse_candidates(self, relation: str, o_type: str,
                                     o_name: str, _seen: set | None = None
@@ -1534,9 +1614,10 @@ class WildcardIndex:
         plan = proc.compiled.plans[(o_type, relation)]
         tainted = proc.compiled.tainted
         out: set[tuple[str, str, str]] = {(o_type, o_name, relation)}
+        plain: list[tuple[str, str, str]] = []
         for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
             if spec.kind == 'closure':
-                out |= self._untainted_reverse_userset_keys(spec.predicate, o_type, o_name)
+                plain.append((spec.predicate, o_type, o_name))
             elif spec.kind == 'derived-computed':
                 out |= self._derived_reverse_candidates(spec.predicate, o_type, o_name, seen)
             elif spec.kind == 'derived-userset':
@@ -1552,8 +1633,8 @@ class WildcardIndex:
                     if (pt, target) in tainted:
                         out |= self._derived_reverse_candidates(target, pt, pn, seen)
                     elif (pt, target) in self._seed_index:
-                        out |= self._untainted_reverse_userset_keys(target, pt, pn)
-        return out
+                        plain.append((target, pt, pn))
+        return out | self._untainted_reverse_userset_keys(plain)
 
     def _self_reverse_derived(self, relation: str, o_type: str, o_name: str,
                               result: LookupResult) -> None:
@@ -1801,7 +1882,10 @@ class WildcardIndex:
     def _collect_reachable(self, node: Node | None, result: LookupResult) -> None:
         if node is None:
             return
-        self._classify_ids(self.idx.lookup_reachable(persisted_id(node)), result)
+        reachable = self.idx.lookup_reachable(persisted_id(node))
+        if self._reach is not None:
+            self._reach['from', persisted_id(node)] = reachable
+        self._classify_ids(reachable, result)
 
     def _collect_reverse(self, node: Node | None, result: LookupResult) -> None:
         if node is None:
