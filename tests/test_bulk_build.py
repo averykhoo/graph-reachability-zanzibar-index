@@ -267,6 +267,10 @@ def _demorgan1_tuples(nattrs=3, ndocs=2) -> list[tuple]:
 #      `DeltaProcessor._stored_tupleset_subjects` alone, each gave (literal)
 #      `AssertionError: [rc2_star_tupleset] snapshot_rows differ`, `1 failed`.
 #
+#      (`bulk_backfill.py` and the crossable loop of `bulk_build.py` were replaced by
+#      `closure_stream.py` on 2026-12-25, TK-28; the corpora stay, and that module's own
+#      sabotages are in `tests/test_tk28_streaming_build.py`.)
+#
 #      ⚠ WHY IT HAD TO BE ADDED. This gate was MEASURED BLIND to exactly this direction
 #      before the corpus existed. One-sided sabotage S1 (restore `w2 == ''` in
 #      `bulk_backfill._stored_tupleset_subjects` and drop the star arms, i.e. fix only
@@ -333,7 +337,8 @@ def _rc2_star_tupleset_grid() -> list[tuple]:
 #  (g) OBJECT-WILDCARD GRANT CARRIED BY A STAR TUPLESET INTO A TTU -- the `owc_star_ttu`
 #      corpus, added 2026-09-16 to close `P22`. It exists for ONE reason: it is the first
 #      corpus in this module whose `schema_info.crossable_shapes` is NON-EMPTY, i.e. the
-#      first that reaches the I14 crossable-middle loop in `src/zanzibar/graphindex/bulk_build.py`.
+#      first that needs crossable middles (I14): today
+#      `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._find_bridged_nodes`.
 #
 #      ⚠ WHY IT HAD TO BE ADDED -- A GREEN SABOTAGE THAT STAYED GREEN FOR TEN DAYS.
 #      `P22` (filed 2026-09-06b by the `P17` sweep) deleted that loop OUTRIGHT and every
@@ -623,7 +628,7 @@ def _assert_r4bf_features(name: str, compiled, nodes: dict, edges: dict,
         #
         #     `folder:f1` is named by an `editor` tuple ONLY -- it never holds a `viewer`
         #     triple -- so its `viewer` middle and the two bridges around it can be
-        #     created by nothing but `bulk_build.py`'s crossable-shape loop (the
+        #     created by nothing but the builder's crossable-shape loop (the
         #     `WildcardIndex._ensure_entity_middles` mirror). DERIVED, not guessed: the
         #     three keys below are the literal shipped state on this corpus, 2026-09-16.
         w_all = ('viewer', 'folder', '*', 'all')

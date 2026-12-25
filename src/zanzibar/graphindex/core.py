@@ -1,3 +1,5 @@
+import io
+import itertools
 import logging
 import os
 import threading
@@ -6,10 +8,10 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
-from typing import Final, NoReturn, Protocol, cast
+from typing import Any, Final, NoReturn, Protocol, cast
 from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, event, func, insert,
                         literal, literal_column, select as sa_select, tuple_, update)
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
@@ -398,6 +400,106 @@ def analyze_table(session: Session, table: str) -> None:
     the table gets a warning from the server, not an error."""
     if not is_sqlite(session):
         session.connection().exec_driver_sql(f'ANALYZE {table}')
+
+
+#: Rows per statement of a bulk load.
+BULK_ROWS = 20_000
+
+
+def reserve_node_ids(session: Session, count: int) -> list[tuple[int, int]]:
+    """``count`` ids for new rows of ``zanzibar_node``, as ascending runs ``(first, last)``.
+
+    They come from where the table takes its own, so no id is handed out twice: not to another
+    store of the database, not to a writer beside this one, not after a rebuild deleted the
+    rows, not after a rollback on PostgreSQL. (A rollback on SQLite takes the ids back, together
+    with everything that could have shown them to anybody.)
+
+    On SQLite the caller must hold the write lock and insert the rows in this transaction: the
+    insert is what moves the table's counter. On PostgreSQL others draw from the same sequence
+    meanwhile, which only cuts a run in two."""
+    # TK154 (``Node``) is the promise this keeps for a build that chooses its ids itself.
+    if count <= 0:
+        return []
+    conn = session.connection()
+    if is_sqlite(session):
+        last = conn.exec_driver_sql('select coalesce(max(id), 0) from zanzibar_node').scalar_one()
+        # The counter's table is there once any table has AUTOINCREMENT. A file whose
+        # ``zanzibar_node`` is older than that has only the highest id, for inserts too.
+        if conn.exec_driver_sql("select 1 from sqlite_master where name = 'sqlite_sequence'").first():
+            last = max(last, conn.exec_driver_sql(
+                "select coalesce(max(seq), 0) from sqlite_sequence where name = 'zanzibar_node'"
+            ).scalar_one())
+        return [(last + 1, last + count)]
+    runs: list[tuple[int, int]] = []
+    for start in range(0, count, BULK_ROWS):
+        drawn = conn.exec_driver_sql(
+            "select nextval(pg_get_serial_sequence('zanzibar_node', 'id')) "
+            f'from generate_series(1, {min(BULK_ROWS, count - start)})').scalars()
+        for v in sorted(drawn):
+            if runs and runs[-1][1] + 1 == v:
+                runs[-1] = (runs[-1][0], v)
+            else:
+                runs.append((v, v))
+    return runs
+
+
+def load_rows(session: Session, table: Any, columns: tuple[str, ...],
+              rows: Iterable[tuple]) -> int:
+    """Append many rows to ``table`` inside the session's own transaction; how many.
+
+    The fastest way each database offers through the connection the session already has: ``COPY
+    FROM STDIN`` on PostgreSQL with psycopg2, ``executemany`` on SQLite, and one ``INSERT`` of
+    many rows for any other PostgreSQL driver. ``rows`` may be a generator: ``BULK_ROWS`` of them
+    are held at a time. A driver's error comes out as SQLAlchemy's, as from any statement.
+
+    The session's listeners see none of this. A caller that writes nodes or edges tells the
+    paranoia guard itself (``invariants.py::note_bulk_load``)."""
+    conn = session.connection()
+    names = ', '.join(columns)
+    done = 0
+    if is_sqlite(session):
+        insert_one = (f"insert into {table.name} ({names}) "
+                      f"values ({', '.join('?' * len(columns))})")
+        for chunk in itertools.batched(rows, BULK_ROWS, strict=False):
+            conn.exec_driver_sql(insert_one, list(chunk))
+            done += len(chunk)
+        return done
+    cursor = conn.connection.cursor()
+    try:
+        copy = _copy_of(cursor)
+        for chunk in itertools.batched(rows, BULK_ROWS, strict=False):
+            if copy is None:
+                conn.execute(insert(table), [dict(zip(columns, r, strict=True)) for r in chunk])
+            else:
+                command = f'copy {table.name} ({names}) from stdin'
+                try:
+                    copy(command, io.StringIO(''.join(map(_copy_line, chunk))))
+                except Exception as exc:
+                    error = conn.dialect.loaded_dbapi.Error
+                    if not isinstance(exc, error):
+                        raise
+                    raise DBAPIError.instance(command, None, exc, error,
+                                              dialect=conn.dialect) from exc
+            done += len(chunk)
+    finally:
+        cursor.close()
+    return done
+
+
+def _copy_of(cursor) -> Any:
+    """The driver's own ``COPY`` call: psycopg2 has it, others do not."""
+    return getattr(cursor, 'copy_expert', None)
+
+
+_COPY_ESCAPES = str.maketrans({'\\': r'\\', '\t': r'\t', '\n': r'\n', '\r': r'\r'})
+
+
+def _copy_line(row: tuple) -> str:
+    """One row in ``COPY``'s text format."""
+    return '\t'.join([
+        value.translate(_COPY_ESCAPES) if type(value) is str
+        else ('t' if value else 'f') if type(value) is bool
+        else r'\N' if value is None else str(value) for value in row]) + '\n'
 
 
 def side_engine(session: Session) -> Engine | None:

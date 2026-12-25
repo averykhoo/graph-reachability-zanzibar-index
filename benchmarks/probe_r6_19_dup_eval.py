@@ -1,4 +1,7 @@
-"""R6-19 step (1): instrument the duplicate-evaluation rate (2026-09-22b).
+"""HISTORICAL since 2026-12-25 (TK-28): it measures `bulk_backfill.py`, which is gone. To run it,
+check out a0832ad.
+
+R6-19 step (1): instrument the duplicate-evaluation rate (2026-09-22b).
 
 The row's own decision rule: "instrument the duplicate-evaluation rate -- if it
 is near zero on real corpora the item is finished, DECLINED". Its trap adds the

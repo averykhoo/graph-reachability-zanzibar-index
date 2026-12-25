@@ -126,8 +126,8 @@ def graphindex_drive(schema_text: str, tuples, object_wildcards=()):
 def bulk_build_drive(schema_text: str, tuples, object_wildcards=()):
     """Build the real graph index OFFLINE from a tuple snapshot, via
     `store.build_index(bulk=True)` — the production bootstrap path
-    (`src/zanzibar/graphindex/bulk_build.py`: one in-memory pass, closed-form path counts,
-    in-memory boolean backfill, bulk INSERTs) — instead of growing it one logged
+    (`src/zanzibar/graphindex/bulk_build.py`: the closure object by object, as sets, then
+    the final rows) — instead of growing it one logged
     write + cascade at a time as `graphindex_drive` does.
 
     Board row `P17`: the Lean headline theorems quantify over indexes grown from

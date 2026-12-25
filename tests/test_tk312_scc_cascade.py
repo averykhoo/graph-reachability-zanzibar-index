@@ -47,7 +47,8 @@ from __future__ import annotations
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
-from zanzibar.graphindex.invariants import InvariantViolation
+from zanzibar.graphindex.invariants import InvariantViolation, snapshot_rows
+from zanzibar.graphindex.models import IndexStore
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
 from zanzibar.store import Store, TupleSource, build_index, save_schema
@@ -530,16 +531,21 @@ def _built(schema, tuples, **kw):
     return session, build_index(session, 'src', index_store_id='idx', **kw)
 
 
-def test_build_index_falls_back_to_incremental_on_a_recursive_schema():
+def test_build_index_builds_a_recursive_schema_in_bulk():
+    """TK-312 built it tuple by tuple instead; TK-28 (2026-12-25) builds it in bulk. The answers
+    are the oracle's, and the rows those of the other constructor."""
     tuples = [T('alice', 'ok', 'a'), T('alice', 'ok', 'b'), PARENT('a', 'b'), PARENT('b', 'a'),
               T('alice', 'entry', 'a')]
-    _, report = _built(PAGE_SCHEMA, tuples)                    # bulk=True is the default
-    assert report.constructor == 'incremental'
+    session, report = _built(PAGE_SCHEMA, tuples)              # bulk=True is the default
+    assert report.constructor == 'bulk'
     proc = DeltaProcessor(report.widx, report.ruleset.compiled)
     want = _oracle(PAGE_SCHEMA, tuples, 'view', 'ab')
     got = {(u, p): proc.derived_check('page', 'view', p, ('...', 'user', u))
            for u in USERS for p in 'ab'}
     assert got == want and got[('alice', 'b')]
+    other = build_index(session, 'src', index_store_id='idx2', bulk=False)
+    assert other.constructor == 'incremental'
+    assert snapshot_rows(session, 'idx') == snapshot_rows(session, 'idx2')
 
 
 def test_build_index_stays_bulk_on_a_plain_boolean_schema():
@@ -555,31 +561,27 @@ type page
     assert report.constructor == 'bulk'
 
 
-def test_bulk_build_refuses_a_recursive_schema_called_directly():
-    """TK-312 verifier fix 1: ``bulk_build`` itself refuses (``_materialise``'s fallback is not the only guard).
+def test_bulk_build_itself_takes_a_recursive_schema(monkeypatch):
+    """Until TK-28 ``bulk_build`` refused it, because its one pass in dependency order would have
+    left members out of a data cycle. Now it repeats the cycle until nothing changes.
 
-    SABOTAGE (2026-12-08, claude-sonnet-5-5): the ``if compiled is not None and compiled.sccs: raise``
-    condition in ``zanzibar.graphindex.bulk_build.bulk_build`` changed to
-    ``compiled.sccs and False`` -> this test is RED:
-    ``Failed: DID NOT RAISE <class 'ValueError'>`` (the bulk build then runs to the end on the
-    recursive schema). Control: the plain boolean schema below builds in bulk, unrefused."""
+    SABOTAGE, kept: after one round only, ``alice`` does not get to page ``c``."""
     from zanzibar.graphindex.bulk_build import bulk_build
-    tuples = [T('alice', 'ok', 'a'), PARENT('a', 'b'), PARENT('b', 'a'), T('alice', 'entry', 'a')]
-    session, report = _built(PAGE_SCHEMA, tuples)
-    with pytest.raises(ValueError, match='recursive derived SCC'):
+    from zanzibar.graphindex.closure_stream import ClosureBuilder
+    tuples = [*(T('alice', 'ok', p) for p in 'abc'), PARENT('c', 'a'), PARENT('b', 'c'),
+              PARENT('a', 'b'), T('alice', 'entry', 'c')]
+    session, report = _built(PAGE_SCHEMA, tuples, bulk=False)
+
+    def rows():
+        session.add(IndexStore(id='idx2'))
+        session.flush()
         bulk_build(session, 'src', 'idx2', report.ruleset, report.widx.schema_info)
-    session.rollback()
-    plain = '''
-type user
-type page
-  relations
-    define entry: [user]
-    define ok: [user]
-    define view: entry and ok
-'''
-    session, report = _built(plain, [T('alice', 'ok', 'a'), T('alice', 'entry', 'a')])
-    bulk_build(session, 'src', 'idx2', report.ruleset, report.widx.schema_info)
-    session.rollback()
+        got = snapshot_rows(session, 'idx2')
+        session.rollback()
+        return got
+    assert rows() == snapshot_rows(session, 'idx')
+    monkeypatch.setattr(ClosureBuilder, '_told', lambda self, readers: [])
+    assert rows() != snapshot_rows(session, 'idx')
 
 
 # --------------------------------------------------------------------------- #

@@ -157,9 +157,12 @@ does not maintain a graph index.
    refused with :py:exc:`~zanzibar.WriteLockUnsafe` before anything is written. Writers of
    the store wait until the build is done.
 
-   ``bulk=True`` (the default) builds the index state in one in-memory pass and writes it
-   with bulk inserts. ``bulk=False`` replays the tuples one at a time through the
-   incremental write path. The resulting index is the same either way.
+   ``bulk=True`` (the default) works the whole index out first and then writes it, on
+   PostgreSQL with ``COPY``. It takes every schema the graph index supports. Its memory grows
+   with the number of tuples and names, not with the size of the index, but it needs room for a
+   temporary file (Python's ``tempfile`` picks the place; it is deleted when the build ends).
+   ``bulk=False`` replays the tuples one at a time through the incremental write path. The
+   resulting index is the same either way.
 
    Returns a :py:class:`BuildReport`.
 ```

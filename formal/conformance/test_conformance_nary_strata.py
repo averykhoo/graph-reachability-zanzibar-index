@@ -969,9 +969,10 @@ def test_schemas_carries_a_derived_userset_subject():
           2026-09-21;
       (b) some such subject object appears as the OBJECT of no stored tuple, so it is
           interned during the bulk LOAD purely because it is a stored subject and has
-          no positive-leaf state. That is the only shape under which the leading `rel`
-          term of `src/zanzibar/graphindex/bulk_backfill.py::_BulkBackfill._live_keys_of` enumerates a
-          name nothing else does (`TK92`, `tests/test_reg_tk92_bulk_rel_term.py`).
+          no positive-leaf state. That is the only shape under which the public family
+          itself names an object nothing else does: the leading `rel` term of
+          `src/zanzibar/graphindex/processor.py::DeltaProcessor._live_keys_of`, and until 2026-12-25 of
+          the bulk build's copy of it; the bulk build now goes through every object (`TK92`, `tests/test_reg_tk92_bulk_rel_term.py`).
 
     Claim (b) is the load-bearing half. Without it the corpus RUNS the line and learns
     nothing from it, which is the state all 26 pre-existing corpora were in -- measured
@@ -1078,7 +1079,7 @@ def test_schemas_carries_a_derived_userset_subject():
     assert stateless_anywhere, (
         f"[{sorted(found)}] every derived-userset subject object also carries state of "
         f"its own ({sorted({sn for subs in found.values() for (_st, sn, _sp) in subs})}) "
-        f"-- the bulk mirror's leading `rel` term is REACHED but never exclusive, so "
+        f"-- a builder that skips an object without tuples of its own would pass, so "
         f"this corpus does not discriminate it (TK92). Add a subject object with no "
         f"tuples of its own.")
 

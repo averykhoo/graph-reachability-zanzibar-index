@@ -236,7 +236,7 @@ Module map and pointers: `docs/architecture/overview.md`.
   (the delta processor: reconcile + per-stratum cascade over the outbox), `outbox.py`
   (`DeltaOutbox`; write paths return None, deltas are rows), `invariants.py` (I1–I12
   checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (`Edge.derived`,
-  `Residue`). Offline bulk bootstrap for `build_index`: `bulk_build.py` + `bulk_backfill.py`.
+  `Residue`). Offline bulk bootstrap for `build_index`: `closure_stream.py` + `bulk_build.py`.
 - **`src/zanzibar/setengine/`** — the set engine. Stores only raw tuples (`RelationTuple`),
   builds no closure, computes memberships on the fly with bitmap algebra, and **supports
   `and` / `but not`**. `setops.py` is the pluggable `SetOps` seam (`RoaringSets` default /

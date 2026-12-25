@@ -527,8 +527,10 @@ def target_cascade(scale, incr):
 # ---------------------------------------------------------------------------
 
 def target_bulk(scale):
-    """R6-13/14/15 live in `src/zanzibar/graphindex/bulk_build.py` + `bulk_backfill.py`, which are
-    reached ONLY through `store.build_index(..., bulk=True)`.
+    """The bulk build (`src/zanzibar/graphindex/bulk_build.py`), reached ONLY through
+    `store.build_index(..., bulk=True)`. R6-13/14/15 were about functions of the builder that
+    TK-28 replaced on 2026-12-25 (`docs/perf-round6-audit-2026-08.md` has their numbers), so this
+    target prints the profile and gives no verdict.
 
     ⚠ `benchmarks._harness.build_graph` does NOT reach them — it replays every routed
     triple through the incremental `widx.add_tuple` and bootstraps derived state with
@@ -537,8 +539,7 @@ def target_bulk(scale):
     error this file's `cascade` target already made once). So this target seeds a
     RelationTuple store exactly as `bulk_scale_bench` does and drives the real bulk path.
     """
-    _banner(f'bulk — demorgans_law_2 via build_index(bulk=True), scale={scale}   '
-            f'[R6-13, R6-14, R6-15]')
+    _banner(f'bulk — demorgans_law_2 via build_index(bulk=True), scale={scale}')
     spec = sb.WORKLOADS['demorgans']
     tuples = list(spec['gen'](scale))
 
@@ -553,44 +554,15 @@ def target_bulk(scale):
     print(f'  dataset: {len(tuples):,} raw tuples -> {nrows:,} deduped RelationTuple rows')
 
     def work():
-        _cur, widx, _rs = build_index(session, 'src', index_store_id='idx', bulk=True)
-        return widx, nrows
+        return build_index(session, 'src', index_store_id='idx', bulk=True)
 
-    (widx, ntup), stats, table = _profile(work)
+    report, stats, table = _profile(work)
     rows = _rows(stats)
     wall = max(ct for (_n, _t, ct) in rows.values()) if rows else 0.0
 
-    inst_n, inst_t, inst_c = _find(rows, func='_instances_of_type', file_frag='src/zanzibar/graphindex/bulk_backfill.py')
-    sts_n, sts_t, sts_c = _find(rows, func='_stored_tupleset_subjects', file_frag='src/zanzibar/graphindex/bulk_backfill.py')
-    rse_n, rse_t, rse_c = _find(rows, func='_reconcile_subject_edge', file_frag='src/zanzibar/graphindex/bulk_backfill.py')
-    bf_n, bf_t, bf_c = _find(rows, func='backfill', file_frag='src/zanzibar/graphindex/processor.py')
-    topo_n, topo_t, topo_c = _find(rows, func='_topo_order', file_frag='src/zanzibar/graphindex/bulk_build.py')
-
-    print(f'\n  wall (profiled)       : {wall:.2f} s')
-    print(f'  backfill              : {bf_n:,} calls, {bf_c:.2f} s cum  ({_pct(bf_c, wall)})')
-    print(f'  bulk _instances_of_type: {inst_n:,} calls, {inst_c:.2f} s cum  ({_pct(inst_c, wall)})  <- R6-13')
-    print(f'  bulk _stored_tupleset : {sts_n:,} calls, {sts_c:.2f} s cum  ({_pct(sts_c, wall)})  <- R6-14')
-    print(f'  _reconcile_subject_edge: {rse_n:,} calls, {rse_c:.2f} s cum  ({_pct(rse_c, wall)})  (context)')
-    print(f'  bulk _topo_order      : {topo_n:,} calls, {topo_c:.3f} s cum  ({_pct(topo_c, wall)})  <- R6-15')
+    print(f'\n  wall (profiled)       : {wall:.2f} s, constructor {report.constructor}')
     print('\n' + table)
-
-    _verdict('R6-13',
-             'bulk backfill full-scans the node set per check_fn evaluation',
-             f'{inst_n:,} calls, {_pct(inst_c, wall)} of the build'
-             + ('  (the bulk path RAN — bulk_backfill dominates the profile — but this '
-                'function was never reached on this workload; it is the bulk twin of '
-                'R6-3 and needs the same star/wildcard shapes to fire)' if inst_n == 0 else ''),
-             None if inst_n == 0 else inst_c / wall > 0.10)
-    _verdict('R6-14',
-             'stored tupleset/userset parent enumerations re-sorted and re-built per evaluation',
-             f'{sts_n:,} calls, {_pct(sts_c, wall)} of a bulk build',
-             sts_c / wall > 0.10 if wall else None)
-    _verdict('R6-15',
-             'Kahn topo sort re-sorts the whole frontier after every emitted node',
-             f'{topo_n:,} call(s), {_pct(topo_c, wall)} of the build — this share IS the '
-             f'entire ceiling of the fix',
-             None if topo_n == 0 else topo_c / wall > 0.05)
-    return {'wall': wall, 'bulk_inst': inst_n, 'topo': topo_n}
+    return {'wall': wall}
 
 
 # ---------------------------------------------------------------------------

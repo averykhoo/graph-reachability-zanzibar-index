@@ -76,8 +76,8 @@ print(store.check("user:u1", "viewer", "doc:handbook"))  # -> True
 print(store.check("user:u2", "viewer", "doc:handbook"))  # -> False
 ```
 
-`report.constructor` names the build that ran: `"bulk"` (the default, one in-memory pass
-and bulk inserts) or `"incremental"` (with `bulk=False`, the tuples replayed one at a
+`report.constructor` names the build that ran: `"bulk"` (the default: the whole index is
+worked out first, then written) or `"incremental"` (with `bulk=False`, the tuples replayed one at a
 time). The two produce the same index. `Store.adopt` also takes `sync`, `paranoia` and
 `ops`, and passes them to the `Store` it opens.
 

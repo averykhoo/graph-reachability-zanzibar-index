@@ -1410,8 +1410,8 @@ def test_cascade_replay_from_zero(ast, data):
     live_session.close()
 
 
-# REGRESSION PIN (2026-07-17): the promote-on-record fix (processor _reconcile step 2d +
-# bulk_backfill mirror) makes the implicit flag state-functional, so live cascade and bulk
+# REGRESSION PIN (2026-07-17): the promote-on-record fix (processor _reconcile step 2d,
+# and the bulk build) makes the implicit flag state-functional, so live cascade and bulk
 # replay now converge exactly. Was a strict xfail (deviations 2026-07-17 sub-entry); flipped
 # when the fix landed.
 def test_pderived_userset_self_ref_cascade_replay_drift():

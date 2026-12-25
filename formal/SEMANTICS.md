@@ -935,11 +935,11 @@ What the plan proposed and was **NOT built** (`FINAL_REVIEW.md` §1/§4):
   rejection-outcome comparison; what is exercised is zcli's own refusal
   surface (admission rc 2, not-drained rc 3, unknown-mode rc 4, `"ops"`-in-spec rc 5)
   plus the repo-wide validity parity of the existing test matrix.
-- **No Lean model of the bulk build / bulk backfill constructor**
-  (`src/zanzibar/graphindex/bulk_build.py` + `src/zanzibar/graphindex/bulk_backfill.py`), which is the DEFAULT
+- **No Lean model of the bulk build constructor**
+  (`src/zanzibar/graphindex/closure_stream.py` + `src/zanzibar/graphindex/bulk_build.py`), which is the DEFAULT
   `build_index` path (`bulk=True`) and an entirely separate constructor of index state
   from the incremental write path the `ReachedBy` chain models. Its only net is a
-  Python-vs-Python differential identity gate (`tests/test_bulk_build.py`).
+  Python-vs-Python differential identity gate (`tests/test_tk28_streaming_build.py`, `tests/test_bulk_build.py`).
   `FINAL_REVIEW.md` §3 item 6; `CORRESPONDENCE.md` §7/§8.1.
 - **No model of the concurrency / multi-instance layer** — `_lock_store`,
   `TupleSource._lock_source`, the writer lock ordering, `catch_up_evaluator` /

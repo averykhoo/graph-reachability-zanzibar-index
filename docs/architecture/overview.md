@@ -79,9 +79,9 @@ src/zanzibar/graphindex/
   outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
   invariants.py          I1-I13 checker, paranoia mode, delta-scoped verifier
   models.py              Store / Node / Edge(.derived) / Residue / DeltaOutbox
-  bulk_build.py          P13/N18 bulk closure builder for build_index (offline
-                         bootstrap fast path): direct in-memory closure construction
-  bulk_backfill.py       R4-BF in-memory Phase-D boolean backfill used by bulk_build
+  closure_stream.py      ClosureBuilder: the whole closure from the tuples, object by
+                         object, with set operations (no SQL)
+  bulk_build.py          build_index's bulk path: feeds ClosureBuilder and writes the rows
   multiset.py            MultiSet (Counter refusing negative counts), from legacy v1
 src/zanzibar/setengine/
   engine.py              SetEngine: interner (ref-counted, recycled int32 ids),
