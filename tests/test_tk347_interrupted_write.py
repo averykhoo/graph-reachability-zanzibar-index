@@ -974,7 +974,7 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
     assert len(marked) == STATEMENTS[world.engine.dialect.name]
 
 
-STATEMENTS = {'sqlite': 29, 'postgresql': 27}
+STATEMENTS = {'sqlite': 29, 'postgresql': 26}
 
 
 def test_every_public_store_method_settles_first():
