@@ -11,3 +11,6 @@ FROZEN 2026-12-25 (session 2026-12-23a): raw output after the independent check'
 - `real.log`: real writes with one statement per cleared bit; `real2.log`: with them batched, the figures of section 13.
 - `checks-j2.log`, `checks-c2.log`: a check on today's rows and on the sets in one PostgreSQL store. A first run of these two was lost to a clash with another run on the same database.
 - `q*.sh`: how the runs were chained; they carry scratch paths of the machine.
+
+> Added 2026-12-25: `real.log` and `real2.log` hold every write in BOTH settings, `"full_page_writes": "on"` and `"off"`. Section 13 first gave only OFF. ON (PostgreSQL's default) has 6 writes of 10
+> over 3 times today's log bytes, OFF has 2. The third round, with the group lookup's raw log and the upgrade from published stores, is in `../third/`.

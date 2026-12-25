@@ -11,9 +11,11 @@
 Nodes, residues, residue references and entity numbers stay in the library's own tables. A pair is in both reach tables or in
 neither; a row that would hold nothing is deleted. A node id is never given to a second name, in any store of the database (``Ids``);
 the reads that name ids in a later statement rest on that. Everything runs on the caller's connection, in the caller's transaction.
+The form also needs one index on a table that published stores already have, which ``create_all`` never adds: ``STAR_INDEX_SQL``.
+``build`` and ``open_sets`` refuse without it (``require_star_index``).
 """
 from __future__ import annotations
-import inspect, io, json, struct, tempfile, textwrap, zlib
+import inspect, io, json, re, struct, tempfile, textwrap, zlib
 from array import array
 from bisect import bisect_right
 from collections import defaultdict
@@ -131,7 +133,8 @@ def dec_in(b) -> InRow:
 
 
 # ---- tables ---------------------------------------------------------------------------------------------------------
-def create(cur, pg):
+def create(cur, pg, index=True):
+    """The four tables; and the index, unless this is an upgrade, where it is a step of its own."""
     blob = 'bytea' if pg else 'blob'; tail = '' if pg else ' without rowid'; i = 'bigint' if pg else 'integer'
     cur.execute(f'create table zanzibar_reach_out(subject_id {i} not null, chunk integer not null, body {blob} not null, primary key(subject_id, chunk)){tail}')
     cur.execute(f'create table zanzibar_reach_in(object_id {i} not null, chunk integer not null, body {blob} not null, primary key(object_id, chunk)){tail}')
@@ -139,8 +142,42 @@ def create(cur, pg):
                 f'body {blob} not null, primary key(store_id, chunk, type, predicate)){tail}')
     cur.execute(f'create table zanzibar_reach_where(subject_id {i} not null, type varchar not null, predicate varchar not null, block integer not null, '
                 f'chunks {i} not null, primary key(subject_id, type, predicate, block)){tail}')
-    cur.execute("create index ix_zanzibar_residue_star on zanzibar_residue(store_id, relation, object_node_id) where stars<>'[]'")
+    if index: cur.execute(STAR_INDEX_SQL['sqlite'])                  # inside a transaction, so without ``concurrently``
 TABLES = ('zanzibar_reach_out', 'zanzibar_reach_in', 'zanzibar_reach_family', 'zanzibar_reach_where')
+
+
+# ---- the index on a table that is already there -----------------------------------------------------------------------
+STAR_INDEX = 'ix_zanzibar_residue_star'
+_ON = f"index if not exists {STAR_INDEX} on zanzibar_residue (store_id, relation, object_node_id) where stars <> '[]'"
+#: The upgrade step, word for word. On PostgreSQL outside a transaction: it does not stop writers. Both can be run again.
+STAR_INDEX_SQL = {'sqlite': 'create ' + _ON, 'postgresql': _ON.replace('index', 'create index concurrently', 1)}
+
+
+class IndexNotCreated(RuntimeError):
+    """The new form is refused: a lookup of a boolean relation would read every residue of the relation. Answers would be right."""
+
+
+def star_index_fault(cur, pg):
+    """None, or what is wrong. ``if not exists`` looks at the name alone, so the definition is checked too; and on PostgreSQL a
+    ``concurrently`` that was broken off leaves an index of the right name that no query may use."""
+    squeeze = lambda x: re.sub(r'::text|[()\s"]', '', x or '').lower(); want = "stars<>'[]'"
+    if pg:
+        cur.execute("select i.indisvalid and i.indisready,array(select pg_get_indexdef(i.indexrelid,k,true) from generate_series(1,i.indnatts) k order by k),pg_get_expr(i.indpred,i.indrelid),m.amname "
+                    "from pg_index i join pg_class c on c.oid=i.indexrelid join pg_am m on m.oid=c.relam where i.indrelid=to_regclass('zanzibar_residue') and c.relname=%s", (STAR_INDEX,))
+        x = cur.fetchone()
+        if x is None: return 'is missing'
+        if not x[0]: return 'was not finished (invalid)'
+        return None if [squeeze(c) for c in x[1]] == ['store_id', 'relation', 'object_node_id'] and squeeze(x[2]) == want and x[3] == 'btree' else 'has another definition'
+    cur.execute("select sql from sqlite_master where type='index' and tbl_name='zanzibar_residue' and name=?", (STAR_INDEX,)); x = cur.fetchone()
+    if x is None: return 'is missing'
+    return None if squeeze(x[0]) == 'createindex' + STAR_INDEX + 'onzanzibar_residuestore_id,relation,object_node_idwhere' + want else 'has another definition'
+
+
+def require_star_index(cur, pg):
+    fault = star_index_fault(cur, pg)
+    if fault:
+        how = STAR_INDEX_SQL['postgresql' if pg else 'sqlite']; gone = '' if fault == 'is missing' else f"drop index {'concurrently ' if pg else ''}{STAR_INDEX}; "
+        raise IndexNotCreated(f"index {STAR_INDEX} on zanzibar_residue {fault}, and create_all does not mend that. Run{', outside a transaction' if pg else ''}: {gone}{how}")
 
 
 class Writer:
@@ -372,6 +409,7 @@ class SetSink:
 def build(cur, pg, store_id, ruleset, rows, edges=False, progress=None):
     """Write the whole index of ``rows`` (six-part facts, in log order) through ``cur``. The caller commits."""
     from benchmarks.closure_stream import Builder
+    require_star_index(cur, pg)
     s = SetSink(Writer(cur, pg), store_id, edges); b = Builder(ruleset, ruleset.schema_info, s, progress=progress); s.builder = b
     b.build(rows)
     if s.low is None: s.finish(b)
@@ -648,6 +686,7 @@ class SetProcessor(_proc.DeltaProcessor):
 
 
 def open_sets(session, store_id, ruleset):
+    con = session.connection(); require_star_index(con.connection.cursor(), con.dialect.name == 'postgresql')
     w = SetIndex(SetReachability(session, store_id=store_id), ruleset.schema_info); w.idx.leaf = ruleset.schema_info.leaf_families
     if ruleset.compiled and ruleset.compiled.plans: SetProcessor(w, ruleset.compiled)
     return w

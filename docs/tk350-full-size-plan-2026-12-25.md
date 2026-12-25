@@ -10,6 +10,11 @@
 > reports on the fastest write path (algorithm, compiled schema, profile; scratch notes of this session). **The plan `docs/tk349-fastest-glue-plan-2026-12-25.md` did not exist
 > when this was written**, so section 4's seam is stated here for it to take or correct.
 
+> **Correction 2026-12-25 (d), after a second independent check (section 15):** (1) **The upgrade steps were wrong.** The form needs an index on `zanzibar_residue`, a table every published database already has,
+> and `create_all` never adds an index to such a table. A store moved by the old steps gave right answers, but its lookups of boolean relations cost with the site. Section 7 now gives the statement for each
+> database, and building or opening the new form is refused without the index. (2) **Kill rule 2 is red for SIX writes of ten with full page writes on, PostgreSQL's default** (worst 24 times), and for two with them
+> off. Only the second figure was given. Section 13 has both. (3) The group lookup's raw log is now in the evidence folder.
+
 > **Correction 2026-12-25 (c), after an independent check of the prototype (section 14):** two parts of the design were wrong and are changed in place below.
 > (1) **Node ids.** The builder numbered nodes from 1 on every build: a second store in the database failed, and a rebuilt store gave old ids to new names, which could show a caller a wrong
 > name. It now takes ids from the database's own sequence, never twice (section 6). Without that, step 1 and the upgrade by `rebuild_index` were not safe to build. (2) **A lookup of one relation
@@ -64,7 +69,7 @@ CPU and about 20 on the server (RUN), as fast as today's 35 and far under the 53
 
 ## 3. The form, and why this one
 
-Five tables (the plan first had three; the prototype added `family` and `where`), no foreign keys (two foreign key checks and three indexes cost today's rows 16.6 microseconds per pair on PostgreSQL, READ), wide integer keys:
+Five tables (the plan first had three; the prototype added `family` and `where`) and one index on the existing `zanzibar_residue` (section 7, step 2), no foreign keys (two foreign key checks and three indexes cost today's rows 16.6 microseconds per pair on PostgreSQL, READ), wide integer keys:
 
 - `zanzibar_reach_out(subject_id, chunk, body)`, key (subject_id, chunk): everything the subject reaches among object ids `chunk * 4096` to `chunk * 4096 + 4095`.
 - `zanzibar_reach_in(object_id, chunk, body)`, key (object_id, chunk): every subject that reaches the object, in pieces of 65,536 subject ids.
@@ -129,6 +134,7 @@ Today's whole-store audit cannot run at that size at all.
 - **SQLite:** a writer that read before another writer committed fails with a busy error instead of overwriting (as today); a reader's transaction sees one moment.
 - **Bloat:** a row rewritten on PostgreSQL leaves a dead version until autovacuum; not measured here (kill rule 3).
 - **Full page writes:** the first change to a page after a checkpoint logs the whole page. That is the 9 to 110 MB above, and it is why rows per write is the number to keep down.
+  They are ON by default, so a log figure with them off leaves out what a default server logs, and one taken with them on right after a checkpoint is the worst case. Every comparison of writes gives both.
 
 ## 6. The builder
 
@@ -147,11 +153,34 @@ built in pieces of 65,536 ids without a sort. It hands over one object at a time
 
 ## 7. Published 0.1.x stores
 
-1. Upgrade the library, run `SQLModel.metadata.create_all(engine)` once (five new tables, one new index). An existing store has no form row, so it stays in today's rows and nothing else changes.
-2. To move a store: `rebuild_index` with the new form, from the tuples, in one transaction, node ids from the sequence (section 6), so that an answer a caller still holds finds no name instead of a
+**Corrected 2026-12-25 (d):** step 1 said that `create_all` adds "five new tables, one new index". It adds the tables only.
+
+1. Upgrade the library and run `SQLModel.metadata.create_all(engine)` once, after `import zanzibar.store`. It creates the missing tables: the five of the new form, and for a database from 0.1.3 or older those that 0.1.4 added (`CHANGELOG.md`, "Upgrading", 4).
+   It changes no table that is there. An existing store has no form row, so it stays in today's rows, needs no index, and nothing else changes.
+2. **Only if a store in this database will use the new form: add the index by hand, once per database.** (A database whose tables were all made by the new library has it: there `create_all` makes the table and the index together.)
+
+   SQLite:
+
+   ```sql
+   create index if not exists ix_zanzibar_residue_star on zanzibar_residue (store_id, relation, object_node_id) where stars <> '[]';
+   ```
+
+   PostgreSQL, as a statement by itself, NOT inside a transaction:
+
+   ```sql
+   create index concurrently if not exists ix_zanzibar_residue_star on zanzibar_residue (store_id, relation, object_node_id) where stars <> '[]';
+   ```
+
+   - On PostgreSQL this does not block writers, but it waits for transactions that are already open. **If it is broken off, an index of that name stays behind that no query uses, and running the statement again skips it.**
+     Run `drop index concurrently ix_zanzibar_residue_star;` first, then the statement again.
+   - On SQLite other writers wait while it runs. 3,000,000 made-up residues (open Jira has 2,581,154), one in 50 with a star, with nobody else in the database: 0.15 s on SQLite, 0.42 s on PostgreSQL, under 2 MB of index (RUN, `third/cost.log`).
+   - The library older than the index goes on working beside it: 0.1.3 wrote to a store in the upgraded database and its answers were right (RUN, section 15).
+   - **The library refuses to build or open a store in the new form when the index is missing, unfinished, or has another definition**, and the message holds the statement to run. A refused build changes nothing.
+     A store in today's rows never asks. The build does not create the index itself: inside its long transaction that would stop the writers of every store in the database.
+3. To move a store: `rebuild_index` with the new form, from the tuples, in one transaction, node ids from the sequence (section 6), so that an answer a caller still holds finds no name instead of a
    wrong one; replicas see the `SNAPSHOT` row the outbox already writes.
-3. **The trap:** a process still on 0.1.x that opens a store in the new form finds no edge rows. Its reads deny everything, which is safe; its WRITES would add rows nobody reads.
-   So a last 0.1.x release must learn to refuse a store that has a form row, and the steps must say: every process on that release first, then build.
+4. **The trap:** a process still on 0.1.x that opens a store in the new form finds no edge rows. Its reads deny everything, which is safe; its WRITES would add rows nobody reads.
+   So a last 0.1.x release must learn to refuse a store that has a form row, and the steps must say: every process on that release first, then build (before step 3).
 
 ## 8. Lean
 
@@ -179,9 +208,9 @@ What does move the model is the write path (`TK-349`), on its own plan.
 | 0 | **Prototype, outside the package** (`benchmarks/`, one test file): random histories of 60 writes through the SHIPPED index, each write's net changes with counts mirrored by `apply` onto the two tables; all pairs and counts compared in both directions after every write; SQLite and PostgreSQL; two connections writing one store; log bytes and CPU of the four real writes of `wt/col` section 3 | S, 400 lines | nothing | breaks: count lost on repack, one table not written, chunk off by one at a boundary, row not deleted when empty, the store lock removed (the two-writer test must go red) |
 | 1 | Streaming builder into today's tables, replacing both bulk modules, **with node ids from the sequence** | M | nothing | a second store in one database; a rebuild from other facts gives no old id to a new name; two builders and a writer of a third store at once (PostgreSQL leg); row identity with the shipped builders on the corpora of `tests/test_bulk_build.py` and random stores; the page graphs that need 6 or 7 rounds (the ordinary generator misses a fixpoint cut short, READ); its seven breaks |
 | 2 | The seam: every statement on pairs behind one interface, rows only, no change in behaviour or in statement counts | M to L | `TK-349` steps 3a, 4 and 3b merged (same files) | the statement pins stay equal; no new test |
-| 3 | The five tables, the form row, reads on the new form (check, both lookups, the processor's reads), the builder's second sink, the invariant checks of section 4 | L | 1, 2 | the validation matrix and the lookup oracle on both forms; breaks of row 0 again inside the package |
+| 3 | The five tables, the form row, **the residue index declared on the model, and the refusal to build or open the new form without it**, reads on the new form (check, both lookups, the processor's reads), the builder's second sink, the invariant checks of section 4 | L | 1, 2 | the validation matrix and the lookup oracle on both forms; the index missing, unfinished and wrongly defined, on both databases; breaks of row 0 again inside the package |
 | 4 | Writes and removals on the new form through `apply`; `ParanoiaGuard` told the pairs | L | 2, 3 | the stateful hypothesis machine on both forms; the PostgreSQL leg; fuzz workflow dispatched on the branch |
-| 5 | Full-size runs of all three engines on both sites and the team tenant, recorded; the refusal in a last 0.1.x release; the written upgrade steps | M | 4 | oracle samples at full size with enough ALLOW answers (11 of 1,290 Confluence samples were, READ) |
+| 5 | Full-size runs of all three engines on both sites and the team tenant, recorded; the refusal in a last 0.1.x release; the written upgrade steps, with the index statement | M | 4 | **the steps of section 7 run on databases made by the published wheels, and the result compared with a fresh database, table by table** (`closure_sets_check upgrade` does it now); oracle samples at full size with enough ALLOW answers (11 of 1,290 Confluence samples were, READ) |
 | 6 | Set engine lookups from the roaring evaluator over memory | M | nothing | lookup oracle; sampled against the set engine's check |
 | 7 | Lookups for a userset as the subject ("what can `group:x#member` see") by set operations over the stored rows, on both forms | M | 3 | the lookup oracle; today one check per object and boolean relation (section 14) |
 | later | nodes numbered by (relation, object number); widening node ids; each distinct audience stored once (`TK-352`) | L each | a measured need | |
@@ -192,7 +221,7 @@ Expected on PostgreSQL after row 5: open and scoped Jira about 8 GB each, team t
 load; a check of 2 statements and well under 1 ms; a new issue about 1,000 changed rows on top of what the write path costs by itself.
 
 1. **Row 0 finds a wrong pair or count that follows from the form** (not from a slip in the prototype): stop, and fall back to sorted blocks with changes (`wt/col`), which has a passing history test.
-2. **A real write costs more than 3 times today's rows in log bytes or CPU** with one object's nodes together: use a table of changes for the per-subject side only.
+2. **A real write costs more than 3 times today's rows in log bytes or CPU** (log bytes with full page writes on AND off; the first wording did not say which) with one object's nodes together: use a table of changes for the per-subject side only.
 3. **Dead row versions:** if 200 writes without a vacuum more than double the two tables on PostgreSQL, the same fallback.
 4. **A check over 1 ms of CPU** on either database once seeds and stars are in: stop (it is 0.03 ms now for one probe).
 5. **Row 2 changes statement counts or needs the processor rewritten:** the seam is in the wrong place; settle it with the write path's plan before row 3.
@@ -211,7 +240,7 @@ load; a check of 2 statements and well under 1 ms; a new issue about 1,000 chang
 ## 13. Results of the prototype (row 0), 2026-12-25
 
 **RUN** unless labelled. **All figures of this section except the team tenant's are of the code after section 14's fixes** (the first version's are in this file's history at `62dec85`). Code: `benchmarks/closure_stream.py` (builder), `closure_sets.py` (tables, reads, `apply`), `closure_sets_check.py`, `closure_sets_scale.py`, `closure_sets_writes.py`.
-Raw output: `docs/evidence/tk350-full-size-prototype-2026-12-25/`, the second version's in its folder `second/`. Nothing in `src/` or `tests/` changed. The reads run the shipped code of `wildcard.py` and `processor.py` with only the statements on pairs replaced.
+Raw output: `docs/evidence/tk350-full-size-prototype-2026-12-25/`, the second version's in its folder `second/`, the corrections of section 15 in `third/`. Nothing in `src/` or `tests/` changed. The reads run the shipped code of `wildcard.py` and `processor.py` with only the statements on pairs replaced.
 
 **Answer: go.** All of Jira (4,527,357,990 pairs) and all of Confluence (87,406,978) were built, asked and written to on SQLite and on PostgreSQL, and no answer differed.
 Two kill rules went red as worded (2 and 4). This plan goes on in spite of both, for the reasons given below, which is PROVISIONAL: the owner has not ruled on either. **The store is ready before the write path is:**
@@ -270,31 +299,37 @@ The id break was green at first: the check put the unbroken function back before
 - The per-subject table with one object's nodes together is 1.31 GB on PostgreSQL; section 3 expected about 1.3.
 - A check takes 3.7 statements on Jira and 4.6 on Confluence (name lookups and residue reads included), the same at f=0.1 and at full size.
 
-**Writes.** Real shipped writes on a small Jira with 1,000 people, PostgreSQL, their net change put on today's rows and on the sets, full page writes off (log bytes, today and sets):
+**Writes.** Real shipped writes on a small Jira with 1,000 people, PostgreSQL, their net change put on today's rows and on the sets. Log bytes, today and sets; **bold: over 3 times**:
 
-| write | pairs | done | undone |
-|---|---|---|---|
-| new issue: its project (it also opens a chunk: the dear case) | 4,980 | 1,682,496 and 1,143,032 | 287,944 and 800,048 |
-| new issue: its reporter | 7 | 2,528 and 3,880 | 7,744 and 1,872 |
-| new issue: its assignee | 6 | 2,192 and 3,120 | 6,912 and 1,568 |
-| a person joins a group | 310 | 105,000 and 135,264 | 25,640 and **139,192** |
-| a group loses its role | 54 | 3,064 and **11,944** | 18,032 and 10,656 |
+| write | pairs | full page writes OFF: done | OFF: undone | ON, right after a checkpoint: done | ON: undone |
+|---|---|---|---|---|---|
+| new issue: its project (it also opens a chunk: the dear case) | 4,980 | 1,682,496 and 1,143,032 | 287,944 and 800,048 | 6,902,856 and 3,514,440 | 587,800 and **2,868,216** (4.9) |
+| new issue: its reporter | 7 | 2,528 and 3,880 | 7,744 and 1,872 | 20,040 and **79,120** (3.9) | 4,480 and **43,208** (9.6) |
+| new issue: its assignee | 6 | 2,192 and 3,120 | 6,912 and 1,568 | 51,192 and 59,656 | 4,424 and **32,928** (7.4) |
+| a person joins a group | 310 | 105,000 and 135,264 | 25,640 and **139,192** (5.4) | 855,064 and 288,744 | 39,936 and **307,552** (7.7) |
+| a group loses its role | 54 | 3,064 and **11,944** (3.9) | 18,032 and 10,656 | 6,360 and **153,272** (24.1) | 196,720 and 252,112 |
+| **all ten together** | | 2,141,552 and 2,250,576: 1.05 times | | 8,668,872 and 7,599,248: 0.88 times | |
+| **writes over 3 times** | | **2 of 10** | | **6 of 10** | |
 
-All ten writes together: 2.14 MB on today's rows and 2.25 MB on the sets, 196 and 220 ms of CPU (client and server), 24 to 47 ms of client CPU for the issue's project on either side. The first version logged 0.26 times today's bytes on
+ON is PostgreSQL's default. Each of its figures was taken right after a checkpoint, which is the worst case: every page touched is then logged whole once. A server under steady load lies between the two (REASONED).
+Why the sets lose there: taking pairs away marks a few pages in today's rows, while the sets change a few rows in each of several tables, and each page touched is 8 KB of log.
+
+All ten writes together cost 196 and 220 ms of CPU (client and server) with full page writes off, 157 and 210 with them on; the issue's project 24 to 47 ms of client CPU on either side (off). The first version logged (off) 0.26 times today's bytes on
 the same ten: its new issue did not open a chunk (217,864 bytes) and it had no `zanzibar_reach_where`. One issue in about 195 opens a chunk; the average is in the next line.
 
-- **A new issue at full size** (4,911 to 6,127 pairs, 21 or 22 nodes): 1,016 subject rows, 8 statements, 24 ms of client CPU and 18 on the server, 474 KB of log on average over 200 of them
+- **A new issue at full size** (4,911 to 6,127 pairs, 21 or 22 nodes): 1,016 subject rows, 8 statements, 24 ms of client CPU and 18 on the server, 474 KB of log on average over 200 of them (full page writes ON, no checkpoint forced)
   (first version: 27, 17 and 430 KB in the same test). It also writes 44 rows of `zanzibar_reach_where` on average: 2,600 to 4,000 for the one issue in about 195 that opens a chunk, 3 to 5 for the others.
   Every relation of it was then checked against the roaring engine for the people concerned, before and after taking it away: 0 of 5,580 different, nothing left behind.
-- **A person who joins a group costs one row per object the group opens**, as today. On full Jira the median group reaches 19,117 nodes (0.6 CPU s, 29 MB of log) and the largest 253,512 (5.6 CPU s, 339 MB).
+- **A person who joins a group costs one row per object the group opens**, as today. On full Jira the median group reaches 19,117 nodes (0.6 CPU s, 29 MB of log, full page writes ON) and the largest 253,512 (5.6 CPU s, 339 MB, ON).
   That is a lower bound: it counts what the group's userset reaches, and on the small store the person's real change was 2.7 times that (1,462 against 542). No form with a row per object avoids this.
+- **These two in both settings** were run at one tenth of Jira, a checkpoint first (RUN, `third/fpw.log`; not at full size): 200 new issues 483 KB each ON and 350 KB OFF; the median group (1,427 nodes) 2.0 and 0.29 MB, the largest (32,295) 40.6 and 6.4 MB.
 
 ### The kill rules
 
 | rule | result |
 |---|---|
 | 1. a wrong pair or count | **not triggered** |
-| 2. a real write over 3 times today's log or CPU | **Red for two writes of ten, in log bytes:** a person leaving a group (5.4 times today's bytes) and a group losing its role (3.9 times, 12 KB against 3 KB; new with `zanzibar_reach_where`, 1.8 times before). There and back they cost 2.1 and 1.1 times, all ten writes together 1.05 times in log and 1.12 in CPU. In CPU one write is over 3 times by itself, a person joining a group: 1 to 2 ms today and 5 to 8 on the sets, too small to weigh. Today's deletes also leave index work to vacuum that this does not count. The remedy named in the rule would not help: the bytes of the first are in the per-object table |
+| 2. a real write over 3 times today's log or CPU | **Red in log bytes, in both settings. Full page writes ON (PostgreSQL's default), right after a checkpoint: 6 writes of 10 over 3 times**, the worst 24 times (a group losing its role, 153 KB against 6), then 9.6, 7.7, 7.4, 4.9 and 3.9; all ten together **0.88 times**. **OFF: 2 of 10**, a person leaving a group (5.4 times) and a group losing its role (3.9 times, 12 KB against 3 KB; new with `zanzibar_reach_where`, 1.8 times before); all ten together **1.05 times**. There and back, ON and OFF: the reporter 5.0 and 0.6 times, the role 2.0 and 1.1, the assignee 1.7 and 0.5, the issue's project 0.85 and 0.99, the group's member 0.67 and 2.1. CPU, all ten: 1.34 times ON and 1.12 OFF. **Going on is a PROVISIONAL call; the owner decides.** The case for it: the writes far over are small ones (at most 0.31 MB of log, except the undoing of an issue that opened a chunk, 2.9 MB), and the ten together cost about what they cost today. In CPU one write is over 3 times by itself, a person joining a group: 1 to 2 ms today and 5 to 8 on the sets, too small to weigh. Today's deletes also leave index work to vacuum that this does not count. The remedy named in the rule would not help: the bytes of the first are in the per-object table |
 | 3. 200 writes without a vacuum double the tables | **Not at full size:** 200 new issues grew the two large tables by 0.02 MB of 1,309 and 0.13 MB of 2,558, the two small ones by nothing. On the smallest store the subject table went from 0.27 to 1.41 MB (twice, both versions), and in the first version with an unrelated transaction held open from 0.9 to 16.2 MB: the usual PostgreSQL warning about long transactions, for the upgrade notes |
 | 4. a check over 1 ms of CPU | **Red as worded on PostgreSQL, and it stays red** (1.5 to 1.6 ms Jira, 1.4 to 2.3 Confluence, client and server), green on SQLite. **Going on is a PROVISIONAL call; the owner decides.** The case for it: the owner wrote "about 1 ms is fine" and that it may be slower than today, and this is not slower than today: the same shipped code on one PostgreSQL store takes 0.77 + 0.25 ms on today's rows and 0.61 + 0.20 on the sets (Jira at f=0.003), 2.02 + 0.68 and 1.50 + 0.55 (Confluence at f=0.05); before, only stores of f=0.00005 and 0.001 had been compared. At full size today's rows cannot be built, so there the comparison is REASONED. The count of statements is the same at every size (3.7 and 4.6), and the one on pairs is 0.03 to 0.05 ms of the total. The rest is the shipped read path: names to ids, residues, one round trip each. Getting it under 1 ms means fewer statements there, a separate job on either form |
 | 5. the seam needs the processor rewritten | **not tested:** row 2 does |
@@ -305,7 +340,7 @@ the same ten: its new issue did not open a chunk (217,864 bytes) and it had no `
 1. **Counts live only in the per-object rows.** A change of count that adds or removes no pair touches one table, and two copies cannot disagree.
 2. **`zanzibar_reach_family`** and **`zanzibar_reach_where`**: which ids of a chunk are nodes of one relation, and which chunks hold any for a person. Without the first, a lookup of one relation names everything the person reaches;
    without the second it still reads and decodes all of it. 128,944 and 806,179 rows, 29 and 116 MB for Jira on PostgreSQL.
-3. **A partial index on residues that hold a star**, `(store_id, relation, object_node_id) where stars <> '[]'`. Without it the cost of a lookup grows with the store: every issue and page has a residue.
+3. **A partial index on residues that hold a star**, `(store_id, relation, object_node_id) where stars <> '[]'`, which a published database gets only by its own statement (section 7). Without it the cost of a lookup grows with the store: every issue and page has a residue.
 4. **Probes are single-key selects joined by `union all`.** The form `(subject_id, chunk) in (values ...)` changed its plan on SQLite once statistics existed and read all of the subject's rows.
 5. **The builder numbers nodes when it writes them**, one object's nodes together. Dense: 21,055,304 nodes, highest id 21,055,338 in an empty database. The ids come from the database's sequence.
 6. **A dense answer (over 5,000 names and a third of the relation) is named by one scan of the relation.** The relation's size is counted no further than three times the answers, so this stays bounded by them.
@@ -318,8 +353,8 @@ the same ten: its new issue did not open a chunk (217,864 bytes) and it had no `
 | 0 prototype | **done** | above |
 | 1 streaming builder into today's tables | **go now, with node ids from the sequence** (the first version said go without it: wrong) | pairs, counts, the derived mark, nodes, residues and residue references equal to the shipped index on every store compared, entity numbers too where the shipped builder was the bulk one (otherwise it numbers names as they arrive); a second store and a rebuild in one database; under 900 MB. On PostgreSQL, rows that point at nodes must wait until the nodes are written (foreign keys) |
 | 2 the seam | **go**, after the `TK-349` steps it names | the statements on pairs were the only thing replaced in the read path; the write side of the seam was exercised only from outside |
-| 3 the new form: tables, reads, builder, audits | **go**, after 1 and 2 | full-size reads on both databases. Five tables with the form row, and one index. A person's lookup follows its answers; a userset's does not (row 7) |
-| 4 writes on the new form | **go, but only on top of `TK-349`** | `apply` is right and cheap for an issue. Decide there whether a big group's change is applied at once (seconds, hundreds of MB of log) or refused by the existing fan-out limit |
+| 3 the new form: tables, reads, builder, audits | **go**, after 1 and 2 | full-size reads on both databases. Five tables with the form row, and one index on an existing table, refused when missing (section 7). A person's lookup follows its answers; a userset's does not (row 7) |
+| 4 writes on the new form | **go, but only on top of `TK-349`** | `apply` is right, and cheap for an issue in CPU; in log bytes single small writes cost up to 24 times today's right after a checkpoint (rule 2). Decide there whether a big group's change is applied at once (seconds, hundreds of MB of log) or refused by the existing fan-out limit |
 | 5 full-size runs, refusal, upgrade steps | **go**, after 4 | budget 10 GB of disk for Jira on PostgreSQL and 15 CPU minutes |
 | 6 set engine lookups over memory | **no evidence here** | not touched |
 | 7 lookups for a userset | **go, needed before the claim "every lookup is answer-sized"** | section 14 |
@@ -355,7 +390,7 @@ An agent that did not write the prototype checked it (its notes are scratch; its
 **What is still not answer-sized, measured and not hidden:**
 
 1. **A userset as the subject** ("what can `group:g0#member` see", as opposed to a person). The shipped code asks one check per object and boolean relation, whatever the storage: 8,026 checks for 1,000 issues,
-   16,026 for 2,000 (RUN, SQLite, 15 and 38 CPU s, 0 answers). At full size that is about 8 million checks, hours (REASONED). It is so on today's rows too. Build list row 7. A person's lookup does not go this way.
+   16,026 for 2,000 (RUN, SQLite, 15 and 38 CPU s, 0 answers; run again with the same counts, 17 and 36 CPU s, raw log `third/group.log`). At full size that is about 8 million checks, hours (REASONED). It is so on today's rows too. Build list row 7. A person's lookup does not go this way.
 2. **A relation granted to a star with exceptions** reads every residue with that star, also those that exclude the person (`level_blocked`: 26,940 answers of 30,036 such issues, 0.33 s at full size). With most people excluded, the cost would follow the residues, not the answers.
 3. "Who can see Y" reads Y's whole row, 15 to 340 bytes here, and at worst one bit per subject of the store.
 
@@ -367,3 +402,30 @@ An agent that did not write the prototype checked it (its notes are scratch; its
 - Two builds of one store at the same time were not tried: the store lock is the shipped builder's and stays.
 - Ids on PostgreSQL are 32-bit: about 100 full rebuilds of open Jira in one database, as section 6 says. The new numbering does not change that, except by the ids each build leaves unused.
 - CPU per check on Confluence through PostgreSQL varied from 1.06 to 1.69 ms client between runs, on a machine shared with other agents.
+
+## 15. The second independent check of 2026-12-25, and what it changed
+
+Another agent, on the code of `3e0d478`. It confirmed both fixes of section 14, found no wrong pair, count or answer in its own campaign (312 stores on SQLite and 11 on PostgreSQL, READ in its report), and found this:
+
+| finding | verdict | what changed |
+|---|---|---|
+| **The upgrade steps left out the index.** `create_all` adds no index to a table that exists, and nothing failed to show it: every run here used a fresh database, where the prototype made the index itself | **right** | the statement for each database in section 7; `closure_sets.py::require_star_index`, asked by `build` and `open_sets`; the check `closure_sets_check upgrade` |
+| Kill rule 2 was given with full page writes off only | **right** | both settings in the write table, the rule and its wording |
+| The 8,026 checks of a group's lookup had no raw log | **right**, it had not been kept | run again: 8,026 and 16,026, `third/group.log` |
+| Kill rule 4 stays red on PostgreSQL | agreed, it was disclosed | none; the owner's call |
+
+**What the missing index costs** (the checker's runs at f=0.1, READ in `third/recheck-star-*.log`): Confluence on SQLite, a relation nobody has: 0.06 ms with it and 10.9 without; `can_edit`, 633 answers: 2.7 and 11.9.
+It grows with the residues of the relation. On Jira at that size the difference is within the noise of the runs. Only cost was ever at stake: the condition is the same with and without it.
+
+**The upgrade, RUN on both databases from tables, stores and facts made by the published wheels 0.1.3, 0.1.0 and 0.1.2** (`third/upgrade.log`), two stores in one database:
+
+- After `create_all` the index is absent, and both build and open are refused, with the statement in the message and no row changed. The same with an index of that name but no condition, with its columns in another order,
+  on PostgreSQL after a statement that timed out behind an open write, and again after running it a second time, which skips the broken index.
+- After the statement (run twice, no harm) all 20 tables have the columns, indexes, unique constraints and foreign keys of a database made fresh. So no other index is missing.
+- `rebuild_index` then moves one store. Its pairs equal those of a build alone, 533 checks (180 yes) and both lookups equal the oracle, no old edge row is left, and the lookup's condition can use the index.
+- The other store stays in today's rows: the old library wrote two more facts to it, and this one answers 533 questions about it like the oracle. It still opens when the index is dropped; the moved one is then refused.
+
+**Four new breaks, all red:** build and open do not ask; only the name is looked at (each database); an unfinished index is accepted. The 15 older ones are red still and the unbroken code green (`third/sab.log`, `regress.log`).
+
+**Limits.** The refusal exists in the prototype; the library gets it with row 3. The tables of 0.0.x were not tried: they need a new database anyway (`CHANGELOG.md`). A very old open transaction, which makes the PostgreSQL statement wait, was tried only as far as the timeout above.
+The index is asked for when a store is opened, not at every read: dropping it under a running process costs time, never an answer.

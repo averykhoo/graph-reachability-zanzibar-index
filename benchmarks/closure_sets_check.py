@@ -4,6 +4,9 @@
     python -m benchmarks.closure_sets_check writes corpora|atlassian|rand|bsb|rec|sb FROM TO [DSN]
     python -m benchmarks.closure_sets_check race DSN
     python -m benchmarks.closure_sets_check numbers [DSN]         a second store in the database, a rebuild, builders beside writers
+    python -m benchmarks.closure_sets_check upgrade OLD|- [DSN]   a database made by the published library in folder OLD
+                                                                  (pip install --no-deps --target OLD zanzibar-index==0.1.3), moved to the
+                                                                  sets by the written steps; '-': tables of this checkout, for the breaks
     python -m benchmarks.closure_sets_check sabotage [DSN]
 
 reads: one store built by the shipped builder, one by the streaming builder into the sets; every node, count, residue and
@@ -358,6 +361,133 @@ def race(url, rounds=40, locked=True, quiet=False):
     en.dispose(); return {'locked': locked, 'transactions': 2 * rounds, 'pairs': len(model), 'wrong': lost, 'errors': errors}
 
 
+OLD_CODE = """
+import sys, json, zanzibar, zanzibar.store
+from sqlmodel import SQLModel, Session, create_engine
+from zanzibar.store import Store, save_schema, build_index
+url, what, tx, facts = json.load(sys.stdin); e = create_engine(url)
+if what == 'make': SQLModel.metadata.create_all(e)
+with Session(e) as s:
+    for sid in ('moves', 'stays') if what == 'make' else ('stays',):
+        if what == 'make': save_schema(s, sid, tx); s.commit(); build_index(s, sid); s.commit()
+        st = Store(s, sid)
+        for x in facts: st.add_tuple(*x)
+        s.commit()
+print(json.dumps([getattr(zanzibar, '__version__', '?'), zanzibar.__file__]))
+"""
+
+
+def upgrade(old=None, url=None):
+    """Plan section 7 on a database the published library made: create_all, the four tables, the index by its own statement, one store
+    rebuilt in the sets. Refused before the statement, after a statement broken off, with a wrong index of that name, and once it is dropped."""
+    import json, shutil, subprocess, tempfile, time
+    from sqlalchemy import Index, inspect
+    from zanzibar.graphindex.models import Residue
+    C.row_sizes(); C.Ids.draw = REAL_DRAW; bad = []; out = {}; tmp = tempfile.mkdtemp(); pg = bool(url); r = random.Random(5)
+    tx = ('model\n  schema 1.1\ntype user\ntype team\n  relations\n    define m: [user]\ntype doc\n  relations\n    define o: [user, user:*, team#m]\n    define b: [user, team#m]\n    define v: o but not b\n')
+    facts = [('...', 'user', f'u{i}', 'm', 'team', f't{i % 3}') for i in range(12)]
+    for i in range(40): facts += [('...', 'user', '*', 'o', 'doc', f'd{i}')] if i % 4 == 0 else [('m', 'team', f't{i % 3}', 'o', 'doc', f'd{i}')] if i % 4 == 1 else [('...', 'user', f'u{i % 12}', 'o', 'doc', f'd{i}')]; facts += [('...', 'user', f'u{r.randrange(12)}', 'b', 'doc', f'd{i}')] if i % 3 else []
+    ix = dict(sqlite_where=text("stars <> '[]'"), postgresql_where=text("stars <> '[]'"))
+    def base(tag):
+        if not pg: return create_engine(f'sqlite:///{tmp}/{tag}.db')
+        en = create_engine(url + tag)
+        with en.begin() as c:
+            for t in C.TABLES + ('proto_log', 'proto_nodes'): c.execute(text(f'drop table if exists {t} cascade'))
+        SQLModel.metadata.drop_all(en); return en
+    en = base('a'); target = url + 'a' if pg else str(en.url)
+    def old_library(what, facts):
+        q = subprocess.run([sys.executable, '-c', OLD_CODE], input=json.dumps([target, what, tx, facts]), capture_output=True, text=True, cwd=tmp, env={**os.environ, 'PYTHONPATH': os.path.abspath(old) if old else ROOT + '/src'})
+        if q.returncode: raise RuntimeError(q.stderr[-1500:])
+        v, f = json.loads(q.stdout.splitlines()[-1])
+        if old and not os.path.abspath(f).startswith(os.path.abspath(old) + os.sep): raise RuntimeError(f'not the published library: {f}')
+        return v
+    def run(q):                                                     # a step as an operator runs it: by itself, no transaction around it
+        with en.connect().execution_options(isolation_level='AUTOCOMMIT') as c: c.exec_driver_sql(q)
+    def cur_(fn):
+        con = en.raw_connection()
+        try: return fn(con.cursor())
+        finally: con.rollback(); con.close()
+    rows_of = lambda: cur_(lambda c: tuple((c.execute(f'select count(*) from {t}'), c.fetchone()[0])[1] for t in ('zanzibar_node', 'zanzibar_edge', 'zanzibar_residue') + C.TABLES))
+    rs = parse(tx, frozenset())
+    def move():
+        real = B._materialise
+        def mine(session, source, index, widx, ruleset, *, bulk, replaces):
+            con = session.connection(); cur = con.connection.cursor(); rows = [tuple(x) for x in session.execute(text(f'select subject_predicate,subject_type,subject_name,relation,object_type,object_name from {B.RelationTuple.__tablename__} where store_id=:s order by id'), {'s': source})]
+            x = C.Reach(con, index, rs.schema_info.leaf_families); widx.idx._lock_store(); x.clear(); B.restart_id_map(widx.idx); session.flush(); C.build(cur, pg, index, ruleset, rows); B.write_snapshot_marker(session, index); return 'bulk'
+        B._materialise = mine
+        try:
+            with Session(en) as s: B.rebuild_index(s, 'moves'); s.commit()
+        finally: B._materialise = real
+    def refused(when):
+        was = rows_of()
+        for what, fn in (('build', move), ('open', lambda: C.open_sets(Session(en), 'moves', rs))):
+            try: fn(); bad.append((when, what, 'was not refused'))
+            except C.IndexNotCreated as e:
+                if C.STAR_INDEX_SQL['postgresql' if pg else 'sqlite'] not in str(e): bad.append((when, what, 'the refusal does not give the statement'))
+        if rows_of() != was: bad.append((when, 'a refused build changed something', was, rows_of()))
+    def answers(sid, facts, w):
+        """Every check and both lookups of one store against the oracle."""
+        O = Oracle(tx, [OracleTuple(*x) for x in facts]); U = [f'u{i}' for i in range(12)] + ['ghost']; D = [f'd{i}' for i in range(40)] + ['new']; n = yes = 0
+        for u in U:
+            want = {d for d in D if O.check('...', 'user', u, 'v', 'doc', d)}; got = {d for d in D if w.check('...', 'user', u, 'v', 'doc', d)}; n += len(D); yes += len(want)
+            if got != want: bad.append((sid, 'check', u, sorted(got ^ want)))
+            if hasattr(w, '_forward_names') and w._forward_names('...', 'user', u, 'doc', 'v')[0] != want: bad.append((sid, 'what can X see', u))
+        if hasattr(w, '_reverse_names'):
+            for d in D:
+                got, everyone, exc = w._reverse_names('v', 'doc', d, 'user', '...')
+                if any((u in got or everyone and u not in exc) != O.check('...', 'user', u, 'v', 'doc', d) for u in U): bad.append((sid, 'who can see Y', d))
+        return n, yes
+    try:
+        out['tables made by'] = old_library('make', facts); out['on'] = 'pg' if pg else 'sqlite'
+        # step 1: create_all of a library that declares the index and has the new tables
+        declared = Index(C.STAR_INDEX, Residue.__table__.c.store_id, Residue.__table__.c.relation, Residue.__table__.c.object_node_id, **ix)
+        try:
+            SQLModel.metadata.create_all(en); has = lambda e: sorted(x['name'] for x in inspect(e).get_indexes('zanzibar_residue')); out['the index after create_all'] = C.STAR_INDEX in has(en)
+            fresh = base('b'); SQLModel.metadata.create_all(fresh); con = fresh.raw_connection()
+            if C.star_index_fault(con.cursor(), pg): bad.append(('a database made afresh by create_all is refused', C.star_index_fault(con.cursor(), pg)))
+            C.create(con.cursor(), pg, index=False); con.commit(); con.close()
+        finally: Residue.__table__.indexes.discard(declared)
+        con = en.raw_connection(); C.create(con.cursor(), pg, index=False); con.commit(); con.close()
+        if not out['the index after create_all']: refused('after create_all alone')
+        run(f'drop index if exists {C.STAR_INDEX}'); run(f'create index {C.STAR_INDEX} on zanzibar_residue (store_id, relation, object_node_id)'); refused('an index of that name on every residue'); run(f'drop index {C.STAR_INDEX}')
+        run(f"create index {C.STAR_INDEX} on zanzibar_residue (relation, store_id, object_node_id) where stars <> '[]'"); refused('its columns in another order'); run(f'drop index {C.STAR_INDEX}')
+        if pg:                                                      # a writer holds the table, the statement gives up: PostgreSQL keeps a broken index
+            hold = en.connect(); hold.exec_driver_sql("update zanzibar_residue set version=version where id=(select min(id) from zanzibar_residue)"); con = en.raw_connection(); con.driver_connection.autocommit = True; cur = con.cursor()
+            try: cur.execute("set statement_timeout='1500ms'"); cur.execute(C.STAR_INDEX_SQL['postgresql']); bad.append('the statement did not break off')
+            except Exception as e: out['broken off'] = type(e).__name__
+            finally: cur.execute('reset statement_timeout'); con.driver_connection.autocommit = False; con.close(); hold.rollback(); hold.close()
+            refused('a statement broken off'); run(C.STAR_INDEX_SQL['postgresql']); refused('and run again, which skips it'); run(f'drop index concurrently {C.STAR_INDEX}')
+        # step 2, the statement, twice
+        q = C.STAR_INDEX_SQL['postgresql' if pg else 'sqlite']; t = time.time(); run(q); run(q)
+        def shape(e):
+            i = inspect(e); d = {}
+            for t in sorted(i.get_table_names()):
+                if t.startswith('zanzibar_'): d[t] = ([(c['name'], str(c['type']), c['nullable']) for c in i.get_columns(t)], sorted((x['name'], tuple(x['column_names']), bool(x['unique'])) for x in i.get_indexes(t)), i.get_pk_constraint(t)['constrained_columns'],
+                                                  sorted((x['name'] or '', tuple(x['column_names'])) for x in i.get_unique_constraints(t)), sorted((tuple(x['constrained_columns']), x['referred_table']) for x in i.get_foreign_keys(t)))
+            return d
+        a, b = shape(en), shape(fresh); out['tables compared with a fresh database'] = len(b); diff = [t for t in a.keys() | b.keys() if a.get(t) != b.get(t)]
+        if diff: bad.append(('the upgraded database differs from a fresh one', [(t, a.get(t), b.get(t)) for t in diff][:2]))
+        # step 3, the move; the other store stays in today's rows
+        move()
+        with Session(en) as s:
+            w = C.open_sets(s, 'moves', rs); out['checks, yes'] = answers('moves', facts, w); left = w.idx.reach().q('select count(*) from zanzibar_edge where store_id=?', ('moves',))[0][0]
+            if left: bad.append(('edge rows left', left))
+            got, wrong = content(s, 'moves', rs.schema_info.leaf_families); alone = create_engine('sqlite://'); SQLModel.metadata.create_all(alone); build_sets(alone, tx, frozenset(), facts)
+            with Session(alone) as z:
+                if got != content(z, 'i', rs.schema_info.leaf_families)[0] or wrong: bad.append(('moves', 'differs from its build alone', wrong))
+            con = s.connection()                                    # and the lookup's own condition can use the index
+            if pg: con.exec_driver_sql('set local enable_seqscan=off')
+            plan = ' '.join(str(x) for x in con.exec_driver_sql(('explain ' if pg else 'explain query plan ') + "select x.neg from zanzibar_residue x where x.store_id='moves' and x.relation='v' and x.stars<>'[]'").all())
+            if C.STAR_INDEX not in plan: bad.append(('not used', plan))
+        more = [('...', 'user', 'u3', 'o', 'doc', 'new'), ('...', 'user', '*', 'o', 'doc', 'd2')]; more = [x for x in more if x not in facts]; old_library('add', more)       # the old library still writes the store that stayed
+        with Session(en) as s: out['the store that stayed, written by the old library'] = answers('stays', facts + more, Store(s, 'stays'))
+        run(f'drop index {C.STAR_INDEX}'); refused('the index dropped later')
+        with Session(en) as s: answers('stays', facts + more, Store(s, 'stays'))      # today's rows need no index
+        fresh.dispose()
+    finally: en.dispose(); shutil.rmtree(tmp)
+    out['wrong'] = bad; return out
+
+
 NUMBER = "c.execute(\"select seq from sqlite_sequence where name='zanzibar_node'\"); last = c.fetchone()[0]"
 def _swap(name, old, new):
     """Break one rule in closure_sets by its source text."""
@@ -381,6 +511,10 @@ BREAKS = [   # name, text, replacement, how it is looked for
     ('a chunk that lost its last answer stays in reach_where', "for f in L: D[(k[0]", "for f in L if D is up else (): D[(k[0]", 'writes'),
     ('the builder leaves a relation out of reach_where', "if e[3]: W[s][e[3]] |= here", "if e[3]: W[s][e[3][:1]] |= here", 'reads'),
     ('who can see Y forgets the star of the relation', "T.update([i for i, in r.q(\"select id from zanzibar_node where", "T.update([0 for i, in r.q(\"select id from zanzibar_node where", 'wide'),
+    ('build and open do not ask for the residue index', "    if fault:\n", "    if False:\n", 'upgrade'),
+    ('the refusal looks at the name of the index only', "else 'has another definition'\n    cur.execute", "else None\n    cur.execute", 'upgrade-pg'),
+    ('the same on SQLite', "+ want else 'has another definition'", "+ want else None", 'upgrade'),
+    ('an index that was not finished is accepted', "if not x[0]: return", "if False: return", 'upgrade-pg'),
     ('the builder forgets small audience differences', "for s in S ^ c.base[j][0]: c.xor[s] ^= bit", "pass", 'reads'),
     ('the builder drops the bridge count above 1', "if len(pl) > 1: ", "if False: ", 'reads'),
     ('a lookup ignores who is excluded', "if sub is None or sub not in json.loads(neg) or sub in json.loads(upos): names.add(name)", "names.add(name)", 'reads'),
@@ -421,18 +555,19 @@ def sabotage(url=None):
     import subprocess
     here = lambda *a: subprocess.run([sys.executable, '-m', 'benchmarks.closure_sets_check', *a], capture_output=True, text=True, cwd=ROOT)
     for k in [-1, *range(len(BREAKS))]:
-        r = here('broken', str(k)); print((['nothing broken'] + [b[0] for b in BREAKS])[k + 1], '->', (r.stdout.strip().splitlines() or [r.stderr[-300:]])[-1][:330], flush=True)
+        r = here('broken', str(k), *[url] * bool(url)); print((['nothing broken'] + [b[0] for b in BREAKS])[k + 1], '->', (r.stdout.strip().splitlines() or [r.stderr[-300:]])[-1][:330], flush=True)
     if url:
         for lk in (True, False): print('two writers, store lock', 'held' if lk else 'REMOVED', '->', race(url, locked=lk), flush=True)
 
 
-def broken(k):
+def broken(k, url=None):
     how = None
     if k >= 0: n, a, b, how = BREAKS[k]; _swap(n, a, b)
     out = []
-    for g, fn in (('numbers', numbers), ('wide', wide)):
+    if how == 'upgrade-pg' and not url: return print('needs a PostgreSQL server')
+    for g, fn in (('numbers', numbers), ('wide', wide), ('upgrade', upgrade), ('upgrade-pg', lambda: upgrade(None, url) if url else {'wrong': []})):
         if how in (None, g): x = fn()['wrong']; out.append((g, 'RED ' + str(x[:3])[:300] if x else 'green'))
-    if how in ('numbers', 'wide'): return print(out)
+    if how in ('numbers', 'wide', 'upgrade', 'upgrade-pg'): return print(out)
     if how in (None, 'edge'): x = edge(); out.append(('boundaries', 'RED ' + str(x[:4]) if x else 'green'))
     if how != 'edge':
         for what in ('reads', 'writes') if how is None else (how,):
@@ -450,8 +585,9 @@ if __name__ == '__main__':
         a, b = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (0, 1)
         c, st, _ = campaign(sys.argv[1], sys.argv[2], a, b, sys.argv[5] if len(sys.argv) > 5 else None, real=REAL); print(sys.argv[1:5], dict(c), dict(st), flush=True)
     elif sys.argv[1] == 'numbers': print(numbers(*sys.argv[2:]))
+    elif sys.argv[1] == 'upgrade': print(upgrade(None if sys.argv[2] == '-' else sys.argv[2], *sys.argv[3:]))
     elif sys.argv[1] == 'wide': print(wide())
     elif sys.argv[1] == 'race': print(race(sys.argv[2])); print(race(sys.argv[2], locked=False))
     elif sys.argv[1] == 'sabotage': sabotage(*sys.argv[2:])
-    elif sys.argv[1] == 'broken': broken(int(sys.argv[2]))
+    elif sys.argv[1] == 'broken': broken(int(sys.argv[2]), *sys.argv[3:])
     elif sys.argv[1] == 'edge': print(edge() or 'boundaries equal')
