@@ -29,6 +29,7 @@ from collections.abc import Collection, Iterable
 from contextlib import contextmanager
 from typing import NamedTuple, cast
 
+from sqlalchemy.orm.util import identity_key
 from sqlmodel import col, func, select
 
 from zanzibar._autoflush import own_autoflush
@@ -784,6 +785,23 @@ class DeltaProcessor:
         finally:
             self.widx.processor_writes = False
 
+    def _write_derived_people(self, people: list[Node], key: Key, add: bool) -> None:
+        """``_write_derived`` for several live subjects of one object, written together where
+        the edges allow it."""
+        object_type, rel, obj_name = key
+        together = False
+        if people and add:
+            self.idx.node(rel, object_type, obj_name, create_if_missing=True, implicit=False)
+            self.widx.processor_writes = True
+            try:
+                together = self.widx._add_people(people, rel, object_type, obj_name)
+            finally:
+                self.widx.processor_writes = False
+        if not together:
+            for n in people:
+                self._write_derived((n.predicate, n.type, n.name), object_type, rel, obj_name,
+                                    add=add)
+
     # ------------------------------------------------------------------ #
     # Reconciliation (§5.3 / §5.4) -- idempotent by construction
     # ------------------------------------------------------------------ #
@@ -1050,7 +1068,11 @@ class DeltaProcessor:
         # (4) the edge differences, over BARE-ENTITY subjects (userset subjects must never
         #     hold edges -- P4).
         for s, add in edges:
-            self._write_derived(s, object_type, rel, obj_name, add=add)
+            if ctx.subjects[s] is None:                         # it has no node yet
+                self._write_derived(s, object_type, rel, obj_name, add=add)
+        for add in (True, False):
+            self._write_derived_people([n for s, want in edges if want == add
+                                        and (n := ctx.subjects[s]) is not None], key, add)
 
         # (5) subject-node GC: ids dropped from neg/upos may have been interned
         #     solely to anchor a cross-object recording (from-chain usersets, X4a);
@@ -1317,7 +1339,14 @@ class DeltaProcessor:
         # object are found ONCE, in the second pass, with the UNION of its rows' subjects.
         # ⚠ Two passes, never one: fanning an object out at its first row would drop every
         # later row's subject.
-        node_by_id: dict[int, Node | None] = {}
+        #
+        # The subjects the session does not hold are read together: a new object reports one
+        # row for each of its people.
+        ids = {r.subject_node_id for r in rows}
+        held = self.session.identity_map
+        node_by_id: dict[int, Node | None] = dict.fromkeys(
+            i for i in ids if identity_key(Node, i) not in held)
+        node_by_id.update(self.idx._load_nodes(node_by_id))
 
         def get_by_id(nid: int) -> Node | None:
             if nid not in node_by_id:

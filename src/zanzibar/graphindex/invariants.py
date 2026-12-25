@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
@@ -1166,6 +1167,17 @@ def raise_post_commit_violation(session: Session) -> None:
         for more in pending[1:]:
             first.add_note(f'also: {more}')
         raise first
+
+
+def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, int]], *,
+                    was_present: bool) -> None:
+    """Tell the store's full-tier guard, if there is one, which ``(subject_id, object_id)``
+    pairs a Core statement just inserted or deleted, as a flush of ``Edge`` objects does by
+    itself: each of them then owes an outbox row."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
+        for pair in pairs:
+            guard.touched.setdefault(pair, was_present)
 
 
 class _violations_tagged:

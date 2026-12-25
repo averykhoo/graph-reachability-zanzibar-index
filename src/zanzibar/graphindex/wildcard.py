@@ -718,6 +718,35 @@ class WildcardIndex:
         finally:
             self.idx._writing_derived = False
 
+    def _add_people(self, people: list[Node], relation: str, o_type: str, o_name: str) -> bool:
+        """``add_tuple`` from each of ``people``, live and different nodes, to one object,
+        written together. False, and nothing done, when the premises do not hold: every subject
+        is a bare concrete that nothing reaches, and neither side's type has crossing middles
+        (``_ensure_entity_middles``). Add them one by one then."""
+        crossable = {t for t, _p in self.schema_info.crossable_shapes}
+        if o_type in crossable or any(n.wildcard != '' or n.predicate != '...'
+                                      or n.type in crossable for n in people):
+            return False
+        for n in people:
+            validate_write_identifiers(n.predicate, n.type, n.name, relation, o_type, o_name)
+        self._assert_derived_exclusivity(relation, o_type)
+        self.idx._lock_store()
+        ids = [persisted_id(n) for n in people]
+        if self.idx._any_reached(ids):
+            return False
+        derived = self._derived_write_ctx(relation, o_type)
+        _note_cascade_owed(self, 'add_tuple', derived_write=derived)
+        obj = self._resolve(relation, o_type, o_name, 'object', create=True)
+        # A bare concrete has no bridges, and ``_reject_star_self_edge`` /
+        # ``_reject_latent_star_cycle`` need a subject that is, or is reached by, a star.
+        self._ensure_bridges(obj)
+        self.idx._writing_derived = derived
+        try:
+            self.idx._add_edges_from_unreached(ids, persisted_id(obj))
+        finally:
+            self.idx._writing_derived = False
+        return True
+
     @own_autoflush(lambda self: self.idx.session)
     def remove_tuple(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                      relation: str, object_type: str, object_name: str) -> None:
