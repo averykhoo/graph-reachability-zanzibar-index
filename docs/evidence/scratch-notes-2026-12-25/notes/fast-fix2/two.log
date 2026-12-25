@@ -1,0 +1,4 @@
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN

@@ -1,0 +1,60 @@
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a person whose last pair is on the first page of a cycle: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    midway: RED   AttributeError: 'NoneType' object has no attribute 'id'
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+one person is excepted from a star that three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+three people are excepted from a star that one page reads: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    negignored: RED   3 stale ALLOW, 0 wrong deny of 40
+one person loses three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    losssign: RED   4 stale ALLOW, 0 wrong deny of 40
+    row_stale: RED   4 stale ALLOW, 0 wrong deny of 40
+one person gains three pages: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    side: RED   0 stale ALLOW, 4 wrong deny of 40
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 40
+a page with two parents: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    oneparent: RED   0 stale ALLOW, 1 wrong deny of 40
+two people leave what three pages read: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    mapname: RED   3 stale ALLOW, 0 wrong deny of 40
+an exception is all that changes: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobump: RED   1 stale ALLOW, 0 wrong deny of 40
+a person dies in one piece and is recorded in the next (bound 1): GREEN 0 stale ALLOW, 0 wrong deny of 40
+    nobarrier: RED   InvariantViolation: cascade failed to quiesce after 1 strata rounds; the settle pass CHANG
+an operand nobody declared: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    undeclared: RED   UndeclaredRead: page#final reads ('page', 'view') of p0: not looked up
+    undeclared,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+    unread: RED   UndeclaredRead: who reaches [7] was never read for node 4
+    unread,blind: RED   0 stale ALLOW, 1 wrong deny of 40
+an entry of the change tables is missing: RED   UndeclaredRead: page#final reads page#view, and no table hands a change of it on to page#final
+    notables: RED   1 stale ALLOW
+one person joins and leaves 60 documents, bound 5, sent by write: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by public: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+    spiltlost: RED   joins: 42 wrong deny; leaves: 42 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by two: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by outer: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+    spiltlost: RED   joins: 120 wrong deny; leaves: 116 stale ALLOW, of 120
+one person joins and leaves 60 documents, bound 5, sent by outer2: GREEN joins: 0 wrong deny; leaves: 0 stale ALLOW, of 120
+the real Store, the prototype installed, one person removed, bound 5: GREEN 0 stale ALLOW of 60
+    spiltlost: RED   42 stale ALLOW of 60
+a grant given and taken in one open call, a cascade after each: GREEN 0 stale ALLOW, 0 wrong deny
+    oldmemo: RED   2 stale ALLOW, 0 wrong deny

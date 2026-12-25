@@ -1,0 +1,56 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 4, in <module>
+    from cm import *
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/cm.py", line 6, in <module>
+    from sqlmodel import Session, SQLModel
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlmodel/__init__.py", line 121, in <module>
+    from .main import Field as Field
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlmodel/main.py", line 43, in <module>
+    from sqlalchemy.orm import (
+    ...<5 lines>...
+    )
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/__init__.py", line 21, in <module>
+    from . import mapper as mapperlib
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/mapper.py", line 52, in <module>
+    from . import loading
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/loading.py", line 42, in <module>
+    from .strategies import _SelectInLoader
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/strategies.py", line 30, in <module>
+    from . import query
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/query.py", line 165, in <module>
+    class Query(
+    ...<3266 lines>...
+            return context
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/query.py", line 1034, in Query
+    @_generative
+     ^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/base.py", line 300, in _generative
+    decorated = _generative(fn)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 357, in decorate
+    exec_code_in_env(
+    ~~~~~~~~~~~~~~~~^
+        code,
+        ^^^^^
+    ...<3 lines>...
+        f"{fn.__module__}.{fn.__qualname__}",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ),
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 453, in exec_code_in_env
+    code = compile(code, filename, "exec")
+KeyboardInterrupt
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 4, in <module>
+    from cm import *
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/cm.py", line 8, in <module>
+    from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/store/bitmap.py", line 47, in <module>
+    from zanzibar.bitmapengine import BitmapEngine, BitmapSchema, BitmapView, Header
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/bitmapengine/__init__.py", line 87, in <module>
+    from .engine import BitmapEngine, BitmapSchema, ObjectMembers
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/bitmapengine/engine.py", line 39, in <module>
+    from .objects import ObjectEvaluator
+KeyboardInterrupt
+exit bw -2
+exit rd -2
+/tmp own seed 1 BAD log 1640 reads 2975 facts 73854 sig 86 killed 4 {'bw AdmissionRejected': 186, 'bw int': 29, 'rb int': 10, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 30, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 7, 'rd int': 6}

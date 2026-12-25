@@ -1,0 +1,39 @@
+........................................................................ [  9%]
+........................................................................ [ 18%]
+........................................................................ [ 27%]
+................sssssssssssssssssssssssss............................... [ 36%]
+........................................................................ [ 45%]
+........................................................................ [ 54%]
+........................................................................ [ 63%]
+........................................................................ [ 72%]
+........................................................................ [ 81%]
+........................................................................ [ 90%]
+.................................F...................................... [ 99%]
+...                                                                      [100%]
+=================================== FAILURES ===================================
+_________ test_every_entry_point_is_decorated_or_listed_with_a_reason __________
+
+    def test_every_entry_point_is_decorated_or_listed_with_a_reason():
+        found = {}
+        decorated = set()
+        for where, name, fn in _entry_points():
+            if _decorated(fn):
+                decorated.add(f'{where}.{name}')
+            else:
+                found.setdefault(where, set()).add(name)
+        listed = {where: {n for names in why.values() for n in names.split()}
+                  for where, why in UNDECORATED.items()}
+>       assert found == listed
+E       AssertionError: assert {'_interrupt....stores'}, ...} == {'_interrupt'...e', ...}, ...}
+E         
+E         Omitting 16 identical items, use -vv to show
+E         Differing items:
+E         {'graphindex.core': {'analyze_table', 'assert_write_lock_effective', 'is_read_only', 'is_sqlite', 'load_rows', 'probe_store_write_lock', ...}} != {'graphindex.core': {'analyze_table', 'assert_write_lock_effective', 'is_read_only', 'is_sqlite', 'probe_store_write_lock', 'side_engine', ...}}
+E         {'graphindex.invariants': {'defer_post_commit_violations', 'install_paranoia', 'note_bulk_load', 'note_edge_flips', 'paranoia_level', 'raise_post_commit_violation'}} != {'graphindex.invariants': {'defer_post_commit_violations'...
+E         
+E         ...Full output truncated, use '-vv' to show
+
+tests/test_tk342_autoflush_off.py:788: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_tk342_autoflush_off.py::test_every_entry_point_is_decorated_or_listed_with_a_reason
+1 failed, 769 passed, 25 skipped in 1008.45s (0:16:48)

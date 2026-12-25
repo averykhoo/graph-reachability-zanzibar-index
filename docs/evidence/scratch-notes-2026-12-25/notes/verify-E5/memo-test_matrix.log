@@ -1,0 +1,59 @@
+F
+=================================== FAILURES ===================================
+______________________ test_matrix_4way_union_wildcard[0] ______________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7fa556d72520>
+seed = 0
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_union_wildcard(load_fga_schema, seed):
+        schema = load_fga_schema('wildcards.fga')
+        graph = GraphBackend(schema, OBJECT_WC)
+        connected = ConnectedBackend(schema, OBJECT_WC)
+        set_py = SetBackend(schema, OBJECT_WC, PySets)
+        set_backends = [set_py] + ([SetBackend(schema, OBJECT_WC, RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+        bitmaps = [BitmapBackend(schema, OBJECT_WC, ops) for ops in ALL_SETOPS]
+        mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
+    
+        pool = _candidate_raw_tuples()
+        grid = _query_grid()
+        rng = random.Random(seed)
+        present, history = set(), []
+    
+        for _ in range(14):
+            if not present or rng.random() < 0.6:
+                cands = [r for r in pool if r not in present]
+                op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
+            else:
+                op, raw = 'remove', rng.choice(sorted(present))
+    
+            accepted = mb.apply(raw, op)
+            if accepted:
+                (present.add if op == 'add' else present.discard)(raw)
+                history.append((op, raw))
+    
+            oracle.bind(present)
+            all_backends = [graph, connected, oracle] + set_backends
+>           asked = [(b.name, b.ask(grid)) for b in bitmaps]
+                              ^^^^^^^^^^^
+
+tests/test_matrix.py:280: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_matrix.BitmapBackend object at 0x7fa556abe660>
+grid = [('...', 'user', 'u1', 'viewer', 'folder', 'f1'), ('...', 'user', 'u1', 'viewer', 'folder', 'ghostF'), ('...', 'user',...', 'd1'), ('...', 'user', 'u1', 'viewer', 'document', 'ghostD'), ('...', 'user', 'u1', 'viewer', 'document', '*'), ...]
+
+    def ask(self, grid) -> dict:
+        answers = dict(zip(grid, self.check_many(grid), strict=True))
+        for q in self._rng.sample(grid, max(1, len(grid) // 10)):
+            got = self.check(q)
+>           assert got == answers[q], f'{self.name} q={q} check={got} check_many={answers[q]}'
+E           AssertionError: bitmap:py q=('...', 'user', 'u1', 'viewer', 'folder', 'f1') check=False check_many=True
+E           assert False == True
+
+tests/test_matrix.py:165: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_union_wildcard[0] - AssertionEr...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 3 deselected in 1.40s

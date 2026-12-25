@@ -1,0 +1,10 @@
+277 pool 16 derived
+tests/fga_schemas/confluence.fga BAD 0 {'schemas': 25, 'batches': 364, 'ops': 2169, 'named': 1445, 'multi': 676, 'everyone': 808, 'oracle_facts': 94276, 'true_facts': 5808, 'rebuild_facts': 32116, 'row_compares': 124, 'rows': 18693, 'refused_batch': 11} cpu 222
+210 pool 13 derived
+tests/fga_schemas/jira.fga BAD 0 {'schemas': 25, 'refused_batch': 16, 'batches': 359, 'ops': 2026, 'named': 1047, 'multi': 461, 'everyone': 614, 'oracle_facts': 65338, 'true_facts': 5881, 'rebuild_facts': 22386, 'row_compares': 123, 'rows': 14842} cpu 166
+44 pool 5 derived
+tests/fga_schemas/userset_over_derived.fga BAD 0 {'schemas': 15, 'batches': 225, 'ops': 1032, 'named': 495, 'multi': 129, 'everyone': 260, 'oracle_facts': 13500, 'true_facts': 1915, 'rebuild_facts': 4500, 'row_compares': 75, 'rows': 2270} cpu 30
+62 pool 4 derived
+tests/fga_schemas/heterogeneous_tupleset.fga BAD 0 {'schemas': 15, 'batches': 225, 'ops': 1129, 'named': 512, 'multi': 117, 'everyone': 298, 'oracle_facts': 12600, 'true_facts': 2995, 'rebuild_facts': 4200, 'row_compares': 75, 'rows': 2684} cpu 35
+128 pool 0 derived
+tests/fga_schemas/github.fga BAD 0 {'schemas': 10, 'batches': 141, 'ops': 594, 'named': 0, 'multi': 0, 'everyone': 0, 'row_compares': 48, 'rows': 1615, 'refused_batch': 9} cpu 13

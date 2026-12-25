@@ -1,0 +1,14 @@
+astore rc=0 ASTORE new 0 45 {'schemas': 43, 'write ok': 4055, 'max lag': 113, 'facts': 140920, 'applied': 4055, 'compares': 245, 'edges': 36068, 'paths>1': 5411, 'builds': 86, 'write AdmissionRejected': 17} cpu 325
+bound rc=1 zanzibar.schema.errors.AdmissionRejected: subject_id=9 is reachable from object_id=3, adding this edge would create a cycle
+diff rc=143
+    below = self._paths_below(subject_ids[0], object_id, count)
+  File "/tmp/claude-0/s/625499367457/scratchpad/glue3v/src/zanzibar/graphindex/core.py", line 1556, in _paths_below
+    self._raise_closure_fanout(n_anc * n_desc + n_anc + n_desc, n_anc, n_desc)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/glue3v/src/zanzibar/graphindex/core.py", line 1035, in _raise_closure_fanout
+    raise ClosureFanoutExceeded(
+    ...<5 lines>...
+        f'write would hold the store write lock for its whole expansion')
+zanzibar.schema.errors.ClosureFanoutExceeded: closure fan-out cap exceeded: this write would add 4 permission-closure rows (0 ancestors x 4 descendants + fringes), over the limit of 3 for store 'new147'. Raise the limit with the ZANZIBAR_MAX_CLOSURE_FANOUT environment variable (0 disables it), or split the grant -- this write would hold the store write lock for its whole expansion
+sab rc=0
+q2done

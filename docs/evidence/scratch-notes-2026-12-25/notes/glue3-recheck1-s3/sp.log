@@ -1,0 +1,148 @@
+CODE wt-rc1s3 sqlite paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3 DB sqlite
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3 postgresql+psycopg2 paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3 DB postgresql+psycopg2
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3 sqlite paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3 DB sqlite
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3 postgresql+psycopg2 paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3 DB postgresql+psycopg2
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3 sqlite paranoia full
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE wt-rc1s3 postgresql+psycopg2 paranoia full
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE wt-rc1s3-old sqlite paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3-old DB sqlite
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1}), Counter({('...', 'user', 'a', '', True, 5): 1, ('...', 'user', 'b', '', True, 5): 1, ('...', 'user', 'c', '', True, 5): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 1): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 5): 1, ('...', 'user', 'b', '', True, 5): 1, ('...', 'user', 'c', '', True, 5): 1}), Counter({('...', 'user', 'a', '', True, 6): 1, ('...', 'user', 'b', '', True, 6): 1, ('...', 'user', 'c', '', True, 6): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+CODE wt-rc1s3-old postgresql+psycopg2 paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3-old DB postgresql+psycopg2
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3-old sqlite paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3-old DB sqlite
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1}), Counter({('...', 'user', 'a', '', True, 5): 1, ('...', 'user', 'b', '', True, 5): 1, ('...', 'user', 'c', '', True, 5): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 1): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 3): 1, ('...', 'user', 'b', '', True, 3): 1, ('...', 'user', 'c', '', True, 3): 1}), Counter({('...', 'user', 'a', '', True, 4): 1, ('...', 'user', 'b', '', True, 4): 1, ('...', 'user', 'c', '', True, 4): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+  error kept | ok | equals rebuild False | stale ALLOW 3 wrong deny 0 []
+       nodes (Counter({('...', 'user', 'a', '', True, 5): 1, ('...', 'user', 'b', '', True, 5): 1, ('...', 'user', 'c', '', True, 5): 1}), Counter({('...', 'user', 'a', '', True, 6): 1, ('...', 'user', 'b', '', True, 6): 1, ('...', 'user', 'c', '', True, 6): 1, ('aa', 'doc', 'z', '', False, 3): 1}))
+       edges (Counter(), Counter({(('...', 'user', 'a', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'b', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1, (('...', 'user', 'c', ''), ('aa', 'doc', 'z', ''), 1, 1, True): 1}))
+CODE wt-rc1s3-old postgresql+psycopg2 paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+wt-rc1s3-old DB postgresql+psycopg2
+refused: ClosureFanoutExceeded closure fan-out cap exceeded: this write would add 6 permiss
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+  error kept | ok | equals rebuild True | stale ALLOW 0 wrong deny 0 []
+CODE wt-rc1s3-old sqlite paranoia full
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') InvariantViolation store='s' [pre-commit] delta-scoped: outbox claims ADDED for (10 -> 28) but BFS reachability is False | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE wt-rc1s3-old postgresql+psycopg2 paranoia full
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []

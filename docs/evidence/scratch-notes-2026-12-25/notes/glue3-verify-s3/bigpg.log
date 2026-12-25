@@ -1,0 +1,9 @@
+build wrong 0 0 rows 5530 2 True outbox 5530 True statements 37836 93398
+hide many by name wrong 0 0 rows 7780 2 True outbox 5250 True statements 63825 81797
+star on a folder wrong 0 0 rows 6678 3 True outbox 1104 True statements 104 13303
+block many of the star wrong 0 0 rows 8978 3 True outbox 2300 True statements 39163 39163
+unhide many wrong 0 0 rows 5228 3 True outbox 3750 True statements 52544 52544
+half of the parents go wrong 0 0 rows 5063 3 True outbox 165 True statements 3497 3497
+star goes wrong 0 0 rows 6332 2 True outbox 1271 True statements 4726 23748
+many leave by name wrong 0 0 rows 2763 2 True outbox 3569 True statements 22417 47910
+facts 20832 max params {('', 'INSERT'): 3, ('new', 'SELECT'): 902, ('new', 'INSERT'): 11, ('new', 'UPDATE'): 451, ('', 'SELECT'): 5, ('old', 'SELECT'): 901, ('old', 'INSERT'): 11, ('old', 'UPDATE'): 4, ('new', 'DELETE'): 450, ('old', 'DELETE'): 1}

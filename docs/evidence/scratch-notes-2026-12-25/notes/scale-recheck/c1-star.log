@@ -1,0 +1,9 @@
+residues 183985
+with index can_view answers 2580 ms client+server mean 9.72
+with index can_add_restrictions answers 0 ms client+server mean 0.06
+with index restricted_editor answers 12 ms client+server mean 0.45
+with index can_edit answers 633 ms client+server mean 2.69
+WITHOUT (what create_all leaves on an existing database) can_view answers 2580 ms client+server mean 23.66
+WITHOUT (what create_all leaves on an existing database) can_add_restrictions answers 0 ms client+server mean 10.89
+WITHOUT (what create_all leaves on an existing database) restricted_editor answers 12 ms client+server mean 0.28
+WITHOUT (what create_all leaves on an existing database) can_edit answers 633 ms client+server mean 11.88

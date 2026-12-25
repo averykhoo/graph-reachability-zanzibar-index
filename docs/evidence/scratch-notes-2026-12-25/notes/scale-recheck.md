@@ -1,0 +1,2 @@
+scale-recheck: own worktree wtrecheck, PG 56221, h.py campaigns; create_all does not add the residue star index on existing db (RUN)
+- FAIL: upgrade step 1 (create_all) never adds the residue star index on an existing db: 0-answer Confluence lookup 0.06->10.9 ms f=.1, 0.08->40.4 f=.3. Kill rule 2 on default full_page_writes is 6 of 10 red in real2.log, undisclosed. Both earlier majors closed. Cleaned up.

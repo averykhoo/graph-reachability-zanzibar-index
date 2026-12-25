@@ -1,0 +1,1 @@
+['writes', 'sb', '0', '15'] {'equal': 12, 'refused schema DoublyBridgedShapeError': 3} {'writes': 532, 'rolled_back': 70, 'refused': 188, 'AdmissionRejected': 188, 'changed': 2278, 'object chunks': 2, 'subject chunks': 2, 'checks': 1590, 'yes': 106}

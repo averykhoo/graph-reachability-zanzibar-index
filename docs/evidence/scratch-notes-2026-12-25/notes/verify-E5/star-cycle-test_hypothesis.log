@@ -1,0 +1,46 @@
+........................F
+=================================== FAILURES ===================================
+_________ test_self_referential_wildcard_rejected_with_parity_and_i12 __________
+
+    def test_self_referential_wildcard_rejected_with_parity_and_i12():
+        """`group:*#member member group:g` closes the w_any bridge loop: both live
+        engines must reject identically and leave their rows untouched (I12)."""
+        pe = ParityEngine(_WC_SCHEMA)
+        pe.add_tuple('...', 'user', 'u1', 'member', 'group', 'g1')
+>       accepted = pe.add_tuple('member', 'group', '*', 'member', 'group', 'g1')
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_hypothesis.py:1811: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/parity.py:283: in add_tuple
+    return self._apply(tuple(raw), 'add')
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.parity.ParityEngine object at 0x7f50d2e30d70>
+raw = ('member', 'group', '*', 'member', 'group', 'g1'), op = 'add'
+
+    def _apply(self, raw: RawTuple, op: str) -> bool:
+        if op == 'add' and raw in self.present:
+            # Zanzibar raw tuples are a SET: a duplicate add is an idempotent no-op
+            # (RelationTuple's unique constraint already makes the set engine no-op it; the
+            # graph core is deliberately ref-counted for REWRITTEN fan-in -- two
+            # different raw tuples may derive the same edge -- so raw-level
+            # idempotence lives here, at the tuple API boundary). Found by the P8
+            # stateful machine: add,add,remove diverged graph from oracle otherwise.
+            return True
+    
+        pre = {b.name: b.snapshot() for b in self.stateful} if self.paranoia else {}
+    
+        results = {b.name: b.apply(raw, op) for b in self.stateful}
+        decision = next(iter(results.values()))
+>       assert all(v == decision for v in results.values()), \
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            f'accept/reject disagreement on {op} {raw}: {results}'
+E       AssertionError: accept/reject disagreement on add ('member', 'group', '*', 'member', 'group', 'g1'): {'graph': False, 'set:py': False, 'set:roaring': False, 'bitmap:roaring': True}
+
+tests/parity.py:348: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_hypothesis.py::test_self_referential_wildcard_rejected_with_parity_and_i12
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 24 passed in 96.34s (0:01:36)

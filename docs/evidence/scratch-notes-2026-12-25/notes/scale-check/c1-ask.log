@@ -1,0 +1,15 @@
+{"cell": "checks", "asked": 1000, "allowed": 189, "different": 0, "examples": [], "statements_each": 4.62, "client_us": 740, "server_us": 0, "roaring_client_us": 40392}
+{"cell": "random relations", "relations": 16, "asked": 500, "allowed": 62, "different": 0}
+{"cell": "pair probe alone, raw driver", "asked": 1000, "found": 189, "client_us": 12.4, "server_us": 0.0}
+{"cell": "what can X see", "x": "u403", "answers": 2598, "everyone": false, "same": true, "roaring_answers": 2598, "statements": 4, "client_ms": 15.6, "server_ms": 0.0, "roaring_client_ms": 57.2}
+{"cell": "what can X see", "x": "u282", "answers": 2606, "everyone": false, "same": true, "roaring_answers": 2606, "statements": 4, "client_ms": 12.8, "server_ms": 0.0, "roaring_client_ms": 45.7}
+{"cell": "what can X see", "x": "u123", "answers": 2207, "everyone": false, "same": true, "roaring_answers": 2207, "statements": 4, "client_ms": 14.8, "server_ms": 0.0, "roaring_client_ms": 51.2}
+{"cell": "what can X see", "x": "u37", "answers": 3235, "everyone": false, "same": true, "roaring_answers": 3235, "statements": 5, "client_ms": 15.9, "server_ms": 0.0, "roaring_client_ms": 55.7}
+{"cell": "what can X see", "x": "u302", "answers": 4630, "everyone": false, "same": true, "roaring_answers": 4630, "statements": 7, "client_ms": 18.0, "server_ms": 0.0, "roaring_client_ms": 71.8}
+{"cell": "who can see Y", "x": "PG59763", "answers": 0, "everyone": false, "same": true, "roaring_answers": 0, "statements": 1, "client_ms": 0.5, "server_ms": 0.0, "roaring_client_ms": 57.8}
+{"cell": "who can see Y", "x": "PG35232", "answers": 195, "everyone": false, "same": true, "roaring_answers": 195, "statements": 2, "client_ms": 0.7, "server_ms": 0.0, "roaring_client_ms": 6.4}
+{"cell": "who can see Y", "x": "PG45088", "answers": 1, "everyone": false, "same": true, "roaring_answers": 1, "statements": 2, "client_ms": 0.3, "server_ms": 0.0, "roaring_client_ms": 84.8}
+{"cell": "who can see Y", "x": "PG51717", "answers": 19, "everyone": false, "same": true, "roaring_answers": 19, "statements": 2, "client_ms": 0.3, "server_ms": 0.0, "roaring_client_ms": 41.4}
+{"cell": "who can see Y", "x": "PG33286", "answers": 0, "everyone": false, "same": true, "roaring_answers": 0, "statements": 1, "client_ms": 0.2, "server_ms": 0.0, "roaring_client_ms": 78.1}
+{"cell": "oracle", "asked": 30, "allowed": 4, "different": 0}
+{"cell": "done", "peak_mb": 295}

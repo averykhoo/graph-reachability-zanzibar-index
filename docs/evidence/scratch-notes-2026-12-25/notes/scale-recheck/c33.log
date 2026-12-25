@@ -1,0 +1,1 @@
+OUT/IN/WH 3 3 3 bad 0 {'where': 43769, 'blocks': 215, 'pairs': 11110, 'over1': 695, 'built': 192, 'residues': 662, 'writes': 4565, 'changed': 12555, 'compared': 1158, 'rollback': 378, 'undo_ok': 378, 'facts_end': 4154, 'checks': 54768, 'yes': 4545, 'lookups': 14266, 'uset': 12228, 'chunks_out': 648, 'chunks_in': 644, 'refused SchemaError': 58, 'rej': 7} cpu 250

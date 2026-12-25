@@ -1,0 +1,4 @@
+bigpg rc=0
+tripg rc=0
+pgleg rc=0 982 passed, 4 skipped in 2269.69s (0:37:49)
+pgstopped

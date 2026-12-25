@@ -1,0 +1,47 @@
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 8.3
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 4.6
+fanout, limit 1000, 500 x 500: no count first accepted 198 5007.1
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 5.2
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 3.8
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.0
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 3.2
+ungrant, group named on 1 docs: statements {19} CPU ms 2.6 | grant again {17} 1.9
+ungrant, group named on 100 docs: statements {19} CPU ms 2.6 | grant again {17} 2.1
+ungrant, group named on 1000 docs: statements {19} CPU ms 2.6 | grant again {17} 2.0
+ungrant, group named on 8000 docs: statements {19} CPU ms 3.8 | grant again {17} 3.0
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 3.5
+direct, 1000 people on one object: statements {18, 20} CPU ms 3.8
+direct, 8000 people on one object: statements {18, 20} CPU ms 4.2
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 396 peak memory MB 9.2 statements 3448 CPU ms 1213.5
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 22.2 statements 227 CPU ms 916.2
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 40.2 statements 72 CPU ms 998.8
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 37.1 statements 1135 CPU ms 4431.5
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 118.7 statements 379 CPU ms 4629.4
+--- PostgreSQL
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 7.0
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 4.2
+fanout, limit 1000, 500 x 500: no count first accepted 692 9288.6
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 6.1
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 3.1
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.3
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.0
+ungrant, group named on 1 docs: statements {19} CPU ms 3.7 | grant again {15} 3.0
+ungrant, group named on 100 docs: statements {19} CPU ms 6.4 | grant again {16} 5.5
+ungrant, group named on 1000 docs: statements {19} CPU ms 5.8 | grant again {16} 4.6
+ungrant, group named on 8000 docs: statements {19} CPU ms 4.6 | grant again {16} 4.3
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 4.3
+direct, 1000 people on one object: statements {18, 20} CPU ms 5.5
+direct, 8000 people on one object: statements {18, 20} CPU ms 6.6
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 396 peak memory MB 9.2 statements 3448 CPU ms 1577.2
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 26.5 statements 249 CPU ms 1568.7
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 45.6 statements 102 CPU ms 1082.8
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 37.2 statements 1171 CPU ms 6311.6
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 128.9 statements 497 CPU ms 5142.1

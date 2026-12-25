@@ -1,0 +1,7 @@
+2 cpu s 715 MB sets 540275 bases 8226 people sets 531778
+7 cpu s 771 MB counted {'nodes': 20945989, 'pairs': 4527357990, 'people': 4507779398, 'stars': 3169086, 'usersets': 16409506, 'direct': 2378051874, 'direct_people': 2369633224, 'gt1': 6069105}
+7 cpu s 818 MB done
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-count/shape.py", line 7, in <module>
+    bits = np.unpackbits(low, axis=1, bitorder='little')[:, :nu].astype(np.float64)
+numpy._core._exceptions._ArrayMemoryError: Unable to allocate 3.96 GiB for an array with shape (531778, 1000) and data type float64

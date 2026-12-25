@@ -1,0 +1,407 @@
+{
+ "fast-algorithm (aa03e42905ae743de)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/notes/fast-algorithm/report.md",
+  "commit": "",
+  "summary": "Zero cut hubs needed. Keep re-evaluating changed (person, object) pairs from prefetched sets; the biggest cost left after 3a + 3b is outside the plan: the recursive component is cleared and rebuilt whole although a page tree has no cycle.\n\nRUN (SQLite only, head 09d40e5, Confluence schema): a private 60-line replacement of `processor.py::DeltaProcessor._solve_scc` solves the region in dependency order, in place, and clears only a real data cycle.\n- Rows identical to the shipped solve (digest of edges, residues, nodes by name) in all 20 paired writes.\n- Outbox rows written equalled the edge rows that differ in all 30 prototype rows; the shipped solve wrote 1.25 to 4,041 times as many.\n- 100 people, 40 pages, statements shipped to prototype: move a page 17,552 to 64; team join 5,212 to 593; site join 51,878 to 1,910; lift a restriction 5,363 to 744.\n- 121 pages: move 59,240 to 100; site join 156,896 to 5,609.\n- A move costs 64 statements at both 100 and 300 people.\n- Not fixed: restricting a page (30,278 to 25,462), which is single-edge removals, the unbuilt half of 3a.\n\nNets with the prototype:\n- Four test modules: 1 failed, 113 passed. The red is a sabotage pin of the old one-pass re-queue on a chain; it needs re-aiming at a cycle.\n- Recursive hypothesis tests: 4 passed.\n- Twin fuzz with data cycles and self-parents: 38 seeds, 950 batches, 0 differences.\n- Sabotages over 38 tests (1 red without): cycle treated as tree 16 failed; order reversed 6 failed; change not passed on 6 failed.\n\nREASONED:\n- The storage fixes the floor: every row that differs plus one outbox row per flip.\n- Delta rules with counts read the same rows and add state that never heals.\n- A write buffer flushed at the end is where a stale ALLOW would hide.\n- One pass for non-recursive strata changes the Lean-modelled rounds for a small gain.\n- Rectangle reads (two id lists) already exist per key (READ, `core.py::_closure_rows`); 3b should keep that form.\n\nProposed order: finish 3a, ordered solve, step 4 on it (no over-delete on a tree), 3b, then per-depth batches. No source changed, no commit; worktree removed. Scripts and logs are beside the report.",
+  "proposals": [
+   {
+    "name": "Solve a recursive component in dependency order; clear only a real data cycle",
+    "gain": "RUN, SQLite: outbox rows written equal the edge rows that differ in 30 of 30 writes. Move a page 17,552 to 64 statements (40 pages) and 59,240 to 100 (121 pages); site join 51,878 to 1,910; team join 5,212 to 593. Rows identical to the shipped solve. No Lean change: recursive components are not modelled.",
+    "risk": "An incomplete reader list both hides a cycle and stops a change being passed on; the shipped solve forgives that inside the region, this does not. A cycle taken for a tree is a stale ALLOW. It no longer repairs untouched region keys as a side effect. One existing sabotage pin must be re-aimed. Not run on PostgreSQL.",
+    "evidence": "/tmp/claude-0/s/625499367457/scratchpad/notes/fast-algorithm/topo.py, conf2.py and conf2-*.out; tests 1 failed / 113 passed; twin fuzz 950 batches, 0 differences (twin-60x25.out); sabotages 16, 6 and 6 red of 38 (sab-*.log)"
+   },
+   {
+    "name": "Build step 4 on the ordered solve",
+    "gain": "REASONED: on a tree, step 4 becomes the ordinary named pass with names handed down; no over-delete and no public-node sweep. Removes the people-dependence left in a site join (CPU 0.54 to 1.34 s from 100 to 300 people at the same 1,910 statements, RUN).",
+    "risk": "Not built. Over-delete for named people is still needed inside a real cycle, and that path needs its own cycle witness.",
+    "evidence": "report section 4; plan section 4 (recursive components) and section 8 (cycle sabotage stayed green in 2,000 random batches)"
+   },
+   {
+    "name": "One batch per tree depth inside a component, and read the region a level at a time",
+    "gain": "REASONED: statements grow with tree depth instead of page count. RUN today with the prototype: site join 1,910 statements at 40 pages, 5,609 at 121; a move 64 at 12 pages below, 100 at 39.",
+    "risk": "Not built. Keys of one depth must really share no input; a wrong grouping evaluates a key before its input is final.",
+    "evidence": "report sections 2 and 4; conf2-topo-100-121.out"
+   },
+   {
+    "name": "Path for an object whose nodes are all new in the transaction (new issue)",
+    "gain": "REASONED: about 20 to 40 statements instead of 455; the set prototype's 0.08 to 0.13 s against 0.35 s (plan section 11) is the size of the prize.",
+    "risk": "A second way to write closure rows. If 'new' is wrongly decided a descendant is missed, and under 'but not' a missing row is a stale ALLOW. Later, only if new-issue time matters.",
+    "evidence": "report section 5; plan section 11 table (new issue rows)"
+   },
+   {
+    "name": "Do not build: counts at joints, an end-of-transaction write buffer, one pass for non-recursive strata",
+    "gain": "Avoids state that cannot heal, a silent stale-ALLOW path, and a Lean model change for a small gain (evaluation was 31 of 34,492 statements after step 2).",
+    "risk": "If a profile shows the per-round outbox read-back is large, hand the round's rows on in memory while keeping the rounds.",
+    "evidence": "report section 3; READ processor.py::_run_cascade"
+   }
+  ],
+  "not_done": [
+   "Nothing was run on PostgreSQL; no CPU figure is evidence (shared machine, load 5 to 8).",
+   "Step 4 on the ordered solve, per-depth batching and the new-object path are argued, not built.",
+   "The floor per kind of write is argued from the storage; only the Confluence writes were counted against it. No Jira write was measured here.",
+   "The fuzz worlds are small (6 pages, 5 people) and their cycles mostly short; the final refused-batch count was lost when the 15 minute limit stopped the run.",
+   "The head has only the add half of 3a, so the shipped-solve figures are higher than a finished 3a would give; the prototype was not combined with 3b or step 4.",
+   "No tracked file was written and nothing committed: the report and scripts are in the scratch notes folder only and need filing by the coordinator."
+  ]
+ },
+ "fast-schema (a27f6b2a555dcda4b)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/notes/fast-schema/report.md",
+  "commit": "",
+  "summary": "All numbers RUN unless marked. No proposal uses a cut-out node.\n\nThe biggest waste is private copies of operands: `and` / `but not` relations read copies such as `can_view.3`, and everybody is closed onto them. Reading the real relation through the stored parent removes all copies (Jira 37 families to 0, Confluence 25 to 0), with no new closure rule. That makes it purer than TK-351, which keeps the copy nodes and needs four conditions.\n\nClosure rows, 1,000 people, public answers equal by name:\n- Jira big projects: 1,146,632 to 497,549. Index 66.5 to 29.0 MB on SQLite, 145.1 to 64.1 MB on PostgreSQL.\n- Jira team projects: 2,162,262 to 284,090. Index 126.6 to 17.6 MB, build 73.4 to 21.4 CPU s.\n- Confluence, 100 pages: 220,856 to 211,133, almost no gain.\n\nWrites on Jira big projects, statements, 3a+3b+4 alone against the same with references, batched dependents and one-step evaluation:\n- new issue 458 to 122 (rows 3,999 to 1,859)\n- team member 107 to 65\n- set level 256 to 109\n- widest join 136 to 92, CPU unchanged\n- person joins site 108 to 96\n\nPostgreSQL gives the same digests, statements within 3. Set level CPU did not fall there (0.170 to 0.237 s).\n\nReferences need 3b and batched dependents first. References alone raised the team-projects site join from 187 to 710 statements; batching gives 167, one-step evaluation 139.\n\nConfluence stays slow: a site join is still 2,110 statements, about 20 per page, because the page tree is solved one page at a time.\n\nOne compiled SELECT returns the same facts as the 7 to 10 batched reads of a level. It is not yet used in a real write.\n\nTests with everything on: 151 passed, 5 failed, none a wrong answer; 2,008 fuzz batches with 0 failures (784 of them without batched dependents and step 4). The 20 of 34 scope pins that fail with one-step evaluation assert scheduling and need rewriting. Dropping the \"through the parent\" dependency left 40 fuzz seeds green; my directed witness shows 2 stale ALLOWs, so a directed test must ship with it.\n\nAn in-place upgrade (7 SQL statements, SQLite) equals a fresh build on both Jira sites.",
+  "proposals": [
+   {
+    "name": "1. Batched dependents: find what hangs off all changed objects with two statements a round",
+    "gain": "With references on, team-projects site join 710 to 167 statements. Not measured without references.",
+    "risk": "Low: same keys and same scopes, only the lookup is batched. No change to rows, stores or the evaluation in the Lean model (REASONED).",
+    "evidence": "RUN: digests equal on both Jira sites; mapbatch.py, about 50 lines; included in the final test and fuzz runs."
+   },
+   {
+    "name": "2. Operands by reference: no private copies of operands (replaces TK-351)",
+    "gain": "Closure rows 1,146,632 to 497,549 and 2,162,262 to 284,090; index 66.5 to 29.0 MB and 126.6 to 17.6 MB; build 45.2 to 25.1 and 73.4 to 21.4 CPU s; new issue 458 to 186 statements. Bare checks still read one stored relation (READ).",
+    "risk": "Existing stores need a compile-form stamp plus the 7-statement upgrade or a rebuild. The Lean copy-rule layer and the conformance state comparison need work, and `x from p` operands have no proof today; this is the largest cost. 11 compiled snapshots change. A dropped dependency entry is a stale ALLOW the random fuzz missed, so a directed test is required. Copies stay for grants written on a boolean relation, star parents and object wildcards.",
+    "evidence": "RUN: public answers equal by name on both Jira sites and Confluence; 34 + 42 tests passed with references alone; upgraded stores equal fresh builds in edges, residues and nodes; patch1.py (45 lines in, 7 out), upgrade.py, witness.py."
+   },
+   {
+    "name": "3. Evaluate all chained boolean relations of one object in one step",
+    "gain": "Jira 5 rounds to 2, Confluence 6 to 3. On top of 1 and 2: new issue 188 to 122 statements, team member 110 to 65, widest join 131 to 92. Rows unchanged.",
+    "risk": "Moderate: the whole group is evaluated even when only one relation changed, so set level got no cheaper in CPU on PostgreSQL. The proof needs a lemma that the merged step equals the strata in order (REASONED). 20 of 34 pins on scheduled keys need rewriting.",
+    "evidence": "RUN: digests equal on SQLite and PostgreSQL; 2,008 random batches against the oracle, whole-object rows and a full audit, 0 failures; fuse.py, about 150 lines."
+   },
+   {
+    "name": "4. One compiled read statement per group of relations",
+    "gain": "The 7 to 10 batched reads of a level become 1: 0.81 ms client CPU on SQLite and 0.24 ms on PostgreSQL for one object, 3.69 and 0.79 ms for 40. Estimated cascade for a team member write: 43 statements to about 10 to 12 (REASONED).",
+    "risk": "Not joined to a write yet. Whole-object evaluations need a second fixed statement for the candidate people. Large neg lists still travel as text.",
+    "evidence": "RUN: same facts as the cascade's own reads for 340 person-operand pairs on each database, identical SQL text on both; compiled_read.py, compiled_read.sql."
+   },
+   {
+    "name": "5. Option only: fold helper relations the schema declares internal",
+    "gain": "Jira big projects 497,549 to 160,613 rows, 29.0 to 9.6 MB (PostgreSQL 64.1 to 21.5 MB); new issue 122 to 96 statements and 1,859 to 573 rows. Team projects 284,090 to 239,918. Confluence saves only 1,000 rows, not worth it.",
+    "risk": "A check of a folded name must evaluate the formula, and listing it is no longer answer-sized. The compiler cannot know that nobody asks, so the schema must say so. It is a new schema feature.",
+    "evidence": "RUN: 160,516 and 238,767 facts of the kept Jira relations equal to the unfolded builds; fold.py, jira-fold.fga. Cost of a folded check is REASONED, not measured."
+   }
+  ],
+  "not_done": [
+   "No tests on PostgreSQL, only the big-projects write benchmark and the compiled read; the in-place upgrade ran on SQLite only.",
+   "The compiled read is not wired into a cascade, so its effect on a full write is not measured.",
+   "The Confluence page tree is still solved page by page (about 20 statements a page); a level-by-level solve is not built here.",
+   "Cost of checking a folded relation is not measured; no 1,000-issue world was run.",
+   "No Lean or conformance change was tried; the conformance state comparison is expected to go red with proposal 2 (REASONED).",
+   "Fallback for object wildcards and star parents was exercised only by the fuzz schemas and test fixtures, not by its own test.",
+   "CPU seconds were taken on a loaded machine (load 7 to 12), so treat them as rough; the counts are the evidence.",
+   "No commit: all code is private prototypes in the notes folder. The worktree, databases and PostgreSQL server are removed, so the prototypes need a fresh export of c1128f0 with patch1.py applied to run again."
+  ]
+ },
+ "fast-profile (ab745f7cace97d942)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/notes/fast-profile/report.md",
+  "commit": "",
+  "summary": "After 3a+3b, most of the glue's cost is re-reading the same rows in small statements through the ORM. SQLAlchemy takes 42-82% of client CPU, our own Python 6-31%. The widest join at 1,000 issues reads 460,260 closure rows to change 2,893.\n\nThe biggest gain is keeping one write's rows in memory and sending the net change once before commit. This is a private prototype. CPU ms, 3a+3b -> prototype (floor = raw driver, unavoidable reads and writes only):\n\nSQLite:\n- new issue, 300 issues: 292 -> 62 (27); removed 397 -> 72 (25)\n- level change, 300: 81 -> 16 (5)\n- widest join, 300: 201 -> 51 (8); at 1,000: 672 -> 202 (38)\n- narrow join, 300: 51 -> 9 (2)\n- Confluence site join: 200 -> 16 (1); page restriction: 684 -> 125 (24)\n\nPostgreSQL, client + server, with the fixes below:\n- new issue, 300: 596 -> 164 (135)\n- widest join, 1,000: 2,114 -> 372 (123)\n- Confluence restriction: 1,448 -> 248 (112)\n\nStatements for a new issue fall from 458 to 55, and for its removal at 1,000 issues from 3,650 to 83.\n\nPostgreSQL fixes that stand alone:\n- TK-353: a composite foreign key cuts deleting 21 nodes from 3,522 to 1.9 ms. Edge and node indexes grow 0.2%; two plain indexes would add 23%.\n- Looking up 225 nodes by name list costs 1.1 ms of server time, not 27.2.\n\nNo hub cuts are needed; stored rows and checks do not change.\n\nCorrectness: row digests match 3a+3b on 20 write steps on both databases. With the patch loaded on SQLite, hypothesis tests gave 60 passed. Two overlapping sets gave 171 passed/16 failed and 216 passed/10 failed. One failure was a real bug (stale count on ORM objects), now fixed. The others I read were message wording, a missing warning, or guards on replaced code; I did not read every one. Paranoia mode forces early flushes, so the tests exercise the long in-memory path only weakly.\n\nI discarded one set of timings because my calibration was faulty, and re-measured; all figures above are valid.\n\nDecide on the in-memory write before 3b is finished, because it replaces the read and write plumbing under it.",
+  "proposals": [
+   {
+    "name": "1. TK-353 by composite foreign key: edge (store_id, subject_id) and (store_id, object_id) reference node (store_id, id); unique node (store_id, id) replaces the store_id index",
+    "gain": "PostgreSQL, 1,000 issues, 3a+3b: new issue removed 4,481 -> 1,252 ms; level change undone 1,566 -> 159 ms. Edge and node indexes 230.3 -> 230.9 MB, against 282.8 MB with two plain indexes.",
+    "risk": "Needs one written upgrade step for published stores: 1.8 s for 3.6 million edges here, both tables locked meanwhile. No speed effect needed on SQLite.",
+    "evidence": "RUN: c.sql, f.sql, del.py; fin.jsonl rows pg:t1000i vs pg:z1000ic"
+   },
+   {
+    "name": "2. One write kept in memory and sent once before commit (mem.py, parts A-D)",
+    "gain": "3x to 13x less CPU on SQLite, 3x to 12x on PostgreSQL; statements 136 -> 58 to 3,650 -> 83. Leaves 1.2x to 8x the floor on Jira and 1.5x to 13x on Confluence. Zero hub cuts.",
+    "risk": "About 500 prototype lines replacing the write plumbing under 3a/3b. Other reads in the transaction must force a flush, held ORM objects must be expired, savepoints are unhandled, the cap is checked after loading, the over-cap warning is missing, several existing guards must be rewritten, and the Lean correspondence needs an entry.",
+    "evidence": "RUN: fin-table.txt; dg.jsonl (20 steps identical on both databases); t2.log, t4.log, t5.log"
+   },
+   {
+    "name": "3. PostgreSQL: look nodes and edges up by lists per (predicate, type), never by lists of tuples",
+    "gain": "225 node keys 27.2 -> 1.1 ms of server time; 400 edge pairs 32.0 -> 1.3 ms. Widest join under 3a+3b 499 -> 310 ms at 300 issues, 2,054 -> 1,481 ms at 1,000.",
+    "risk": "Low: same rows, slightly more statements (136 -> 156 on the widest join).",
+    "evidence": "RUN: explain2.py; patches.py letter n in fin.jsonl"
+   },
+   {
+    "name": "4. PostgreSQL: SET LOCAL jit = off and enable_seqscan = off for the write transaction",
+    "gain": "One read of 855 objects 309 -> 1.5 ms. Widest join at 1,000 issues with the small patches 1,363 -> 1,058 ms; plain 3a+3b does not move.",
+    "risk": "PostgreSQL-only branch, belongs in take_row_write_lock. Measured as connection settings, not as SET LOCAL.",
+    "evidence": "RUN: pair2.py; fin.jsonl pg:z1000ic vs pg:set"
+   },
+   {
+    "name": "5. Stopgap small patches g, k, l: collect only objects that lost an edge, one existence query for residue references, plain rows instead of ORM entities",
+    "gain": "SQLite: new issue removed at 1,000 issues 591 -> 249 ms, narrow join at 300 issues 51 -> 36, widest at 300 issues 201 -> 163. Mostly 15% to 45% of what proposal 2 saves.",
+    "risk": "Low, but superseded by proposal 2, so worth building only if that one waits.",
+    "evidence": "RUN: patches.py; fin.jsonl; same digests"
+   },
+   {
+    "name": "6. Later: read only the named people's residue membership from residue_ref, and evaluate all objects of one plan together",
+    "gain": "Not measured. Targets our own Python, 52% to 68% of what remains on joins.",
+    "risk": "Changes the evaluation code, where a mistake means a wrong answer; needs oracle tests.",
+    "evidence": "REASONED from profiles pl3.jsonl and plc.jsonl"
+   }
+  ],
+  "not_done": [
+   "No test suite on PostgreSQL, no concurrency test, no Lean work for the in-memory write; PostgreSQL evidence is row digests on 20 steps only",
+   "Test run with paranoia off, which would exercise the long in-memory path properly",
+   "In the first test set I did not read every failure; several tests break or count functions the patch replaces, so those guards do not protect it",
+   "Savepoints inside a write, the over-cap warning and the cap check before loading are not handled in the prototype",
+   "No floor for the narrow join at 1,000 issues on PostgreSQL: the replay hit a foreign-key error",
+   "Confluence on PostgreSQL was not timed with the tables as shipped in the final run",
+   "Proposal 6 and batching the residue writes were not tried",
+   "Nothing committed; the prototype is only in the scratch folder"
+  ]
+ },
+ "fast-decide (a0f8282ffe9d3b682)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/tk349-fastest-glue-plan-2026-12-25.md",
+  "commit": "113f955",
+  "summary": "Plan written and committed on wt/fastglue (157 lines). It is a decision from the three reports and from reading code at 13ac403; I measured nothing (two greps, lint clean, 38 doc tests passed).\n\nZero cut-out hub nodes. Target: one seam owns every statement on closure pairs, keeps one write in memory and sends storage one batch per write call; recursive components are solved in dependency order; operands are read by reference.\n\nOrder:\n1. TK-353 composite foreign keys.\n2. Ordered solve of the recursive component.\n3. The seam with the in-memory write.\n4. Step 4 on the ordered solve, batched per tree depth.\n5. Operands by reference.\n6. Measured-only extras.\n\nEffect on the decided order: 3a stays as built; 3b is not built separately, step 3 absorbs it; step 4 is built on step 2, so over-delete remains only inside a real cycle.\n\nCPU ms / statements, SQLite, 300 issues, 3a+3b to the seam prototype (floor), all from the profile report:\n- new issue 292/458 to 62/55 (27)\n- level change 81/256 to 16/42 (5)\n- widest join 201/136 to 51/58 (8)\n- narrow join 51/107 to 9/35 (2)\n- Confluence site join 200/904 to 16/130 (1)\n- Confluence restriction 684/1,950 to 125/191 (24)\n\nMy estimates for after steps 2, 4 and 5 are arithmetic on rows, not runs.\n\nContradictions settled:\n- Write buffer: yes, but sent at the end of each write call, not at commit, with no SQL on pairs outside the seam and a row bound.\n- By reference replaces TK-351.\n- The rounds stay; the fused evaluation is rejected.\n\nThe full-size plan's seam is taken with seven corrections; its build row 2 is replaced by step 3.\n\nCosts that grow with the site:\n- `_solve_scc` counts every node of the store before each solve (READ here); removed in step 2.\n- The ordered solve still walks the whole subtree below a changed page; not solved, an upward cycle check is proposed for the prototype.\n\nTK-350 to TK-353 are written as bare row numbers because their records are not on this branch and the lint would go red; restore the ids at merge.",
+  "proposals": [
+   {
+    "name": "1. TK-353: composite foreign keys from the edge table to node (store_id, id)",
+    "gain": "PostgreSQL, 1,000 issues (RUN, profile report): new issue removed 4,481 to 1,252 ms; level change undone 1,566 to 159 ms; indexes 230.3 to 230.9 MB. Removes a cost that grows with all edges of the store.",
+    "risk": "Low. One written upgrade step for PostgreSQL, 1.8 s per 3.6 million edges with both tables locked. Open: SQLite cannot alter a foreign key, and whether schema_io then refuses an existing SQLite store as outdated was not checked.",
+    "evidence": "RUN by the profile report (c.sql, del.py, fin.jsonl); READ models.py at 13ac403 for the current single-column keys. Plan section 4, step 1."
+   },
+   {
+    "name": "2. Solve a recursive component in dependency order; clear only a real data cycle; drop the per-solve count of all nodes",
+    "gain": "RUN, algorithm report, SQLite: move a page 17,552 to 64 statements (59,240 to 100 at 121 pages); site join 51,878 to 1,910; outbox rows written equal the rows that differ in 30 of 30 writes; rows identical to the shipped solve. Also removes a statement that counts every node of the store (READ here, processor.py::_solve_scc).",
+    "risk": "A cycle taken for a tree, or a reader missing from the dependents list, is a stale ALLOW; the shipped solve forgave a missing reader inside the region. The region walk still reads the whole subtree below a changed page, which is not solved. Nothing ran on PostgreSQL.",
+    "evidence": "topo.py, conf2-*.out, twin fuzz 950 batches with 0 differences, sabotages 16 / 6 / 6 red of 38 (algorithm report). Plan sections 4 and 5."
+   },
+   {
+    "name": "3. The storage seam with one write kept in memory, sent once per write call (absorbs 3b and the small patches g, k, l, n)",
+    "gain": "RUN, profile prototype: 3x to 13x less CPU on SQLite, 3x to 12x on PostgreSQL; new issue 292 to 62 ms and 458 to 55 statements; widest join at 1,000 issues 672 to 202 ms; new issue removal at 1,000 issues 3,650 to 83 statements. Gives the storage one batch per write, so the second edge form needs no glue change.",
+    "risk": "The largest build (about 500 prototype lines under every write). The long in-memory path was exercised on 20 write steps only, because paranoia forces flushes in the tests. No PostgreSQL test suite and no concurrency test. Guards that count or break replaced functions must be rewritten. A seam read that misses a pending removal is a stale ALLOW, hence three mechanical rules: no SQL on pairs outside the seam, buffer sent before the call returns, row bound.",
+    "evidence": "mem.py READ here (flush, prefetch, the session hooks, which see ORM statements only); fin-table.txt and dg.jsonl RUN by the profile report; grep RUN here: Edge. on 90 lines at 13ac403. Plan sections 2 and 3."
+   },
+   {
+    "name": "4. Step 4 (named people inside a recursive component) built on the ordered solve, with one batch per tree depth",
+    "gain": "REASONED: a Confluence site join about 5 ms and 30 to 50 statements against 16 ms and 130 after step 3 (floor 1 ms). RUN on step 2 alone: CPU 0.54 to 1.34 s from 100 to 300 people at the same 1,910 statements, which this removes.",
+    "risk": "Not built in this form. A wrong depth grouping evaluates a key before its input is final. Over-delete for named people is still needed inside a real cycle and needs its own permanent witness (its sabotage stayed green through 2,000 random batches).",
+    "evidence": "Algorithm report section 4; the earlier plan's sections 4, 8 and 11. Plan section 4, step 4."
+   },
+   {
+    "name": "5. Operands by reference, with batched dependents and a compile-form stamp (supersedes TK-351)",
+    "gain": "RUN, schema report: closure rows 1,146,632 to 497,549 and 2,162,262 to 284,090; index 66.5 to 29.0 MB; build 45.2 to 25.1 CPU s; new issue 458 to 186 statements and 3,999 to 1,859 rows. It halves the row floor of a new issue. Confluence gains almost nothing.",
+    "risk": "Largest proof cost: the Lean copy-rule layer, the delta map and the conformance state comparison (expected red). 11 compiled snapshots regenerated. A dropped 'through the parent' dependency is a stale ALLOW that 40 fuzz seeds missed. Existing stores need the stamp plus a 7-statement upgrade (run on SQLite only) or a rebuild, and a last 0.1.x release must refuse a stamped store. Alone it is a loss on wide writes (187 to 710 statements) until dependents are batched.",
+    "evidence": "patch1.py READ here (reuses PDerivedComputed and PDerivedTTU); counts, upgrade.py and witness.py RUN by the schema report. Plan sections 2 and 4."
+   },
+   {
+    "name": "6. Only if measured after step 5: named people's exceptions read from residue_ref, all objects of one plan evaluated together, SET LOCAL jit = off",
+    "gain": "Not measured. Aimed at our own Python, 52% to 68% of what remains on joins (RUN share, profile report).",
+    "risk": "Touches the evaluator, where a mistake is a wrong answer. Subject to the stop rule.",
+    "evidence": "REASONED from the profile report's profiles. Plan section 4, step 6, and section 7."
+   },
+   {
+    "name": "Stop rule",
+    "gain": "A change is built only if, on the six writes on both databases with identical rows, it removes a site-growing cost, or removes at least 30% of stored closure rows, or halves the CPU of one write or cuts 30% on two. A change to a Lean-modelled definition needs the row cut or twice those CPU figures. Stop when every write is within 3 times its floor or within 20 ms of it.",
+    "risk": "By the step 3 prototype the new issue, level change and narrow join already meet it; the widest join (51 against 8 ms), the Confluence restriction, and the Confluence site join on PostgreSQL (42 against 5) do not.",
+    "evidence": "Plan section 7; figures from fin-table.txt (profile report)."
+   },
+   {
+    "name": "Smallest prototype to prove or kill the plan",
+    "gain": "Two pieces: (1) the seam as overlay plus rows backend, sent per write call, with a toy second backend compared pair for pair, run with paranoia off on both databases with two writers; (2) the ordered solve on top of it with named scopes handed down a tree, plus the page move and an upward cycle check.",
+    "risk": "Kills: an oracle difference that follows from holding rows back; the second backend needing a glue change; less than half the prototype's gain surviving the three rules; statements that still grow with people; a cycle witness that passes without over-delete.",
+    "evidence": "Plan section 8."
+   },
+   {
+    "name": "Rejected",
+    "gain": "Any hub cut and leaf sinks; one compiled SELECT per relation group (it joins pair rows in SQL, so it cannot run on the second storage form); folding helper relations; a separate new-object path; counts at joints; one pass replacing the rounds; fused evaluation; two dialect SQL texts and LATERAL reads; enable_seqscan = off; INSERT ... SELECT; a columnar database.",
+    "risk": "Fused evaluation is to be re-measured once on step 3; it had statement gains but no CPU gain.",
+    "evidence": "Plan section 6, with the reason for each."
+   }
+  ],
+  "not_done": [
+   "Nothing was measured or prototyped here: no timing, no test of any proposal, no PostgreSQL server started. Every figure is quoted from the three reports or the earlier plans.",
+   "The last column of the expected-cost table (after steps 2, 4 and 5) is arithmetic on rows, not a run. No two reports' proposals were ever run together except inside the schema report.",
+   "The subtree walk of the ordered solve is not solved: a page move near the root still reads every page below it. An upward cycle check is proposed, unproven.",
+   "Whether schema_io refuses an existing SQLite store after the composite foreign key change was not checked.",
+   "No Lean estimate for operands by reference; the plan says not to start step 5 without one.",
+   "TK-350 to TK-353 are written as bare row numbers in the doc because their records are not on wt/glue3; restore the id form at merge.",
+   "The three reports' prototypes and logs are still only in scratch notes and need a tracked home; I did not file them.",
+   "No task record, CORRESPONDENCE entry or board comment was written (not allowed in this step). TK-351 should be closed as superseded and the full-size plan's build row 2 and kill rule 5 reworded if this plan is accepted.",
+   "The buffer bound of 50,000 rows is a first guess, not measured.",
+   "Nothing was checked at 1,000,000 issues or 600,800 pages; section 5 of the plan is an argument from the code, not a measurement."
+  ]
+ },
+ "fast-proto (a45b5b4c8a51477ae)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/tk349-fastest-glue-plan-2026-12-25.md",
+  "commit": "4a2e106266f436c38042319541b2394759bc5fa8",
+  "summary": "The plan holds: the prototype of steps 1 to 5 works and none of the plan's kill conditions fired (all RUN; section 10 of the plan). No hub node is cut out, and one seam also ran on a toy second storage form with no change to the glue.\n\nCPU ms / statements, three versions in turn: c1128f0, then 3a+3b, then steps 1-4:\n- New issue, 300 issues: SQLite 6,335/31,381, 343/458, 86/51. PostgreSQL 7,122, 617, 224.\n- Widest join, 1,000 issues: SQLite 11,346/52,142, 666/262, 225/80. PostgreSQL 18,731, 2,326, 929; 326 with driver text (proposal 6a+6b).\n- Person joins the Confluence site, SQLite: 47,179/328,921, 199/904, 17/66. The 66 is the same with 100 and 300 people.\n- Restrict a page, SQLite: 15,000/96,874, 639/1,950, 142/67.\n- Page move, SQLite: not run, 597/1,767, 5/26.\n\nWith operands by reference and driver text, a new issue at 300 issues costs 56 ms (SQLite) and 86 ms (PostgreSQL). Stored rows roughly halve or better.\n\nCorrectness:\n- 1,080,546 oracle facts, 0 wrong (75,966 on PostgreSQL); by reference, a further 441,210, 0 wrong.\n- Final rows equal 3a+3b after all 138 digested steps, and c1128f0 in 3,502 fuzz states.\n- Two writers on PostgreSQL are clean, and red without the store lock.\n- 9 of 10 sabotages go red in the fuzz. Evaluation order stays green: it only saves work.\n- 18 existing tests are red on the prototype: 17 replace or count shipped methods it no longer calls; 1 pins the old \"everyone moved\" scope.\n\nFindings:\n- On PostgreSQL, \"what do these 900 objects lead to\" scans the whole edge table, a cost that grows with the site. One index probe per id plus jit=off cures it.\n- The open question about walking the whole subtree is solved by reading upward from waiting keys.\n- On SQLite the widest join and the page restriction still miss the stop rule (about 55 ms against a floor of 8, and 133 against 24). What remains is our own Python per changed pair.",
+  "proposals": [
+   {
+    "name": "1. Composite foreign keys (row 353): BUILD",
+    "gain": "PostgreSQL, 1,000 issues, on top of steps 2-4: issue removed 3,432 to 160 ms, level undone 1,476 to 57 ms; removes a cost that grows with the store",
+    "risk": "Low. One written SQL step for PostgreSQL; existing SQLite stores keep their tables",
+    "evidence": "RUN: composite_fk.sql, results.jsonl (tables shipped against composite)"
+   },
+   {
+    "name": "2+4. Recursive component in dependency order for the named people, read upward: BUILD as one piece",
+    "gain": "SQLite: site join 199 to 17 ms and 904 to 66 statements, not growing with people; page move 597 to 5 ms and 1,767 to 26 statements at both 40 and 121 pages",
+    "risk": "A data cycle taken for a tree, or a cycle not cleared first, is a stale ALLOW; directed worlds now go red for both",
+    "evidence": "RUN: glue.py::solve and ::cycle, witness.py, growth lines in results.jsonl"
+   },
+   {
+    "name": "3. The seam with one write in memory and one batch per stratum: BUILD, with five amendments",
+    "gain": "2.3 to 135 times less CPU than 3a+3b across the measured writes (with steps 1, 2 and 4); 24 to 97 statements a write",
+    "risk": "Largest build (about 850 prototype lines with the solve). A read that misses a pending removal is a stale ALLOW; 18 tests bound to replaced methods need rewriting",
+    "evidence": "RUN: seam.py, packed.py (470 batches equal pair for pair), fuzz.py 1,080,546 facts with 0 wrong"
+   },
+   {
+    "name": "5. Operands by reference: BUILD LAST, after the Lean estimate",
+    "gain": "With driver text: new issue 67 to 56 ms (SQLite) and 153 to 86 (PostgreSQL); site join at 1,000 issues 208 to 125 and 427 to 277; 649,083 of 1,146,632 closure rows removed at 300 issues; nothing on Confluence",
+    "risk": "A dropped dependent is a stale ALLOW; changes the Lean-modelled compile form and 11 goldens (per the plan); needs a form stamp, not built",
+    "evidence": "RUN: by_reference.py, witness_by_reference.py (2 sabotages red), upgrade_by_reference.py (8 statements, both databases), 441,210 facts with 0 wrong"
+   },
+   {
+    "name": "6a+6b. PostgreSQL driver text: one index probe an id, jit off, bulk inserts from arrays: BUILD inside step 3; NOT for SQLite inserts",
+    "gain": "PostgreSQL widest join at 1,000 issues 929 to 326 ms, new issue at 300 issues 224 to 153, page restriction 278 to 188; removes a whole-table scan",
+    "risk": "A second statement text for one database, kept inside the seam; 6a and 6b were timed together on most writes",
+    "evidence": "RUN: auto_explain showed sequential scans of 3.6 million rows; results.jsonl, run = driver text"
+   },
+   {
+    "name": "6c. Evaluate all objects of one plan together: DO NOT BUILD yet, prototype next",
+    "gain": "Not measured; the only candidate left for the widest join and the page restriction on SQLite",
+    "risk": "Touches the evaluator",
+    "evidence": "RUN profile: the remaining CPU is mostly our Python per changed pair; the gain is REASONED"
+   }
+  ],
+  "not_done": [
+   "Nothing was run at 1,000,000 issues or 600,800 pages; the worlds are 300 and 1,000 issues, 40 and 121 pages",
+   "Store and TupleSource were not wired to the one-call write; the graph index was measured alone, with its own checks off",
+   "c1128f0 on Confluence with PostgreSQL has 2 runs for restriction and new page and 1 run for site join and page move, not 3; its page move on SQLite was not run",
+   "By reference with driver text was not timed on Confluence",
+   "Row digests at 1,000 issues were compared on SQLite only",
+   "The compile-form stamp for step 5 was not built, and no Lean estimate was made",
+   "The warning when a suspended fan-out limit is passed is missing in the prototype; the fan-out and path-count limits were not sabotaged",
+   "The 18 tests tied to replaced processor methods were read but not rewritten",
+   "Step 6c (evaluating all objects of one plan together, exceptions read from zanzibar_residue_ref) was neither built nor measured",
+   "Reads outside a write (check, lookups, invariant checks) still go to the edge table directly, not through the seam"
+  ]
+ },
+ "fast-check (a857cb6cbedc4c386)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "A cost that grows with the site is still in the prototype, and section 10 does not say so. Taking one group's grant off ONE object reads every residue reference that names the group, plus the node of every such object. Section 5 of the plan listed this cost and promised 'an existence query, in step 3'. The prototype fetches the whole set instead.",
+    "evidence": "RUN (grow2.py, SQLite; schema 'entry: [group#member]', 'view: entry but not blocked'; one group granted on N docs, one grant removed): 2.6, 5.1, 14.9 and 25.6 CPU ms and 19, 20, 23 and 27 statements at N = 100, 1,000, 4,000 and 8,000. The matching add stays at 16 statements and 2 to 3 ms. READ: seam.py::Overlay.referencing has no LIMIT, and glue.py::_residue_references then loads all the nodes with m.ids(r). REASONED: linear growth gives about 3 CPU seconds and over 1,000 statements per ungrant for a group named on 1,000,000 issues, under the store lock. The shipped code and the 3a+3b prototype are worse (about one statement a doc), so this is an unmet promise and not a regression. Fix: an existence probe adjusted for pending residues; it would not eat the gain."
+   },
+   {
+    "severity": "major",
+    "claim": "The fan-out limit is checked only after both sides and the whole rectangle have been read. A refused write therefore costs as much as the region it was meant to prevent. The shipped code counts first and refuses at a fixed cost. Section 10 says 'the limit itself is kept' and does not mention this.",
+    "evidence": "RUN (capcost.py, limit 1,000, one group-into-group edge, both sides of size n): n = 500: shipped 9 statements / 6.5 ms, prototype 11 / 124 ms. n = 2,000: 9 / 5.4 ms against 35 / 1,530 ms. n = 8,000: 9 / 5.5 ms against 347 / 28,918 ms CPU, all under the store lock. READ: seam.py::Overlay.edges calls self.ready(pairs) before the cap test, and glue.py::write calls m.ready(...) before any edge; shipped core.py uses _closure_region_counts (TK158) first. Adding the two counts back costs about 2 statements per user edge, so the gain survives."
+   },
+   {
+    "severity": "major",
+    "claim": "By reference (step 5) makes the lookup 'who has this permission on this object' slower. The author neither measured nor reported this; not-slower lookups are a hard limit of the task, so the BUILD decision for step 5 was taken without that number.",
+    "evidence": "RUN (readcost.py, lookup_reverse on the same stores before and after upgrade_by_reference.py, SQLite). Statements, Confluence: can_edit 874 to 1,184, can_manage_restrictions 2,253 to 3,130, can_add_restrictions 940 to 1,282, can_remove_restrictions 1,242 to 1,724. Jira 300 issues: browse 590 to 803, can_edit 903 to 1,216, can_view 646 to 880. That is 32% to 39% more. CPU (minimum of 9, two rounds) was higher in most pairs, e.g. can_add_restrictions 274 to 365 and 261 to 346 ms, but it was noisy and went the other way in a few. Checks kept the same statement count (3 or 5), and 'everything a person can see' did not get more expensive (10 to 8 statements on Jira). REASONED: one extra read per ordinary operand, from the added _untainted_reverse_userset_keys call in wildcard.py; it can probably be batched."
+   },
+   {
+    "severity": "major",
+    "claim": "The path-count limit is not enforced across one batch. The prototype accepts and stores counts above MAX_PATH_COUNT where the shipped code refuses with PathCountExceeded. Section 4 lists this limit as kept. The author says only that it was 'not sabotaged', not that it is broken.",
+    "evidence": "RUN (pathlimit.py, limit set to 3; one person joins a group that gives 4 derived folder views, all granted to one doc): shipped = PathCountExceeded; prototype = ACCEPTED with a stored count of 4. READ: seam.py::Overlay.people checks every pair against the counts from before the batch and then adds them all up; change() has no check. REASONED: at the real limit of 2^31-1, SQLite would store the value and PostgreSQL would fail with a driver error. No wrong answer was seen. Fix: sum per pair before the check; almost free."
+   },
+   {
+    "severity": "major",
+    "claim": "The buffer bound does not bound the buffer. It is tested only before a batch starts, so one stratum or one large edge is held in memory whole. Section 5 calls the write buffer 'bounded', and the 'bound at 1' fuzz run does not show otherwise.",
+    "evidence": "RUN (bound.py, SEAM_BOUND=100, one person joins a group granted on 3,000 docs): pending pairs at each send were 0, 9,001, 0, 3,000, 0, 3,000, 0, so 90 times the bound. READ: Overlay.bound() is called only at the start of edges(), people() and prefetch(). REASONED: the case the bound was written for, a person joining a group that sees 1,000,000 issues, would hold millions of row objects and flips at once. Splitting a stratum into pieces is needed; it adds some statements but should not eat the gain."
+   },
+   {
+    "severity": "minor",
+    "claim": "The stop-rule sentence is incomplete for PostgreSQL. It says the site join is within 3 times its floor or 20 ms of it, and names misses on SQLite only. By the plan's own figures the Confluence site join on PostgreSQL still misses.",
+    "evidence": "READ: section 1 gives a PostgreSQL floor of 5 ms for the Confluence site join; section 10 measures 39 ms (32 with driver text), which is above 15 ms and above 25 ms. RUN by me: 45 ms. Also, the new issue on SQLite with steps 2 to 4 alone (86 against a floor of 27) is just outside the rule; it meets it only with step 5 or with the driver text the plan rejects for SQLite."
+   },
+   {
+    "severity": "minor",
+    "claim": "What I tried to refute and could not: right answers, equal rows, the claimed speed and statement counts, and no hub cut.",
+    "evidence": "RUN, own generator and own evaluator (1 to 3 write calls per transaction, a person removed everywhere and partly re-added, cycles in stored parents, stars with exceptions, wildcard usersets, object wildcards): over 837,000 oracle facts and over 460,000 facts from my own evaluator, 0 wrong. That includes 152,784 and 99,972 by reference, 55,032 and 36,138 on PostgreSQL, and 138,624 oracle facts with object wildcards. Rows equalled the shipped code after every accepted write (not compared by reference), rebuilds were equal, lookups were equal by name on sampled steps, and accept/refuse was equal, also with small fan-out and path limits. RUN, recount: SQLite statements were identical on all 9 writes and their undos for both versions, with CPU mostly within 15% to 20%. PostgreSQL (300 issues, Confluence): fast against 3a+3b was new issue 264 / 573 ms, widest join 115 / 505, site join 45 / 360, restriction 266 / 1,225, page move 8 / 1,274. The server's own log showed the messages received equal the counted statements, so no per-row round trips are hidden. READ: no hub cut and no choice by live counts in seam.py or glue.py. The cycle check, outbox rows, node collection and bridges are present, and 25 cases with the full paranoia guard were green."
+   }
+  ],
+  "not_checked": [
+   "The 1,000-issue figures, the whole-table scan on PostgreSQL and its cure (6a), and 6a and 6b timed apart",
+   "Step 1: composite foreign keys against the shipped keys; I ran only on tables that already had the composite keys",
+   "The c1128f0 column of the tables: not re-timed, except in small worlds of my own",
+   "By-reference write timings, and the by-reference upgrade on PostgreSQL",
+   "tests/test_lookup_oracle.py on the by-reference form: started but stopped by my time limit, no result",
+   "The author's 18 red tests, the two-writer test and the packed second storage form: read, not re-run",
+   "A caller that catches a refusal and goes on in the same transaction without rolling back",
+   "Lookup and check cost on PostgreSQL; the lookup cost was measured on SQLite only",
+   "Nothing was run at 1,000,000 issues or 600,800 pages; my statements about that size are extrapolations"
+  ]
+ },
+ "fast-fix (a6d2d3ad6f58356af)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/tk349-fastest-glue-plan-2026-12-25.md",
+  "commit": "0b78709fc4fdc7d51ea427d3f686e6181068bb27",
+  "summary": "All five major faults were real and are fixed in the prototype and measured again; the stop-rule sentence is corrected. Results are in the new section 11 of the plan. No build decision is reversed, but step 5 now needs the lookup repair. Still zero cut-out hub nodes, and nothing in src/ changed. RUN unless marked.\n\n1. Growth: removing one group grant takes 19 statements at 1, 100, 1,000 and 8,000 objects (2.6 to 3.8 CPU ms; the checker saw 25.6 ms at 8,000).\n2. Fan-out limit: sides are counted before anything is read. A refused 8,000 x 8,000 edge costs 5 statements and 3.2 ms (was 347 and 28,918 ms; shipped code 9 and 6.0 ms).\n3. \"Who has this permission\": the checker's explanation of the cause was wrong. Each candidate check re-read the object's stored parents. Reading them once per lookup gives, on Confluence, 1,417 statements by reference against 6,072 shipped, and on Jira 1,235 against 2,502. Answers were equal on 17 questions. The repair also helps today's rows (1,539 and 1,285), so it can be built alone.\n4. Path-count limit: summed over the batch before the first change; refuses as shipped.\n5. Buffer bound: work is cut into pieces. At a bound of 100, 100 pairs are pending (was 9,001). The list of objects still to evaluate stays unbounded, about 0.9 KB each, so about 1 GB for 1,000,000 (REASONED).\n\nCost of the repairs: 1 to 8 statements a write and 9% CPU at the median. The Confluence site join rose more: 15 to 20 ms on SQLite, 32 to 41 on PostgreSQL. Every write is still at least 1.95 times cheaper than 3a+3b.\n\nStop rule: the widest join and page restriction miss it on SQLite; the Confluence site join, and the widest join slightly, miss it on PostgreSQL.\n\nAnswers: 1,507,944 oracle facts, 0 wrong (278,436 by reference, 112,782 on PostgreSQL). Rows equalled 3a+3b after all 28 measured steps. All four new sabotages go red in directed worlds; in the fuzz only one of the three tried did.\n\nTests: the same 6 known tests are red as before. By reference, 3 matrix cases stop at a fixture guard and pass once that guard is removed.",
+  "proposals": [
+   {
+    "name": "Step 1: composite foreign keys (PostgreSQL)",
+    "gain": "Issue removed 3,432 to 160 ms, level undone 1,476 to 57 ms at 1,000 issues (measured in section 10, not re-run)",
+    "risk": "Low; one written SQL upgrade step",
+    "evidence": "Plan section 10; composite_fk.sql"
+   },
+   {
+    "name": "Steps 2 and 4: recursive component in dependency order, for named people",
+    "gain": "Confluence page move 776 to 5 ms and 1,767 to 27 statements; site join 210 to 20 ms and 904 to 74 statements (SQLite)",
+    "risk": "A data cycle taken for a tree is a stale ALLOW; directed worlds go red for it",
+    "evidence": "results.jsonl, run: section 11; witness.py"
+   },
+   {
+    "name": "Step 3: the seam with one write in memory, plus four repairs (count first, summed path limit, existence probe, work cut into pieces)",
+    "gain": "300 issues, SQLite: new issue 296 to 79 ms, widest join 196 to 66 ms. 1,000 issues, PostgreSQL with driver text: widest join 2,094 to 389 ms",
+    "risk": "Largest build. The seam needs three more reads (sizes, page, held) that the packed form must answer. A refusal after a piece was sent relies on the caller rolling back. The list of objects still to evaluate is not bounded",
+    "evidence": "limits.py, results.jsonl, runs.txt; plan section 11"
+   },
+   {
+    "name": "New: read stored parents once per 'who has this permission' lookup",
+    "gain": "Confluence 6,072 to 1,539 statements and Jira 2,502 to 1,285 on today's rows, with no new storage form; worth building by itself now",
+    "risk": "Low; two existing memos opened for one lookup and nothing kept after it. The lookup still takes hundreds of statements",
+    "evidence": "lookups.py; lookup oracle module 55 passed; answers equal by name on 17 questions"
+   },
+   {
+    "name": "Step 5: operands by reference",
+    "gain": "New issue on PostgreSQL 171 to 103 ms (300 issues, driver text); about half the stored rows; with the lookup repair 1,417 statements against 6,072 shipped (Confluence)",
+    "risk": "Build last, only with the lookup repair and after the Lean estimate. Three matrix cases need a fixture that keeps a private family. Not re-run at 1,000 issues",
+    "evidence": "278,436 oracle facts by reference, 0 wrong; lookups.py; runs.txt"
+   }
+  ],
+  "not_done": [
+   "Nothing was run at 1,000,000 issues or 600,800 pages",
+   "By reference was not measured again at 1,000 issues after the repairs, and c1128f0 was not timed again (section 10 figures stand)",
+   "The list of objects still to evaluate, a single data cycle and one object's audience are not cut into pieces",
+   "The refusal to commit after a mid-write limit error is written down as owed by step 3, not built",
+   "The prototype is not wired into Store; the form stamp and the Lean estimate for step 5 are not done",
+   "Sabotages pairlimit and nobound stayed green in the random fuzz and go red only in directed worlds; latecap was run only in its directed world",
+   "The independent check's fuzz script stayed in scratch (notes/fast-fix/myfuzz.py); only its output is in runs.txt"
+  ]
+ },
+ "fast-recheck (afc26599ffafbef78)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The repair for fault 5 (cutting the work into pieces) adds a new read whose cost grows with the size of the site, and section 11 does not say so. For any edge whose region is over the buffer bound (50,000 pairs), the prototype pages through the people who reach the object, sorted by subject_id. No index gives that order for one object, so the database can walk the store's whole pair index instead. Shipped code and the prototype before the repair have no such read. This breaks the rule that no planned step may grow with the site. It is the same kind of fault the plan already found and fixed for 'out' on PostgreSQL (section 10, item 4).",
+    "evidence": "READ: seam.py::Rows.PAGE (side 0) is called by Overlay.wide through Overlay.pages; the edge table's indexes are (store, subject, object) and (store, object). RUN (page.py): one fixed edge, 300 people by 200 objects, where only unrelated pairs grow. SQLite without ANALYZE: page() took 0.001, 0.018 and 0.117 s at 0, 500,000 and 2,000,000 unrelated pairs, and the whole add went from 0.65 to 1.27 s, against 0.70 s with no cutting. PostgreSQL with fresh statistics: 0.003 to 0.069 s; EXPLAIN shows the walk on the unique constraint. RUN (realpage.py) on the author's own Jira stores, SQLite: one group of 278 people took 71 ms at 300 issues (1.15 million pairs) and 135 ms at 1,000 issues (3.64 million), against about 1 ms for the same rows through into(). On those stores PostgreSQL chose the right index for that group (0.5 ms). With SQLite statistics (ANALYZE run) the right index is also chosen. REASONED: linear growth gives about two minutes per such write at 1,000,000 issues, under the store lock. The fix looks small: a cursor or an index that matches the side, or a spelled-out probe as in 6a. It would not eat the gain."
+   },
+   {
+    "severity": "major",
+    "claim": "Faults 2 and 5 are closed only when the large edge is the first thing in the write. If anything is already pending, both sides of the large edge are read whole into memory before the limit is checked, at the default bound too. So the claims 'the sides are COUNTED first' and '5 statements at every size' do not hold for a write with several edges, which is the normal case. The memory bound is also passed for accepted edges.",
+    "evidence": "READ: seam.py::Overlay.edges calls self.bound(w) with the large weight, which sends and then calls forget(), and forget() clears the counts nin and nout. The next line calls weight(), then ahead(), which falls back to len(self.into(s)), a full read. RUN (after2.py, group of 150,000 people granted on one doc, default limit 100,000, default bound 50,000). Refused edge alone: 0 rows read. Same refused edge after ONE small edge: 150,001 rows held, 86 MB, 1.2 CPU s (memory tracing on). Shipped code for the same write: 0.06 s and 0.3 MB. With a bound of 2,000 an accepted edge after one small edge also held 150,001 rows, against 1,501 when alone. RUN (after.py, 4,000 x 4,000, limit 1,000): 0 rows alone, 8,060 rows after one small edge. The rectangle itself is no longer read, so the cost follows the two sides and not their product. limits.py tests only single-edge writes, so it cannot see this. Fix: keep or retake the counts after forget(); about one statement."
+   },
+   {
+    "severity": "minor",
+    "claim": "In a recursive component (a page tree) the reads are not held to the buffer bound either, and the list of what is not bounded does not name this. The solver reads the stored parents of all waiting pages in one go.",
+    "evidence": "RUN (tree.py, bound 100, 2,000 pages, one person joins the group granted on each page): pending pairs stay at 100, but 2,000 rows are held as read, against the intended 4 x 100. READ: glue.py::solve calls climb(sorted(waiting)), and climb never calls bound(). The rows are few per page, so this is close to the disclosed 'list of objects still to evaluate', but it is a read and not that list."
+   },
+   {
+    "severity": "minor",
+    "claim": "Earlier faults 1, 3 and 4 and the stop-rule sentence are closed. The answers, the speed and 'no hub node' could not be refuted.",
+    "evidence": "RUN, fault 1: limits.py gives 19 statements at 1, 100, 1,000 and 8,000 objects. My own seven small writes (derived groups, blocked people, documents leaving a big folder, pages in a wide tree) kept the same statements, rows read and roughly the same CPU from 100 to 6,000 objects. RUN, fault 3: lookups.py gives 6,072 / 1,539 / 1,417 statements on Confluence and 2,502 / 1,285 / 1,235 on Jira 300; the seven Confluence questions I saw line by line had equal answers. RUN, fault 4: refused as shipped. RUN, my own generator and evaluator (gen2.py: 1 to 3 write calls per transaction, people removed and re-added, stars, usersets, bounds of 1 to 20, small limits, same processor reused after refusals): 445,650 oracle facts and 262,066 facts from my evaluator, 0 wrong; of the oracle facts 128,520 by reference, 39,720 on PostgreSQL and 71,270 with object wildcards. Rows equalled shipped code after every accepted write (not compared by reference), rebuilds were equal, and accept/refuse was equal. RUN, recount on SQLite: statements identical to the plan for all 4 Confluence writes and 3 Jira 300-issue writes with their undos, for both versions; for example page move 1,767 to 27 and new issue 458 to 52, CPU close to the claims. PostgreSQL at 1,000 issues with driver text: new issue 170 ms / 38, widest join 396 / 89, site join 411 / 85. READ: no node is cut out and no live count selects one. The live counts added by the repairs choose only how work is cut and whether the limit refuses. READ: the build decisions follow from their numbers, except that step 3 must also own the two major faults above."
+   }
+  ],
+  "not_checked": [
+   "Nothing was run at 1,000,000 issues or 600,800 pages; the two-minute figure is linear extrapolation",
+   "Step 1 (composite foreign keys) timings, with and without the keys, were not measured again",
+   "The 3a + 3b prototype was not timed again on PostgreSQL, so the PostgreSQL ratios were not recounted this time",
+   "By reference was not timed again for writes, and check cost by reference was not measured again (the earlier check found the same statement counts)",
+   "The repository's own test modules, the witness worlds, the two-writer test and the toy second storage form were not re-run; I relied on the author's logs",
+   "How often real writes pass 50,000 pairs in one edge was not measured",
+   "The Lean estimate, the form stamp and the wiring into Store do not exist yet and could not be checked",
+   "The CPU cost of fixing the two major faults is REASONED to be small, not built or measured"
+  ]
+ }
+}

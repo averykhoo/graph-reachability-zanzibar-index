@@ -1,0 +1,256 @@
+{
+ "seam-repair (ae089237f08d81b56)": {
+  "commit": "8a32cb7f8da158f4937c24b166ba2186f44bc193",
+  "verdict": "DONE",
+  "summary": "Both faults were reproduced (RUN) and repaired in the prototype. Neither could give a wrong answer; they cost time and memory. Nothing in src/ changed. Commit is on wt/fastglue, not pushed.\n\n1. **Paging people.** `seam.py::Rows.who` now reads one object's people without any order, by the existing (store, object) index, as two number arrays of 16 bytes a person. No index was added. Its cost does not grow with unrelated pairs on either database, with or without statistics. The other direction (`page`) was already served by the unique index.\n2. **Counts after `forget()`.** A dropped count is taken again, never replaced by reading the side. The same search found two more cases, also repaired: edges of one batch that make each other larger, and the clean-up question \"does anybody still hold this object?\".\n3. **`climb`** now asks the bound before each stretch of keys. Names, not pairs, stay unbounded there; that is in the new list of what is not bounded.\n\n`limits.py` has three new cases: `pages`, `after`, `climb`. Each goes red when its rule is broken (`idpage`, `recount`, `grown`, `heldread`, `climbread`). On SQLite, `idpage` shows only without statistics. The fuzz cannot see these breaks, because they change no answer.\n\nPlan section 12 has the plans, growth, timings and limits: /tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/tk349-fastest-glue-plan-2026-12-25.md\n\nThe prototype runs only on c1128f0's src, so I ran it on plain copies in my notes folder. Those copies and my PostgreSQL server are deleted.",
+  "numbers": [
+   "Reading the people, SQLite without statistics, at 0 / 500,000 / 2,000,000 unrelated pairs: 18 / 18 / 18 units of 100 VM steps now, 41 / 25,041 / 100,041 when paged by person",
+   "Whole write on SQLite without statistics: 48,165 units at all three sizes",
+   "PostgreSQL at 2,000,000 unrelated pairs: 6 pages read against 375 (no statistics) and 376 (after VACUUM ANALYZE); 0 ms against 69 and 67 ms of server CPU",
+   "Refused grant of a 60,000-person group after a small edge: 1 pair read against 60,001, at bounds 2,000 and 50,000, on both databases",
+   "Accepted, same write: 1,800 pairs held at bound 2,000 and 49,800 at 50,000, against 60,001",
+   "Nine edges of one batch at bound 100: 100 pairs pending against 469",
+   "Clean-up of an object leading to 3,000, bound 100: 201 pairs held against 3,000",
+   "climb, 3,000 pages, bound 100: 500 pairs held against 3,000",
+   "9 writes and their undos: identical statement counts before and after; median CPU ratio 0.97 on SQLite (28 pairs) and 0.96 on PostgreSQL (18 pairs)",
+   "Rows equal to 3a+3b after all 18 steps on both databases, at bounds 50,000 and 2,000",
+   "Oracle: 631,482 facts, 0 wrong (565,074 from fuzz.py, of which 382,398 at bounds 1 to 8 and 64,938 on PostgreSQL; 66,408 from a second generator)",
+   "Tests on the prototype: 443 of 443 at bound 5; 177 passed with the same 6 red as in section 11"
+  ],
+  "not_done": [
+   "Nothing ran at 1,000,000 issues",
+   "The 1,000-issue store was timed on SQLite only, one run, and its rows were not compared with 3a+3b again",
+   "The by-reference form was fuzzed but not timed again",
+   "Misleading old statistics (taken when the store was very different) were not tried; the new read has the same exposure as into() and the shipped code (REASONED)",
+   "Still unbounded, listed in section 12: objects waiting to be looked at and the outbox rows of a round, one data cycle, one object's whole audience, 16 bytes a person for a cut edge, and names of keys and stored parents",
+   "Pairs read can pass four times the bound by about one stretch (500 at a bound of 100)",
+   "The new limits.py cases are not yet permanent tests; step 3 owes them"
+  ]
+ },
+ "lookup-build (a7d0ad81d31f75ee1)": {
+  "commit": "142bd9c63e7144488b558ca7eaac4cf05196764f (code in f88316e; branch wt/lookup, from 80021ac, not pushed)",
+  "verdict": "DONE",
+  "summary": "\"Who has this permission on this object\" now reads each row once per lookup. Confluence questions went from 6,072 to 236 statements (prototype 1,539), Jira from 2,502 to 140 (prototype 1,285). Answers are equal by name (RUN).\n\n- **lookup of a userset** had the same fault and got the same repair. lookup of a person never had it. expand answers from memory, so there was nothing to fix (READ).\n- **Extra batching, built because it was small:** checks reuse the \"who reaches\" rows the lookup already read, and one statement per object reads the usersets.\n- **The prototype was not safe.** With its shared caches, or without a position check, two commits landing mid-lookup gave a stale ALLOW (RUN, SQLite and PostgreSQL).\n- **What was built instead:** rows live on a private copy of the index, emptied at the end. The newest outbox row and index generation are read before and after. If either moved, the lookup restarts; the third attempt runs the old way.\n- **Limits:** if writes land during both first attempts, a lookup costs those two plus the old cost. At most 20,000 rows of a kind are kept. Each such lookup costs 2 extra statements.\n- **Tests:** 13 new ones. Every sabotage went red on both databases, after one test that first stayed green was rewritten.\n\nDoc: /tmp/claude-0/s/625499367457/scratchpad/wtlookup/docs/tk349-lookup-parents-2026-12-25.md (sabotage output in section 5). CORRESPONDENCE.md, its pin and the changelog are updated. My PostgreSQL server is stopped and deleted.",
+  "numbers": [
+   "RUN Confluence (40 pages, 300 people), SQLite, 5 permissions + 2 people: 6,072 to 236 statements; client CPU 1,525 to 97 ms",
+   "RUN same on PostgreSQL: 6,072 to 236 statements; client CPU 2,079 to 119 ms",
+   "RUN Jira (300 issues, 1,000 people), SQLite, 8 permissions + 2 people: 2,502 to 140 statements; CPU 944 to 134 ms",
+   "RUN per question: Confluence 747-2,253 to 38-49 statements; Jira 19-903 to 6-29",
+   "RUN lookup of a group (one timed run each): Confluence 7,072 to 354 statements; Jira 23,936 to 3,667",
+   "RUN lookup of a person: unchanged, 8 and 10 statements",
+   "RUN pinned counts, who / what: 24 / 24 with 2 and with 30 groups; 80021ac needs 196 and 728 / 48",
+   "RUN random comparison with 80021ac, every lookup by name: 51,056 lookups over 290 schemas on SQLite, 8,048 over 53 on PostgreSQL, no difference",
+   "RUN SQLite modules: 55, 106, 241 (+1 red, fixed: the new read had a public name), 18, 42, 1,358 passed; conformance 656 passed",
+   "RUN after the fix: autoflush census + new module 83 passed; lookup oracle, reads and exclusions 88 passed",
+   "RUN PostgreSQL: 30 modules, 1,046 tests in two parts: first run cut by my time limit after test 864 with no failure and 4 skips; the last 185 rerun to the end, all passed",
+   "RUN ruff, mypy, anchor checks and handoff_lint clean"
+  ],
+  "not_done": [
+   "Full gate and Lean build not run (no Lean file changed)",
+   "The counts block in formal/FINAL_REVIEW.md and the test floors were not regenerated. The block says 6,287 tests, the tree has 6,427, and only 13 of those are mine, so it was already behind",
+   "Lookup oracle, matrix, parity and hypothesis modules do not use a server, so they ran on SQLite only; the random comparison covers PostgreSQL",
+   "Described, not built: a group lookup on Jira still resolves about 2,750 nodes by name one at a time and reads about 900 parents one issue at a time, so it still grows with the site. Resolving names in batches would remove most of the 2,750 (REASONED)",
+   "Not measured: the cost while writes keep arriving, Jira on PostgreSQL, and larger sites",
+   "Task row TK-349 not commented through the engine; not pushed"
+  ]
+ },
+ "blocks-build (a89542e86049f0eaf)": {
+  "commit": "da09b011dcb3a35d456babff2221715740b41336",
+  "verdict": "GO",
+  "summary": "B survives by a thin margin; no kill rule fired. The widest join at 1,000 issues on SQLite costs 130 ms CPU, undo 128 (before 233 and 227; limit 150). The hoped-for 28 and 95 ms were missed: about 41 and 130.\n\nHow firm that is: two earlier series disagreed (137 and 152, the second over the limit), so I wrote down the reading rule and ran 12 alternating processes. The figures are scaled to one machine speed, as everywhere in the plan. Unscaled medians are 146 and 136, and 6 of 12 write runs were over 150. The site join, which the rule does not name, sits on the line or over it.\n\nA alone gives no measurable time. All the gain is B's. C costs about nothing.\n\nAnswers: 0 wrong against the oracle on both databases, by reference and not. Rows equal 3a+3b everywhere compared. All four required sabotages go red, but the short fuzz missed the ignored exception; only a directed world catches it.\n\nDepartures from the study: objects with residues are handled as sets, because its per-object fallback would have taken over half the keys. \"Once\" means per relation, set of changed people, bounded piece and recursion depth; the rounds stay.\n\nBuild order in src/: step 3 with block calls from the start, then C, then B, then the recursive component. Lean (REASONED): no definition changes; notes and anchors in CORRESPONDENCE.md are owed.\n\nPlan section 13 is in /tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/tk349-fastest-glue-plan-2026-12-25.md. Commits 2c92a25 and da09b01, not pushed.",
+  "numbers": [
+   "All RUN. CPU ms are write/undo, scaled to one machine speed, before -> after; statements unchanged unless noted",
+   "SQLite, widest join, 1,000 issues, deciding series (12 processes of 5 repeats, final code): 232.7/227.2 -> 129.8/127.5; unscaled 262.9/245.1 -> 146.4/135.6; unscaled write over 150 in 6 of 12, scaled in 1 of 12; 88/94 statements",
+   "Same write, earlier series: 136.5/133.6 and 152.5/127.7",
+   "SQLite, 300 issues: new issue 88/80 -> 65/71; level 17/20 -> 17/19; widest 75/76 -> 40/42; narrow 14/14 -> 9/9; site join 82/86 -> 43/43 (undo 58 -> 56 statements)",
+   "SQLite, 1,000 issues: new issue 90/90 -> 66/71; level 23/21 -> 22/21; narrow 42/37 -> 24/24; site join 304/281 -> 166/151 (later series 145/152)",
+   "PostgreSQL (client + server), 300 issues: new issue 170/125 -> 148/121; level 28/41 -> 26/41; widest 120/116 -> 86/72; narrow 29/27 -> 21/21; site join 118/127 -> 90/82",
+   "PostgreSQL, 1,000 issues: new issue 191/122 -> 141/110; level 32/48 -> 26/40; widest 342/311 -> 284/235; narrow 69/61 -> 47/40; site join 406/354 -> 237/230",
+   "Confluence, SQLite: site join 19/19 -> 12/12; restrict 140/164 -> 105/75; new page 20/19 -> 16/16; page moved 6/6 -> 5/5",
+   "Confluence, PostgreSQL: site join 42/40 -> 35/31; restrict 213/301 -> 122/257; new page 41/37 -> 36/30; page moved 10/8 -> 10/10 (no gain)",
+   "A alone, widest 1,000 issues: 226 -> 216 ms. C: 152.5 with refusals, 151.3 without",
+   "Oracle: 0 wrong in 2,336,480 facts over 541 random schemas (420,626 on PostgreSQL, 537,306 by reference; 418,008 on the final code); 4,791 row states equal to c1128f0",
+   "Sabotage: loss applied as gain 4 stale ALLOW; wrong side 4 wrong denies; exception ignored 3 stale ALLOW; undeclared read refused, or 1 wrong deny when answered as empty; missing change-table entry refused, or 1 stale ALLOW without the check",
+   "Residues: 531 of 926 keys of the widest join (300 issues) and 861 of 1,164 of the site join have their own",
+   "Repo tests with the prototype plugged in: 442 of 443 at bound 5; 208 of 234 at the default bound. None of the 26 red ones is a wrong answer (sorted by reading their messages); 14 of them were red before too"
+  ],
+  "not_done": [
+   "Rows at 1,000 issues were not compared with 3a+3b on PostgreSQL (done at 300 issues and Confluence there, and at 1,000 on SQLite)",
+   "The full nine-write table was timed on the code just before three small edits (sabotage switches, test hooks, by-reference table check); only the SQLite widest, narrow and site joins were timed on the final code",
+   "By reference was fuzzed but not timed; its rows are not compared with c1128f0's, since that form stores others",
+   "limits.py was run on SQLite only this time; the sabotages in witness.py were also run on SQLite only",
+   "How often a later round visits a key again was not measured (the study's fourth kill number)",
+   "Tests that replace reconcile to watch it make the prototype go object by object, so they do not exercise the long side; the fuzz and witness.py do",
+   "The deciding rule spoke of all repeats, but bench.py keeps one median per process, so it was applied to the 12 process medians",
+   "The prototype uses its own piece size instead of IDS_PER_STATEMENT; the src/ version must use the shipped limit",
+   "Lean: no proof was opened and nothing in formal/ was changed; the CORRESPONDENCE.md notes are owed at build time",
+   "PostgreSQL's data directory was under /var/tmp, not the notes folder, because the postgres user cannot enter that folder; it is stopped and deleted",
+   "Not pushed; no engine record or task comment was written"
+  ]
+ },
+ "blocks-check1 (ab811c93c5772a7c0)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "Stale ALLOW, committed, at the default bound of 50,000. When a write goes through the public calls (add_tuple / remove_tuple, then run_cascade(watermark)) and the cascade flips more than 4 x BOUND pairs (200,000), later rounds never see the flips that were already sent. Relations that depend on them stay as they were. This is the shape of tests/cascade_world.py::World.run and store/apply.py::advance_index, so the real Store has it once glue.install() has run. The single call glue.write is right. The fault is older than the block work: 8a32cb7 has it too, and section 12 did not find it.",
+    "evidence": "All RUN unless marked. Schema: member; doc e: [group#member]; view: e but not no; see: view but not x.\n(1) Default bound, 900 people and 500 docs: ONE tuple removed (the group taken out of the granted group) left 421,200 of 450,000 `see` pairs; `view` had 0. In this setup I switched the fan-out cap off to add that tuple.\n(2) Default bound, 900 people leaving a group on 600 docs in one batch: 421,200 stale pairs left, against 0 with glue.write.\n(3) Bound 100, 1 person, 3,000 docs: 2,600 stale pairs after the leave, and WildcardIndex.check answered True. 8a32cb7 gave the same numbers. After the join only 400 of 3,000 were there. PostgreSQL showed the same wrong deny after a join (334 of 1,200; 400 of 3,000).\n(4) Real Store with the prototype installed, bound 20, 300 docs: after Store.remove_tuple, Store.check still said True for 260.\nCause: seam.py::Overlay.rows_after. With a real outbox id as `after` (not FAKE and not wm0) it returns the old rows plus self.flips. forget() has by then moved earlier flips out of self.flips, so they are lost. Returning Spilt(self, 0) there when self.spilt made spill.py, the Store case and all 4 failing fuzz seeds (6, 22, 26, 53) right.\nWhy the author's checks missed it (READ): fuzz2.py and GLUE_WHOLE=1 use glue.write. Plan line 310 says Store is not wired, but only as a matter of gain; I found no warning that the public route gives wrong answers."
+   },
+   {
+    "severity": "minor",
+    "claim": "The speed margin is as thin as the author says, and the widest join is not reliably under 150 ms unscaled. The factor of about 1.8 and the statement counts hold.",
+    "evidence": "RUN, SQLite, 1,000 issues, 4 alternating processes of 5 repeats, load about 4. Scaled medians: widest 129-147 ms, undo 121-135 (before 229-261 and 228-250); site join 141-151, undo 146-167 (before 277-308 and 247-298). Unscaled, the widest write was 163-206 ms, over 150 in 4 of 4. Statements 88/94 and 84/96 (undo of the site join before: 98)."
+   },
+   {
+    "severity": "minor",
+    "claim": "One write with many different (person, object) edges still sends statements in proportion to its edges, because there is one rectangle read per distinct set of people. This is no regression and does not grow with the site, but blocks bring nothing there.",
+    "evidence": "RUN, SQLite: 400 bans of 400 people on 400 docs took 1,218 statements (docs granted to a group) or 2,023 (docs open to everyone), the same as at 8a32cb7. Shipped code took 18,805 and 25,206. CPU showed no clear gain over 8a32cb7: 157 against 105 ms and 186 against 178 ms, one run each on a loaded machine."
+   }
+  ],
+  "not_checked": [
+   "What held apart from the major fault (RUN). My own generator, set evaluator and table reader found 0 wrong in about 7.1 million facts. About 6.2 million were on SQLite and 1.1 million on PostgreSQL. All but about 0.36 million were run on a copy with the one-line repair, so that other faults could show. They covered residues with exceptions, gains and losses in one write, several edges in one write, bounds 1 to 50,000, recursion, both sides forced, and reuse after refused writes without clearing anything. Rows were compared with shipped code on about half of the schemas and were equal. Two refusal differences came from my own harness.",
+   "Rows and outbox digests at 1,000 issues equalled shipped c1128f0 after all 10 states, on SQLite only (RUN). They were not compared at that size on PostgreSQL.",
+   "The two repairs held (RUN). Paging cost was flat at 0, 200,000 and 1,000,000 unrelated pairs on SQLite, and flat within noise on PostgreSQL, with and without statistics. A refused large edge after a small one read 1 pair at bounds 500 and 50,000, on SQLite only.",
+   "Site growth: six writes with 0 against 8,000 unrelated docs gave the same statements (one undo differed by one) and the same database work, on SQLite only.",
+   "The by-reference form was not run at all",
+   "CPU on PostgreSQL for the nine writes, and every Confluence figure, were not re-measured",
+   "Object wildcards, wildcard usersets ([group:*#member]) and a second person type were not in my generator",
+   "Two writers at once on PostgreSQL were not tried",
+   "The repo's own test suite was not re-run with the prototype plugged in, and limits.py was not re-run; I used my own probes and witness.py",
+   "Whether the one-line repair is complete, for instance for a caller that passes an older watermark or runs several cascades in one transaction, was not studied beyond the fuzz",
+   "A public call refused half way through a wide edge whose caller does not roll back was not tested; the code says the caller must roll back (READ)",
+   "Slip on a shared machine: port 56377 already belonged to another agent's PostgreSQL (chk-lookup), so my 'create database gen' landed there. The database was empty and I dropped it at once; nothing else there was touched. My own server then ran on port 56913 with its data in /var/tmp; it is stopped and deleted, and my worktree is removed.",
+   "Scripts and the running note are in /tmp/claude-0/s/625499367457/scratchpad/notes/blockcheck/ and /tmp/claude-0/s/625499367457/scratchpad/notes/blockcheck.md. The patched copy was deleted; the repair is the one line named in the first finding."
+  ]
+ },
+ "lookup-check1 (a5756b16d8a8a6829)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "RUN. A stale ALLOW is still possible when commits land during all three attempts. The third attempt has no position check, and nothing in the doc or the changelog says it can show access that never existed. This is not a regression: 80021ac does it when a single attempt is hit, and the branch makes it rarer. A caller of lookup or lookup_reverse gets no signal. Section 3 of the doc says 80021ac gave no stale ALLOW 'because it reads the parents again for each candidate'. That holds only for the author's histories, and my search disproves the reasoning. Suggested fix: check the position on the last attempt too and raise or keep retrying, or at least state the limit plainly.",
+    "evidence": "My strike2.py searches for commit pairs X then Y where a subject would have access only with Y and without X, and lands them before every statement of a lookup. 80021ac on SQLite: 619 strikes, 11 stale ALLOW, 48 mixed answers. The branch, with one or two attempts hit: 0 stale and 0 mixed in 2,407 strikes (571 and 1,258 on SQLite, 578 on PostgreSQL). The branch with all three attempts hit (strike3.py): SQLite 1 stale ALLOW and 285 mixed in 574 strikes; PostgreSQL 11 stale ALLOW and 204 mixed in 324. PostgreSQL example: lookup of group:h#member lists doc:p#top, struck with 'group:h#member bl folder:z' then 'folder:* parent doc:p'."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. The repository tests I ran do not notice when the new batched read stops after its first 900 objects. The shipped code is correct there; only the test is missing. The new read, core.py::_usersets_reaching, records an empty 'nobody reaches this' for every object it did not read, so a slip in that loop gives wrong answers on large objects.",
+    "evidence": "Sabotage first_chunk_only (only the first chunk is read): test_tk349_lookup_once 13, test_tk138 12, test_tk312_scc_solve 18, test_tk304 7 and test_lookup_oracle 55 all passed. My big.py (one doc with 1,100 folder parents) goes red under it: 'view got [] oracle [g3] WRONG DENY' and 'seen got [g0, g1] oracle [g0, g1, g2] WRONG DENY'. Unbroken, the branch is right on the same data in 19 and 21 statements, where 80021ac needs 12,161 and 1,218,842."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. The same tests do not notice when the candidates from an ordinary (non-boolean) 'from' target are dropped, in the case where another parent type's target is boolean. The branch predates this change, but the line was rewritten here (plain.append in _derived_reverse_candidates).",
+    "evidence": "Sabotage parents_plain_lost: the same five modules stayed green (105 tests). My generator found it at seed 509: lookup_reverse ed doc:q wrongly denies folder:y#rd, 3 wrong answers in 5,400 oracle comparisons."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. The main claims hold: I found no difference from 80021ac or the oracle, every write was seen by the next lookup, and nothing was kept afterwards.",
+    "evidence": "Own generator with booleans, stars with exceptions, usersets, wildcard usersets, object wildcards, recursion and star parents. Against 80021ac: 180 worlds with 161,280 lookups on SQLite and 25 worlds with 22,400 on PostgreSQL, output files byte-identical. 21,600 lookups compared with the oracle, 0 wrong; 249 answers carried exceptions. No answer changed without the position moving. With room for 1 or 3 kept rows and chunks of 4: 35,840 lookups, identical. Mixed rig, two sessions, SQLite and PostgreSQL (119 worlds): 1,093 lookups cut off at a random statement left nothing held; 714 nested lookups and 1,043 inside a savepoint with uncommitted writes were right, also after the savepoint was rolled back; the next lookup was right 7,140 of 7,140 times."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. The statement counts are exactly as reported on both databases, with equal answer digests.",
+    "evidence": "Without the group questions, SQLite: Confluence 6,072 to 236, Jira 2,502 to 140. PostgreSQL, Confluence copied to my own server: 6,072 to 236. Groups, SQLite: Confluence 7,072 to 354 and 7,069 to 350; Jira 23,936 to 3,667 and 23,937 to 3,668. Persons unchanged at 8 and 10. Client CPU, one timed run on a shared machine: Confluence 1,377 to 91 ms, Jira 1,194 to 151 ms, Confluence on PostgreSQL 2,200 to 104 ms."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. I broke the code ten ways: five were noticed, two are the test gaps above, and three stayed green because they look equivalent.",
+    "evidence": "Noticed: position read only after the answer (4 tests red; my rig 46 stale ALLOW); last attempt kept although the index moved (1 test red; my rig 38 stale ALLOW); star usersets left out of the kept rows, star markers lost, and forward rows cut short (all caught by test_tk138, not by the new module). Green: object_star_lost (READ: the compiler refuses object wildcards on relations a plan reads), leaf_filter_lost (READ: a leaf node is never a subject) and some_known_is_enough (REASONED: it could differ only when the 20,000-row limit empties the kept rows; my generator also found no difference)."
+   },
+   {
+    "severity": "minor",
+    "claim": "RUN. The repository tests I ran on the untouched commit are green.",
+    "evidence": "SQLite: test_tk349_lookup_once 13, test_tk138 12, test_tk312_scc_solve 18, test_tk304 7, test_lookup_oracle 55; matrix, stored cache, autoflush, interrupted write, reads, reverse exclusions and scc cascade together 197 passed. PostgreSQL: test_tk349_lookup_once plus test_tk318_lookup_bitmap, 64 passed. handoff_lint clean; 968 of 968 CORRESPONDENCE.md anchors resolve."
+   }
+  ],
+  "not_checked": [
+   "Full gate, Lean build, the conformance suite, and the hypothesis and parity-engine modules",
+   "The author's 30-module PostgreSQL run: I ran only 2 modules there, plus my own generator and the strike rigs",
+   "The group questions and the Jira site on PostgreSQL",
+   "Real threads or processes writing at the same time: my second session commits at chosen statements within one thread",
+   "A rebuild or an outbox prune landing in the middle of a lookup (the author's test covers a rebuild between lookups)",
+   "The cost of lookups while writes keep arriving",
+   "Object wildcards are thin in my generator: 21 of the 205 worlds compared with 80021ac had one, because the compiler refuses them on relations a boolean plan reads",
+   "My first strike rig did not notice the position sabotage, so its 'one moment' results (4,276 struck lookups) are weak evidence; the conclusion about mid-lookup commits rests on strike2 and strike3",
+   "Deviation: my PostgreSQL data folder was in /var/tmp, not in my notes folder, because the postgres user cannot enter /tmp/claude-0 (mode 700). The server is stopped, the folder deleted and both my worktrees removed. Scripts and logs are in /tmp/claude-0/s/625499367457/scratchpad/notes/chk-lookup/"
+  ]
+ },
+ "blocks-fix1 (a45c9a308fb70c6ef)": {
+  "commit": "15538395343586ad67da97231900dddd79c7df9a",
+  "verdict": "GO",
+  "summary": "The stale ALLOW is confirmed and repaired. When edges are written first and run_cascade(watermark) is called afterwards, as Store does, a large cascade forgot the flips it had already sent. seam.py::Since now reads them back. Removing one tuple at the default bound left 421,200 wrong pairs; it now leaves 0 on both databases.\n\nIt was missed because every earlier fuzz run sent a write as one call. The repo's Store, parity and matrix tests do not see it either: 109 pass with the fault and without it. The fuzz now draws one of five ways to send each write, and that exposed two more faults, both repaired:\n- Edges after a cascade inside one open call used outdated grants (stale ALLOW). I believe no public caller does this.\n- A legal write was refused with an error when a person's last edge went while a data cycle was being cleared.\n\nI also repaired the cheap minor finding: 400 different bans in one write now take 22 statements instead of 1,218. The prototype now also runs on this branch's own src/.\n\nB still lives, thinly. Widest join, 1,000 issues, SQLite: 140 ms, undo 133, on the plan's scale. Unscaled, on a busy machine, the write's median was 165, over the 150 limit. \"About 1.8 times as fast as before\" is the safe claim, not \"safely under 150\". The repairs slowed nothing measurably.\n\nEach repair has a directed world that goes red without it. Plan section 13 has a dated correction, including what step 3 now owes and the Lean note (no definition changes, REASONED). Not pushed.",
+  "numbers": [
+   "All RUN. 'Before' is da09b01; CPU ms are write/undo on the plan's scale unless noted",
+   "One tuple removed, default bound, 900 people on 500 docs, sent as Store sends it: 421,200 of 450,000 pairs left -> 0, on SQLite and PostgreSQL",
+   "Bound 100, one person leaves 3,000 docs: 2,600 stale -> 0; after joining, 2,600 missing -> 0",
+   "Real Store, bound 20, 300 docs: Store.check still true for 260 -> 0",
+   "Kill line, widest join, 1,000 issues, SQLite, 8 alternating pairs of 5 repeats, rule fixed first: 130.6/134.9 -> 139.9/133.3; unscaled write median 165, 5 of 8 processes over 150 (machine load about 9)",
+   "Same write, Python calls (independent of load): 429,578 -> 429,658, so the 9 ms difference is noise",
+   "All nine writes, 3 alternating rounds, both databases: median ratio after/before 1.02 on SQLite, 1.00 on PostgreSQL",
+   "SQLite, 1,000 issues: new issue 58/63 -> 54/70; level 21/18 -> 18/17; widest 137/115 -> 117/117; narrow 19/22 -> 20/20; site join 140/149 -> 132/144",
+   "PostgreSQL, 1,000 issues: new issue 153/93 -> 149/103; level 25/39 -> 26/38; widest 278/229 -> 264/219; narrow 48/42 -> 50/43; site join 266/235 -> 299/242",
+   "Statements: undo of a new issue 83 -> 75 on SQLite, 84 -> 76 on PostgreSQL; widest join unchanged (88/94, 89/95)",
+   "400 bans of 400 people on 400 docs in one write, SQLite: 1,218/820 -> 22/40 statements (docs granted to a group), 2,023/1,227 -> 75/48 (docs open to everyone)",
+   "Oracle: 0 wrong in 1.95 million facts (357,000 PostgreSQL, 399,000 by reference, 283,000 with object wildcards); 0 wrong in 7.2 million facts of two other evaluators; about 900 schemas; 5,281 row states equal to shipped code",
+   "Of those, 2.7 million second-evaluator facts ran on the final code; the only failure in the campaign was the refused write, since repaired",
+   "Sabotage: spiltlost 42 of 60 stale ALLOW through the real Store; oldmemo 2 stale ALLOW; midway a refused write; fuzz3.py sees the first two in 10 and 5 of about 50 schemas, fuzz.py sees neither",
+   "Two writers on PostgreSQL by random routes: 275 calls, no errors, rows equal to a fresh store, at bounds of 50,000 and 5; without the lock it fails, as it must",
+   "Digests of all rows and of the outbox equal da09b01's after 18 states (300 issues and Confluence, SQLite)"
+  ],
+  "not_done": [
+   "Rows at 1,000 issues were not compared again on either database; digests were compared at 300 issues and Confluence on SQLite only",
+   "By reference was fuzzed again but not timed",
+   "Most of the campaign (about 1.95 million oracle facts and part of the rest) ran just before the last small repair (the data cycle); the final code was checked with fuzz3.py on both databases, by reference and on this branch's src",
+   "limits.py: the 'pages' case was not run again; on PostgreSQL only 'batch' and 'public' were run",
+   "The repo's own tests were run in eight modules (109 tests, bound 5, separate calls), not the wider set of the first pass",
+   "A public call refused half way through a wide edge, whose caller then commits anyway, is still not refused; step 3 owes that refusal",
+   "On PostgreSQL deletes and updates by key are one round trip a row inside the driver (REASONED), so the lower statement count overstates the gain there",
+   "The timings ran while other agents loaded the machine (up to about 9 on 4 cores); unscaled figures are inflated by that",
+   "Lean: nothing opened or changed; the note at the frontierRows anchor in CORRESPONDENCE.md is owed at build time",
+   "PostgreSQL's data directory was under /var/tmp, since the postgres user cannot enter the notes folder; the server is stopped and deleted",
+   "Not pushed; no engine record or task comment written"
+  ]
+ },
+ "blocks-check2 (a6fe62483b6dfce25)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Earlier major finding (stale ALLOW when edges and cascade are separate calls) is closed. I found no new wrong answer and no new row difference in accepted writes.",
+    "evidence": "All RUN at 1553839. The old witnesses are now clean. One tuple removed at the default bound (900 people, 500 docs) leaves 0 stale of 450,000, on SQLite and PostgreSQL. Bound 100 with 3,000 docs: 0 after the join and 0 after the leave. Real Store, bound 20: 0 of 300.\n\nMy new generator, set evaluator and table reader cover a second person type, wildcard usersets, mutually recursive relations, nine ways of sending a write, bounds 1 to 50,000, refused writes and reuse. Totals: about 10.4 M facts on SQLite on this branch's src, 2.4 M on PostgreSQL, 2.5 M in the by-reference form, and 1.8 M through the real Store (sync, and async with batches, stalls and refusals, on both databases). 0 wrong. Rows and net outbox equalled shipped code wherever compared (about 40% of schemas).\n\nThe generator does see the fault: with SEAM_SAB=spiltlost it found 12 failing schemas of 55, and 4 of 55 through the Store. 1.47 M facts ran with SEAM_GUARD=1 without one bypass."
+   },
+   {
+    "severity": "minor",
+    "claim": "The speed claim holds only in the careful form the author now uses: roughly 1.6 to 2 times as fast as before, not reliably under 150 ms unscaled.",
+    "evidence": "RUN, SQLite, 1,000 issues, c1128f0 src, load about 4. Widest join now, five one-call processes of 3 repeats: scaled 110-150 ms, unscaled 132-218 ms (over 150 in 4 of 5); undo scaled 93-130. 8a32cb7, two processes: 163-164 (unscaled 232-240) and undo 244-247. Site join now 141-159 against 261-264. Statements 88/94, 84/96 and 53/75, as claimed. Rows and full outbox digests at 1,000 issues equal shipped c1128f0 after all 10 states, sent as one call and as separate calls."
+   },
+   {
+    "severity": "minor",
+    "claim": "The quoted statement counts are for the one-call form. Sent as Store sends it today, a new issue takes several times as many statements. Step 3 should state this beside the table.",
+    "evidence": "RUN, SQLite, 1,000 issues, ROUTE=public. New issue 191/236 statements against 53/75; security level 119/139 against 44/59; widest join 96/102 against 88/94. CPU for a new issue was 99/83 ms scaled against about 67/69. The plan already recommends letting advance_index send one call, but its table gives only the one-call figures."
+   },
+   {
+    "severity": "minor",
+    "claim": "Known and written down by the author, confirmed here: if a public call is refused half way through a wide edge and the caller goes on without rolling back, part of that edge stays and answers differ from shipped code.",
+    "evidence": "RUN. I sent 8 operations, caught refusals and continued without rollback. At small bounds, 2 of 94 probes gave answers different from shipped code, both involving PathCountExceeded. At bound 50,000, 86 probes gave equal answers; in earlier runs 2 probes at that bound had row differences, one of them inspected: a missing bridge row of a node, which the next write repaired in a directed case. Store rolls back, and its runs with refusals were clean. Step 3 owes the refusal to commit."
+   },
+   {
+    "severity": "minor",
+    "claim": "The earlier minor finding on many different edges is closed at the default bound. At a bound smaller than the write, statements still grow with the edges.",
+    "evidence": "RUN. 400 bans on SQLite: 22/40 statements (docs granted to a group) and 75/48 (docs open to everyone), as claimed. 1,100 bans on SQLite: 49/94 and 173/103. 950 on PostgreSQL: 43/87 and 149/97. 0 wrong pairs, and rows as before after the undo. The same 1,100 bans at bound 700 took 7,996/9,354 statements. That is the price of a small bound, not growth with the site."
+   }
+  ],
+  "not_checked": [
+   "CPU on PostgreSQL for the nine writes, every Confluence figure and the comparison of rows at 1,000 issues on PostgreSQL were not re-measured",
+   "The author's exact kill-line protocol (8 alternating pairs of 5 repeats) was not repeated; I ran 5 processes of the new code and 2 of the old, 3 repeats each",
+   "Object wildcards (folder:*) were not in my generator; I rely on the author's 283,000 facts there",
+   "By reference was fuzzed on SQLite only (2.5 M facts) and not timed",
+   "Growth with the site was re-tested on SQLite only: six writes with 0 against 8,000 unrelated docs (same statements and database work, one undo differing by one), and paging with 0, 200,000 and 1,000,000 unrelated pairs (flat, with and without statistics). A refused large edge after a small one read 1 pair at bounds 500 and 50,000. PostgreSQL growth was not repeated because that code did not change",
+   "A large unrelated outbox was not tried; the new read goes by (store, id > cursor), which is indexed (READ)",
+   "Two writers at once: I ran the author's two_writers.py on PostgreSQL (275 calls each at bounds 50,000 and 5, green), not a script of my own",
+   "limits.py was not run; witness.py was run and every case is as claimed",
+   "Repo tests with the prototype plugged in, separate calls: 129 of 181 pass at bound 50,000 and 128 at bound 5. All reds I saw are in the test_tk349_* modules. I sorted their messages rather than reading each one: they mostly replace or count shipped internals. I looked into two that could have meant wrong rows. In one, the test's own reference processor reads the tables behind the overlay (SEAM_GUARD refuses it). In both, my direct comparison of prototype and shipped code gave equal rows. The matrix, the three Store modules and the parity engine passed",
+   "Peak memory was not measured, and the Lean claim was not examined",
+   "Scripts and the running note are in /tmp/claude-0/s/625499367457/scratchpad/notes/rc1/ and /tmp/claude-0/s/625499367457/scratchpad/notes/rc1.md. My PostgreSQL server (port 56977) is stopped and deleted, both worktrees and the by-reference copy are removed, and nothing was committed or pushed"
+  ]
+ }
+}

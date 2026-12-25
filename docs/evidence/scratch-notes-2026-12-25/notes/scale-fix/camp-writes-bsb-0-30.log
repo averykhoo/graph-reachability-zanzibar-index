@@ -1,0 +1,1 @@
+['writes', 'bsb', '0', '30'] {'equal': 24, 'refused schema UnsupportedByGraphIndex': 6} {'writes': 1257, 'rolled_back': 147, 'refused': 183, 'AdmissionRejected': 183, 'changed': 4809, 'object chunks': 3, 'subject chunks': 3, 'checks': 8715, 'yes': 350}

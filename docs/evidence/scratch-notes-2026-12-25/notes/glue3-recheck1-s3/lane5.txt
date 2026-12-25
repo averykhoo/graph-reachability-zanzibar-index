@@ -1,0 +1,7 @@
+edgepg rc=0 EDGE {'cap ok': 105, 'cap inside': 27, 'back ok': 177, 'paths ok': 72, 'paths inside': 27, 'cap ClosureFanoutExceeded': 27, 'paths PathCountExceeded': 27}
+before rc=0 {"code": "before", "world": "300i", "db": "sqlite", "paranoia": "off", "kind": "one_assignee", "step": "undo", "cpu": 0.035, "client": 0.035, "server": 0.0, "wall": 0.046, "low": 0.034, "high": 0.037, "reps": 3, "statements": 142, "more": 0, "by": {"SELECT node": 49, "SELECT edge": 41, "UPDATE node": 16, "SELECT residue": 9, "DELETE edge": 8, "INSERT delta_outbox": 8, "SELECT delta_outbox": 7}, "rows": ["71b99df24df9", 1179840], "calls": null}
+after rc=0 {"code": "after", "world": "300i", "db": "sqlite", "paranoia": "off", "kind": "one_assignee", "step": "undo", "cpu": 0.032, "client": 0.032, "server": 0.0, "wall": 0.067, "low": 0.031, "high": 0.054, "reps": 3, "statements": 130, "more": 0, "by": {"SELECT node": 41, "SELECT edge": 37, "UPDATE node": 16, "SELECT residue": 9, "DELETE edge": 8, "INSERT delta_outbox": 8, "SELECT delta_outbox": 7}, "rows": ["71b99df24df9", 1179840], "calls": null}
+load rc=0
+pgcpu rc=0 one_assignee undo before stmts 142 low 0.055 median of medians 0.058 n 6
+pgleg rc=0 1034 passed, 4 skipped in 2905.01s (0:48:25)
+done

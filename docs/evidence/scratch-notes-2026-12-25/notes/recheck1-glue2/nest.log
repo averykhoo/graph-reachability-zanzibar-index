@@ -1,0 +1,28 @@
+FAIL seed 6227 lim 13 AssertionError: batch 4 flags [(('doc', 'r1', 'y', True, False), ('doc', 'r1', 'y', True, True)), (('doc', 'r2', 'y', True, False), ('doc', 'r2', 'y', True, True))]
+model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user, group#member]
+type team
+  relations
+    define raw: [user]
+    define ban: [group#member]
+    define m: raw and ban
+type folder
+  relations
+    define open: [user:*, group#member]
+    define ban: [user, group#member, team#m]
+    define r0: open but not ban
+type doc
+  relations
+    define parent: [folder]
+    define b0: [user, group#member, team#m]
+    define b1: [user, group#member]
+    define r0: b0 but not b1
+    define r1: r0 or r0 from parent
+    define r2: r1 and b0
+
+TRI 6100 6240 BAD 1 {'schemas': 140, 'leaf:closure': 982, 'leaf:derived-userset': 211, 'leaf:derived-computed': 555, 'leaf:derived-ttu': 140, 'batch_ref': 212, 'oracle_facts': 486368, 'true_facts': 24088, 'twin_answers': 325584, 'rows': 37337, 'residue_rows': 2256, 'outbox': 10167, 'flags': 3229, 'named_flags': 2637, 'batch_ok': 1044, 'audits': 139} 
+PREMISES {'member': 12467, 'member_many_starred': 91, 'named': 2637, 'named>1': 749, 'gone_userset': 143, 'gone_bare': 230, 'gone_userset_dead': 0, 'gone_dead': 0, 'member_pairs_differ': 2}

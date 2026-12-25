@@ -1,0 +1,148 @@
+..F
+=================================== FAILURES ===================================
+____________ test_every_tupleset_kind_is_driven_against_the_oracle _____________
+
+    def test_every_tupleset_kind_is_driven_against_the_oracle():
+        """★★ Was EXPECTED RED until the RC1/RC2 TTU-tupleset fix landed (RC1 2026-08-10,
+        RC2 2026-08-11); it is GREEN now and stays as the regression pin. That plan item was
+        retired from `HANDOFF.md` and now lives in
+        `docs/history/handoff-status-2026-08.md` §1.
+        This is the positive control the whole of item (c) exists to produce, and it is a
+        POSITIVE PIN, not an xfail (`CLAUDE.md`; `verify.sh` carries MAX_TESTS_XFAILED=0).
+    
+        Property: for every tupleset body the generator can draw, driving the generator's OWN
+        candidate pool through a ParityEngine agrees with the oracle on the generator's OWN
+        check grid. Each configuration is driven with a two-tuple subset -- one stored
+        ``parent`` write and one grant on the TTU's target -- because a fail-closed divergence
+        is an under-grant and ANY extra granting tuple in the store masks it (this repo's own
+        IIA property, commit 310fbcb; the design's full-pool variant found zero divergences
+        over the same configurations).
+    
+        ★ The instrument carries its own control, which is what makes the red ATTRIBUTABLE.
+        Measured 2026-08-10 at this commit, over all 8 bodies x both TTU polarities -- 12 of
+        the 16 cells are GREEN, including every body the campaign could reach before this
+        change, and exactly the 4 new ones are red:
+    
+            negonly-multitype / positive TTU:
+                (('...','doc','d1','parent','doc','d1'), ('...','user','u1','r0','doc','d1'))
+                q=('...','user','u1','r1','doc','d1') graph=False oracle=True
+            negonly-multitype / negated TTU:
+                (('...','doc','d1','parent','doc','d1'), ('...','user','u1','r1','doc','d1'),
+                 ('...','user','u1','r0','doc','d1'))
+                q=('...','user','u1','r1','doc','d1') graph=True  oracle=False
+            negonly-star / positive TTU:
+                (('...','doc','*','parent','doc','d1'), ('...','user','u1','r0','doc','d1'))
+                q=('...','user','u1','r1','doc','d1') graph=False oracle=True
+            negonly-star / negated TTU:
+                (('...','doc','*','parent','doc','d1'), ('...','user','u1','r1','doc','d1'),
+                 ('...','user','u1','r0','doc','d1'))
+                q=('...','user','u1','r1','doc','d1') graph=True  oracle=False
+    
+        ``plain`` -- the PRE-2026-08-10 hardcoded body -- is green, which is the whole
+        argument: the blind spot was the GRAMMAR, not the sampling budget. The four red cells
+        are RC1 (a type only in the tupleset's negative arm) and RC2 (a stored ``doc:*``
+        parent on a derived tupleset), each in both severity directions; both are pinned
+        independently by ``tests/test_ttu_tupleset_parent_types.py``. Note the negated rows:
+        ``graph=True oracle=False`` is an authorization FAIL-OPEN, and the design this work
+        follows recorded that its prototype sweep could NOT reproduce that direction
+        (`docs/design/generator-coverage/README.md` §6.7) -- driving both polarities as
+        SEPARATE schemas is what surfaces it. When the fix lands this test goes green with no
+        edit; if it needs an edit to go green, the fix is wrong.
+    
+        ⚠ TK106 (2026-09-26): everything above from "Measured 2026-08-10" down is PRE-TK106
+        HISTORY. The two bodies whose cells were red -- ``negonly-multitype`` (RC1) and
+        ``negonly-star`` (RC2) -- are refused at parse time now (a tupleset must be direct), so
+        those four cells no longer exist and this test no longer pins RC1 or RC2. It now drives
+        5 bodies x 2 polarities = 10 cells, ALL DRIVEN (none skipped as out-of-fragment;
+        probed 2026-09-26). ``driven >= 2 * len(_TUPLESET_KINDS)`` derives, so it adapted.
+        Re-observed sabotages, 2026-09-26, both applied IN-PROCESS by monkeypatch (the subjects
+        live in files outside this change):
+    
+        * RED -- graph-only: ``zanzibar.schema.derive_schema_info`` (the module global
+          ``parse_openfga_schema`` reads; the set engine's own import untouched) returns its
+          ``SchemaInfo`` minus the star-tupleset through-shapes (``(S, target_rel)`` for an
+          ``[S:*]`` on a tupleset) -- ``1 failed``:
+              AssertionError: the generated tupleset grammar DRIVES a backend divergence on
+              [('multitype-wildcard', 'negated TTU'), ('multitype-wildcard', 'positive TTU'),
+               ('wildcard', 'negated TTU'), ('wildcard', 'positive TTU')]:
+                wildcard / positive TTU: (('...', 'doc', '*', 'parent', 'doc', 'd1'),
+                                          ('...', 'user', 'u1', 'r0', 'doc', 'd1'))
+                   accept/reject disagreement on add ('...', 'doc', '*', 'parent', 'doc', 'd1'):
+                   {'graph': False, 'set:py': True, 'set:roaring': True}
+              [the other three rows carry the same accept/reject line]
+          The other 6 cells (multitype, plain, union x both polarities) stay green.
+        * ⚠ GREEN -- the RC2 regression re-introduced at its live processor site:
+          ``DeltaProcessor._expand_tupleset_parents`` ignoring ``star_types`` (a stored ``T:*``
+          parent no longer expanded into instances) -> ``1 passed``. Every remaining probe
+          cell has an untainted tupleset AND an untainted TTU target (``r0: [user]``), so the
+          TTU leaf is rule-routed through the star bridge and never reaches
+          ``_EvalContext.ttu_check``. This test does NOT guard that processor branch any more;
+          RC2's surviving pins are the direct-tupleset rewrites in
+          ``tests/test_ttu_tupleset_parent_types.py`` (TK106 triage §2/§19).
+        * REASONED, not sabotaged: the probe grants ``r0`` only on ``doc:d1``, so a stored
+          ``folder:f1 parent doc:d1`` answers ``r1`` False on every backend whether or not the
+          graph walks it -- the ``folder`` arm of multitype / multitype-wildcard / union is
+          driven here but not discriminated."""
+        grant = ('...', 'user', 'u1', 'r0', 'doc', 'd1')       # makes d1 an r0-member
+        base = ('...', 'user', 'u1', 'r1', 'doc', 'd1')        # the negated TTU's base arm
+        diverged, driven, checked = {}, 0, 0
+        for kind in _TUPLESET_KINDS:
+            for negated in (False, True):
+                schema = _ts_probe_schema(kind, negated)
+                ast = parse_schema_ast(schema)
+                # Every probe cell joins the graph (10 of 10 since TK106, measured 2026-09-27);
+                # the skip-on-refusal `continue` that stood here was dead, and would have hidden
+                # a cell that stopped joining. A refusal now raises out of the test (TK116).
+                parse_openfga_schema(schema)
+                ttu_grid = [q for q in _grid(ast) if q[3] == 'r1']
+                assert ttu_grid, f'{kind}: the grid never queries the TTU relation'
+                # One stored-parent candidate per DISTINCT subject shape: driving `folder:f1`
+                # and `doc:d1` matters (different types); `doc:d1` vs `doc:d2` does not.
+                seen_shapes, parents = set(), []
+                for raw in _op_pool(ast):
+                    if raw[3] == 'parent' and raw[4] == 'doc' and raw[5] == 'd1':
+                        if (raw[0], raw[1], raw[2] == '*') not in seen_shapes:
+                            seen_shapes.add((raw[0], raw[1], raw[2] == '*'))
+                            parents.append(raw)
+                assert parents, f'{kind}: no stored-parent candidate to drive'
+                # Small subsets, deliberately: a fail-CLOSED divergence is an under-grant, so
+                # any extra granting tuple supplies an alternative path and masks it.
+                for p in parents:
+                    subset = (p, base, grant) if negated else (p, grant)
+                    pe = ParityEngine(schema, paranoia=False, grid_cap=150)
+                    try:
+                        for raw in subset:
+                            pe.add_tuple(*raw)
+                        driven += 1
+                        for q in ttu_grid:
+                            pe.check(*q)
+                            checked += 1
+                    except AssertionError as e:
+                        key = (kind, 'negated TTU' if negated else 'positive TTU')
+                        diverged.setdefault(key, (subset, str(e).split('\n')[0]))
+                    finally:
+                        pe.close()
+        # non-vacuity: a sweep that compared nothing reports success.
+        assert driven >= 2 * len(_TUPLESET_KINDS), driven
+        assert checked > 0, 'the sweep compared nothing'
+>       assert not diverged, (
+            'the generated tupleset grammar DRIVES a backend divergence on '
+            f'{sorted(diverged)}:\n' + '\n'.join(
+                f'  {k[0]} / {k[1]}: {v[0]}\n     {v[1]}'
+                for k, v in sorted(diverged.items())))
+E       AssertionError: the generated tupleset grammar DRIVES a backend divergence on [('multitype-wildcard', 'negated TTU'), ('multitype-wildcard', 'positive TTU'), ('wildcard', 'negated TTU'), ('wildcard', 'positive TTU')]:
+E           multitype-wildcard / negated TTU: (('...', 'doc', '*', 'parent', 'doc', 'd1'), ('...', 'user', 'u1', 'r1', 'doc', 'd1'), ('...', 'user', 'u1', 'r0', 'doc', 'd1'))
+E              check parity broken after add ('...', 'user', 'u1', 'r0', 'doc', 'd1'): q=('...', 'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=True oracle=False
+E           multitype-wildcard / positive TTU: (('...', 'doc', '*', 'parent', 'doc', 'd1'), ('...', 'user', 'u1', 'r0', 'doc', 'd1'))
+E              check parity broken after add ('...', 'user', 'u1', 'r0', 'doc', 'd1'): q=('...', 'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=False oracle=True
+E           wildcard / negated TTU: (('...', 'doc', '*', 'parent', 'doc', 'd1'), ('...', 'user', 'u1', 'r1', 'doc', 'd1'), ('...', 'user', 'u1', 'r0', 'doc', 'd1'))
+E              check parity broken after add ('...', 'user', 'u1', 'r0', 'doc', 'd1'): q=('...', 'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=True oracle=False
+E           wildcard / positive TTU: (('...', 'doc', '*', 'parent', 'doc', 'd1'), ('...', 'user', 'u1', 'r0', 'doc', 'd1'))
+E              check parity broken after add ('...', 'user', 'u1', 'r0', 'doc', 'd1'): q=('...', 'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=False oracle=True
+E       assert not {('multitype-wildcard', 'positive TTU'): ((('...', 'doc', '*', 'parent', 'doc', 'd1'), ('...', 'user', 'u1', 'r0', 'do...r', 'u1', 'r0', 'doc', 'd1'): q=('...', 'user', 'u1', 'r1', 'doc', 'd1') bitmap:roaring check_many=True oracle=False")}
+
+tests/test_hypothesis.py:794: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_hypothesis.py::test_every_tupleset_kind_is_driven_against_the_oracle
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 2 passed in 8.53s

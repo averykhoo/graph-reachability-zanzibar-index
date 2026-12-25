@@ -1,0 +1,2 @@
+check-cost on 97989dd6. RUN: own recount (pg_stat_statements / sqlite trace; scripts cc_mine.py, cc_many.py; logs cc_*.log) agrees on statements, rows, bytes, store-size flatness, check_many, lookups. 
+FAIL: caches undeclared (new BitmapStore per check +5-6 ms); own per-size cells contradict "flat" and are not mentioned, 403 allow/deny+class rows dropped from cells.jsonl; allow/deny row is from f=0.1, not 0.01.

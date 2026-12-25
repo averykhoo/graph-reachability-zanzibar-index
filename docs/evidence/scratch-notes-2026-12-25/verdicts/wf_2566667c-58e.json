@@ -1,0 +1,336 @@
+{
+ "build:X1 (a164a5ad138fb1a27)": {
+  "commit": "9ae654a",
+  "summary": "Stage X1 is committed on branch wt/g2 (from wt/road ba838c8), worktree /tmp/claude-0/s/625499367457/scratchpad/wtX.\n\n(a) Docstrings of try_row_write_lock, side_session and snapshot_read extended, each statement pinned by a test. snapshot_read is in src/zanzibar/store/source.py, not core.py.\n(b) test_an_engine_in_autocommit sets lock_timeout=3s on its own engine.\n(c) With library ordinals, the ValueError for an excluded name without an id now says to open the Store again on a connection that can write. The text for a caller's own ids is unchanged.\n(d) `unmapped` warning added to BitmapLookup and to lookup_bitmap on Store, WildcardIndex and SetEngine.\n(e) rebuild_index docstring paragraph rewrapped.\nThe only behaviour change is the message in (c).\n\nTest runs:\n- SQLite: 1904 passed (touched modules plus build, set engine, wildcard, lookup oracle, concurrency, docs and refusal modules).\n- PostgreSQL 16: 181 passed (seams, bitmap output, both tk318 modules); a later run with multi-instance, concurrency and tk344 gave 184 passed, 1 skipped.\n- After a last rewrap of the snapshot_read docstring: seams, no_internal_refs and public_docstrings, 103 passed on SQLite.\n- lint_gate and claim_rot --check (588/588) clean after that rewrap; handoff_lint and anchor_check (944) clean before it.\n\nSeams module test count: SQLite 90 to 96, PostgreSQL 36 to 40. The other two test modules keep their counts. No floor touched. The PostgreSQL server is stopped and its data deleted.",
+  "design_changes": [
+   "Four new seam tests pin what the new docstrings say (table lock or BEGIN IMMEDIATE wait, second pooled connection, raw-text write in a snapshot read, who waits for a snapshot read). Each asserts something on both databases; none skips.",
+   "Which advice the ValueError gives is decided by whether the id source returned library ordinals (resolved.scope is not None). A future map other than the graph index's, such as the bitmap engine's BmEntity, would get the same 'open the Store again' text; E7 should check that it is true there.",
+   "snapshot_read's docstring also says that a PRAGMA that sets the connection (cache_size) outlives the block (probed on SQLite)."
+  ],
+  "sabotages": [
+   "S27 skip_locked removed: PostgreSQL 1 failed, 'canceling statement due to lock timeout'; SQLite green (not applicable). The OLD autocommit test under the same edit hung and was killed after 25 s (rc=124)",
+   "S28 side_session yields the caller's session: SQLite 1 failed / PostgreSQL 1 failed, 'DID NOT RAISE TimeoutError'",
+   "S29 snapshot_read yields the caller's session: 4 / 2 failed, 'DID NOT RAISE TimeoutError', 'assert [7] == []' / 'DID NOT RAISE DBAPIError'",
+   "S30 the SQLite guard refuses WITH too: 3 failed / green, 'RuntimeError: a snapshot read cannot write: \"WITH q AS (SELECT 1) INSERT ...'",
+   "S31 (instrument control) listener sends plain BEGIN, LOCK TABLE in ROW SHARE mode: 2 / 1 failed, 'DID NOT RAISE OperationalError'",
+   "X1 refusal always with the caller-ids advice: 3 failed on SQLite, 2 on PostgreSQL; always with the library advice: 2 failed on each; 'Regex pattern did not match'"
+  ],
+  "not_done": [
+   "Not every test that imports the changed modules was run (test_matrix, test_hypothesis, tk347 and the conformance suite were not); in those modules only docstrings changed, apart from the one message in bitmap_lookup.py",
+   "test_who_waits_for_a_snapshot_read has no sabotage that turns it red on PostgreSQL",
+   "The 1 skipped test in the second PostgreSQL run was not identified; it is not in the seams module, which runs there without a skip",
+   "formal/FINAL_REVIEW.md counts and the verify.sh floors were left to the coordinator: 6 more tests collected on SQLite"
+  ]
+ },
+ "build:E3 (a0d38bdf788820454)": {
+  "commit": "c00900009d21cf455f5bc43ece3de03eba4684ea",
+  "summary": "Stage E3 is built and committed on wt/e3 (worktree /tmp/claude-0/s/625499367457/scratchpad/wtE3). Nothing is wired in; engine.py is untouched.\n\nsrc/zanzibar/bitmapengine/admission.py holds `Admission(ast, ruleset)` with `admit_add(view, six parts) -> bool` and `admit_remove(view, six parts)`. It only reads, and it keeps no tuple state.\n\nThe two-ended cycle walk ships. It agreed with SetEngine and with a separate one-ended walk in the test on every write.\n- Long SQLite run, seeds 1 to 3: 409,015 writes over 11,650 stores, 38,431 cycle refusals, 0 disagreements by exception type and message.\n- Moving a folder with 300 descendants reads at most 8 rows; the one-ended walk reads 1,203.\n\nFinal runs:\n- test_bitmap_admission: 27 passed on SQLite (file), 27 passed on PostgreSQL 16.\n- That module plus test_tk320_acceptance_parity, test_bitmap_read_isolation and the tk122, tk123, tk342, tk343 and tk344 modules: 279 passed on SQLite.\n- lint_gate and handoff_lint: clean.\n\nNew tests for the floors: 27, all in tests/test_bitmap_admission.py. tk320 gained a fourth entry point but no new tests.\n\nFor E4:\n- The caller holds the write locks first.\n- A missing view reads as an empty store here; `apply_add` refuses it, while a remove is refused as not stored.\n- `ast` and `ruleset` must come from the same text and shapes.\n\nThe PostgreSQL server is stopped and its data deleted.",
+  "design_changes": [
+   "Refusal order: E-plan D4 copies SetEngine._validate (object-wildcard gate, then type restrictions). SetEngine really refuses on the type restrictions first, because it expands the tuple through RuleSet.apply before _validate. admission.py follows the real order.",
+   "SetEngine's three pointwise cycle rules (D4 item 4) are not repeated. Leaving each out stayed green, and the walk covers them on every served schema. The test's reference walk still states them.",
+   "The ALL-to-ANY crossing hop is not a separate step. ALL steps to 'every concrete, mentioned or not' as one symbolic node, which steps on to ANY. This also avoids reading a type's whole population by name: a family is read as one range.",
+   "Admission holds only schema facts and is given the BitmapView on each call, so one object serves any session.",
+   "The dated plan docs were not edited, to avoid conflicts with parallel stages. The coordinator may want to add the first three points as a dated correction."
+  ],
+  "sabotages": [
+   "Counts are failed tests out of 27, SQLite / PostgreSQL ('-' = not run there). The control was 27 passed on both. 'Cycle line' = AssertionError: assert True == (AdmissionRejected, 'tuple ... would create a cycle in the userset membership topology ...'), a loop admitted.",
+   "A1 no in-bridge (concrete to ANY): 7 / 7, cycle line",
+   "A2 no step from ALL to a concrete, walking back: 1 / 1, cycle line",
+   "A3 crossing dropped (ALL steps nowhere): 7 / 7, cycle line",
+   "A4 'no path' for a shape to itself: 12 / 12, cycle line",
+   "A5 walk gives up after one round: 12 / 12, cycle line",
+   "A6 the write's own edges not walked: 1 / -, cycle line",
+   "A8 a new entity on both sides counts as two: 3 / 3, cycle line",
+   "A9 star flag of an object row ignored: 5 / -, cycle line",
+   "A10 star flag of a subject row ignored: 6 / -, cycle line",
+   "A12 only the forward end moves: 1 / 1, AssertionError: (1203, 21) assert (1203 > 300 and 21 <= 8)",
+   "A13 the larger end moves: 1 / -, AssertionError: 21 assert 21 == 0",
+   "A15 object-wildcard gate before type restrictions: 13 / 13, 'object wildcard doc:* ... is not a declared object-wildcard shape' != 'tuple user:* viewer doc:* matches no declared type restriction ...'",
+   "A18 a new entity is not among EVERY: 6 / 6, cycle line",
+   "A19 rows cached across writes: 7 / 7, cycle line",
+   "A20 EVERY never meets a concrete, and only the forward end moves: 3 / 3, cycle line",
+   "tk320: star restrictions expanded with a plain name: 12 failed, 23 passed, ACCEPTANCE DIVERGENCE boolean_wildcards.fga (SQLite)",
+   "Green, SQLite only: EVERY never meets a concrete, alone (A20 shows the rule is needed); comparing only the last round of the other end (equivalent); own edges not limited to shapes between the ends (only affects cost); cycle asked before presence (equivalent). The last two are not in the test docstring.",
+   "The plan's four breaks (in-bridge, crossing, static 'no path', one round) are also permanent tests: test_control_each_break_is_seen_on_its_own_schema"
+  ],
+  "not_done": [
+   "Wiring into BitmapEngine / BitmapStore is E4's; nothing calls admission.py yet.",
+   "No push, no fuzz.yml dispatch (the plan owes a fuzz run after step 3), no check by a second agent.",
+   "The long campaign and test_tk320_acceptance_parity ran on SQLite only (tk320 opens in-memory databases). On PostgreSQL, test_bitmap_admission.py ran at its normal size.",
+   "A walk that meets an object wildcard loads a whole family range into memory. Its size was not bounded or measured.",
+   "Rows stored under a schema that no longer admits them are not handled: SetEngine would raise while building its flow graph, admission ignores such rows. Reasoned, not tested; schemas are static."
+  ]
+ },
+ "build:E2 (a2ad2d929bfb5fc11)": {
+  "commit": "96329b190ee52467f30103fb2d2cdc8ddf3f5a40",
+  "summary": "Stage E2 is committed on branch wt/e2, worktree /tmp/claude-0/s/625499367457/scratchpad/wtE2.\n\nBuilt: `bitmapengine/objects.py` now answers `check`, `check_many`, `lookup_reverse` and `expand` from the view's own rows. `lookup` takes `object_type` / `relation` and evaluates only what they need. `check_agreement()` is BI3: members, check and the subject-bound evaluator compared at every key of the cone.\n\nOracle: the suite's generated worlds hold 112,274 facts. Two larger generator runs compared 437,694 and 445,418. 0 wrong in all three.\n\nTests on SQLite:\n- `test_bitmap_objects` 52 passed, `test_bitmap_engine_parity` 49 passed.\n- storage, evaluator, read_isolation, output_types, tk344, tk122_table_namespace, tk123_top_level and tk342 together: 434 passed.\n\nPostgreSQL 16: `test_bitmap_objects` and `test_bitmap_read_isolation` together 69 passed (36 are the new module). The server is stopped and its data deleted. `lint_gate` and `handoff_lint` are clean.\n\nAfter the full SQLite runs of parity, storage and the other modules, only test docstrings changed; objects and evaluator were rerun in full, parity in part.\n\nTest counts for the floors: objects +52; engine_parity 49, storage 104 and evaluator 16 unchanged.\n\nStill open, by design: BitmapEngine reads are not snapshots. A control test shows the false ALLOW this gives beside a writer, on both databases; the same read in `snapshot_read` never gives one. E4 must wire that in.\n\nNo timing was used as evidence. No public top-level name, table or mapped function changed, so no pin moved.",
+  "design_changes": [
+   "A subject shape is held as a list of ordinals or as 'everyone except a list', not as a bitmap over the type's known ordinals plus a star flag (D8). The two forms are closed under or / and / but not, so `user:*` never reads the user population.",
+   "`BitmapEngine.expand` returns a new NamedTuple `ObjectMembers(keys, markers, excluded_keys)` with ExpandResult's three parts, because a backend must not import `zanzibar.store`. E4 can build `ExpandResult(*engine.expand(...))`.",
+   "The userset `P:p#target` on a parent type that declares no `target` is never produced, so there is no filter with `lists_subject_shape` at the boundary. A parity test with `SetEngine` covers it.",
+   "An unmentioned object is read as `T:*`; the VIRTUAL ordinal is used only when the subject's own object is that same object, so a batch cannot mix two unmentioned names.",
+   "The virtual ordinal constant already existed from E1 and was reused. BI3 is its own method, `check_agreement(sample)`, and `check_invariants` does not call it: E4's `verify()` should.",
+   "`objects.py` uses `BitmapView._scan`, a private method of the same package, because storage.py was not this stage's file.",
+   "Tarjan's component walk moved out of `Plan` into the shared function `evaluator.components`.",
+   "`tests/test_bitmap_engine_parity.py`: single `check` calls on the bitmap engine now cover a rotating third of the grid per operation, while `check_many` covers all of it. The one-call grid dominated that module's run time.",
+   "Two files outside the stage's list were edited: `tests/test_bitmap_storage.py` (the 'stage 3' stub test became a real one) and `tests/test_bitmap_evaluator.py` (a helper that builds an engine by hand)."
+  ],
+  "sabotages": [
+   "All 27 mutants were red on SQLite and PostgreSQL 16. The literal output is in the docstring of tests/test_bitmap_objects.py. Counts below are failed tests, SQLite / PostgreSQL.",
+   "The four the plan names: no self-relation 15 / 15; the `T:*` row ignored 4 / 4; one fixpoint round 2 / 2; `but not` ignoring userset grants 8 / 8, which gives a false ALLOW.",
+   "Five were GREEN at first: wildcard userset opens no instance, unmentioned object counted as a witness, and three wrong rules for operators between 'everyone except' operands. Two new tests catch them, 2 / 2 each.",
+   "Others that give a false ALLOW: one stand-in for all unmentioned objects 2 / 2; the first grant ends every check 17 / 14; exclusions dropped from the result 8 / 8; a listed member not subtracted from 'everyone except' 8 / 8; a batch answered for its first subject 8 / 8.",
+   "Cost and staleness: one query per object 2 / 2; no early stop 1 / 1; narrowed lookup evaluates everything 1 / 1; no anchors on the result 2 / 2; the snapshot arm reading without a snapshot 8 / 4.",
+   "The audit compared at its roots only: 1 / 1 (DID NOT RAISE). It had been caught only by a count threshold, so that threshold was lowered and the case now fails on behaviour.",
+   "Parity module, SQLite only: exclusions dropped 2 failed. `lookup` ignoring its filter was also red."
+  ],
+  "not_done": [
+   "BitmapEngine reads are not in a snapshot (E4).",
+   "`lookup_reverse` on BitmapEngine has no `subject_type` / `subject_predicate` filter, which `Store.lookup_reverse` has. The plan did not ask for it here; E4 needs it for the front door.",
+   "The parity, storage and evaluator modules were run on SQLite only, in memory for the first two of their engines; on PostgreSQL only the new module and test_bitmap_read_isolation ran.",
+   "No GitHub gate, conformance or fuzz run was started. The plan says a fuzz run is owed after this step.",
+   "The dated plan documents, the test floors and the generated counts block were not touched (coordinator's files or outside this stage)."
+  ]
+ },
+ "verify:E3 (a66eb6047db3204bb)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The number of SQL statements per admission is flat for every ordinary write, but it grows by about one per 500 nodes when both ends of a possible loop are wide. Taken literally, \"must not grow with the store\" does not hold for that shape. It also grows with the depth of the shorter end; the E-plan expects this.",
+    "evidence": "RUN /tmp/claude-0/s/625499367457/scratchpad/vE3_cost.py, same counts on SQLite and PostgreSQL 16 at n = 20 / 200 / 2000 / 8000.\n- Granting to a user: 3 at every size. New grant: 2. Moving the root of an n-folder tree under a chain of 6: 9. Leaf under a parent: 2. Object wildcard: 3.\n- Gate `mid` holding n gates, put into gate `top` that sits in n gates: 5 / 5 / 8 / 20.\n- Refused loops in a 10-ary folder tree: 6 / 7 / 8 / 8 and 4 / 5 / 6 / 6, which follows depth.\nThe cause is the 500-value IN chunk in storage.py::BitmapView._scan (stage E1), not admission.py. Only cost is affected; the answers were right. E4 or M-E should record it."
+   },
+   {
+    "severity": "minor",
+    "claim": "Two rules in admission.py are not pinned on their own by any test: the EVERY-against-concrete branch of `_meet`, and asking about presence before validating. Neither is a wrong answer.",
+    "evidence": "My sabotages of each stayed green on my harness (70 object-wildcard worlds and 90 mixed worlds). The builder reports the same two as green, and shows the `_meet` rule is needed when only the forward end moves (A20). Presence order is equivalent because the stored graph never holds a cycle. The presence-order result is only in the builder's report, not in the test docstring."
+   }
+  ],
+  "not_checked": [
+   "fuzz.yml was not dispatched (the plan owes a fuzz run after step 3), and GitHub's gate run was not looked at.",
+   "Memory and time when a walk meets an object wildcard and loads a whole family range. I counted statements only (3), and only up to 8,000 rows per family.",
+   "Rows stored under a schema that no longer admits them.",
+   "Concurrent writers: the module relies on the caller holding the store's locks, which E4 must wire in. Interrupts were checked by reading only: admission writes nothing and keeps no state between calls.",
+   "The existing tests ran on SQLite; on PostgreSQL I ran test_bitmap_admission.py (27 passed) and my own harness. The conformance suite and the full tests/ tree were not run.",
+   "Scope of what was run. Harness against SetEngine by exception type and message, 0 disagreements: SQLite 2,400 random schemas (seeds 11 to 14, about 170,000 writes) plus 400 object-wildcard schemas, 239 of them crossable; PostgreSQL 16, 60 plus 50 schemas. Tuple loops of length 1 to 6 were closed on purpose, and invalid names, wrong types, duplicates, absent removals and rebuilds were mixed in.",
+   "Existing tests: test_tk320, tk122 and tk123 60 passed; bitmap evaluator 16, output types 126, read isolation 89, storage 104, engine parity 49; tk342, tk343 and tk344 147 passed. lint_gate and handoff_lint were clean.",
+   "Sabotages: 10 of mine went red with a disagreement: in-bridge, out-bridge walking back, crossing, over-pruned shapes, own edges, same new entity on both sides, star flag of an object row, whole-family read, presence of a star object, only the first edge asked. An eleventh (keeping only the last round as seen) ran until the time limit with no verdict, so I dropped it."
+  ]
+ },
+ "verify:X1 (ad785bc1ee2f4f431)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The new advice does not help when SetEngine.lookup_reverse_bitmap is given a LibraryIds over the graph map and the index is async and behind the log. Opening the Store again leaves the name without a number; Store.catch_up() is what fixes it. The refusal itself is right, so nothing is wrongly allowed. The wording 'every name in its index' is literally true. The same applies to the BitmapLookup.unmapped docs. E7 should also check this text for BmEntity, as the builder says.",
+    "evidence": "My harness, on SQLite and PostgreSQL: Store(sync=False), add user:* viewer and bob blocked, no catch_up. SetEngine with LibraryIds(GRAPH_ID_MAP) raised \"excluded name 'bob' has no id ... open the Store again ...\". A new Store(s,'q',sync=False) gave the same error. After catch_up() the answer was covers_all=True, 1 excluded."
+   },
+   {
+    "severity": "minor",
+    "claim": "The count recorded for sabotage S28 in the docstring of tests/test_roaring_seams.py ('1 / 1 failed', next to 'control 96 passed / 40 passed') does not match a whole-module run. It reads as if only the new tests were run under that sabotage. The guard does go red.",
+    "evidence": "With side_session's `with Session(engine) as side: yield side` replaced by `yield session`, the whole module on SQLite gave '13 failed, 83 passed', including test_a_side_session_needs_a_second_pooled_connection. I did not repeat S29 to S31."
+   }
+  ],
+  "not_checked": [
+   "What was checked and held, for context: every new docstring statement in (a) tried on SQLite (WAL and default journal) and PostgreSQL 16; the new message seen for library ordinals and not for BitmapIds, and reopening on a writable connection fixed it while a read-only reopen did not; an AST comparison shows only docstrings changed in src apart from bitmap_lookup.py",
+   "Tests run: seams + bitmap output + tk318_lookup_bitmap 269 passed on SQLite; those plus tk318_bitmap_sql 181 passed on PostgreSQL; 1888 passed in a wider SQLite run (build, connectedstore, set engine, wildcard, lookup, matrix, tk347, tk12x, docs, refusals, snapshots); lint_gate, handoff_lint and claim_rot --check clean",
+   "My sabotages, all red: skip_locked removed (new autocommit test fails with a lock timeout, the old one hung until killed at 25 s), the two advice texts swapped (5 failed), side_session yielding the caller's session (13 failed), READ ONLY dropped from snapshot_read on PostgreSQL (5 failed)",
+   "Not run: test_hypothesis, the conformance suite, the full test suite and the GitHub gate",
+   "Not run on PostgreSQL: multi-instance, concurrency, tk344 and tk347 modules (the builder reports the first three, with 1 skip not identified)",
+   "Builder's sabotages S29, S30 and S31 were not repeated",
+   "The 30 s default pool_timeout was read from the engine's pool, not waited out; 'blocks for ever' on PostgreSQL was shown by a 1.5 s hold and by lock_timeout, not by an unbounded wait",
+   "The floors in formal/verify.sh and counts in formal/FINAL_REVIEW.md (6 more tests) are left to the coordinator"
+  ]
+ },
+ "verify:E2 (a73ccc2b91fa9d529)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "BitmapEngine reads are not snapshots. This includes expand and result_keys, which run several statements after the evaluation. Beside a concurrent writer an ALLOW can be returned that was true in no state.",
+    "evidence": "Known and stated, not hidden: the engine.py module docstring, the package docstring, the objects.py 'Limits' paragraph, the commit message and the control arm of test_an_object_side_read_needs_a_snapshot all say it. I ran that test on SQLite and on PostgreSQL 16 and it passed: the control arm gives the false ALLOW and the snapshot arm does not. Stage E4 owes the fix, so E2 alone must not be used beside a concurrent writer."
+   },
+   {
+    "severity": "minor",
+    "claim": "In tests/test_bitmap_engine_parity.py the bitmap engine's single check() is now compared on a rotating third of the grid per operation, where it was the whole grid. This narrows a net for the one-request path, which has its own early-stop branch.",
+    "evidence": "_World.assert_state uses 'turn % 3' and check_many covers the full grid. The early-stop branch exists only for one-request calls, so check_many does not exercise it. I judged it covered enough: my sabotages E (early stop under operators) and J (is_plain ignores dependencies) turned test_bitmap_objects.py red with 19 and 5 failures."
+   }
+  ],
+  "not_checked": [
+   "GitHub gate, conformance suite and fuzz runs (none started; the plan says a fuzz run is owed after this step)",
+   "Cost or timing claims; only the statement-count tests were run, on a shared machine",
+   "tests/test_bitmap_engine_parity.py and tests/test_bitmap_storage.py on PostgreSQL. I ran them on SQLite only: parity 49 passed, storage together with tk342 174 passed",
+   "Wildcard usersets, star tuplesets and object wildcards on boolean relations through BitmapEngine's own admission: the compiler refuses many of these, so I wrote those worlds straight into the bitmap view and compared them with the oracle. In my final runs 13 of 36 worlds (SQLite) and 10 of 25 (PostgreSQL) went through real admission",
+   "My concurrent-writer evidence is only the repo's own schedule tests on both databases; I wrote no separate race harness",
+   "bitmapengine/admission.py (stage E3) and how it merges with this commit",
+   "Interrupted writes: I only read that E2 adds no write path and leaves the @marked decorators on the writes in place; I injected no interrupts",
+   "My own sabotages ran on SQLite only. There were 12 one-at-a-time mutants. All 12 turned test_bitmap_objects.py red, and 11 turned my own 60,000-fact harness red. The miss was the ghost-witness mutant in storage.py::population",
+   "One early PostgreSQL run of mine reported a mismatch. It was my harness's fault: an earlier killed run had committed rows under the same store ids. The same seed was clean on a fresh database (156,000 facts, 0 wrong) and on SQLite. Totals with 0 wrong: SQLite 224,640 facts, plus 156,000 with range scans and 2-item IN chunks forced; PostgreSQL 156,000; also three wide worlds with about 700 groups compared with SetEngine and sampled against the oracle"
+  ]
+ },
+ "build:G2 (a44083a662eb9c6ae)": {
+  "commit": "776b6aa0ca90c17063dcd8a63831d7fb04fc3773",
+  "summary": "Stage G2 is built and committed on wt/g2: benchmarks/tk335_cache_probe.py and tests/test_tk335_cache_probe.py. No product code, public name or table changed, so no pin moved.\n\nTests:\n- The new module: 36 passed on SQLite (file, WAL) and 36 passed on PostgreSQL 16 (port 55561, stopped and deleted).\n- Test modules that scan benchmarks/: 191 passed. pg_phase, top_level, table_namespace and pytest_config together with the new module: 94 passed.\n- lint_gate.py and handoff_lint.py are clean.\n\nWhat the script does:\n- M1 times Store.lookup_bitmap for the widest and median person at paranoia off and residue, plus the \"newest 50\" SQL filter.\n- M2 counts the rows the section 3.3 rule would delete per write, and derives hit rates.\n- Its report prints what each number decides (row M-G). The result file is rewritten after every step; a kill -9 test proves it.\n\nFull run commands (PYTHONPATH=$PWD:$PWD/src, also in the script header):\n- python -m benchmarks.tk335_cache_probe --all --outdir benchmarks/results/tk335-sqlite\n- the same with --outdir benchmarks/results/tk335-pg --dsn DSN\n- python -m benchmarks.tk335_cache_probe --report FILES\n\nEstimates: about 3.5 GB peak memory, 5 GB free disk, 1.5 to 4 hours per database (at most 15).\n\nOne trial world (1,000 people, 50 issues, SQLite, shared machine) finished: issue writes dropped all 1,000 rows, and no changed answer kept its row. This is a hint, not evidence.",
+  "design_changes": [
+   "The hit rate depends on how often a person searches, which the plan never states. PROVISIONAL choice: the verdict uses one search per minute per person. The report also shows every 10 s and every 10 min, prints the break-even interval, and says when the verdict would differ. In the trial world the mix gave 68% at a 10% writer share, with break-even near 120 s, so the verdict may hinge on this choice.",
+   "The hit rate is computed from measured write times and dropped rows, not from live readers. It is therefore an upper bound.",
+   "M1 times Store.lookup_bitmap (it exists since G1), not only lookup. Plain lookup is timed beside it.",
+   "One write means all tuples of an issue in one Store.catch_up (async store), at paranoia residue. A default sync store takes one transaction per tuple and would drop at least as many rows.",
+   "The routine kinds are weighted equally. 'Cold fill' in the flip rule is the median person's, at the slower tier. The largest finished open and scoped worlds are judged, and one that flips is enough.",
+   "The scoped world has no project everyone sees, so add_public_issue does not exist there and is not counted as missing.",
+   "A world is not judged if the load was over 1.5 at the start or over 2.5 later, if any changed answer kept its row, or if a kind is missing.",
+   "A small team world is run as an extra and never judged."
+  ],
+  "sabotages": [
+   "P1 changed neg/upos not noted: 2 failed, 'a is blocked on it', assert {} == {'a': {'T3'}} (also on PostgreSQL)",
+   "P1b changed stars not noted: 1 failed, 'an issue everyone sees: a residue, no outbox row for can_view'",
+   "P2 '*' treated as an ordinary name: 1 failed, assert {} == {'a': {'T3'},... (also on PostgreSQL)",
+   "P3 old residue read after the write: 2 failed (also on PostgreSQL)",
+   "P4 unresolvable node id ignored: 1 failed, assert (0 == 5)",
+   "P5 the object's relation ignored: at first caught only by a side check; a hand-counted write was added, now assert {'z': {'T1'}} == {}",
+   "P6 blocked people left inside a star: 1 failed, 'a is blocked on it' (also on PostgreSQL)",
+   "P7 a fill survives any write: 1 failed, assert 0.0899999898733912 == 0",
+   "P8 fills while a write runs: 4 failed, 0.5311842799482666 == 0.511565080074215 +- 0.01",
+   "P9 row gone at write begin: 8 failed, 0.4332447131469798 == 0.511565080074215 +- 0.01",
+   "P10 OR for AND in the flip rule: 5 failed, 'KEEP AND RECHECK' != 'DELETE'",
+   "P11 faster tier used: 1 failed, 'DELETE' == 'KEEP AND RECHECK'",
+   "P12 stale rows do not void a world: 1 failed; P13 stopped world judged: 2 failed; both assert ('DELETE' == 'YES'",
+   "P14 smallest world judged: 1 failed, 'KEEP AND RECHECK' == 'DELETE'",
+   "P15 file written only at the end: 1 failed, assert (-9 == -<Signals.SIGKILL: 9> and False)",
+   "P16 --dsn ignored, on PostgreSQL: GREEN at first (36 passed), a real hole; the dialect is now read off the live connection: 2 failed, 'sqlite' != 'postgresql'",
+   "P17 timed answer not compared with the index: 1 failed, 'Regex pattern did not match'"
+  ],
+  "not_done": [
+   "The full M-G measurement was not run, as instructed, so no verdict exists for G3 yet.",
+   "A team change may take 10 minutes or more at 1,000 to 2,000 issues (34 s at 50 issues in the trial), so the large worlds could hit the 2 hour limit. The missing kinds would then leave that world unjudged.",
+   "The duration and memory figures are estimates, from TK-314 on another machine plus the one small trial. PostgreSQL ran only on the 40-person worlds.",
+   "The PostgreSQL server's own memory is not in the recorded peak or under the script's per-process cap; only the free-memory floor covers it.",
+   "If the probe is killed in the instant between creating its PostgreSQL schema and saving the schema's name, that schema is left behind in the scratch database.",
+   "Neither the plan documents nor the task rows were edited. The coordinator should record the PROVISIONAL choices and raise the test floors by 36."
+  ]
+ },
+ "verify:G2 (abca5027d7f93f88f)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The verdict says 'DELETE ... G3 and G4 build the delete rule as designed (D3 stands)' even when a measured world proved that rule leaves stale rows. decide() treats an unsound world only as 'not judged' and falls back to a smaller world. The script's header says a stale row 'voids the run', and a stale ALLOW is the worst bug. It should block any DELETE verdict for that database, or for every database.",
+    "evidence": "RUN: I gave decide()/report() finished open-200 and scoped-2000 worlds, plus open-1000 with writes[1]['missed']=['u7']. Output: cache 'DELETE', enough 'YES', judged ['open-200','scoped-2000']. The printed text was '**DELETE**. G3 and G4 build the delete rule as designed (D3 stands).' The only sign of trouble was the last line, 'NOT JUDGED open-1000: THE DROP RULE IS UNSOUND...'. The builder's test of this case (test_sabotage_a_world_that_cannot_be_trusted_is_not_judged) has no smaller open world to fall back to, so it never sees this."
+   },
+   {
+    "severity": "major",
+    "claim": "When the largest world has finished M1 but its writes hit the time box, its valid M1 numbers are ignored and a smaller world decides. The script can then print 'YES, at most 0.5 s for the median person' and 'DELETE' while its own M1 table shows a slower median for the largest world. The builder says the large worlds may hit the 2 hour limit during team changes, so this outcome is likely. The plan (I-plan section 6, M1) asks for the largest worlds that build, and M1 does not depend on the writes. 'Enough' should be judged on the largest world with a trustworthy M1, and DELETE should not be final while a larger world is unfinished.",
+    "evidence": "RUN: open-200 finished with a 0.05 s fill. open-1000 had status 'STOPPED (time box) before write 3 of 15' with a complete M1 of 0.7 s at both tiers and 1 s writes. scoped-2000 finished. Output: cache 'DELETE', enough 'YES', judged ['open-200','scoped-2000'], notes []. The larger world appears only as 'NOT JUDGED ... STOPPED' and 'add_team_member is missing'; its 0.7 s fill is mentioned in no verdict line or note. The builder's not_done says such a world is left 'unjudged', but does not say that the smaller world then yields a firm verdict."
+   },
+   {
+    "severity": "major",
+    "claim": "The step in run_world that stores M2's result is not guarded by any test. If the file recorded only the people whose answers changed (which overstates the hit rate), or never recorded a stale row (which switches off the soundness check), all 36 tests would still pass. The hand-counted test covers DropMeter, not what reaches the result file. The code is correct today, but this is the 'fails by passing' case the project's sabotage rule targets, on the two values that decide G3.",
+    "evidence": "RUN, each edit alone in benchmarks/tk335_cache_probe.py. (a) 'if s in dropped' changed to 'if s in changed' in rec['writes']: builder's module 36 passed; my hand world run through run_world went red (3 BAD lines). (b) missed=[] always: 36 passed. test_a_small_world_from_end_to_end asserts only sum(dropped) >= sum(changed) and no missed rows, and both edits satisfy that. A write whose dropped count exceeds its changed count, and a deliberately broken meter that must yield 'missed', both run through run_world, would close the gap."
+   },
+   {
+    "severity": "minor",
+    "claim": "The subtraction of the watching time from the write time is untested.",
+    "evidence": "RUN: 't2 - t1 - self.hook_s' changed to '+ self.hook_s': 36 passed. The effect is small in practice (hook_s was at most 0.01 s per write in my 1,000-person trial)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The equal-weight mix gives a better hit rate than issue writes alone, because team changes take writer time and drop almost nobody. The per-kind rows show it, but no NOTE beside the verdict says so. A note like the one for the search interval would help when the kinds disagree with the mix.",
+    "evidence": "RUN, 1,000 people, 50 issues, open, SQLite, shared machine (a hint, not timing evidence): routine mix 68% at a 10% writer share, against 53% for add_ordinary_issue alone and 57% for add_public_issue alone. Team changes dropped 0 or 1 of 1,000 rows and took 30% of all write time, one of them 34 s. My replay with equal or random rests between writes gave nearly the same mix rate (65-66%), so the spacing choice does not matter here."
+   },
+   {
+    "severity": "minor",
+    "claim": "What held up: the drop counts, hit rate and write mix match a world I worked out by hand; the simulated cache dropped every answer a write changed; existing tests of related modules still pass.",
+    "evidence": "RUN. Hand world (nested teams, project owner, ticket author, mute, star reader; 8 writes, one of 3 tuples) through run_world: all 8 dropped sets and changed counts equal my written values, and the 10-write mix equals mine, on SQLite and PostgreSQL 16 (port 55566). Nine hit rates (3 shares x 3 search intervals) agree with my own read-by-read replay within 0.03. Random campaign, 3 boolean/star/recursive schemas, 3 shapes, 1-4 tuples per write, including a person with no tuples: SQLite 1,440 writes, 2,207 changed answers, 0 kept a row, 0 index answers differing from the oracle (the edge rule alone missed 743); PostgreSQL 240 writes, 335 changed, 0 missed. Builder's module: 36 passed on SQLite and 36 on PostgreSQL. Other modules touching benchmarks, plus top_level and table_namespace: 116 passed. handoff_lint clean; no src change in the commit. My other sabotages (rest too long, lost fill keeps a row, buffer read after flush, faster tier, first target only, previous answers not advanced) were all red in the builder's module."
+   }
+  ],
+  "not_checked": [
+   "The full measurement and its memory, disk and duration estimates (not run, as instructed); the largest world I ran was 1,000 people and 50 issues, which took 134 s and peaked at 276 MB.",
+   "The memory cap, the free-memory floor and the kill at 1.5 times the time box in run_all, beyond the builder's own tests.",
+   "Clean-up of the PostgreSQL schema when the child process is killed on PostgreSQL.",
+   "SQLite in default journal mode: the script measures WAL only, and I did not judge whether the plan's 'WAL and default journal mode' rule applies to M-G.",
+   "The upos branch of all_answers: removing it left the builder's 36 tests, my hand world and a 360-write random campaign unchanged, so none of these worlds exercises it for plain users.",
+   "scripts/lint_gate.py and formal/verify.sh phases; the full test suite."
+  ]
+ },
+ "fix1:G2 (a96a662cc571a518b)": {
+  "commit": "1d54ac7eeb3ed134773f2d284895e0738a71874d",
+  "summary": "All five findings held and are fixed in /tmp/claude-0/s/625499367457/scratchpad/wtX (branch wt/g2). The sixth item only listed what held up.\n\n1. One stale row in any world (smoke, extra, stopped, busy, or the other database) now gives RULE UNSOUND instead of any cache verdict.\n2. Only open-1000 and scoped-2000 give a final verdict. Otherwise the script prints NOT DECIDED, the world it waits for, and a \"so far, not final\" line. \"Fast enough\" is judged on M1 alone, so a world whose writes hit the time box still counts for it.\n3. A hand-made world now runs through run_world, checked against rows written by hand and the oracle. It includes a write that deletes 5 rows but changes 4 answers. A permanent sabotage makes the meter forget one person, and exactly those stale rows must appear in the file.\n4. The subtraction of watching time is pinned with a fake clock.\n5. The page shows the hit rate of each write kind alone beside the mix, with a NOTE when one kind would decide otherwise.\n\nTest results:\n- Probe module: 62 passed on SQLite (file), 62 on PostgreSQL 16.\n- Tests that mention benchmarks, plus top_level and table_namespace: 354 passed, 20 skipped (run without a PostgreSQL DSN).\n- lint_gate.py and handoff_lint.py: clean.\n\nTwo of my sabotage runs overlapped on the script file once. I rebuilt the file, compared it byte for byte with my intended version, and repeated every affected sabotage alone. PostgreSQL is stopped and its data deleted.",
+  "design_changes": [
+   "PROVISIONAL: a stale row blocks KEEP AND RECHECK as well as DELETE, and for every database, because both forms of the cache rely on the same rule to know what changed.",
+   "PROVISIONAL: a verdict from a smaller world is never final in either direction, KEEP AND RECHECK and NO included. Before, a smaller finished world could decide. One largest world that flips is still enough for a final KEEP AND RECHECK, or NO.",
+   "M1 is judged separately from M2: it needs both tiers and a quiet machine up to the end of M1, and ignores what happened afterwards.",
+   "The page after --all now covers every result file in --outdir, including the NAME.partial-N.json files put aside, so a rerun cannot hide a stale row seen earlier. A finished file is preferred to an unfinished one of the same size.",
+   "The header now says that a large world stopped by the time box leaves the cache verdict open, and gives the rerun options (--all --worlds open-1000 --limit-s 21600, same --outdir). The other commands and the memory and time estimates are unchanged."
+  ],
+  "sabotages": [
+   "Q1 file records only changed people: 1 failed, assert ['a', 'b', 'c', 'z'] == ['a', 'b', 'c', 'd', 'z'] (SQLite and PostgreSQL)",
+   "Q2 stale row never recorded: 1 failed, At index 0 diff: [] != ['a'] (SQLite and PostgreSQL)",
+   "Q3 watching time added: 1 failed, assert (2.0, 170.0) == (2, 100) (SQLite and PostgreSQL)",
+   "Q3b watching time not subtracted: 1 failed, assert (2.0, 135.0) == (2, 100)",
+   "Q4 stale row does not block the verdict: 14 failed, assert ('**RULE UNSOUND**' in ...",
+   "Q5 stale row counts only in its own database: 13 failed, same assertion",
+   "Q6 stale row counts only in finished worlds: 3 failed, assert 'NOT DECIDED' == 'RULE UNSOUND'",
+   "Q7 a smaller world is final: 9 failed, At index 0 diff: 'DELETE' != 'NOT DECIDED'",
+   "Q8 M1 needs finished writes: 7 failed, At index 1 diff: 'NOT DECIDED' != 'YES'",
+   "Q9 load after M1 held against M1: 2 failed, At index 1 diff: 'NOT DECIDED' != 'YES'",
+   "Q10 load during M1 ignored: 6 failed; Q10b load of the last M1 step ignored: 2 failed; both At index 1 diff: 'YES' != 'NOT DECIDED'",
+   "Q11 unfinished file preferred: 1 failed, At index 1 diff: 'NO' != 'YES'",
+   "Q12 no note per write kind: 1 failed, DELETE and [] == ['open-1000: ...he other one']",
+   "Q13 page leaves out files put aside: 1 failed, assert '**RULE UNSOUND**' in ...",
+   "Q14 all deleted rows counted as changed: 1 failed, assert (5, []) == (4, [])",
+   "Q15 other database's stale row not passed on: 12 failed, assert (1 == 2)",
+   "P13 stopped world judged (rerun after the verdict changed): 3 failed; P14 smallest world judged (rerun): 18 failed",
+   "Each sabotage run left out the four slowest tests (10 cases): kill -9, --all rerun, hit-rate formula, read-by-read replay."
+  ],
+  "not_done": [
+   "The full measurement was not run, as told. No timing here is evidence.",
+   "The large worlds may still hit the 2 hour limit during team changes. That now gives NOT DECIDED, not a verdict from a smaller world, and the world must be rerun from the beginning with a larger --limit-s.",
+   "The probe checks that every person whose answer changed loses their row. It does not check at size that the rule notes every changed OBJECT, which KEEP AND RECHECK would also need. On the small hand world the noted objects are compared with values written by hand. If M-G ends in KEEP AND RECHECK, add that check when the I-plan is corrected.",
+   "The 20 skipped tests in the related modules need a PostgreSQL DSN. I ran only the probe's own module on PostgreSQL."
+  ]
+ },
+ "recheck1:G2 (a9e0e8395dd48e898)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "All three earlier major findings and both minor ones are closed. A stale row in the largest world gives RULE UNSOUND. A stopped large world gives NOT DECIDED, with its own slow M1 deciding 'enough'. The result file, the stale-row record and the watching-time subtraction are now guarded by tests. A NOTE appears when one kind of write alone would decide otherwise.",
+    "evidence": "RUN, my own calls to decide() and report(). (1) open-200 and scoped-2000 finished, open-1000 with a missed row: cache 'RULE UNSOUND', and 'D3 stands' is not on the page. (2) open-1000 stopped at write 3 with a 0.7 s fill: cache 'NOT DECIDED' (so far DELETE), enough 'NO', judged_m1 open-1000 and scoped-2000. (3) Team changes hiding slow issue writes: DELETE, with three NOTE lines naming add_ordinary_issue, add_public_issue and set_level (7% each). My sabotages of the recorded rows, the stale record and the time subtraction were all red (listed below)."
+   },
+   {
+    "severity": "minor",
+    "claim": "What held up: drop counts, changed counts, write mix and hit rates match a new world I worked out by hand, and the simulated cache dropped every answer that a write changed.",
+    "evidence": "RUN. Hand world (organisation membership, open project, reporter, sealing of one person or of everyone; 12 writes, some of 2 tuples) through run_world on SQLite and PostgreSQL 16 port 55566: all 12 dropped sets and changed counts equal my written values, the oracle agrees, and the 60-write mix is as counted by hand. Nine hit rates agree with my own event-by-event replay within 0.011. Generated Jira worlds open-u40 and scoped-u40, all write kinds: 33 writes, 359 changed answers by the oracle, 0 kept, M1 'visible' counts equal the oracle. Random campaign, 2 schemas (nested groups, 'and', 'but not', stars, parent projects), 1 to 4 tuples a write: SQLite 1,380 writes, 976 changed, 0 missed, 0 index answers differing from the oracle (the edge rule alone missed 331); PostgreSQL 329 writes, 270 changed, 0 missed."
+   },
+   {
+    "severity": "minor",
+    "claim": "Twelve sabotages of my own were all caught by the builder's module, and the existing tests I ran pass.",
+    "evidence": "RUN, each edit alone, module run with -x and without the slowest tests. All red: only changed people recorded; stale never recorded; watching time added; stale rows counted in named worlds only; smaller world final; 'before' not advanced; deleted counted as changed; first target only in the mix; wrong rest time; widest person used for the median; unfinished file not put aside; load during M1 ignored. Unedited: 62 passed on SQLite, 62 on PostgreSQL. tk345, scale_gen, tk325, no_internal_refs, read_scope_guard, top_level and table_namespace: 143 passed. handoff_lint clean. The two commits touch only the script and its test. A real --all run of two small worlds with a 25 s box killed the second one, kept its 3 finished writes and M1, and decided nothing."
+   },
+   {
+    "severity": "minor",
+    "claim": "If two finished files of the same large world and database are given to --report and they disagree, the one listed first decides and nothing says so. The documented commands do not cause this, because --all keeps a finished file and never repeats that world in the same directory.",
+    "evidence": "RUN: two complete open-1000 results (one flips, one does not) plus scoped-2000. In one order: 'DELETE', notes []. In the reverse order: 'KEEP AND RECHECK'. Cause: max() in decide().largest takes the first of equals. A NOTE, or a refusal of duplicates, would close it."
+   },
+   {
+    "severity": "minor",
+    "claim": "A world measured with '--world open-1000 --write-tier off' is judged like a normal one, although the header fixes writes at 'residue'. Only the 'paranoia' column of the M2 table shows it. The documented full run cannot produce this, since --all refuses that option.",
+    "evidence": "RUN: decide() on both large worlds with write_tier 'off' gave 'DELETE' with no note and nothing skipped. unusable() does not look at write_tier."
+   },
+   {
+    "severity": "minor",
+    "claim": "An open world whose plan contains no add_public_issue write is judged with no note, although that kind drops everyone's row and lowers the hit rate. This matters only if the generator ever produced an open world without a public project.",
+    "evidence": "RUN: decide() with that kind removed from both 'planned' and 'writes' of open-1000 gave a final 'DELETE' with notes []. The exception was meant for scoped worlds. In the open-u40 world the kind was present."
+   }
+  ],
+  "not_checked": [
+   "The full measurement and the large worlds (open-1000, scoped-2000) were not run, as told. The memory, disk and duration estimates in the header are plausible but unconfirmed.",
+   "That open-1000 itself contains all five routine write kinds: seen only in the 40-person open world.",
+   "Wildcard objects (such as ticket:*) in the drop rule: my schemas and the Jira schema do not use them. G3's exit check names them.",
+   "That the rule notes every changed OBJECT, which 'keep and recheck' would need. I checked only that every person whose answer changed is dropped. The builder names this gap too.",
+   "The remaining modules that mention benchmarks (gate_status, paranoia_wiring, postgres_ha, stored_cache_scope, canary, tk3, zt_p1_8): not rerun by me; the builder reports them green.",
+   "The memory-cap and short-of-memory kills in run_all: read, not triggered. The kill after the time box was seen working on SQLite only.",
+   "Test and probe times came from a shared machine and are not evidence."
+  ]
+ }
+}

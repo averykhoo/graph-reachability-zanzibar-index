@@ -1,0 +1,1 @@
+['reads', 'rec', '0', '25'] {'equal': 25} {'oracle': 1500, 'oracle_yes': 112, 'forward': 2550, 'reverse': 2975, 'checks': 28955, 'yes': 1462, 'pairs': 951, 'dense': 16, 'runs cut': 0, 'stores over one row': 18}

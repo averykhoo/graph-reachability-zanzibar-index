@@ -1,0 +1,547 @@
+Exception ignored in: <function _collection_gced at 0x7f46b9de87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f46b9de87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 2 ok log 361 reads 1082 facts 20895 sig 37 killed 4 {'bw AdmissionRejected': 41, 'bw int': 16, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 25, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 7, 'rd int': 9, 'rb int': 2}
+Exception ignored in: <function _collection_gced at 0x7fbc1d0b07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f51e89c87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own seed 2 ok log 560 reads 1604 facts 31438 sig 36 killed 4 {'bw AdmissionRejected': 81, 'bw int': 14, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 20, 'rd int': 10, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 5, 'rb int': 2}
+pg:c graph seed 2 ok log 98 reads 926 facts 15673 sig 37 killed 4 {'gw int': 5, 'gw AdmissionRejected': 6, 'rb int': 3, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 10, 'rd int': 15, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 3, 'cu int': 3}
+/tmp graph seed 2 ok log 372 reads 523 facts 12023 sig 37 killed 4 {'gw int': 5, 'gw AdmissionRejected': 54, 'rb int': 3, 'rd int': 10, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 2, 'cu int': 3}
+pg:c src seed 2 ok log 466 reads 1323 facts 25743 sig 37 killed 4 {'bw AdmissionRejected': 57, 'bw int': 5, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 38, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 14, 'rd int': 9, 'rd InvariantViolation: 5 bitmap-store invariant violation(s):': 1, 'rb int': 2, 'cu int': 2, 'sw AdmissionRejected': 9}
+Exception ignored in: <function _collection_gced at 0x7fccb710c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp src seed 2 ok log 1071 reads 2488 facts 51978 sig 37 killed 4 {'bw AdmissionRejected': 163, 'bw int': 5, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 27, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 9, 'rd int': 6, 'rb int': 3, 'cu int': 4, 'sw AdmissionRejected': 31}
+pg:c own2 seed 2 ok log 717 reads 389 facts 14396 sig 31 killed 4 {'bw AdmissionRejected': 75, 'bw int': 10}
+/tmp own2 seed 2 ok log 730 reads 2027 facts 35547 sig 31 killed 4 {'rd int': 20, 'bw AdmissionRejected': 27, 'bw int': 5}
+Exception terminating connection <connection object at 0x7f57da385f80; dsn: 'host=127.0.0.1 dbname=c user=postgres port=55617 options='-c lock_timeout=25000'', closed: 1>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
+    raise exc_info[1].with_traceback(exc_info[2])
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1977, in _exec_single_context
+    self.dialect.do_execute(
+    ~~~~~~~~~~~~~~~~~~~~~~~^
+        cursor, str_statement, effective_parameters, context
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 1192, in do_execute
+    cursor.execute(statement, parameters)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/encodings/utf_8.py", line 15, in decode
+    def decode(input, errors='strict'):
+    
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 370, in _close_connection
+    self._dialect.do_terminate(connection)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 957, in do_terminate
+    self.do_close(dbapi_connection)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 960, in do_close
+    dbapi_connection.close()
+    ~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+Exception ignored in: <function _collection_gced at 0x7f57dcd687c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f57dcd687c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fc8da5f07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 3 ok log 276 reads 390 facts 10273 sig 39 killed 4 {'bw AdmissionRejected': 34, 'bw int': 10, 'rb int': 4, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 6, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 12}
+Exception ignored in: <function WeakKeyDictionary.__init__.<locals>.remove at 0x7fb76e900720>
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/weakref.py", line 369, in remove
+    def remove(k, selfref=ref(self)):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c graph seed 3 ok log 115 reads 546 facts 10765 sig 38 killed 4 {'gw AdmissionRejected': 5, 'gw int': 3, 'cu int': 2, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 5, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 6, 'rd int': 7}
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 78, in <module>
+    _,_,url,sid,role,seed,until,out=sys.argv; child(url,sid,role,int(seed),float(until),out); sys.exit()
+                                              ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 36, in child
+    if role=='sw': tk=go(lambda:(w.remove if rm else w.add)(*q)); go(x.commit)
+                      ~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 18, in go
+    try: return f()
+                ~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 36, in <lambda>
+    if role=='sw': tk=go(lambda:(w.remove if rm else w.add)(*q)); go(x.commit)
+                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/_autoflush.py", line 89, in wrapper
+    return call(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/_autoflush.py", line 76, in call
+    return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/_interrupt.py", line 165, in run_marked
+    result = fn(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/store/source.py", line 760, in add
+    self.catch_up_evaluator()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/store/source.py", line 933, in catch_up_evaluator
+    rows = log_rows(self.session, self.store_id,
+                    self.evaluator_watermark, limit=batch)
+  File "/tmp/claude-0/s/625499367457/scratchpad/chkT/src/zanzibar/store/source.py", line 383, in log_rows
+    return list(session.exec(stmt).all())
+                ~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlmodel/orm/session.py", line 81, in exec
+    results = super().execute(
+        statement,
+    ...<4 lines>...
+        _add_event=_add_event,
+    )
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 2555, in execute
+    return self._execute_internal(
+           ~~~~~~~~~~~~~~~~~~~~~~^
+        statement,
+        ^^^^^^^^^^
+    ...<4 lines>...
+        _add_event=_add_event,
+        ^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 2432, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 2255, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction._connection_for_bind>", line 2, in _connection_for_bind
+    return target(fn, self, bind, execution_options)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 101, in _go
+    self._raise_for_prerequisite_state(fn.__name__, current_state)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1011, in _raise_for_prerequisite_state
+    raise sa_exc.InvalidRequestError(
+    ...<2 lines>...
+    )
+sqlalchemy.exc.InvalidRequestError: This session is in 'prepared' state; no further SQL can be emitted within this transaction.
+pg:c src seed 3 ok log 291 reads 343 facts 9290 sig 37 killed 4 {'bw AdmissionRejected': 16, 'bw int': 3, 'cu int': 3, 'rb int': 3, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 7, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 4, 'sw AdmissionRejected': 13}
+Exception ignored in: <function _collection_gced at 0x7f70a13407c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f74665247c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own2 seed 3 ok log 381 reads 603 facts 14386 sig 34 killed 4 {'bw AdmissionRejected': 60, 'bw int': 10, 'rd int': 14}
+Exception ignored in: <function _collection_gced at 0x7f28304f07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fafc77407c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fafc77407c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fafc77407c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fd29edc87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 4 ok log 218 reads 412 facts 8738 sig 35 killed 4 {'bw AdmissionRejected': 22, 'bw int': 10, 'rb int': 7, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 9, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 22, 'rd int': 6}
+Exception ignored in: <function _collection_gced at 0x7f329634c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f329634c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own seed 4 ok log 433 reads 1178 facts 23355 sig 39 killed 3 {'bw AdmissionRejected': 61, 'bw int': 20, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 9, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 4, 'rd int': 5, 'rb int': 1}
+Exception ignored in: <function _collection_gced at 0x7fc744eb07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <bound method InstanceState._cleanup of <sqlalchemy.orm.state.InstanceState object at 0x7f399b5ab6b0>>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/state.py", line 540, in _cleanup
+    def _cleanup(self, ref: weakref.ref[_O]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <bound method InstanceState._cleanup of <sqlalchemy.orm.state.InstanceState object at 0x7f399b5d4c50>>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/state.py", line 540, in _cleanup
+    def _cleanup(self, ref: weakref.ref[_O]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fcbdd2f07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c graph seed 4 ok log 46 reads 274 facts 4742 sig 36 killed 4 {'gw int': 10, 'gw AdmissionRejected': 2, 'cu int': 4, 'rd int': 7, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 3, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 3, 'rb int': 1}
+/tmp graph seed 4 ok log 275 reads 334 facts 7861 sig 36 killed 4 {'gw int': 9, 'gw AdmissionRejected': 23, 'cu int': 5, 'rd int': 4, 'rb int': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 1}
+Exception ignored in: <function _collection_gced at 0x7fc16b9947c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c src seed 4 ok log 313 reads 549 facts 12102 sig 36 killed 4 {'sw AdmissionRejected': 17, 'sw int': 9, 'sw commit InterruptedWrite': 2, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 2, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1, 'cu int': 5, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 12, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 8, 'rd int': 6, 'bw AdmissionRejected': 4, 'bw int': 3}
+/tmp src seed 4 ok log 688 reads 984 facts 21831 sig 36 killed 4 {'sw AdmissionRejected': 30, 'sw int': 7, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 2, 'cu int': 6, 'rd int': 5, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 11, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 10, 'bw AdmissionRejected': 39, 'bw int': 5}
+Exception ignored in: <function _collection_gced at 0x7f1bc030c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own2 seed 4 ok log 459 reads 647 facts 14435 sig 28 killed 4 {'bw AdmissionRejected': 53, 'bw int': 18, 'rd int': 4}
+/tmp own2 seed 4 ok log 876 reads 1441 facts 31319 sig 28 killed 4 {'bw AdmissionRejected': 120, 'bw int': 16, 'rd int': 4}
+Exception ignored in: <function _collection_gced at 0x7f418b6a87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 5 ok log 285 reads 332 facts 9287 sig 40 killed 4 {'bw AdmissionRejected': 14, 'bw int': 23, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 11, 'rd int': 2}
+Exception ignored in: <function _collection_gced at 0x7fb2bbca87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f48e3eb07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f48e3eb07c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own seed 5 ok log 662 reads 1078 facts 26959 sig 43 killed 4 {'bw AdmissionRejected': 100, 'bw int': 22, 'rb int': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 20, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 5, 'rd int': 2}
+Exception ignored in: <function _collection_gced at 0x7f0c0e6c47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c graph seed 5 ok log 60 reads 359 facts 6894 sig 41 killed 4 {'gw int': 14, 'gw AdmissionRejected': 1, 'rd int': 10, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 3}
+/tmp graph seed 5 ok log 292 reads 506 facts 12363 sig 43 killed 4 {'gw int': 13, 'gw AdmissionRejected': 34, 'rd int': 10, 'cu int': 1, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 2}
+pg:c src seed 5 ok log 285 reads 238 facts 7041 sig 43 killed 4 {'bw int': 15, 'bw AdmissionRejected': 11, 'rb int': 8, 'cu int': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 8, 'rd int': 3, 'sw AdmissionRejected': 4, 'sw int': 1}
+Exception ignored in: <function _collection_gced at 0x7f30f64e47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp src seed 5 ok log 1015 reads 925 facts 27748 sig 42 killed 4 {'bw AdmissionRejected': 90, 'bw int': 12, 'rb int': 2, 'cu int': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 9, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 4, 'rd int': 2, 'sw AdmissionRejected': 21, 'sw int': 1, 'sw commit InterruptedWrite': 1, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1}
+pg:c own2 seed 5 ok log 605 reads 646 facts 16309 sig 23 killed 4 {'bw AdmissionRejected': 38, 'bw int': 2, 'rd int': 1}
+/tmp own2 seed 5 ok log 885 reads 1129 facts 25492 sig 22 killed 4 {'bw AdmissionRejected': 57, 'bw int': 1}
+Exception ignored in: <function _collection_gced at 0x7fc08965c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 6 ok log 423 reads 1241 facts 25039 sig 36 killed 3 {'bw AdmissionRejected': 52, 'bw int': 17, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 24, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 9, 'rd int': 8}
+Exception ignored in: <function _collection_gced at 0x7f22d4fc87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own seed 6 ok log 738 reads 2199 facts 43298 sig 32 killed 4 {'bw AdmissionRejected': 94, 'bw int': 14, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 21, 'rd int': 11, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 3}
+pg:c graph seed 6 ok log 103 reads 846 facts 15108 sig 36 killed 3 {'gw AdmissionRejected': 2, 'gw int': 14, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 8, 'rd int': 12, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 1}
+/tmp graph seed 6 ok log 383 reads 548 facts 14142 sig 36 killed 3 {'gw AdmissionRejected': 44, 'gw int': 12, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 4, 'rd int': 10, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 3}
+pg:c src seed 6 ok log 472 reads 760 facts 18598 sig 36 killed 3 {'sw AdmissionRejected': 21, 'sw int': 8, 'sw commit PendingRollbackError': 1, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 2, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 2, 'bw AdmissionRejected': 14, 'bw int': 7, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 19, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 9, 'rd int': 9, 'rd InvariantViolation: 5 bitmap-store invariant violation(s):': 1, 'rb int': 1}
+/tmp src seed 6 ok log 1190 reads 2239 facts 50600 sig 36 killed 3 {'sw AdmissionRejected': 39, 'sw int': 8, 'sw commit InterruptedWrite': 2, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 2, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1, 'bw AdmissionRejected': 97, 'bw int': 7, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 22, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 11, 'rd int': 7, 'rb int': 1}
+pg:c own2 seed 6 ok log 545 reads 1006 facts 20868 sig 36 killed 4 {'bw AdmissionRejected': 59, 'bw int': 12, 'rd int': 12}
+Exception ignored in: <function _collection_gced at 0x7f9bb036c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f9bb036c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own2 seed 6 ok log 989 reads 1919 facts 37776 sig 35 killed 4 {'bw AdmissionRejected': 99, 'bw int': 10, 'rd int': 13}
+Exception ignored in: <function _collection_gced at 0x7fdfd169c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fa9ecf947c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 7 ok log 443 reads 1293 facts 28698 sig 44 killed 4 {'rb int': 2, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 28, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 7, 'rd int': 10, 'bw AdmissionRejected': 62, 'bw int': 19}
+pg:c graph seed 7 ok log 204 reads 1514 facts 28419 sig 46 killed 4 {'cu int': 3, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 17, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 4, 'rd int': 23, 'gw AdmissionRejected': 11, 'gw int': 7, 'rb int': 2}
+pg:c src seed 7 ok log 643 reads 1161 facts 25838 sig 46 killed 4 {'cu int': 7, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 29, 'rd InvariantViolation: 5 bitmap-store invariant violation(s):': 1, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 12, 'rd int': 13, 'rb int': 11, 'bw AdmissionRejected': 36, 'bw int': 6, 'sw AdmissionRejected': 33}
+Exception ignored in: <function _collection_gced at 0x7fbf9cb4c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fbf9cb4c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own2 seed 7 ok log 720 reads 985 facts 23612 sig 28 killed 4 {'bw AdmissionRejected': 68, 'bw int': 13, 'rd int': 8}
+pg:c own seed 8 ok log 577 reads 1455 facts 27698 sig 39 killed 4 {'rb int': 6, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 24, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 10, 'rd int': 7, 'bw AdmissionRejected': 70, 'bw int': 8}
+/tmp own seed 8 ok log 812 reads 2148 facts 41138 sig 39 killed 4 {'rb int': 4, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 19, 'rd int': 9, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 2, 'bw AdmissionRejected': 99, 'bw int': 8}
+Exception ignored in: <function _collection_gced at 0x7f0d1b2a87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c graph seed 8 ok log 114 reads 1039 facts 16933 sig 39 killed 4 {'cu int': 5, 'rd int': 14, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 8, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 4, 'gw AdmissionRejected': 8, 'gw int': 1}
+/tmp graph seed 8 ok log 398 reads 737 facts 12545 sig 39 killed 4 {'cu int': 4, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 4, 'rd int': 10, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 1, 'gw int': 1, 'gw AdmissionRejected': 16}
+pg:c src seed 8 ok log 598 reads 1009 facts 22011 sig 45 killed 4 {'sw AdmissionRejected': 57, 'sw int': 9, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 3, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 15, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 22, 'rd int': 11, 'rb int': 5, 'bw AdmissionRejected': 11, 'bw int': 5, 'cu int': 1}
+/tmp src seed 8 ok log 1381 reads 2573 facts 48844 sig 39 killed 4 {'cu int': 5, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 10, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 36, 'rd int': 7, 'rd InvariantViolation: 7 bitmap-store invariant violation(s):': 1, 'rb int': 3, 'bw AdmissionRejected': 44, 'bw int': 1, 'sw AdmissionRejected': 36}
+pg:c own2 seed 8 ok log 713 reads 1285 facts 25459 sig 34 killed 3 {'bw AdmissionRejected': 40, 'bw int': 8, 'rd int': 9}
+Exception ignored in: <function _collection_gced at 0x7f235a8c47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f235a8c47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7f9c55c147c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own2 seed 8 ok log 1038 reads 2557 facts 50033 sig 34 killed 3 {'bw AdmissionRejected': 96, 'bw int': 8, 'rd int': 10}
+Exception ignored in: <function _collection_gced at 0x7f470945c7c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fdeb3c607c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own seed 9 ok log 400 reads 312 facts 10705 sig 40 killed 4 {'bw AdmissionRejected': 57, 'bw int': 15, 'rb int': 10, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 3}
+Exception ignored in: <function _collection_gced at 0x7ffb4b0407c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own seed 9 ok log 895 reads 907 facts 27976 sig 39 killed 4 {'bw AdmissionRejected': 110, 'bw int': 16, 'rb int': 10, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 2, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 3}
+pg:c graph seed 9 ok log 146 reads 557 facts 10228 sig 40 killed 4 {'gw int': 11, 'gw AdmissionRejected': 13, 'cu int': 7, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 2, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 6, 'rd int': 5}
+Error closing cursor
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/result.py", line 1901, in _fetchall_impl
+    return list(self.iterator)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/loading.py", line 233, in chunks
+    fetch = cursor._raw_all_tuples()
+  File "lib/sqlalchemy/engine/_result_cy.py", line 356, in sqlalchemy.engine._result_cy.BaseResultInternal._raw_all_tuples
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/cursor.py", line 2377, in _fetchall_impl
+    return self.cursor_strategy.fetchall(self, self.cursor)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/cursor.py", line 1319, in fetchall
+    self.handle_exception(result, dbapi_cursor, e)
+    ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/cursor.py", line 1263, in handle_exception
+    result.connection._handle_dbapi_exception(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        err, None, None, dbapi_cursor, result.context
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
+    raise exc_info[1].with_traceback(exc_info[2])
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/cursor.py", line 1315, in fetchall
+    rows = dbapi_cursor.fetchall()
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2210, in _safe_close_cursor
+    cursor.close()
+    ~~~~~~~~~~~~^^
+sqlite3.ProgrammingError: Cannot operate on a closed database.
+/tmp graph seed 9 ok log 488 reads 321 facts 9860 sig 40 killed 4 {'gw AdmissionRejected': 30, 'gw int': 9, 'cu int': 8, 'rd int': 6}
+Exception ignored in: <function _collection_gced at 0x7f8b45ec87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c src seed 9 ok log 490 reads 306 facts 10903 sig 40 killed 4 {'bw AdmissionRejected': 37, 'bw int': 7, 'cu int': 10, 'rb int': 3, 'sw AdmissionRejected': 20, 'sw int': 3, 'sw commit InterruptedWrite': 2, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 1, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 7}
+/tmp src seed 9 ok log 739 reads 570 facts 19601 sig 39 killed 4 {'bw AdmissionRejected': 69, 'bw int': 7, 'cu int': 7, 'rb int': 2, 'sw AdmissionRejected': 22, 'sw int': 3, 'sw InterruptedWrite: TupleSource.remove was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then ma': 1, 'sw commit InterruptedWrite': 1, 'sw InterruptedWrite: TupleSource.add was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make ': 1, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run the look': 7, 'rd StaleLookupIds: excluded_node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store object; run': 3}
+Exception ignored in: <function _collection_gced at 0x7f052db307c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+pg:c own2 seed 9 ok log 460 reads 830 facts 18829 sig 43 killed 4 {'bw AdmissionRejected': 46, 'bw int': 16, 'rd int': 17}
+Exception ignored in: <function _collection_gced at 0x7feb6e8c87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fdd7adb47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7feb6e8c87c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+Exception ignored in: <function _collection_gced at 0x7fdd7adb47c0>
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/registry.py", line 104, in _collection_gced
+    def _collection_gced(ref: weakref.ref[Any]) -> None:
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/ct2/t2.py", line 14, in on
+    if armed[0]: raise KeyboardInterrupt
+KeyboardInterrupt: 
+/tmp own2 seed 9 ok log 824 reads 1977 facts 43916 sig 42 killed 4 {'bw AdmissionRejected': 70, 'bw int': 15, 'rd int': 13}
+CAMPDONE

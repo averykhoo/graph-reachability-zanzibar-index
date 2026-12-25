@@ -1,0 +1,1098 @@
+...............................................................EEEEEEEEE [  6%]
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE......................................... [ 13%]
+........................................................................ [ 20%]
+.........................................s..s..s........................ [ 27%]
+........................................................................ [ 34%]
+........................................s............................... [ 41%]
+........................................................................ [ 48%]
+........................................................................ [ 55%]
+........................................................................ [ 62%]
+........................................................................ [ 69%]
+........................................................................ [ 76%]
+........................................................................ [ 83%]
+........................................................................ [ 90%]
+........................................................................ [ 97%]
+.........................                                                [100%]
+==================================== ERRORS ====================================
+__ ERROR at setup of test_join_shows_exactly_the_allowed_rows[server-ids-py] ___
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_join_shows_exactly_the_allowed_rows[server-ids-roaring] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+__ ERROR at setup of test_join_shows_exactly_the_allowed_rows[server-rows-py] __
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_join_shows_exactly_the_allowed_rows[server-rows-roaring] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____ ERROR at setup of test_join_is_empty_after_a_rebuild[server-False-ids] ____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+___ ERROR at setup of test_join_is_empty_after_a_rebuild[server-False-rows] ____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____ ERROR at setup of test_join_is_empty_after_a_rebuild[server-True-ids] _____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____ ERROR at setup of test_join_is_empty_after_a_rebuild[server-True-rows] ____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+________ ERROR at setup of test_join_compares_names_exactly[server-ids] ________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_______ ERROR at setup of test_join_compares_names_exactly[server-rows] ________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_join_keeps_the_app_table_outside_the_subquery[server-ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_join_keeps_the_app_table_outside_the_subquery[server-rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____ ERROR at setup of test_join_on_a_column_of_the_map_itself[server-ids] _____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____ ERROR at setup of test_join_on_a_column_of_the_map_itself[server-rows] ____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_____ ERROR at setup of test_join_works_with_a_backends_own_tables[server] _____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_____ ERROR at setup of test_join_takes_a_cast_integer_column[server-ids] ______
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_____ ERROR at setup of test_join_takes_a_cast_integer_column[server-rows] _____
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_______ ERROR at setup of test_forty_thousand_ids_and_names[server-ids] ________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_______ ERROR at setup of test_forty_thousand_ids_and_names[server-rows] _______
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+__ ERROR at setup of test_a_large_answer_combined_with_or[server-name-False] ___
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+___ ERROR at setup of test_a_large_answer_combined_with_or[server-name-True] ___
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_a_large_answer_combined_with_or[server-integer-False] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_a_large_answer_combined_with_or[server-integer-True] __
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_a_large_answer_combined_with_or[server-bigint-False] __
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+__ ERROR at setup of test_a_large_answer_combined_with_or[server-bigint-True] __
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_______________ ERROR at setup of test_a_smallint_column[server] _______________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-x' OR '1'='1-ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-x' OR '1'='1-rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-'); DROP TABLE s1_app; ---ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-'); DROP TABLE s1_app; ---rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-%s %(a)s :b ? "q" \\-ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-%s %(a)s :b ? "q" \\-rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-["T-1"]-ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-["T-1"]-rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-\xe9\U0001f600-ids] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_names_store_and_type_never_reach_the_sql_text[server-\xe9\U0001f600-rows] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_______________ ERROR at setup of test_integer_clause[server-py] _______________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+____________ ERROR at setup of test_integer_clause[server-roaring] _____________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_library_ids_read_ids_and_generation_in_one_statement[server] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+_ ERROR at setup of test_library_ids_refuse_an_excluded_name_without_an_ordinal[server] _
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   psycopg2.errors.FeatureNotSupported: current database's encoding is not supported with this provider
+
+The above exception was the direct cause of the following exception:
+tests/test_bitmap_output_types.py:139: in engine
+    c.exec_driver_sql("CREATE COLLATION s1_nocase (provider = icu, "
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1801: in exec_driver_sql
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.NotSupportedError: (psycopg2.errors.FeatureNotSupported) current database's encoding is not supported with this provider
+E   
+E   [SQL: CREATE COLLATION s1_nocase (provider = icu, locale = 'und-u-ks-level2', deterministic = false)]
+E   (Background on this error at: https://sqlalche.me/e/21/tw8g)
+=========================== short test summary info ============================
+ERROR tests/test_bitmap_output_types.py::test_join_shows_exactly_the_allowed_rows[server-ids-py]
+ERROR tests/test_bitmap_output_types.py::test_join_shows_exactly_the_allowed_rows[server-ids-roaring]
+ERROR tests/test_bitmap_output_types.py::test_join_shows_exactly_the_allowed_rows[server-rows-py]
+ERROR tests/test_bitmap_output_types.py::test_join_shows_exactly_the_allowed_rows[server-rows-roaring]
+ERROR tests/test_bitmap_output_types.py::test_join_is_empty_after_a_rebuild[server-False-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_is_empty_after_a_rebuild[server-False-rows]
+ERROR tests/test_bitmap_output_types.py::test_join_is_empty_after_a_rebuild[server-True-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_is_empty_after_a_rebuild[server-True-rows]
+ERROR tests/test_bitmap_output_types.py::test_join_compares_names_exactly[server-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_compares_names_exactly[server-rows]
+ERROR tests/test_bitmap_output_types.py::test_join_keeps_the_app_table_outside_the_subquery[server-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_keeps_the_app_table_outside_the_subquery[server-rows]
+ERROR tests/test_bitmap_output_types.py::test_join_on_a_column_of_the_map_itself[server-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_on_a_column_of_the_map_itself[server-rows]
+ERROR tests/test_bitmap_output_types.py::test_join_works_with_a_backends_own_tables[server]
+ERROR tests/test_bitmap_output_types.py::test_join_takes_a_cast_integer_column[server-ids]
+ERROR tests/test_bitmap_output_types.py::test_join_takes_a_cast_integer_column[server-rows]
+ERROR tests/test_bitmap_output_types.py::test_forty_thousand_ids_and_names[server-ids]
+ERROR tests/test_bitmap_output_types.py::test_forty_thousand_ids_and_names[server-rows]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-name-False]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-name-True]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-integer-False]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-integer-True]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-bigint-False]
+ERROR tests/test_bitmap_output_types.py::test_a_large_answer_combined_with_or[server-bigint-True]
+ERROR tests/test_bitmap_output_types.py::test_a_smallint_column[server] - sql...
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-x' OR '1'='1-ids]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-x' OR '1'='1-rows]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-'); DROP TABLE s1_app; ---ids]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-'); DROP TABLE s1_app; ---rows]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-%s %(a)s :b ? "q" \\-ids]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-%s %(a)s :b ? "q" \\-rows]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-["T-1"]-ids]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-["T-1"]-rows]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-\xe9\U0001f600-ids]
+ERROR tests/test_bitmap_output_types.py::test_names_store_and_type_never_reach_the_sql_text[server-\xe9\U0001f600-rows]
+ERROR tests/test_bitmap_output_types.py::test_integer_clause[server-py] - sql...
+ERROR tests/test_bitmap_output_types.py::test_integer_clause[server-roaring]
+ERROR tests/test_bitmap_output_types.py::test_library_ids_read_ids_and_generation_in_one_statement[server]
+ERROR tests/test_bitmap_output_types.py::test_library_ids_refuse_an_excluded_name_without_an_ordinal[server]
+989 passed, 4 skipped, 40 errors in 2201.89s (0:36:41)

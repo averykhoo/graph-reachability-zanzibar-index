@@ -1,0 +1,28 @@
+after, bound 2000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 8 CPU ms 7.4
+after, bound 2000, limit none, large edge alone: accepted most pairs held: read 1800 pending 1800 statements 798 CPU ms 1573.3
+after, bound 2000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 10.1
+after, bound 2000, limit none, after one small edge: accepted most pairs held: read 1800 pending 1800 statements 807 CPU ms 1925.5
+after, bound 2000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 18 CPU ms 17.0
+after, bound 2000, limit none, small, large, small, large: accepted most pairs held: read 1800 pending 1800 statements 1553 CPU ms 4134.2
+after, bound 2000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 206.8
+after, bound 2000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 805 CPU ms 2156.9
+after, bound 2000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 329.1
+after, bound 2000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 1800 statements 1551 CPU ms 5717.1
+after, bound 50000, limit 30000, large edge alone: ClosureFanoutExceeded most pairs held: read 0 pending 0 statements 6 CPU ms 10.2
+after, bound 50000, limit none, large edge alone: accepted most pairs held: read 49800 pending 49800 statements 672 CPU ms 1980.5
+after, bound 50000, limit 30000, after one small edge: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 14 CPU ms 15.1
+after, bound 50000, limit none, after one small edge: accepted most pairs held: read 49800 pending 49800 statements 680 CPU ms 1249.0
+after, bound 50000, limit 30000, small, large, small, large: ClosureFanoutExceeded most pairs held: read 1 pending 2 statements 16 CPU ms 16.6
+after, bound 50000, limit none, small, large, small, large: accepted most pairs held: read 49800 pending 49800 statements 1303 CPU ms 3056.0
+after, bound 50000, limit 30000, after one small edge (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 14 CPU ms 231.9
+after, bound 50000, limit none, after one small edge (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 680 CPU ms 1716.4
+after, bound 50000, limit 30000, small, large, small, large (counts not taken again): ClosureFanoutExceeded most pairs held: read 60001 pending 2 statements 16 CPU ms 330.2
+after, bound 50000, limit none, small, large, small, large (counts not taken again): accepted most pairs held: read 60001 pending 49800 statements 1303 CPU ms 3218.9
+after, bound 100, nine edges of one batch, each makes the next larger: most pairs pending 100
+after, bound 100, nine edges of one batch, each makes the next larger (not weighed again): most pairs pending 469
+after, bound 100, limit none, last person leaves an object that leads to 3,000: accepted most pairs held: read 201 pending 100 statements 1119 CPU ms 505.3
+after, bound 100, limit none, last person leaves an object that leads to 3,000 (read whole): accepted most pairs held: read 3000 pending 100 statements 1125 CPU ms 486.7
+climb, bound 100, one person gains 3000 pages below one accepted most pairs read 500 pending 25 statements 1960 CPU ms 638.3
+climb, bound 100, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 25 statements 1903 CPU ms 600.0
+climb, bound 50000, one person gains 3000 pages below one accepted most pairs read 3000 pending 3003 statements 68 CPU ms 514.2
+climb, bound 50000, one person gains 3000 pages below one climbread accepted most pairs read 3000 pending 3003 statements 66 CPU ms 675.1

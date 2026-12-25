@@ -1,0 +1,25 @@
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
+dropped ttu RED 2 stale ALLOW, 1 wrong deny over 7 writes
+dropped computed RED 1 stale ALLOW, 0 wrong deny over 7 writes

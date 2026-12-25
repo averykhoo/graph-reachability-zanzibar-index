@@ -1,0 +1,20 @@
+0 cpu s 107 MB sets 59689 bases 1389 people sets 57391
+1 cpu s 133 MB counted {'nodes': 2084741, 'pairs': 347062249, 'people': 345141490, 'stars': 290186, 'usersets': 1630573, 'direct': 137349400, 'direct_people': 136507024, 'gt1': 130357}
+1 cpu s 133 MB codec: 50 random blocks byte-identical to closure_blocks_probe.encode
+2 cpu s 230 MB orders
+5 cpu s 277 MB all load {'pairs': 347050274, 'by_object': 0.1311, 'by_subject': 0.408, 'by_subject_people': 0.4082, 'by_subject_others': 0.3638, 'both': 0.5391, 'gb': 0.187, 'sampled_blocks': (120, 84730), 'sampled_subject_blocks': 132}
+5 cpu s 301 MB all bulk {'pairs': 347050274, 'by_object': 0.1117, 'by_subject': 0.1464, 'by_subject_people': 0.1458, 'by_subject_others': 0.2471, 'both': 0.2581, 'gb': 0.09, 'sampled_blocks': (120, 84730), 'sampled_subject_blocks': 132}
+6 cpu s 301 MB all random {'pairs': 347050274, 'by_object': 0.8677, 'by_subject': 0.8464, 'by_subject_people': 0.847, 'by_subject_others': 0.7469, 'both': 1.7142, 'gb': 0.595, 'sampled_blocks': (120, 84730), 'sampled_subject_blocks': 132}
+6 cpu s 301 MB all project {'pairs': 347050274, 'by_object': 0.0457, 'by_subject': 0.0325, 'by_subject_people': 0.0325, 'by_subject_others': 0.027, 'both': 0.0782, 'gb': 0.027, 'sampled_blocks': (120, 84730), 'sampled_subject_blocks': 132}
+6 cpu s 301 MB all similar {'pairs': 347050274, 'by_object': 0.0586, 'by_subject': 0.0257, 'by_subject_people': 0.0256, 'by_subject_others': 0.0523, 'both': 0.0843, 'gb': 0.029, 'sampled_blocks': (120, 84730), 'sampled_subject_blocks': 132}
+8 cpu s 301 MB no people on leaves load {'pairs': 137467184, 'by_object': 0.1841, 'by_subject': 0.5604, 'by_subject_people': 0.5577, 'by_subject_others': 1.0077, 'both': 0.7445, 'gb': 0.102, 'sampled_blocks': (120, 33562), 'sampled_subject_blocks': 126}
+9 cpu s 301 MB no people on leaves bulk {'pairs': 137467184, 'by_object': 0.1813, 'by_subject': 0.3461, 'by_subject_people': 0.3464, 'by_subject_others': 0.2954, 'both': 0.5274, 'gb': 0.072, 'sampled_blocks': (120, 33562), 'sampled_subject_blocks': 126}
+9 cpu s 301 MB no people on leaves random {'pairs': 137467184, 'by_object': 1.1967, 'by_subject': 0.8071, 'by_subject_people': 0.8015, 'by_subject_others': 1.7287, 'both': 2.0038, 'gb': 0.275, 'sampled_blocks': (120, 33562), 'sampled_subject_blocks': 126}
+10 cpu s 301 MB no people on leaves project {'pairs': 137467184, 'by_object': 0.0461, 'by_subject': 0.0489, 'by_subject_people': 0.0484, 'by_subject_others': 0.1288, 'both': 0.095, 'gb': 0.013, 'sampled_blocks': (120, 33562), 'sampled_subject_blocks': 126}
+10 cpu s 301 MB no people on leaves similar {'pairs': 137467184, 'by_object': 0.0482, 'by_subject': 0.0351, 'by_subject_people': 0.0346, 'by_subject_others': 0.1228, 'both': 0.0833, 'gb': 0.011, 'sampled_blocks': (120, 33562), 'sampled_subject_blocks': 126}
+11 cpu s 301 MB asked only load {'pairs': 37134362, 'by_object': 0.3169, 'by_subject': 0.9147, 'by_subject_people': 0.9147, 'by_subject_others': None, 'both': 1.2316, 'gb': 0.046, 'sampled_blocks': (120, 9067), 'sampled_subject_blocks': 41}
+12 cpu s 301 MB asked only bulk {'pairs': 37134362, 'by_object': 0.3823, 'by_subject': 0.6596, 'by_subject_people': 0.6596, 'by_subject_others': None, 'both': 1.0419, 'gb': 0.039, 'sampled_blocks': (120, 9067), 'sampled_subject_blocks': 41}
+12 cpu s 301 MB asked only random {'pairs': 37134362, 'by_object': 1.2686, 'by_subject': 1.1122, 'by_subject_people': 1.1122, 'by_subject_others': None, 'both': 2.3808, 'gb': 0.088, 'sampled_blocks': (120, 9067), 'sampled_subject_blocks': 41}
+12 cpu s 301 MB asked only project {'pairs': 37134362, 'by_object': 0.0926, 'by_subject': 0.0987, 'by_subject_people': 0.0987, 'by_subject_others': None, 'both': 0.1913, 'gb': 0.007, 'sampled_blocks': (120, 9067), 'sampled_subject_blocks': 41}
+12 cpu s 301 MB asked only similar {'pairs': 37134362, 'by_object': 0.0718, 'by_subject': 0.0467, 'by_subject_people': 0.0467, 'by_subject_others': None, 'both': 0.1185, 'gb': 0.004, 'sampled_blocks': (120, 9067), 'sampled_subject_blocks': 41}
+12 cpu s 301 MB done

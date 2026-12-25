@@ -1,0 +1,4 @@
+public bound 50000 after joining: view 540000 see 118800 want 540000 spills 3
+public after leaving: view 0 see 421200 want 0; check(u0 see d0..): 148
+write bound 50000 after joining: view 540000 see 540000 want 540000 spills 9
+write after leaving: view 0 see 0 want 0; check(u0 see d0..): 0

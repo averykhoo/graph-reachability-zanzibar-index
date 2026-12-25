@@ -1,0 +1,1 @@
+verify-Columnar: PASS. RUN: sizes reproduced (own SQL, 3 worlds, both DBs); 16 tests green lite+PG; 7 own sabotages red; unlocked merge race = stale ALLOW (doc says lock needed); build memory 604/445/262 B/pair, doc says 441-576. Cleaned up.

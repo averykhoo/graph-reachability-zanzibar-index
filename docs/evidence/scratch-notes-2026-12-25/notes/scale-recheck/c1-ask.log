@@ -1,0 +1,17 @@
+{"cell": "checks", "asked": 1000, "allowed": 189, "different": 0, "examples": [], "statements_each": 4.62, "client_us": 1144, "server_us": 0, "roaring_client_us": 56273}
+{"cell": "random relations", "relations": 16, "asked": 500, "allowed": 62, "different": 0}
+{"cell": "pair probe alone, raw driver", "asked": 1000, "found": 189, "client_us": 12.3, "server_us": 0.0}
+{"cell": "what can X see", "x": "u403", "answers": 2598, "everyone": false, "same": true, "roaring_answers": 2598, "statements": 4, "client_ms": 11.7, "server_ms": 0.0, "roaring_client_ms": 57.3}
+{"cell": "what can X see", "x": "u282", "answers": 2606, "everyone": false, "same": true, "roaring_answers": 2606, "statements": 4, "client_ms": 8.0, "server_ms": 0.0, "roaring_client_ms": 52.2}
+{"cell": "what can X see", "x": "u123", "answers": 2207, "everyone": false, "same": true, "roaring_answers": 2207, "statements": 4, "client_ms": 6.8, "server_ms": 0.0, "roaring_client_ms": 44.4}
+{"cell": "what can X see", "x": "u37", "answers": 3235, "everyone": false, "same": true, "roaring_answers": 3235, "statements": 5, "client_ms": 10.4, "server_ms": 0.0, "roaring_client_ms": 60.8}
+{"cell": "what can X see", "x": "u302", "answers": 4630, "everyone": false, "same": true, "roaring_answers": 4630, "statements": 7, "client_ms": 15.1, "server_ms": 0.0, "roaring_client_ms": 80.7}
+{"cell": "who can see Y", "x": "PG59763", "answers": 0, "everyone": false, "same": true, "roaring_answers": 0, "statements": 1, "client_ms": 0.7, "server_ms": 0.0, "roaring_client_ms": 58.9}
+{"cell": "who can see Y", "x": "PG35232", "answers": 195, "everyone": false, "same": true, "roaring_answers": 195, "statements": 2, "client_ms": 0.8, "server_ms": 0.0, "roaring_client_ms": 6.7}
+{"cell": "who can see Y", "x": "PG45088", "answers": 1, "everyone": false, "same": true, "roaring_answers": 1, "statements": 2, "client_ms": 0.3, "server_ms": 0.0, "roaring_client_ms": 82.2}
+{"cell": "who can see Y", "x": "PG51717", "answers": 19, "everyone": false, "same": true, "roaring_answers": 19, "statements": 2, "client_ms": 0.3, "server_ms": 0.0, "roaring_client_ms": 37.2}
+{"cell": "who can see Y", "x": "PG33286", "answers": 0, "everyone": false, "same": true, "roaring_answers": 0, "statements": 1, "client_ms": 0.2, "server_ms": 0.0, "roaring_client_ms": 96.0}
+{"cell": "what can X see, one relation at a time", "people": 15, "columns": "relation, answers (median), client ms (median), server ms (mean), statements and bodies decoded for the median person, fewest and most answers", "rows": [["can_add_restrictions", 0, 0.04, 0.0, 1, 0, 0, 47], ["can_edit", 1546, 4.74, 0.0, 3, 82, 0, 4158], ["can_manage_restrictions", 0, 0.04, 0.0, 1, 0, 0, 225], ["can_remove_restrictions", 0, 0.05, 0.0, 1, 0, 0, 225], ["can_view", 3542, 9.81, 0.0, 5, 126, 2110, 6404], ["edit_ok", 48952, 73.28, 0.0, 3, 418, 48946, 48957], ["edit_open", 48942, 66.97, 0.0, 3, 398, 48942, 48942], ["home_space", 0, 0.02, 0.0, 1, 0, 0, 0], ["owner", 0, 0.02, 0.0, 1, 0, 0, 0], ["parent", 0, 0.02, 0.0, 1, 0, 0, 0], ["restricted_editor", 10, 0.24, 0.0, 2, 20, 4, 15], ["restricted_viewer", 883, 6.16, 0.0, 2, 376, 51, 1858], ["space", 0, 0.03, 0.0, 1, 0, 0, 0], ["view_listed", 891, 5.51, 0.0, 2, 376, 64, 1866], ["view_ok", 32638, 95.22, 0.0, 38, 774, 31811, 33613], ["view_open", 31747, 56.91, 0.0, 3, 398, 31747, 31747]]}
+{"cell": "the same against the roaring engine", "lookups": 64, "empty": 25, "different": 0}
+{"cell": "oracle", "asked": 30, "allowed": 3, "different": 0}
+{"cell": "done", "peak_mb": 406}

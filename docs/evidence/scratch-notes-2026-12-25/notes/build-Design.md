@@ -1,0 +1,15 @@
+# build-Design TK-349 design
+- READ processor.py in full, wildcard/core/boolean parts, Lean CascadeSettle/Strata lists. Worktree wtglue on wt/glue made.
+- Suspected EXISTING holes to probe: P1 _fan_out 'ttu' arm has no star-parent source (target_feeders has); P2 w_all grant on untainted ttu target, parent w/o node; P3 bare node dies mid-round, neg keeps dangling id, settle raises.
+- Plan: prototype = pytest plugin monkeypatching DeltaProcessor (scoped joints), run matrix/hypothesis modules + widest team add counts.
+- RUN probes.py on shipped code: P1 refused at compile (star tupleset over derived target), mixed star parent OK; P2 refused (D4). P3 IS A REAL EXISTING BUG: one batch {remove x aa e, remove x b2 d} -> cascade raises InvariantViolation (bare node dies mid-round, neg(zz,d) keeps its dead id). Depends on key sort order.
+- proto.py = plugin (PROTO=1 step1, 2 step2, 3 bulk derived writes; PROTO_SAB=...).
+- RUN: proto level 1 and 3: test_matrix, test_processor, test_blind_audit_regressions 49 passed each; P3 repaired by the barrier.
+- RUN fuzz.py gen seeds 0-39, 330 batches: level 1 and 3, 0 fails: oracle, shipped I9, rows equal to shipped twin. count.py = counts on open-200i/scoped-200i.
+- RUN witness.py: 14 directed cases; shipped 1 red (P3), proto 1/3 0 red; 9 sabotages all red (sab.txt), first vacuous versions fixed (star '*' has no node; parent f was GC'd).
+- RUN count: step 1 without a cap makes issue adds slightly WORSE (53,855 -> 53,970; 85,014 -> 90,009): cap needed. counts in count-open.txt (levels 1,2,3,0 sequential, slow at 0).
+- Queue running: fz.sh (fuzz) -> cf.sh (Confluence conf.py) -> cf2.sh (PROTO_GONE=1: a dead BARE subject is still NAMED; needed so that leaving the last group is not whole-object). RUN rec 0-59 level 3: 600 batches 0 fails.
+- RUN gen 100-299 level 3: 1,600 batches 0 fails. Then queued: sc.sh (scoped world + a person leaving everything), sc2.sh (cap 64; hybrid small<=3).
+- RUN offboarding (all tuples of widest joiner removed), level 1: dead subject=everyone 609,365 stmts/198,667 rec; dead subject NAMED 13,153/1,063, same rows. Draft plan written in wtglue/docs (placeholders @@..@@ to fill).
+- Step 4 (scoped recursive component) prototyped: PROTO_SCC=1; first version left unanchored public nodes (rows differ), fixed by _gc_public_node over region.
+- committed plan on wt/glue; DONE

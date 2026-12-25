@@ -1,0 +1,1 @@
+['reads', 'corpora'] {'equal': 8} {'oracle': 480, 'oracle_yes': 55, 'forward': 844, 'reverse': 650, 'checks': 11174, 'yes': 796, 'pairs': 644, 'dense': 5, 'runs cut': 1, 'stores over one row': 7}

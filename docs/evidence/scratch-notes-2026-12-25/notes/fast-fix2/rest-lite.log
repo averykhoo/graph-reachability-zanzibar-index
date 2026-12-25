@@ -1,0 +1,16 @@
+paths, limit 3, four ways to one doc: shipped PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: prototype PathCountExceeded largest stored 1
+paths, limit 3, four ways to one doc: each edge checked alone accepted largest stored 4
+ungrant, group named on 1 docs: statements {19} CPU ms 3.1 | grant again {17} 2.4
+ungrant, group named on 100 docs: statements {19} CPU ms 2.9 | grant again {17} 2.4
+ungrant, group named on 1000 docs: statements {19} CPU ms 2.6 | grant again {17} 2.0
+ungrant, group named on 8000 docs: statements {19} CPU ms 4.1 | grant again {17} 3.0
+ungrant, last mention of a group with nobody in it: nodes left {'shipped': 0, 'prototype': 0, 'pending removals not seen': 1} rows equal to shipped [True, False]
+direct, 100 people on one object: statements {18, 20} CPU ms 3.3
+direct, 1000 people on one object: statements {18, 20} CPU ms 3.8
+direct, 8000 people on one object: statements {18, 20} CPU ms 4.0
+bound 100, one person gains 3000 docs accepted most pairs pending 100 read 399 peak memory MB 8.8 statements 3794 CPU ms 1670.4
+bound 100, one person gains 3000 docs nobound accepted most pairs pending 9001 read 18001 peak memory MB 21.9 statements 941 CPU ms 1379.2
+bound 50000, one person gains 3000 docs accepted most pairs pending 15001 read 24001 peak memory MB 39.7 statements 72 CPU ms 1282.2
+bound 2000, one person gains 12000 docs accepted most pairs pending 2000 read 7998 peak memory MB 36.9 statements 1135 CPU ms 5883.5
+bound 50000, one person gains 12000 docs accepted most pairs pending 44001 read 80001 peak memory MB 118.4 statements 379 CPU ms 5643.3

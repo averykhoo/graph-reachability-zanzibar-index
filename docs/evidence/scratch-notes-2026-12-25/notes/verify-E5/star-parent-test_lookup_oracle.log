@@ -1,0 +1,251 @@
+.........F
+=================================== FAILURES ===================================
+_________ test_lookup_oracle_gate_generated_schemas_exclusion_witness __________
+
+self = <test_lookup_oracle._Gate object at 0x7f48be66de10>
+context = "witness seed=13 add ('...', 'doc', '*', 'parent', 'doc', 'd1')"
+
+    def assert_surfaces(self, context=''):
+        oracle = Oracle(self.schema, [OracleTuple(*r) for r in self.present])
+        memo = {}
+    
+        def oc(*q):
+            if q not in memo:
+                memo[q] = oracle.check(*q)
+            return memo[q]
+    
+        try:
+            for subject in self.subjects if self.graph else ():
+                _check_graph_forward(self.graph.widx, self.ast, oc, subject, self.objects,
+                                     self.graph.widx.lookup(*subject))
+            for obj in self.objects if self.graph else ():
+                res = self.graph.widx.lookup_reverse(*obj)
+                if res.excluded_node_ids:
+                    self.graph_reverse_excl += 1
+                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res)
+            refusals: dict = {}
+            for side in self.sets:
+                se = side.se
+                self.set_checks += 1
+                for subject in self.subjects:
+                    if subject in self.undeclared_subjects:
+                        refusals.setdefault(subject, set()).add(
+                            _set_lookup_refusal(se, subject))
+                        self.set_lookup_refused += 1
+                        continue
+                    res = se.lookup(*subject)
+                    if res.excluded_node_ids:
+                        self.set_forward_excl += 1
+                    _check_set_forward(se, oc, subject, self.objects, res)
+                for obj in self.objects:
+                    m = se.expand(*obj)
+                    if len(set(m.neg)):
+                        self.set_reverse_neg += 1
+                        if self.graph:
+                            self.set_reverse_neg_graph_joined += 1
+                    _check_set_expand(se, oc, self.subjects, obj, m, self.unlisted)
+                    _check_set_reverse(se, oc, self.subjects, obj, m,
+                                       se.lookup_reverse(*obj), self.unlisted)
+                    # TK-304 reach counter: an oracle-true subject the set side must NOT
+                    # list (so the pruning half of S1/S3 had something to catch)
+                    self.set_unlisted_true += sum(
+                        1 for s in self.undeclared_subjects if oc(*s, *obj))
+            store = self.bitmap.store
+            self.bitmap_checks += 1
+            for subject in self.subjects:
+                if subject in self.undeclared_subjects:
+                    refusals.setdefault(subject, set()).add(_set_lookup_refusal(store, subject))
+                    self.bitmap_lookup_refused += 1
+                else:
+>                   _check_bitmap_forward(store, self.ast, oc, subject, self.objects,
+                                          store.lookup(*subject))
+
+tests/test_lookup_oracle.py:762: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_lookup_oracle.py:586: in _check_bitmap_forward
+    _check_bitmap_parts(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+what = "bitmap.lookup('r1', 'doc', 'd1')"
+truth = <function _check_bitmap_forward.<locals>.<lambda> at 0x7f48bdcb0040>
+declared = <function _check_bitmap_forward.<locals>.<lambda> at 0x7f48bdcb0d60>
+candidates = [('doc', 'd1', 'parent'), ('doc', 'd2', 'parent'), ('doc', 'zz-ghost', 'parent'), ('doc', '*', 'parent'), ('doc', 'd1', 'r0'), ('doc', 'd2', 'r0'), ...]
+keys = {('doc', 'd1', 'r1')}, markers = set(), excluded = set()
+
+    def _check_bitmap_parts(what, truth, declared, candidates, keys, markers, excluded):
+        """One result of three parts against ``truth(type, name, predicate)``. ``candidates`` are
+        ``(type, name, predicate)`` keys, a name of ``'*'`` asking for the marker."""
+        for (t, n, p) in keys:
+            assert n != '*' and declared(t, p), f'{what}: {t}:{n}#{p} is a star or undeclared'
+            assert truth(t, n, p), f'{what} leaked {t}:{n}#{p} (oracle says no access)'
+        for (t, p) in markers:
+            assert declared(t, p) and truth(t, '*', p), f'{what}: marker ({t},{p}) is oracle-false'
+        for (t, n, p) in excluded:
+            assert n != '*' and (t, p) in markers and (t, n, p) not in keys, (
+                f'{what} excluded {t}:{n}#{p}, which is star-only, listed or marker-uncovered')
+            assert not truth(t, n, p), f'{what} excluded {t}:{n}#{p}, which is oracle-TRUE'
+        for (t, n, p) in candidates:
+            expected = truth(t, n, p)
+            got = (t, p) in markers if n == '*' else (t, n, p) in keys or (
+                (t, p) in markers and (t, n, p) not in excluded)
+>           assert got == expected, (
+                f'{what} vs oracle on {t}:{n}#{p}: bitmap={got} oracle={expected}')
+E           AssertionError: bitmap.lookup('r1', 'doc', 'd1') vs oracle on doc:d1#r2: bitmap=False oracle=True
+E           assert False == True
+
+tests/test_lookup_oracle.py:581: AssertionError
+
+During handling of the above exception, another exception occurred:
+
+    def test_lookup_oracle_gate_generated_schemas_exclusion_witness():
+        """★ TK142: the full lookup battery on GENERATED schemas, at a state that carries an
+        exclusion, deterministically.
+    
+        ``test_lookup_oracle_gate_generated_schemas`` (6 hypothesis examples) reaches a
+        non-empty ``expand.neg`` about once in 240 draws, and only 18/240 generated schemas have
+        ANY two-op state with one (docs/tk142-lookup-oracle-exclusion-gap-2026-10-14.md section
+        4.2), so the exclusion halves of S3 and G3/G4 were effectively untested on generated
+        schemas. This walks the SAME generator body (``_schema_ast`` through the seeded
+        ``_RandomChoices`` seam, as the join-rate floor above does), searches each schema for an
+        exclusion witness (``_exclusion_witness``), and on every witness runs
+        ``_Gate.assert_surfaces`` (graph when it joins, both SetOps, oracle two-sided) after
+        ``add s``, ``add c``, ``remove c``, ``remove s``. It stops after
+        ``_WITNESS_JOINED_WANT`` graph-joined witnesses.
+    
+        Tripwires: that many graph-joined witnesses were found, and summed over them the set
+        side saw a ``neg`` while the graph was joined (the independent instrument) and the graph
+        returned a non-empty ``excluded_node_ids``. Measured 2026-10-14: witnesses at seeds 4
+        (graph refused), 11 and 28 (graph joined).
+    
+        Sabotage, observed 2026-10-14 (docs/sabotage-procedure.md):
+        * M1 (exclusions dropped by ``SetEngine.lookup_reverse``), red at the refused witness:
+          ``lookup/oracle divergence (witness seed=4 add ('...', 'user', 'u1', 'r0', 'doc',
+          'd1')): set.lookup_reverse('r1', 'doc', 'd1') [py]: excluded_node_ids set() !=
+          expand.neg {2}``; oracle half alone (structural equality neutralised): ``...
+          set.lookup_reverse('r1', 'doc', 'd1') [py] vs oracle on subject (...,user,u1):
+          set=True oracle=False (node_ids, or a marker minus excluded_node_ids)``.
+        * G1 (cleared by ``WildcardIndex.lookup_reverse``), seed 4 passes (graph refused) and
+          the first joined witness is red: ``lookup/oracle divergence (witness seed=11 add
+          ('...', 'user', 'u1', 'r3', 'doc', 'd1')): graph.lookup_reverse('r3', 'doc', 'd1')
+          vs oracle on subject (...,user,u1): graph=True oracle=False``.
+        * Tripwire live, the search refusing every pair (``c[2] == '*'`` -> ``!=``): ``TK142
+          tripwire: only 0 graph-joined generated schemas with an exclusion witness in 240
+          seeds (want 2; refused witnesses []) ...``.
+        * Tripwire live, the op sequence dropping the concrete tuple (``add s, remove s``):
+          ``TK142 tripwire: the graph-joined witnesses [11, 28] reached no exclusion state
+          (set_reverse_neg_graph_joined=0, graph_reverse_excl=0), so the graph half went
+          unexercised.``
+        """
+        joined, refused = [], []
+        neg_joined = graph_excl = 0
+        for seed in range(240):
+            if len(joined) >= _WITNESS_JOINED_WANT:
+                break
+            ast = _schema_ast(_RandomChoices(random.Random(seed)))
+            pool = _op_pool(ast)
+            if not pool:
+                continue
+            schema = unparse_schema_ast(ast)
+            objects = _object_candidates(parse_schema_ast(schema), _names_by_type(pool))
+            try:
+                parse_openfga_schema(schema)
+            except UnsupportedByGraphIndex as exc:
+                assert match_rejection(exc) is not None, (
+                    f'UNRECORDED graph scope rejection: {exc}\nschema:\n{schema}')
+                # TK-320 (DEC-29): a refused schema is refused by the set engine too, so no
+                # witness search or set-only run exists for it (it ran set-only until
+                # 2026-12-09, seed 4); record the shared refusal and move on.
+                with pytest.raises(UnsupportedByGraphIndex):
+                    SetEngine(_fresh_session(), 'g', schema)
+                refused.append((seed,))
+                continue
+            witness = _exclusion_witness(schema, pool, objects)
+            if witness is None:
+                continue
+            gate = _Gate(schema, frozenset(), pool)
+            s, c = witness
+            try:
+                for op, raw in (('add', s), ('add', c), ('remove', c), ('remove', s)):
+                    assert gate.apply(op, raw), f'witness seed={seed}: {op} {raw} rejected'
+>                   gate.assert_surfaces(context=f'witness seed={seed} {op} {raw}')
+
+tests/test_lookup_oracle.py:1175: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_lookup_oracle._Gate object at 0x7f48be66de10>
+context = "witness seed=13 add ('...', 'doc', '*', 'parent', 'doc', 'd1')"
+
+    def assert_surfaces(self, context=''):
+        oracle = Oracle(self.schema, [OracleTuple(*r) for r in self.present])
+        memo = {}
+    
+        def oc(*q):
+            if q not in memo:
+                memo[q] = oracle.check(*q)
+            return memo[q]
+    
+        try:
+            for subject in self.subjects if self.graph else ():
+                _check_graph_forward(self.graph.widx, self.ast, oc, subject, self.objects,
+                                     self.graph.widx.lookup(*subject))
+            for obj in self.objects if self.graph else ():
+                res = self.graph.widx.lookup_reverse(*obj)
+                if res.excluded_node_ids:
+                    self.graph_reverse_excl += 1
+                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res)
+            refusals: dict = {}
+            for side in self.sets:
+                se = side.se
+                self.set_checks += 1
+                for subject in self.subjects:
+                    if subject in self.undeclared_subjects:
+                        refusals.setdefault(subject, set()).add(
+                            _set_lookup_refusal(se, subject))
+                        self.set_lookup_refused += 1
+                        continue
+                    res = se.lookup(*subject)
+                    if res.excluded_node_ids:
+                        self.set_forward_excl += 1
+                    _check_set_forward(se, oc, subject, self.objects, res)
+                for obj in self.objects:
+                    m = se.expand(*obj)
+                    if len(set(m.neg)):
+                        self.set_reverse_neg += 1
+                        if self.graph:
+                            self.set_reverse_neg_graph_joined += 1
+                    _check_set_expand(se, oc, self.subjects, obj, m, self.unlisted)
+                    _check_set_reverse(se, oc, self.subjects, obj, m,
+                                       se.lookup_reverse(*obj), self.unlisted)
+                    # TK-304 reach counter: an oracle-true subject the set side must NOT
+                    # list (so the pruning half of S1/S3 had something to catch)
+                    self.set_unlisted_true += sum(
+                        1 for s in self.undeclared_subjects if oc(*s, *obj))
+            store = self.bitmap.store
+            self.bitmap_checks += 1
+            for subject in self.subjects:
+                if subject in self.undeclared_subjects:
+                    refusals.setdefault(subject, set()).add(_set_lookup_refusal(store, subject))
+                    self.bitmap_lookup_refused += 1
+                else:
+                    _check_bitmap_forward(store, self.ast, oc, subject, self.objects,
+                                          store.lookup(*subject))
+            for obj in self.objects:
+                _keys, _markers, excluded = _check_bitmap_reverse(
+                    store, self.ast, oc, self.subjects, obj, self.unlisted)
+                self.bitmap_reverse_excl += bool(excluded)
+            for subject, messages in refusals.items():
+                assert len(messages) == 1, (
+                    f'the strict sides refuse lookup{subject} differently: {messages}')
+        except AssertionError as e:
+>           pytest.fail(f'lookup/oracle divergence ({context}): {e}\nhistory:\n'
+                        + '\n'.join(f'  {op} {raw}' for op, raw in self.history))
+E           Failed: lookup/oracle divergence (witness seed=13 add ('...', 'doc', '*', 'parent', 'doc', 'd1')): bitmap.lookup('r1', 'doc', 'd1') vs oracle on doc:d1#r2: bitmap=False oracle=True
+E           assert False == True
+E           history:
+E             add ('...', 'doc', '*', 'parent', 'doc', 'd1')
+
+tests/test_lookup_oracle.py:772: Failed
+=========================== short test summary info ============================
+FAILED tests/test_lookup_oracle.py::test_lookup_oracle_gate_generated_schemas_exclusion_witness
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 9 passed, 10 deselected in 87.74s (0:01:27)

@@ -1,0 +1,2 @@
+1 0 0 0 cpu s 20 MB
+done {'issues': 24038, 'projects': 181, 'ordinary_projects': 179, 'teams': 139, 'schemes': 24, 'users': 1000, 'helpdesk_issues': 1100, 'public_issues': 300, 'helpdesk_agents': 8, 'helpdesk_participants': 2749, 'issues_per_ordinary_project_median': 71, 'issues_per_ordinary_project_max': 600, 'issue_mult': 0.1, 'mean_team_size': 10.21, 'mean_teams_per_person': 1.419} tuples 74542 nodes 491074 sets 6779 bases 1791 cpu 2 peakMB 48

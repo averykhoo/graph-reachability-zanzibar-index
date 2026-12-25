@@ -1,0 +1,16 @@
+ticket archived median ms 0.10 answers 0; fewest answers 0
+ticket assignee median ms 12.60 answers 93; fewest answers 61
+ticket assignee_browse median ms 6.65 answers 38; fewest answers 26
+ticket browse median ms 147.48 answers 91161; fewest answers 91156
+ticket can_edit median ms 52.57 answers 36319; fewest answers 20650
+ticket can_view median ms 144.61 answers 89612; fewest answers 88430
+ticket edit_grantee median ms 57.73 answers 46868; fewest answers 21291
+ticket has_level median ms 5.65 answers 3027; fewest answers 3027
+ticket level_blocked median ms 32.14 answers 3004; fewest answers 2087
+ticket level_member median ms 2.95 answers 370; fewest answers 7
+ticket parent median ms 11.49 answers 0; fewest answers 0
+ticket project median ms 11.25 answers 0; fewest answers 0
+ticket reporter median ms 11.61 answers 87; fewest answers 84
+ticket reporter_browse median ms 11.34 answers 62; fewest answers 58
+ticket security_level median ms 1.39 answers 0; fewest answers 0
+rows of reach_out per person 514.0000000000000000

@@ -1,0 +1,76 @@
+...F
+=================================== FAILURES ===================================
+_________________________ test_matrix_4way_boolean[0] __________________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f7b1ae23d80>
+seed = 0
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_boolean(load_fga_schema, seed):
+        """Boolean store, 4-way: graph (processor-maintained) · oracle · set engine under
+        both SetOps -- unanimous accept/reject after every op, identical check over the
+        full grid. This is the feature's acceptance event (boolean spec §10)."""
+        schema = load_fga_schema('boolean_wildcards.fga')
+        graph = GraphBackend(schema)
+        connected = ConnectedBackend(schema)
+        set_backends = [SetBackend(schema, frozenset(), PySets)] \
+            + ([SetBackend(schema, frozenset(), RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+        bitmaps = [BitmapBackend(schema, frozenset(), ops) for ops in ALL_SETOPS]
+        mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
+    
+        pool = _boolean_pool()
+        # BL-2: leaf predicates enter target position, derived from the compile.
+        # ANTI-VACUITY: if the fixture stopped minting leaf families, the extension
+        # would silently query nothing new -- refuse instead of shrinking.
+        assert graph.ruleset.compiled is not None and graph.ruleset.compiled.leaf_families, \
+            'boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous'
+        grid = _boolean_grid(graph.ruleset.compiled.leaf_families)
+        declared = [q for q in grid if (q[4], q[3]) not in graph.ruleset.compiled.leaf_families]
+        rng = random.Random(seed)
+        present, history = set(), []
+    
+        for _ in range(16):
+            if not present or rng.random() < 0.6:
+                cands = [r for r in pool if r not in present]
+                op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
+            else:
+                op, raw = 'remove', rng.choice(sorted(present))
+    
+            accepted = mb.apply(raw, op)
+            if accepted:
+                (present.add if op == 'add' else present.discard)(raw)
+                history.append((op, raw))
+    
+            oracle.bind(present)
+            all_backends = [graph, connected, oracle] + set_backends
+            asked = [(b.name, b.ask(declared)) for b in bitmaps]
+            for q in grid:
+                if (q[4], q[3]) in graph.ruleset.compiled.leaf_families:
+                    # TK185 step 4 (DEC-16, owner 2026-11-01): a leaf target is undeclared, so
+                    # Store (connected), the set engines and the bitmaps REFUSE it, identically; the
+                    # graph index stays lenient and must still answer as the oracle (the BL-2 fence).
+                    refusals = {_refusal(b, q) for b in [connected] + set_backends + bitmaps}
+                    assert len(refusals) == 1, (q, refusals)
+                    answers = {b.name: b.check(q) for b in (graph, oracle)}
+                else:
+                    answers = {b.name: b.check(q) for b in all_backends}
+                    answers.update((name, got[q]) for name, got in asked)
+                if len(set(answers.values())) != 1:
+>                   pytest.fail(f'boolean check disagreement seed={seed} q={q}: {answers}\n'
+                                + '\n'.join(f'  {o} {r}' for o, r in history))
+E                   Failed: boolean check disagreement seed=0 q=('member', 'group', 'g1', 'restricted', 'doc', 'd1'): {'graph': False, 'connected': False, 'oracle': False, 'set:py': False, 'set:roaring': False, 'bitmap:py': True, 'bitmap:roaring': True}
+E                     add ('member', 'group', 'g2', 'editor', 'doc', 'd1')
+E                     remove ('member', 'group', 'g2', 'editor', 'doc', 'd1')
+E                     add ('...', 'user', 'u1', 'member', 'group', 'g2')
+E                     add ('...', 'user', 'u2', 'editor', 'doc', 'd2')
+E                     add ('...', 'user', 'u2', 'editor', 'doc', 'd1')
+E                     remove ('...', 'user', 'u2', 'editor', 'doc', 'd1')
+E                     add ('...', 'user', 'u1', 'blocked', 'doc', 'd1')
+E                     add ('member', 'group', 'g1', 'editor', 'doc', 'd1')
+
+tests/test_matrix.py:409: Failed
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_boolean[0] - Failed: boolean ch...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 3 passed, 3 deselected in 7.01s

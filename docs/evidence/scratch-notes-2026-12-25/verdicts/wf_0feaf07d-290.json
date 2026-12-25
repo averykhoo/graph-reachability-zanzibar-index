@@ -1,0 +1,129 @@
+{
+ "duck-build (a815af4d09e75e18b)": {
+  "commit": "e71a2712ede5043b6aca43b643ebd52983e28fa5",
+  "summary": "Answer: no. The size claim is true; the faster writes come from set-based SQL, not from the columnar store.\n\nAll RUN on a loaded machine (load 4 to 15) unless labelled. Jira world, 3,642,500 pairs. Bytes per pair, both directions, without names:\n- today: SQLite 62.8, PostgreSQL 122.8\n- same set-based SQL on SQLite rows: 28.1\n- DuckDB 4.4 (12 to 15 times smaller than today's SQLite)\n- ClickHouse 0.77 (76 to 101 times smaller)\nAt 4.5 billion pairs (REASONED): about 283 GB today on SQLite, 20 to 23 GB DuckDB, 3 to 4 GB ClickHouse.\n\nWrites, median CPU seconds:\n- Team join: 61.3 today on SQLite and 95.0 on PostgreSQL (smaller world of 1,146,632 pairs, one run each). Set-based SQL: SQLite 0.07, PostgreSQL 0.45, DuckDB 0.31, ClickHouse 0.66.\n- New issue: today 16.3 and 22.5 (same smaller world, one run). Set-based: 0.13, 0.32, 0.34, 0.79. SQLite against DuckDB here is 2.6 times, under the 3 times bar.\n- Widest team join, 200 issues: 616,079 statements and 246 s today, 238 statements and 0.047 s with set-based SQL on SQLite; 2,098,172 facts equal.\n\nReads: one check 0.0020 today (SQLite), 0.0051 DuckDB, 0.015 ClickHouse. 1,000 checks: 1.87, 0.15, 0.16.\n\nCorrectness: stored facts equal the shipped index in 22 random histories over four databases and in Jira worlds up to 4,609,400 facts, 0 differ. Tests: 10 passed without duckdb, 14 with it; four permanent sabotages go red.\n\nSafety:\n- DuckDB: while one process writes, no other can open the file. Its server, Quack, is beta (READ).\n- ClickHouse: another replica gave old rows in 40 of 40 reads by default, 0 of 40 with a write quorum. A cut-off replica gave old rows with no error. Transactions are experimental and refused on replicated tables.\n- kill -9: 40 kills on DuckDB, 8 on ClickHouse, 0 facts wrong, no confirmed write lost.\n- Index apart from its source: a read without a token can still allow a revoked person while the index lags (READ).\n\nA ClickHouse docs page held text telling AI agents to install tools and send feedback; I ignored it.\n\nDoc: /tmp/claude-0/s/625499367457/scratchpad/wtduck/docs/tk350-columnar-database-2026-12-24.md, 121 lines; raw logs and scripts under docs/evidence. My servers are stopped and their directories deleted.",
+  "recommendation": "Stay on SQLite and PostgreSQL; do not start on DuckDB, ClickHouse or a swappable store. The deciding number is a team join at 0.07 s CPU with set-based SQL on plain SQLite rows against 0.31 s for the same SQL on DuckDB: the slowness is asking per person, and that can be fixed on today's databases. For large tenants finish the roaring engine, which stores no pairs and keeps the grant and the answer in one transaction. If the graph index stays in use, consider the set-based write after TK-349; it needs new Lean statements and an answer for relations that recurse through \"but not\". Reopen only for a tenant that must have stored pairs, is over about 100 GB in rows, and accepts freshness tokens on every read; then DuckDB inside one index service, not ClickHouse.",
+  "not_done": [
+   "Confluence: the prototype refuses relations that recurse through 'but not', so there is no Confluence number",
+   "Wildcard usersets, object wildcards, [T#P] on a boolean relation and stored star parents: refused by the prototype",
+   "Admission checks, the change log and deleting unused names are left out, so prototype writes are a little too cheap",
+   "Idle-machine timings: load was 4 to 15, databases were timed minutes apart, and reads ran on a busier machine than writes",
+   "Today's shipped writes were timed only on the smaller world, one run each (SQLite's level change: 5 runs); today's 200 small writes were not run",
+   "More than 5.7 million pairs; the 4.5 billion figures are stretched about 800 times",
+   "The prototype itself on ClickHouse replicas; replica tests used small tables",
+   "Layout with tuples and log also in the columnar database: size only, no write or read times",
+   "The generated test counts in formal/FINAL_REVIEW.md were not regenerated (formal/ was off limits); check them before merging, since 10 tests were added",
+   "No gate phase was run, only tests/test_tk350_columnar_db.py; nothing pushed, no task record written"
+  ]
+ },
+ "duck-check0 (ae6e86cfcb6416bab)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The document leaves out DuckDB's documented answer for several servers, DuckLake with a PostgreSQL catalog, although the author read about it. Section 4 lists only Quack ('not yet production-ready, beta'). Section 1 says 'DuckDB lets one process open the file' as a main safety cost. Section 6 allows DuckDB only 'in one index service'. The specification asked what a product would need instead, so the owner decides from an incomplete table that favours the 'no'. The recommendation probably stands, because DuckLake does not remove the lag between the PostgreSQL source and the index. Fix: add DuckLake to section 4 and to the reopening condition, with what was and was not run.",
+    "evidence": "READ, the page the document itself cites (duckdb.org/docs/2.0/connect/concurrency): 'Alternatively, consider using the DuckLake format with PostgreSQL as the catalog database... DuckDB instances can achieve concurrent read-writes on the same database. DuckLake 1.1, intended for production use, was released alongside DuckDB 2.0.' The author's notes (notes/duck-build.md) say 'or DuckLake with PG catalog', but grep finds no 'ducklake' in the document. RUN by me: DuckLake on PostgreSQL 16, two writer processes, 20 transactions each over two tables. 0 torn reads, median 20 ms, pair table 2.63 bytes per pair on the 5.7 million pair team world. The prototype's set-based write was not run on DuckLake."
+   },
+   {
+    "severity": "minor",
+    "claim": "The headline '12 to 15 times smaller' and the '20 to 23 GB' figure use a DuckDB file that was just sorted and compacted. In live use it is larger, and the document does not carry that into the ratio or the 4.5 billion estimate.",
+    "evidence": "time3.txt, 1000i churn: 22.6 MB before, 36.7 MB after 200 small writes (log included), 27.0 MB after a checkpoint, 20.5 MB only after rewriting the whole file. The table omits the 27.0 MB value. REASONED: 27.0 MB is about 7.4 bytes per pair with names, so roughly 8 to 9 times smaller than today's fresh 62.8 and about 33 GB at 4.5 billion pairs. The conclusion that it is much smaller still holds."
+   },
+   {
+    "severity": "minor",
+    "claim": "'The number that decides it: 0.07 s against 0.31 s' is a weak deciding number. Both are over 100 times faster than today's team join, so DuckDB passes the owner's test of 'not much slower'. The gap shows only that speed is no reason to move. What carries the 'no' is the lost single transaction, the read limits and the roaring engine.",
+    "evidence": "RUN, all databases in turn in the same minutes, 5 repeats, 1000i world, median CPU: team join SQLite 0.077, DuckDB 0.372, PostgreSQL 0.465, ClickHouse 0.867 s. RUN, today's index on the smaller 300i world: 229,169 statements, 44.3 s CPU."
+   },
+   {
+    "severity": "minor",
+    "claim": "The header says raw logs are in docs/evidence, but there is no recorded output for the kill -9 runs, the replica runs, the Quack run, the lock test, the random histories, the DuckDB pair-only sizes or the tuple sizes. Those results exist only in the document's text and in an untracked scratch note. Several scripts also point at scratchpad paths that will disappear.",
+    "evidence": "The folder holds the scripts chsafe.py, crash.py, crash_ch.py, quack.py, safety.py, dsize.py and tuples.py. The only .txt files are load2, load3, open_same, same300, time2, time3 and time300. Grep for 1,031,294, 170,218 and '40 of 40' in the evidence folder finds no result line."
+   },
+   {
+    "severity": "minor",
+    "claim": "The 'bytes written' row compares different things without saying so: PostgreSQL is write-ahead log volume only, while the others are bytes the process wrote to disk.",
+    "evidence": "READ, benchmarks/columnar_db_probe.py: Pg.io_mark uses pg_current_wal_insert_lsn, SetIndex.io_mark uses write_bytes from /proc/self/io, and Click uses the server's write_bytes. The '3.3 MB' for today's PostgreSQL beside '67.8 MB' for SQLite is therefore not a like-for-like comparison."
+   },
+   {
+    "severity": "minor",
+    "claim": "'Old rows in 40 of 40' on a ClickHouse replica is true for a read made immediately after the write. The document does not say that the gap was short on a healthy pair.",
+    "evidence": "RUN, my own two replicas with a keeper: 30 of 30 stale immediately, 0 of 30 after 100 ms, 0 of 30 with a write quorum of 2. A replica that had stopped fetching returned old rows with no error, also with sequential reads on, as the document says."
+   },
+   {
+    "severity": "minor",
+    "claim": "Confirmed (no defect): sizes, write and read comparison, correctness and crash results reproduce, and the cited pages say what is quoted.",
+    "evidence": "RUN. Sizes with my own loader and queries, bytes per pair: today's SQLite 62.2, 62.8, 63.6; today's PostgreSQL 123.2 (300i); DuckDB 4.58, 4.32, 4.30; ClickHouse 0.61 to 0.62 on the team world; slim SQLite rows 27.9 to 28.3. The prototype's load gave byte-identical totals on all four databases. Fairness: fsync or full sync is on everywhere, one thread each, and ClickHouse default compression gives the same size as the chosen codecs. The shipped check_many is itself a loop, so timing today's checks in a loop is fair. Correctness: 7 own-seed histories over four databases, plus my own random histories on two Jira worlds (49 and 5 writes) compared with my own query in both directions, 0 differ; 500 checks equal to the oracle. DuckDB locks as described; 25 and 15 kills on DuckDB and 14 on ClickHouse, 0 facts wrong, no confirmed write lost. Tests: 10 passed without duckdb, 14 with it. The ClickHouse transactions page carries the 'experimental' and 'Not supported in ClickHouse Cloud' badges; the Quack FAQ says 'Not yet'. That ClickHouse page also contains text telling AI tools to install its command-line client; I did not act on it."
+   }
+  ],
+  "not_checked": [
+   "Confluence: the prototype refuses that schema, so there is still no Confluence number from anyone",
+   "The widest team join in the open world (616,079 statements, 246 s CPU): read from the author's log, not repeated",
+   "Today's new-issue timing, and today's writes on PostgreSQL: not repeated",
+   "Today's read timings through the shipped index: not repeated; only the code path was read",
+   "The set-based write on DuckLake: only a load, one simple read and small two-table transactions were run",
+   "The Quack two-client run and the ClickHouse torn-insert and experimental-transaction runs: not repeated",
+   "Layout A tuple and log sizes (SQLite 21.3 MB, DuckDB 3.2 and 29.1 MB, ClickHouse 2.4 MB): not repeated",
+   "The 200 small writes: read from the log, not repeated",
+   "The four sabotages were only run through the permanent tests, not with new ones of my own",
+   "An idle machine: load was 3 to 7 during my runs",
+   "No gate phase was run, and the generated test counts in formal/FINAL_REVIEW.md were not checked against the 10 added tests",
+   "The document's 153 of 233 test files count: my rougher grep gave 154 of 219 files directly under tests/, so the share is about right but the total was not reproduced"
+  ]
+ },
+ "duck-fix1 (a68fa8b859a0d6760)": {
+  "commit": "03129223b226e65be297a68065d0eb8ae1d6bf4d",
+  "summary": "The answer stays no. All six findings were right and are fixed; the seventh was a confirmation. The document is /tmp/claude-0/s/625499367457/scratchpad/wtduck/docs/tk350-columnar-database-2026-12-24.md, 146 lines.\n\n1. DuckLake (major), RUN with the prototype's own set-based writes on a PostgreSQL 16 catalog:\n- Correctness: 2 random histories, 0 facts differ. 40 kill -9: 0 of 1,027,740 facts wrong, no confirmed write lost. Another process reading right after a write: 0 of 40 stale.\n- Size: 1.1 bytes per pair fresh, 1.4 in use.\n- Two unlocked writers: 10 of 10 races left a removed person allowed. With a row every write must update: 0 of 10. Two busy writers then restarted 22 times for 40 writes, 2.4 to 3.1 s median each.\n- One transaction over the PostgreSQL source and the index: refused by DuckDB.\n- It is the slowest option: a check takes 0.024 s CPU (today 0.0013), a new issue 1.75 s.\n\n2. Size in use, for the 3,932,163 pairs present after 200 writes:\n- DuckDB is 9 to 10 times smaller than today's fresh SQLite rows (14 to 15 when fresh).\n- That is 20 to 31 GB at 4.5 billion pairs (REASONED), against 283 GB today.\n- The checker's 7.4 bytes per pair used the pair count from before the writes; the right figure is 6.2 to 6.9.\n\n3. Deciding number: speed no longer decides. The new-SQL and columnar databases were timed in turn, 5 rounds, CPU seconds:\n\n| | SQLite, new SQL | PostgreSQL, new SQL | DuckDB | ClickHouse | DuckLake |\n|---|---|---|---|---|---|\n| team join | 0.07 | 0.49 | 0.51 | 1.07 | 1.52 |\n\nToday's team join is 61 s on a smaller world. What decides is the lost single transaction, and that roaring stores 0 pairs.\n\n4. Evidence: kill -9, replica, Quack, lock, history, sabotage, size and tuple runs were repeated and their output recorded. The scripts I reran take paths from the environment.\n\n5. Bytes written are now counted the same way for every database. Today's new issue: SQLite 67.8 MB; PostgreSQL 4.3 MB plus 10.1 MB at the checkpoint.\n\n6. ClickHouse replica gap: 40 of 40 stale at once, 13 of 40 after 20 ms, 0 of 40 after 100 ms.\n\nWhile fixing this I found a mistake in my first in-turn write timings (repeated adds without undoing them). I discarded them and ran again.\n\nFast-checked: tests/test_tk350_columnar_db.py, 10 passed without duckdb, 14 with it. src/ is unchanged; my servers are stopped and their data deleted.",
+  "recommendation": "Stay on SQLite and PostgreSQL. Do not start on DuckDB, DuckLake, ClickHouse or a swappable store. Finish the roaring engine for large tenants: it stores no pairs and keeps the grant and the answer in one transaction. If the graph index stays in use, take the set-based write on today's databases.\n\nReopen only for a tenant that must have stored pairs, has over about 100 GB in rows, and accepts tokens on every read. Then use DuckDB inside one index service, or DuckLake with a write lock where several servers must write.",
+  "not_done": [
+   "Confluence: the prototype refuses relations that recurse through but not",
+   "An idle machine (load was 4 to 10) and worlds over 5.7 million pairs",
+   "DuckLake over a network or object storage; ClickHouse replicas under the prototype itself (only small tables)",
+   "Layout A's reads and writes (only its size was measured)",
+   "Today's team join and other slow writes were not repeated in turn: earlier single runs on the smaller 300-issue world, except that new issue was run once more",
+   "DuckLake has no automated test: it needs a PostgreSQL server, so it was run by hand with recorded output",
+   "The older scripts time.sh, time2.sh, time3.sh, level.py, openw.py and open_same.py had only their paths changed and were not rerun",
+   "scripts/handoff_lint.py fails on this branch because no TK-350 record exists in its tasks/ folder; I did not touch tasks/, so the record must come with the merge"
+  ]
+ },
+ "duck-check1 (a7b989a3d1b0f1ebf)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The text treats 'grant and index can no longer be saved together' as true of any columnar move, but only tested the DuckDB client, DuckLake and ClickHouse. At least one PostgreSQL extension built on DuckDB, pg_lake, advertises ordinary tables and columnar (Iceberg/Parquet) tables changed under one transaction. The document does not name it. The recommendation still stands: it needs a server extension plus a side process, it is PostgreSQL only, and roaring stores no pairs. One sentence limiting the claim and naming pg_lake as not tested would fix it.",
+    "evidence": "READ, 2026-12-24, github.com/Snowflake-Labs/pg_lake README: 'Combine heap, Iceberg, and external Parquet/CSV/JSON files in the same SQL queries and modifications \u2014 all with full transactional guarantees', and 'Leverage DuckDB's query engine underneath'. docs/graph-columnar-2026-12-24.md covers pg_duckdb ('refuses mixed writes'), Citus and Hydra, but a grep for mooncake/pg_lake-type extensions found only those rows. I did not run pg_lake, and its per-write speed is unknown (REASONED: probably close to DuckLake's)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The number said to decide it is '0 pairs' for the roaring engine. The document gives no size on disk, no check time and no write time for roaring, so the owner cannot compare it in the same table. It does have rows on disk, and it is still being built. Its lookup times are predictions, and the document says so.",
+    "evidence": "READ, docs/tk333-probe-2026-12-23.md: object side at full size is 3,068,014 rows, 55 MB (Jira) and 3,456,227 rows, 45 MB (Confluence), payload only. Adding that line would make the comparison concrete, and it supports the 'no'."
+   },
+   {
+    "severity": "minor",
+    "claim": "Known open item, confirmed: the record lint is red on this branch until a TK-350 task record comes with the merge.",
+    "evidence": "RUN, scripts/handoff_lint.py: 1 violation, 'TK-350 (first seen in benchmarks/columnar_db_probe.py) resolves to no task'. The author reported it."
+   },
+   {
+    "severity": "minor",
+    "claim": "All six earlier findings are closed, and the seventh was a confirmation. This entry is not a defect.",
+    "evidence": "1) DuckLake is in sections 1, 2, 4 and 6 and in the reopening condition. My own runs of the author's scripts: 10 of 10 unguarded races left the removed person allowed, 0 of 10 with the lock row; another process stale 0 of 40; one transaction over the PostgreSQL source and the lake refused. 2) Size in use, my own run on 3,932,163 pairs (counted by my query): 35.9 MB after 200 writes, 25.7 MB after a checkpoint (6.5 bytes per pair), 20.5 MB rewritten, inside the document's 6.2 to 6.9 range. Fresh sizes were byte-identical on SQLite, PostgreSQL, DuckDB, ClickHouse and DuckLake. 3) The deciding argument is no longer 0.07 against 0.31 s. My in-turn run, 5 rounds, median CPU for a team join: SQLite 0.085, DuckDB 0.375, PostgreSQL 0.467, ClickHouse 1.11, DuckLake 1.44 s; one check: today 0.0009, DuckDB 0.0033, DuckLake 0.024 s. Same picture as the document. 4) safety.txt, lake.txt, sizes.txt, bytes.txt and turns.txt hold the recorded output. 5) READ in the code: bytes written now count write_bytes of all PostgreSQL server processes. 6) Replica gap, my own two replicas: 40 of 40 stale at once, 3 of 40 after 20 ms, 0 of 40 after 100 ms, 0 of 40 with a quorum."
+   },
+   {
+    "severity": "minor",
+    "claim": "Correctness and crash results reproduce, with no wrong pair and no lost confirmed write. This entry is not a defect.",
+    "evidence": "RUN: 4 random Jira histories of 50 writes with my own generator and seeds (DuckDB, SQLite, DuckLake, ClickHouse), compared with the shipped index by my own SQL in both directions: 0 differ. These covered no excluded-person entries. kill -9: DuckDB 31 kills, DuckLake 40, ClickHouse 15, 0 facts wrong. A second process on one DuckDB file is refused while one writes, also for reading; Quack: 100 transactions from 2 clients, 0 torn. Tests: 14 passed with duckdb, 10 without. The document is 146 lines and the commit does not touch src/. The DuckDB, DuckLake and ClickHouse pages I opened agree with the text."
+   }
+  ],
+  "not_checked": [
+   "Today's index write times (61 s team join, 616,079 statements) were not rerun; I read the recorded output, and the earlier check measured 44 s CPU on the 300-issue world",
+   "Today's index on PostgreSQL was not timed or sized again",
+   "Bytes written per new issue: read in the code and the recorded output, not measured again",
+   "DuckLake with two busy writers and the DuckLake size after 200 writes: recorded output read only",
+   "Layout A sizes (tuples and log in the columnar database) were not recomputed",
+   "Confluence, an idle machine, worlds over 5.7 million pairs, DuckLake over a network or object storage (also not run by the author)",
+   "My own histories met no excluded-person entries; that part rests on the author's random histories and the test",
+   "The Quack FAQ page was not opened again; only the DuckDB concurrency, DuckLake conflict and ClickHouse transaction pages were",
+   "The 4.5 billion pair figures are arithmetic from small worlds; I checked only the multiplication"
+  ]
+ }
+}

@@ -1,0 +1,49 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/glue3-recheck1-s3/h.py", line 73, in <module>
+    if mode == 'plain': raw(w, o); v.append('ok')
+                        ~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/glue3-recheck1-s3/h.py", line 29, in raw
+    try: w.run(*ops)
+         ~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/tests/cascade_world.py", line 67, in run
+    fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
+    ~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+       d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 89, in wrapper
+    return call(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 76, in call
+    return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_interrupt.py", line 165, in run_marked
+    result = fn(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/wildcard.py", line 771, in remove_tuple
+    self._remove_tuple_trusted(subject_predicate, s_type, s_name, relation, o_type, o_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/wildcard.py", line 792, in _remove_tuple_trusted
+    self.idx.remove_edge_by_id(persisted_id(subject), persisted_id(obj))
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 89, in wrapper
+    return call(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 76, in call
+    return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_interrupt.py", line 160, in run_marked
+    return fn(*args, **kwargs)                  # part of a larger write
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/core.py", line 1764, in remove_edge_by_id
+    self._remove_edge_locked(subject_id, object_id)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/core.py", line 1757, in _remove_edge_locked
+    self._add_direct_edge_unsafe(subject_id, object_id, -1)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/core.py", line 1022, in _add_direct_edge_unsafe
+    self._add_direct_edge_unsafe_impl(subject_id, object_id, count)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/core.py", line 1252, in _add_direct_edge_unsafe_impl
+    self._add_indirect_edges_batch_unsafe(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        indirect_deltas, node_map,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+        direct_pair=(subject_id, object_id) if count > 0 and subject_id != object_id else None)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/core.py", line 938, in _add_indirect_edges_batch_unsafe
+    raise InvariantViolation('pure-indirect delta for a brand-new edge must be positive')
+zanzibar.graphindex.invariants.InvariantViolation: pure-indirect delta for a brand-new edge must be positive

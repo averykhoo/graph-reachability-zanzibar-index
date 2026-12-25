@@ -1,0 +1,1 @@
+['writes', 'corpora'] {'equal': 8} {'writes': 480, 'changed': 2770, 'object chunks': 14, 'subject chunks': 5, 'checks': 2614, 'yes': 126, 'rolled_back': 48}

@@ -1,0 +1,1 @@
+TRI 5010 5060 BAD 0 {'schemas': 42, 'leaf:closure': 311, 'leaf:derived-userset': 47, 'leaf:derived-ttu': 106, 'batch_ref': 14, 'oracle_facts': 138942, 'true_facts': 21886, 'twin_answers': 92916, 'rows': 39507, 'residue_rows': 1497, 'outbox': 6951, 'flags': 1902, 'named_flags': 1137, 'batch_ok': 364, 'audits': 42, 'leaf:derived-computed': 84, 'refused_schema': 8} cpu 296

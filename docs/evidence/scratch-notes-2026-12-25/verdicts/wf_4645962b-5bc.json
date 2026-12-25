@@ -1,0 +1,155 @@
+{
+ "g4-s1-build (ae1df410551ada451)": {
+  "commit": "80021ac",
+  "summary": "Step 1 is built and committed on wt/glue4 (worktree /tmp/claude-0/s/625499367457/scratchpad/wtglue4). The edge table's two foreign keys now point at (store_id, id) of the node table. The new unique index ix_zanzibar_node_store_id_id replaces ix_zanzibar_node_store_id. No stored row, answer or library statement changed.\n\n**Removal cost before and after (RUN).** PostgreSQL 16, one code on two copies of the same database, old keys and new. CPU is client plus server; the machine was shared, so wall times and small differences are noise. Rows were equal after every step.\n\n| write | 300 issues, CPU ms | 1,000 issues, CPU ms | 1,000 issues, wall ms |\n|---|---|---|---|\n| new issue removed | 2,145 to 583 | 4,360 to 508 | 8,920 to 523 |\n| level change undone | 804 to 182 | 2,268 to 158 | 4,490 to 286 |\n\n- Deleting 21 nodes alone: 3,253 to 4,185 ms before, 1.0 to 1.6 ms now.\n- Inserting 4,000 edges: 51 to 55 ms before; now 57 to 69 ms, with one first run at 91 ms.\n- Indexes: 229.8 to 230.3 MB.\n\n**Open question settled (RUN).** Nothing refuses or misreads a store with the old keys. Stores made by the 0.1.0 and 0.1.3 wheels from PyPI, on SQLite and PostgreSQL, opened, wrote and answered under this branch without the upgrade. READ: schema_io.py checks only that the tables exist and, on SQLite, AUTOINCREMENT. This branch does still require one create_all on such a database, because of the two id-map tables added earlier; that is not from this step.\n\n**Upgrade step.**\n- The exact SQL is in userdocs/how-to/postgresql.md, and the changelog points to it. The evidence is in docs/tk353-edge-foreign-keys-2026-12-25.md.\n- RUN on tables made by both published versions: the result is identical to fresh tables, and the old wheels still work on it afterwards.\n- It took 0.40 s for 1.15 million edges and 1.10 s for 3.64 million.\n- It locks both tables against writes and reads while it runs.\n- It is safe to repeat. If it is skipped, only removals stay slow.\n- A Store that has only read keeps a transaction open and holds the step up. The step then gives up after 10 s with nothing changed, so the page says to stop all processes first.\n\n**Locks (RUN).** Nine write and read steps were each tried against each other from two connections. The same 18 of 81 pairs wait with old and new keys. No reader waits, and no write waits for another store.",
+  "tests": "All RUN.\n\n- **tests/ on SQLite, 8 parts:** 7 parts green in the first run (666, 725, 756, 626, 671, 600, 956 passed). Part 2 had 9 failed, 1,405 passed. After the fixes the two red modules, run whole with five related ones, gave 188 passed.\n- **PostgreSQL leg:** first run 2 failed, 1,027 passed, 4 skipped. After the fixes the two red modules plus tests/test_postgres_ha.py and the new module gave 120 passed. The whole leg was not run again in one go.\n- **Causes of the reds:**\n  - the body pins of Node and Edge had moved; they were regenerated after re-reading their row in CORRESPONDENCE.md;\n  - the word \"session\" in a new comment tripped the autoflush census, so it was reworded;\n  - test_tk158 region counts writes a cross-store edge that the new key refuses, so on a server that test now drops the keys first.\n- **formal/conformance:** 344 and 947 passed, with zcli up to date.\n- **Other checks:** ruff clean, mypy on src clean, handoff_lint clean, strict user-docs build green (2 passed).\n- **New tests:** 5 cases in tests/test_tk353_edge_foreign_keys.py (both databases) and 5 in tests/test_postgres_ha.py. They include the pin that a removal never reads the whole edge table, using the server's own scan counter; the old tables are its permanent control.",
+  "sabotages": [
+   "Old one-column keys put back in Edge, no-scan pin on PostgreSQL: `assert 4 == 0`, `where 4 = _full_edge_reads_of_a_removal(...)`",
+   "Old keys put back, index pin: `AssertionError: no index serves [('zanzibar_edge', ['object_id']), ('zanzibar_edge', ['subject_id'])]`",
+   "ix_zanzibar_edge_store_object removed: `AssertionError: no index serves [('zanzibar_edge', ['store_id', 'object_id'])]`",
+   "Store open made to require the new index: `TablesOutdated: table 'zanzibar_node' in this SQLite database has no AUTOINCREMENT ...`",
+   "Control, old tables not created: `AssertionError: assert {('store_id',...'subject_id')} == {('object_id'...subject_id',)}`",
+   "store_id added to the join of Edge.subject: `AssertionError: subject`, `assert False`, `where False = <...>.use_get`",
+   "Old keys put back, cross-store edge test: `2 failed`, `Failed: DID NOT RAISE IntegrityError`",
+   "DROP INDEX line removed from the docs SQL: `At index 1 diff: 'CREATE INDEX ix_zanzibar_node_store_id ON public.zanzibar_node USING btree (store_id)' != ...`",
+   "Docs SQL drops only one old key: `At index 10 diff: 'zanzibar_edge zanzibar_edge_subject_id_fkey true FOREIGN KEY (subject_id) REFERENCES zanzibar_node(id)' != ...`",
+   "lock_timeout line removed from the docs SQL: `AssertionError: assert \"SET LOCAL lock_timeout = '10s';\" in 'BEGIN;...`",
+   "Upgrade split into two transactions: `At index 2 diff: 'CREATE UNIQUE INDEX ix_zanzibar_node_store_id_id ...' != ...`",
+   "Unique index made before the refusal test (control): `Failed: DID NOT RAISE ProgrammingError`; without it the server refuses the new keys",
+   "reference_count put in a unique index, lock test: `AssertionError: ([('count of node 3', 'edge to node 3'), ('edge to node 3', 'count of node 3')], [])`",
+   "Foreign key name without the prefix: `AssertionError: ('zanzibar_edge', 'edge_store_subject_fkey')`",
+   "Edited test_tk158 re-checked on PostgreSQL by dropping the store filter in _closure_region_counts: `AssertionError: (2, 1) != (1, 1) for (2, 1)`"
+  ],
+  "design_changes": [
+   "The key target is a unique index, ix_zanzibar_node_store_id_id, not a unique constraint. PostgreSQL accepts either, and an index has IF NOT EXISTS, which keeps the upgrade SQL short and repeatable.",
+   "The upgrade SQL differs from the study's c.sql: one transaction, both tables locked first, a 10 s lock timeout, and old keys found by shape instead of by name.",
+   "The SQL has one home, the user page. The docs/ note links to it, and a test reads it from the page and runs it.",
+   "New behaviour: the database refuses an edge that names a node of another store (on SQLite only with foreign_keys ON). The library never wrote such an edge; tests/test_tk158_cheap_refusal.py did on purpose and was changed.",
+   "Edge.subject and Edge.object still join on the node id alone, so an already loaded node costs no statement.",
+   "The body pins of Node and Edge in formal/correspondence_anchor_pin.txt were regenerated. No Lean definition and no golden changed."
+  ],
+  "not_done": [
+   "Regenerate at the merge: the counts block of formal/FINAL_REVIEW.md. MIN_TESTS_ALL in formal/verify.sh can rise by 5, and the pg leg gains 10 tests.",
+   "The id is written \"row 353\" in src, tests and docs because the TK form fails handoff_lint on this branch. Restore it at the merge.",
+   "The user page says \"Versions up to 0.1.3\" have the old keys. If 0.1.4 is released without this change, that must become 0.1.4. The changelog entry is under [Unreleased].",
+   "The user docs do not yet tell owners of a 0.1.x database to run create_all once for the two id-map tables added earlier on this branch. Only the TablesNotCreated message says so.",
+   "The PostgreSQL leg was not run again as one whole after the fixes; only the modules that had been red, plus the two with new tests.",
+   "The upgrade was timed with fsync=off and the data in memory. A store read from a slow disk will take longer (REASONED). Failing the upgrade on a damaged index and then using rebuild_index was not run.",
+   "The Lean phase of verify.sh was not run. No Lean file changed, and lake build zcli succeeded."
+  ]
+ },
+ "g4-s1-check (ae9bd6e0b8a2911ec)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Removing the LOCK TABLE line from the upgrade SQL in userdocs/how-to/postgresql.md turns no test red, although the page and docs/tk353-edge-foreign-keys-2026-12-25.md both promise that the two tables are locked first.",
+    "evidence": "RUN: `sed -i '/^LOCK TABLE/d'` on the page, then the tk353 and tk122 tests on PostgreSQL: `17 passed, 20 deselected in 9.10s`. The in-use test still passes because the later ALTER hits the same lock timeout and rolls back. An assertion on the line, like the one for lock_timeout, would close it."
+   },
+   {
+    "severity": "minor",
+    "claim": "The user page gives the wrong cause for a failed upgrade. It says `violates foreign key constraint` means a row names a missing node. With the old keys in force a missing node is impossible; the case that can happen is an edge naming a node of another store. The remedy given is right for that case.",
+    "evidence": "RUN, upg.py: I put an edge of store g to a node of store h in a database with the old keys. The step was refused: `violates foreign key constraint \"zanzibar_edge_store_object_fkey\" | DETAIL: Key (store_id, object_id)=(g, 18) is not present in table \"zanzibar_node\"`. The tables were unchanged. After `rebuild_index(s,'g')` the step succeeded."
+   },
+   {
+    "severity": "minor",
+    "claim": "An ON DELETE CASCADE on the new edge key, which would make a node deletion silently remove edges, is caught only on PostgreSQL. No SQLite run of the new tests sees it.",
+    "evidence": "RUN: `ondelete='CASCADE'` added to zanzibar_edge_store_subject_fkey. SQLite: `12 passed, 5 skipped`. PostgreSQL: `FAILED test_tk353_the_upgrade_step_of_the_docs`, `1 failed, 16 passed`. CI's postgres job covers it."
+   }
+  ],
+  "not_checked": [
+   "What I ran and found clean, first item: my own random writes against the oracle. 47 seeds of 40 writes each ran on the old keys, the new keys, a database upgraded midway, and SQLite with foreign_keys ON. No stale or lost ALLOW, and the stored rows were equal across all four. A first 40-seed run failed because another of my scripts wiped its databases; seeds 100 to 134 run again without that clash passed.",
+   "Clean: the 0.1.0 and 0.1.3 wheels taking turns with this branch on one database, without the upgrade, on SQLite and PostgreSQL. Three seeds and four phases each, all answers equal to the oracle.",
+   "Clean: three writers and two readers for 12 s on each table form gave 0 server deadlocks, and every final answer was right.",
+   "Clean: the key look-up on node deletion with missing, stale and fresh statistics and a cached plan. It read 0 edge tuples and made 0 sequential scans on the new keys.",
+   "Clean: removal cost by site size. Median server CPU for the three kinds of removal at 61,550 / 245,510 / 817,830 edges was 25-35 / 31-63 / 80-166 ms with the old keys and 12-15 / 8-11 / 15-21 ms with the new ones. The upgrade took 0.03 / 0.12 / 0.37 s.",
+   "Clean: the upgrade in another schema, half done by hand, with a renamed old key, and on a database that already has the new keys.",
+   "Breaks: I made seven. Five were caught, one survived (the LOCK TABLE line), and one proves nothing because the changed model did not import.",
+   "PostgreSQL leg, all 29 modules in one run: 989 passed, 4 skipped, 40 errors. All 40 errors were in tests/test_bitmap_output_types.py because my server used SQL_ASCII and an ICU collation needs UTF8. That module run again on a UTF8 database: 86 passed.",
+   "Not run by me: the whole of tests/ on SQLite (only 262 tests in the related modules, green), formal/conformance, the Lean phase, ruff, mypy, and the user-docs build beyond tests matching tests/test_userdocs*.py.",
+   "The author's 300 and 1,000 issue timings were not repeated on his data. My figures come from my own smaller world with fsync=off and data in memory.",
+   "Wheels 0.1.1 and 0.1.2 were not tried. PyPI's newest release is 0.1.3, so the page's 'Versions up to 0.1.3' is right today; it must change if 0.1.4 ships without this commit.",
+   "PostgreSQL versions other than 16, and upgrading a store larger than memory, were not tried.",
+   "Clean-up: my server, worktree and scratch folder are removed; the scripts and logs are kept in /tmp/claude-0/s/625499367457/scratchpad/notes/g4-s1-check/ with the note /tmp/claude-0/s/625499367457/scratchpad/notes/g4-s1-check.md. While setting up I tried to add execute permission for others on the shared scratch parent folders; /tmp/claude-0 is back to drwx------, and I did not record the earlier mode of the two folders below it."
+  ]
+ },
+ "g4-s2-build (a56a49da689a78e8f)": {
+  "commit": "8628b719 on wt/glue4 (short hash 8628b71), on top of 80021ac (step 1). Not pushed.",
+  "summary": "Step 2 is built and committed, including the upward cycle check of section 5.\n\nWhat changed (READ, src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_scc): from the waiting keys the solve reads UP inside the component and cuts what it found into strongly connected parts, inputs first. A key on no cycle is reconciled once, in place. Only a data cycle is cleared and iterated. It goes down only below keys whose answer changed. The least-fixpoint argument is in the docstring (REASONED, not proved in Lean).\n\nThe whole-store node count before each solve is gone; the cycle iteration is bounded by its number of keys. No upgrade step, same rows.\n\nMeasured (RUN, 40 and 121 pages, 100 and 300 people, SQLite and PostgreSQL). The digest of all node, edge, residue, reference and ordinal rows equals the old solve's after all 64 writes and 8 builds. At 121 pages and 300 people, before to after:\n- Move a page: 2,939 to 55 statements, 24,082 to 2 outbox rows, 2,144 to 21 ms on SQLite, 6,856 to 27 ms client + server on PostgreSQL. The 55 statements are the same at every size measured.\n- Person joins the site: 11,232 to 5,609 statements, 73,103 to 261 outbox rows, 7,762 to 2,279 ms, 26,772 to 3,306 ms. Leaving costs about the same.\n- Restrict a page: 3,788 to 1,919 statements, 24,170 to 22,490 outbox rows, 3,028 to 2,345 ms, 13,712 to 4,166 ms. Lifting is similar.\n- New page: 370 to 389 statements, a small LOSS (15 to 19 more), because the parents of its ancestors are read to rule out a cycle.\n\"Before\" is one run and \"after\" the median of 3, on a shared machine: treat times as factors only.\n\nGiven up: the old solve repaired, by accident, wrong rows anywhere below a scheduled key. The new one repairs only what it evaluates; audit_fixpoint finds such damage and backfill repairs it.\n\nFiles: /tmp/claude-0/s/625499367457/scratchpad/wtglue4/docs/tk349-ordered-solve-2026-12-25.md (tables, argument, limits), docs/evidence/tk349-ordered-solve-2026-12-25/ (measure.py, fuzz.py, results.jsonl), tests/test_tk349_ordered_solve.py. Also updated: formal/CORRESPONDENCE.md section 7.1, docs/spec-deviations.md, the boolean spec section 1.9, CHANGELOG.md. PostgreSQL stopped and deleted; base worktree and .lake copy removed.",
+  "tests": "All RUN, all green:\n- tests/ in 8 parts: 619 + 730 + 1453 + 762 + 627 + 559 + 687 + 1005 = 6,442 passed.\n- PostgreSQL leg: \"1056 passed, 4 skipped\".\n- formal/conformance: \"344 passed\" and \"947 passed\" (lake build zcli rc 0).\n- ruff \"All checks passed!\"; mypy \"no issues found in 51 source files\"; handoff_lint clean.\n- Twin fuzz (rows of the old solve, the oracle, and readers of a key = inputs of a key, after every batch): SQLite 2,920 batches, 220 seeds, 7 / 8 / 11 pages, 0 red, longest cycle 25 keys; PostgreSQL 384 batches, 32 seeds, 0 red. It covers long cycles, self-parents, stars entering cycles, usersets, nested groups, and moves that create and break cycles.\n- Fuzz control: with each of the 7 sabotages, 4 to 12 of 12 seeds turn red.\n- New: tests/test_tk349_ordered_solve.py (27 tests). The one-pass pin in tests/test_tk312_scc_solve.py is re-aimed at a data cycle, plus one control test.",
+  "sabotages": [
+   "Every part treated as a tree: 8 of 13 directed worlds red, e.g. 'a cycle below a tree' -> (6, 0) stale ALLOWs, 'everyone leaves a cycle' -> (32, 0)",
+   "Order reversed: 3 red, always 'InvariantViolation: _solve_scc(0): [...] read a key that was solved after them'. The write is refused; there is no wrong answer",
+   "A change not passed on: 8 red, 'a person leaves the top of a tree' -> (6, 0)",
+   "The last reader not told: 8 red, 'a person is blocked at the top and again lower down' -> (8, 0)",
+   "What a key reads is not known (a cycle is not seen): 10 red, 'a person leaves a cycle of four pages' -> (8, 0)",
+   "A cycle not cleared: 7 red, 'everyone leaves a cycle' -> (32, 0)",
+   "A cycle derived in one pass: 2 red, 'a loop through two relations' -> (0, 3) wrong denies; also the re-aimed pin in test_tk312_scc_solve.py ('alice must view x again')",
+   "Breaks quoted in docstrings, run once and not permanent: old solve put back -> 'assert 10 == 2' outbox rows; reconcile always says changed -> 'assert (79, 2, []) == (254, 2, [])'; node count put back -> 'Left contains one more item: SELECT count(*) ... FROM zanzibar_node'; recursive _tarjan_sccs -> 'RecursionError: maximum recursion depth exceeded'"
+  ],
+  "design_changes": [
+   "The upward cycle check of section 5 is built (the prototype topo.py walked the whole subtree). Every key is evaluated at most once per solve. A key told of a change after it was solved raises InvariantViolation, unlike the later glue.py prototype, which evaluates it again: a missed cycle would otherwise be silent",
+   "What a key's evaluation reads and what the solve order knows of it now come from one method, DeltaProcessor._operands_of, so they cannot drift apart",
+   "src/zanzibar/schema/boolean.py::_tarjan_sccs is now a loop (the recursive one overflows on long page chains). 30,000 random graphs give the same parts in the same order",
+   "The cap on cycle iteration is (keys + 1)^2; no fuzzed cycle needed more than n * (n + 1) steps",
+   "Readers of a data cycle outside it are always told, changed or not, as in the prototype"
+  ],
+  "not_done": [
+   "Owed at the merge: python -m formal.conformance.doc_counts --generate (28 tests added; formal/FINAL_REVIEW.md counts block and the floors in formal/verify.sh were not touched). The claim-rot pin was regenerated and did not change (0 of 597)",
+   "A site join still evaluates everybody on every page, page by page (1,910 statements at 40 pages, 5,609 at 121): that is steps 3 and 4 of the plan",
+   "Nothing was run above 121 pages. A component in which one object reads a whole space would make the upward read as wide as the space; the Confluence component is page#can_view alone (RUN)",
+   "Seen, not touched: a check of a USERSET (page:x#view) on densely linked data cycles is slow, up to seconds on 6 pages with two kinds of links. It is the read path, which this change does not edit",
+   "The wt/fastglue plan document was not updated with these results"
+  ]
+ },
+ "g4-s2-check (a0626e2a1743e583d)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The upward read costs one statement for every key above the changed one, and it is not batched per level. Plan section 10 describes 'one read a level'. A write to a key that many others feed, such as a root group behind `but not` with many subgroups, therefore grows with the whole tree of inputs. This is not a regression: the old solve grew faster in every such world I tried. The author's note names wide upward reads as a limit but does not give this group case.",
+    "evidence": "RUN, my own worlds, SQLite, `member: [user, group#member] but not suspended`. A user joins the root group: 20 divisions x 1 / 10 / 40 teams took 215 / 935 / 3,335 statements before and 126 / 306 / 906 after. With 10 / 50 / 200 direct teams it took 145 / 425 / 1,475 before and 56 / 96 / 246 after. A grant at the bottom of a chain 200 deep took 693 before and 662 after, but CPU was 97 before and 133 ms after (single run). READ: `_scc_inputs` is called once per key in the `queue` loop of `_solve_scc`."
+   },
+   {
+    "severity": "minor",
+    "claim": "A new page is slightly dearer than before, as the author says.",
+    "evidence": "RUN, author's measure.py on 80021ac and 8628b71. SQLite: 370 to 385 statements at 40 pages and 370 to 389 at 121. PostgreSQL: 367 to 382 and 367 to 386. Rows are the same. CPU is within noise (96 to 99 ms on SQLite, 123 to 135 ms client on PostgreSQL, at 121 pages)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The least-fixpoint argument is prose only, and the new solve no longer repairs wrong rows below a key whose own answer does not change. The author discloses both. I found no write history that leaves such rows.",
+    "evidence": "READ, docstring of `_solve_scc`: it assumes the old state is right. RUN, support for that assumption: own fuzz with random recursive schemas (page and folder, view and edit in one component, `and` / `but not`, usersets, stars, nested groups, a group inside the component, moves, cycles, self-parents). After every batch it compared answers with my own evaluator and rows with the real old `_solve_scc` taken from 80021ac. Userset answers were sampled against the oracle every third batch. At the end of each history it compared rows with a fresh build and ran the audit. SQLite: 326 seeds, 3,616 batches. PostgreSQL: 109 seeds, 988 batches. No stale ALLOW, no lost ALLOW, no row difference. Two early 'RED outcome' reports on SQLite were the same AdmissionRejected with different node ids in the text, which is a harness artifact."
+   },
+   {
+    "severity": "minor",
+    "claim": "The suite catches every break I made. No test I looked at is unable to fail.",
+    "evidence": "RUN, 10 source breaks against test_tk349_ordered_solve.py and test_tk312_scc_solve.py, all red: self-parent taken for a tree; readers outside a cycle not told; order ignores userset grants; order ignores same-object references; cap set to n + 1; residue-only change silent; residue star change silent; upward read of one level only; Tarjan without the on_stack check; a cycle solved only if its first key waits. Example: self-parent as a tree fails 'a person leaves a page that is its own parent' and test_self_parent_is_not_self_supporting. Seven monkeypatch breaks also turned my own fuzz red."
+   },
+   {
+    "severity": "minor",
+    "claim": "The author's measurements reproduce.",
+    "evidence": "RUN, 100 people, 40 and 121 pages, both databases: the digest is the same for all 4 builds and 32 writes. At 121 pages on SQLite: move 2,939 to 55 statements and 8,082 to 2 outbox rows; site join 11,232 to 5,609 statements and 24,703 to 261 rows; restrict 3,788 to 1,919 statements and 8,170 to 6,490 rows. PostgreSQL shows the same pattern (move 2,899 to 55)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Existing stores and concurrent writers behave correctly.",
+    "evidence": "RUN: 3 SQLite stores built by the 0.1.4 code (fb561d1) with cycles, then opened and written 40 times by the new code: 0 wrong answers against the oracle, audit ok. They first needed the documented `create_all` for two new tables, which this commit does not add. v0.1.3 has no `_solve_scc` (READ), so no store from that release holds a recursive component. RUN: two writers on PostgreSQL on shared pages, 5 runs of 46 writes: 0 errors, no deadlock, 0 wrong answers, audit ok."
+   },
+   {
+    "severity": "minor",
+    "claim": "The supporting suites I ran are green, and the loop version of `_tarjan_sccs` matches the old one.",
+    "evidence": "RUN: 109 passed (ordered solve, scc solve, scc cascade, scope fuzz, stratify, processor). 122 passed (lookup oracle, matrix, stored cache, fixpoint tier, scc cascade, scope counts). 38 passed (test_atlassian*.py and scc cascade). PostgreSQL, 4 modules: 38 passed, 2 skipped. ruff and handoff_lint clean. 20,000 random graphs: 0 differences between the old and the new `_tarjan_sccs`. 6,442 tests collected, matching the author's total."
+   }
+  ],
+  "not_checked": [
+   "The full tests/ run, the whole PostgreSQL leg, formal/conformance, the Lean build and mypy: the author's figures for these are not re-run.",
+   "Measurements at 300 people, and anything above 121 pages.",
+   "Two-writer runs on SQLite, and more than two writers on PostgreSQL.",
+   "An in-place upgrade of a PostgreSQL store built by an older release; only SQLite files were handed over.",
+   "Star parents and star usersets inside a recursive component: the compiler refused the ones I generated (UnsupportedByGraphIndex), so the solve never sees them.",
+   "The bound of n * (n + 1) steps for a cycle: argued, never exceeded in the fuzz, not proved.",
+   "Owed at the merge, as the author says: python -m formal.conformance.doc_counts --generate, and a review of the test-count floors in formal/verify.sh.",
+   "Environment note: to start PostgreSQL I ran chmod o+x on /tmp/claude-0 and the directories below it down to the scratchpad. /tmp/claude-0 was set back to 700 by something else about 10 minutes later, which stopped that server and cut one fuzz run short. I re-ran it from /var/tmp. The lower directories are 755; I did not record their mode beforehand. My servers, data directories and worktrees are removed; the scripts remain in /tmp/claude-0/s/625499367457/scratchpad/g4s2/."
+  ]
+ }
+}

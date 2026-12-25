@@ -1,0 +1,37 @@
+.................................F
+=================================== FAILURES ===================================
+_____________ test_reg9_same_type_star_parent_accept_reject_parity _____________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f49e3d85f80>
+
+    def test_reg9_same_type_star_parent_accept_reject_parity(load_fga_schema):
+        """(9) Accept/reject parity on star tupleset parents (found by the seed-7 fuzz
+        sweep on the owc_star_ttu corpus). A SAME-TYPE star parent (`folder:* parent
+        folder:f2`) routes via the TTU rewrite's through-shape to `folder:*#viewer
+        viewer folder:f2` -- a wildcard tuple whose object participates in the
+        wildcard's own shape, which the graph rejects by construction (in-bridge +
+        grant = two-cycle). The set engine's raw-level same-shape check could not see
+        it (the raw subject is bare), so it ACCEPTED -- an accept/reject divergence.
+        Pins: both backends reject same-type, both accept cross-type."""
+        from tests.test_matrix import GraphBackend, SetBackend
+        schema = load_fga_schema('owc_star_ttu.fga')
+        same_type = ('...', 'folder', '*', 'parent', 'folder', 'f2')
+        cross_type = ('...', 'folder', '*', 'parent', 'doc', 'd1')
+        backends = [GraphBackend(schema, OWC_STAR_TTU_SHAPES)] + [
+            SetBackend(schema, OWC_STAR_TTU_SHAPES, ops) for ops in ALL_SETOPS] + [
+            _BitmapSide(schema, OWC_STAR_TTU_SHAPES)]
+        try:
+            for b in backends:
+>               assert b.apply(same_type, 'add') is False, (
+                    f'{b.name} accepted the same-type star parent (routed same-shape '
+                    f'wildcard self-reference; graph rejects it by construction)')
+E                   AssertionError: bitmap:roaring accepted the same-type star parent (routed same-shape wildcard self-reference; graph rejects it by construction)
+E                   assert True is False
+E                    +  where True = apply(('...', 'folder', '*', 'parent', 'folder', 'f2'), 'add')
+E                    +    where apply = <tests.parity._BitmapSide object at 0x7f49e3bc9cc0>.apply
+
+tests/test_lookup_oracle.py:2184: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_lookup_oracle.py::test_reg9_same_type_star_parent_accept_reject_parity
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 33 passed, 10 deselected in 199.51s (0:03:19)

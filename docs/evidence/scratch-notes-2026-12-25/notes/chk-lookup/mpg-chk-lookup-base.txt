@@ -1,0 +1,7 @@
+{"ask": "who has can_add_restrictions", "statements": 940, "ms": 424.8, "wall": 828.7, "members": 0, "digest": "c87cf7509664"}
+{"ask": "who has can_edit", "statements": 874, "ms": 309.2, "wall": 789.3, "members": 301, "digest": "0365b93a0387"}
+{"ask": "who has can_manage_restrictions", "statements": 2253, "ms": 766.9, "wall": 1957.0, "members": 4, "digest": "123d633fc854"}
+{"ask": "who has can_remove_restrictions", "statements": 1242, "ms": 466.6, "wall": 1180.1, "members": 3, "digest": "3d83aa4150b6"}
+{"ask": "who has can_view", "statements": 747, "ms": 220.3, "wall": 385.0, "members": 304, "digest": "7d5c185a9ff5"}
+{"ask": "all of user:u5", "statements": 8, "ms": 6.4, "wall": 11.1, "members": 251, "digest": "f2632798d01e"}
+{"ask": "all of user:u114", "statements": 8, "ms": 6.3, "wall": 10.8, "members": 250, "digest": "239d2936af35"}

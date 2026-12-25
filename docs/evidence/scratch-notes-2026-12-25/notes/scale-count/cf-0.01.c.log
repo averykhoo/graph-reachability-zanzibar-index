@@ -1,0 +1,2 @@
+1 0 0 0 cpu s 20 MB
+done {'pages': 6080, 'spaces': 40, 'spines': 2, 'restricted_pages': 2941, 'restricted_editor_pages': 1189, 'blogposts': 304, 'users': 1000, 'mean_depth': 6.95, 'depth_hist': {'1-3': 1302, '4-8': 2927, '9-14': 1799, '15-40': 52}} tuples 41058 nodes 77460 sets 4255 bases 465 cpu 0 peakMB 31

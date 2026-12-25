@@ -1,0 +1,14 @@
+# blockcheck running note
+- t0 = c1128f0 tree + evidence dirs of da09b01; gen.py = own generator + set evaluator + own table reader.
+- RUN gen.py 0..64: 4 failures, ALL with how=calls (public add_tuple/remove_tuple then run_cascade(wm) with wm taken outside), small bounds. Hypothesis: seam rows_after with a real watermark drops spilt blocks (READ).
+- RUN spill.py 100 3000 1 (view: e but not no; see: view but not x; 3,000 docs, bound 100): add_tuple/remove_tuple then run_cascade(wm): after the person LEFT the group, `see` still 2,600 of 3,000 docs, committed, check() answers True. Same with 8a32cb7. glue.write (one call) right. Cause READ+to confirm by a one-line fix: seam.py::Overlay.rows_after.
+- RUN spill.py 50000 600 900 (default bound): public route, after 900 people left the group: 421,200 stale pairs of `see` left; glue.write 0. One-line fix (rows_after -> Spilt(self,0) when spilt) makes these and the 4 fuzz seeds right: cause confirmed.
+- PG on 56377, data /var/tmp/blockcheck-pg
+- MISTAKE, undone: port 56377 was already the server of chk-lookup; my start failed and 'create database gen' went there. It was empty; dropped at once. My server: port 56913, /var/tmp/blockcheck-pg.
+- RUN store.py: real Store + prototype installed, bound 20, 300 docs: after Store.remove_tuple Store.check still True on 260 of 300. With the one-line fix 0. At bound 50,000: 0 (300 docs too small).
+- RUN gen (fixed copy) 1000-1074, 2000-2073, 3000-3082: 2.68 M facts, 0 wrong; one refusal difference = my own harness (stored counts above the lowered limit).
+- RUN gen fixed on PG 5000-5053, 6000-6057: 1.12 M facts 0 wrong; SQLite big 8000-8126 2.6 M facts 0 wrong. spill.py on PG shows the same wrong deny (400 of 3000).
+- RUN bench 4 alternating processes x5, 1000i SQLite: widest 129-147/121-135 (before 229-261/228-250), site join 141-151/146-167 (before 277-308/247-298), statements 88/94, 84/96 (98). Load ~4.
+- RUN grow.py: site 0 vs 8,000 unrelated docs: statements and VM steps the same (22-54); paging edge with 0/200k/1M unrelated pairs: same statements and work on SQLite, PG server flat within noise; refused big edge after a small one reads 1 pair (both bounds). Batches of 400 distinct edges: 1,218/2,023 statements, same as section 12, shipped 18,805/25,206.
+- RUN MODE=same 1000i SQLite: rows and outbox digests equal to shipped c1128f0 after all 10 states. witness.py: all as claimed. gen SIDE=across bound 1, SIDE=down bound 300: 0 wrong. Unmodified, bound 50,000: 0 wrong; one refusal class differs = order of my harness checks, both refuse.
+- RUN one.py 500 900, everything at default bound: ONE tuple removed through add/remove_tuple + run_cascade(wm): 421,200 of 450,000 stale pairs of `see` left. VERDICT FAIL. Server stopped and deleted, worktree removed.

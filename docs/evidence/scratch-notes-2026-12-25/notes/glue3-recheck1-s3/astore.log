@@ -1,0 +1,1 @@
+ASTORE new 0 25 {'schemas': 18, 'write ok': 1487, 'max lag': 96, 'facts': 66040, 'applied': 1487, 'compares': 115, 'edges': 16858, 'paths>1': 1334, 'builds': 36, 'write AdmissionRejected': 8} cpu 123

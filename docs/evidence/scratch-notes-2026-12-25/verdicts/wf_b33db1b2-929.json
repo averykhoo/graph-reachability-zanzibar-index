@@ -1,0 +1,318 @@
+{
+ "build:S2 (acc990387e56f664a)": {
+  "commit": "dc94fa83dc227627be3e0a66e2d2c7f1706b8f36",
+  "summary": "S2 is built and committed on wt/road. Nothing in the package calls the new functions yet.\n\nExit check (P7's schedule): without the snapshot the read is True on PostgreSQL 16 and on SQLite in WAL and rollback-journal mode; with it, False on all. SQLite with a BEGIN listener is already False without it, because that transaction is itself a snapshot. In rollback mode the writer's commit waits for the reader (\"database is locked\").\n\nAdded:\n- `graphindex/core.py`: `try_row_write_lock`, `side_session`, `side_engine`\n- `store/source.py`: `snapshot_read`, `lock_source`\n\n`SAFE_ISOLATION_LEVELS` is unchanged. A `TupleSource` on a snapshot is refused.\n\nTest results:\n- `tests/test_roaring_seams.py`: 79 passed on SQLite, 31 on PostgreSQL, no skips (new test count: 79 without a DSN).\n- Test modules matching either changed module: 2933 passed, 20 skipped (no server).\n- Modules that scan the package or CORRESPONDENCE.md, plus the tk122 and tk123 pins and the seams module: 1269 passed.\n- The 15 PostgreSQL-leg modules, run directly with pytest: 599 passed, 4 skipped. I did not list those 4; none are in the new module.\n- `lint_gate`, `handoff_lint`, `claim_rot --check`, `anchor_check`: clean.\n\nOne bug found while building: after a `rollback()` inside the block, the session silently began a second database state. It now raises.\n\nPort 55461 was held by another agent's server (/var/tmp/zpg347v-ZVco, pid 2301). I left it alone and used 55471; my server is stopped and its data deleted.",
+  "design_changes": [
+   "side_session and side_engine live in graphindex/core.py, not store/source.py: G3/G4's bitmap_cache is in graphindex, which may not import store. snapshot_read sits beside assert_read_isolation, as E-plan D5 says.",
+   "try_row_write_lock takes a plain SELECT and adds SKIP LOCKED itself (shared=True gives FOR SHARE), so a caller cannot pass a statement that waits. It returns False when the row does not exist, on SQLite too, so T2 cannot publish into a deleted claim. After False on SQLite the transaction can be open or hold the write lock: end it.",
+   "try_row_write_lock does not flush pending rows, and takes the busy_timeout memo out while the timeout is 0, so an interrupt that cuts off the restore is repaired by the next write lock.",
+   "side_session sets READ COMMITTED itself on PostgreSQL, whatever the engine default (REPEATABLE READ, SERIALIZABLE, AUTOCOMMIT). It yields None when there is no second connection.",
+   "snapshot_read refuses (UnsafeIsolationLevel, docstring widened, no new exception) every session without a second connection except private in-memory SQLite. That covers a Connection, StaticPool or SingletonThreadPool on a SQLite file and shared-cache memory; the plan named PostgreSQL only.",
+   "Read-only on SQLite is a listener on that one Connection object, not PRAGMA query_only, which would stay on the pooled connection after an interrupt. An autocommit SQLite engine is refused.",
+   "lock_source(session, store_id, held) passes the memo in and out; TupleSource._lock_source is a one-line call to it.",
+   "Two test files outside the plan's list had to move: tests/test_tk342_autoflush_off.py (census of public functions) and tests/test_reg15_security_hardening.py (it read the source of _lock_source, now of lock_source). The anchor pin for TupleSource._lock_source was regenerated after re-reading its rows, which are still true."
+  ],
+  "sabotages": [
+   "All 24 were red on at least one database, run in a copy of the tree. Counts below are SQLite / PostgreSQL failures; literal output is in the docstring of tests/test_roaring_seams.py.",
+   "S1 no snapshot: 4 / 4, 'assert True is False' (the false ALLOW)",
+   "S2 snapshot_read yields the caller's session: 29 / 11",
+   "S3 nothing refuses a write: 15 / 4, 'DID NOT RAISE any of (DBAPIError, RuntimeError)'",
+   "S4 rollback in the block unnoticed: 3 / 1",
+   "S5 session without a second connection accepted: 4 / 2; S5b URL alone believed: 1 / 1; S5c cache=shared ignored: 1 / 1",
+   "S6 side_engine ignores the pool: 2 / 2",
+   "S7 side_session commits leftovers: 9 / 3, 'assert [1, 2] == [1]'",
+   "S8 side_session at the engine's level: green (SQLite has no levels) / 1, 'REPEATABLE READ' == 'READ COMMITTED'",
+   "S9 the question waits: 3 / 5, 'assert [3000] == [0]' and 'canceling statement due to lock timeout'; the SQLite run left out the wal-begin variant, whose timeout is 60 s",
+   "S10 timeout not put back: 2 / 2; S11 memo kept while the timeout is 0: 1 / 1",
+   "S12 missing row counts as locked: 3 / 5",
+   "S13 pending rows flushed first: 3 / 1",
+   "S14 shared ignored: green (exclusive on SQLite) / 1",
+   "S15 autocommit not checked in try_row_write_lock: 1 / green",
+   "S16 every OperationalError is 'busy': 1 / 1",
+   "S17 memo ignores savepoints: 3 / 1; S18 memo outlives its transaction: 3 / 1",
+   "S19 TupleSource takes no source lock: 3 / 1",
+   "S20 REPEATABLE READ accepted for writers: 3 / 1",
+   "S21 PRAGMA query_only never undone: 12 / green",
+   "S22 snapshot_read on an autocommit engine: 1 / green"
+  ],
+  "not_done": [
+   "CORRESPONDENCE.md has no anchor for store/source.py::lock_source, where the lock and memo logic now lives, so the content pin no longer watches that body. D1 should add it.",
+   "docs/architecture/overview.md and correctness.md list the dialect seams without try_row_write_lock and snapshot_read; the CLAUDE.md isolation wording also still needs the owner (coordinator).",
+   "formal/verify.sh floors and the FINAL_REVIEW.md generated counts were not touched. The full local gate and formal/conformance were not run.",
+   "Known limit, in the docstrings: settings a caller makes on its own connection (search_path, SET ROLE, row-security variables) do not carry over to a side session or snapshot. An application that picks a tenant schema that way would read the wrong tables. E4 and G4 should decide whether to refuse or document it for users.",
+   "Known limit: with a begin listener that sends BEGIN IMMEDIATE, try_row_write_lock and snapshot_read take the write lock, and wait for it, before they can ask. Documented for try_row_write_lock only, not tested.",
+   "For G4, REASONED, not run: on SQLite in rollback-journal mode, the COMMIT after a successful try_row_write_lock still waits for open readers on the normal busy_timeout. That could break the 'no miss waits over 1 s' check.",
+   "A real hot standby was not tried (E6). Of the SQLAlchemy versions, only 2.1.10 was run."
+  ]
+ },
+ "verify:S2 (af5f00f0273169449)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "On PostgreSQL, an interrupt while snapshot_read opens can leave the caller's pooled connection permanently at REPEATABLE READ (or READ ONLY). A later user of that connection can then run at REPEATABLE READ with no error and give a stale ALLOW.",
+    "evidence": "src/zanzibar/store/source.py::snapshot_read sets the level with conn.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True). This is a setting on the driver connection. SQLAlchemy (default.py::_set_connection_characteristics, lines 927-934) registers the undo only after both setters have run. An interrupt before that leaves the setting on the pooled connection for good. The code avoids PRAGMA query_only on SQLite for this same reason (its own comment), but the PostgreSQL branch still has the problem. E-plan D5 asks for the level to be 'set for that one transaction'.\n\nRUN with real SIGALRM KeyboardInterrupts at random times, 3000 reads per hash seed: seed 0 had 183 interrupts and one connection left at ('repeatable read','on'); seed 2 had 164 and one left at ('read committed','on'); seed 1 had 151 and none left.\n\nRUN, deterministic: PYTHONHASHSEED=1 makes SQLAlchemy apply isolation_level first, with one KeyboardInterrupt between the two setters. The next transaction of an already open TupleSource ran at ('repeatable read','off'). Another instance committed a revoke, then catch_up_evaluator() and check('user:u','viewer','doc:d') returned True. The same schedule without the interrupt returned False. With seed 0 the leftover is READ ONLY, so later writes fail with ReadOnlySqlTransaction. assert_read_isolation does not catch it, because it had already passed at construction, on another connection.\n\nFix tried in a copy: after conn.begin(), send 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY' instead of the execution options. Two runs of 3000 reads (393 and 401 interrupts) left no connection changed. The seams tests then gave 30 passed and 1 failed: test_an_engine_in_autocommit, because an AUTOCOMMIT engine is then refused on PostgreSQL too, or needs its own handling. The fix needs a test that interrupts between the two setters. Scripts: /tmp/claude-0/s/625499367457/scratchpad/s2-check-harness/win.py and stale.py."
+   },
+   {
+    "severity": "minor",
+    "claim": "try_row_write_lock returns True on a PostgreSQL AUTOCOMMIT session although it holds no lock. The docstring promises the row is locked until the transaction ends.",
+    "evidence": "RUN: on an engine with isolation_level='AUTOCOMMIT', two sessions asked for the same row and both got True. The SQLite branch refuses this through assert_write_lock_effective; the PostgreSQL branch checks nothing. The planned route through side_session is safe because it sets READ COMMITTED. Refuse autocommit there, or document it."
+   },
+   {
+    "severity": "minor",
+    "claim": "An in-memory SQLite database shared through a creator function is taken as private, so the caller's session is used with no snapshot.",
+    "evidence": "RUN: create_engine('sqlite://', creator=lambda: sqlite3.connect('file:zz?mode=memory&cache=shared', uri=True)) is accepted by snapshot_read, which yields the caller's session. source.py::_private_memory looks for 'cache=shared' in the URL only, and PRAGMA database_list shows no file. Unusual setup; one line in the docstring is enough if it is not closed."
+   },
+   {
+    "severity": "minor",
+    "claim": "On SQLite, an interrupt during the restore in try_row_write_lock leaves busy_timeout at 0 on the pooled connection until the next write lock. Reads on it meanwhile fail at once with 'database is locked' instead of waiting.",
+    "evidence": "RUN: a KeyboardInterrupt at every line of core.py and source.py left timeout 0 after 3 of 31 positions (core.py lines 300-301), or 2 of 40 through side_session. The memo is removed, so the next _ensure_sqlite_busy_timeout raises it again, but to 10 s, not to a higher value the caller had set (REASONED). The builder documents the repair but not the effect on readers. Availability only."
+   }
+  ],
+  "not_checked": [
+   "What passed in my own harness: the torn-read schedule at 3 positions, with and without the snapshot, on SQLite WAL, SQLite rollback-journal and PostgreSQL 16. The false ALLOW appeared at both inner positions without the snapshot, and never with it.",
+   "Also passed: a caller with flushed, unflushed and savepoint rows (the snapshot sees committed rows only and the caller's transaction is unchanged), reads behind an open writer, in-memory StaticPool, NullPool, a one-connection pool (a busy caller gets the pool's own timeout error), and levels restored after normal exit. After errors and interrupts raised inside the block, no connection stayed checked out and nothing was committed.",
+   "Eight sabotages of mine were red on both databases: no snapshot, writes allowed, rollback unnoticed, waiting for the lock, timeout not restored, missing row counted as locked, savepoint ignored by the memo, StaticPool accepted. The last five were run on SQLite without the wal-begin variant.",
+   "Existing tests run: 360 passed and 20 skipped on SQLite (14 modules that touch these functions, plus the two name pins); 813 passed (tests/test_store*.py and part of tests/test_tk12*/tk3*); on PostgreSQL 51 passed (seams and test_postgres_ha), then 128 passed and 1 skipped (4 modules). claim_rot --check and handoff_lint were clean.",
+   "I did not finish the full set of 108 test modules that use the two changed files: I stopped that run at about 13% because of its length. The builder's figure of 2933 passed is not confirmed.",
+   "I did not run lint_gate, formal/conformance, the Lean phase, the full local gate or the whole PostgreSQL leg.",
+   "A few connections stayed checked out after interrupts inside SQLAlchemy's own checkout code. I took this for SQLAlchemy's own behaviour and did not compare it with a plain Session at the same positions.",
+   "The interrupt sweep over SQLAlchemy lines used every 7th line, not every line. Its results on SQLite were not read; only those on PostgreSQL were.",
+   "Not tried: a real hot standby, other SQLAlchemy versions, a listener that sends BEGIN IMMEDIATE, and Python's sqlite3 autocommit=False mode."
+  ]
+ },
+ "fix1:S2 (a0b6d3b2faf630fd1)": {
+  "commit": "ffbd44a058abe5f13da3e852f5d98602a7383a0a",
+  "summary": "All four findings were right. Three are fixed, and the shared-memory one is documented. Committed on wt/road, not pushed.\n\n1. Major, the level left on a pooled connection: snapshot_read on PostgreSQL now sends `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` as the first statement of its own transaction. The pooled connection is no longer changed. The checker's stale.py now answers False after the interrupt. Its win.py found no changed connection: 3 x 3000 reads (1394 interrupts) plus 6000 reads (858 interrupts). A new test cuts at every line of opening and closing a snapshot, including between SQLAlchemy's two setters.\n2. try_row_write_lock on a PostgreSQL autocommit connection now raises WriteLockUnsafe.\n3. Shared-cache memory through a creator function: a docstring warning only, not detected.\n4. busy_timeout is restored a second time if an interrupt cut the first restore off. A new test cuts at every line of core.py.\n\nResults:\n- tests/test_roaring_seams.py: 90 passed on SQLite, 36 on PostgreSQL 16 (was 79 and 31).\n- 115 modules that use the changed code, on SQLite: 4007 passed, 54 skipped.\n- PostgreSQL leg's modules: 604 passed, 4 skipped.\n- Source-scanning modules: 565 passed.\n- lint_gate, handoff_lint and claim_rot --check: clean.\n\nNo pin had to move. The PostgreSQL server is stopped and its data deleted.\n\nFiles are under /tmp/claude-0/s/625499367457/scratchpad/wtroad: src/zanzibar/graphindex/core.py, src/zanzibar/store/source.py, tests/test_roaring_seams.py.",
+  "design_changes": [
+   "snapshot_read refuses an engine in autocommit mode on PostgreSQL too (WriteLockUnsafe), as it already did on SQLite; before, it set its own level there. This includes a driver in autocommit whose BEGIN comes from a listener: the level could not be placed first, so it is refused, not ignored.",
+   "The level is sent from a begin listener on the snapshot's own Connection, which runs before the engine's own begin listeners. An engine whose listener sends a query (row-security settings, for example) therefore still works; a test pins this order.",
+   "try_row_write_lock raises WriteLockUnsafe on a PostgreSQL autocommit connection, instead of returning True. side_session on an autocommit engine still works, because it sets READ COMMITTED itself.",
+   "The busy_timeout restore runs again after any exception, so only two interrupts in a row can leave it at 0; the next write lock then repairs it."
+  ],
+  "sabotages": [
+   "S23, old code (level set through execution_options): PostgreSQL 3 failed, hash seed 0: assert (34, ['read committed', 'on']) == (34, ['read c...tted', 'off']); hash seed 1: assert (42, ['repeat...read', 'off']) == (42, ['read c...tted', 'off']). SQLite green (no levels there).",
+   "S24, level sent after the engine's begin listener: PostgreSQL 1 failed: SET TRANSACTION ISOLATION LEVEL must be called before any query. SQLite green.",
+   "S25, try-lock believes autocommit on the server: PostgreSQL 1 failed: DID NOT RAISE WriteLockUnsafe. SQLite green.",
+   "S26, timeout restored once only: 2 failed on each leg: assert (17, 0) == (17, 3000).",
+   "S22, snapshot_read does not check autocommit: SQLite check out, 1 failed / green; PostgreSQL check out, green / 1 failed: DID NOT RAISE WriteLockUnsafe.",
+   "S1, no snapshot (re-run): 4 / 4 failed: assert True is False.",
+   "S3 on the server, READ ONLY removed (re-run): 4 failed: DID NOT RAISE any of (DBAPIError, RuntimeError).",
+   "S10, timeout never restored (re-run): 4 / 4 failed: assert 0 == 3000.",
+   "S11, memo stays (re-run): 1 / 1 failed: assert [0] == [10000].",
+   "S15, autocommit not looked at on SQLite (re-run): 1 failed / green: DID NOT RAISE WriteLockUnsafe.",
+   "Controls: 90 passed on SQLite, 36 passed on PostgreSQL."
+  ],
+  "not_done": [
+   "A shared-cache in-memory SQLite database opened through a creator function is still accepted without a snapshot; the docstring warns against it.",
+   "side_session still sets READ COMMITTED through SQLAlchemy's engine options, so an interrupt can leave READ COMMITTED on a pooled connection whose engine default is another level (REASONED, not run). It is the level the library requires, so no stale ALLOW follows, but an application using that engine at SERIALIZABLE or AUTOCOMMIT could meet it. A code comment says so.",
+   "A pool opened with reset_on_return=None was not tested for the snapshot. An interrupt in the short gap between the level statement and SQLAlchemy noting the transaction could leave that transaction open there (REASONED).",
+   "In win.py an interrupt sometimes surfaced as an AssertionError from SQLAlchemy's own close() instead of KeyboardInterrupt (3 in one run of 3000, 1 in 6000). No connection was left changed; not handled.",
+   "The sabotages not listed here (S2, S4 to S9, S12 to S14, S16 to S21) were not re-run after this change; the test docstring says which control counts they belong to.",
+   "The whole gate was not run, and formal/verify.sh floors are for the coordinator: test_roaring_seams.py now collects 90 tests on SQLite and 36 on PostgreSQL."
+  ]
+ },
+ "recheck1:S2 (a84840cc35764ae19)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "try_row_write_lock can still wait on PostgreSQL. SKIP LOCKED covers row locks only, so a table lock (ALTER TABLE, VACUUM FULL, LOCK TABLE) held by another transaction blocks it with no limit. The specification says it never waits, and the docstring does not mention this case.",
+    "evidence": "RUN (b.py): session A held LOCK TABLE zanzibar_store IN ACCESS EXCLUSIVE MODE. try_row_write_lock in session B waited until its 1.5 s statement_timeout cancelled it (QueryCanceled). Availability only. One docstring line is enough, or a SET LOCAL lock_timeout around the question."
+   },
+   {
+    "severity": "minor",
+    "claim": "If the PostgreSQL try-lock ever starts to wait, the test suite hangs instead of failing. test_an_engine_in_autocommit opens its own server engine, without the 3 s lock_timeout the fixture sets, and then asks for a row its own process holds.",
+    "evidence": "RUN (sabotage G, skip_locked=False, PostgreSQL): the run stood still for about 4 minutes, with pg_stat_activity showing one backend waiting on Lock, until I terminated that backend. It then reported 5 failed, 31 passed. The builder's S9 record of '5 failed' says nothing of the hang, and S9 was not re-run after the last change. Fix: set lock_timeout on that test's engine too."
+   },
+   {
+    "severity": "minor",
+    "claim": "On SQLite, snapshot_read's 'Writes are refused' does not hold for every raw SQL text. A text 'WITH ... INSERT' and a 'PRAGMA user_version=7' pass the guard. Begin_nested(), on the other hand, is refused there although PostgreSQL would allow it.",
+    "evidence": "RUN (a.py): text('WITH x AS (SELECT 1) INSERT INTO zanzibar_store(id) ...') reached the database and failed only on a NOT NULL constraint, and the PRAGMA was accepted. Such a write is rolled back when the block ends (nothing was stored in the run), but it can take the write lock meanwhile. SAVEPOINT raised 'a snapshot read cannot write'. The library sends no such statement."
+   },
+   {
+    "severity": "minor",
+    "claim": "snapshot_read can wait behind an open writer on a SQLite engine whose 'begin' listener sends BEGIN IMMEDIATE, and then fails with 'database is locked'. The docstring of try_row_write_lock names this case, the one of snapshot_read does not.",
+    "evidence": "RUN (a.py): with BEGIN IMMEDIATE and an open writer, snapshot_read raised 'database is locked' after the timeout. With the recommended BEGIN listener it read at once. No wrong answer."
+   },
+   {
+    "severity": "minor",
+    "claim": "With a pool that has no second connection free, snapshot_read and side_session wait for pool_timeout (30 s by default) and then raise SQLAlchemy's TimeoutError. snapshot_read's docstring says two connections are held. side_session's does not, although it is meant for optional work that should not wait.",
+    "evidence": "RUN (a.py), pool_size=1, max_overflow=0, on WAL and PostgreSQL: with an idle caller the read works. With the caller's transaction open, both raise TimeoutError, the caller's transaction stays open and nothing leaks. Later stages should treat this as a skipped cache fill."
+   },
+   {
+    "severity": "minor",
+    "claim": "All four earlier findings are closed: three in code, and the shared-cache memory one by a docstring warning only.",
+    "evidence": "1) Level left on a pooled connection: RUN, one interrupt at each of 433 successive lines of SQLAlchemy's engine and pool, the PostgreSQL dialect and source.py, on PostgreSQL: 0 connections changed. Real signals: 2 x 2000 snapshot reads (3531 interrupts), 0 changed, no session left idle in transaction. 2) test_an_engine_in_autocommit passed on PostgreSQL and the code now asks the driver after the lock. 3) The docstring names the creator case; it is not detected. 4) busy_timeout: RUN, an interrupt at each of 1304 lines (direct) and 1424 lines (through side_session) of core.py and SQLAlchemy: always back at 3000 ms. A caller's own 30 s value is kept too."
+   },
+   {
+    "severity": "minor",
+    "claim": "No defect found in the rest of the specification.",
+    "evidence": "RUN. Torn-read schedule: without the snapshot True (a false ALLOW) on WAL, rollback journal and PostgreSQL; with it False on all three. In rollback-journal mode the writer's commit got 'database is locked' while the read was open, as documented. The caller's uncommitted rows are not seen on a file or server and are seen in memory (the caller's own session); its transaction and pending rows stay. commit() or close() in the block stays in the same state. Engines at REPEATABLE READ and SERIALIZABLE get their own level back. SQLite snapshot interrupted at about 900 lines, WAL and rollback journal: no open transaction left behind. Four apparent failures came from my harness still holding the yielded session and vanished once it let go. Pool counters drift after interrupts, but a plain Session read does the same (39 against 27). Three threads through the try-lock: never two holders.\n\nTests: seams 90 passed on SQLite and 36 on PostgreSQL; the modules in the builder's s2mods.txt 2944 passed, 20 skipped; PostgreSQL leg modules 604 passed, 4 skipped; top-level, table-namespace, autoflush, reg15 and refused-shape modules 153 passed. handoff_lint clean, anchor pins 588/588.\n\nTwelve sabotages of my own, each red on at least one database: no BEGIN (4 failed), server at READ COMMITTED (4), rollback unnoticed (3/1), StaticPool ignored (2/2), memo ignoring savepoints (3/1), timeout restored to a constant (3/3), waiting lock (5), missing row counted as locked (3), autocommit not refused (1), caller rolled back (3/1), SQLite writes let through (15), side session at the engine's level (2)."
+   }
+  ],
+  "not_checked": [
+   "The builder's 115-module SQLite run (4007 passed): I ran the list in s2mods.txt (2944 passed), not the rest.",
+   "All of the source-scanning modules (565 in the builder's count): I ran five modules (153 tests). A further run over docstring, lint and interrupt modules hit my time limit without a result.",
+   "The whole gate, formal/verify.sh, the Lean phase and the conformance tiles.",
+   "The previous checker's end-to-end stale-ALLOW script (stale.py) was not re-run. I checked the level left on the connection at every cut instead.",
+   "The psycopg (version 3) driver: it is not installed here, only psycopg2 was used.",
+   "A pool with reset_on_return=None, and side_session leaving READ COMMITTED on a pooled connection of an engine at another level when interrupted. The builder declares both. My side_session signal run used a READ COMMITTED engine, so it could not show the second.",
+   "A hot-standby (read-only) PostgreSQL server.",
+   "The random-signal runs on SQLite hit mostly early points (almost no read completed), so for SQLite the line-by-line cuts are the evidence.",
+   "One command of mine that would have stopped a duplicate harness run by process pattern was blocked by the permission check. I let that run end by itself; nothing else was affected."
+  ]
+ },
+ "build:E1 (ac83953f08c91157c)": {
+  "commit": "416f773077ec117243df8ae76b11e85a7b17d0d3",
+  "summary": "Stage E1 is committed on wt/e-track (worktree /tmp/claude-0/s/625499367457/scratchpad/wtE), not pushed.\n\nBuilt: random `stamp` and `generation`; 64-bit ordinals and watermark; one-statement header read, optionally with a log head; constant virtual ordinal 0xFFFFFFFF; storage class renamed BitmapView; other formats refused.\n\nNew tests/test_bitmap_read_isolation.py runs both false-ALLOW schedules at every statement position of `check`, `lookup` and `lookup_ordinals`, with and without the snapshot, answers taken from the oracle. It also holds the BmEntity map contract under random histories, watched from a second connection after every commit.\n\nTwo real defects found and fixed, both possible only with a concurrent writer:\n- The old virtual ordinal could be allocated during a read: false ALLOW.\n- `lookup` read the generation after the ordinals, so a rebuild in between translated d1 to d2.\n\nA third fix: BitmapEngine had no interrupt mark, so a cut-off write could be committed half done.\n\nResults:\n- test_bitmap_*.py plus test_tk122_table_namespace: 384 passed.\n- 14 other modules (package scanners, interrupt and release-contents tests): 376 passed.\n- PostgreSQL 16 (read_isolation, output_types, roaring_seams): 149 passed.\n- lint_gate clean, handoff_lint clean, claim_rot --check 588/588.\n- New module alone: SQLite 89 (WAL, rollback journal, WAL with BEGIN listener), PostgreSQL 33.\n\nFor the coordinator: tests/ grows by 89, and the new module joins the PostgreSQL leg. My PostgreSQL server is stopped and its data deleted.",
+  "design_changes": [
+   "BmStore already carries `stalled_after` and `stall_error` (E-plan D3): E4 does not own models.py, and adding them later would need a format 3. Nothing writes a stall yet; rebuild() clears them and leaves the watermark alone.",
+   "header() takes the log-head query as an argument instead of importing TupleLog, so the backend still does not import zanzibar.store.",
+   "BmEntity.id is 64-bit too (INTEGER variant on SQLite), which the plan did not list: every rebuild burns ids from the PostgreSQL sequence.",
+   "The interrupt mark now covers BitmapEngine add, remove, rebuild and opening, and BitmapView open, apply_add, apply_remove, rebuild. The plan left this to step 4; the task's TK-347 rule asked for it here.",
+   "rebuild() runs ANALYZE on zanzibar_bm_entity on PostgreSQL from 1,000 names (the S1 rule). It holds that table's ANALYZE lock until the caller commits, so two large rebuilds wait for each other there.",
+   "Old-format refusal: an old or foreign view row is refused at open and on every read. Tables created by format 1 are refused by rebuild() before any delete; the remedy is to drop the four zanzibar_bm_* tables, create_all, and open again.",
+   "BitmapEngine's attribute is still called `store`, though its class is now BitmapView.",
+   "tests/test_bitmap_evaluator.py and tests/test_bitmap_output_types.py changed only for the rename and the dropped epoch column; they are outside E1's file list."
+  ],
+  "sabotages": [
+   "Counts are failed tests, SQLite / PostgreSQL 16; control 89 / 33 passed. Labels are those of the test docstring.",
+   "S1 read without the snapshot: 12 / 6; `(3, 'check') assert True == False` (false ALLOW)",
+   "S2 generation as a counter: 24 / 8; `assert {'d2'} == set()`, `a generation number came back`",
+   "S3 stamp as a counter: 12 / 4; `[1, 2, 2, 3, 3, 3, ...] assert 5 == 8`",
+   "S4 INTEGER ordinals: 1 / 2; `NumericValueOutOfRange: integer out of range`. All wide columns INTEGER: 1 / 33",
+   "S5 virtual ordinal = next free one: 3 / 1; `assert True is False` (false ALLOW)",
+   "S6 ghost row deleted: 12 / 4; `a map row is gone within a generation`",
+   "S7 ghost row given to the next name: 9 / 3; same line",
+   "S8 rebuild keeps the generation: 26 / 9; `assert {'d2'} == set()`",
+   "S9 rebuild commits midway: 13 / 5; `a map row is gone within a generation`",
+   "S10 format not checked: 12 / 4; `DID NOT RAISE RuntimeError`",
+   "S11 old format silently rebuilt over: 12 / 4; same line",
+   "S12 rebuild does not check the tables: 3 / 1; `no such column: stamp` / `UndefinedColumn`",
+   "S13 no interrupt mark on the engine: 2 / 2, none at all: 4 / 4; `subj table is missing 1 tuple(s) of RelationTuple`",
+   "S14 no ANALYZE: green on SQLite as expected / 1; `assert [] == ['ANALYZE zanzibar_bm_entity']`",
+   "S15 lookup reads the generation after the ordinals: 2 / 1; the held result named d2 instead of d1",
+   "S16 rebuild leaves the stall: 3 / 1; `(1099511627776, 1099511627777) == (1099511627776, None)`"
+  ],
+  "not_done": [
+   "BitmapEngine's own reads still run in the caller's session, not in a snapshot, so they can mix two states beside a concurrent writer. Step 4 (E4) wires snapshot_read in, as planned. Snapshot safety is proven for BitmapView plus Evaluator only.",
+   "The map contract holds for committed states only. An ordinal handed out inside a transaction that is then rolled back goes to the next name under the same generation; result_keys refuses that case, join_allowed cannot. This is documented on LibraryIds and BmEntity. E4 should note it for SQLite in memory, where snapshot_read yields the caller's own session.",
+   "On a fingerprint mismatch or a missing view row, open() still rebuilds silently; E4 changes that.",
+   "docs/tk347-interrupted-write-2026-12-23.md still says BitmapEngine has no interrupt mark; that is now out of date and outside my files.",
+   "The probe evidence folder holds a nested duplicate copy of itself (docs/evidence/tk332-finish-probes-2026-12-23/docs/...). Left as it is.",
+   "The frozen probe scripts still import the old class name BitmapStore, so they no longer run against this tree.",
+   "I stopped a run of all 85 test modules that mention src or scan the tree, at about 12% (no failure seen), because it was too slow, and ran 14 selected modules instead. The full tests/ and conformance suites were not run.",
+   "The code has not been checked by a second agent yet."
+  ]
+ },
+ "verify:E1 (a74a5aaa0bb5da583)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "BitmapEngine.result_keys (and excluded_keys, same code) can still name an object the subject never had, when another session's rebuild commits inside the call. The commit closed this for lookup() only. The gap is older than this commit and falls under the declared limit 'a BitmapEngine read is not a snapshot', which E4 is meant to close, so it is not blocking. But the result_keys docstring says it raises StaleLookupIds after a rebuild().",
+    "evidence": "engine.py::_translate reads the generation, then the anchors' nonces, then the names, in separate statements. My probe: x has 'gone' (removed) and d2, u has d1; u looks up; the rebuild commits just before the 5th statement of result_keys. Result: {('doc','d2','viewer')}, on SQLite WAL and on PostgreSQL 16; positions 0 to 3 give 'stale'. Base ffbd44a gives the same wrong name (WAL). Fix: read the generation again after names() and refuse if it moved, or make sure E4 runs result_keys and excluded_keys inside snapshot_read."
+   },
+   {
+    "severity": "minor",
+    "claim": "The write path does not check the view's format, although the commit message says a view of another format is 'never read and never changed'. An engine that is already open accepts an add into a view that has since become another format. BitmapView.apply_add without open() changes format-1 tables before it fails.",
+    "evidence": "Live engine, zanzibar_bm_store.format_version set to 3 by another writer, same fingerprint: eng.add() is accepted and engine.rebuild() too (SQLite and PostgreSQL); remove() after a rollback is refused. _sync_admission and _advance compare only the fingerprint, never format_version. On real format-1 tables made by ffbd44a, apply_add on SQLite raises 'no such column: stamp' after it has written rows, and a caller that then commits keeps them; on PostgreSQL nothing stays. Harmless today: every read and open refuses such a view, and the tables must be dropped anyway. It matters at the next format change with old and new processes side by side. Fix: use header(), which checks the format, instead of fingerprint() at the start of each write."
+   },
+   {
+    "severity": "minor",
+    "claim": "header() and apply_add on format-1 tables fail with a raw database error instead of the refusal that says how to rebuild. Only a caller that skips open() sees this.",
+    "evidence": "BitmapView(s,'s').header() on tables made by ffbd44a: OperationalError 'no such column: zanzibar_bm_store.stamp' on SQLite, ProgrammingError UndefinedColumn on PostgreSQL. open(), BitmapEngine(...) and rebuild() all give the proper message, change nothing, and the stated remedy works (the stale grant is gone afterwards)."
+   }
+  ],
+  "not_checked": [
+   "The full tests/ and conformance suites, and the GitHub gate and postgres jobs. I ran test_bitmap_*.py with test_tk122_table_namespace, test_tk123_top_level and test_roaring_seams (492 passed); test_tk341, test_tk342, test_tk344 and test_tk347 (345 passed); on PostgreSQL 16 test_bitmap_read_isolation, test_bitmap_output_types and test_roaring_seams (149 passed); lint_gate, handoff_lint and claim_rot --check (588/588) clean.",
+   "What my own harness did cover, so its limits are clear: random schemas and histories with a writer let in between any two statements of a snapshot read, against tests/oracle.py. WAL 600 worlds and 171,241 facts, rollback journal 317 and 91,507, PostgreSQL 431 and 122,403, 0 wrong. The same without the snapshot found 29, 18 and 14 worlds-reads with a false ALLOW, so the harness can see the hazard. Only about 4% of the facts were true.",
+   "Sabotages: with mine or the builder's tests, nine breaks were tried and each was seen red (no interrupt mark, mark missing on add_tuple, ghost ordinals reused, rebuild keeps the generation, no new stamp, star row ignored, virtual ordinal = next free one, lookup generation read late, format unchecked). I ran them on SQLite only; the builder's PostgreSQL sabotage counts, and his S4, S9, S12, S14 and S16, were not repeated. The mark missing on add_tuple was red only in the builder's line-level test, not in my statement-level one.",
+   "Interrupts were sent at every statement (before it, and after it with the connection alive) for add, remove, rebuild, open, apply_add and apply_remove, followed by commit, savepoint rollback, another write or rollback: 201 cuts on each database, no half write stored. Interrupts inside the driver, real signals and a second interrupt during cleanup were not tried.",
+   "Two writers at once are outside this stage's contract (one writer per store). I ran a rebuild against one writer at every statement on PostgreSQL with one small schema: no broken view and no false ALLOW. The orphan-row schedule described in the plan (D6) was not reproduced; the row lock belongs to E4 and E6.",
+   "The effect of ANALYZE inside rebuild() on speed or on locks held against another large rebuild, any timing, and stores near the ordinal limit beyond the builder's own test.",
+   "A real PostgreSQL standby, and SQLite in memory with concurrent sessions."
+  ]
+ },
+ "build:G1 (a57023195af524e9d)": {
+  "commit": "8f1c8b5fcb7ad8fe232c09949c8872f223ec4cb2",
+  "summary": "Stage G1 is committed on wt/g-track in /tmp/claude-0/s/625499367457/scratchpad/wtG (not pushed).\n\n`lookup_bitmap` and `lookup_reverse_bitmap` exist on Store, WildcardIndex and SetEngine, uncached. They match tests/oracle.py on 10 schemas under both SetOps, on SQLite and PostgreSQL 16. The SQL conditions show the same rows as `check`, in both directions, on SQLite WAL, SQLite rollback journal and PostgreSQL.\n\nThe id map is src/zanzibar/graphindex/id_map.py with tables zanzibar_index_entity and zanzibar_index_generation. The smallint and ANALYZE gaps in bitmap_sql.py are closed and tested.\n\nTwo problems found and fixed:\n- PostgreSQL refused the first UNION ALL (untyped NULLs); SQLite accepted it.\n- A blocked userset could be shown when another process committed mid-lookup. Store now rereads.\n\nResults:\n- tests/ on SQLite: 5960 passed. A few test docstrings and the zanzibar/__init__.py docstring were edited during that run. A selection of the touched modules was rerun afterwards: 187 passed.\n- Server-backed modules on PostgreSQL 16: 665 passed, 4 skipped (skips not looked into).\n- formal/conformance: 558 passed, 733 skipped (reasons not checked; `verify.sh lean` was not run).\n- lint_gate, handoff_lint and claim_rot --check: clean.\n\ntests/ collected count went from 5764 to 5960 (+196). The PostgreSQL server I started is stopped and its data deleted.",
+  "design_changes": [
+   "Upgrade: a database made before needs SQLModel.metadata.create_all once (Store raises TablesNotCreated until then). The next Store open numbers all names, and also names an older library version wrote later. Until that open, such a name is listed in unmapped, or refused with ValueError where it would have to be excluded.",
+   "Every Store open now runs one extra statement that looks for nodes without a number; it scans the store's nodes. Cost on a large store was not measured.",
+   "Each new concrete node costs one more INSERT. STATEMENTS_BEFORE in tests/test_tk347_interrupted_write.py moved from 72/70 to 74/72. A gc.collect() was added to one test there, because its fixed boundary number now falls on a SELECT whose open cursor holds SQLite's lock.",
+   "Generations are random 63-bit numbers. build_index, rebuild_index and adopt renumber everything under a new one, so an older answer matches no row in join_allowed.",
+   "A plain subject is read from the graph in one SQL statement. A userset needs several, so Store compares the cursor's log id and the generation before and after, rereads up to 10 times, then raises StaleLookupIds. A direct WildcardIndex caller does not get this retry.",
+   "SetEngine requires ids= (BitmapIds or LibraryIds), because it has no map of its own.",
+   "A PostgreSQL read-only connection skips filling the map: the store opens, and lookup_bitmap with library ordinals raises ValueError until a writer has opened it.",
+   "BitmapIds, BitmapLookup, join_allowed and allowed_ids_clause are exported from zanzibar.",
+   "Files beyond the plan's list: bitmap_lookup.py (require_id_source), userdocs/reference/tables.md and userdocs/how-to/patterns.md (the table list is executed by a test), tests/dbengine.py comments, and the pins in test_tk179, test_tk342 and test_tk347."
+  ],
+  "sabotages": [
+   "G1/G22 excluded dropped in the graph's reverse read (plain / usersets): 11 failed / 4 failed. G22 was GREEN until the BLOCKED_GROUPS schema was added.",
+   "G2 excluded dropped in the set engine: 6 failed",
+   "G3 neg skipped in the forward read: 9 failed",
+   "G4/G4b/G5b either wildcard variant sets covers_all: 4 / 3 / 2 failed. G5 (plain subject, reverse) GREEN: a plain subject has only one wildcard node, so the mutant is equivalent.",
+   "G6 SQL ignores covers_all: 6 failed, 2 passed",
+   "G29 set engine never sets covers_all: 10 failed",
+   "G7 rebuild keeps the old generation: 2 failed; G8 no numbers after a bulk build: 2 failed; G9 gaps ignored at open: 1 failed; G10 open does not look at the map: 15 failed",
+   "G11 a new node numbers no name: 16 failed; G23 map row deleted with the node: 8 failed; G24 number committed on its own: 2 failed",
+   "G12 a residue id without a name skipped: 1 failed, DID NOT RAISE InvariantViolation",
+   "G20/G21 no freshness gate: 1 failed each; G25 reverse read in two statements: 1 failed; G26 no watermark: 2 failed",
+   "PostgreSQL G16 subject node id read in its own statement: 2 failed, a wrong ALLOW (assert 9 not in BitMap([9]))",
+   "PostgreSQL G27 no check for a commit in between: 2 failed, a wrong ALLOW (assert (not True or 9 in BitMap([]))), observed before _names_of refused vanished nodes. On the final code only the give-up test is red, and G30 (that refusal alone removed) is GREEN: each covers for the other.",
+   "PostgreSQL G28 usersets not reread: 3 failed; G18 read-only connection tries to fill the map: 1 failed; G19 no ANALYZE: 1 failed (assert -1.0 == 51)",
+   "PostgreSQL G17 no store lock around the number: GREEN, because every write already holds that lock",
+   "S26 smallint ids sent as integer[]: 1 failed on SQLite and on PostgreSQL; S27 always smallint[]: 2 / 3 failed; S28 ANALYZE not named in the docstring: 1 failed",
+   "S6 IndexGeneration table name un-prefixed: 2 failed, 5 passed"
+  ],
+  "not_done": [
+   "formal/verify.sh floors not raised, as instructed: tests/ now collects 5960, was 5764 at ffbd44a.",
+   "The generated counts block in formal/FINAL_REVIEW.md is stale (doc_counts --check reports 5511 against 5960). It did not match at ffbd44a either (5764 collected). Left to the coordinator.",
+   "README, how-to guides, architecture overview and CORRESPONDENCE.md prose are left to stage D1. The id map has no Lean model and no CORRESPONDENCE.md section 7 entry says so yet.",
+   "TK-318 is not closed on the board and CHANGELOG.md has no entry (both were out of bounds).",
+   "verify.sh itself, including its lean phase, was not run.",
+   "The runtime invariant checker (paranoia mode) does not check the id map; only the tests do.",
+   "The smallint test checks rows and the type of the array sent. That PostgreSQL then hashes the array was not observed: an attempted timeout test stayed green under sabotage and was replaced."
+  ]
+ },
+ "verify:G1 (a95b4058fccdfe37f)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The bitmap leaves out a userset that `check` allows by the self-relation when the queried object is in no tuple. The name is listed in `unmapped`, which is the documented behaviour. The effect is a missing row, never a wrong ALLOW.",
+    "evidence": "`lookup_bitmap('g:new#see', object_type='g', relation='see')` gives 0 ids and 1 unmapped, while `store.check('g:new#see','see','g:new')` is True. In the random runs only names without a map number were ever unmapped under library ids. The documentation stage should say that a caller who ignores `unmapped` loses such rows."
+   },
+   {
+    "severity": "minor",
+    "claim": "After an older library version writes to a store that is already open, a 'who can' lookup with a newly blocked name raises ValueError until a `Store` is opened again. The message says to give the name an id or remove its tuples; it does not say to reopen the store, which is the actual remedy.",
+    "evidence": "I wrote with real 0.1.3 code while the new Store was open, on SQLite and PostgreSQL. `lookup_reverse_bitmap('viewer','doc:1',subject_type='user')` raised \"excluded name 'late' has no id. A result that leaves it out would allow it. Give it an id, or remove the tuples...\". After reopening, the rows were right. It fails closed."
+   },
+   {
+    "severity": "minor",
+    "claim": "Dropping `names |= named(granted_ids)` in `WildcardIndex._reverse_names` turns nothing red in my harness. The builder does not list this as a green mutant.",
+    "evidence": "Mutant J: seeds 300 to 309 gave 'bad 0'. By reading, `upos` holds only userset subjects, and those take the self-relation path whenever the schema has userset restrictions. So the line looks defensive and unreachable, not wrong."
+   },
+   {
+    "severity": "minor",
+    "claim": "The edited docstring of `rebuild_index` in src/zanzibar/store/build.py has one line far over the usual width. Cosmetic only.",
+    "evidence": "The line starts '``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor row is reused, ...'. `lint_gate` is clean."
+   }
+  ],
+  "not_checked": [
+   "SCOPE OF THE PASS. My own fuzz: 206 random schemas with random histories (103 on SQLite WAL, 103 on PostgreSQL 16), about 445,000 real SQL filters over string keys and own integer ids, compared row by row with tests/oracle.py. It covered both backends, both SetOps, sync and async, object wildcards, exclusions, covers_all, rebuild and adopt. 0 wrong. Answers made earlier kept showing the same rows until a rebuild, then showed none.",
+   "RACES. A second process committed changes or rebuilt in the middle of a lookup: 1,302 races on SQLite and 1,307 on PostgreSQL, 0 answers that matched no moment.",
+   "INTERRUPTS. KeyboardInterrupt before and after every statement on SQLite, and at every second statement (before and after) on PostgreSQL, for add, remove, rebuild (bulk), adopt, catch_up and the open that fills gaps, followed by a user commit. Incremental rebuild was done on SQLite only. The map was always whole and the rows right.",
+   "UPGRADE AND COST. A database written by the real v0.1.3 code was refused with TablesNotCreated, then filled at the next open after create_all, on both databases. The map costs one extra INSERT per new node (1 to 3 in the writes tried) and one extra SELECT per Store open. A savepoint rollback gives the number back.",
+   "SABOTAGES (mine, all red): reverse excluded dropped, forward neg ignored, `any` read as `all`, no number on a new node, rebuild keeping its generation, set engine excluded dropped, no numbering after a build (red only in the interrupt harness, because reopening the store hides it), ordinal reuse, subject wildcard ignored, no retry for usersets (11 wrong answers on PostgreSQL). Green: J, listed above.",
+   "EXISTING TESTS. SQLite: 4,417 passed, 20 skipped over about 160 modules (skips not looked into); that run was stopped inside test_tk347_interrupted_write.py because it was slow. That module then passed alone (47), and so did test_matrix.py (17). PostgreSQL: 258 passed, 1 skipped over 8 modules. claim_rot --check, handoff_lint and lint_gate were clean.",
+   "Not run on SQLite: the slow or unrelated modules (hypothesis, parity engine, property, scenarios, irrelevant alternatives, admission_rejected, fuzz_names, tk321, tk312 scc, atlassian, bitmap engine modules, handoff, gate and tasktool). The builder's figure of 5,960 passed was not reproduced.",
+   "formal/conformance tests and verify.sh, its lean phase included, were not run.",
+   "My fuzz did not run SQLite in the default rollback-journal mode. The builder's test_tk318_bitmap_sql.py covers that mode and passed here.",
+   "Speed was not measured: the scan at each Store open on a large store, ANALYZE cost, or 'newest 50' at a million rows. PostgreSQL 16 only; a real hot standby was not tried, only the builder's read-only connection test, which passed.",
+   "For the coordinator: raise the floors in verify.sh, refresh the counts block in FINAL_REVIEW.md, and add the CHANGELOG note that existing databases must run create_all once before a Store opens."
+  ]
+ }
+}

@@ -1,0 +1,22 @@
+1 0 0 0 cpu s 20 MB
+done {'pages': 200, 'spaces': 6, 'spines': 2, 'restricted_pages': 135, 'restricted_editor_pages': 58, 'blogposts': 10, 'users': 1000, 'mean_depth': 10.46, 'depth_hist': {'1-3': 70, '4-8': 62, '9-14': 16, '15-40': 52}} tuples 4649 nodes 2771 sets 313 bases 56 cpu 0 peakMB 22
+0 cpu s 34 MB sets 313 bases 56 people sets 261
+0 cpu s 37 MB counted {'nodes': 2959, 'pairs': 101415, 'people': 98856, 'stars': 1383, 'usersets': 1176, 'direct': 44620, 'direct_people': 42289, 'gt1': 303}
+0 cpu s 43 MB codec: 50 random blocks byte-identical to closure_blocks_probe.encode
+0 cpu s 43 MB orders
+0 cpu s 44 MB all load {'pairs': 101227, 'by_object': 0.1635, 'by_subject': 0.5543, 'by_subject_people': 0.5608, 'by_subject_others': 0.2838, 'both': 0.7178, 'gb': 0.0, 'sampled_blocks': (25, 25), 'sampled_subject_blocks': 2}
+0 cpu s 44 MB all bulk {'pairs': 101227, 'by_object': 0.1841, 'by_subject': 0.5881, 'by_subject_people': 0.5965, 'by_subject_others': 0.2357, 'both': 0.7722, 'gb': 0.0, 'sampled_blocks': (25, 25), 'sampled_subject_blocks': 2}
+0 cpu s 44 MB all random {'pairs': 101227, 'by_object': 0.4838, 'by_subject': 0.9314, 'by_subject_people': 0.9402, 'by_subject_others': 0.5673, 'both': 1.4152, 'gb': 0.0, 'sampled_blocks': (25, 25), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB all project {'pairs': 101227, 'by_object': 0.1684, 'by_subject': 0.547, 'by_subject_people': 0.555, 'by_subject_others': 0.2138, 'both': 0.7154, 'gb': 0.0, 'sampled_blocks': (25, 25), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB all similar {'pairs': 101227, 'by_object': 0.1592, 'by_subject': 0.5411, 'by_subject_people': 0.5492, 'by_subject_others': 0.2005, 'both': 0.7003, 'gb': 0.0, 'sampled_blocks': (25, 25), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB no people on leaves load {'pairs': 53977, 'by_object': 0.255, 'by_subject': 0.8996, 'by_subject_people': 0.9257, 'by_subject_others': 0.27, 'both': 1.1547, 'gb': 0.0, 'sampled_blocks': (14, 14), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB no people on leaves bulk {'pairs': 53977, 'by_object': 0.2579, 'by_subject': 0.856, 'by_subject_people': 0.8814, 'by_subject_others': 0.2403, 'both': 1.1139, 'gb': 0.0, 'sampled_blocks': (14, 14), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB no people on leaves random {'pairs': 53977, 'by_object': 0.6229, 'by_subject': 1.2736, 'by_subject_people': 1.3044, 'by_subject_others': 0.5277, 'both': 1.8965, 'gb': 0.0, 'sampled_blocks': (14, 14), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB no people on leaves project {'pairs': 53977, 'by_object': 0.2288, 'by_subject': 0.765, 'by_subject_people': 0.7876, 'by_subject_others': 0.2183, 'both': 0.9938, 'gb': 0.0, 'sampled_blocks': (14, 14), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB no people on leaves similar {'pairs': 53977, 'by_object': 0.2174, 'by_subject': 0.7542, 'by_subject_people': 0.777, 'by_subject_others': 0.2031, 'both': 0.9716, 'gb': 0.0, 'sampled_blocks': (14, 14), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB asked only load {'pairs': 38217, 'by_object': 0.1547, 'by_subject': 0.8819, 'by_subject_people': 0.8814, 'by_subject_others': 7.1667, 'both': 1.0367, 'gb': 0.0, 'sampled_blocks': (10, 10), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB asked only bulk {'pairs': 38217, 'by_object': 0.1467, 'by_subject': 0.7995, 'by_subject_people': 0.799, 'by_subject_others': 7.1667, 'both': 0.9462, 'gb': 0.0, 'sampled_blocks': (10, 10), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB asked only random {'pairs': 38217, 'by_object': 0.3813, 'by_subject': 1.0366, 'by_subject_people': 1.0361, 'by_subject_others': 7.1667, 'both': 1.4179, 'gb': 0.0, 'sampled_blocks': (10, 10), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB asked only project {'pairs': 38217, 'by_object': 0.1184, 'by_subject': 0.6887, 'by_subject_people': 0.6881, 'by_subject_others': 7.1667, 'both': 0.807, 'gb': 0.0, 'sampled_blocks': (10, 10), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB asked only similar {'pairs': 38217, 'by_object': 0.1186, 'by_subject': 0.6783, 'by_subject_people': 0.6778, 'by_subject_others': 7.1667, 'both': 0.7969, 'gb': 0.0, 'sampled_blocks': (10, 10), 'sampled_subject_blocks': 2}
+1 cpu s 44 MB done

@@ -1,0 +1,18 @@
+nothing broken -> [('numbers', 'green'), ('wide', 'green'), ('boundaries', 'green'), ('reads', 'green on 10 worlds'), ('writes', 'green on 10 worlds')]
+path count lost when a row is packed again -> [('writes', "RED on world 1: [(0, ('...', 'user', 'u3', 'viewer', 'folder', 'f4'), [('pairs', [((('...', 'user', 'u1', ''), ('viewer', 'document', 'd1', '')), (1, 1)), ((('...', 'user', 'u1', ''), ('viewer', 'document', 'd1', '')), (1, 992)), ((('..")]
+direct count lost when a row is packed again -> [('writes', "RED on world 4: [(0, ('...', 'user', 'u3', 'member', 'group', 'g2'), [('pairs', [((('...', 'user', 'u1', ''), ('viewer', 'document', 'd1', '')), (1, 6)), ((('...', 'user', 'u1', ''), ('viewer', 'document', 'd1', '')), (2, 6)), ((('...',")]
+removals reach only one of the two tables -> [('writes', "RED on world 1: [(8, ('...', 'user', 'u3', 'member', 'group', 'g1'), [('the two tables differ', [(68, 70)])])]")]
+a check looks in the neighbouring chunk at a boundary -> [('boundaries', 'RED [(4096, 4095), (4096, 8191), (4096, 65535), (4096, 131071)]')]
+an empty row is kept -> [('writes', "RED on world 2: [('refused', 'reach_in 497,26')]")]
+a removed node stays in its family -> [('writes', "RED on world 2: [(23, ('...', 'user', '*', 'public', 'doc', 'd1'), [('families differ from nodes', [(('doc', 'restricted'), {458, 445, 478, 502}, {458, 433, 502, 445, 478}), (('doc', 'viewer.0'), {449, 436, 462, 487}, {449, 487, 425, 46")]
+the builder numbers a node twice -> [('reads', "RED on world 4: [('refused', 'reach_in 3,2')]")]
+the builder numbers from 1, whatever was given out before -> [('numbers', 'green')]
+a write does not tell reach_where of a new chunk -> [('writes', "RED on world 2: [(23, ('...', 'user', '*', 'public', 'doc', 'd1'), [('reach_where differs from the pairs', [(404, 'doc', 'inherited', 55), (404, 'doc', 'viewer', 54), (410, 'doc', 'inherited', 55)], [])])]")]
+a chunk that lost its last answer stays in reach_where -> [('writes', "RED on world 1: [(19, ('...', 'folder', 'f3', 'parent', 'document', 'd2'), [('reach_where differs from the pairs', [], [(76, 'document', 'parent', 11)])])]")]
+the builder leaves a relation out of reach_where -> [('reads', "RED on world 1: [('reach_where differs from the pairs', [(74, 'document', 'parent', 10), (75, 'document', 'parent', 10), (76, 'document', 'parent', 10)], []), ('forward', ('...', 'folder', 'f3'), 'document', 'parent', ({'d3', 'd4', 'd2'")]
+who can see Y forgets the star of the relation -> [('wide', "RED [('d', 'user', 3000, 3000, False)]")]
+the builder forgets small audience differences -> [('reads', "RED on world 1: [('refused', '(184, 186)')]")]
+the builder drops the bridge count above 1 -> [('reads', "RED on world 1: [('pairs and counts', [((('...', 'user', '*', 'any'), ('viewer', 'document', 'd1', '')), (1, 1)), ((('...', 'user', '*', 'any'), ('viewer', 'document', 'd1', '')), (1, 32)), ((('...', 'user', '*', 'any'), ('viewer', 'doc")]
+a lookup ignores who is excluded -> [('reads', "RED on world 3: [('forward', ('...', 'doc', 'dc1'), 'attr', 'does_not_label', (set(), False), ({'at1'}, False)), ('forward', ('...', 'doc', 'dc1'), 'cond', 'requirement_not_met', (set(), False), ({'c1'}, False))]")]
+two writers, store lock held -> {'locked': True, 'transactions': 80, 'pairs': 349, 'wrong': 0, 'errors': []}
+two writers, store lock REMOVED -> {'locked': False, 'transactions': 80, 'pairs': 349, 'wrong': 50, 'errors': []}

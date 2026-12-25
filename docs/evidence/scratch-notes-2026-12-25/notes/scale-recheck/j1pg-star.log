@@ -1,0 +1,7 @@
+residues 248685
+with index can_view answers 91707 ms client+server mean 179.56
+with index level_blocked answers 2424 ms client+server mean 33.9
+with index can_edit answers 23929 ms client+server mean 100.24
+WITHOUT (what create_all leaves on an existing database) can_view answers 91707 ms client+server mean 201.46
+WITHOUT (what create_all leaves on an existing database) level_blocked answers 2424 ms client+server mean 48.69
+WITHOUT (what create_all leaves on an existing database) can_edit answers 23929 ms client+server mean 112.49

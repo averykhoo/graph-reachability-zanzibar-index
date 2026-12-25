@@ -1,0 +1,44 @@
+F
+=================================== FAILURES ===================================
+_____________________ test_lookup_oracle_gate_wildcards[0] _____________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f4ae3bb3ba0>
+seed = 0
+
+    @pytest.mark.parametrize('seed', [0, 1])
+    def test_lookup_oracle_gate_wildcards(load_fga_schema, seed):
+        """Pure-union wildcard schema: subject stars, userset stars, object wildcards,
+        TTU from-chains, recursive group membership."""
+>       _run_gate(load_fga_schema('wildcards.fga'), OBJECT_WC,
+                  _candidate_raw_tuples(), seed, walk_steps=8)
+
+tests/test_lookup_oracle.py:835: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_lookup_oracle.py:803: in _run_gate
+    if apply_all(op, raw):
+       ^^^^^^^^^^^^^^^^^^
+tests/test_lookup_oracle.py:789: in apply_all
+    ok = gate.apply(op, raw)
+         ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_lookup_oracle._Gate object at 0x7f4ae3d98ad0>, op = 'add'
+raw = ('member', 'group', 'g1', 'viewer', 'folder', '*')
+
+    def apply(self, op, raw):
+        first = self.graph or self.sets[0]
+        ok = first.apply(raw, op)
+        for side in [*self.sets, self.bitmap]:
+            if side is first:
+                continue
+            ok_s = side.apply(raw, op)
+>           assert ok_s == ok, (
+                f'accept/reject divergence on {op} {raw}: graph={ok} {side.name}={ok_s}')
+E           AssertionError: accept/reject divergence on add ('member', 'group', 'g1', 'viewer', 'folder', '*'): graph=True bitmap:roaring=False
+E           assert False == True
+
+tests/test_lookup_oracle.py:703: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_lookup_oracle.py::test_lookup_oracle_gate_wildcards[0] - As...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 10 deselected in 1.17s

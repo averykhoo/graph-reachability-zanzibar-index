@@ -1,0 +1,1 @@
+txn 1000 1050 BAD 0 {'schemas': 48, 'flat': 38, 'batches': 569, 'ops': 3972, 'named': 1484, 'multi': 560, 'everyone': 878, 'oracle_facts': 253740, 'true_facts': 35446, 'rebuild_facts': 85640, 'row_compares': 192, 'rows': 14091, 'refused_schema': 2, 'why:recursion through negation: relations depend on th': 2, 'refused_batch': 7, 'rec': 10} cpu 400

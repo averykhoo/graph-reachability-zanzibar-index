@@ -1,0 +1,209 @@
+judged 6115 fails 0
+   7 build killed
+   69 build ok
+   17 bw add_tuple AdmissionRejected
+   144 bw add_tuple GraphIndexOwnsWrites
+   36 bw add_tuple killed
+   321 bw add_tuple ok
+   124 bw remove_tuple AdmissionRejected
+   64 bw remove_tuple GraphIndexOwnsWrites
+   15 bw remove_tuple killed
+   74 bw remove_tuple ok
+   1 catch_up killed
+   207 catch_up ok
+   266 check LookupNotFresh ro
+   7 check killed
+   1605 check ok
+   199 expand LookupNotFresh ro
+   11 expand killed
+   827 expand ok
+   3648 final verify
+   3 g catch_up killed
+   66 g catch_up ok
+   7 gopen again ok
+   4 gopen o1 ok
+   2 gopen o2 IndexExists
+   2 gopen o2 ok
+   2 gopen o3 IndexExists
+   2 gopen o3 ok
+   1 gopen o4 killed
+   3 gopen o4 ok
+   465 grid LookupNotFresh ro
+   24 grid killed
+   2523 grid ok
+   26 gw add_tuple AdmissionRejected
+   33 gw add_tuple killed
+   414 gw add_tuple ok
+   78 gw remove_tuple AdmissionRejected
+   22 gw remove_tuple killed
+   131 gw remove_tuple ok
+   4 has index
+   217 kills
+   324 lookup LookupNotFresh ro
+   130 lookup StaleLookupIds
+   14 lookup killed
+   1160 lookup ok
+   8 open BAD StoreNotFound
+   1 open killed
+   40 open ok
+   9 rebuild killed
+   156 rebuild ok
+   67 rows
+   33 verify killed
+   212 verify ok
+judged 6349 fails 0
+   5 build killed
+   76 build ok
+   16 bw add_tuple AdmissionRejected
+   149 bw add_tuple GraphIndexOwnsWrites
+   17 bw add_tuple killed
+   337 bw add_tuple ok
+   119 bw remove_tuple AdmissionRejected
+   79 bw remove_tuple GraphIndexOwnsWrites
+   16 bw remove_tuple killed
+   78 bw remove_tuple ok
+   1 catch_up killed
+   227 catch_up ok
+   248 check LookupNotFresh ro
+   5 check killed
+   1730 check ok
+   1 expand LookupNotFresh expand() cannot be served: the bitmap view of store 's20-3' is behind its log and could not be locked to catch
+   159 expand LookupNotFresh ro
+   11 expand killed
+   853 expand ok
+   3648 final verify
+   2 g catch_up killed
+   68 g catch_up ok
+   7 gopen again ok
+   4 gopen o1 ok
+   2 gopen o2 IndexExists
+   2 gopen o2 ok
+   1 gopen o3 IndexExists
+   1 gopen o3 killed
+   2 gopen o3 ok
+   1 gopen o4 killed
+   3 gopen o4 ok
+   1 grid LookupNotFresh check_many() cannot be served: the bitmap view of store 's20-2' is behind its log and could not be locked to c
+   1 grid LookupNotFresh check_many() cannot be served: the bitmap view of store 's20-3' is behind its log and could not be locked to c
+   477 grid LookupNotFresh ro
+   30 grid killed
+   2537 grid ok
+   37 gw add_tuple AdmissionRejected
+   40 gw add_tuple killed
+   462 gw add_tuple ok
+   101 gw remove_tuple AdmissionRejected
+   19 gw remove_tuple killed
+   140 gw remove_tuple ok
+   4 has index
+   215 kills
+   2 lookup LookupNotFresh lookup() cannot be served: the bitmap view of store 's20-0' is behind its log and could not be locked to catch
+   320 lookup LookupNotFresh ro
+   135 lookup StaleLookupIds
+   26 lookup killed
+   1229 lookup ok
+   8 open BAD StoreNotFound
+   1 open killed
+   40 open ok
+   5 rebuild killed
+   181 rebuild ok
+   63 rows
+   30 verify killed
+   221 verify ok
+judged 6056 fails 0
+   4 build killed
+   82 build ok
+   19 bw add_tuple AdmissionRejected
+   139 bw add_tuple GraphIndexOwnsWrites
+   24 bw add_tuple killed
+   331 bw add_tuple ok
+   103 bw remove_tuple AdmissionRejected
+   69 bw remove_tuple GraphIndexOwnsWrites
+   9 bw remove_tuple killed
+   74 bw remove_tuple ok
+   2 catch_up killed
+   206 catch_up ok
+   1 check LookupNotFresh check() cannot be served: the bitmap view of store 's30-1' is behind its log and could not catch up just now; 
+   1 check LookupNotFresh check() cannot be served: the bitmap view of store 's30-2' is behind its log and could not be locked to catch 
+   255 check LookupNotFresh ro
+   9 check killed
+   1587 check ok
+   179 expand LookupNotFresh ro
+   14 expand killed
+   782 expand ok
+   3648 final verify
+   3 g catch_up killed
+   70 g catch_up ok
+   9 gopen again ok
+   1 gopen o1 killed
+   3 gopen o1 ok
+   2 gopen o2 IndexExists
+   2 gopen o2 ok
+   2 gopen o3 IndexExists
+   2 gopen o3 ok
+   2 gopen o4 killed
+   2 gopen o4 ok
+   1 grid LookupNotFresh check_many() cannot be served: the bitmap view of store 's30-0' is behind its log and could not catch up just 
+   1 grid LookupNotFresh check_many() cannot be served: the bitmap view of store 's30-1' is behind its log and could not catch up just 
+   1 grid LookupNotFresh check_many() cannot be served: the bitmap view of store 's30-3' is behind its log and could not be locked to c
+   515 grid LookupNotFresh ro
+   24 grid killed
+   2487 grid ok
+   37 gw add_tuple AdmissionRejected
+   38 gw add_tuple killed
+   479 gw add_tuple ok
+   84 gw remove_tuple AdmissionRejected
+   18 gw remove_tuple killed
+   140 gw remove_tuple ok
+   4 has index
+   224 kills
+   1 lookup LookupNotFresh lookup() cannot be served: the bitmap view of store 's30-0' is behind its log and could not catch up just now;
+   313 lookup LookupNotFresh ro
+   130 lookup StaleLookupIds
+   29 lookup killed
+   1200 lookup ok
+   6 open BAD StoreNotFound
+   5 open killed
+   40 open ok
+   7 rebuild killed
+   170 rebuild ok
+   64 rows
+   1 verify LookupNotFresh verify() cannot be served: the bitmap view of store 's30-2' is behind its log and could not be locked to catch
+   28 verify killed
+   216 verify ok
+judged 5703 fails 0
+   74 build ok
+   19 bw add_tuple AdmissionRejected
+   140 bw add_tuple GraphIndexOwnsWrites
+   328 bw add_tuple ok
+   94 bw remove_tuple AdmissionRejected
+   66 bw remove_tuple GraphIndexOwnsWrites
+   65 bw remove_tuple ok
+   206 catch_up ok
+   224 check LookupNotFresh ro
+   1489 check ok
+   155 expand LookupNotFresh ro
+   733 expand ok
+   3648 final verify
+   64 g catch_up ok
+   5 gopen again ok
+   4 gopen o1 ok
+   3 gopen o2 IndexExists
+   1 gopen o2 ok
+   1 gopen o3 IndexExists
+   3 gopen o3 ok
+   4 gopen o4 ok
+   471 grid LookupNotFresh ro
+   2375 grid ok
+   36 gw add_tuple AdmissionRejected
+   430 gw add_tuple ok
+   70 gw remove_tuple AdmissionRejected
+   138 gw remove_tuple ok
+   4 has index
+   296 lookup LookupNotFresh ro
+   135 lookup StaleLookupIds
+   1106 lookup ok
+   8 open BAD StoreNotFound
+   40 open ok
+   167 rebuild ok
+   64 rows
+   214 verify ok

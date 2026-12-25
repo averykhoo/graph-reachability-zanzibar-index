@@ -1,0 +1,12 @@
+{"ask": "who has assignee_browse", "statements": 6, "ms": 2.0, "wall": 4.9, "members": 0, "digest": "532c1d5d7d1a"}
+{"ask": "who has browse", "statements": 21, "ms": 13.5, "wall": 16.5, "members": 168, "digest": "8a65832f8855"}
+{"ask": "who has can_edit", "statements": 29, "ms": 19.0, "wall": 22.1, "members": 166, "digest": "a5e88e5c1334"}
+{"ask": "who has can_view", "statements": 24, "ms": 16.1, "wall": 19.1, "members": 169, "digest": "a39ef8123bf3"}
+{"ask": "who has edit_grantee", "statements": 17, "ms": 22.7, "wall": 27.1, "members": 1002, "digest": "7d07cbbd5082"}
+{"ask": "who has level_blocked", "statements": 7, "ms": 2.3, "wall": 5.1, "members": 0, "digest": "792b1025e9e8"}
+{"ask": "who has level_member", "statements": 6, "ms": 2.1, "wall": 5.0, "members": 0, "digest": "1b8da229cbe7"}
+{"ask": "who has reporter_browse", "statements": 10, "ms": 2.6, "wall": 5.4, "members": 2, "digest": "65246856e72a"}
+{"ask": "all of user:u5", "statements": 10, "ms": 46.7, "wall": 55.6, "members": 562, "digest": "8f6366ea4cf0"}
+{"ask": "all of user:u114", "statements": 10, "ms": 24.1, "wall": 28.4, "members": 559, "digest": "b9319a2fd4e7"}
+{"ask": "all of group:g0#member", "statements": 3667, "ms": 938.3, "wall": 1112.3, "members": 1, "digest": "1b82aa320250"}
+{"ask": "all of group:g1#member", "statements": 3668, "ms": 1164.3, "wall": 1998.9, "members": 2, "digest": "1527c6917e56"}

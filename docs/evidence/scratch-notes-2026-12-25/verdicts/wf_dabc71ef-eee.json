@@ -1,0 +1,67 @@
+{
+ "docs-write (a9aab589eabd8c942)": {
+  "commit": "62cfd8deb28ca84a0e9dbcfc086adf014027ebd4",
+  "summary": "All seven items are done and committed on wt/docs in /tmp/claude-0/s/625499367457/scratchpad/wtdocs. Nothing was pushed.\n\nTwo problems found and fixed:\n- **Packaging was broken.** pyproject.toml and MANIFEST.in still left zanzibar.bitmapengine out of the wheel and sdist, so zanzibar.store.bitmap could not be imported from an install. Both exclusions are gone. tests/test_tk344_release_contents.py pinned the old rule. I rewrote it, still 4 tests: both artifacts must equal src/ (plus build files), and a BitmapStore must work from the wheel alone. Putting the exclusion back in pyproject.toml gave 3 failed, 1 passed; putting it back in MANIFEST.in gave 1 failed, 3 passed.\n- **The security rebuild recipe in the changelog failed on an existing database**, because two tables are new. Both changelogs now run create_all first. I ran both snippets on a database with those tables dropped.\n\nWhat was written:\n- **CHANGELOG.md 0.1.4:** the wrong-ALLOW fixes stay first. Added: new tables, outbox upgrade order, the SNAPSHOT row and SnapshotRequired, BitmapStore and how to choose, lookup_bitmap and the id map, waiting builds, and the deadlock fix. The shorter user changelog matches.\n- **userdocs:** new pages how-to/bitmap-store.md and reference/api/bitmaps.md, linked from the index pages. Corrected pages: two-backends, limits, assurance, backends-direct, query-access, patterns, tables, exceptions and the API pages.\n- **GraphIndexOwnsWrites message:** it now says to run build_index first and open the Store afterwards. One assertion was added in tests/test_bitmap_store.py. The only other src/ change is a docstring in bitmapengine/__init__.py.\n- **Other docs:** README, PYPI_README and the architecture module map; two CORRESPONDENCE section 7.3 entries with the anchor pin regenerated (additions only); the dated correction in the TK-347 plan.\n\nChecks:\n- The requested modules plus test_bitmap_store gave 600 passed, 1 failed, on SQLite. The failure was a PYPI_README link that a test misread as a Store attribute.\n- After fixing that link and some wording I re-ran the user-docs build and examples, PyPI page, release metadata, release contents, ASCII and prerelease-prose tests: 66 passed.\n- handoff_lint, lint_gate and claim_rot are clean. The anchor check resolves everything.",
+  "not_done": [
+   "The full gate, the conformance suite and the PostgreSQL leg were not run. The page examples ran on SQLite only.",
+   "New user-docs pages add parametrised tests, so the collected count under tests/ rose. The floors in formal/verify.sh and the counts block in formal/FINAL_REVIEW.md were left alone, as instructed; the coordinator may need to update them.",
+   "The docs state that BitmapStore writes have not been timed at full size, because no such measurement exists.",
+   "The date in the 0.1.4 changelog heading is still 2026-12-23. Set it at release."
+  ]
+ },
+ "docs-check (a2721688d957eb9ac)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "userdocs/reference/exceptions.md is now wrong about UnsafeIsolationLevel. The table row and the exception entry say it means a PostgreSQL session that is not at READ COMMITTED, raised when the store opens. BitmapStore also raises it on SQLite, for a session with no second connection. The new page links to this entry.",
+    "evidence": "RUN against the installed wheel on a SQLite file: BitmapStore on a Session bound to a Connection, and on an engine with StaticPool, both raised 'UnsafeIsolationLevel: a read of several statements needs a second database connection'. exceptions.md line 121 and lines 651-657 name only PostgreSQL isolation. The commit changed other rows of this file, but not this one."
+   },
+   {
+    "severity": "minor",
+    "claim": "CHANGELOG 0.1.4 'Upgrading' 5, and the user changelog, say build_index and rebuild_index write one SNAPSHOT row 'not one row for each pair'. That is true only of the bulk constructor. With bulk=False, or for a schema that is recursive through 'and' / 'but not', the per-pair rows are still written. A rebuild adds the SNAPSHOT row before them, and a first build writes no SNAPSHOT row at all.",
+    "evidence": "RUN: build_index(bulk=False) left ['ADDED' x4] with no marker. A following rebuild_index(bulk=False) left ['ADDED' x4, 'SNAPSHOT', 'ADDED' x4]. READ: store/build.py::_materialise. The behaviour is safe for followers; only the wording is too broad."
+   },
+   {
+    "severity": "minor",
+    "claim": "bitmap-store.md says 'Moving from one to the other later is one call (below)'. Going from Store to a BitmapStore that you can write to takes more: build_bitmap_view, closing every Store on the id, and running nine DELETE statements by hand. After the one call the BitmapStore can only follow.",
+    "evidence": "The page's own 'Move an existing store to bitmaps' section describes those steps. RUN: before the DELETEs a write raised GraphIndexOwnsWrites; after running the '-- the graph index' block from tables.md it succeeded, and verify() passed."
+   },
+   {
+    "severity": "minor",
+    "claim": "'It has the methods of a Store' (CHANGELOG, bitmap-store.md, two-backends.md) is slightly overstated. A caller who swaps the class loses Store.adopt, index_stalled and stall_error.",
+    "evidence": "RUN: the public names in dir(Store) that are missing from BitmapStore are DEFAULT_PARANOIA, adopt, index_stalled and stall_error."
+   },
+   {
+    "severity": "minor",
+    "claim": "'Writers wait until a rebuild is done' (bitmap-store.md) has no limit stated for SQLite. There a writer waits for a bounded time and then fails with 'database is locked'. A long build or rebuild would therefore make writers fail.",
+    "evidence": "RUN: with another connection holding the SQLite write lock, BitmapStore.add_tuple raised OperationalError 'database is locked' after 40.1 s. environments.md mentions the busy timeout, but the new page does not."
+   },
+   {
+    "severity": "minor",
+    "claim": "The graph index comparison figures (719 s and 1,188 s) leave out one condition: those writes ran with the runtime check level ZANZIBAR_PARANOIA=residue. Each figure is also the slowest of three team changes; the other two took seconds or less. The page does say 'up to'.",
+    "evidence": "READ: benchmarks/results/tk335-report.txt, row open-1000 postgresql add_team_member, gives 0.061 / 9.756 / 1188.329 s with paranoia 'residue'. docs/graph-columnar-2026-12-24.md gives 0.04, 5 and 719 s for SQLite. All the BitmapStore check figures match docs/roaring-faster-check-2026-12-24.md exactly."
+   },
+   {
+    "severity": "minor",
+    "claim": "The PostgreSQL deadlock fix is in the wrong place in CHANGELOG 0.1.4. It is a stray bullet at the end of 'Changed', after a blank line, and not under 'Fixed'.",
+    "evidence": "READ: the bullet 'On PostgreSQL, opening a Store for the first time while build_index or Store.adopt runs...' sits directly above '### Added'."
+   },
+   {
+    "severity": "minor",
+    "claim": "The changelog does not tell people who drive WildcardIndex without a Store that an existing index gets no numbers by itself. They must call open_id_map once before lookup_bitmap is complete.",
+    "evidence": "READ: the graphindex/id_map.py module docstring says 'Someone who drives WildcardIndex without a Store calls open_id_map once'. CHANGELOG 'Upgrading' 4 speaks only of the first Store that opens. The library advises against this use, so few users are affected."
+   }
+  ],
+  "not_checked": [
+   "PostgreSQL: nothing was run there. The deadlock fix, the waiting builds, the outbox sizes and every PostgreSQL timing were only compared with the code, commit messages and measurement documents.",
+   "No timing was measured again. The figures were compared with the repository's own documents and result files only.",
+   "The full gate, the conformance suite and the whole of tests/test_bitmap_store.py were not run. I ran 5 of its tests, the ones selected by 'graph_index or owns or GraphIndex', and they passed. The requested docs, metadata, changelog, refused-shape, claim_rot and handoff_lint test modules gave 614 passed. handoff_lint, lint_gate and claim_rot --check were clean.",
+   "In my own page runner, against the wheel in a fresh venv, every block on bitmap-store.md, tables.md and query-access.md ran. Some older pages showed only quoting or exact-line mismatches from my runner's strict comparison, and test-permissions.md stopped because pytest was not in that venv. For those pages I relied on the repository's test_userdocs_examples, which passed.",
+   "The older 'Upgrading' groups 2 and 3 (lost retries, interrupted writes) were not reproduced; that text was there before this commit. The group 1 rebuild snippets from both changelogs were run against a database made by 0.1.3 and worked. A database made by a44417f was upgraded with create_all and then opened, checked, looked up and rebuilt correctly, but I did not run the two snippets on that one.",
+   "The author's sabotage results for tests/test_tk344_release_contents.py were not repeated. I built the wheel and sdist myself and their contents were right.",
+   "The claims about Confluence's own documentation were compared with the repository's research note, not with the web.",
+   "Whether the sentence in CORRESPONDENCE.md that nothing in the closure, cascade or check reads the id map is true was not traced through the code; the author marks it REASONED."
+  ]
+ }
+}

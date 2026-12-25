@@ -1,0 +1,1 @@
+OUT/IN bits 6 5 bad 0 {'pairs': 6454, 'over1': 360, 'built': 106, 'residues': 426, 'writes': 2535, 'changed': 7004, 'compared': 635, 'rej': 8, 'rollback': 213, 'undo_ok': 213, 'facts_end': 2485, 'checks': 30450, 'yes': 2763, 'lookups': 7952, 'uset': 6816, 'chunks_out': 3, 'chunks_in': 6, 'refused SchemaError': 44} cpu 113

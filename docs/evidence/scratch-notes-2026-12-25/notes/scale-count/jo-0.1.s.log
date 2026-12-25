@@ -1,0 +1,20 @@
+0 cpu s 113 MB sets 66308 bases 1398 people sets 64025
+1 cpu s 136 MB counted {'nodes': 2091397, 'pairs': 452296844, 'people': 450338733, 'stars': 314151, 'usersets': 1643960, 'direct': 235616259, 'direct_people': 234773884, 'gt1': 728450}
+1 cpu s 136 MB codec: 50 random blocks byte-identical to closure_blocks_probe.encode
+3 cpu s 233 MB orders
+6 cpu s 280 MB all load {'pairs': 452284864, 'by_object': 0.0862, 'by_subject': 0.3618, 'by_subject_people': 0.3612, 'by_subject_others': 0.4908, 'both': 0.448, 'gb': 0.203, 'sampled_blocks': (120, 110422), 'sampled_subject_blocks': 132}
+6 cpu s 304 MB all bulk {'pairs': 452284864, 'by_object': 0.0809, 'by_subject': 0.1556, 'by_subject_people': 0.1554, 'by_subject_others': 0.1819, 'both': 0.2365, 'gb': 0.107, 'sampled_blocks': (120, 110422), 'sampled_subject_blocks': 132}
+7 cpu s 304 MB all random {'pairs': 452284864, 'by_object': 0.697, 'by_subject': 0.7896, 'by_subject_people': 0.7896, 'by_subject_others': 0.7922, 'both': 1.4866, 'gb': 0.672, 'sampled_blocks': (120, 110422), 'sampled_subject_blocks': 132}
+7 cpu s 304 MB all project {'pairs': 452284864, 'by_object': 0.0404, 'by_subject': 0.0415, 'by_subject_people': 0.0415, 'by_subject_others': 0.0447, 'both': 0.0819, 'gb': 0.037, 'sampled_blocks': (120, 110422), 'sampled_subject_blocks': 132}
+8 cpu s 304 MB all similar {'pairs': 452284864, 'by_object': 0.0475, 'by_subject': 0.0253, 'by_subject_people': 0.0253, 'by_subject_others': 0.0261, 'both': 0.0728, 'gb': 0.033, 'sampled_blocks': (120, 110422), 'sampled_subject_blocks': 132}
+10 cpu s 304 MB no people on leaves load {'pairs': 235750328, 'by_object': 0.0989, 'by_subject': 0.3698, 'by_subject_people': 0.3676, 'by_subject_others': 0.9824, 'both': 0.4687, 'gb': 0.11, 'sampled_blocks': (120, 57557), 'sampled_subject_blocks': 126}
+11 cpu s 304 MB no people on leaves bulk {'pairs': 235750328, 'by_object': 0.0798, 'by_subject': 0.2537, 'by_subject_people': 0.2535, 'by_subject_others': 0.3169, 'both': 0.3335, 'gb': 0.079, 'sampled_blocks': (120, 57557), 'sampled_subject_blocks': 126}
+12 cpu s 304 MB no people on leaves random {'pairs': 235750328, 'by_object': 0.7284, 'by_subject': 0.6881, 'by_subject_people': 0.6844, 'by_subject_others': 1.7348, 'both': 1.4165, 'gb': 0.334, 'sampled_blocks': (120, 57557), 'sampled_subject_blocks': 126}
+12 cpu s 304 MB no people on leaves project {'pairs': 235750328, 'by_object': 0.0484, 'by_subject': 0.0523, 'by_subject_people': 0.052, 'by_subject_others': 0.1102, 'both': 0.1007, 'gb': 0.024, 'sampled_blocks': (120, 57557), 'sampled_subject_blocks': 126}
+13 cpu s 304 MB no people on leaves similar {'pairs': 235750328, 'by_object': 0.0349, 'by_subject': 0.0318, 'by_subject_people': 0.0315, 'by_subject_others': 0.1123, 'both': 0.0667, 'gb': 0.016, 'sampled_blocks': (120, 57557), 'sampled_subject_blocks': 126}
+14 cpu s 304 MB asked only load {'pairs': 115298342, 'by_object': 0.0935, 'by_subject': 0.5215, 'by_subject_people': 0.5215, 'by_subject_others': None, 'both': 0.615, 'gb': 0.071, 'sampled_blocks': (120, 28150), 'sampled_subject_blocks': 120}
+15 cpu s 304 MB asked only bulk {'pairs': 115298342, 'by_object': 0.0672, 'by_subject': 0.2621, 'by_subject_people': 0.2621, 'by_subject_others': None, 'both': 0.3293, 'gb': 0.038, 'sampled_blocks': (120, 28150), 'sampled_subject_blocks': 120}
+15 cpu s 304 MB asked only random {'pairs': 115298342, 'by_object': 0.6966, 'by_subject': 0.7662, 'by_subject_people': 0.7662, 'by_subject_others': None, 'both': 1.4628, 'gb': 0.169, 'sampled_blocks': (120, 28150), 'sampled_subject_blocks': 120}
+15 cpu s 304 MB asked only project {'pairs': 115298342, 'by_object': 0.0403, 'by_subject': 0.0735, 'by_subject_people': 0.0735, 'by_subject_others': None, 'both': 0.1138, 'gb': 0.013, 'sampled_blocks': (120, 28150), 'sampled_subject_blocks': 120}
+15 cpu s 304 MB asked only similar {'pairs': 115298342, 'by_object': 0.0307, 'by_subject': 0.0271, 'by_subject_people': 0.0271, 'by_subject_others': None, 'both': 0.0578, 'gb': 0.007, 'sampled_blocks': (120, 28150), 'sampled_subject_blocks': 120}
+15 cpu s 304 MB done

@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/625499367457/scratchpad/vE9; export PYTHONPATH=$PWD:$PWD/src PY=/tmp/claude-0/s/625499367457/scratchpad/v313/bin/python N=/tmp/claude-0/s/625499367457/scratchpad/notes/verify-E9 TMPDIR=/tmp/claude-0/s/625499367457/scratchpad/notes/verify-E9/tmp; mkdir -p $TMPDIR

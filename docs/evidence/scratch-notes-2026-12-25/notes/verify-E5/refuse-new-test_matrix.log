@@ -1,0 +1,44 @@
+...F
+=================================== FAILURES ===================================
+_________________________ test_matrix_4way_boolean[0] __________________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f9bbf3b7920>
+seed = 0
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_boolean(load_fga_schema, seed):
+        """Boolean store, 4-way: graph (processor-maintained) · oracle · set engine under
+        both SetOps -- unanimous accept/reject after every op, identical check over the
+        full grid. This is the feature's acceptance event (boolean spec §10)."""
+        schema = load_fga_schema('boolean_wildcards.fga')
+        graph = GraphBackend(schema)
+        connected = ConnectedBackend(schema)
+        set_backends = [SetBackend(schema, frozenset(), PySets)] \
+            + ([SetBackend(schema, frozenset(), RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+>       bitmaps = [BitmapBackend(schema, frozenset(), ops) for ops in ALL_SETOPS]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_matrix.py:368: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_matrix.py:158: in __init__
+    super().__init__(schema, object_wc, ops, file=True)
+tests/parity.py:183: in __init__
+    self.store = BitmapStore(self.session, self.STORE_ID, schema=schema,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <zanzibar.store.bitmap.BitmapStore object at 0x7f9bbf752580>
+session = <sqlmodel.orm.session.Session object at 0x7f9bbf274750>, sid = 'bm'
+schema = 'model\n  schema 1.1\n\ntype user\n\ntype group\n  relations\n    define member: [user, group#member]\n\ntype doc\n  r...ublic but not blocked) or editor\n    define restricted: editor and public\n    define inherited: viewer from parent\n'
+k = {'object_wildcard_shapes': frozenset(), 'ops': SetOps('py')}
+
+    def init(self,session,sid,*,schema=None,**k):
+>       if schema and 'but not' in schema: raise UnsupportedByGraphIndex(msg)
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       zanzibar.schema.errors.UnsupportedByGraphIndex: bitmaps do not do but not
+
+../notes/verify-E5/v5plug.py:89: UnsupportedByGraphIndex
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_boolean[0] - zanzibar.schema.er...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 3 passed, 3 deselected in 4.96s

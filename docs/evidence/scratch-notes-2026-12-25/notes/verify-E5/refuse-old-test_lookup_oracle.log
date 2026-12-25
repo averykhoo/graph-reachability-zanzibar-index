@@ -1,0 +1,63 @@
+..F
+=================================== FAILURES ===================================
+______________________ test_lookup_oracle_gate_boolean[0] ______________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f5ae02abd80>
+seed = 0
+
+    @pytest.mark.parametrize('seed', sorted({0, 1} | _BOOLEAN_EXCLUSION_SEEDS))
+    def test_lookup_oracle_gate_boolean(load_fga_schema, seed):
+        """Boolean fixture: exclusion (viewer), intersection (restricted), TTU over a
+        derived relation (inherited) -- residues, markers and excluded_node_ids live.
+    
+        TK142 (2026-10-14): seed 4 added, because seeds 0 and 1 never visit a state with a
+        non-empty ``expand.neg`` (0 of 1,536 S3 calls), so the exclusion halves of S3 and G3/G4
+        never bit here. On a seed in ``_BOOLEAN_EXCLUSION_SEEDS`` the walk must reach one on
+        both backends (``_assert_exclusions_reached``). Measured 2026-10-14 on seed 4:
+        set_reverse_neg=6, graph_reverse_excl=3.
+    
+        Sabotage, observed 2026-10-14 on ``[4]`` (docs/sabotage-procedure.md):
+        * M1, ``SetEngine.lookup_reverse`` leaves ``excluded_node_ids`` empty (the pre-TK139
+          body): ``lookup/oracle divergence (seed=4): set.lookup_reverse('viewer', 'doc',
+          'd1') [py]: excluded_node_ids set() != expand.neg {0}``. With S3's structural
+          equality also neutralised, the oracle half alone: ``set.lookup_reverse('viewer',
+          'doc', 'd1') [py] vs oracle on subject (...,user,u1): set=True oracle=False``.
+        * G1, ``WildcardIndex.lookup_reverse`` clears ``excluded_node_ids``: ``lookup/oracle
+          divergence (seed=4): graph.lookup_reverse('viewer', 'doc', 'd1') vs oracle on
+          subject (...,user,u1): graph=True oracle=False``.
+        * Under both, ``[0]`` and ``[1]`` stay GREEN (the gap this closes).
+        * Tripwire live, ``_BOOLEAN_EXCLUSION_SEEDS = frozenset({0})``: ``TK142 tripwire
+          (gate_boolean seed=0): the walk never reached an exclusion state
+          (set_reverse_neg=0, set_reverse_neg_graph_joined=0, graph_reverse_excl=0) ...``.
+        """
+>       gate = _run_gate(load_fga_schema('boolean_wildcards.fga'), frozenset(),
+                         _boolean_pool(), seed, walk_steps=8)
+
+tests/test_lookup_oracle.py:871: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_lookup_oracle.py:784: in _run_gate
+    gate = _Gate(schema, object_wc, pool, allow_graph_absent=allow_graph_absent)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_lookup_oracle.py:648: in __init__
+    self.bitmap = _BitmapSide(schema, object_wc)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/parity.py:183: in __init__
+    self.store = BitmapStore(self.session, self.STORE_ID, schema=schema,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <zanzibar.store.bitmap.BitmapStore object at 0x7f5adfcdf9d0>
+session = <sqlmodel.orm.session.Session object at 0x7f5adfa8cd50>, sid = 'bm'
+schema = 'model\n  schema 1.1\n\ntype user\n\ntype group\n  relations\n    define member: [user, group#member]\n\ntype doc\n  r...ublic but not blocked) or editor\n    define restricted: editor and public\n    define inherited: viewer from parent\n'
+k = {'object_wildcard_shapes': frozenset(), 'ops': SetOps('roaring')}
+
+    def init(self,session,sid,*,schema=None,**k):
+>       if schema and 'but not' in schema: raise UnsupportedByGraphIndex(msg)
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       zanzibar.schema.errors.UnsupportedByGraphIndex: derives the wildcard userset shape (folder, admin) over the derived relation folder#admin
+
+../notes/verify-E5/v5plug.py:101: UnsupportedByGraphIndex
+=========================== short test summary info ============================
+FAILED tests/test_lookup_oracle.py::test_lookup_oracle_gate_boolean[0] - zanz...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 2 passed, 10 deselected in 8.04s
+FIRED {}

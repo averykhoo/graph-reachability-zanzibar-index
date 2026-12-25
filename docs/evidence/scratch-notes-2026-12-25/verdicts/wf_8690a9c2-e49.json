@@ -1,0 +1,94 @@
+{
+ "scale-plan-fix (a6480718a96731f28)": {
+  "commit": "c47639778b404f003889920d6f43f925cca23fb9 (raw logs), on top of cba3c56416d0c9c135a95503b4a5bf7571baf450 (code and plan), branch wt/scale",
+  "summary": "All three corrections are made and committed on wt/scale. src/ and tests/ are unchanged and nothing is pushed.\n\n1. Upgrade index. Section 7 of the plan now gives the CREATE INDEX statement for SQLite and for PostgreSQL (`concurrently`, outside a transaction), and what to do if it is broken off. In benchmarks/closure_sets.py, `build` and `open_sets` refuse the new form when the index is missing, unfinished or wrongly defined; the message holds the statement. RUN with a new check, `closure_sets_check upgrade`, on databases made by the published 0.1.3 wheel (also 0.1.0 and 0.1.2), on both databases. After create_all the index is absent and the new form is refused. After the statement, all 20 tables match a fresh database, the moved store answers like the oracle, and the old library can still write the store that stayed. Four new deliberate breaks go red, as do the 15 older ones.\n\n2. Kill rule 2. The write table, the rule and its wording now show full page writes ON and OFF. The full-size issue and group-join log figures are labelled ON, and I ran both settings for them at one tenth of Jira. Going on in spite of the red rule is marked PROVISIONAL, for the owner.\n\n3. Group lookup. The raw log was gone, so I ran it again: same counts, saved as third/group.log.\n\nThe plan has a dated correction (d) and a new section 15. Evidence is in docs/evidence/tk350-full-size-prototype-2026-12-25/third/. My PostgreSQL server and its data are removed.",
+  "numbers": [
+   "Kill rule 2, full page writes ON, right after a checkpoint: 6 of 10 writes over 3 times (24.1, 9.6, 7.7, 7.4, 4.9, 3.9); all ten together 7,599,248 against 8,668,872 bytes, 0.88 times",
+   "Kill rule 2, full page writes OFF: 2 of 10 over 3 times (5.4, 3.9); all ten together 2,250,576 against 2,141,552 bytes, 1.05 times",
+   "Upgrade check on 0.1.3 tables, each database: 533 checks (180 yes) on the moved store, 533 (192 yes) on the one that stayed, 0 wrong, 20 tables equal to a fresh database",
+   "Index statement on 3,000,000 made-up residues, nobody else in the database: 0.15 s on SQLite, 0.42 s on PostgreSQL, under 2 MB",
+   "Group lookup run again: 8,026 checks for 1,000 issues (17.2 CPU s), 16,026 for 2,000 (36.1 CPU s), 0 answers",
+   "Jira f=0.1, ON and OFF: new issue 483 and 350 KB of log each (average of 200); median group join 2.0 and 0.29 MB; largest 40.6 and 6.4 MB",
+   "Deliberate breaks: 19 of 19 red, unbroken code green; two writers: 0 wrong pairs with the store lock, 81 to 100 without",
+   "Repository tests that scan benchmarks (3 files): 59 passed"
+  ],
+  "verdict": "DONE",
+  "not_done": [
+   "The refusal exists only in the prototype; the library gets it with build list row 3.",
+   "Full-size log figures for a new issue and a group join exist only with full page writes ON; both settings were run at f=0.1 only.",
+   "The cost of the missing index (0.06 against 10.9 ms) is READ from the recheck's logs, not measured again.",
+   "The upgrade was not run from 0.0.x tables: the changelog says those SQLite databases need a new file.",
+   "Kill rules 2 and 4 stay red; the owner has not ruled on either."
+  ]
+ },
+ "stream-build (a1f3a7c67d5f3cfe5)": {
+  "commit": "86a508bbff24477967788ad56ac1129aa69af017",
+  "summary": "Branch wt/stream has two local commits, not pushed. The new streaming builder now sits behind build_index, rebuild_index and Store.adopt. It writes today's tables, and Confluence builds in bulk for the first time.\n\n- Code: closure_stream.py works the closure out; bulk_build.py writes it, with PairRows as the only pair writer. Database-specific code stays in core.py.\n- Old modules: bulk_backfill.py is deleted and bulk_build.py rewritten. The referee is the tuple-by-tuple load (bulk=False). PROVISIONAL, my call.\n- Processor: a data cycle is now solved in sorted order, so residue versions match. Answers do not change.\n- pyroaring is a required dependency, but the builder also works on builtin sets with the same rows (RUN).\n- Tests: random worlds on both databases, writes after a build against the oracle, and 19 permanent sabotage tests. All of tests/ is green on SQLite. That took reruns: the first pass had 5 failures, all from the deleted file and the autoflush census, now fixed.\n- PostgreSQL leg: green in two runs, because an outside SIGTERM stopped the first at 82%.\n\nMy mistake: port 56377 already belonged to another agent's server (chk-lookup-pg-z9W8Hx). For about two minutes my tests ran there, in databases z and bench that I had created. I stopped, confirmed both were mine, and dropped them. Its own database chk was not touched, but timings taken there around 15:39 to 15:41 UTC may be off.\n\nDesign note: /tmp/claude-0/s/625499367457/scratchpad/wtstream/docs/tk28-streaming-builder-2026-12-25.md",
+  "numbers": [
+   "RUN, SQLite, Jira f=0.001, 4,825,706 pairs: 265.4 s and 2,324 MB peak before; 24.3 s and 73 MB after",
+   "RUN, SQLite, Jira after: f=0.0003 (1.5M pairs) 5.4 s, 70 MB; f=0.003 (14.3M) 86.0 s, 80 MB; f=0.01 (47.3M) 253.7 s, 100 MB",
+   "RUN, SQLite, Confluence f=0.001, 217,746 pairs: 121.5 s tuple by tuple before; 0.7 s after. f=0.01 (1,385,856 pairs): 7.9 s, 87 MB",
+   "RUN, PostgreSQL, Jira f=0.0003: 76.4 s (client CPU 49.8 s, server 25.6 s, peak 865 MB) before; 31.7 s (1.6 s, 29.9 s, 77 MB) after",
+   "RUN, PostgreSQL, Jira f=0.003, 14.3M pairs: 316.5 s, 90 MB peak, 1,983 MB edge table with indexes",
+   "RUN, PostgreSQL, Confluence f=0.001: 211.7 s before, 3.9 s after; f=0.01: 28.7 s",
+   "RUN, builder alone without a database: 452,296,844 Jira pairs in 23.6 s at 131 MB peak",
+   "REASONED, full size in rows at best: Confluence (87.4M pairs) 8 min and 5 GB on SQLite, half an hour and 12 GB on PostgreSQL; Jira team (515M) 50 min and 28 GB, or 3 h and 72 GB",
+   "REASONED: open Jira (4.53 billion pairs) 7 h and 250 GB on SQLite; it does not fit on PostgreSQL, because zanzibar_edge.id is 32-bit",
+   "RUN: 2,540 further random worlds equal on SQLite, 0 different",
+   "RUN: 198 conformance tests passed in the three modules that build in bulk; ruff, mypy, handoff_lint and verify.sh records clean",
+   "Floors raised: MIN_TESTS_ALL 6758 to 6915, MIN_PG_ALL 1334 to 1492, MIN_PG_ON_SERVER 919 to 1051 (computed as 919 + 132 measured)"
+  ],
+  "verdict": "DONE",
+  "not_done": [
+   "Older bug found, not fixed: the full paranoia tier can refuse a correct write on SQLite with 'I7: residue version regressed', because SQLite reuses a row number. RUN: the same 7 of 20 worlds with either builder. The new test uses the residue tier for those page worlds and says why. Script: docs/evidence/tk28-streaming-builder-2026-12-25/i7.py",
+   "Board not updated: TK-28 needs a progress note, and TK-237 and TK-273 ask about functions of the deleted module and probably want closing. There is no engine environment in this worktree, so context-engine lint did not run either",
+   "verify.sh pg was not run as one phase: the leg's modules passed in two runs, and MIN_PG_ON_SERVER=1051 was not checked in a single full run",
+   "The old builder was not measured above f=0.001 (over the 3 GB limit), and PostgreSQL was not measured at Jira f=0.01",
+   "PostgreSQL server CPU per pair is no better than before (about 20 us: three indexes and two foreign keys per row)",
+   "PostgreSQL drivers other than psycopg2 were tested only by hiding COPY, not with a real second driver",
+   "Speed and memory over builtin sets (no pyroaring) were not measured at size",
+   "The other conformance modules and verify.sh lean were not run; no Lean file changed"
+  ]
+ },
+ "stream-check1 (a51b684c58adf559f)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "For an accepted recursive boolean schema, the bulk build writes a different index from the tuple-by-tuple load. The result includes a WRONG ALLOW. It happens on both databases, with the default bulk=True. The cause is evaluation order: when a recursive component holds two or more boolean relations of one type, ClosureBuilder._build_object (src/zanzibar/graphindex/closure_stream.py) evaluates them in the order they are listed in the stratum, not in dependency order. A relation evaluated too early reads its sibling through `obj.members.get(relation, self.nobody)` as empty. It is never evaluated again unless the object lies on a data cycle.",
+    "evidence": "RUN. The type is `page`:\n  define parent: [page]\n  define owner: [user]\n  define banned: [user]\n  define inherited: can_view from parent\n  define can_view: (owner or inherited) but not banned\n  define request_access: [user] but not can_view\n\nThree tuples:\n  user:ann owner page:root\n  page:root parent page:child\n  user:ann request_access page:child\n\nAfter build_index (constructor 'bulk'), on SQLite and on PostgreSQL 16:\n- check(ann, can_view, child) is False; the oracle says True.\n- check(ann, request_access, child) is TRUE; the oracle says False.\n\nBase a0832ad gives the right answers for the same store, because it used the incremental constructor.\n\nThe names decide it. Of the 6 name pairs tried, 3 are wrong (inherited/can_view, zview/inherited, zview/can_view). Confluence is right only because its names happen to sort well.\n\nMy random worlds showed six differing stores between seeds 1000 and 1301, for example 1064, which needs one tuple: `folder:f1 up folder:f5`.\n\nScript: /tmp/claude-0/s/625499367457/scratchpad/notes/chk-stream/demo.py. World minimiser: w.py in the same directory."
+   },
+   {
+    "severity": "major",
+    "claim": "The repository's tests cannot see this rule at all. No test world has two mutually recursive boolean relations on one object whose stratum order is wrong, so the claim that each rule of the builder is broken once, for good, does not hold for evaluation order.",
+    "evidence": "RUN. I changed `for t, relation in stratum` to `reversed(stratum)` in ClosureBuilder.run. The six builder-related test modules stayed green: 197 passed, 25 deselected (the file's own sabotage tests). The six modules are test_tk28_streaming_build, test_bulk_build, test_reg_tk92, test_tk111, test_outbox_snapshot and test_tk312. The author's 2,540 extra worlds missed it too."
+   },
+   {
+    "severity": "minor",
+    "claim": "Fix direction, tried and working: order the relations of a single object by what they read, as _build_group already does. A permanent test world with an 'inherited' helper relation, in both name orders, is needed, plus a sabotage test for the order.",
+    "evidence": "RUN in my own worktree. I replaced `self._build_object(built)` with `self._build_group([built])` in _build_all. All six differing stores and the inherited/can_view example then became right.\n\nWith that patch:\n- 500 random worlds were equal on SQLite, over both set types (161 recursive, 254 boolean).\n- 60 random worlds were equal on PostgreSQL.\n- 81 directed worlds (dense cycles, rings, chains) were equal, 76 of them with residue versions above 1.\n\nThe time cost of the patch was not measured."
+   },
+   {
+    "severity": "minor",
+    "claim": "Two more rules of the builder have no test that notices when they break: the key of the `spread` cache, and the clearing of `counted` after 4096 different sets. The second decides node reference counts in large stores.",
+    "evidence": "RUN. Keying `spread.get` by len(reached) instead of id(reached): 197 passed. Calling `self.counted.clear()` instead of `self._count_references()` at 4096 sets: 197 passed.\n\nThe shipped code is right on this second point. On Confluence f=0.01 (87,503 nodes, 18,594 objects with derived pairs) I found 0 wrong reference counts by SQL.\n\nMy other eight breakages went red: reader wake-up in cycles, the ALL bridge, add_planes, the path-count bound, note_bulk_load, the SNAPSHOT marker, an undeclared object star, and ids that ignore sqlite_sequence."
+   },
+   {
+    "severity": "minor",
+    "claim": "Not refuted: bounded memory and speed, one transaction, ids never reused, async lag, pruning, and running without pyroaring. The measured figures match the author's report, allowing for a busy machine.",
+    "evidence": "RUN on 86a508b, SQLite:\n- Jira f=0.001: 4,825,706 pairs, 73 MB peak, 30.9 s CPU (56.6 s wall)\n- Jira f=0.003: 14,272,733 pairs, 80 MB, 86.9 s CPU (167.4 s wall)\n- Confluence f=0.01: 87 MB, 8.9 s CPU\n\nRUN on 86a508b, PostgreSQL:\n- Jira f=0.0003: 77 MB, 71.1 s wall\n- Jira f=0.001: 81 MB, 231.7 s wall\n\nThe load average was about 7, so wall times are 2 to 2.5 times the author's.\n\nRUN with the order patch, on PostgreSQL: 6 of 6 lifecycle worlds passed. Each had two stores, an async store with lag, prune_outbox before and after, a build broken at a random load step (4 worlds, every table unchanged), a reader open during the rebuild (89 looks, always the whole old index), writes after it against the oracle, rows against a fresh load, and removal of every tuple.\n\nRUN with pyroaring blocked and the order patch: 25 worlds equal.\n\nRUN with the order patch, large shapes: a chain of 4000 pages took 79.6 s and 115 MB; 300 pages all parents of each other 2.0 s; a ring of 1000 pages 8.8 s. Spot checks on them were right."
+   }
+  ],
+  "not_checked": [
+   "The lifecycle test on SQLite printed no failure in about 20 minutes, but every run was cut off before its summary, so I have no count of worlds passed there. The PostgreSQL run finished.",
+   "The lifecycle, directed, large-shape and no-pyroaring runs used my order patch, not the author's commit as it is, because the order bug would have hidden everything else.",
+   "Lookups (lookup, lookup_reverse, lookup_bitmap, expand) were not called directly after a build. I compared rows with a fresh incremental load and check() with the oracle.",
+   "A pointwise check of a userset subject across a 1000-page chain raised RecursionError in the read path (src/zanzibar/graphindex/wildcard.py). I did not find out whether the older builder's index does the same; it looks like older read code (REASONED).",
+   "Three planned breakages did not run: COPY without backslash escapes, forgetting an object too early, and a lost shift in `times`.",
+   "I did not re-run the whole of tests/, the full PostgreSQL leg, the conformance modules, ruff, mypy, handoff_lint or verify.sh records, and did not check the raised floors.",
+   "Two builders beside a writer at the same time: I read the author's test and did not write my own.",
+   "The 'before' figures of the old builder, Jira f=0.01, and the full-size estimates were not re-measured.",
+   "PostgreSQL drivers other than psycopg2."
+  ]
+ }
+}

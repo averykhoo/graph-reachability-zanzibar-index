@@ -1,0 +1,2 @@
+{'locked': True, 'transactions': 80, 'pairs': 349, 'wrong': 0, 'errors': []}
+{'locked': False, 'transactions': 80, 'pairs': 349, 'wrong': 53, 'errors': []}

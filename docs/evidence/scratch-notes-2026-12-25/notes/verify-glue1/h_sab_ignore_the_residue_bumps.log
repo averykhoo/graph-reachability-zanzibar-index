@@ -1,0 +1,2 @@
+FAIL seed 1004 txn: AssertionError: batch 0 ops=[('add', ('...', 'user', 'b', 'b1', 'doc', 'y')), ('add', ('...', 'user', 'a', 'r1', 'doc', 'x')), ('add', ('...', 'user', 'c', 'b0', 'doc', 'z')), ('add', ('...', 'user', 'b', 'b1', 'doc', 'z')), ('add', ('...',
+txn 1000 1030 BAD 1 {'schemas': 4, 'flat': 3, 'batches': 36, 'ops': 264, 'named': 86, 'multi': 35, 'everyone': 40, 'oracle_facts': 17562, 'true_facts': 1838, 'rebuild_facts': 5872, 'row_compares': 12, 'rows': 924, 'row_diff_vs_fresh': 3, 'rdseeds': 0, 'refused

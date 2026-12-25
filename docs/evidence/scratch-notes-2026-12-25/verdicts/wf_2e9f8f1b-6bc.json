@@ -1,0 +1,442 @@
+{
+ "build-E7 (a8b3057c88f6ba6a8)": {
+  "commit": "55f8f2e675f78520319aefafe05cae1f69d701c3",
+  "summary": "Stage E7 is built and committed on wt/e7 in /tmp/claude-0/s/625499367457/scratchpad/wtE7.\n\n**Added**\n- `BitmapStore` gets `lookup_bitmap`, `lookup_reverse_bitmap` and `lookup_page`.\n- The integers are the store's own (used through `join_allowed`, void after a rebuild) or the caller's, through `BitmapIds`.\n- `StaleCursor` is a new public exception.\n\n**Refusal text**\n- \"Open the Store again\" was wrong for a store behind its log. A test shows reopening does not help and `catch_up()` does, so the text now names `catch_up()` first.\n- `BitmapStore` has its own text, because opening it numbers nothing.\n\n**Results**\n- `tests/test_bitmap_output.py`: 59 passed on SQLite (WAL and rollback journal), 26 on PostgreSQL 16. SQL rows equal `check` and the oracle row by row, both directions, own and caller ids.\n- That module plus `test_bitmap_output_types`, `test_tk318_*`, tk122, tk123, tk164, tk169, tk185_docs, tk342, tk344, refused-shape and userdocs, SQLite: 619 passed.\n- `test_bitmap_store.py`, SQLite: 97 passed.\n- PostgreSQL: output and output types 112 passed; `test_tk318_*` 55 passed.\n- PostgreSQL `test_bitmap_store.py` ran inside a combined run that my 580 s limit cut off in a later module. No failure was printed, but there is no final \"passed\" line.\n- lint_gate and handoff_lint clean, claim_rot --check exit 0.\n- `tests/` now collects 6346; this stage adds 59. Floors not moved.\n\nMy PostgreSQL server is stopped and its data deleted.",
+  "design_changes": [
+   "No answer cache, as instructed: each page of lookup_page costs a whole lookup.",
+   "No store.join_allowed method (E-plan D12). The module function join_allowed(name_column, result, dialect) works with BitmapStore results, as the build plan's correction says.",
+   "lookup_page takes object_type and relation as keywords, like lookup_bitmap, and returns LookupPage(names, cursor, covers_all, watermark).",
+   "The page cursor is a short string: generation, last ordinal, and a hash of store and question. A cursor for another question or store raises ValueError; one from before a rebuild raises StaleCursor.",
+   "The caller's id resolver runs after the snapshot is closed, so it can use the same session, write, and work on a pool of one connection.",
+   "A userset's own object that no tuple mentions (group:g for group:g#member) is listed in unmapped with our own numbers, and comes last in pages.",
+   "Files touched beyond the stage's two: src/zanzibar/bitmap_lookup.py (texts only), src/zanzibar/schema/errors.py and src/zanzibar/__init__.py (StaleCursor), userdocs/reference/exceptions.md, and the pins in tests/test_tk123_top_level.py and tests/test_tk342_autoflush_off.py."
+  ],
+  "sabotages": [
+   "Failed tests are SQLite / PostgreSQL, run without the two-state schedules; control 35 passed / 18 passed. Literal output is in the docstring of tests/test_bitmap_output.py.",
+   "Exclusions under a star dropped (wrong ALLOW): 14 / 7",
+   "Under covers_all, a name unknown to the map is refused: 14 / 7",
+   "Generation not compared in SQL (wrong ALLOW): 5 / 2",
+   "Name without a number missing from unmapped: 2 / 1",
+   "Excluded name without a number does not raise (wrong ALLOW): 2 / 1 with own numbers, 4 / 2 with caller ids",
+   "Generation read after the numbers (wrong ALLOW): 3 / 1",
+   "Page ignores the cursor's generation: 2 / 1; ignores its question: 4 / 2",
+   "Page starts at the last object shown: 12 / 6; full last page still has a cursor: 2 / 1",
+   "Log head passed off as the watermark: 2 / 1 for a bitmap, 2 / 1 for a page",
+   "Resolver runs inside the snapshot: 2 / 2",
+   "Stand-in number left in ids: 2 / 1; own object's name not put back: 4 / 2",
+   "Refusal text without catch_up(): 2 / 1",
+   "Token ignored: 2 / 1; subject_predicate ignored: 12 / 6",
+   "covers_all never set for objects: 2 / 1; page under covers_all lists nothing: 2 / 1",
+   "GREEN on both: a page under covers_all ignoring exclusions. No schema can produce that case today; the line is kept as a defence.",
+   "Reads without the snapshot: a permanent control test finds the false ALLOW on all four surfaces."
+  ],
+  "not_done": [
+   "Floors in formal/verify.sh not moved (coordinator's file): tests/ collects 6346, 59 of them new.",
+   "PostgreSQL test_bitmap_store.py has no complete run of its own: a combined run hit my 580 s limit in a later module, with no failure printed before that.",
+   "Full gate, verify.sh pg and fuzz.yml not run.",
+   "E-plan's cache sabotages and pg_roaringbitmap round trip do not apply: neither is built.",
+   "Not merged with the parallel E6 work in store/bitmap.py. My changes there are the imports, a few module-level helpers and one block of methods before watermark().",
+   "No check by a second agent yet."
+  ]
+ },
+ "build-E6 (a79053df136518dd4)": {
+  "commit": "HEAD of branch wt/e6 (worktree /tmp/claude-0/s/625499367457/scratchpad/wtE6), subject \"E6: many BitmapStore instances, one lock order, and an audit that is not fooled\", one commit on top of wt/road 6594593",
+  "summary": "E6 is built and committed; not yet checked by another agent.\n\n**Fixed**\n- `verify()` only audits a snapshot whose view holds the whole log. It retries up to 20 times, then raises `LookupNotFresh`.\n- `build_index`, `Store.adopt` and a first `Store` open now lock in one order. The E4 checker's race script, 300 rounds per tree on PostgreSQL: new code 0 errors; the wt/road run hit deadlocks and `IntegrityError`s.\n\n**Tests**\n- `tests/test_bitmap_ha.py` has 32 tests, covering every E6 scenario in the plan and the three rules that had none. It passes 32/32 on SQLite and on PostgreSQL 16.\n- `tests/` grows by 32, so the floors and generated counts need raising by the coordinator.\n\n**Checks**\n- 58 touched or dependent test modules on SQLite: 658 passed and 20 skipped, then 362, 1219 and 645 passed.\n- Three conformance modules: 222 passed, 27 skipped. I did not look into the skips.\n- `verify.sh pg`: PASSED, 931 passed and 4 skipped; 773 tests in 23 modules held a PostgreSQL connection.\n- `lint_gate`, `handoff_lint` and `claim_rot --check` are clean, with no pin moved.\n\nA final docstring edit (sabotage evidence) came after the mutant runs; the module was rerun on SQLite and passed.\n\nPostgreSQL on port 55731 is stopped and its data deleted.",
+  "design_changes": [
+   "Lock order in src/zanzibar/store/source.py::lock_source now also covers inserted rows: source lock, then the IndexCursor row, then the IndexStore row. Store.__init__ and _build_index call ensure_cursor before open_graph_index.",
+   "src/zanzibar/store/apply.py::ensure_cursor looks for the row again once it has the lock. Several first opens of one store with a saved schema now all succeed on PostgreSQL; before, the losers got IntegrityError.",
+   "BitmapStore.verify() can raise LookupNotFresh when a graph Store commits without a pause (_AUDIT_TRIES = 20). This says nothing about the view, and the docstring says so.",
+   "tests/dbengine.py registers the four bitmap tables (16 tables in total) and gains another_engine(): a second engine with its own pool on the same database."
+  ],
+  "sabotages": [
+   "17 mutants, each alone in a copy of the tree. All 17 are red on PostgreSQL. 6 stay green on SQLite (b, c, d, e, f, l), which has one lock, and whose test engine always reads in a snapshot. Counts below are failed tests on SQLite / PostgreSQL, of 32; the control is 0 / 0.",
+   "a: view lock not taken: 3 / 5",
+   "b: rebuild skips the view lock: 0 / 2, a real false ALLOW (check(z, viewer, secret) is True) and a deadlock",
+   "c: rebuild takes the two locks in reverse order: 0 / 2, DeadlockDetected",
+   "d: Store open makes the index row before taking the source lock (the old code): 0 / 9, DeadlockDetected and UniqueViolation",
+   "e: build_index makes its cursor last (the old code): 0 / 1, DeadlockDetected",
+   "f: ensure_cursor does not look again: 0 / 5, UniqueViolation",
+   "g: verify audits a lagging view (the old code): 3 / 3, InvariantViolation BI1",
+   "h: verify tries once: 3 / 3",
+   "i: lag counts every store's log: 1 / 1, [9, 9] == [3, 6]",
+   "j and j2: a '*' subject, or a '*' object, taken for a name: 2 / 2 each",
+   "k: IntegrityError treated as a failure of the moment: 1 / 1",
+   "l: reads without a snapshot: 0 / 3, a false ALLOW",
+   "m: no probe for a graph index: 1 / 1",
+   "n: a read never notices the lag: 6 / 6",
+   "o: build without yield_per: 1 / 1 (12007 rows held on PostgreSQL; on SQLite it is red only through the test's lower bound)",
+   "p: a write takes no lock: 7 / 8",
+   "Dropped: a constant generation number stayed green on PostgreSQL. I think the per-name nonce also catches stale ids, but did not confirm it."
+  ],
+  "not_done": [
+   "The floors (MIN_TESTS_ALL and the pg floor) and the generated counts block were not touched: tests/ gains 32 tests.",
+   "When build_index(index_store_id=X) races a first Store open on X, there is no deadlock any more, but on PostgreSQL the loser can still get a raw IntegrityError. Nothing wrong is stored.",
+   "Creating a brand-new id at the same moment through Store(schema=...) or Store.adopt(schema=...) was not changed: I expect the loser to get IntegrityError from the schema row (reasoned, not run). BitmapStore already retries this case.",
+   "A real hot standby was not tested, only a session with default_transaction_read_only=on (SQLite: mode=ro).",
+   "The skips were not investigated: 20 in the SQLite batch (probably the server-only tests/test_postgres_ha.py), 27 in the conformance modules run by hand, 4 in the pg leg.",
+   "The full local gate was not run, only the pg phase and the modules listed."
+  ]
+ },
+ "verify-E7 (a34b6f197a6b6a0fa)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The merge has to move the test floor: the 59 new tests in tests/ are not yet counted in formal/verify.sh. The builder said so, and that file belongs to the coordinator.",
+    "evidence": "The commit touches neither formal/verify.sh nor formal/FINAL_REVIEW.md; the commit message says 'the floors in verify.sh are not moved'."
+   },
+   {
+    "severity": "minor",
+    "claim": "A regression that makes a page start at the last object shown leaves any paging loop with limit=1 running for ever. The tests go red for it through larger limits (6 failed in 2 s), but a loop without a page cap could hang in CI for a similar break. This is about test robustness only; the shipped code is right.",
+    "evidence": "With 'o > last' changed to 'o >= last', tests/test_bitmap_output.py gave 6 failed, while my own harness (limit=1) ran for ever until its timeout (rc 124). The test helper _pages() has no bound on the number of pages."
+   }
+  ],
+  "not_checked": [
+   "The whole gate, fuzz.yml and the full verify.sh pg leg were not run. Nor were test_tk344_autocommit_refusal and test_userdocs_* on PostgreSQL. What did run: on SQLite, test_bitmap_output, output_types, tk318, tk122, tk123, tk342 and refused_shape (487 passed), and test_bitmap_store, tk164, tk169, tk185_docs, tk344_release_contents and userdocs (185 passed). On PostgreSQL 16, output, output_types and tk318 (167 passed), and test_bitmap_store complete (71 passed), which was the run the builder lacked. lint_gate, handoff_lint and claim_rot --check were clean.",
+   "An excluded name under covers_all in the FORWARD direction. No schema the library accepts can produce it (my random object-wildcard schemas under a boolean were refused with UnsupportedByGraphIndex), so that defence line is untested, as the builder says.",
+   "My harness ran SQLite in WAL mode only. Rollback-journal mode is covered only by the builder's own tests, which I ran.",
+   "Merging with the parallel E6 changes to locking and verify() in store/bitmap.py.",
+   "Real hot standby reads, very large answers (over 20,000 ids) through BitmapStore, and any timing.",
+   "The harness ran 160 random worlds against the oracle: 398,448 SQL-filtered row decisions on SQLite and 118,672 on PostgreSQL, 0 wrong. That covers both directions, stars, exclusions, ghosts, re-added names, rebuilds, own and library ids, incomplete resolvers, and pages with and without writes in between. Exclusions under a star occurred in 196 answers on SQLite and 120 on PostgreSQL, so that case has fewer samples than the rest. A threaded race with rebuilds between lookup and query gave 0 false ALLOW in about 6,000 lookups on SQLite and 4,500 on PostgreSQL.",
+   "My 11 sabotages (exclusions dropped, generation not compared, page off by one either way, unmapped name lost, excluded name without id let through, cursor generation or question ignored, wrong type in scope, covers_all dropped, wrong page order) all turned tests/test_bitmap_output.py red on SQLite. They were not repeated on PostgreSQL. The two-state schedule tests and the rollback-journal parameter were left out of the sabotage runs."
+  ]
+ },
+ "build-E5 (a75d3a17cc692e6e8)": {
+  "commit": "f1845cfc767aeffbfdc35be65b6005f59be8f653",
+  "summary": "No net found a bug; nothing in src/ changed. Branch wt/e5, worktree /tmp/claude-0/s/625499367457/scratchpad/wtE5.\n\nBitmapStore is now a further side, judged by the oracle, in:\n- ParityEngine, and so the stateful machines\n- test_matrix: both SetOps, on SQLite files, in the three 4-way matrices and De Morgan\n- the lookup-oracle gate: lookup, lookup_reverse, expand\n- test_hypothesis: add-then-remove, permutation, rebuild rules\n\nTests: 6287 to 6294 collected (+7). The coordinator should raise the floor.\n\nGreen:\n- Every module that uses a changed net. The last small edits (a store_id filter, a loop variable, docstrings) came after that run; the changed modules and a sample of users were run again.\n- test_matrix, test_lookup_oracle and test_hypothesis with the bitmap side on PostgreSQL 16 (20, 59, 42 passed; 53, 259, 278 bitmap sides on the server). Server stopped and deleted.\n- Local fuzz: test_hypothesis on seeds 7 19 31 53 71 97; test_lookup_hypothesis and test_lookup_oracle on 7 and 19.\n- lint_gate.py, handoff_lint.py, test_claim_rot_gate.py.\n\nAdded work, counted at one hypothesis seed: Python function starts 3949M to 4577M (+15.9%), SQL statements 10.06M to 11.31M (+12.4%). By my own index-mod-4 split, function starts per tile: +16.4%, +25.1%, +20.6%, +3.6%. The total is under 25%, so the side stays on in every ParityEngine; one tile is just over.\n\nLimit: with `but not` ignored in check, all nine 4-way matrix cases stayed green. De Morgan and test_hypothesis caught it.",
+  "design_changes": [
+   "test_matrix reads each grid with one check_many plus a random tenth again with check, not one check per query: single checks tripled that module's work.",
+   "ParityEngine.set_sides still holds only the set engines, because callers use their SetEngine internals; a new strict_sides list (set engines plus bitmap) carries the undeclared-read refusals.",
+   "ParityEngine's bitmap side is SQLite in memory like the other sides; the file database, where reads have their own snapshot, is in test_matrix.",
+   "The random tenth in ParityEngine uses its own random stream, so existing sampled grids do not move.",
+   "The bitmap side also joined the reg9, reg10, reg11 and reg13 admission pins, three graph regression pins and the REG lookup pins in test_lookup_oracle.py.",
+   "formal/correspondence_anchor_pin.txt: one hash regenerated for test_add_then_remove_restores_row_multiset, after re-reading CORRESPONDENCE.md line 1385, which still holds."
+  ],
+  "sabotages": [
+   "Wiring: _BitmapSide answers from a set engine -> 3 failed: 'Failed: DID NOT RAISE AssertionError' (a permanent test deletes a BmObj row with verify off and requires the grid red)",
+   "All mutants below: BitmapStore.verify off, one at a time, -x, seed 1. `but not` ignored in check -> test_matrix (De Morgan) and test_hypothesis red: 'bitmap:roaring check_many=True oracle=False'; the matrix walks and test_lookup_oracle stay green (that gate does not call check)",
+   "`but not` ignored in lookup -> test_lookup_oracle red: \"bitmap.lookup('...', 'user', 'u1') leaked doc:d1#viewer (oracle says no access)\"",
+   "`but not` ignored in expand/lookup_reverse -> test_lookup_oracle red: \"bitmap.lookup_reverse('viewer', 'doc', 'd1') vs oracle on user:u1#...: bitmap=True oracle=False\"; test_matrix and test_hypothesis stay green",
+   "T:* object rows ignored -> test_matrix and test_lookup_oracle red: \"'bitmap:py': False, 'bitmap:roaring': False\" against True everywhere else",
+   "No cycle check in admission -> all three nets red: 'accept/reject disagreement on add ...'",
+   "Removal leaves the object-side bit (stale ALLOW) -> all three nets red",
+   "Removal leaves the subject-side bit -> test_lookup_oracle red",
+   "Mentions not counted down -> test_hypothesis add-then-remove red",
+   "excluded_keys returns nothing -> test_lookup_oracle red: '!= expand'",
+   "Rebuild loses the star flags -> BoolStarBridgeParityMachine red: 'bitmap:roaring check_many=False oracle=True'",
+   "check_many in reversed order -> test_matrix and test_hypothesis red",
+   "Permanent tamper test in test_lookup_oracle.py: a deleted BmSubj row, a deleted BmObj row, dropped keys, dropped exclusions, each red"
+  ],
+  "not_done": [
+   "The dispatched fuzz.yml run (the stage's exit check) needs a push, which I may not do. Locally, seeds 31 53 71 97 of test_lookup_hypothesis and test_lookup_oracle were not run, nor any of the six seeds for test_irrelevant_alternatives and test_generator_coverage (each passed once at seed 1).",
+   "The full tests tiles were not run on the changed tree; modules that do not use the changed nets were run only on the base tree, for the work count.",
+   "The PostgreSQL run used a scratch plugin (one schema per side), not a tracked test. verify.sh pg does not cover these nets, because they do not import tests/dbengine.py.",
+   "tests/genswarm.py (used by test_generator_coverage) has no bitmap side; the plan does not list it.",
+   "The boolean matrix seeds that never reach a `but not` exclusion were left as they are.",
+   "Floors in formal/verify.sh and the counts in formal/FINAL_REVIEW.md are left to the coordinator (+7 tests)."
+  ]
+ },
+ "verify-E6 (a2a9a0478c0dfcbdb)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "One rule that prevents a stale ALLOW has no test. BitmapStore._write must look for a graph index AFTER it takes the source lock. If the two lines are swapped, tests/test_bitmap_ha.py stays green on PostgreSQL. The shipped code is correct.",
+    "evidence": "Mutant in src/zanzibar/store/bitmap.py::BitmapStore._write: _refuse_beside_a_graph_index() moved before lock_source(). tests/test_bitmap_ha.py: 32 passed on PostgreSQL. The 24 index-related tests of tests/test_bitmap_store.py also pass; the full module was cut off at 420 s, with no result.\nMy schedule: build_index stops after 'INSERT INTO zanzibar_store ' while a BitmapStore removes 'user:u viewer doc:d'.\n- Shipped code: GraphIndexOwnsWrites.\n- Mutant: the removal is accepted (token 2), then the graph Store says check True at lag 1 while the bitmap says False. That is a stale ALLOW.\nThe existing test_a_graph_index_made_beside_a_write_does_not_miss_it only covers the opposite order (write first, build waits). Fix: add this schedule with the module's own race() helper. Script: /tmp/claude-0/s/625499367457/scratchpad/notes/verify-E6/revoke.py"
+   },
+   {
+    "severity": "minor",
+    "claim": "Error type changed: on a read-only PostgreSQL session, Store(session, <id that does not exist>) now raises a raw driver error instead of StoreNotFound.",
+    "evidence": "src/zanzibar/store/_store.py::Store.__init__ now calls ensure_cursor (SELECT ... FOR UPDATE) before open_graph_index, which is where load_schema raised StoreNotFound.\n- Base 6594593: 'StoreNotFound store 'missing' has no persisted schema'.\n- E6: 'InternalError (psycopg2.errors.ReadOnlySqlTransaction) cannot execute SELECT FOR UPDATE in a read-only transaction'.\nAn existing store with an index still opens read-only. SQLite gives the same error on both trees. Possible fix: load the schema before ensure_cursor. Script: /tmp/claude-0/s/625499367457/scratchpad/notes/verify-E6/ro.py"
+   },
+   {
+    "severity": "minor",
+    "claim": "No defect: this records what my own harness showed for the main goals (no stale ALLOW, no deadlock, no orphan row, no false corruption report).",
+    "evidence": "All on PostgreSQL 16 unless noted.\n\nstorm.py: 16 rounds of 14 s, each with 10 processes on one id: writers, readers, a read-only session, a rebuilder, an auditor, and Store / build_index / adopt / async Store openers that become graph writers. Refused bitmap writers become lagging catch_up workers. In 12 rounds a killer ended 656 backends. 24,223 answers were compared with the oracle at every log prefix the read could have seen: 0 wrong. No 'deadlock' in the server log, no false verify() alarm, no orphan ordinal or bit, and the final bitmap and graph answers equal the oracle. A first one-round trial flagged one graph Store.check_many answer that mixed two states; its docstring promises only the same as separate checks and E6 does not touch it, so later runs judge graph Stores by single checks.\n\nopens.py: 200 rounds of 6 racing opens, builds, adopts and writers: 0 deadlocks, 0 IntegrityErrors. On the base, 100 rounds gave 74 server-log lines with 'deadlock detected' and many UniqueViolations.\n\nintr.py: KeyboardInterrupt before and after every statement of open, build, adopt, verify and catch_up, after which the caller commits. On both databases nothing half-done was committed."
+   },
+   {
+    "severity": "minor",
+    "claim": "No defect: sabotage and existing-test results. Six of my seven mutants turn tests/test_bitmap_ha.py red; the seventh is the first finding.",
+    "evidence": "tests/test_bitmap_ha.py on PostgreSQL, failed of 32:\n- log head read before the locks in a rebuild: 1 (my storm was red too)\n- ensure_cursor takes no lock: 8 (opens.py red: UniqueViolation)\n- probe before the source lock: 0 (storm reported 2 failures in one of its runs)\n- Store open in the old order: 9 (opens.py red: DeadlockDetected)\n- verify audits a lagging view: 3 (my storm did not catch it)\n- verify gives up quietly: 1\n- rebuild without the view lock: 2 (storm red)\n\nExisting tests: the builder's 58 modules on SQLite gave 788 + 513 + 1583 = 2884 passed, 20 skipped. All 20 skips are 'needs a real RDBMS' from tests/dbengine.py. On PostgreSQL, 9 modules gave 157 + 47 passed, 1 skipped (a SQLite-only case). lint_gate and handoff_lint are clean; claim_rot --check printed 588/588 anchors matching."
+   }
+  ],
+  "not_checked": [
+   "The full `verify.sh pg` phase and the full gate were not run; on PostgreSQL I ran 9 modules plus my own harness.",
+   "The builder's three conformance modules and their 27 skips were not re-run or looked into.",
+   "The full tests/test_bitmap_store.py was not completed against the probe-order mutant (cut off at 420 s), so I cannot rule out that one of its other tests catches it.",
+   "A real hot standby was not tested, only a session with default_transaction_read_only=on.",
+   "The two leftovers the builder declares were not run: build_index(index_store_id=X) against a first Store open on X, and creating a brand-new id at the same moment with schema= through Store or Store.adopt.",
+   "The multi-process harness and the opens race ran on PostgreSQL only; on SQLite I ran the interrupt harness and the existing tests.",
+   "rebuild_index (the graph side) beside other processes was not raced; its docstring tells the user to stop writers first.",
+   "The builder's reason for dropping the constant-generation mutant (the per-name nonce also catches stale ids) was not checked."
+  ]
+ },
+ "build-E8 (a85fcb69d3caf44d2)": {
+  "commit": "ad691f591e74b95477a9e240f4491cd3018ee6b1",
+  "summary": "Stage E8 is built and committed on wt/e7. `build_bitmap_view(..., group_by={'ticket': 'project'})` and `BitmapStore.rebuild(group_by=...)` choose the numbering; without `group_by` the schema decides (`BitmapSchema.order`). No answer depends on it: 5 random worlds, 6 groupings each, compared with the oracle before and after writes, plus `verify()`.\n\nRuns of consecutive numbers in the `parent` rows of a `page#can_view` lookup, median of 11 users (counts, no times):\n\n| world | first mention (today) | by space | plain breadth-first | as built |\n|---|---|---|---|---|\n| f=0.03, 18,120 pages | 1,209 | 1,045 | 458 | 197 |\n| f=0.1, 60,240 pages | 3,034 | 2,525 | 1,201 | 372 |\n| f=0.03, nested groups | 1,513 | 1,330 | 629 | 299 |\n\n- **Answer bitmap at f=0.1:** 6,132 -> 1,479 bytes, same names.\n- **Rebuild memory at f=0.1** (Python peak): 15.2 -> 16.3 MB. Every tuple read is still batched, with a named cursor on PostgreSQL.\n\n**Limit:** `evaluator.py` still fetches with IN lists of 500, so the statement count did not change (36 at f=0.1). Fewer runs only pay off with a read that uses them.\n\n**Green:**\n- `tests/test_bitmap_grouping.py`: 21 on SQLite, 21 on PostgreSQL 16.\n- The eight existing bitmap engine and store modules on SQLite; storage, store, output and read_isolation also on PostgreSQL.\n- 520 tests in the pin, docs and userdocs modules.\n- `lint_gate`, `handoff_lint`, `claim_rot --check` (no pin had to move).\n\n21 tests added; floors not touched. The PostgreSQL server is stopped and its data deleted.",
+  "design_changes": [
+   "Siblings are not always strictly side by side. Plain breadth-first order only cut runs about 2.5x, because about half the pages are restricted. So each stretch of children is also split by what is stored under the relations that decide, beside the parent, who gets down the tree (`Order.apart`, derived from the schema: view_open, restricted_viewer, restricted_editor). That gives about 8x at f=0.1. Children of one stretch of parents still form one stretch.",
+   "D10's group is inherited: a page without a `space` tuple of its own takes its parent's. In the Confluence schema only root pages store `space`.",
+   "Types are ordered after the types that group them, so the issues of an organization's repos are one stretch too.",
+   "`group_by` accepts any relation with a [...] list that can name a subject other than `type:*`. If it stores a parent of the same type, it also becomes the tree. It is not saved with the store: pass it to every build.",
+   "`bitmapengine/engine.py` and `bitmapengine/__init__.py` were also changed, although the plan lists only `storage.py` and `store/bitmap.py`: the schema-derived choice needs the evaluator's plan, and `storage.py` must not import the evaluator. New internal name: `Order`.",
+   "A rebuild now reads the tuples of a grouped type a fourth time (only the relations it needs) and keeps a few integers per name."
+  ],
+  "sabotages": [
+   "obj_ord key column keeps the old numbers -> 6 red: BI1: obj table is missing 37 tuple(s) of RelationTuple, first ('...', 'org', 'org0', ...",
+   "subject-side members keep the old numbers -> 7 red: BI1: subj table holds 37 tuple(s) not in RelationTuple",
+   "`apart` left out (plain breadth-first) -> 2 red: assert (1061 * 3) <= 2360",
+   "`apart` holds every relation -> 2 red: assert (930 * 3) <= 2360",
+   "no tree -> 4 red: assert (2086 * 3) <= 2360",
+   "no group -> 4 red: assert 85 == 9",
+   "group not inherited from the parent -> 2 red: assert ['b1', 'b2', ...3', 'x1', ...] == ['b', 'b1', '...x', 'a2', ...]",
+   "types not ordered after what groups them -> 2 red: assert 3 == 9",
+   "`group_by` ignored -> 6 red: assert 66 == 5; DID NOT RAISE UndeclaredTypeOrRelation",
+   "extra read without yield_per -> 1 red: [(5000, None), (5000, None), (None, None), ...]",
+   "`rebuild` not @marked -> 1 red: DID NOT RAISE InterruptedWrite",
+   "last stored parent counts, not the first -> green at first; test world changed, then 1 red: assert ['root', 'sel...wo', 'a', ...] == ['root', 'sel...in', 'a', ...]",
+   "pages in a circle not placed -> 2 red: UNIQUE constraint failed: zanzibar_bm_entity.store_id, zanzibar_bm_entity.type, zanzibar_bm_entity.ordinal",
+   "siblings together but not the children of neighbours -> 1 red: assert (930 * 3) <= 2360",
+   "order not passed on by the front door -> 7 red: assert (2360 * 3) <= 2360",
+   "unknown name skipped in `_reorder` -> GREEN, and recorded as such: `_build_side` refuses the same tuple with the same words",
+   "[user:*] accepted as a grouping -> 1 red: DID NOT RAISE ValueError",
+   "mentions written in another order than names -> 6 red: BI4: mentions of page:a is 3, recount is 2",
+   "All sabotages ran on SQLite only. Permanent control in the module: `test_a_key_column_that_was_not_renumbered_is_found` shifts the key columns, and both `verify()` and the answer grid go red."
+  ],
+  "not_done": [
+   "The evaluator still reads with IN lists. I tried turning dense lists of asked numbers into range reads and took it out: at f=0.03 it never triggered for the median user, whose pages are too sparse per level. Using the runs needs one statement with many ranges; whether that pays is for M-E to measure.",
+   "The rows of `zanzibar_bm_subj` and `zanzibar_bm_obj` are still inserted in name order, so neighbouring keys are neighbours in the index, not in the table pages. This could matter with a cold cache.",
+   "Not run at f=1.0, and no Jira run counts. No times taken, as asked.",
+   "What is written after a build goes to the end until the next build (D10's second half, live ranges, stays gated on a number).",
+   "For D1: `group_by` is not in the README or userdocs. For the coordinator: 21 more tests for the floors in `formal/verify.sh`."
+  ]
+ },
+ "verify-E8 (a5d72997350c7614f)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Object wildcards have no test for the new read in BitmapView._reorder. If the `object_name != '*'` filter is lost, every grouped build of a store holding such a tuple (user:u rest page:*) is refused with 'changed while its bitmap view was built', and the tests stay green. It fails closed. The shipped code is right.",
+    "evidence": "Sabotage in my own worktree, filter removed: tests/test_bitmap_grouping.py 21 passed; test_bitmap_storage, test_bitmap_objects and test_bitmap_output 208 passed; my harness: every object-wildcard store refused, 0 facts answered. On the unchanged code the same harness checked 3,840 facts on 4 wildcard shapes under 5 groupings, on SQLite and on PostgreSQL, 0 wrong."
+   },
+   {
+    "severity": "minor",
+    "claim": "No test holds the `store_id` filter of the same read. Without it, tuples of another store in the same database make the build refuse, or can change this store's order. The shipped code is right.",
+    "evidence": "Sabotage, filter removed: test_bitmap_grouping 21 passed, test_bitmap_storage and test_bitmap_output 156 passed. My harness, with several stores in one database, goes red: 'the tuples of store ... changed while its bitmap view was built'."
+   },
+   {
+    "severity": "minor",
+    "claim": "No test covers groups of two different types under one relation (parent: [page, space, org]). If the per-type offset is lost, group space#0 merges with org#0. Only the order suffers, never an answer.",
+    "evidence": "Sabotage `group[child] = above` instead of `offset[r.subject_type] + above`: tests/test_bitmap_grouping.py 21 passed."
+   }
+  ],
+  "not_checked": [
+   "f=1.0 worlds, Jira run counts, and any timing (as the task asked).",
+   "PostgreSQL: my run counts were on SQLite only. The memory check there used 20,000 pages, and tracemalloc sees only the Python side, not libpq buffers.",
+   "On PostgreSQL I ran test_bitmap_grouping, _storage, _output, _read_isolation and _store. _objects, _evaluator, _engine_parity and _admission ran on SQLite only.",
+   "Whether fewer runs save anything in practice: the evaluator still sends IN lists of 500, so no statement is saved yet (the builder says so too).",
+   "Admission refuses writes that close a cycle, so my cyclic trees were put in as raw tuples. Later writes that would close a loop were refused, not tested.",
+   "For the record, what was RUN and passed: (1) answers against the oracle on deep, wide, cyclic, multi-parent, orphaned and mixed-parent worlds, on SQLite and PostgreSQL, under the schema's order, group_by choices and random Order objects, before and after writes: 219,193 facts in the first SQLite batch, 112,957 on PostgreSQL, 0 wrong; lookup, reverse and page surfaces agreed; ordinals compact after a build and never given to a second name within a generation. (2) Run counts recounted by my own code, once from the evaluator's reads and once from the answer's pages by depth, match the builder's table exactly: medians 1209/1045/458/197, 3034/2525/1201/372 and 1513/1330/629/299; answer bytes 6132 -> 1479; another seed and other users gave 1743 -> 265. (3) Rebuild peak at 100,000 pages: 18 to 20 MB before, 23 to 24 MB now, and flat from 100,000 to 1,300,000 tuples: a few numbers per name, tuples streamed, as the design says. (4) 240 interrupts at random lines of the build, per database: a commit was refused or the view was unchanged. (5) PostgreSQL, 121 grouped rebuilds beside 60 revocations and a reader: 0 stale, 0 torn. (6) Existing bitmap modules, tk122, tk123, tk164, tk169, tk185, tk342 to tk344, userdocs, refused-shape tests, lint_gate, handoff_lint and claim_rot: green.",
+   "Further sabotages that did go red in the builder's module: inverse permutation (4 red), two names with one ordinal (20), stored order reversed (1), self-parent kept (1), two pages swapped on the object side only (6). Generation kept on a grouped rebuild: 4 red in test_bitmap_output, green in test_bitmap_grouping."
+  ]
+ },
+ "verify-E5 (a5bcde63561f1eca0)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "BitmapStore.rebuild is barely exercised by the nets, so 'rebuild' is only weakly covered here. test_matrix and test_lookup_oracle never call it. The stateful machines in test_hypothesis almost always rebuild an empty store. The rule itself is older than this commit, and the set engines share the weakness. The builder reported the one lucky red at seed 1 without saying this.",
+    "evidence": "I counted BitmapStore.rebuild calls in the 4 Machine tests (ci profile, seeds 1 7 19 31 53 71 97). Rebuilds: 3, 8, 14, 9, 3, 10, 5. On a non-empty store: 1, 0, 1, 4, 0, 3, 1. My mutant 'rebuild drops the last member of every group with 2+ members' (verify off) stayed GREEN on all 7 seeds of the machines, on the whole of test_hypothesis at seed 1 (42 passed) and on test_matrix. 'Rebuild loses the whole object side' was red on seeds 1, 19, 31 and 71, green on 7, 53 and 97. Not major, because the dedicated modules catch the first mutant: tests/test_bitmap_store.py::test_every_answer_is_the_oracles[groups-py] (oracle grid 'after a rebuild') and tests/test_bitmap_storage.py::test_segment_boundary_around_65536_ordinals. Cheap fix: rebuild each bitmap side once at the end of every matrix walk and ask the grid again."
+   },
+   {
+    "severity": "minor",
+    "claim": "The three 4-way matrix walks cannot see a break in how a star parent ('folder:*' as parent) stands for the mentioned folders, not even in the 'crossable star TTU' arm. The builder disclosed the `but not` limit of the boolean matrix but not this one. It comes from the existing pool and seeds, not from this commit.",
+    "evidence": "With Cone.instances returning [] and the star row ignored in Evaluation._through, all of test_matrix stayed green (17 passed, 3 deselected). A probe over the 9 walk tests found 42 calls to Cone.instances, 0 with a non-empty result, and 0 of 20,832 answers changed. The other two nets do go red: test_lookup_oracle::test_lookup_oracle_gate_generated_schemas_exclusion_witness (\"bitmap.lookup('r1', 'doc', 'd1') vs oracle on doc:d1#r2: bitmap=False oracle=True\") and test_hypothesis::test_every_tupleset_kind_is_driven_against_the_oracle."
+   },
+   {
+    "severity": "minor",
+    "claim": "One tests tile is just over the 25% figure (+25.1% function starts). This is within the E-plan rule, which is about the tests tiles as a whole, but it leaves no room in that tile for G5, which has its own 25% limit.",
+    "evidence": "I re-ran the builder's tile.py on its raw per-test counts: 6287 and 6294 tests, 0 uncounted. All tiles: 3949M to 4577M function starts (+15.9%), 10.06M to 11.31M SQL statements (+12.4%). Per tile: +16.4, +25.1, +20.6, +3.6%. Largest shares: test_hypothesis +97%, test_tk117_write_local_floor +182%. I did not re-measure the raw counts."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result, no defect: each net goes red through its own comparison with verify() off. I wrote my own mutants, one at a time, at hypothesis seed 1, with the builder's tamper and wiring tests deselected.",
+    "evidence": "Unmutated control on test_matrix: 17 passed. RED in all three nets (test_matrix, test_lookup_oracle, test_hypothesis): `and` keeps only its first arm; no implicit userset self-relation; cycles through a star subject not seen by admission; admission refuses too much; second member of a group not written; `user:*` flag not cleared on removal (stale ALLOW: 'bitmap:py': True against oracle False); removal changes nothing in the view (stale ALLOW); star grants ignored; a True answer or a larger lookup remembered for ever (stale ALLOW); the bitmap store refusing `but not` schemas, both with a new message and with a message from the recorded scope family, so a refused schema is not silently skipped."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result, no defect: the bitmap side never answers from another backend, and no example or schema was skipped or shrunk.",
+    "evidence": "A guard plugin watched every BitmapStore and _BitmapSide call in test_matrix, test_parity_engine, test_lookup_oracle and test_hypothesis. It found 0 calls into SetEngine, WildcardIndex, ReachabilityIndex or Oracle, and 0 read statements on the tuple, node, edge or residue tables, over about 305,000 read statements. All 140 tests passed. A per-test trace (schema, tuples present, every ParityEngine grid cell, every write and every set-side check) was identical between the parent commit 6594593 and f1845cf for all 103 tests of test_parity_engine, test_hypothesis, test_star_admitting_intersection and test_schema_shapes at seed 1. The diff removes no parametrization, seed, cap or schema, and changes nothing in src/."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result, no defect: existing behaviour is unchanged and the record pins hold.",
+    "evidence": "Green: the four changed or directly affected modules (20, 19, 59 and 42 passed); 11 other modules that use the nets (115 passed); test_lookup_oracle also at seed 53 (59 passed). claim_rot.py --check: 588/588 bodies match. scripts/lint_gate.py and handoff_lint.py are clean. The CORRESPONDENCE.md line behind the moved anchor still holds. PostgreSQL 16 on port 55716, with every bitmap side a store of its own in ONE shared database: test_matrix, test_parity_engine and test_star_admitting_intersection gave 48 passed, 3 failed. The 3 failures came from my shared database: `_lose_the_block` deletes without a store_id filter. All three pass on a fresh database. Server stopped and deleted, worktrees removed."
+   }
+  ],
+  "not_checked": [
+   "The dispatched fuzz.yml run, which is the stage's exit check in the plan. It needs a push. The workflow's module list already contains the changed nets.",
+   "Fuzz seeds beyond these: test_hypothesis in full at seed 1 only, its state machines on 7 seeds, test_lookup_oracle at one random seed and at seed 53. I ran no seed of test_lookup_hypothesis, test_irrelevant_alternatives or test_generator_coverage.",
+   "The full tests tiles on the changed tree, and the remaining modules that use ParityEngine or _Gate (for example test_tk126, test_tk311, test_tk342).",
+   "The builder's raw work counts: I recomputed the totals from its files but did not re-measure them. Work inside C code (SQLite, roaring) appears only as a statement count.",
+   "test_lookup_oracle and test_hypothesis with the bitmap side on PostgreSQL. The builder reports these green.",
+   "The gate's test-count floors and the generated counts block, left to the coordinator (+7 tests)."
+  ]
+ },
+ "build-E9 (a0578a3e4c1036235)": {
+  "commit": "384de8ebd586e23ae646525f69da21203b8ffe8d",
+  "summary": "Branch wt/e7, on ad691f5. No src change, so no pins moved. Not pushed. PostgreSQL stopped and deleted.\n\nNew modes: `--backend bitmap`, `--mode controls-bitmap`, `--mode report-bitmap`. Full-size commands and needs are in the module docstring.\n\nResults:\n- tests/test_tk334_bitmap_bench.py: 39 passed on SQLite (127 s), 39 on PostgreSQL (224 s). `MIN_TESTS_ALL` may rise by 39. Two small later edits were rechecked on SQLite: 35 of 39 (whole-cell and controls tests not repeated).\n- Neighbours: SQLite 167 + 39 passed; PostgreSQL 63 passed. lint_gate and handoff_lint rc=0.\n- Controls f=0.001, both worlds, both databases: 18 of 18 each, final code.\n- Answers equal to the set engine: f=0.1 SQLite both worlds (run before the last refactor and Table fix); f=0.01 PostgreSQL both worlds, final code.\n- Cells at f=0.1 finished rc=0 for both worlds on both databases.\n\nFinding for the product: SQLAlchemy's statement cache keeps the parameters of the first statement of each query shape, including the `join_allowed` id list. An app building a new Table or shape per call keeps one list each: RSS 972 MB against 131 MB, Jira f=0.1, PostgreSQL. Fixed in the benchmark only; src and its docs do not mention it.\n\nFull-size estimates (REASONED, 10x f=0.1): 1-2 GB memory; disk 2 GB SQLite, 5 GB PostgreSQL; have 10 GB free, since a cell stops under 5 GB.\n\nAt f=0.1 on the shared machine (not evidence), check p50 was 6.7 ms (Jira) and 17.4 ms (Confluence) on SQLite against the 2 ms bar, so the full run may ask for the check shortcut.",
+  "design_changes": [
+   "BitmapStore commits each tuple by itself, so a routine write of 3 tuples is timed as 3 transactions; the statement and tuple counts are recorded beside it.",
+   "Bitmap cells use WAL and synchronous=NORMAL on SQLite; the older cells keep synchronous=OFF.",
+   "A settle step (VACUUM ANALYZE or a WAL checkpoint) follows the seed and each build, timed apart as settle_s.",
+   "No SetEngine in a cell at any size. At f=1.0 answer sizes are compared with the earlier set-engine and probe result files over the same number of tuples; Confluence is covered by the probe only, because the older run had 1,998 fewer tuples.",
+   "Verdicts are computed by code (report-bitmap) and refused below f=1.0, when the recorded load is over the limit, or after a failed check.",
+   "Extra stops: free-memory floor of 1 GB and free-disk floor of 5 GB; --idle-wait waits for a quiet machine (seen to wait when the load was 4).",
+   "New option --check-rounds (default 3), so the tests can run one warm round.",
+   "The app table for the SQL filter is one cached object, because a new Table per call made the statement cache keep every id list."
+  ],
+  "sabotages": [
+   "29 one-place changes to the benchmark in a copy of the tree on SQLite (one of them, the leftover schema, on PostgreSQL only); all red in the end. Literal output in the test docstring. The commit message says 28.",
+   "SetEngine opened beside the cell: AssertionError: a SetEngine beside the bitmaps",
+   "Load, memory and decides left out of the records: KeyError: 'decides'",
+   "SQLite file left behind: assert not [PosixPath('.../jira-open-0.0002-0-bitmap-1798118140283497536.sqlite')]; PostgreSQL schema left behind: assert not ['tk325_1798120429294462140']",
+   "differences() finds none: assert (1, {False, True}) == (0, {True})",
+   "The bitmap store is its own referee: assert 0 == 1",
+   "Reverse answer loses covers_all: {'equals the set engine': False, ...}",
+   "Statements not counted, and clock stopped before the call ends: assert (1, {False, True}) == (0, {True})",
+   "Rows read counted once per call: assert (1 == 5)",
+   "SQL filter query without its filter: At index 4 diff: 'T5' != 'T0'",
+   "First-mention build is the shipped order: At index 1 diff: 'T2' != 'T1'",
+   "Free-memory floor ignored: subprocess.TimeoutExpired",
+   "Beside-lookup writer writes nothing: assert 0 > 0 (SQLite and PostgreSQL)",
+   "Verdict at any size, on a busy machine, or after a failed check: assert (12 == 12 and False)",
+   "An old run of the same cell mixed into the report: PASSED at first, so an assertion was added; then assert 0 == 11"
+  ],
+  "not_done": [
+   "The full f=1.0 measurement was not run, as instructed; its memory, disk and time limits are estimates scaled from f=0.1.",
+   "Cold reads from disk are not measured: first_s is the first call in the process, and the operating system may already hold the pages.",
+   "Growth of live id ranges over months of writes is not measured; the rebuild without the E8 order stands in as its upper bound (REASONED).",
+   "The f=0.1 answer check was not run on PostgreSQL (f=0.01 there), and the f=0.1 SQLite check was not repeated after the last refactor of the controls.",
+   "The statement-cache finding is not fixed or documented in src; it needs a decision, for example a note on join_allowed.",
+   "The gate floors (MIN_TESTS_ALL) and generated counts were not touched; those files are outside this stage."
+  ]
+ },
+ "verify-E9 (a3a6e1ad193c07081)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "No control and no cell check notices an engine that writes nothing. The run finishes with exit 0, reports write times of microseconds, and gives a decided verdict from them. The stage asks for exactly this case (an engine that skips the write to disk) to be caught. It passes because every routine write is taken back, answers are compared only after that, and nothing requires write statements above 0 or looks at the store between the write and its revert.",
+    "evidence": "I patched BitmapStore.add_tuple and remove_tuple to return a fresh token and do nothing (notes/verify-E9/sab.py, `skip_writes`; Jira, f=0.0005, SQLite). `--mode controls-bitmap`: rc=0, no red control. `--backend bitmap`: rc=0, no assertion_failed. Its records: 'add_issue(3 tuples)' p50 4.3 us, statements {'p50': 0, 'max': 0}, tuples 3; the user:* family write 1.0 us, statements 0. With only scale, users and load in those records rewritten to f=1.0 on a quiet machine, bitmap_verdicts says 'read one container on a write (ms)': value 0.001, verdict 'no' (not NOT DECIDED). A healthy run shows 71, 64, 23 and 19 statements for the four operations. Repair idea: in writes()/timed_ops expect statements > 0, and in the controls compare check, lookup and SetEngine while the write is applied, before the revert."
+   },
+   {
+    "severity": "major",
+    "claim": "Likewise, an engine whose write commits only the tuple and log rows and leaves the bitmap view behind passes everything. Its write time leaves out the bitmap work, which is what the 15 ms 'read one container' row is meant to judge.",
+    "evidence": "I replaced BitmapStore._write with a version that stores the tuple and log row and commits without applying the view (notes/verify-E9/w3.py). The next read or write then catches up. Jira, f=0.0005, SQLite: controls rc=0 with no red control, cell rc=0 with no assertion. Nothing checks view watermark = log head after a timed write."
+   },
+   {
+    "severity": "minor",
+    "claim": "Seven of ten one-place changes I made to the benchmark stay green in its own test file. The most important ones disable the guards that keep a full-size verdict honest.",
+    "evidence": "notes/verify-E9/mut.out, each run with the tests that could see it. Green: load_max records only the load now, not the highest since the last record (10 passed); idle() never waits (37 passed); the free-disk floor is ignored (37 passed); the second page ignores its cursor (2 passed); p50_s is the minimum (4 passed); settle_db does nothing (2 passed); translate_s keeps the app's own resolve time (2 passed). Red, as they should be: the user:* write is skipped, the Writer applies nothing, the clock starts after the call."
+   },
+   {
+    "severity": "minor",
+    "claim": "In a cell, wrong or cached answers from `check` or `lookup_page`, and cached ones from `lookup_reverse_bitmap` or `check_many`, are not noticed. Only the controls catch them, and the controls run at small size. On Confluence no earlier run supplies a digest of the check answers at f=1.0, so nothing compares `check` with another surface there.",
+    "evidence": "sab.out: memo_check, memo_page, memo_reverse, memo_many, check_true (every 97th check is True) and page_loses each gave cell rc=0 with no assertion. The controls were red for all six. test_every_reference_file_is_there_and_covers_the_full_size pins the digests as {} for Confluence. Comparing the `check` answers with `check_many` on the same questions would close the wrong-answer gap for `check`."
+   },
+   {
+    "severity": "minor",
+    "claim": "The count `adds_that_were_there` in the record bitmap_writes_done can never be anything but 0, so an add that changed nothing would be timed as a write without a trace.",
+    "evidence": "READ: Writer.apply appends to `noops` on such an add and removes the entry on its revert, and timed_ops always runs the revert before the record is written. No harm at full size with the default seed: I replayed the 200 random role adds against the f=1.0 Jira world and 0 were already there."
+   },
+   {
+    "severity": "minor",
+    "claim": "The text says statement counts leave out BEGIN, but every snapshot read counts the statement that opens the snapshot, so each such read shows one more than the statements that read data.",
+    "evidence": "I recounted at the driver (sqlite3 trace callback; PostgreSQL log_statement=all), leaving out BEGIN, COMMIT, ROLLBACK and SET TRANSACTION. Jira on SQLite: lookup 43 against 42, reverse 29 against 28. Confluence on PostgreSQL: lookup 27 against 26, check_many 105 against 104. The difference was exactly 1 in the samples I looked at, and the SQL filter query agreed at 1. Builds differ more (24 against 53 on PostgreSQL), which the Stmts docstring explains (executemany and cursor fetches)."
+   }
+  ],
+  "not_checked": [
+   "f=1.0 was not run, as instructed, and I did not run f=0.1 either; the memory and disk estimates are the builder's. I ran only the f=1.0 world generator: 33 MB (Jira, 3,077,807 tuples) and 124 MB (Confluence, 3,674,054 tuples). Cells at f=0.01 peaked at 88 to 109 MB.",
+   "The builder's claim that answers equal the set engine at f=0.1 was not repeated. At f=0.01 my own comparison (31 people, names through pages and through the SQL filter, 700 checks, after the writes) found 0 wrong in 621,203 facts (Jira) and 378,163 facts (Confluence), on both SQLite and PostgreSQL.",
+   "I did not run the builder's controls unmodified at f=0.001. The healthy control run was Jira on SQLite at f=0.0005 (all green), plus the builder's own control tests on both databases.",
+   "Statement recounts cover Jira on SQLite and Confluence on PostgreSQL only, and not check, whose statements are counted in its own loop. Write statements were not recounted.",
+   "Engine sabotages that ended with a result were run on Jira with SQLite only. The one variant tried on PostgreSQL (last commit rolled back) stops the run with AdmissionRejected on both databases, so it does not pass silently.",
+   "The cell run of the last sabotage (extra people in the reverse answer) was cut off by my time limit; its control run was red.",
+   "The timed regions were judged by reading: seeding, settling and row counting are outside the clocks. The SQL query, names and pages include their decoding. lookup_bitmap and the reverse lookup do not include the caller's own .bitmap() call; I did not measure how much that adds.",
+   "Existing tests passed: the new file 39 on SQLite and 39 on PostgreSQL; neighbours 61 and 145 on SQLite. test_postgres_ha, lint_gate and handoff_lint were not run by me.",
+   "The builder's statement-cache memory finding (972 MB against 131 MB) was not reproduced.",
+   "The machine was busy (load 5 to 15) throughout, so no time in this report is evidence of speed."
+  ]
+ },
+ "fix1-E9 (a89a2b9e2ded2ed1c)": {
+  "commit": "1abeff05a5d863ef143d3633ce1a5f2b44bbe6f7",
+  "summary": "All six findings held; all are fixed in /tmp/claude-0/s/625499367457/scratchpad/wtE7 (benchmarks/atlassian_scale_bench.py, tests/test_tk334_bitmap_bench.py).\n\n1 and 2 (major): your skip_writes and left-behind-view engines now end with exit 1 in both the cell and the controls, on SQLite; the left-behind view also on PostgreSQL. A write whose commit is lost, and one that updates only one bitmap table, are caught too.\n3: the seven surviving mutations are red.\n4: memo_check, memo_page, memo_reverse, memo_many and page_loses now fail the cell. check_true (every 97th check True) still exited 0 in that run, because no warm-round answer was compared. I added that comparison. Its unit test and sabotage are red; I did not rerun that exact check_true cell.\n5: the count of adds that were already there now works (it reported 2 on Confluence).\n6: BEGIN and SET TRANSACTION are no longer counted; a Jira lookup shows 42, your figure.\n\nResults:\n- Bench test file: 49 passed on SQLite, 49 on PostgreSQL.\n- Six neighbouring modules: 206 passed.\n- lint_gate and handoff_lint: clean.\n- Controls: rc=0 at f=0.001 and f=0.01, both worlds, both databases.\n- Whole cell at f=0.01: rc=0 for Jira on SQLite, and for Confluence on PostgreSQL with one warm check round instead of three.\n\nFound on the way: settle_db left 8 KB in SQLite's log, because ANALYZE ran after the checkpoint. The order is swapped.\n\nPostgreSQL is stopped and deleted. Notes, scripts and raw output: /tmp/claude-0/s/625499367457/scratchpad/notes/fix1-E9/.",
+  "design_changes": [
+   "After every timed write and every revert, outside the clock, a second connection checks the tuple row, its log row, both bitmap tables, and that log head, view watermark and token are equal (not_landed). This read warms the pages it touches, mostly for the revert; the module text says so.",
+   "New control 'equals the set engine, while writes are applied': one write of every kind applied at once, every surface compared with SetEngine before, during and after; the stored tuples and SetEngine's own answers must have moved.",
+   "New cell part bitmap_fresh: one person is taken out of the organization and put back, and every surface has to notice. It also runs under --pass reads, so that pass now writes this one tuple and takes it back.",
+   "Cell checks added: check against check_many on all questions, warm answers against cold ones, 'who can see this' against check_many for up to 200 people, size and distinctness of the first two pages, and at least one statement in every repeated read. If an answer cache is ever built that sends no statement, that last check must change.",
+   "An add of a tuple that was already there is no longer counted in 'tuples'; it is counted per operation as adds_that_were_there.",
+   "settle_db on SQLite runs ANALYZE before the checkpoint."
+  ],
+  "sabotages": [
+   "Engine whose writes do nothing: cell and controls rc=1, 'a write is not all in the database when it returns'; control says {'the stored tuples are not the ones written': 0, 'the writes change no answer of': ['check', 'check_many', 'lookup', 'page', 'sql', 'reverse']}",
+   "Engine that leaves the view behind: rc=1 in cell and controls (Jira SQLite, Confluence PostgreSQL), 'the log ends at 3, the view at 2, the token is 3'",
+   "Engine that loses its commit: the same assertion, then the run stops with AdmissionRejected at the revert",
+   "Engine that updates only the subject-side bitmap: controls rc=1 {'applied': {'check': 12, 'check_many': 12, 'reverse': 2}}; cell rc=1",
+   "load_max is only the load now: At index 1 diff: 0.4 != 3.5",
+   "Second page ignores its cursor: assert (1, [{'cell':...', ...}, ...]) == (0, [])",
+   "p50_s is the minimum: assert {'first_s': 8...reps': 5, ...} == {'first_s': 8...reps': 5, ...}",
+   "settle_db does nothing: assert 24752 == 0",
+   "idle() never waits: assert ([] == [2.0, 2.0, 2.0]; idle() waits for ever: assert 99 < 6",
+   "Free-disk floor ignored: subprocess.TimeoutExpired",
+   "translate_s keeps the app's part: assert (1.0, 3.0, 1.0, 2.0, []) == (1.0, 3.0, 1.0, 1.0, [])",
+   "The look after a write is removed (3 failed), goes through a store read (assert (0 == 1)), misses the object side, or skips the watermark: red each time",
+   "The control does not require changed answers, or does not compare the stored tuples: red each time",
+   "check not compared with check_many, and warm answers not looked at: assert {'check and c...any disagree'} <= set()",
+   "Reads or warm checks without a statement accepted, nobody asks while the person is gone, pages not compared, the two reverse answers not compared: red each time",
+   "An add that was there counts as a write: (2, 1) == (1, 1); BEGIN counts: assert 4 == 3; statements not counted: assert 0 == 3; revert removes a tuple that was there: 3 == 2",
+   "Memoized check, lookup_page, lookup_reverse_bitmap and check_many, and a page that loses a name, in a whole Jira cell on SQLite: rc=1 each"
+  ],
+  "not_done": [
+   "The full f=1.0 measurement was not run, as asked.",
+   "The answer check at f=0.1 was not repeated with the new checks. The memory and disk estimates in the module text are still the builder's from f=0.1; the extra work of the new checks is not measured at that size.",
+   "The whole Confluence cell on SQLite at f=0.01 did not finish: my own 400 s limit stopped it during the checks. Jira on PostgreSQL was not run as a whole cell at f=0.01 either. Both pass at the test's small size, and all four controls pass at f=0.01.",
+   "The 29 sabotages of the first version were not all rerun; only the ones on the statement counter and the revert of an add that was there, whose code changed."
+  ]
+ },
+ "recheck1-E9 (acb9ec2201670bbfa)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Several of the new cell checks have no test that they are actually called. If the wiring were removed, the bench's own test file would stay green, although the shipped code does catch these engines today. This applies to the look after a revert, the look at removes, the bitmap_fresh part of a cell, the check against check_many in a cell, and the look after the user:* write and inside fresh().",
+    "evidence": "I ran notes/recheck1-E9/mut.py with one change per run on a copy, on SQLite. I deselected 10 tests: the whole controls run, the free-memory and free-disk floors, and those with 'verdict' in the name. Each of these stayed GREEN with 39 passed: 'reverts are not looked at', removes left out of not_landed, 'fresh is not run by a cell', 'checks not compared in a cell', 'user:* write does not look', 'fresh does not look at its writes'. Four others were RED: only the first tuple of a write is looked at, reverse referee off, statement count summed over runs, exit code ignores the failed checks. READ: the whole-cell test's list of required phases does not contain 'bitmap_fresh'; adding it there would close that one."
+   },
+   {
+    "severity": "minor",
+    "claim": "Two instrument changes also survive. The cold check clock can start after the call. The 'first page of names' verdict can read the best subject instead of the worst.",
+    "evidence": "Same run of mut.py: 'cold check clock starts after the call' and 'worst first page read as best' both GREEN, 39 passed. The second ran without the tests that have 'verdict' in their name. READ: no verdict uses the cold check time, and _full_run() holds only one bitmap_page record, so worst and best are the same there."
+   },
+   {
+    "severity": "minor",
+    "claim": "In --mode controls-bitmap, some broken engines end the run with a traceback instead of a finished list of controls. The run is still red (an uncaught exception, and an assertion_failed record is written first), but the remaining controls do not run, so the output is harder to read.",
+    "evidence": "notes/recheck1-E9/h.out. Removes that leave the subject side: KeyError 'TW0' (Jira, SQLite) and RuntimeError (Confluence, PostgreSQL). Watermark moved but bitmaps untouched: AdmissionRejected on both."
+   },
+   {
+    "severity": "minor",
+    "claim": "All six earlier findings are confirmed closed. No engine I sabotaged got through, either in the controls or in a cell.",
+    "evidence": "My own harness (notes/recheck1-E9/h.py) ran 11 sabotages in both modes on Jira/SQLite at f=0.0005: writes that do nothing but send a statement and return the watermark; a write-behind buffer; removes that leave the subject side (a stale ALLOW); watermark moved without bitmaps; four caches that still send a statement (check, check_many, lookup, reverse); a lookup with one name too many; check_many wrong every 50th answer; check wrong every 97th. All were red in both modes, including the check_true cell the builder had not rerun ('check and check_many disagree'). The four I repeated on Confluence/PostgreSQL were red too, though I did not see the final result lines of the do-nothing writes there. The unsabotaged engine gave rc=0 everywhere. With scale, users and load rewritten to full size, the sabotaged cells I tried (3) give only NOT DECIDED.\nStatement recount at the driver (cnt.py; SQLite trace callback, PostgreSQL log_statement=all): 0 differences for every read and write, e.g. lookup 42/42, page 43/43, check_many 104/104, write 73/73. Builds differ, as documented (22 against 3591). Opening the store on PostgreSQL shows 2 against 3. The lookups beside the writer differ on PostgreSQL only because my log filter also caught the writer child.\nadds_that_were_there reports 2 on Confluence.\nTests: bench file 49 passed on SQLite and 49 on PostgreSQL; the six neighbouring modules 206 passed; handoff_lint clean.\nf=0.01: a whole Confluence cell on SQLite (which the builder had not finished) ran to rc=0 with one warm check round. The controls against SetEngine, including while writes are applied, passed for Confluence/SQLite and Jira/PostgreSQL up to my own 280 s limit."
+   }
+  ],
+  "not_checked": [
+   "The full f=1.0 measurement, and anything at f=0.1. The memory and disk estimates in the module text are the builder's from f=0.1, before the new checks were added.",
+   "The last controls (damaged views, delay per statement) at f=0.01: my 280 s limit stopped both runs after the applied-writes control. They passed at f=0.0005.",
+   "The full-size commands were read, not run. No time in my runs is evidence, because the machine was shared.",
+   "An engine that commits but gives up durability (fsync or synchronous_commit switched off by the engine itself). The cell records the database settings once at the start and does not check them again.",
+   "The 26 sabotages listed in the test's docstring were not rerun one by one; I ran my own instead.",
+   "During my final cleanup command the sandbox reported that a process was killed for lack of memory. None of my processes was left, and my results were already written. I do not know whose process it was, so another agent on this machine may have lost one."
+  ]
+ }
+}

@@ -1,0 +1,34 @@
+..........................................................FFF........... [100%]
+=================================== FAILURES ===================================
+E   AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+    assert (CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) is not None and frozenset())
+     +  where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +    where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd9600c30>.ruleset
+     +  and   frozenset() = CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()).leaf_families
+     +    where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +      where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd9600c30>.ruleset
+/tmp/claude-0/s/625499367457/scratchpad/wtff-ref/tests/test_matrix.py:346: AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+E   AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+    assert (CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) is not None and frozenset())
+     +  where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +    where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd9603820>.ruleset
+     +  and   frozenset() = CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()).leaf_families
+     +    where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +      where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd9603820>.ruleset
+/tmp/claude-0/s/625499367457/scratchpad/wtff-ref/tests/test_matrix.py:346: AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+E   AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+    assert (CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) is not None and frozenset())
+     +  where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +    where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd84997f0>.ruleset
+     +  and   frozenset() = CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()).leaf_families
+     +    where CompiledBooleans(tainted=frozenset({('doc', 'restricted'), ('doc', 'viewer'), ('doc', 'inherited')}), namespace={('doc...leset_rel='parent', leaf=None)]}, strata=[[('doc', 'restricted'), ('doc', 'viewer')], [('doc', 'inherited')]], sccs=()) = RuleSet(7 rules and filters, 3 boolean relations).compiled
+     +      where RuleSet(7 rules and filters, 3 boolean relations) = <test_matrix.GraphBackend object at 0x7fdcd84997f0>.ruleset
+/tmp/claude-0/s/625499367457/scratchpad/wtff-ref/tests/test_matrix.py:346: AssertionError: boolean fixture minted no leaf families -- the BL-2 grid extension is vacuous
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_boolean[0] - AssertionError: bo...
+FAILED tests/test_matrix.py::test_matrix_4way_boolean[1] - AssertionError: bo...
+FAILED tests/test_matrix.py::test_matrix_4way_boolean[2] - AssertionError: bo...
+3 failed, 69 passed in 267.08s (0:04:27)
+
+GLUE {'calls': 925, 'ex': 11421, 'peak_pending': 7, 'peak_read': 24, 'send': 921, 'new': 877, 'chg': 28, 'dead': 398}
+rc 1

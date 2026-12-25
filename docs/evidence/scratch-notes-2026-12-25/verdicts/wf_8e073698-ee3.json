@@ -1,0 +1,50 @@
+{
+ "do-fast (a321379133c7d8645)": {
+  "commit": "c96abc5e177aaba18fbc0396de779b8944da38c8",
+  "summary": "Branch wt/fast, one commit, not pushed. RUN unless marked.\n\n**Built**\n- Each step of a check reads all its objects' rows in one cached, parameterised statement.\n- A page's parent chain comes in one recursive statement. It is only a hint about what to read early; answers still go parent by parent, in the same snapshot.\n- Lists over 50 objects get their own statement.\n- A large rebuild now ANALYZEs all three view tables (was one).\n\n**Full-size worlds, before -> after, median ms (p99)**; shared machine, load 3-5, p99 noisy:\n\n| check | statements | PG, store kept open | PG, opened anew | SQLite, kept open |\n|---|---|---|---|---|\n| Jira | 27 -> 6 | 13.8 (27.5) -> 2.7 (5.9) | 18.6 -> 7.8 | 10.3 -> 1.4 |\n| Confluence L1 | 18 -> 6 | 8.3 (23.9) -> 2.1 (10.5) | 13.5 -> 7.3 | 4.4 -> 1.1 |\n| L8 | 61 -> 8 | 50.6 (91.1) -> 7.8 (21.8) | 32.6 -> 10.2 | 14.0 -> 2.6 |\n| L40 | 262 -> 8 | 110 (275) -> 7.3 (27.8) | 116 -> 13.1 | 56.2 -> 5.1 |\n\n- check_many on PG, Confluence: 10 pages 63.7 -> 13.8, 200 pages 266 -> 193, 500 pages 546 -> 425. Every median improved.\n- Worse: p99 of Jira batches of 200 on SQLite, 96 -> 111, again 98 -> 107.\n- expand (PG), L40: 135 -> 15.4.\n- PG without statistics (1/10 size, L1): 129 -> 62; after a rebuild that ANALYZEs, 2.2.\n- Early stop on the page's restriction: slower in every cell (L8 allow 3.23 -> 4.34), not built.\n\n**Tests**\n- New tests/test_bitmap_one_statement.py: 24 passed on SQLite and PG.\n- All test_bitmap_* modules, roaring_seams, tk318 bitmap modules, tk334_bitmap_bench, matrix, lookup_oracle, hypothesis: green on SQLite. The 13 bitmap modules: green on PG 16. lint_gate, handoff_lint, claim_rot --check: clean.\n- 21 sabotages, all red on SQLite; literal output in the docstring. Three were green at first, so I strengthened the tests.\n- Changed existing tests: test_bitmap_objects (pins 6 -> 3 statements; scan spy; new snapshot-control schedule, since \"block, then grant\" now arrives in one statement) and test_bitmap_read_isolation (expects three ANALYZEs).\n- Collect-only of tests/: 6516; MIN_TESTS_ALL is 6492, left alone.\n\nDoc: docs/roaring-faster-check-2026-12-24.md (78 lines). PostgreSQL stopped, scratch data deleted.",
+  "not_done": [
+   "Full gate (formal/verify.sh phases) and the rest of tests/ were not run; only the modules named in the summary.",
+   "Early stop on a page's own restriction was not built: the prototype was slower in every cell measured.",
+   "Only 9 of the 21 sabotages were also run on PostgreSQL, plus one more (climb in 32-bit numbers) that is red only there and green on SQLite.",
+   "The full-size timing runs compared the two trees' answers with each other, not with the oracle; oracle comparison is on the small random worlds in the tests.",
+   "Not improved: trees where most pages have two parents are still read level by level, plus one wasted statement per read; a level 2 page pays one extra statement for the climb.",
+   "Opening a store anew still costs 3 extra statements, about 5-6 ms on PostgreSQL; not touched.",
+   "A view built by an older version has no statistics on the two row tables until autovacuum or the next rebuild.",
+   "MIN_TESTS_ALL was left at 6492; the new count is 6516."
+  ]
+ },
+ "check-fast (a103a7496c108dc99)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "One sabotage claim in the docstring of tests/test_bitmap_one_statement.py is false on the committed code. It says 'the names of any store -> 2: a: {(u, read): False} != ...'. Dropping the store_id filter from storage.py::_ordinals_statement leaves the whole module green, so the statement 'one mutant at a time ... of 24' and the commit's and author's '21 sabotages, all red' do not hold for that mutant.",
+    "evidence": "RUN on c96abc5: the names-no-store mutant gives 24 passed on SQLite; test_two_stores_in_one_database_do_not_mix alone gives 2 passed on SQLite and 2 passed on PostgreSQL. READ: the author's red result is in notes/do-fast-sab-lite.out (21:23), taken on a 23-test version. That test was later changed so that both stores give the same ordinals, which hides this mutant, and the mutant was not run again. The filter in the shipped code is correct, and the wider suite does guard it: with the mutant, tests/test_bitmap_output.py::test_two_stores_in_one_database_keep_apart and tests/test_bitmap_objects.py::test_operators_over_everyone_except go red (4 failed, 922 passed). Fix: give one shared name a different ordinal in the two stores, then rerun the table."
+   },
+   {
+    "severity": "minor",
+    "claim": "Some other failure counts in the same sabotage table are stale, for the same reason: the table was not redone after the last test was added.",
+    "evidence": "RUN on SQLite, commit version, docstring -> mine: star flag dropped 16 -> 19; no climb 5 -> 6; a statement per relation 5 -> 6; relations level by level 5 -> 6; climb into a bitmap of two 2 -> 3. All of these are still red. The other author mutants I reran are red too, except 'climb in 32-bit numbers', which is green on SQLite as the docstring says."
+   },
+   {
+    "severity": "minor",
+    "claim": "The cap on what one climb returns (_ANCESTORS, the LIMIT in storage.py::_ancestors_statement) is not pinned by any test in the new module. It affects cost only, never an answer.",
+    "evidence": "RUN: the mutant without .limit(...) gives 24 passed on SQLite. The module does run with _ANCESTORS=1, but it checks answers there and never that the cap is applied."
+   }
+  ],
+  "not_checked": [
+   "What I ran, for context. My own differential over random boolean schemas (recursion, stars, exclusions, removals, rebuilds, two stores per database) covered check, check_many, lookup, lookup_reverse and expand. It compared about 550,000 facts with the oracle on SQLite, in four limit settings, and about 184,000 on PostgreSQL, in three. A further 29,500 used cyclic parents inserted past admission (SQLite only). There were no disagreements.",
+   "Every row the merged fetch returned (about 1.87 million object keys) equalled an independent decode of the raw table.",
+   "Writer beside two readers: about 4,760 reads on PostgreSQL and 3,350 on SQLite each matched one log state in their window. Two concurrent rebuilders on PostgreSQL did not deadlock.",
+   "Statement recount over 12,000 random checks, old tree against new: never more than 1 statement worse (37 cases), mean 6.9 -> 3.9. Confluence is 6 statements at level 1 and 8 at levels 2 to 40; Jira averages 6.3.",
+   "Timings redone on full-size PostgreSQL worlds: Jira 12.5 -> 2.7 ms, level 8 26.3 -> 4.4, level 40 107 -> 7.3, 200 pages 262 -> 184. My own batches with mixed relations, 40 to 800 requests, were faster in every median. SQLite was timed only at 1/10 size: every median was faster, but p99 was worse for Jira batches of 500 (106 -> 141) and Confluence batches of 200 (314 -> 345).",
+   "Suites run green: all test_bitmap_* modules, roaring_seams and tk318 bitmap modules on SQLite and PostgreSQL; tk334_bitmap_bench, test_matrix, test_lookup_oracle and test_hypothesis on SQLite. lint_gate, handoff_lint and claim_rot --check are clean. Collect-only count is 6516.",
+   "Not run: the full gate (formal/verify.sh phases) and the rest of tests/.",
+   "Not run: SQLite timings at full size, and SQLite timings with a store opened anew for each check.",
+   "Not run again: the early_stop.py prototype. I read its reported result and accepted 'not built'. No early stop on a page's restriction exists in the shipped code, so that attack applies only to the first-grant stop and the read-ahead, both of which I tested.",
+   "Not run on PostgreSQL: the full sabotage table. Only the store-filter mutant for names was tried there.",
+   "Object wildcards (T:*) as stored objects were not in my own generator. They are covered only by the repo's tests, which passed.",
+   "The PostgreSQL measurement without table statistics was not repeated."
+  ]
+ }
+}

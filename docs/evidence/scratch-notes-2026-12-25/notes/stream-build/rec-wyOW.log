@@ -1,0 +1,24 @@
+=== verify.sh: phase 'records' started 17:52:43; no PASSED run of this phase in the ledger to estimate from ===
+gate lock acquired: /tmp/claude-0/s/625499367457/scratchpad/wtstream/.gate-runs/gate-records.lock (phase records)
+  read-scope guard: armed
+  interpreter: /tmp/claude-0/s/625499367457/scratchpad/v313/bin/python
+  set engine: RoaringSets present (both SetOps legs will really run)
+--- [4e/7] FINAL_REVIEW.md counts pin ---
+  FINAL_REVIEW.md counts: 1297 conf / 6915 tests / 787 audits / 1011 anchors — all match the tree
+  corpus-count prose: 0 stale claim(s) across 6 path globs (live sizes [1, 2, 5, 27, 30, 38])
+--- [4f/7] handoff board lint (scripts/handoff_lint.py) ---
+handoff_lint: clean (15 checks)
+--- [R3] record-reader tests: 3 entr(y/ies), 4 node id(s) ---
+=== [R3] the record-reader tests (scripts/gate_status.py::RECORDS_READERS) ===
+  target: RECORDS_READERS (4 node ids)   (minimum passed: 4)
+....                                                                     [100%]
+4 passed in 1.92s
+  records summary: 4 passed in 1.92s
+=== records phase PASSED (4 passed in 1.92s; floor 4) ===
+--- [R4] context-engine lint: NOT RUN HERE -- no engine env at .context-engine/env
+         (CI runs it in .github/workflows/gate.yml's engine-lint job; locally, build
+          the env per CLAUDE.md § The record engine and re-run this phase) ---
+=== records phase PASSED (readers=4) ===
+
+=== verify.sh: phase 'records' PASSED ===
+    run log: .gate-runs/20261225-175243-records.log   (ledger: .gate-runs/ledger.tsv)

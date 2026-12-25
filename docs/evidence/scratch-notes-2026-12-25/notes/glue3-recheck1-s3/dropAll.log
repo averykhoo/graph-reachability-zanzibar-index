@@ -1,0 +1,22 @@
+DIFFER 5 10 rows  
+DIFFER 5 11 rows  
+REBUILD 5 11
+REBUILD 7 11
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/glue3-recheck1-s3/h.py", line 92, in <module>
+    A.audit(); A.close(); B.close(); eng.dispose()
+    ~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/tests/cascade_world.py", line 111, in audit
+    self.proc.audit_fixpoint()
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 89, in wrapper
+    return call(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_autoflush.py", line 76, in call
+    return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/_interrupt.py", line 165, in run_marked
+    result = fn(*args, **kwargs)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wt-rc1s3/src/zanzibar/graphindex/processor.py", line 2036, in audit_fixpoint
+    raise InvariantViolation(
+        f'I9: reconcile of ({object_type}, {rel}, {obj_name}) was '
+        f'not a fixpoint -- derived state was stale')
+zanzibar.graphindex.invariants.InvariantViolation: I9: reconcile of (item, d0, ib) was not a fixpoint -- derived state was stale

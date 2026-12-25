@@ -1,0 +1,2 @@
+TRI 5010 5090 BAD 0 {'schemas': 68, 'leaf:closure': 517, 'leaf:derived-userset': 100, 'leaf:derived-ttu': 180, 'batch_ref': 16, 'oracle_facts': 225126, 'true_facts': 38971, 'twin_answers': 150570, 'rows': 70608, 'residue_rows': 2871, 'outbox': 11829, 'flags': 3443, 'named_flags': 1879, 'batch_ok': 596, 'audits': 68, 'leaf:derived-computed': 142, 'refused_schema': 12} 
+PREMISES {'named': 1879, 'named>1': 756, 'gone_userset': 6, 'gone_bare': 166, 'gone_userset_dead': 0, 'gone_dead': 5, 'member': 25401, 'member_many_starred': 436, 'member_pairs_differ': 227}

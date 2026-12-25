@@ -1,0 +1,14 @@
+new rc=0 47 passed in 137.21s (0:02:17)
+tests0 rc=0 859 passed in 743.49s (0:12:23)
+tests1 rc=0 851 passed in 534.06s (0:08:54)
+tests2 rc=0 1333 passed, 20 skipped in 1101.36s (0:18:21)
+tests3 rc=0 781 passed in 1549.31s (0:25:49)
+tests4 rc=0 1017 passed in 1218.70s (0:20:18)
+tests5 rc=0 1583 passed in 1350.82s (0:22:30)
+hyp5150 rc=0 69 passed in 383.01s (0:06:23)
+hyp271828 rc=0 69 passed in 683.48s (0:11:23)
+claimrot rc=0   CORRESPONDENCE.md prose numbers: 7 N/M claim(s), 0 uncited and unmarked
+conf0 rc=0 272 passed in 95.39s (0:01:35)
+conf1 rc=0 843 passed in 682.10s (0:11:22)
+conf2 rc=0 176 passed in 239.21s (0:03:59)
+done

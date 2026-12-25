@@ -1,0 +1,1 @@
+['reads', 'rand', '0', '60'] {'equal': 55, 'refused schema UnsupportedByGraphIndex': 5} {'oracle': 3300, 'oracle_yes': 349, 'forward': 5537, 'reverse': 5445, 'checks': 34502, 'yes': 2068, 'pairs': 1382, 'dense': 38, 'runs cut': 2, 'stores over one row': 42}

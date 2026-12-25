@@ -1,0 +1,4 @@
+2 cpu s 443 MB sets 254588 bases 6971 people sets 239613
+4 cpu s 443 MB counted {'nodes': 8025959, 'pairs': 87406978, 'people': 79011781, 'stars': 5186421, 'usersets': 3208776, 'direct': 55799364, 'direct_people': 48036207, 'gt1': 344394}
+4 cpu s 449 MB done
+cf-1.0.json {"pairs_per_person_all": {"min": 31544, "median": 74622, "p90": 118700, "max": 370954}, "pairs_per_person_asked": {"min": 26475, "median": 40562, "p90": 65647, "max": 191835}, "people_per_node page#can_view": {"min": 1, "median": 29, "p90": 1000, "max": 1000, "nobody": 420534, "objects": 600800}, "people_per_node page#can_edit": {"min": 1, "median": 42, "p90": 106, "max": 409, "nobody": 450166, "objects": 600800}, "nodes_by_kind": {"leaf": 1898926, "answers": 1383074, "boolean": 2085999, "plain": 3470334}, "subject_only_nodes": 261602}

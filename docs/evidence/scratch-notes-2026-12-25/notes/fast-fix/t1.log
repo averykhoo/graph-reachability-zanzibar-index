@@ -1,0 +1,43 @@
+...........................F..FFF....F.................................. [ 39%]
+................F....................................................... [ 78%]
+.......................................                                  [100%]
+=================================== FAILURES ===================================
+E   assert (0, 0) == (4, 0)
+      
+      At index 0 diff: 0 != 4
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk349_named_scopes.py:325: assert (0, 0) == (4, 0)
+E   assert (0, 0) == (15, 0)
+      
+      At index 0 diff: 0 != 15
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk349_named_scopes.py:325: assert (0, 0) == (15, 0)
+E   assert (0, 0) == (6, 0)
+      
+      At index 0 diff: 0 != 6
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk349_named_scopes.py:325: assert (0, 0) == (6, 0)
+E   assert (0, 0) == (6, 0)
+      
+      At index 0 diff: 0 != 6
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk349_named_scopes.py:325: assert (0, 0) == (6, 0)
+E   AssertionError: assert {('...', 'user', 'a')} == {('...', 'use... 'user', 'b')}
+      
+      Extra items in the right set:
+      ('...', 'user', 'b')
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk349_named_scopes.py:410: AssertionError: assert {('...', 'user', 'a')} == {('...', 'use... 'user', 'b')}
+E   Failed: DID NOT RAISE AssertionError
+/tmp/claude-0/s/625499367457/scratchpad/wtff-base/tests/test_tk312_scc_cascade.py:644: Failed: DID NOT RAISE AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[drop_one_name_of_a_residue_difference]
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[treat_a_star_change_as_its_exceptions]
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[compare_a_residue_with_the_argument]
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[ignore_the_residue_bumps]
+FAILED tests/test_tk349_named_scopes.py::test_a_recursive_component_hands_named_people_to_its_dependents
+FAILED tests/test_tk312_scc_cascade.py::test_sabotage_group_nesting_without_the_clear_is_caught
+6 failed, 177 passed in 245.60s (0:04:05)
+
+GLUE {'calls': 2934, 'ex': 35944, 'peak_pending': 441, 'peak_read': 34, 'send': 2949, 'new': 12922, 'chg': 2811, 'dead': 1341, 'solves': 189, 'solve_rounds': 218, 'solve_keys': 179, 'cycles': 70}
+rc 1

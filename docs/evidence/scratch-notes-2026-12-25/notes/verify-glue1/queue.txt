@@ -1,0 +1,10 @@
+A rc=0 357 passed in 113.44s (0:01:53)
+C rc=0 150 passed in 34.23s
+B rc=0 895 passed in 1502.07s (0:25:02)
+H0 rc=0 42 passed in 150.55s (0:02:30)
+H1 rc=0 42 passed in 171.46s (0:02:51)
+H2 rc=0 42 passed in 142.40s (0:02:22)
+conf1 rc=0 843 passed in 758.20s (0:12:38)
+conf2 rc=0 176 passed in 234.21s (0:03:54)
+conf3 rc=0 272 passed in 102.06s (0:01:42)
+done

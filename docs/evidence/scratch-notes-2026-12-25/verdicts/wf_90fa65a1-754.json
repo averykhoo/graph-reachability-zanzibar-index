@@ -1,0 +1,213 @@
+{
+ "do-merge (a2c28ff7b26ea6a0a)": {
+  "commit": "fcc499b7f7d5098c70512d1f18d1feea2822c357",
+  "summary": "wt/road, clean, not pushed. Three merge commits (f1845cf, 4ff9586, ad691f5), no textual conflicts. READ: in the merged bitmap.py a build still takes the source lock, then the view's; E7's methods go through the same lag-checked snapshot read; verify() is E6's. No source change beyond the merges.\n\nGaps closed (commit 2c9f5e4, tests only). Each was sabotaged and went red (RUN); outputs are in the docstrings:\n(a) the write looks for a graph index before the lock: 6 red on SQLite and on PostgreSQL. On PostgreSQL the write really goes in beside the index; on SQLite the red is \"database is locked\".\n(b) object star, (c) store_id filter, (d) two group types: 1 red each on both databases.\n(e) BitmapStore.rebuild now runs in the matrix walks (every third step per backend) and in every De Morgan trial. With verify() off, a build losing the object side: 15 red; losing each group's last member: 3 red.\n(f) new test_matrix_star_parents: 1 red. The three existing crossable walks held a star parent in 0 of 42 states.\n\nE6's many-instance tests now also cover lookup_page, both bitmap lookups and grouped rebuilds. Sabotage: page served behind the log 1 red, bitmap lookups 2, cursor generation ignored 1 (both databases); wrong lock order 2 deadlocks (PostgreSQL only, green on SQLite).\n\nFloors (fcc499b): MIN_TESTS_ALL 6287 to 6423, MIN_PG_ALL 903 to 998, MIN_PG_ON_SERVER 741 to 834 (counted by the leg's plugin, in four parts). doc_counts regenerated; --check passes.\n\nRUN, no failures:\n- SQLite: four shared nets 40 + 59 + 42; the bitmap modules 161 + 327 + 194; pins and userdocs 817.\n- PostgreSQL 16: all 25 server-backed modules, 994 passed, 4 skipped (the budget is 4).\n- lint_gate, handoff_lint, claim_rot and doc_counts checks clean.\nAfter the MIN_PG_ON_SERVER edit I re-ran only those checks and test_tk343, test_tk99 and test_claim_rot_gate (83 passed).\n\nPostgreSQL is stopped and its data deleted.",
+  "not_done": [
+   "The full tests/ suite, formal/conformance and the Lean phase were not run; only the modules named in the summary.",
+   "wt/e7's later benchmark commit 384de8e is not merged, as instructed.",
+   "Not pushed, so no GitHub gate run exists for this commit.",
+   "Two minor points from E6's checker are still open, being outside the listed gaps: the order of the probe on opening is untested, and a read-only open of a missing id gives a raw database error."
+  ]
+ },
+ "check-merge (a1477ac2389102a40)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "test_matrix_star_parents does not by itself hold the lookup (subject) side of star parents. With BitmapStore.verify() switched off, a break on that side leaves it green. It goes red only through the verify() audit in post_op.",
+    "evidence": "RUN on SQLite. I edited evaluator.py so a star parent is ignored on the lookup side. With verify off, test_matrix_star_parents stayed green; the only 2 reds were test_the_matrix_backend_reads_the_stored_bitmaps, which my switching verify off causes. With verify on there were 4 reds: test_matrix_star_parents and three tests in test_lookup_oracle. The same break on the check side (objects.py), with verify off, turned test_matrix_star_parents red, as the author says. So the behaviour is guarded in the suite; only the new test's own reach is narrower than 'star parents in the matrix walks' suggests."
+   },
+   {
+    "severity": "minor",
+    "claim": "The merge is clean and the new behaviour held under load (supporting evidence, no defect).",
+    "evidence": "READ: the diff of bitmap.py from 4ff9586 to the merge equals E7's own delta line for line, and the diff from ad691f5 is exactly E6's change. build_bitmap_view takes lock_source, then view.lock(), then reads the log head, also with group_by. lookup_bitmap, lookup_reverse_bitmap and lookup_page all go through the lag-checked _read. verify() keeps E6's watermark < log_head retry. _write looks for a graph index after taking the lock.\n\nRUN: my own multi-process PostgreSQL 16 test had 2 writers, a rebuilder with random group_by, verify() in a loop and 2 readers using check, check_many, lookup, expand, both bitmap lookups, join_allowed and paging. Every answer was compared with the oracle at a log position it could reflect. BitmapStore writers for 90 s: 8731 answers, 0 wrong, 413 rebuilds, 189 verify() passes. Graph Store writers with a follower for 90 s: 6949 answers, 0 wrong, 93 rebuilds, 174 verify() passes. No errors, no false corruption report, no deadlock. Control: with the lag check removed, the same test reported 161 wrong answers.\n\nRUN sabotage, all red: (a) 6 on SQLite and 6 on PostgreSQL; (b), (c), (d) 1 each; (e) 3 in the walks for a lost last member, more for a lost star flag; verify() lag check removed, 3 on each database; build lock order swapped, 2 (deadlock); build without the source lock, 1; page served from a lagging view, 1; ensure_cursor without its re-read, 5; rebuild dropping group_by, 8. Making a page ignore exclusions under covers_all stayed green, which the E7 test file already records as unreachable: the schema compiler refuses that shape.\n\nRUN tests: all 25 PostgreSQL modules, 158 passed, then 836 passed and 4 skipped. On SQLite: matrix, lookup oracle, hypothesis, bitmap store and output, tk122, tk123, tk343, tk99, refused shapes and claim_rot, all green.\n\nRUN counts: 6423 and 998 collected, 25 modules; doc_counts --check, lint_gate and handoff_lint clean. The author's per-module server counts add up to 834."
+   }
+  ],
+  "not_checked": [
+   "The full tests/ suite, formal/conformance and the Lean phase.",
+   "On SQLite I did not run the unmodified test_parity_engine, or on their own the bitmap modules admission, grouping, ha, objects, output_types and read_isolation. Most ran there only inside sabotage runs, and all six ran unmodified on PostgreSQL.",
+   "MIN_PG_ON_SERVER=834 was not recounted with the leg's plugin; I only added up the author's four evidence files.",
+   "The mixed stress test ran on PostgreSQL only, not on SQLite, and with a small set of names (5 users, 9 pages).",
+   "Interrupts (KeyboardInterrupt, lost connections) during a grouped rebuild, beyond the existing tests.",
+   "wt/e7's later benchmark commit 384de8e, which was excluded by instruction."
+  ]
+ },
+ "do-cost (aab9ab64a2f301379)": {
+  "commit": "97989dd6ecb31ad2386a28f8af28c269a591438e",
+  "summary": "docs/roaring-check-cost-2026-12-24.md (99 lines) on wt/cost. No src change.\n\nConstant in store size: yes. The same questions on 41k, 372k and 3.7M tuples, interleaved in one process: Confluence level 8 on PostgreSQL 29.4 / 30.5 / 31.0 ms. Statements, rows and bytes per check are also flat. Cost does grow with page depth: about 6 statements per level plus 12.\n\nOne check at full size, median / p99 ms:\n- PostgreSQL: Jira open 13.8/28.3 (28 statements), Jira team 14.7/19.4 (25). Confluence level 1 9.1/16.2 (18), level 8 31.0/46.7 (61), level 40 142/198 (261).\n- SQLite: Jira 6.8/8.9, team 5.7/6.3. Confluence 4.3/10.0, 18.0/37.5, 106/207.\n- 14 to 171 rows, 1 to 12 KB.\n\nThe 10 ms PostgreSQL threshold is crossed (except root pages), so by the plan's rule shared audiences come next.\n\nAbout two thirds of the time is client Python, largely SQLAlchemy building each statement. A trial (patched only in the evidence script) sends one prepared-text statement per object. Same answers, 2 to 5 times faster on PostgreSQL: Jira 4.3, level 1 3.8, level 8 8.0, level 40 28.6 ms. It still takes one step per level. I recommend it first; no stored data changes. Trap: at 200 scattered pages it is slower (654 vs 366 ms) because PostgreSQL starts parallel workers.\n\nSmall worlds on PostgreSQL, median ms, roaring / trial / graph index / in-memory set engine: Jira 12.0 / 3.4 / 1.7 / 0.10; Confluence levels 1-14 14.9 / 4.2 / 2.3 / 0.14.\n\nNo time effect: the person's group count (1 to 1,000), group size (100 to 10,000), 100,000 users, allow versus deny at equal depth. Three levels of nested groups: small rise (27.3 ms).\n\nPostgreSQL buffers per Jira check grow from 122 to 457 as projects grow, under 0.1 ms per statement; the planner switched to exact reads by 1,000 projects.\n\nTypical Confluence lookup at full size: 0.40 s PostgreSQL, 0.33 s SQLite (limit 0.5 s). Heaviest people: 0.67 and 0.54 s, over it. Jira 0.02 to 0.03 s.\n\n1,200 answers compared with the oracle, 0 wrong. The machine was shared (load 2 to 6), so times run high, p99 most.",
+  "not_done": [
+   "Not measured: a real network (the per-round-trip cost is REASONED), an idle machine, a cold disk, many concurrent readers, relations other than can_view",
+   "Graph index compared only on small worlds (2,200 to 3,500 tuples)",
+   "The merged fetch exists only as a trial in the evidence script; not built in src",
+   "Fetching the whole page ancestor chain in one statement: reasoned about, not tried",
+   "Tests run: only tests/test_handoff_lint_active_plans.py and tests/test_tk344_release_contents.py (37 passed), plus handoff_lint clean; no full suite, since only docs and evidence changed",
+   "Not pushed; no engine or task records written"
+  ]
+ },
+ "check-cost (a91a8570c0e32bf96)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The document never says which caches were warm. Every timing reuses one long-lived BitmapStore, one pooled connection and SQLAlchemy's warm statement cache, with the database pages already in memory. An application that opens a BitmapStore per request pays noticeably more. The phrase 'sent as prepared text' can also be misread as server-side prepared statements, which are not used.",
+    "evidence": "READ: searching the document for warm, cache, pool, prepared or connection finds only 'prepared text'; 'a cold disk' appears under 'Not measured'. check_cost.py warms with 30 questions and sizes.py discards the first 30 iterations; neither fact reaches the document. RUN, my script, median ms for one root-page check on Confluence at 3.68M tuples, PostgreSQL: same store 7.4, a new BitmapStore each time 13.2, a new engine and connection each time 20.3. Jira at 34k tuples, PostgreSQL: 10.5 / 16.1 / 23.6. Confluence at 41k tuples, SQLite: 4.5 / 9.6 / 12.3. So the headline 'Confluence 9 ms on a root page', just under the 10 ms limit, holds only with a reused store. Fix: state the warm conditions, give the cost of a new store, and reword 'prepared text'."
+   },
+   {
+    "severity": "major",
+    "claim": "The document says cost does not grow with store size, but the author's own committed per-size cells show it rising at fixed page depth, and the document does not mention or explain this. The conclusion itself is right; the conflicting data is not disclosed.",
+    "evidence": "READ, cells.jsonl, median ms at 0.01 / 0.1 / 1.0 of full size. SQLite level 8: 18.5 / 17.9 / 28.6; level 14: 31.3 / 26.3 / 46.3, and CPU time rises the same way. PostgreSQL level 8: 39.6 / 26.6 / 46.5; level 1: 10.1 / 8.3 / 15.8. The full-size table instead quotes 31.0 and 9.1 ms from the separate sizes.jsonl run. The author's running note records it: 'f=1 cells ~1.5x CPU of f=.1 on sqlite but in Python expression building, not SQL -> testing with sizes.py'. The document omits this; only the docstring of sizes.py hints at it. RUN: my recount supports the flat conclusion. PostgreSQL level 8 took 28.4 / 23.5 ms (heavy / light user) at 4,900 tuples and 28.5 / 24.9 at 3.68M, with 60 to 62 statements in both. Fix: a sentence or two giving the cell numbers and why the interleaved run is the one to trust."
+   },
+   {
+    "severity": "minor",
+    "claim": "The allow/deny figures are labelled with the wrong store size, and the rows behind them were removed from the committed evidence without saying so.",
+    "evidence": "The growth table is headed '0.01 of full size', but '16.0 and 16.4 ms' at level 4 are the 0.1-size values (allow 16.039, deny 16.402). The matching plain 0.01 cell gives 24.4 allow and 22.1 deny. The raw main.jsonl has 1,178 lines and the committed cells.jsonl 775: the class/* and depth/N/allow|deny rows are gone, although the committed script emits them. The document says of its first four cells that 'nothing else in them differs' and does not mention the removal. The claim itself holds: allow and deny are within about 3 ms of each other in every PostgreSQL cell at level 4."
+   },
+   {
+    "severity": "minor",
+    "claim": "'The same questions' on the three store sizes is inaccurate. They are questions of the same kind and page depth, about different pages.",
+    "evidence": "READ: sizes.py builds the questions separately for each store, sampling from that store's own pages. At 0.01 of full size there are only 2 pages at level 40, so the small-store level-40 timings and their p99 rest on 2 pages; the document does not say this. Full size has 20 such pages, of which 15 were sampled."
+   },
+   {
+    "severity": "minor",
+    "claim": "Cost by the number of groups granted on a page was not tried and is not listed as unmeasured. The effect is modest.",
+    "evidence": "RUN: a root page I added with 300 groups on its viewer list needed 19 statements and 373 rows. It took 14.3 ms on PostgreSQL in the 4,900-tuple store, against about 10 ms for an ordinary root page there. At full size it took 10.8 ms against 10 to 11."
+   },
+   {
+    "severity": "minor",
+    "claim": "Evidence for two statements is not committed: the check against the server's own log, and the profile behind 'about half of the client time builds the statement objects'.",
+    "evidence": "READ: trips.py and prof.py exist only in the scratch notes directory, not under docs/evidence/. The count itself is right: RUN, pg_stat_statements gives 18 statements plus 2 transaction statements for a root page."
+   },
+   {
+    "severity": "minor",
+    "claim": "Confirmed by my own hooks and queries: statements, rows, bytes, answers, check_many and lookups all match the document.",
+    "evidence": "RUN, on a different seed (777), counting with pg_stat_statements on PostgreSQL and sqlite3's trace callback on SQLite. Confluence statements at levels 1 / 4 / 8 / 14 / 40 at 3.68M tuples: 18 / 36.6 / 60.6 / 97.2 / 259, with 16 to 167 rows. SQLite sends one fewer, at 1.1 to 12.1 KB. Jira 25 to 26 statements, team 25. Heavy users (7 to 8 groups) and light users (1 group) cost the same number of statements. 218 answers equalled the set engine, 84 of them also the oracle: 0 wrong. The trial gave the same answers as the shipped form in the check_many batches and on 60 single checks. check_many at full size for 10 / 50 / 200 pages: 81 / 117 / 269 ms shipped, 23 / 60 / 392 ms trial, so the 200-page trap is real. Typical Confluence lookup 0.26 to 0.40 s, heavy people 0.39 to 0.59 s."
+   }
+  ],
+  "not_checked": [
+   "Full-size timings on SQLite, and Jira at full size on either database (my Jira runs stopped at 311,000 tuples)",
+   "Jira team answers against the set engine or oracle in my run (the comparison was skipped at that size)",
+   "The graph index timings beside the roaring engine: read from the author's cells, not re-run",
+   "The planner experiment (buffers from 122 to 457, exact reads from 1,000 projects) and the parallel-worker explanation: read, not re-run",
+   "Bytes per check on PostgreSQL: recounted on SQLite only",
+   "The runs with 100,000 users, nested groups and 10,000-member groups: read, not re-run",
+   "The two-thirds client Python share and the profile: compared with the author's own cells only",
+   "The author's committed scripts were not run end to end; I used their loader, engine and trial-form functions from my own script",
+   "Repository tests and lint were not run"
+  ]
+ },
+ "fix1-cost (a887e48f8634d6b79)": {
+  "commit": "6fab9891de604b5ec6e5130ce53b083af50aaef9",
+  "summary": "All six defects were valid and are fixed; the seventh item only confirmed numbers. The document is 96 lines. No src/ or tests/ change, no tests run. New: conditions.py and conditions.jsonl. 250 answers per database equalled the set engine.\n\nMain conclusions stand: warm PostgreSQL medians are Jira 14 ms, Confluence 9 ms at the root, 31 ms at level 8, 142 ms at level 40. Cost is flat in store size and grows with page depth.\n\n1. **Warm state (RUN, full size, PostgreSQL, median ms).** Store kept / opened per check / new engine and connection too:\n   - Jira: 13.8 / 19.8 / 27.9\n   - Confluence root: 8.7 / 14.6 / 27.6\n   - Confluence level 8: 27.2 / 33.3 / 47.4\n   - The trial form (one statement per page or issue) with a store opened per check: 10.7, 9.6 and 12.7, so its gain depends on keeping a store open. About 87% of an opening is compiling the schema (SQLite). \"Prepared text\" is reworded.\n2. **Cells that rise with size.** Numbers now quoted. My reading is machine noise (REASONED): equal statements, one small SQLite world took 18.5 and 13.3 ms in two cells, and a separate PostgreSQL run came out reversed (31.9 small, 27.2 full). The author's suspicion about generator memory is wrong (RUN: 13.8 ms with it, 13.9 without).\n3. **Allow and deny.** Level 4 at all three sizes: 24.4/22.1, 16.0/16.4, 29.0/26.0. cells.jsonl again holds all 1,178 lines.\n4. **\"The same questions\"** now reads \"same kind and page level\". Level 40 rests on 2, 6 and 15 pages.\n5. **Groups on a page's viewer list (RUN).** 1, 10, 100, 300 and 1,000 groups took 8.3, 8.5, 10.0, 15.0 and 18.9 ms on PostgreSQL, the same at both store sizes.\n6. **Uncommitted evidence.** The database's own statement count is now in conditions.py and agrees. The \"about half builds statements\" claim was wrong, because the profiler inflated it: clocks give 26% on PostgreSQL and 41% on SQLite at level 8, with the rest of SQLAlchemy another 26% and 36%.\n\nPostgreSQL is stopped and its data deleted.",
+  "not_done": [
+   "Not measured, and listed so in the document: cold disk, real network, idle machine, many readers at once, the graph index at larger sizes, relations other than can_view",
+   "The cause of the rising per-size cells is reasoned from the evidence, not proven; those cells were not re-run",
+   "trips.py and prof.py were not committed; conditions.py replaces both",
+   "The Jira PostgreSQL lines in conditions.jsonl come from a run just before a small script edit (hub users' site membership and a WORLD argument) that does not affect Jira"
+  ]
+ },
+ "recheck1-cost (aca582469040a2529)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Confirmation, no defect: statements, rows, bytes and answers match the document on my own hook, my own SQL-picked questions and a different world seed (31337).",
+    "evidence": "RUN on PostgreSQL. I captured every SELECT with before_cursor_execute and replayed it on a raw cursor to count rows and bytes. Confluence at 40,958 / 372,596 / 3,675,523 tuples, statements at levels 1 / 4 / 8 / 14 / 40: 17 / 35.3-35.5 / 60.0-60.4 / 97.4-97.8 / 259.5-261. The document's 18 / 36 / 61 / 98 / 261 is about one higher because my count takes only SELECTs, which leaves out its one isolation-level statement. Rows 16 to 177, 1.2 to 12.7 KB. Jira open: 25 SELECTs, 26 rows, 2.0 to 2.1 KB (the document's 28 is a mix that includes tickets with security levels). Jira team: 24 SELECTs, 14 rows, 0.9 KB. Compared with tests/oracle.py on the raw tuples each object can reach: 764 PostgreSQL answers, 299 of them allow, 0 wrong; 240 SQLite answers, 0 wrong. The trial form gave the same answers on all of them. READ: conditions.jsonl records 250 questions per database against the set engine, 0 wrong."
+   },
+   {
+    "severity": "minor",
+    "claim": "Confirmation: the statement that cost does not grow with store size follows from the measurements, and it also holds for Jira team, which the author did not run interleaved.",
+    "evidence": "RUN, PostgreSQL, sizes asked in turn in one process, median ms small / middle / full. Confluence level 1: 8.0 / 8.0 / 8.3; level 4: 15.7 / 15.7 / 15.9; level 8: 26.3 / 26.1 / 27.0; level 14: 41.4 / 41.5 / 41.9; level 40: 111.9 / 112.4 / 113.6. Jira open 11.7 / 12.5 (two sizes). Jira team 10.7 / 10.8 / 11.0. People in 7 to 8 groups and people in 1 group sent the same statements. Deep pages were really sampled: 12 of the 20 level-40 pages at full size."
+   },
+   {
+    "severity": "minor",
+    "claim": "Earlier major finding on undeclared caches is closed.",
+    "evidence": "READ: the Answer says the times are the best case with one store kept open. A 'What was warm' paragraph names the store, the connection pool, the statement cache and the pages in memory. The phrase about prepared text now says it is not a server-side prepared statement. RUN, full size, PostgreSQL, kept / store per check / engine per check in ms: Confluence level 1 8.3 / 14.1 / 24.8, level 8 26.4 / 32.6 / 44.2, Jira open 12.4 / 17.9 / 27.4. The document gives 8.7 / 14.6 / 27.6, 27.2 / 33.3 / 47.4 and 13.8 / 19.8 / 27.9."
+   },
+   {
+    "severity": "minor",
+    "claim": "Earlier major finding on per-size cells that rise is closed.",
+    "evidence": "READ: the paragraph 'Cells that rise with size' quotes the conflicting numbers and they match cells.jsonl (39.6 / 26.6 / 46.5 and 18.5 / 17.9 / 28.6). It labels the machine-noise explanation REASONED. My interleaved runs above support that explanation."
+   },
+   {
+    "severity": "minor",
+    "claim": "The other earlier findings are closed.",
+    "evidence": "READ: cells.jsonl has 1,178 lines again. Level 4 allow / deny is given at all three sizes and matches the cells (24.4/22.1, 16.0/16.4, 29.0/26.0). 'The same questions' now reads 'same kind and page level', with 2, 6 and 15 pages stated for level 40. Groups on a page's viewer list are measured, and the numbers match conditions.jsonl. The database's own statement count is committed in conditions.py. The profiler's 'about half' is replaced by clock readings that match the split lines. No file under src/ or tests/ changed since fcc499b; the document is 96 lines."
+   },
+   {
+    "severity": "minor",
+    "claim": "The paragraph on rising cells explains only Confluence level 8. The Jira cells also differ by size and are not mentioned, and the small real rise for Jira open is not quoted. This does not affect the conclusion.",
+    "evidence": "READ, cells.jsonl, PostgreSQL medians: Jira team 10.9 / 11.1 / 14.7 ms, with the full-size cell run at the lowest load of the three (1.87). Jira open in sizes.jsonl: 12.4 / 12.7 / 13.8 ms. RUN: interleaved, team is flat at 10.7 / 10.8 / 11.0, so its 14.7 in the table is high by about 3 ms. Jira open rises about 0.8 ms, or 7%, over 90 times the tuples, which fits the planner effect the document describes."
+   },
+   {
+    "severity": "minor",
+    "claim": "The SQLite times for deep pages in the main table look about twice as high as a quieter run gives.",
+    "evidence": "The table says 106 ms at level 40 and 14.2 ms at level 4. RUN on SQLite: 54.5 ms at level 40 (small store) and 8.1 ms at level 4. The author's own conditions.jsonl gives 8.4 ms at level 4 at full size. The document warns that the machine was shared and that times are high. The PostgreSQL figures, which the decision uses, are not affected in this way."
+   },
+   {
+    "severity": "minor",
+    "claim": "The document does not say that the number of people (1,000) and groups stays the same at all three Confluence and Jira open sizes, so 'size of the store' there means pages, issues and spaces or projects.",
+    "evidence": "READ: the seed lines in cells.jsonl show users=1000 at every size. RUN: 60 distinct groups at 0.01, 0.1 and 1.0. The document measures people and group size separately, and adding 1,000 groups to a store left ordinary root pages at 8.2 to 8.4 ms, so the conclusion stands. One sentence would make it explicit."
+   }
+  ],
+  "not_checked": [
+   "Timing on SQLite at 0.1 and 1.0 of full size; I ran SQLite only at 0.001 and 0.01",
+   "check_many and lookup times were not re-run; I compared the document with the committed cells, and the earlier check had already re-run them",
+   "The graph index and set engine side-by-side times: compared with the committed cells only",
+   "The size of groups, groups inside groups, 100,000 people, and the groups-on-a-page series were compared with the committed results, not re-run",
+   "The clock split inside a check (26% / 41%) and the 87% share of an opening: compared with conditions.jsonl, not re-measured",
+   "A cold disk, a real network, an idle machine and many readers at once, which the document also lists as not measured",
+   "The planner paragraph was only skimmed against planner.jsonl"
+  ]
+ },
+ "do-outbox (a864909e097b7e868)": {
+  "commit": "d75ef66d8a3c5822c515346143a5bda11a976d3f",
+  "summary": "Safe to drop; done. A bulk build now writes ONE outbox row (action SNAPSHOT) instead of one ADDED row per pair.\n\nWho needs the rows (READ): nobody in the package. The cascade takes its watermark under the store lock; the paranoia verifier starts at the last commit; id maps and bitmap lookups never read the outbox. Only an outside copy following drain_deltas/outbox_rows could, and it was already wrong across rebuild_index: no REMOVED for discarded pairs, so a revoked pair stayed (stale ALLOW).\n\nBehaviour now:\n- outbox_rows/drain_deltas raise the new public SnapshotRequired when a build lies above the cursor; the message says how to take a snapshot.\n- A rebuild to an empty index, and an incremental rebuild, write the row too.\n- prune_outbox keeps the newest such row plus the head.\n- The full-tier verifier checks every pair across a build. Side effect: a guard raised from residue to full after a rebuild no longer refuses a healthy commit.\n- run_cascade(0) on a bulk-built store is refused and points to backfill(); it used to re-derive.\n\nSize (RUN, 182,030 pairs, table + indexes):\n- One build, rows 182,030 -> 1: PostgreSQL 26,673,152 -> 49,152 bytes; SQLite 15,638,528 -> 8,192.\n- Plus a rebuild, rows 364,060 -> 2: PostgreSQL 53,264,384 -> 49,152; SQLite 31,485,952 -> 8,192.\n\nTests (RUN):\n- New tests/test_outbox_snapshot.py: 19 passed on each database.\n- SQLite, 89 related modules: 2913 passed, 47 skipped, 1 failed. The failure was my new test calling check_invariants without schema_info; fixed, that module and mine re-run: 23 passed.\n- PostgreSQL leg, 26 modules: 1013 passed, 4 skipped.\n- Conformance bulk-remove: 30 passed. mypy and ruff clean.\n\nSabotages: ten, output in the docstring. Nine were red at once; the tenth (reader checks only the first row) was GREEN, so I added a test; now 2 failed, 17 passed.\n\nThe identity gate still compares nodes, edges and residues exactly; the incremental outbox is compared with the bulk-built pairs.\n\nCORRESPONDENCE.md updated, no Lean change; 4 content pins regenerated (588/588 match), 948 anchors resolve.\n\nLimits (REASONED): raw SQL readers are not refused, they must stop at a SNAPSHOT row (documented). Rebuilds by older versions left no such row.",
+  "not_done": [
+   "27 tests in formal/conformance/test_conformance_bulk_state.py were skipped: the Lean binary zcli is not built here",
+   "CHANGELOG.md not edited (forbidden); it needs an entry for SnapshotRequired, the SNAPSHOT row, and run_cascade(0) refused on a bulk-built store",
+   "Test-count floors and the generated counts block in formal/FINAL_REVIEW.md not updated: tests/ gains 19 tests",
+   "The 46.7 MB beside 35.8 MB workload from the task was not re-run; my before/after sizes are from a smaller synthetic world",
+   "tests/test_hypothesis.py, the full gate and the Lean phase were not run",
+   "Ordinary writes still add one outbox row per changed pair (TK-238), out of scope"
+  ]
+ },
+ "check-outbox (ac7fdbef02772ba17)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "An incremental rebuild writes no SNAPSHOT row if the store's outbox is empty, so a copy with an older cursor silently keeps a revoked pair (stale ALLOW). I could only reach this by emptying zanzibar_delta_outbox with raw SQL, which the docs already call unsafe; prune_outbox always keeps the head row. Writing the marker on every rebuild would close it.",
+    "evidence": "RUN (SQLite): took a copy, removed user:u0 at the source with sync=False, ran 'delete from zanzibar_delta_outbox', then rebuild_index(bulk=False). Output: 'emptied outbox + incremental rebuild: caught silently = True pairs equal False'. Cause: src/zanzibar/store/build.py::_materialise, 'if not bulk and outbox_watermark(session, index_store_id)'. Bulk rebuilds always write the marker (READ)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Running old and new versions on one database is not documented. The old drain_deltas returns the new row as an ordinary delta (0, 0, 'SNAPSHOT') and does not refuse. An old process with full paranoia refuses every commit on a store that holds such a row (fails closed). The old prune_outbox can also delete the marker. The release notes should say to upgrade every process, outbox followers included, before the next build or rebuild.",
+    "evidence": "RUN with the parent commit's src on a database rebuilt by the new code: 'old drain [... PermissionDelta(store_id='a', subject_id=0, object_id=0, action='SNAPSHOT')]' and 'old full: InvariantViolation store='a' [pre-commit] I10: malformed outbox action 'SNAPSHOT' (row 2)'. The prune point is REASONED from the old prune_outbox, which keeps only the head row."
+   },
+   {
+    "severity": "minor",
+    "claim": "A rebuild done by the old version leaves no marker, so after the upgrade a copy whose cursor is older than that rebuild is still not refused and can keep revoked pairs. The author discloses this in docs/spec-deviations.md, but the user docs do not mention it. The release notes should tell anyone who follows the outbox to take a new copy once after upgrading.",
+    "evidence": "RUN: my replica test on the parent commit's src failed 10 of 10 seeds with STALE pairs and none missing, so the old streams really are wrong across rebuilds. The new code can only recognise SNAPSHOT rows (READ, src/zanzibar/graphindex/outbox.py::outbox_rows). Userdocs statement: READ of the diff."
+   },
+   {
+    "severity": "minor",
+    "claim": "No blocking or major defect found. In every case I ran, a replica either equalled the index or got SnapshotRequired, and its group membership matched the oracle.",
+    "evidence": "RUN, own replica fuzz: two stores in one database; bulk and incremental rebuilds; copies taken before, during and after a rebuild, and split across its commit; prunes to the lowest live cursor; rebuilds interrupted by an exception. SQLite 120 seeds, 0 bad (1817 rebuilds, 1358 refusals, 396 prunes that deleted rows, 416 interrupted, 8628 oracle comparisons). PostgreSQL 40 seeds, 0 bad (497 rebuilds, 367 refusals). Store built and written by the old version, then upgraded: SQLite 50 seeds and PostgreSQL 20 seeds, 0 bad. In that test I re-took copies after each old-version rebuild, because of the finding above.\nRUN, kill -9 after the uncommitted marker, for rebuild and fresh build, bulk and incremental: no false refusal and no lost delta on either database. On SQLite the ids were recycled (killed at 79, next heads 56 and 57).\nRUN, one writer/rebuilder, two followers and a pruner in threads, 13 rebuilds: no errors, copies equal, on both databases."
+   },
+   {
+    "severity": "minor",
+    "claim": "The author's tests, a sample of the sabotages and the size claim hold up.",
+    "evidence": "RUN, SQLite: 264 passed (the new file, bulk build, tk79, tk339, tk342, tk123 and matching doc/claim modules), then 2175 passed (the other modules that touch the outbox or builds, plus test_matrix), then 23 passed from the later part of test_hypothesis.py. PostgreSQL: 108 passed, 1 skipped (new file, HA, multi-instance, and any tk344/tk121 modules).\nRUN, sabotages on a copy (base 19 passed): S1 10 failed, S10 2 failed, S5 1 failed, S4 4 failed. S1 and S4 differ from the docstring's 8 and 3 because two tests were added later, as the docstring says.\nRUN, SQLite size with 15,450 pairs: one build 15450 rows / 995,328 bytes -> 1 row / 8,192 bytes; after a second build 30900 rows / 1,994,752 bytes -> 2 rows / 8,192 bytes.\nRUN: 948 of 948 anchors resolve, 588 of 588 content pins match."
+   }
+  ],
+  "not_checked": [
+   "The original 46.7 MB beside 35.8 MB workload, and PostgreSQL sizes: I measured only a small SQLite world",
+   "The full PostgreSQL leg: my first wider run hit its time limit with no result, so I re-ran only a handful of modules there",
+   "The first 19 tests of tests/test_hypothesis.py, the full gate, the Lean phase and the conformance suite",
+   "The author's sabotages S2, S3, S6, S7, S8 and S9 were not repeated",
+   "mypy and ruff were not re-run",
+   "The generated counts block in formal/FINAL_REVIEW.md was not regenerated by the author; I did not run the records phase that checks it",
+   "Old-version stores with object wildcards, wildcard usersets or recursive boolean schemas: my replica test used one schema with nested groups and one 'but not'"
+  ]
+ }
+}

@@ -1,0 +1,200 @@
+{
+ "build:S1 (a37250226c404a2c5)": {
+  "commit": "a30698e87cd56a6157718abf394375789c8b0232",
+  "summary": "S1 is committed on wt/s1. New test module: 100 passed on SQLite (WAL and rollback journal), 67 passed on PostgreSQL 16. With the modules that scan src/zanzibar: 1108 passed. lint_gate and handoff_lint clean.\n\n**API**\n- `resolve_lookup(names, source, codec, covers_all=, excluded=, ...)` builds a `BitmapLookup`. Source is `LibraryIds(connection, IdMapTable(entities, generations), store_id=, entity_type=)` or `BitmapIds(space, resolve)`.\n- `join_allowed(name_column, result, dialect)`: the result carries its own map table and generation.\n- `allowed_ids_clause(column, result, dialect)`. Each form refuses the other kind of ids.\n- Backends pass their SetOps as `codec`. Generations must be random.\n\n**Traps found and closed**\n- A case-insensitive column collation gave 't-1' the grant on 'T-1' (both databases).\n- An unqualified column could allow every row, so it is refused.\n- Integer columns are refused by the name join.\n\n**Callback not built** (SQLite 3.55 file database, 1M keys, WAL, 3 interleaved repeats, load 0.9-1.7, shared machine), 240k ids:\n\n| query | from the ids | walking rows, plain SQL | callback |\n|---|---|---|---|\n| newest 50 | 880-1275 ms | 43-74 ms | under 1 ms |\n| 100-row app filter | 824-1131 ms | 44-74 ms | 1 ms |\n| newest 50, only oldest rows allowed | 983-1144 ms | 1268-1565 ms | 912-1067 ms |\n\nThe callback saves at most about 75 ms where row-walking helps. So there are two plain SQL forms: from the ids up to 20,000, walking rows above; `start_from` overrides. Rollback-journal mode gave the same order. The full table is a comment in bitmap_sql.py.",
+  "test_count": 100,
+  "sabotages": [
+   "S1 generation condition dropped: 8 failed, 92 passed; assert {'T-1', 'T-2'} == set()",
+   "S2 type condition dropped: 16 failed, 80 passed, 4 deselected (40,000-row test left out, quadratic under this edit)",
+   "S3 store_id condition dropped: 16 failed, 80 passed, 4 deselected (same test left out)",
+   "S4 excluded compared on a NULL-able ordinal: 5 failed, 95 passed; T-9 missing from the shown rows",
+   "S5 no explicit collation: 2 failed, 98 passed; assert ['T-1', 't-1'] == ['T-1']; red on PostgreSQL too",
+   "S6 IS NOT NULL dropped: 16 failed, 84 passed",
+   "S7 unqualified column accepted: 4 failed, 96 passed; DID NOT RAISE ValueError",
+   "S8 column type not checked: 3 failed, 97 passed; DID NOT RAISE TypeError",
+   "S9 one bound parameter per id: 4 failed, 96 passed; sqlite3.OperationalError: too many SQL variables (SQLite code, green on PostgreSQL)",
+   "S10 type written into the SQL text: 20 failed, 80 passed",
+   "S11 library ordinals accepted by the integer clause: 1 failed, 99 passed",
+   "S12 covers_all ignored: 20 failed, 80 passed",
+   "S13 ids as a 4-byte array: PostgreSQL 2 failed, 65 passed; green on SQLite, as expected",
+   "S14 excluded name without an id only listed: 4 failed, 96 passed; DID NOT RAISE ValueError",
+   "S15 two names on one id accepted: 2 failed, 98 passed",
+   "S16 generation read by its own statement: 2 failed, 98 passed; assert 2 == 1",
+   "S17 whole list to the resolver: 1 failed, 99 passed; [25, 25, 25] == [10, 10, 5]",
+   "S18 SetOps imported at module top: 1 failed, 99 passed",
+   "S19 True taken as id 1: 1 failed, 99 passed; DID NOT RAISE TypeError"
+  ],
+  "not_done": [
+   "No new exception classes: refusals are ValueError or TypeError, because a public exception must be exported from src/zanzibar/__init__.py, which stage G1 owns",
+   "BmStore.generation is still a counter; it must become random (E1) before a result from this map is safe across databases or a restored store",
+   "The plan document was not edited. Suggested correction: 'S1 measured the callback form; row-walking plain SQL is enough, no callback is built; join_allowed takes a dialect argument and picks the plan at 20,000 ids'",
+   "Dialect branching sits in bitmap_lookup.py and bitmap_sql.py, not in graphindex/core.py as CLAUDE.md asks, since neither module may import a backend",
+   "No PostgreSQL timing recorded as evidence; query plans were only looked at (joins, nothing quadratic, 300,000 rows)",
+   "Not run: the full suite, verify.sh pg as a phase, and the scanning modules test_tk321, test_userdocs_examples, test_tk347 and test_tk116",
+   "The floors in formal/verify.sh are unchanged: tests/ grew by 100 on SQLite, the pg leg by 67"
+  ]
+ },
+ "verify:S1 (a6753401fbac0eb10)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "On PostgreSQL, join_allowed with a very large answer becomes quadratic as soon as the caller combines it with OR (for example `allowed OR ticket.is_public`). The query effectively hangs. This contradicts the module docstring's 'PostgreSQL plans by itself' and the builder's 'nothing quadratic'; the builder's plan check did not report an OR query.",
+    "evidence": "PostgreSQL 16, default work_mem 4MB, 300,000 map rows and 300,000 app rows, ANALYZE run. This is a shared machine, so read the numbers as orders of magnitude only.\n- Query: `select count(*) from app where join_allowed(key, result) OR pub`.\n- 24,000 ids: 0.68 s. 240,000 ids: cancelled at a 60 s statement_timeout. The same happens for covers_all with 240,000 excluded.\n- 240,000 ids over only 200 / 1,000 / 2,000 app rows: 2.1 / 8.6 / 19.4 s, about 9 ms per row, so about 45 minutes for the whole table.\n- EXPLAIN shows a correlated SubPlan run for each row: `Hash Join ... -> Function Scan on unnest anon_1 (rows=240000)`.\n- Without the OR, 240,000 ids take about 1.1 s. With 100,000 ids or fewer the OR form was fast.\n- Writing the membership as `ordinal = ANY(:array)` inside the EXISTS (the form E-plan D12 names) gives the right 240,000 rows over all 300,000 app rows in 2.0 s with the same OR.\n- allowed_ids_clause with OR is fine at 240,000 ids (about 1 s), and SQLite is fine (about 0.6 s).\nCause: src/zanzibar/bitmap_sql.py::join_allowed, PostgreSQL branch, `entity.c.ordinal == value` over unnest. No test covers OR with a large answer."
+   },
+   {
+    "severity": "major",
+    "claim": "The documented contract for the owner of a map table is incomplete, and following it as written can show a refused row. IdMapTable says the owner must keep two things true: an ordinal never goes to a second name, and a generation is never used twice. It does not say that a name must keep its row and its ordinal within a generation. If the row is deleted, or the name gets a new ordinal, an excluded name is shown under covers_all.",
+    "evidence": "RUN on SQLite and PostgreSQL, with both start_from values:\n- Result: covers_all, excluded = K-1 and K-2. Shown before: K-0, K-3.\n- After `DELETE` of K-1's map row in the same generation: K-0, K-1, K-3.\n- After inserting K-1 again with a fresh, never-used ordinal, still the same generation: K-0, K-1, K-3.\nBoth stated rules hold throughout, and the generation check passes. BmEntity is safe because it never deletes a row. Stage G1, however, writes a new map table against this contract, and the build plan's wording ('never reused within a generation') has the same gap. Fix: add to src/zanzibar/bitmap_lookup.py::IdMapTable that within one generation a name's row is never deleted and never changes its ordinal, and tell G1."
+   },
+   {
+    "severity": "minor",
+    "claim": "join_allowed's column type check can be bypassed with type_coerce on SQLite, which brings back the '007' = 7 numeric match that the check exists to prevent.",
+    "evidence": "SQLite: `join_allowed(type_coerce(app.id, String), result for '007')` returned row id 7. On PostgreSQL the same call raises ProgrammingError. The caller has to write type_coerce instead of the recommended cast; cast itself is correct."
+   },
+   {
+    "severity": "minor",
+    "claim": "The commit message contains a model name, which the task rules forbid. It also has no `Session:` trailer, which the framework contract asks for.",
+    "evidence": "`git show a30698e`: the trailers are `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>` and Claude-Session only. The session's attribution instruction asks for that Co-Authored-By line and earlier commits on the branch carry it, so the coordinator should decide which rule applies. No model name was seen in the three files."
+   }
+  ],
+  "not_checked": [
+   "The C1 questions in the task (closure counts, controls, verdict against thresholds): this commit contains only S1, so there was nothing to check.",
+   "What passed. My own harness compared rows with a plain Python filter: random maps over 3 stores and 2 types, both SetOps, covers_all, excluded, unmapped, stale generation, NULL, unknown, empty-string and '*' keys, and ordinals up to 2^32-1. It used 13 statement shapes (where, alias, JOIN ON, outer join, subquery, CTE, select list, NOT, OR, ORM, nested EXISTS, HAVING, order and limit). SQLite WAL and rollback journal: 7,676 comparisons each, 0 wrong. PostgreSQL 16: 5,126 comparisons, 0 wrong.",
+   "What passed, continued. The builder's tests: 100 passed on SQLite, 67 on PostgreSQL. lint_gate and handoff_lint clean. citext and CHAR(n) columns gave correct rows on PostgreSQL. 24,000 and 240,000 ids gave correct counts everywhere except the OR query that timed out.",
+   "Sabotages I ran: 8 edits, all red in the builder's tests (run without the 40,000-row test): generation dropped, type dropped, covers_all ignored, generation guard for any store, excluded name without an id not refused, NULL check dropped, no collation, excluded dropped in from_ids. Six were also red in my harness. Mine cannot see the any-store guard (its generations are random) or the missing collation (it has no loose-collation column).",
+   "The callback, rows, ids and bit-string timing table was not re-measured. The machine had load above 4 and no timing was to be recorded as evidence. I only saw that the shipped SQLite forms were fast at 240,000 ids over 300,000 rows.",
+   "The builder's sabotages S3, S8 to S11 and S13 to S19 were not repeated one by one (S14 overlaps with mine).",
+   "Not run: the full suite, verify.sh phases, the other modules that scan src/zanzibar, other PostgreSQL drivers (psycopg 3, asyncpg), and a PostgreSQL database with a non-default ICU collation."
+  ]
+ },
+ "fix:S1 (a9995f0323f127672)": {
+  "commit": "ca74caf04328406672e5cc5635a6f59c3c3a3956",
+  "test_count": 119,
+  "summary": "Three findings confirmed and fixed; the fourth is a rule conflict, left to you.\n\n1. OR on PostgreSQL: reproduced (240,000 ids, 15 s timeout). The suggested `= ANY(bigint[])` is not enough: on an INTEGER ordinal column it still timed out, because PostgreSQL hashes the array only when both sides have the same type. `allowed_ids_clause` had the same fault at 1,000,000 ids. Both forms now send `= ANY(array)` in the column's declared type, or bigint[] if an id does not fit. Through `join_allowed`, 300,000 rows and 240,000 ids with OR: 1.54 to 2.05 s (one run, busy machine). The docstring says a bigint column must be declared BigInteger to stay fast.\n2. Map contract: reproduced through `join_allowed` on PostgreSQL. With T-1 and T-2 excluded, deleting T-1's row changed ['T-0','T-3'] to ['T-0','T-1','T-3']. IdMapTable now says that a name keeps its row and its ordinal within a generation.\n3. `type_coerce` from another type is refused in both forms.\n4. Commit message: no change. The task and the session both require the Co-Authored-By line, which names a model, so I used the two required lines.\n\nResults:\n- tests/test_bitmap_output_types.py: 119 passed on SQLite, 80 passed on PostgreSQL 16.\n- scripts/lint_gate.py and scripts/handoff_lint.py: exit 0.\n- PostgreSQL server stopped, its data deleted.\n\nText for the build plan and G1: \"Within one generation a name's map row is never deleted and never changes its ordinal, an ordinal is never reused, and a generation number is never used twice; dropping rows needs a new generation in the same transaction.\"",
+  "sabotages": [
+   "S20 PostgreSQL join compares with unnest: PostgreSQL 2 failed, 78 passed, 'QueryCanceled) canceling statement due to statement timeout'; SQLite 119 passed (does not use that code). It stayed green until the test ran ANALYZE.",
+   "S21 PostgreSQL integer clause compares with unnest: PostgreSQL 4 failed, 76 passed, same timeout; SQLite 119 passed (does not use that code)",
+   "S22 array always bigint[]: SQLite 1 failed, 118 passed; PostgreSQL 3 failed, 77 passed (two timeouts, one \"assert ('AS INTEGER[])' in ...\")",
+   "S23 array always integer[] (replaces S13): SQLite 4 failed, 115 passed; PostgreSQL 6 failed, 74 passed ('NumericValueOutOfRange) integer out of range', \"assert ('AS BIGINT[])' in ...\")",
+   "S24 integer[] for a bigint column when the ids fit: SQLite 3 failed, 116 passed; PostgreSQL 3 failed, 77 passed. It stayed green until the array-type test was added.",
+   "S25 type_coerce accepted: SQLite 3 failed, 116 passed; PostgreSQL 3 failed, 77 passed, 'DID NOT RAISE TypeError'"
+  ],
+  "not_done": [
+   "docs/roaring-build-plan-2026-12-23.md still has the incomplete wording ('never reused within a generation'); this stage does not own that file. The replacement text is in the summary and must also reach stage G1.",
+   "Nothing tests the map contract: a query cannot detect a deleted or renumbered row, so G1 needs its own test that its map table keeps both.",
+   "The Co-Authored-By line names a model and there is no Session: trailer (no session key was given). The coordinator should decide which rule wins; a30698e was not rewritten.",
+   "The docstring's note that PostgreSQL 14 searches excluded ids one by one in allowed_ids_clause, unlike 15 and later, is reasoned, not run; only PostgreSQL 16 was available.",
+   "Sabotages S1 to S12 and S14 to S19 were not run again; their recorded counts are from the first commit."
+  ]
+ },
+ "recheck:S1 (aa842ef9b507b3562)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "On PostgreSQL, 'newest 50' through join_allowed can still become quadratic when the map and app tables have never been analyzed, for example right after a bulk load. The docstring says PostgreSQL 'picks the plan by itself' and does not mention statistics. This is not new in ca74caf: the earlier unnest form does the same. Suggested fix: one docstring sentence, and tell the stages that own a map table to run ANALYZE after a bulk build.",
+    "evidence": "RUN on PostgreSQL 16, psycopg2, 300,000 map rows and 300,000 app rows, no ANALYZE, the newest rows not allowed. Shared machine, load about 3, so orders of magnitude only.\n- `where(join_allowed(...)).order_by(id desc).limit(50)`: 7.4 s with 1,000 ids; cancelled at a 20 s statement_timeout with 24,000, 100,000 and 240,000 ids.\n- Plan: Nested Loop with a Join Filter on name over a Materialize of the map, estimated at 3 rows.\n- The same queries took 0.02 to 0.4 s in every case with statistics: the map alone analyzed, statistics taken at 1% of the final size, and many types. A new store of 100,000 rows added to an already analyzed map (up to 80,000 ids) took at most 0.23 s."
+   },
+   {
+    "severity": "minor",
+    "claim": "The array is not sent in the column's own type for a SmallInteger column, although the docstring says it is. The comparison is then not hashed and stays slow under OR.",
+    "evidence": "src/zanzibar/bitmap_sql.py::_array chooses only integer[] or bigint[]. RUN: `allowed_ids_clause(smallint column, 29,000 ids) OR pub` over 300,000 rows took 6.5 to 9.9 s, while the integer column with 240,000 ids took 0.3 s. The rows are correct, and the cost is bounded because a smallint has at most 32,768 non-negative values."
+   },
+   {
+    "severity": "minor",
+    "claim": "The type_coerce refusal does not see through a subquery. On SQLite the '007' = 7 numeric match can still be reached that way.",
+    "evidence": "RUN on SQLite: `sub = select(app.id, type_coerce(app.i, String).label('k')).subquery()`, then `join_allowed(sub.c.k, result for '007')` returned row 7. The direct form and the form inside case() are now refused with TypeError. The caller must hide a wrong declared type behind a subquery, which is about the same as declaring the column with the wrong type in the model."
+   },
+   {
+    "severity": "minor",
+    "claim": "The commit message of ca74caf still names a model and has no `Session:` trailer. The builder left this rule conflict to the coordinator.",
+    "evidence": "The trailers of ca74caf and a30698e are `Co-Authored-By: Claude Opus 5.6 ...` and `Claude-Session: ...`. The session's attribution instruction asks for that line, while the task rules forbid model names. The three files contain no model name (grep)."
+   },
+   {
+    "severity": "minor",
+    "claim": "docs/roaring-build-plan-2026-12-23.md still has the incomplete map contract ('never reused within a generation'). Stage G1 must get the fuller text and its own test, because no query can detect a deleted or renumbered map row.",
+    "evidence": "READ: the plan's correction paragraph is unchanged in this commit, and S1 does not own that file. IdMapTable in src/zanzibar/bitmap_lookup.py now states the full contract: a name keeps its row and ordinal within a generation, an ordinal never goes to a second name, a generation number is never reused, and dropping rows needs a new generation in the same transaction."
+   },
+   {
+    "severity": "minor",
+    "claim": "Previous findings: the two major ones are closed. The type_coerce finding is closed for the direct form. The commit message finding is open by choice. My row-by-row comparison found no row that the subject may not see.",
+    "evidence": "All RUN by me.\n- OR on PostgreSQL, default work_mem, 300,000 rows, 240,000 ids, integer and bigint ordinals, allowed and covers_all: 1.07 to 1.36 s, right counts. The integer clause with OR took 0.31 to 0.50 s.\n- Own harness against a plain Python filter: 1,000 random answers on SQLite and 1,000 on PostgreSQL, 0 wrong. It covered covers_all, excluded, unmapped, stale generation, NULL and unknown keys, empty sets, 30,000 padded ids, both set implementations, OR / NOT / AND / projection, aliases, the map table as the app table, ids near 2^32, hostile names, NOCASE and case variants.\n- citext, char and JSON text columns gave the right rows on PostgreSQL. A native enum column fails with a database error and shows nothing.\n- SQLite with 1,000,000 keys and 1,000 / 24,000 / 240,000 ids: all rows right in both start_from forms, and the timings keep the order in the module's table (for example newest 50 with 240,000 ids: about 760 ms from ids, 72 to 120 ms from rows).\n- Tests: 119 passed on SQLite, 80 passed on PostgreSQL 16. lint_gate and handoff_lint are clean.\n- Ten sabotages of mine. Red with a test failure: generation check, IS NOT NULL, collation, excluded name without an id, integer[] for large ids, type_coerce accepted, unnest in two forms (PostgreSQL only, as expected). The type condition was red on PostgreSQL; its SQLite run did not finish, first in the 10-minute command limit and then in 70 s. Always bigint[] was red on SQLite and passed my 70 s limit on PostgreSQL.\n- My harness also went red for the generation, IS NOT NULL and type sabotages on both databases, and for the collation one on SQLite."
+   }
+  ],
+  "not_checked": [
+   "C1 (closure count script): not part of this commit, so its counts, controls and verdict were not checked.",
+   "PostgreSQL versions other than 16. The docstring's statement about PostgreSQL 14 and 15 is reasoned by the builder and was not run.",
+   "Drivers other than psycopg2. A server-side PREPARE with 100,000 ids stayed at about 0.3 s over 7 executions, but psycopg 3 and asyncpg were not run.",
+   "The registered callback and the bit string were not measured again. Only the two shipped SQLite forms were timed, on a busy machine and without a quoted load of my own as evidence.",
+   "My own harness used SQLite in the default journal mode only. WAL mode was covered only by the commit's tests.",
+   "The builder's sabotages S1 to S25 were not replayed one by one; I ran ten of my own, several of which overlap them.",
+   "The full gate and the GitHub run for this commit."
+  ]
+ },
+ "build:C1 (a20c6f69a181b295e)": {
+  "commit": "ca1ac7be778878636c34057567848c93b71a25c0",
+  "summary": "Stage C1 is done on branch wt/c1 (not pushed). Verdict by the pre-set thresholds: NO-GO.\n\nIt was judged on the two largest completed worlds, team-f0.01-m0.3 and team-f0.02-m0.3 (235,878 and 242,217 closure rows). All five routine writes fail all three tests there:\n- gross rows / blobs: 0.34 to 1.70 (needed 10; best routine write in any world 2.83)\n- changed blob bytes / row bytes: 1.55 to 65 (needed at most 1)\n- statements outside the closure update: 0.37 to 0.93 (needed at most 0.20)\n\nSTORAGE ONLY also fails: disk use falls 2.1x to 9.9x, and 10x was needed at every world.\n\nSeven of the eight planned worlds completed. team-f0.003-m1.0 (764,629 rows) hit the 20-minute limit and is reported as missing; its partial counts point the same way.\n\nThe planned f values all give 30 people (generator floor), so the two judged worlds are nearly one tenant. I added one 60-person team world, labelled extra and never judged; it agrees.\n\nChoices the plan left open are in section 3 of the write-up, PROVISIONAL. The main ones: worst of three targets, triggers for gross rows, and bytes per row measured at 57 to 62 rather than 162.\n\nChecks: 44 tests in the new module passed, also 62 passed together with tests/test_atlassian_scale_gen.py; \"lint + type check: clean\"; \"handoff_lint: clean (15 checks)\".\n\nWrite-up: /tmp/claude-0/s/625499367457/scratchpad/wtc1/docs/tk345-closure-blobs-2026-12-23.md. I also committed the raw counts, benchmarks/results/tk345_closure_blobs_2026-12-23.json (237 KB), so the evidence is tracked. No PostgreSQL was used.",
+  "test_count": 44,
+  "sabotages": [
+   "M1 meter never notes it is inside the closure update: 2 failed, assert (12 > 0 and 12 == 0)",
+   "M2 no DELETE trigger: 1 failed, the row tally {'insert': 3, 'update': 0, 'delete': 0} does not explain 2 -> 2 rows, 0 changed",
+   "M3 block number always 0: 3 failed, assert {0} == {0, 5}",
+   "M4 kind judged by the mean of its targets: 5 failed, assert ('GO' == 'STORAGE ONLY'",
+   "M5 stopped worlds judged too: 1 failed, assert (['b', 'huge'] == ['a', 'b']",
+   "M6 only one direction decoded: 1 failed, DID NOT RAISE BlobMismatch",
+   "M7 ids not scattered: 2 failed, scattered ids must give about 1 row per blob, got {'s2o': 4.222222222222222, 'o2s': 10.363636363636363}",
+   "M8 missing kind not held against GO: 5 failed, assert ('GO' != 'GO')",
+   "M9 one count digit kept: 5 failed, BlobMismatch: built: s2o blobs differ from the closure rows on 4 of 9901 pairs",
+   "M10 unchanged blobs counted as changed: 8 failed",
+   "M11 rest limit loosened to 0.25: 5 failed, assert ('GO' == 'STORAGE ONLY'",
+   "M12 STORAGE ONLY from any one world: 1 failed, assert 'STORAGE ONLY' == 'NO-GO'",
+   "Permanent test: drop the top count slice in the open world: BlobMismatch, s2o blobs differ from the closure rows on 158 of 9901 pairs (same for o2s)",
+   "Permanent decide tests: one target at 9.90, rest 0.21, bytes 1.01, nothing changed, missing kind, missing target, stopped world offered as largest"
+  ],
+  "not_done": [
+   "World team-f0.003-m1.0 did not complete: stopped by the 20-minute limit while taking back add_team_member 1; its first round of routine writes and part of the second are recorded, not judged",
+   "TK-345 is not closed and MIN_TESTS_ALL in formal/verify.sh is not raised (+44 tests): both are the coordinator's",
+   "Independent confirmation by another agent (build plan section 1) is still owed"
+  ]
+ },
+ "verify:C1 (a75561d15efc06d9d)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "A Meter bug that lowers `rest`, the direction that favours GO, is not caught by any test. The recorded numbers are not affected.",
+    "evidence": "My sabotage: in Meter.attach, `self.inside -= 1` replaced by `pass`, so every statement after the first closure update counts as inside. Result: 44 passed. The only check on a real write is `0 < statements_outside < statements`, which stays true. My own harness splits statements by walking the Python stack for the code object of _add_direct_edge_unsafe. It gave the same statements and statements_outside on all 50 writes I compared: 18 in open-u40, 27 in team-f0.003-m0.05, 5 in team-f0.02-m0.3. Fix: assert the exact outside count, or that a statement after a closure update counts as outside."
+   },
+   {
+    "severity": "minor",
+    "claim": "`changed_bytes` has no hand-worked expected value from Meter.measure, so summing the blobs as they were BEFORE the write passes the tests.",
+    "evidence": "Sabotage `after_blobs.get` -> `before_blobs.get` in changed_bytes: 44 passed. The committed values are after-the-write sizes: exact match on 36 of my 50 writes, within about 1% on the other 14 (see the hash-seed finding)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Several checks can be removed or loosened with the module still green. These are missing tests of the wiring, not wrong results.",
+    "evidence": "Each of these alone gave 44 passed: no UPDATE trigger; the 1.0 to 1.1 scatter assertion in measure() turned off (the test repeats the bound itself); the blob-equals-row check after the write removed from measure(); the `nothing` assertion in run_world turned off; stopped worlds ignored in the storage test. The underlying functions are tested: dropping the top slice, a wrong o2s block, a missing kind and similar breaks were all red."
+   },
+   {
+    "severity": "minor",
+    "claim": "Changed blob bytes are not exactly repeatable for writes that add an issue, and the write-up does not say so.",
+    "evidence": "New node ids depend on Python's string hash seed. open-u40 add_ordinary_issue target 0 gave 16,701 bytes with PYTHONHASHSEED=1 and 16,873 with 2, both in the script and in my harness; the committed file says 16,705. Rows, blobs and statements did not change. The effect is about 1% against ratios of 1.0 to 14, so the verdict is not affected. A sentence in the write-up, or a fixed hash seed, would settle it."
+   },
+   {
+    "severity": "minor",
+    "claim": "The statement that the open choices (worst target, sum over all kinds, measured bytes per row) were fixed before the first large run cannot be checked from git.",
+    "evidence": "Script, results and write-up arrive in one commit. The thresholds themselves can be checked: section 4.2 is in the parent commit and this commit does not touch it (10, bytes no larger, 0.20, 10x storage). The open choices do not carry the verdict. Over all targets in the two judged worlds the best routine values are rows/blobs 1.70, `exist` blobs only 3.26, and rest 0.37. With 162 bytes per row only the two team-member writes pass the bytes test."
+   }
+  ],
+  "not_checked": [
+   "S1 (covers_all, excluded, unmapped, generation, NULL key and so on): not part of commit ca1ac7be, which is C1 only",
+   "Full re-run of all eight worlds. I recomputed independently: every applied write of open-u40 and team-f0.003-m0.05, and the first target of each routine kind in the judged world team-f0.02-m0.3. For the other worlds I only recomputed the write-up's ratios from the committed JSON",
+   "The take-back steps, the grouped and moved id orders, and the blob table's on-disk size were not recomputed independently, only read from the JSON",
+   "The 20 minute stop of team-f0.003-m1.0 was not repeated; its partial counts also fail the rows/blobs and rest tests",
+   "The builder's sabotages M1 to M12 were not replayed one by one. I ran 13 of my own: 6 red (two smallest worlds judged, wrong o2s block, best target for bytes, gross taken from changed pairs, rest inverted, top count slice dropped in the build) and 7 not caught, as listed",
+   "tests/test_atlassian_scale_gen.py was not run. The new module (44 passed), lint_gate and handoff_lint were run and are clean",
+   "PostgreSQL: not used by this stage"
+  ]
+ }
+}

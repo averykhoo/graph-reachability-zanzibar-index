@@ -1,0 +1,234 @@
+{
+ "build:E4 (ae7289e11c9b854c4)": {
+  "commit": "b110c436fe45b5fca390d5bff2055b1acbe19357",
+  "summary": "Stage E4 is committed on wt/e4 (base 3bb9e3e, worktree /tmp/claude-0/s/625499367457/scratchpad/wtE4). It is not pushed.\n\nBitmapStore and build_bitmap_view are in src/zanzibar/store/bitmap.py. The tuple, its log row and the view change commit together, under the source lock and then the view lock. All eight owed items are done.\n\nFinal runs, all rc=0:\n- tests/test_bitmap_*.py: 540 passed on SQLite, 402 passed with a PostgreSQL 16 DSN.\n- tk122, 123, 164, 173, 176, 179, 185, 320, 342, 343, 344, 347 and refused_shape_comments: 1411 passed, 1 failed. The failure was the docs-site exception tree missing GraphIndexOwnsWrites. I added it to userdocs/reference/exceptions.md, then ran the 32 test modules that touch userdocs or exports, that one included: 1497 passed.\n- lint_gate, handoff_lint and claim_rot --check: rc=0, no pin moved.\n\nNot run: conformance tests, the Lean phase, and the rest of tests/.\n\nTest count: tests/ collects 6273, up from 6196 (+77). MIN_TESTS_ALL needs moving by the coordinator. The MIN_PG_* totals also change; I did not measure them.\n\nWeak tests found by sabotage and fixed:\n- The signal test cut only at statements and commits, and missed a write without its interrupt mark. It now also cuts at source lines of store/bitmap.py.\n- The oracle worlds missed \"admission not asked\" and \"exclusions dropped\". Each world now starts with fixed steps for these.\n\nMutants b to h and j to q ran before those two test changes and were not repeated.\n\nMy PostgreSQL server is stopped and its data deleted. Notes: /tmp/claude-0/s/625499367457/scratchpad/notes/e4.md.",
+  "design_changes": [
+   "An untokened read must reach the log head seen in its first snapshot. If the view is behind, it catches up once in a side session, then raises LookupNotFresh or IndexStalled; it is never served stale.",
+   "A recorded stall refuses reads only while the view is actually behind the log. Any failure to apply a row is recorded, and a successful catch_up or build clears it, as in Store.",
+   "A log row that changes nothing in the view is an error (a stall that names the row), not a skipped no-op.",
+   "On SQLite, a read that needs to catch up is refused when the caller's own session holds the write lock.",
+   "BitmapStore refuses to write to a store id that a graph index follows: new public exception zanzibar.GraphIndexOwnsWrites, added to the top-level exports, its pin and the docs-site exceptions page. It still reads and follows that log.",
+   "Tuples with no saved schema are refused on open; the message names build_bitmap_view. A plain SetEngine write on a BitmapStore's id raises UnloggedWriteRefused. This was a known limit before.",
+   "BitmapEngine only reads now: open(), the writer and its in-memory SetEngine are gone, and lookups return BitmapLookupResult. Engine-level tests write through the new helper tests/bitmap_local.py.",
+   "store/bitmap.py is packed in the wheel but cannot be imported there, because zanzibar.bitmapengine is still excluded. tests/test_tk344_release_contents.py lists it in WAITING and requires exactly that ModuleNotFoundError, until stage D1 lifts the exclusion."
+  ],
+  "sabotages": [
+   "Failed tests on SQLite / PostgreSQL; the literal output is in the docstring of tests/test_bitmap_store.py. Unmutated control: 75 / 49 passed.",
+   "a. View applied after the commit: 5 / 5, 'assert ((1, 1) == (1, 1) and not [(1, 0)])'",
+   "b. Empty view made when only the log is empty: 1 / 1, 'DID NOT RAISE RuntimeError'",
+   "c. No look for a graph index: 1 / 1, 'DID NOT RAISE GraphIndexOwnsWrites'",
+   "d. Build without yield_per: 1 / 1, '[(None, None), (None, None), (None, None)]'",
+   "e. One surface read outside the snapshot: check 2 / 2, expand 2 / 2; check_many, lookup, lookup_reverse, result_keys and excluded_keys 1 / 1 each. Mixed states, false ALLOWs and a wrong name (doc e for doc d).",
+   "f. A read ends the caller's transaction: 2 / 2",
+   "g. Watermark moved without applying: 11 / 11, 'assert True is False'",
+   "h. Untokened read served while behind: 14 / 14",
+   "i. No interrupt mark on a write: 2 / 2, PendingRollbackError; with a caller that rolls back the broken flush, 'assert True is False'. That second variant survived on PostgreSQL until the signal test was strengthened.",
+   "j. Open reads the tuples: 1 / 1",
+   "k. View format not checked: 1 / 1, 'DID NOT RAISE RuntimeError'",
+   "l. Silent rebuild on a fingerprint mismatch: 1 / 1, plus 2 in test_bitmap_storage.py (SQLite)",
+   "m. verify without check_agreement: 1 / 1, 'DID NOT RAISE InvariantViolation'",
+   "n. subject_type ignored: 1 / 1",
+   "o. No locks on a write: 1 / 1, 'database is locked' / UniqueViolation",
+   "p. Stall not recorded: 1 / 1",
+   "q. Log row that changes nothing is skipped: 1 / 1, 'DID NOT RAISE IndexStalled'",
+   "r. excluded_keys returns nothing: 2 of 8 oracle worlds (PostgreSQL only). Survived until the worlds got fixed first steps.",
+   "s. Admission not asked: 8 of 8 oracle worlds (PostgreSQL only). Survived until the same fix.",
+   "Not in the docstring, SQLite only: view apply methods without @marked fail 2 of 5 cut-off tests ('BI4: mentions of user:u is 3, recount is 2'); importing BitmapStore from zanzibar.store fails the release-contents and twelve-tables tests."
+  ],
+  "not_done": [
+   "Floors in formal/verify.sh: MIN_TESTS_ALL 6196 to 6273, and the MIN_PG_* totals, which I did not measure over the whole server leg.",
+   "CHANGELOG entry for GraphIndexOwnsWrites (file off limits for this task).",
+   "User documentation for BitmapStore itself, and lifting the wheel exclusion (stage D1).",
+   "No typing overloads for BitmapStore's two call forms (strings or separate parts).",
+   "lookup_bitmap output, paging and the answer cache (E7); joining the shared nets (E5); the many-instance suite (E6); grouping at rebuild (E8).",
+   "Mutants r and s were run on PostgreSQL only.",
+   "Conformance tests, the Lean phase and the untouched modules of tests/ were not run; that is left to the branch's gate run."
+  ]
+ },
+ "verify:answers (a675dc5eaa2b810c9)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "PostgreSQL: a BitmapStore.remove_tuple that runs beside build_index on the same id can return success, while the graph index is committed without it. The graph Store then answers ALLOW for the revoked user, with no bound: BitmapStore can no longer write to the id, and an untokened Store read does not look at its lag. This is the stale ALLOW that D3 ('one writer door per id, checked on every write') and GraphIndexOwnsWrites promise to prevent. Cause: the IndexCursor probe (store/bitmap.py::_refuse_beside_a_graph_index) runs under the source lock, but store/build.py::_build_index creates the cursor without taking that lock, so neither sees the other's uncommitted work. The docstring 'Asked on EVERY write, under the source lock: a graph Store can be opened on the same id at any time' claims more than the code gives. Likely fix, not tried: build_index takes lock_source before it reads the log watermark. I did not check whether the first open of a Store, which also creates a cursor, needs the same.",
+    "evidence": "Script /tmp/claude-0/s/625499367457/scratchpad/chkA/race2.py, two threads, nothing patched, PostgreSQL 16, 400 rounds of build_index against remove_tuple('user:u','viewer','doc:d'): 73 rounds gave ('ok','ok','graph says',True,'lag',1,'bitmap',False). The rest: 270 writes refused, 31 both ok and correct, 26 builds refused with RuntimeError. Repeatable every time with a hook after _require_quiescent (chkA/race.py): 'graph check after a revoke: True bitmap False graph lag 1'. Not run on SQLite; reading the code, build_index holds the write lock there before its last check."
+   },
+   {
+    "severity": "minor",
+    "claim": "build_bitmap_view accepts an adopted store whose tuples the saved schema does not admit, and says nothing. lookup can then miss grants that check, expand and the oracle give, and verify() raises for good, although its docstring says build_bitmap_view repairs what it finds. The graph index refuses such stores by name (AdmissionRejected). Only false denials were seen, no false ALLOW.",
+    "evidence": "chkA/adoptfuzz.py, SQLite in memory. Raw tuples outside the type restrictions: over 60 worlds, 'bitmap.lookup False oracle True' 91 times, check wrong 0 times, verify raised in 12 worlds ('BI3: ... check True, members True, subject-bound False'); build_index refused 59 of the 60. SetEngine.lookup also misses some (38). With admissible adopted tuples, cycles included: 120 worlds, 88,432 checks, 0 wrong."
+   },
+   {
+    "severity": "minor",
+    "claim": "Several processes that create the same new store at once with BitmapStore(schema=...) get the driver's raw IntegrityError, not a library error or a normal open. A graph Store does the same on PostgreSQL, but on SQLite it opens cleanly where BitmapStore fails.",
+    "evidence": "chkA/race.py, 4 threads, 6 rounds on each database: 1 ok and 3 IntegrityError on zanzibar_schema_record in every round. Graph Store in the same race (3 rounds): 12 of 12 ok on SQLite, 3 of 12 ok on PostgreSQL. A retry should work, since the loser is rolled back (not run)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Two of my mutants survive tests/test_bitmap_store.py, so two behaviours are not pinned. (1) A foreign token BELOW this store's head: test_tokens only uses a foreign token above it, which token_diagnosis refuses anyway. (2) Catching up over more than one chunk of 1000 log rows. The shipped code does both correctly.",
+    "evidence": "Removing refuse_foreign_token from _read: 47 passed. Breaking _apply_log after its first chunk: 47 passed. Direct checks of the shipped code: a lower foreign token raises ForeignToken (chkA/ft.py), and lags of 2,351 and 1,500 rows are caught up correctly on both databases (chkA/lag.py)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Small argument and wording points. verify(sample='a') fails with a raw slice TypeError, and verify(sample=-1) is accepted. Refusals from BitmapStore.result_keys name 'BitmapEngine.result_keys()'.",
+    "evidence": "chkA/adopt.py section 8: 'slice indices must be integers or None or have an __index__ method'; verify(sample=-1) returned 72; 'BitmapEngine.result_keys(): res must be lookup() or lookup_reverse()'s result'."
+   }
+  ],
+  "not_checked": [
+   "What did pass. Random worlds (chkA/world.py, written through one instance and read through another): 903,834 facts on PostgreSQL (200 worlds) and 164,891 on SQLite (40 worlds) against the oracle, 0 wrong, over check, check_many, lookup, lookup_reverse, expand, result_keys, excluded_keys and the filters. 592 refused writes had SetEngine's exact type and message. All 240 worlds also agreed with the graph Store on sampled checks.",
+   "What did pass, snapshots (chkA/snap.py): 1 to 3 writes, and sometimes a rebuild, let in between statements of every kind of read, on both databases, also with a graph Store writing: 1,711 reads, 0 mixed states, 0 stale reads straight after a commit.",
+   "What did pass, statement counts (SQLite only, 10 to 3,000 tuples): an open is 3 statements, 4 with a schema, and reads no tuple row. An add is 22 to 25, a remove 22, a check 7, a lookup 13 to 16. None grew between 1,000 and 3,000 tuples.",
+   "Existing tests run: tests/test_bitmap_*.py on SQLite, 540 passed. test_bitmap_store.py and test_bitmap_storage.py on PostgreSQL, 154 passed. tk122, tk123, tk342, tk344, tk320 and refused_shape_comments, 171 passed. The other modules the builder names (tk164, tk173, tk176, tk179, tk185, tk343, tk347, userdocs) were not rerun.",
+   "Sabotage: 12 mutants of my own against part of test_bitmap_store.py on SQLite (signal tests, the no-snapshot control and test_no_read_mixes_two_states left out). 8 were caught, 4 survived: the two reported above; the two write locks taken in the wrong order, which the plan leaves to stage E6; and stalled_after not cleared by a build, which looks harmless because the watermark moves.",
+   "Interrupts, crashes and savepoint rollbacks at every statement; writers, catch_up and rebuild racing; tokens under races: left to the other checker. I did not run a harness of my own for these.",
+   "The builder's own sabotages were not repeated. SQLite without WAL was covered only by the builder's tests and by small scripts.",
+   "Conformance tests, the Lean phase, lint_gate, handoff_lint, claim_rot, the rest of tests/, and the MIN_TESTS_ALL and MIN_PG_* totals.",
+   "Reading a store whose saved schema this version refuses (PersistedSchemaRefused through BitmapStore): the code path was read, not run. A real hot standby was not tested."
+  ]
+ },
+ "verify:timing (af6da8772bc85f2eb)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "PostgreSQL: a BitmapStore revocation that is in flight while build_index (or Store.adopt, which runs the same _build_index) builds a graph index on the same id is lost to that graph index. A fresh graph Store then answers ALLOW for the revoked user until somebody writes through the graph Store again. This is the stale ALLOW that D3 and GraphIndexOwnsWrites exist to prevent. The guard is one-sided: BitmapStore._write probes IndexCursor under the source lock, but src/zanzibar/store/build.py::_build_index never takes that lock. The write sees no cursor, the build's _require_quiescent check does not see the uncommitted log row, and both commit. The docstring of BitmapStore._refuse_beside_a_graph_index ('a graph Store can be opened on the same id at any time') and userdocs/how-to/bulk-load-adopt.md (a concurrent write is refused with 'concurrent writes') both promise otherwise.",
+    "evidence": "Deterministic run (notes/ck/h4.py, case graph_built_during_a_revoke), with build_index run at the commit event of remove_tuple: ([1, 'built'], 'graph says', True, 'bitmap says', False, 'graph lag', 1).\nNatural race with no hooks (notes/ck/h6.py): one thread revokes through BitmapStore with random pauses while another session calls build_index, then a new Store(session, id) is asked. Output: 'built 60 refused as not quiescent 10 stale ALLOW 18', for example 'b98 revoked u4 graph Store still says True lag 1'.\nCause confirmed: adding lock_source(session, source_store_id) before the log_watermark read in _build_index gave 'built 70 refused as not quiescent 0 stale ALLOW 0'. On SQLite the build was refused with 'database is locked' in the deterministic run.\nThe missing lock in build.py is older than this commit, but the guarantee that depends on it is new here."
+   },
+   {
+    "severity": "minor",
+    "claim": "One transient database error during the catch-up that a read does for itself is recorded as a stall. After that every untokened read, in every process, raises IndexStalled until someone calls catch_up() or build_bitmap_view by hand. Further graph Store writes do not clear it. It is safe (never stale) and matches the specified rule 'same as IndexCursor', but the catch_up docstring calls catch_up optional beside a graph Store because 'a read does it when it has to'. The same path records WatermarkGap, whose own message says 'retry'.",
+    "evidence": "notes/ck/h8.py on both databases, with one planted OperationalError ('canceling statement due to statement timeout') on an INSERT of a read's catch-up. The read, the next read and a fresh BitmapStore on another session all raise IndexStalled. After another graph write: IndexStalled. Manual catch_up() applies 2 rows and check is right again. With pg_terminate_backend at successive statements, 16 of 39 rounds ended in a recorded stall."
+   },
+   {
+    "severity": "minor",
+    "claim": "Several processes opening a new id at the same time with schema= on SQLite: the losers get a raw sqlite3.IntegrityError. Store does not do this on SQLite, because it takes the write lock first. A retry works and the state stays correct. On PostgreSQL both classes raise a raw UniqueViolation.",
+    "evidence": "notes/ck/h4.py, first_open_race on SQLite (3 threads, 25 rounds): 39 ok, 36 IntegrityError 'UNIQUE constraint failed: zanzibar_schema_record.store_id'. The same race with Store on SQLite: 24 of 24 ok."
+   },
+   {
+    "severity": "minor",
+    "claim": "Some stage E4 rules have no test that fails when they are broken; the shipped code itself behaves correctly. (1) build_bitmap_view reading the log head before the locks (D6 says after both) passes all of tests/test_bitmap_store.py apart from the oracle worlds. (2) So does a write that does not first apply the log the view lacks (the TupleSource plus BitmapStore case). (3) So does a catch-up that stops after one 1000-row chunk. (4) So does recording a stall without comparing the watermark.",
+    "evidence": "Mutants, on the tests other than the oracle worlds. Mutant 1: 75 passed on SQLite, 49 passed on PostgreSQL. Mutants 2 and 3: 75 passed on SQLite (not run on PostgreSQL). Mutant 4: 75 passed on SQLite, 49 passed on PostgreSQL.\nMy race harness catches mutant 1 on PostgreSQL: 'the bitmap view is out of step with the log: ADD changes nothing', with 28 IndexStalled reads.\nFor mutants 2 and 3 I checked the unmutated code with notes/ck/h9.py (TupleSource and BitmapStore writing in turn, a lag of 2302 rows, then a write over a lag of 1200): correct on both databases.\nA rebuild that skips the view lock also survives, but the plan gives that test to E6."
+   },
+   {
+    "severity": "minor",
+    "claim": "Opening a BitmapStore needs two pooled connections on PostgreSQL even when the caller's session is idle. With a pool of one, the open fails with a pool TimeoutError. The class documentation mentions a second connection only for a read made while the caller's transaction is open.",
+    "evidence": "notes/ck/h4.py, small_pool: ('open with pool of one:', 'TimeoutError'). BitmapStore.__init__ calls assert_read_isolation(session), which checks out a connection, and then opens snapshot_read(session) on a second one."
+   }
+  ],
+  "not_checked": [
+   "What I did check without finding a fault, about 1.1 million facts against tests/oracle.py, 0 wrong: KeyboardInterrupt (single and double) and database errors at random statements, commits and source lines of add, remove, rebuild, catch_up and reads (SQLite WAL, WAL with a BEGIN listener, rollback journal, and PostgreSQL); a writer or rebuild let in before every statement of every read; threads racing writers, graph Store writers, readers, rebuilds and catch_up on PostgreSQL and SQLite; 25 processes killed with SIGKILL per database; savepoints; adopted ids; a changed schema; foreign and future tokens; one session shared by both stores.",
+   "Statement counts did not grow with size (50 to 40,000 tuples): open 3, add 23 to 26, check 6, lookup 7, expand 13. Opening read no tuple row.",
+   "Existing tests I ran, all green: 708 passed on SQLite (bitmap_store, bitmap_storage, read_isolation, tk122, tk123, tk342, tk344, tk347, roaring_seams, refused_shape_comments; test_postgres_ha skipped there) and 248 passed on PostgreSQL (bitmap_store, bitmap_storage, read_isolation, postgres_ha, roaring_seams).",
+   "Not run by me: the admission, engine parity, evaluator and objects bitmap modules, tk164, tk173, tk176, tk179, tk185, tk320, tk343, the conformance tests, the Lean phase, lint_gate, handoff_lint and claim_rot.",
+   "Answers and refusals as such (accept or refuse against SetEngine, wildcard and object-wildcard schemas, call forms, result-type details): the other checker's part. My random schemas had no object wildcards.",
+   "An interrupt inside SQLAlchemy's own session.py lines: one early run left the session unusable ('This session is provisioning a new connection'). I took it for a limit of the shared _interrupt.py, which this commit does not change, and left those lines out of the campaign.",
+   "A real hot standby (only read in the code; the builder's read-only session test passed), a server crash, and more than one PostgreSQL client process writing at once (the races were threads with separate connections).",
+   "Peak memory of a build on the server; I relied on the builder's yield_per test.",
+   "The Store.adopt entry point was not raced separately; it calls the same _build_index."
+  ]
+ },
+ "fix1:E4 (a6e2fe11415bccc30)": {
+  "commit": "fed0d078c824beae419926102682698d2380ba02",
+  "summary": "Branch wt/e4, on top of b110c43. All findings were real and are fixed or pinned.\n\n1. Stale ALLOW (PostgreSQL): build_index, Store.adopt and ensure_cursor now take the source lock, build_index before it reads the log. A first Store open had the same hole; sabotage u gives check True at lag 1.\n   - race2.py, 400 rounds: 327 writes refused, 73 both ok and graph False; before, 73 graph True.\n   - h6.py: 70 built, 0 stale; before, 18 stale.\n   - First-open race, 300 rounds: 0 stale.\n2. build_bitmap_view raises AdmissionRejected for stored tuples the saved schema does not admit. adoptfuzz seeds 0-59: it refuses 59 of 60, the count reported for build_index.\n3. Concurrent creators: 75 of 75 ok on both databases.\n4. A transient failure during catch-up is not recorded as a stall. With pg_terminate_backend, all 39 rounds then read ok.\n5. An open works with a pool of one.\n6. verify(sample) must be an int >= 1. result_keys and excluded_keys refusals no longer name BitmapEngine.\n7. New tests for the rules that had none: foreign token below the head, lag over several chunks, a write over a lag, build head read after the locks, stall recorded on a view that moved on.\n\nTests:\n- SQLite: 113 modules, 4212 passed, 20 skipped.\n- PostgreSQL 16: 627 passed, 3 skipped (19 modules), and 48 passed (test_postgres_ha, test_tk157, test_tk121).\n- On the final files: test_bitmap_store 71 passed on PostgreSQL; with userdocs and tk344 modules, 195 passed on SQLite.\n- lint_gate, handoff_lint and claim_rot --check are clean. No anchor pin moved.\n- tests/ now collects 6287 (6273 before), so the coordinator can raise the floor.\n\nPostgreSQL server stopped, its data deleted.",
+  "design_changes": [
+   "build_index / Store.adopt / ensure_cursor (when it creates the row, so also a first Store open) take the source lock. Store and TupleSource writers now wait for a build, where before the build failed with 'concurrent writes'. That refusal stays for SQL that skips the lock. Docstrings and two userdocs pages updated.",
+   "Departure from D3 ('same rule as IndexCursor'): WatermarkGap and transient database errors (timeout, deadlock, lost connection) in a view catch-up are not recorded as a stall. The read raises LookupNotFresh ('retry') and the next read tries again. This cannot serve stale answers, because every read compares watermark and log head. Errors of the row itself are still recorded.",
+   "build_bitmap_view compiles the saved schema and checks one stored tuple per kind (types, relation, predicate, '*' positions) before it changes anything. New internals: BitmapView.one_tuple_of_each_kind and Admission.admit_kind. This adds a fourth streamed read to a build.",
+   "BitmapStore creation takes the write lock before its first read (SQLite then waits for the other creator) and retries once on IntegrityError (PostgreSQL). A loser with a different schema gets SchemaMismatch.",
+   "Opening gives the session's connection back before the snapshot read, when the caller had no open transaction."
+  ],
+  "sabotages": [
+   "Counts are failed tests on SQLite / PostgreSQL, of 53 / 47 run; control all green. Literal outputs are in the docstring of tests/test_bitmap_store.py. '-' means that database is not affected.",
+   "t: build_index takes no lock -> 1 / 1: assert (True, 1, False) == (False, 0, False)",
+   "u: ensure_cursor takes no lock -> - / 2: assert (True, 1, False) == (False, 0, False)",
+   "u2: Store.adopt reads before it locks -> 1 / -: database is locked",
+   "v: inadmissible tuples not looked for -> 2 / 2: DID NOT RAISE AdmissionRejected",
+   "w: loser of a creation not retried -> - / 1: (0, 'IntegrityError')...",
+   "w2: a creation reads before it locks -> 1 / -: (0, 'OperationalError')...",
+   "x: every failure recorded as a stall -> 1 / 1: assert not True",
+   "y: stall recorded without comparing the watermark -> 1 / 1: IndexStalled",
+   "z: catch-up stops after one chunk -> 2 / 2: DID NOT RAISE OverflowError; LookupNotFresh",
+   "aa: a write does not apply what the view lacks -> 3 / 3: assert ((4, 4) == (4, 4) and False is True)",
+   "bb: build reads the log head before the locks -> 1 / 1 (PostgreSQL: watermark 1, head 2; SQLite: database is locked)",
+   "cc: foreign token below the head served -> 1 / 1: DID NOT RAISE ForeignToken",
+   "dd: open keeps its first connection -> 1 / 1: QueuePool limit of size 1 overflow 0 reached",
+   "ee: verify takes any sample -> 1 / 1: InvariantViolation",
+   "Six of the first round's sabotages (c, g, h, k, p, q) re-run on SQLite against the new code: all still red. The others were not re-run."
+  ],
+  "not_done": [
+   "Graph Store on PostgreSQL still gives a raw IntegrityError when several processes create the same new id at once (16 of 24 in my run). Older behaviour of Store, not changed here.",
+   "A sync graph Store opened for the first time on an id a BitmapStore filled (no build_index) starts at log position 0 and denies everything until catch_up() or its next write. It gave False, not a stale ALLOW, in a two-tuple check. Not changed.",
+   "BitmapStore.check(at_least=<huge int>) raises a raw OverflowError on SQLite, seen in the checker's h4.py. Not among the findings; not fixed, and Store was not compared.",
+   "On SQLite, a caller that drives ensure_cursor by hand can still get 'database is locked' beside a writer and must retry. The test does so.",
+   "A rebuild that skips the view lock still has no test here; the plan gives it to E6.",
+   "formal/conformance was not run to an end: test_conformance_remove.py was cut off by my 300 s limit with no result. The full gate, verify.sh and the PostgreSQL leg as a phase were not run."
+  ]
+ },
+ "recheck1:answers (aeacfd84315642e58)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Three rules have no test that fails when they are broken. The shipped code obeys all three. (1) BitmapStore.lag() counts only this store's log rows. (2) one_tuple_of_each_kind tells a '*' subject from a named one: test_a_build_refuses_tuples_the_schema_does_not_admit has only the lone 'user:*' tuple, so an adopted store holding an earlier admissible 'user:u' and then an inadmissible 'user:*' is not covered. (3) An IntegrityError in a catch-up is recorded as a stall. Breaking it stays safe, because reads still refuse.",
+    "evidence": "Mutants in a separate copy, SQLite, on tests/test_bitmap_store.py: 52 passed for each on the tests other than the oracle worlds, signals, threads and two-state schedules (control 52 passed). Mutant 1 also passed the oracle worlds and the thread test (9 passed). For mutant 2 the oracle-world result was not separated out, and mutant 3 was not run there. Shipped behaviour for (2): my adopt2.py planted one inadmissible tuple among 3 to 25 admissible ones, over 60 worlds. 31 of 31 bad stores were refused, 29 of 29 good ones were built, and 22,464 facts matched the oracle."
+   },
+   {
+    "severity": "minor",
+    "claim": "A default (sync) graph Store opened directly on an id that a BitmapStore filled, without build_index or adopt, answers False to everything until its first write or catch_up(). This is a false denial, never an ALLOW. A TupleSource-filled id gives the same result, so it is older behaviour of Store and the builder reported it. It matters more now, because GraphIndexOwnsWrites tells the user to 'Write through Store(session, id)', and neither that message nor the BitmapStore docs say to build the index first.",
+    "evidence": "misc.py on both databases: 'lag 3 [False, False] [True, False]' (graph, then bitmap, for users u and v). After one graph write, lag was 0 and both gave the same answers. With check(at_least=G.watermark()) the graph Store answered correctly."
+   },
+   {
+    "severity": "minor",
+    "claim": "at_least of 2**63 or more raises the driver's raw OverflowError on SQLite instead of a library refusal. Store.check does the same, so this is parity with existing behaviour and not a regression. PostgreSQL refuses it by name (LookupNotFresh).",
+    "evidence": "misc.py on SQLite, for 2**63 and 10**30: ('OverflowError', 'Python int too large to convert to SQLite INTEGER') from both BitmapStore and Store."
+   },
+   {
+    "severity": "minor",
+    "claim": "All the earlier findings I re-ran are closed. The two majors were stale ALLOWs when a graph index is built beside a BitmapStore revocation. Also closed: adopted tuples the schema does not admit, concurrent creators, a foreign token below the head, verify(sample) arguments, and the wording of result_keys refusals. This entry is a confirmation, not a defect.",
+    "evidence": "race2.py on PostgreSQL, 300 rounds of build_index against remove_tuple: 247 writes refused, 53 both ok, all with graph False, lag 0, bitmap False. My variant with a first Store open, 200 rounds: 89 refused, 111 both ok, all False. Creators: SQLite 4 threads x 6 rounds all ok; PostgreSQL 5 threads x 20 rounds with two different schemas gave only 'ok' or SchemaMismatch, and verify() was clean. Inadmissible adopted stores: 30 of 30 refused in the earlier fuzz script, 31 of 31 in mine. A lower foreign token raises ForeignToken on check, check_many, lookup, lookup_reverse and expand. verify(sample=0, -1, 'a') raises ValueError or TypeError by name.\n\nOther runs, for the record:\n- Random and Jira/Confluence-style worlds, written in turn by two BitmapStores, a TupleSource and a graph Store, with rebuilds, reopens, tokens and long-held results. SQLite: 776,779 facts, 0 wrong. PostgreSQL: 507,116 facts, 0 wrong.\n- Admission against SetEngine, exception type and message compared: SQLite 19,200 operations with 2,158 cycle refusals, PostgreSQL 1,440, 0 differences.\n- Fresh-process reads: 5,310 facts on each database, 0 wrong.\n- Statement counts from 115 to 58,561 tuples on both databases: open 3, a new add 25 to 26, check 14, check_many of 100 14 to 15, lookup 25, lookup_reverse 15. Only translating names (8 to 25) and expand (21 to 50) grow, in chunks. Open read no tuple row.\n- 16 sabotages of my own: 12 red. The survivors are the three gaps above and one mutant that changes nothing, because the engine repeats that refusal.\n- Existing tests: 2,044 passed on SQLite; test_bitmap_store and test_bitmap_storage, 168 passed on PostgreSQL 16."
+   }
+  ],
+  "not_checked": [
+   "Left to the other checker: a second session reading between two statements of a read, crashes and KeyboardInterrupt at each statement, savepoint rollbacks, and lock order or deadlocks. I only ran the existing tests for these.",
+   "The SQLite answer campaign was stopped after seed 220 of 260, because the pure-Python oracle became too slow on one cyclic world. That world and the seeds after it were not compared.",
+   "tests/test_bitmap_admission.py, test_bitmap_engine_parity.py, test_bitmap_evaluator.py and test_bitmap_objects.py were started but not run to the end. The graph-store modules ran on SQLite only.",
+   "The earlier finding on transient failures during catch-up was not reproduced with my own harness; I read the code and ran its test on both databases.",
+   "formal/conformance, the full gate, claim_rot, handoff_lint and the PostgreSQL leg as a phase were not run.",
+   "A real hot standby, a database holding a view of an older format, and rows changed by hand in the schema table were not tried."
+  ]
+ },
+ "recheck1:timing (aad595d4ccde7247c)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "BitmapStore.verify() can report a healthy view as corrupt while a graph Store or a TupleSource is writing the same id. The docstring says 'in one snapshot; writers go on'. Cause: _read('verify', None) only waits for the log head it saw in its first snapshot. If another write commits between verify's own catch-up and its second snapshot, check_invariants compares a view that is behind with the newer RelationTuple. No read answers wrongly and calling verify again passes, but the message tells the operator to rebuild. Likely fix, not tried: for verify, require watermark == log head in the audited snapshot, and try again otherwise. No test covers this.",
+    "evidence": "Seen without planting in my process race, twice on PostgreSQL ('rd InvariantViolation: 5 bitmap-store invariant violation(s)', TupleSource and BitmapStore writing one id, seeds 2 and 7). Deterministic on both databases with notes/ct2/v1.py (one more graph Store write right after _catch_up_aside): 'FALSE ALARM 5 bitmap-store invariant violation(s): BI1: the fingerprint of the view is 64ca..., that of RelationTuple is 8786...; BI4: mentions of doc:d is 3, recount is 4'. The next verify() returned 1148."
+   },
+   {
+    "severity": "minor",
+    "claim": "The new source lock turns the lock order around on PostgreSQL. build_index and Store.adopt take the source lock and then insert the zanzibar_store row. A first Store open inserts that row and then takes the source lock in ensure_cursor. When the two meet on one id, PostgreSQL reports a deadlock. The docstring of lock_source still says 'One order everywhere, so no deadlock'. Nothing wrong is stored: one side succeeds, the other is rolled back. Before this commit the loser of the same race got a raw IntegrityError, so this is a different raw driver error, not a new failure.",
+    "evidence": "notes/ct2/t5.py, 60 rounds of build_index or Store.adopt beside a first Store(session, id) on PostgreSQL 16: 11 rounds ended in 'OperationalError (psycopg2.errors.DeadlockDetected)' on one side. The same script on b110c43: 0 deadlocks, 33 IntegrityError. In notes/ct2/t3.py (360 rounds, revocations running as well), 19 rounds had the deadlock and none gave a stale answer."
+   },
+   {
+    "severity": "minor",
+    "claim": "A token too large for 64 bits still gives a raw OverflowError on SQLite; PostgreSQL gives LookupNotFresh. The builder declared this as not done. It is an error, never an answer.",
+    "evidence": "notes/ct2/t6.py, at_least=2**70 on SQLite: 'OverflowError: Python int too large to convert to SQLite INTEGER' from check and lookup. On PostgreSQL: LookupNotFresh. at_least=2**62 gives LookupNotFresh on both."
+   },
+   {
+    "severity": "minor",
+    "claim": "The earlier findings in my part are closed. (a) The graph index that missed a revocation in flight. (b) The raw IntegrityError when several processes create one BitmapStore. (c) A transient error recorded as a stall. (d) An open that needed two connections. (e) A foreign token below the head, a lag over several chunks, a write over a lag, and the log head read after the locks now have tests, and I read them. This entry records the confirmation; it is not a defect.",
+    "evidence": "(a) race2.py, 250 rounds on PostgreSQL: 200 writes refused, 50 both ok with graph False; h6.py: 70 built, 0 stale; my t3.py with build, adopt, first open (sync and async), by hand, and two makers at once: 360 rounds on PostgreSQL and 60 on SQLite, 0 stale. (b) t4.py, 24 rounds of 3 to 5 processes on each database: every BitmapStore opened and wrote, or got SchemaMismatch, GraphIndexOwnsWrites or the 'build the view' refusal. (c) t1.py: planted OperationalError in every catch-up statement never left a stall. (d) t6.py with pool_size=1, max_overflow=0: open, check, lag, verify and write worked. My harness runs: faults at every statement of add, remove, rebuild, create, catch_up, reads and writes over a lag (KeyboardInterrupt before and after, database error, ValueError, lost connection), then commit, rollback or straight on: 1,474,796 facts on SQLite (1,696 faults) and 819,296 on PostgreSQL (1,502 faults), 0 wrong. Racing processes with SIGINT and kill -9, each read judged against the replayed log: about 1.1 million facts over both databases, 0 wrong. A writer or rebuild let in at each statement of a read (the earlier checker's h2.py, rerun): about 119,000 facts, 0 wrong. Sabotages, all visible in my harness: no lock in ensure_cursor (158 stale ALLOWs), no lock in build_index (6), IndexCursor not asked (stale ALLOWs), READ COMMITTED reads (WRONG reads), lagging expand served (WRONG reads), no interrupt mark (PendingRollbackError on the next use), header read before the lock (IndexStalled, out of step), transient error recorded (stall). Rebuild without the view lock showed only as deadlocks. Existing tests: SQLite 2441 passed, 20 skipped (55 modules); PostgreSQL 16, 504 passed (bitmap modules, roaring seams, postgres_ha, tk157, tk121). An open is 3 statements with no tuple read, and statements per read or write stayed flat from 50 to 2,000 tuples (an add went from 23 to 24)."
+   }
+  ],
+  "not_checked": [
+   "The other checker's part: answers over many random schemas, object wildcards, admission parity with SetEngine. My schemas were two hand-written ones plus the generated ones of h2.py.",
+   "adoptfuzz.py was not rerun, so the finding about adopted tuples the schema does not admit is not confirmed closed by me. I only read that code.",
+   "A first fault run on PostgreSQL (seed 0) was cut off by my own 25-minute limit while in its second seed; it had shown no failure. The PostgreSQL figure above is from the later complete run (seed 3).",
+   "A real hot standby. I used a session with default_transaction_read_only=on instead.",
+   "formal/conformance, the full gate, verify.sh and its pg phase were not run. The 113-module SQLite run the builder reports was not repeated; I ran 55 modules.",
+   "Memory use of a streaming rebuild on a large store, and any timing.",
+   "psycopg 3 and dependency versions other than those in the v313 environment."
+  ]
+ }
+}

@@ -1,0 +1,1 @@
+['writes', 'atlassian'] {'equal': 3} {'writes': 180, 'changed': 6069, 'object chunks': 235, 'subject chunks': 112, 'checks': 1200, 'yes': 17, 'rolled_back': 18}

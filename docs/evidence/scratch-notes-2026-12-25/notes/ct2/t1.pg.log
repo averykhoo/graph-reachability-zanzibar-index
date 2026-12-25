@@ -1,0 +1,119 @@
+add kbd
+add after
+add op
+add val
+add kill
+remove kbd
+remove after
+remove op
+remove val
+remove kill
+rebuild kbd
+rebuild after
+rebuild op
+rebuild val
+rebuild kill
+create kbd
+create after
+create op
+create val
+create kill
+catch kbd
+catch after
+catch op
+catch val
+catch kill
+catchb kbd
+catchb after
+catchb op
+catchb val
+catchb kill
+read kbd
+read after
+read op
+read val
+read kill
+readrev kbd
+readrev after
+readrev op
+readrev val
+readrev kill
+keys kbd
+keys after
+keys op
+keys val
+keys kill
+wlag kbd
+wlag after
+wlag op
+wlag val
+wlag kill
+open kbd
+open after
+open op
+open val
+open kill
+pg:a 3 1 facts 819296 fired 1502
+   127 stall read
+   13 ('add', 'after', 'int')
+   22 ('add', 'kbd', 'int')
+   24 ('add', 'kill', 'InterfaceError')
+   26 ('add', 'op', 'OperationalError')
+   11 ('add', 'val', 'ValueError')
+   36 ('catch', 'after', 'int')
+   40 ('catch', 'kbd', 'int')
+   40 ('catch', 'kill', 'InterfaceError')
+   16 ('catch', 'op', 'OperationalError')
+   34 ('catch', 'val', 'ValueError')
+   38 ('catchb', 'after', 'int')
+   37 ('catchb', 'kbd', 'int')
+   35 ('catchb', 'kill', 'InterfaceError')
+   44 ('catchb', 'op', 'OperationalError')
+   25 ('catchb', 'val', 'ValueError')
+   23 ('create', 'after', 'int')
+   23 ('create', 'kbd', 'int')
+   22 ('create', 'kill', 'InterfaceError')
+   1 ('create', 'kill', 'PendingRollbackError')
+   23 ('create', 'op', 'OperationalError')
+   23 ('create', 'val', 'ValueError')
+   14 ('keys', 'after', 'int')
+   10 ('keys', 'kbd', 'int')
+   10 ('keys', 'kill', 'InterfaceError')
+   11 ('keys', 'op', 'OperationalError')
+   17 ('keys', 'val', 'ValueError')
+   3 ('open', 'after', 'int')
+   3 ('open', 'kbd', 'int')
+   3 ('open', 'kill', 'InterfaceError')
+   3 ('open', 'op', 'OperationalError')
+   3 ('open', 'val', 'ValueError')
+   36 ('read', 'after', 'int')
+   41 ('read', 'kbd', 'int')
+   11 ('read', 'kill', 'InterfaceError')
+   37 ('read', 'kill', 'LookupNotFresh')
+   30 ('read', 'op', 'LookupNotFresh')
+   3 ('read', 'op', 'OperationalError')
+   39 ('read', 'val', 'IndexStalled')
+   5 ('read', 'val', 'ValueError')
+   56 ('readrev', 'after', 'int')
+   42 ('readrev', 'kbd', 'int')
+   13 ('readrev', 'kill', 'InterfaceError')
+   44 ('readrev', 'kill', 'LookupNotFresh')
+   41 ('readrev', 'op', 'LookupNotFresh')
+   11 ('readrev', 'op', 'OperationalError')
+   37 ('readrev', 'val', 'IndexStalled')
+   7 ('readrev', 'val', 'ValueError')
+   18 ('rebuild', 'after', 'int')
+   18 ('rebuild', 'kbd', 'int')
+   18 ('rebuild', 'kill', 'InterfaceError')
+   18 ('rebuild', 'op', 'OperationalError')
+   18 ('rebuild', 'val', 'ValueError')
+   23 ('remove', 'after', 'int')
+   24 ('remove', 'kbd', 'int')
+   21 ('remove', 'kill', 'InterfaceError')
+   23 ('remove', 'op', 'OperationalError')
+   24 ('remove', 'val', 'ValueError')
+   50 ('wlag', 'after', 'int')
+   50 ('wlag', 'kbd', 'int')
+   35 ('wlag', 'kill', 'InterfaceError')
+   35 ('wlag', 'op', 'OperationalError')
+   41 ('wlag', 'val', 'ValueError')

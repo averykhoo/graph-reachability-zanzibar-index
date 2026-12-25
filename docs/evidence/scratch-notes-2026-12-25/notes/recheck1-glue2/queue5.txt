@@ -1,0 +1,4 @@
+A2 rc=0 619 passed in 733.39s (0:12:13)
+C2 rc=0 917 passed in 70.69s (0:01:10)
+B2 rc=0 187 passed in 744.80s (0:12:24)
+mut1 rc=0 697 passed in 943.67s (0:15:43)

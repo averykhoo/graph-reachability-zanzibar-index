@@ -1,0 +1,19 @@
+recount rc=0
+tri1 rc=0
+big rc=0
+A rc=0 75 passed in 46.23s
+H0 rc=0 42 passed in 101.56s (0:01:41)
+H1 rc=0 42 passed in 103.96s (0:01:43)
+H2 rc=0 42 passed in 138.41s (0:02:18)
+A2 rc=0 612 passed in 689.98s (0:11:29)
+C2 rc=0 880 passed in 94.25s (0:01:34)
+conf1 rc=0 342 passed, 501 skipped in 288.81s (0:04:48)
+conf2 rc=0 109 passed, 67 skipped in 3.23s
+conf3 rc=0 107 passed, 165 skipped in 16.30s
+B2 rc=0 187 passed in 431.03s (0:07:11)
+done
+zconf1 rc=0 843 passed in 894.76s (0:14:54)
+zconf2 rc=0 176 passed in 298.00s (0:04:58)
+zconf3 rc=0 272 passed in 226.52s (0:03:46)
+done4
+m3conf rc=0 1291 passed in 897.30s (0:14:57)

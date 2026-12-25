@@ -1,0 +1,88 @@
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 241, in <module>
+    try: world(sd,url)
+         ~~~~~^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 155, in world
+    K.bump(B,r); K.build_sets(B,tx,frozenset(),rows,store='src')
+                 ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets_check.py", line 71, in build_sets
+    sk, b = C.build(cur, pg, store, rs, rows, edges); con.commit(); con.close(); return rs, sk, b
+            ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 376, in build
+    b.build(rows)
+    ~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 677, in build
+    self.layout(); self.run()
+                   ~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 475, in run
+    self._finish()
+    ~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 671, in _finish
+    self.sink.finish(self)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 363, in finish
+    if base + o in ex: node(base + o, p, t, nm, '')
+                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 352, in node
+    m[(i & OMASK) >> 3] |= 1 << (i & 7)
+    ~^^^^^^^^^^^^^^^^^^
+IndexError: bytearray index out of range
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 241, in <module>
+    try: world(sd,url)
+         ~~~~~^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 155, in world
+    K.bump(B,r); K.build_sets(B,tx,frozenset(),rows,store='src')
+                 ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets_check.py", line 71, in build_sets
+    sk, b = C.build(cur, pg, store, rs, rows, edges); con.commit(); con.close(); return rs, sk, b
+            ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 376, in build
+    b.build(rows)
+    ~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 677, in build
+    self.layout(); self.run()
+                   ~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 475, in run
+    self._finish()
+    ~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 671, in _finish
+    self.sink.finish(self)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 363, in finish
+    if base + o in ex: node(base + o, p, t, nm, '')
+                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 352, in node
+    m[(i & OMASK) >> 3] |= 1 << (i & 7)
+    ~^^^^^^^^^^^^^^^^^^
+IndexError: bytearray index out of range
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 241, in <module>
+    try: world(sd,url)
+         ~~~~~^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/notes/scale-recheck/h.py", line 155, in world
+    K.bump(B,r); K.build_sets(B,tx,frozenset(),rows,store='src')
+                 ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets_check.py", line 71, in build_sets
+    sk, b = C.build(cur, pg, store, rs, rows, edges); con.commit(); con.close(); return rs, sk, b
+            ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 376, in build
+    b.build(rows)
+    ~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 677, in build
+    self.layout(); self.run()
+                   ~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 475, in run
+    self._finish()
+    ~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_stream.py", line 671, in _finish
+    self.sink.finish(self)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 363, in finish
+    if base + o in ex: node(base + o, p, t, nm, '')
+                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtrecheck/benchmarks/closure_sets.py", line 352, in node
+    m[(i & OMASK) >> 3] |= 1 << (i & 7)
+    ~^^^^^^^^^^^^^^^^^^
+IndexError: bytearray index out of range
+OUT/IN/WH 2 2 2 bad 0 {'ERR IndexError': 111, 'refused SchemaError': 39} cpu 24

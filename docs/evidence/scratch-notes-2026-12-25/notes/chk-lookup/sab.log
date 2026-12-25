@@ -1,0 +1,64 @@
+== last_attempt_kept | tests/test_tk349_lookup_once.py rc=1 1 failed, 12 passed in 10.35s
+   FAILED tests/test_tk349_lookup_once.py::test_an_index_that_never_stands_still_is_read_without_keeping
+== last_attempt_kept | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 5.97s
+== last_attempt_kept | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.16s
+== last_attempt_kept | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 0.96s
+23 s
+== position_after_only | tests/test_tk349_lookup_once.py rc=1 4 failed, 2 passed in 8.76s
+   FAILED tests/test_tk349_lookup_once.py::test_the_count_does_not_grow_with_the_candidates[2]
+   FAILED tests/test_tk349_lookup_once.py::test_the_count_does_not_grow_with_the_candidates[30]
+   FAILED tests/test_tk349_lookup_once.py::test_a_write_in_the_middle_never_mixes_two_moments[who]
+   FAILED tests/test_tk349_lookup_once.py::test_a_write_in_the_middle_never_mixes_two_moments[what]
+== position_after_only | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 9.05s
+== position_after_only | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.28s
+== position_after_only | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.00s
+25 s
+== star_usersets_not_kept | tests/test_tk349_lookup_once.py rc=0 13 passed in 11.17s
+== star_usersets_not_kept | tests/test_tk138_userset_self_relation.py rc=1 1 failed, 11 passed in 10.51s
+   FAILED tests/test_tk138_userset_self_relation.py::test_seed_shape_wildcard_witnessed_entity_without_seed_node
+== star_usersets_not_kept | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.25s
+== star_usersets_not_kept | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.06s
+29 s
+== markers_lost | tests/test_tk349_lookup_once.py rc=0 13 passed in 10.38s
+== markers_lost | tests/test_tk138_userset_self_relation.py rc=1 1 failed, 11 passed in 5.93s
+   FAILED tests/test_tk138_userset_self_relation.py::test_seed_shape_wildcard_witnessed_entity_without_seed_node
+== markers_lost | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.26s
+== markers_lost | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.04s
+23 s
+== object_star_lost | tests/test_tk349_lookup_once.py rc=0 13 passed in 10.57s
+== object_star_lost | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 5.87s
+== object_star_lost | tests/test_tk312_scc_solve.py rc=0 18 passed in 4.15s
+== object_star_lost | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 0.99s
+== object_star_lost | tests/test_lookup_oracle.py rc=0 55 passed in 236.02s (0:03:56)
+261 s
+== some_known_is_enough | tests/test_tk349_lookup_once.py rc=0 13 passed in 11.58s
+== some_known_is_enough | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 6.34s
+== some_known_is_enough | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.78s
+== some_known_is_enough | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.07s
+== some_known_is_enough | tests/test_lookup_oracle.py rc=0 55 passed in 141.90s (0:02:21)
+168 s
+== first_chunk_only | tests/test_tk349_lookup_once.py rc=0 13 passed in 11.14s
+== first_chunk_only | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 7.70s
+== first_chunk_only | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.47s
+== first_chunk_only | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.03s
+== first_chunk_only | tests/test_lookup_oracle.py rc=0 55 passed in 192.69s (0:03:12)
+220 s
+== parents_plain_lost | tests/test_tk349_lookup_once.py rc=0 13 passed in 11.31s
+== parents_plain_lost | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 8.90s
+== parents_plain_lost | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.23s
+== parents_plain_lost | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.06s
+== parents_plain_lost | tests/test_lookup_oracle.py rc=0 55 passed in 186.28s (0:03:06)
+214 s
+== leaf_filter_lost | tests/test_tk349_lookup_once.py rc=0 13 passed in 12.93s
+== leaf_filter_lost | tests/test_tk138_userset_self_relation.py rc=0 12 passed in 6.25s
+== leaf_filter_lost | tests/test_tk312_scc_solve.py rc=0 18 passed in 4.68s
+== leaf_filter_lost | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 1.13s
+== leaf_filter_lost | tests/test_lookup_oracle.py rc=0 55 passed in 208.83s (0:03:28)
+237 s
+== from_only_first | tests/test_tk349_lookup_once.py rc=0 13 passed in 21.46s
+== from_only_first | tests/test_tk138_userset_self_relation.py rc=1 2 failed, 10 passed in 8.94s
+   FAILED tests/test_tk138_userset_self_relation.py::test_every_corner_agrees_with_openfga[E]
+   FAILED tests/test_tk138_userset_self_relation.py::test_cross_object_userset_no_restriction_names
+== from_only_first | tests/test_tk312_scc_solve.py rc=0 18 passed in 3.63s
+== from_only_first | tests/test_tk304_undeclared_userset_listing.py rc=0 7 passed in 3.42s
+41 s

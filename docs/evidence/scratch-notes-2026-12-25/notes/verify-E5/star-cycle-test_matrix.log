@@ -1,0 +1,75 @@
+.......F
+=================================== FAILURES ===================================
+____________________ test_matrix_4way_crossable_star_ttu[1] ____________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f3ec4daf7e0>
+seed = 1
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_crossable_star_ttu(load_fga_schema, seed):
+        """4-way differential over a CROSSABLE corpus: graph (processor-maintained) ·
+        connected store · oracle · set engine under both SetOps, unanimous
+        accept/reject after every op and identical `check` over the full grid (TK77).
+    
+        Identical in shape to `test_matrix_4way_union_wildcard`; the point is the
+        fixture. Two things are asserted that the other arms do not need:
+    
+          * `assert_crossable` -- the corpus really does compile a crossable shape. An
+            empty `crossable_shapes` changes no answer, so without this the arm would
+            keep passing while quietly reverting to the zero-reach state the census
+            measured.
+          * `assert_remove_path_reached` -- the walk really did drive
+            `_sync_entity_middles` past its guard. That is the census's acceptance
+            target (§7.4): the ADD side was already reached by five of seven modules,
+            the REMOVE side by exactly one.
+        """
+        schema = load_fga_schema('owc_star_ttu.fga')
+        graph = GraphBackend(schema, CROSSABLE_WC)
+        assert_crossable(graph.ruleset.schema_info, f'crossable matrix arm (seed={seed})')
+        assert graph.proc is not None, \
+            'owc_star_ttu.fga minted no derived plans -- the `restricted` grid cell is vacuous'
+        connected = ConnectedBackend(schema, CROSSABLE_WC)
+        set_backends = [SetBackend(schema, CROSSABLE_WC, PySets)] \
+            + ([SetBackend(schema, CROSSABLE_WC, RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+        bitmaps = [BitmapBackend(schema, CROSSABLE_WC, ops) for ops in ALL_SETOPS]
+        mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
+    
+        pool = _crossable_raw_tuples()
+        grid = _crossable_query_grid()
+        assert_crossable_pool(pool, f'crossable matrix arm (seed={seed})')
+        rng = random.Random(seed)
+        present, history = set(), []
+    
+        with record_middle_syncs(graph.widx) as rec:
+            for _ in range(14):
+                if not present or rng.random() < 0.55:
+                    cands = [r for r in pool if r not in present]
+                    op, raw = ('add', rng.choice(cands)) if cands \
+                        else ('remove', rng.choice(sorted(present)))
+                else:
+                    op, raw = 'remove', rng.choice(sorted(present))
+    
+>               accepted = mb.apply(raw, op)
+                           ^^^^^^^^^^^^^^^^^
+
+tests/test_matrix.py:486: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_matrix.MultiBackend object at 0x7f3ec5082470>
+raw = ('...', 'folder', '*', 'parent', 'folder', 'f2'), op = 'add'
+
+    def apply(self, raw, op) -> bool:
+        results = {b.name: b.apply(raw, op) for b in self.stateful}
+        decision = results[self.decider.name]
+>       assert all(v == decision for v in results.values()), \
+            f'accept/reject disagreement on {op} {raw}: {results}'
+E       AssertionError: accept/reject disagreement on add ('...', 'folder', '*', 'parent', 'folder', 'f2'): {'graph': False, 'connected': False, 'set:py': False, 'set:roaring': False, 'bitmap:py': True, 'bitmap:roaring': True}
+E       assert False
+E        +  where False = all(<generator object MultiBackend.apply.<locals>.<genexpr> at 0x7f3ec4bf4e10>)
+
+tests/test_matrix.py:239: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_crossable_star_ttu[1] - Asserti...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 7 passed, 3 deselected in 20.99s

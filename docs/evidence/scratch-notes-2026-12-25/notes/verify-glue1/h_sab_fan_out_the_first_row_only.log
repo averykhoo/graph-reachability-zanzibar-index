@@ -1,0 +1,2 @@
+FAIL seed 1004 txn: AssertionError: batch 11 ops=[('remove', ('...', 'user', 'a', 'b1', 'doc', 'y')), ('remove', ('...', 'user', 'b', 'b1', 'doc', 'y')), ('remove', ('...', 'user', 'd', 'b1', 'doc', 'y')), ('add', ('...', 'user', 'b', 'b1', 'doc', 'y')), ('rem
+txn 1000 1030 BAD 1 {'schemas': 4, 'flat': 3, 'batches': 47, 'ops': 313, 'named': 108, 'multi': 50, 'everyone': 95, 'oracle_facts': 20928, 'true_facts': 2669, 'rebuild_facts': 6790, 'row_compares': 15, 'rows': 1172, 'refused_schema': 1, 'why:recursion through 

@@ -1,0 +1,12 @@
+# fast-check running note (2026-12-25)
+- READ: plan incl. section 10, seam.py, glue.py, bench/fuzz/packed/witness. Worktree wtfastcheck (4a2e106)
+- suspects: executemany hides row round trips in statement counts; path limit per batch; object wildcards never fuzzed; caller that catches a refusal without rollback
+- FOUND RUN pathlimit.py: MAX_PATH_COUNT not enforced across one batch in Overlay.people (shipped refuses, prototype stores 4 over limit 3)
+- RUN SQLite 300i + conf: statements identical to claimed, CPU within 15%
+- RUN server log on PG: messages received = counted + 1 (commit/begin); executemany suspicion refuted
+- FOUND RUN grow2.py: ungrant one group from one doc grows with docs that name the group (2.6 ms at 100, 25.6 at 8000; Overlay.referencing + m.ids), plan sec 5 promised an existence query; sec 10 silent. SQLite+PG bench reproduced.
+- FOUND RUN capcost.py: fan-out refusal 8000x8000: shipped 9 st 5.5 ms, prototype 347 st 28,918 ms (reads and rectangles built before the cap)
+- FOUND RUN bound.py: SEAM_BOUND=100, one join holds 9,001 pending pairs (bound only checked between strata/edge batches). Own fuzz so far 0 wrong: 319k oracle + 212k own facts
+- RUN readcost.py: by reference, "who has X" (lookup_reverse) sends 25-39% more statements on 300i and Confluence; checks same count; person's list same/fewer
+- RUN by-ref own fuzz 152,784 oracle + 99,972 own facts, 0 wrong; object wildcards 138,624 facts, 0 wrong
+- DONE: PG stopped+deleted, 3 worktrees removed. Verdict FAIL (referencing growth, cap after loads, path limit, bound, by-ref lookup)

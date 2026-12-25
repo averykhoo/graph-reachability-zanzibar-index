@@ -1,0 +1,7 @@
+schemas 100 500 {'equal': 364, 'refused schema': 36} 77 s
+star bridges 100 500 {'refused schema': 125, 'equal': 275} 42 s
+boolean star bridges 100 500 {'equal': 301, 'refused schema': 99} 59 s
+recursive 100 500 {'equal': 400} 118 s
+groups 100 500 {'equal': 400} 151 s
+mixed parents 100 500 {'equal': 400} 131 s
+deep 100 500 {'equal': 400} 249 s

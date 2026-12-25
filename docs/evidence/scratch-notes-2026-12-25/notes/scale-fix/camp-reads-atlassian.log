@@ -1,0 +1,1 @@
+['reads', 'atlassian'] {'equal': 3} {'oracle': 180, 'oracle_yes': 4, 'forward': 1560, 'reverse': 30, 'checks': 9000, 'yes': 111, 'pairs': 37910, 'dense': 2, 'runs cut': 0, 'stores over one row': 3}

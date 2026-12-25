@@ -1,0 +1,647 @@
+{
+ "build-Confluence (a7528144406fcb385)": {
+  "commit": "d0553f3dcf12a2c039da0d19316285298c9eea77",
+  "summary": "No engine bug found. Branch wt/conf, two new files, engine untouched.\n\n(1) READ on the web, 2026-12-24: the owner's memory is not right for VIEW restrictions, on either product. The Data Center 11.1 docs (modified 2026-12-07) say they \"cascade down to any child pages\". The Cloud docs say whoever can't view a parent can't view its children. Neither describes a way to stop it. The request for one is Won't Do on Data Center (CONFSERVER-36463, 2018-12-18) and unresolved on Cloud (CONFCLOUD-36463, updated 2026-12-13). Edit restrictions never inherit, which may be what he remembers (REASONED). R-C11 to R-C14 stand.\n\n(2) RUN: such a page is stored with a `space` tuple instead of its `parent` tuple, or beside it. In both forms the engine equals the oracle after every single write, and before and after a tree-order rebuild: 19 tests pass on SQLite and on PostgreSQL 16. \"Instead\" is safer: with \"beside\", a page whose space changes while its old parent tuple is forgotten keeps the old parent's viewers.\n\n(3) RUN: parent range runs per lookup, median of 11 users, 18,120 pages, random share not inheriting:\n\n| share | no tree order | instead | beside |\n|---|---|---|---|\n| 0% | 1,209 | 197 | 197 |\n| 5% | 1,392 | 208 | 483 |\n| 25% | 2,027 | 203 | 1,276 |\n| 50% | 2,330 | 165 | 1,565 |\n\nWith \"instead\" the order pays more as the share grows. With \"beside\" it still pays, but little (1.5x at 50%). Pages switched after a build cost the same as \"beside\" until the next rebuild.\n\nRecommendation: the app writes \"instead\", and nothing is built. A small fix for \"beside\" is proposed in the doc; a scratch trial gave the same counts as \"instead\".\n\nFiles:\n/tmp/claude-0/s/625499367457/scratchpad/wtconf/docs/confluence-non-inheriting-pages-2026-12-24.md\n/tmp/claude-0/s/625499367457/scratchpad/wtconf/tests/test_bitmap_confluence_inherit.py",
+  "design_changes": [
+   "None in the engine.",
+   "Storage rule recommended (PROVISIONAL): a page that does not inherit gets a `space` tuple INSTEAD of its `parent` tuple. To switch inheriting back on, remove `space` first, then add `parent`, so the page is shut in between.",
+   "Proposed, not built: in BitmapView._reorder, an entity that stores its own group ignores its parent (`if group[i] >= 0: parent[i] = -1`), limited to schemas where one relation follows both. A scratch trial gave 208/203/165 runs for `beside` at 5/25/50%, the same as `instead`. Adding `space` to Order.apart is not enough (424/1,052/1,378)."
+  ],
+  "sabotages": [
+   "Control 19 passed. The sabotaged runs left out the 4 random tests, so 15 ran on SQLite. All 12 went red; literal output is in the test file's docstring.",
+   "a: a remove leaves the `space` tuple in the subject table: 10 failed (lookup lists too many pages; BI1)",
+   "b: a remove leaves the `parent` tuple in the object table: 7 failed ('stale ALLOW')",
+   "c: lookup ignores view_ok: 14 errors in the fixture",
+   "d: the order leaves out a page with both space and parent: 6 failed (UNIQUE constraint failed)",
+   "e: the build ignores the order: 3 failed (3951 * 4 <= 3951)",
+   "f: the schema gives no tree: 1 failed (2999 * 4 <= 3951)",
+   "g: the switch writes nothing, so engine and oracle agree: 12 failed on the hand-written viewers",
+   "h: `instead` keeps the parent tuple (they agree): 1 failed, the cross-space test",
+   "i: a `space` tuple on every page (they agree): 10 failed on the hand-written viewers",
+   "j: the oracle is one removal behind: 14 failed ('lost ALLOW')",
+   "k: check ignores view_ok: 14 errors in the fixture ('stale ALLOW')",
+   "l: the order forgets every parent: 1 failed (2382 * 4 <= 3951)"
+  ],
+  "not_done": [
+   "The weekly Atlassian Cloud change posts were not read one by one; the Cloud answer rests on the current help page and the open request.",
+   "The proposed fix for `beside` was only tried in a scratch script, for run counts and equal lookup answers; its effect on schemas that store the group on every child is REASONED.",
+   "Only a random share of non-inheriting pages was counted, not clustered ones.",
+   "After the last full runs only the wording of the test file's docstring and of the doc changed; the test file was collected again (19), not re-run.",
+   "The new test module is slow: 175 s on SQLite and 283 s on PostgreSQL on this loaded machine (an earlier 20-test version used about 61 s of CPU on SQLite).",
+   "The floors in formal/verify.sh are not raised for the 19 new tests, as instructed.",
+   "wt/e7 has since gained 384de8e (benchmark and its test only); wt/conf is based on ad691f5 and was not rebased."
+  ]
+ },
+ "verify-Confluence (a581f22365bfe06a1)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The doc quotes a community page as ending with \"view restrictions still pass down\" but does not say who wrote it. The words are from a marketplace app vendor in a comment, not from Atlassian. The conclusion holds: the accepted answer in the same thread says the same thing about view restrictions.",
+    "evidence": "READ, raw HTML of community question 3244261, first posted 2026-06-04. Comment by Josh Zoerner: \"Disclosure: I work for Gold Standard Web ... As Marc said, view restrictions still pass down\". Accepted answer by Marc -Devoteam-: \"View restrictions added to the parent page or folder are inherited down to all content nested under it. Editing doesn't work this way\"."
+   },
+   {
+    "severity": "minor",
+    "claim": "The doc calls the metric \"Range runs asked for\". It is a count of stretches of consecutive numbers, not of SQL range reads: the engine sends one IN list per chunk. The saving in actual database work is therefore inferred, not measured. The metric comes from the earlier tree-order commit and is used consistently.",
+    "evidence": "READ src/zanzibar/bitmapengine/storage.py::BitmapView._scan: `t.c[in_col].in_(chunk)`. The author's runs.py and my own counter both derive runs from the sorted keys."
+   },
+   {
+    "severity": "minor",
+    "claim": "Information, not a defect: the web answer is confirmed. No documented setting lets a page stop inheriting VIEW restrictions, on Data Center or on Cloud. The owner's memory is not right for viewing; edit restrictions do not inherit on either product.",
+    "evidence": "READ 2026-12-24. Data Center 11.1 page, last modified Dec 7, 2026: \"View restrictions are inherited, which means a restriction applied to one page will cascade down to any child pages. Edit restrictions are not inherited\". Cloud help page: \"If someone can't view a parent content item or folder, they won't be able to view any child content items under it.\" CONFSERVER-36463: Closed, Won't Do, 18/Dec/2018. CONFCLOUD-36463: Gathering Interest, Unresolved, updated 13/Dec/2026. Two extended web searches found no such feature."
+   },
+   {
+    "severity": "minor",
+    "claim": "Information, not a defect: the answers are confirmed. No engine bug and no stale ALLOW was found on my own random trees, where each page picks inherit, `instead` or `beside` at random, with random restrictions, moves, space changes and rebuilds.",
+    "evidence": "RUN. SQLite: seeds 0-5 and 200-205, 40 pages, 7 people, 264 states, 73,920 cells, 163 non-inheriting children, depth up to 16, 34 rebuilds that changed the numbering. PostgreSQL 16 on port 55896: 4 seeds, 60 states, 10,500 cells. check_many equalled my own hand-written evaluator on every page and person after every step. On the full comparisons (every 4th step, plus before the first step and after each rebuild) the oracle, lookup_page and expand agreed too. store.verify() passed. The author's module: 19 passed on SQLite and 19 passed on PostgreSQL."
+   },
+   {
+    "severity": "minor",
+    "claim": "Information, not a defect: the run counts are confirmed with my own counter, which reads the bound IN lists of the SQL statements, and with a different random draw (seed 77). With `instead` the tree order still pays at every share; with `beside` the gain shrinks to about 1.5x.",
+    "evidence": "RUN, 18,120 pages, median of 11 users, no order / tree with instead / tree with beside. 0%: 1209/197/- (same as the author). 5%: 1397/191/480 (author 1392/208/483). 25%: 1997/202/1294 (author 2027/203/1276). 50%: 2310/169/1537 (author 2330/165/1565). My extra clustered case, 25% taken as whole spaces: 1541/187/364."
+   },
+   {
+    "severity": "minor",
+    "claim": "Information, not a defect: the new tests do go red. I repeated two of the twelve sabotages in a copy and both failed with the kind of message the docstring records.",
+    "evidence": "RUN. A remove that leaves the `space` tuple in the subject table: \"assert ['leaf', 'mem...note', 'root'] == ['news', 'root']\" and BI1. The build ignoring the order: \"assert (3951 * 4) <= 3951\". The commit adds only the doc (79 lines) and the test file; handoff_lint is clean."
+   }
+  ],
+  "not_checked": [
+   "The other ten sabotages: I only read the author's logs, which match the docstring.",
+   "The column \"tree, switched after the build\" and the trial of the proposed fix for `beside` (208/203/165, and 424/1,052/1,378 with `space` in Order.apart): I read them in the author's saved output and did not run them again.",
+   "The weekly Atlassian Cloud change posts, one by one. The Cloud answer rests on the help page, the open request and two searches.",
+   "The behaviour of a real Confluence instance; only the documentation was read.",
+   "The full gate and the count floors in formal/verify.sh.",
+   "Whether fewer runs mean less database work or less time; no timing was taken."
+  ]
+ },
+ "build-Design (af568fd32357b6a2d)": {
+  "commit": "a78a86a83c63325cda542273a72028aec7ba6166",
+  "summary": "Wrote docs/tk349-changed-subjects-plan-2026-12-24.md on wt/glue. No source change, not pushed. handoff_lint is clean and 76 doc tests passed.\n\nEverything below was RUN on a private SQLite prototype. Shipped figures were reproduced, and edge, residue and node rows matched the shipped run.\n\nStatements / reconcile calls, world open-200i:\n- Widest team add: 616,081 / 185,117 shipped, 6,004 / 302 with step 1.\n- New issues: 53,855, 85,014 and 54,135 statements shipped; 6,671, 8,965 and 6,811 with steps 1+2+3.\n- Step 1 without a size limit makes new issues and level changes 0.2% to 21% worse. A cap of 64 names brings them back to about the shipped cost.\n- A person leaving everything (step 1, shipped not run): 609,365 if a deleted person means \"everyone\", 13,153 if still named.\n\nConfluence schema, 36 people, one person joins the site: 7,796 statements shipped, 2,681 with steps 1-3, 426 with step 4. A page that stops inheriting is always whole-object. With 12 people there were 0 oracle differences.\n\nFuzz: about 12,000 batches on very small worlds, against the oracle and a shipped twin, with 0 differences in the final prototype. An early step 4 left extra public nodes; that is fixed and recorded in the plan.\n\nExisting defect found in shipped code: a legal batch can raise InvariantViolation in the settle pass when a person's last node is deleted mid-round. It fails closed, with no wrong answer. The plan puts its fix first.\n\nLean estimate (REASONED): 7 definitions, 30-40 new lemmas, 35-45 restated; headline statements unchanged.\n\nThe prototype, fuzz, witness and count scripts are only in /tmp/claude-0/s/625499367457/scratchpad/notes/build-Design/, which is not durable.",
+  "design_changes": [
+   "Added step 3, a batched write of one object's derived edges: set evaluation alone saves only a quarter to a third of a new issue's statements.",
+   "Added step 4, solving a recursive component for the named people only: without it a Confluence site join still grows with the number of people.",
+   "Scopes of at most 3 names keep the per-subject path, because the set evaluator costs more there (474 statements against 239).",
+   "A deleted bare person is still passed on by name, guarded by a dead-node barrier; deleted userset subjects, and residues that still record the dead id, go to everyone.",
+   "The dead-node barrier is a separate first commit, because it fixes a defect in shipped code.",
+   "In the Lean plan the key set (affectedKeys, cascadeKeysAbove) stays unchanged and only the per-key scope is new; a whole-run equivalence theorem was considered and rejected."
+  ],
+  "sabotages": [
+   "All RUN on the prototype at step 1; without a sabotage 0 of 14 witnesses are red.",
+   "Drop one dependent: 11 of 14 red, up to 12 stale ALLOW.",
+   "Drop the from (ttu) dependents: 7 of 14 red, up to 12 stale ALLOW.",
+   "Keep only the first row's name (the processed_objects trap): 4 of 14 red, 2 stale ALLOW.",
+   "Drop one name of a residue difference: 2 of 14 red, up to 6 stale ALLOW.",
+   "Treat a star row as a named subject: 3 of 14 red, up to 24 stale ALLOW. First version was vacuous and was fixed.",
+   "Treat a stars change as its neg/upos difference: 2 of 14 red, up to 18 stale ALLOW.",
+   "Ignore residue bumps: 4 of 14 red, up to 18 stale ALLOW.",
+   "Name the subject of a changed parent tuple: 1 of 14 red, 2 stale ALLOW. First witness was vacuous and was fixed.",
+   "No dead-node barrier: 1 of 14 red, raises InvariantViolation in the settle pass.",
+   "Step 4 without the over-delete: stale ALLOW on both pages of a two-page parent cycle, but GREEN through 2,000 random recursive batches, so the plan requires a permanent directed witness."
+  ],
+  "not_done": [
+   "Nothing was run on PostgreSQL, through Store sync or async catch_up, in the hypothesis campaign, or on larger scale worlds; the async catch-up claim is REASONED, backed only by multi-write batches in one cascade.",
+   "The prototype's batched edge write omits the closure fan-out limit and the path-count limit; the plan says the build must include them.",
+   "Batched removal and multi-row inserts were not prototyped; a few hundred statements for a new issue is REASONED.",
+   "Shipped counts were not re-run for scoped-200i (quoted from the earlier doc) or for the person-leaves-everything case.",
+   "Sabotages listed for the build but not run: scoped settle pass, extra round, member replaced by the recorded userset, difference taken against the argument, and the step 3 ones (cycle check, fan-out limit, missing outbox row).",
+   "No Lean was written; the lemma estimate comes from reading and counting statements.",
+   "The defect in shipped code was not fixed or filed on the board, since source changes and engine writes were out of scope."
+  ]
+ },
+ "verify-Design (a201fce2350b40c62)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The Lean change in section 9 leaves out formal/lean/ZanzibarProofs/GraphIndex/TtuDriver.lean, the driver the Lean command-line tool actually runs. It also states as READ that the tupleset feeders, target feeders and the 'ttu' fan-out are unmodelled, so \"the other joints stay section 7.1 gaps\". That is out of date. The list of what is redefined and what breaks is therefore incomplete for two of the joints this design changes most, and the estimate does not include them.",
+    "evidence": "READ. `grep -c 'TtuDriver\\|graphRunT\\|Exec.lean' docs/tk349-*` returns 0.\n- TtuDriver.lean::ttuKeysOf models the leaf-cone own key, the tupleset feeder, and the target feeder / _fan_out via 'ttu'. affectedKeysT, cascadeKeysAboveT, enumJob2DT and runCascade2T build on it.\n- Cli.lean lines 435 and 458 call graphRunT. formal/CORRESPONDENCE.md (the TtuDriver entry, around lines 1905-1942) says \"affectedKeysT now carries those two\" and that its state is compared with Python's on 29 shapes. The plan used only the older section 7.1 text.\n- If enumJob2D is scoped as in item 5, enumJob2DT_eq_enumJob2D (TtuDriver.lean:141) and enumJobs2AtT_eq_enumJobs2At (:349) no longer hold as written, because enumJob2DT is an unscoped copy of the candidate lists. Everything built on them then fails: enumJobs2R1T_eq, enumJobs2R2T_eq, cascadeLegT_eq, graphRunAuxT_eq, graphRunOpsAuxT_eq. So do the capstones graphRunT_check_eq_semR, graphRunOpsT_check_eq_semR and graphModeAnswersRT_eq_semR; CORRESPONDENCE.md says these are statement-pinned, and I saw the first one in formal/conformance/statement_pin.py's HEADLINE list.\n- Fix: add TtuDriver.lean to the redefined and breaks tables, give enumJob2DT / enumJobs2AtT a scope (tupleset feeder = none, target feeder = names), and correct the joint list and the estimate."
+   },
+   {
+    "severity": "minor",
+    "claim": "The breaks table undercounts the stability theorems that need a per-subject twin: it says 6, but there are 17 in CascadeStrataSettle.lean alone.",
+    "evidence": "RUN: `grep -cE '^theorem (writeLeg|removeLeg)_\\w*stable' CascadeStrataSettle.lean` gives 17, and CascadeStable.lean has 7 more. The `_d` chain alone has 8: probeDerived_stable_d, checkFnR_stable_d, sem_stable_sh_d and sem_stable2_d, each for write and remove. The plan calls these twins \"the only new mathematics\", so the 30 to 40 new lemmas are likely low."
+   },
+   {
+    "severity": "minor",
+    "claim": "Section 3 gives as a READ reason for using names that \"SQLite recycles node ids\". That is false for this schema. The design does not depend on it, but the dead-node barrier depends on the opposite fact, and the plan does not say so.",
+    "evidence": "READ: src/zanzibar/graphindex/models.py::Node sets sqlite_autoincrement=True (TK154) and its docstring says \"Ids are never reused\". RUN: I removed user x's last tuple and added a new user y in the same batch; x had id 8 and y got id 12. The prototype barrier (has_dead) detects a dead subject as a residue id without a node. If ids could be reused it would miss that case and leave a new person wrongly excluded. The plan should name never-reused ids as a premise of the barrier."
+   },
+   {
+    "severity": "minor",
+    "claim": "The joint table itself held up: I found no joint, row type or ordering where a named scope misses a changed person.",
+    "evidence": "RUN, using the author's prototype and my own generators against tests/oracle.py. Unless noted, each batch also had to match a shipped twin store row for row.\n- General schemas (groups in groups, derived members, stars under but-not, from chains, org:* parents, userset grants of derived relations, remove and re-add in one batch, a person or group leaving everything): 170 seeds, 1,895 accepted batches, 0 differences at step 1+4 and steps 1+2+3+4.\n- Recursive-heavy schemas: 300 batches at step 1+4 and 250 at steps 1+2+3+4, with 709 named component solves, 0 differences.\n- Store(sync=False) with several writes before catch_up: 350 catch-ups, 0 oracle differences, audit_fixpoint clean (no twin store here).\n- The section 5 defect reproduces on shipped code with the quoted error and passes with the barrier.\n- Nine sabotages were run. Every one except no_barrier printed stale ALLOWs; no_barrier was 1 of 14 red; the unsabotaged run was 0 of 14 red. Step 4 without the over-delete gives stale ALLOW on both pages.\n- Counts reproduced: 6,004 / 302 and 239 / 23 for the team adds, 6,662 for new issue 0 against 53,855 / 6,040 shipped with the same row digest, 10,440 for level change 0."
+   }
+  ],
+  "not_checked": [
+   "PostgreSQL: nothing was run there. The author did not run it either.",
+   "The shipped figure of 616,081 / 185,117 for the widest team add was not re-run. I only confirmed that docs/graph-columnar-2026-12-24.md states it.",
+   "The scoped-200i, Confluence table and person-leaves-everything counts were not re-run.",
+   "Step 3's missing fan-out limit, path-count limit and batched removal: the plan says the build must include them, and no prototype exists to test.",
+   "No Lean was built or edited. The breakage list comes from reading definitions and theorem statements. The W3dJobCoverage, SettledKey and applyDR counts in the plan's table were not confirmed.",
+   "The hypothesis campaign, tests/test_matrix.py under the prototype, bulk build and larger scale worlds were not run.",
+   "Object-wildcard shapes were not fuzzed. My generator left object_wildcard_shapes empty."
+  ]
+ },
+ "build-Columnar (a174dcfa4bdb4f8f4)": {
+  "commit": "343542a6d16611cfea1b90c6e6f90761450c0d0e (branch wt/col, worktree /tmp/claude-0/s/625499367457/scratchpad/wtcol; prototype and test in ad9969d). Not pushed.",
+  "summary": "Recommendation: STOP, build neither B nor C now. Doc: /tmp/claude-0/s/625499367457/scratchpad/wtcol/docs/tk350-smaller-closure-2026-12-24.md (145 lines).\n\nBytes per pair, SQLite / PostgreSQL (RUN, Jira scoped, 3,642,500 pairs):\n- A today: 57.7 / 121.7\n- B slim rows: 23.1 / 97.1, so only 20% saved on PostgreSQL (40% at best, squeezed)\n- C blocks: 0.26 / 0.29; with random node ids 1.58 / 1.56\n\nDeciding number: the bulk build peaks at 441 to 576 bytes of memory per pair (RUN, two worlds). That is 2.0 to 2.6 TB at 4.5 billion pairs (REASONED), against 548 GB of disk today. C leaves that wall standing.\n\nCheaper first step: the bulk build's outbox takes 151 bytes per pair on PostgreSQL, more than the closure's 122 (RUN). Nothing calls prune_outbox.\n\nC's price on PostgreSQL (RUN):\n- A check is one statement, but about 536 against 35 \u00b5s CPU (shared machine, rough).\n- A new issue logs 1.63 MB against 1.23, plus the merge. With full_page_writes on, just after a checkpoint, C logs less: 1.6 plus 1.1 MB against 8.7.\n- It needs vacuum to keep up.\n\nCorrectness (RUN): all shapes matched the shipped index, both directions, counts and flags, over a 60-write random history with merges; 16 passed on SQLite and on PostgreSQL 16. A two-statement read racing a merge does give a stale ALLOW; the single statement does not.\n\nTK-349: before it, C would add 4 to 5 CPU minutes to the widest team add (REASONED). After it C becomes possible, not necessary. Its figures come from the unmerged wt/glue draft, not checked here.\n\nRED, left: tests/test_handoff_lint_citations.py::test_the_live_tree_is_clean, \"TK-350 resolves to no task\". The row is on the coordinator's branch (473d441), so merging should clear it.",
+  "design_changes": [
+   "Block keys pack direction, first id and second id into one 63-bit integer. Each direction has a block at its lowest key that is never dropped, so every key has a home block.",
+   "The recent-changes table holds the absolute state of a pair, one row per direction (0 paths means gone). That doubles the change rows, but each block can be merged alone. The one-record-per-narrow-key form from the earlier doc was not prototyped.",
+   "B drops the store id completely, because a node id belongs to one store. Two tighter PostgreSQL variants were sized only: second index on the object alone, and NULL for plain counts.",
+   "Added the outbox size to the comparison, since it is larger than the closure table.",
+   "Added a PostgreSQL run with full_page_writes on, a 1,024-pair block variant, a random-node-id control, and a stream of 200 cloned issue adds.",
+   "Closures come from the shipped bulk build. The routine writes were run once through the shipped index, and their net changes were replayed into each shape."
+  ],
+  "sabotages": [
+   "All M edits RUN on SQLite in a copy of the tree. M1 a merge clears the changes of later blocks: 6 failed, '221 wrong checks after merge 3'",
+   "M2 a tombstone is ignored when the block still has the pair: 8 failed, '1 wrong checks after write 1'",
+   "M3 a second change to a waiting pair is ignored: 3 failed, '2 wrong checks after write 9'",
+   "M4 a split drops the last pairs: 3 failed, 'old state, write 6'",
+   "M5 a block starting exactly at the asked key is skipped: 3 failed, '1 wrong checks after merge 3'. A first version of M5 stayed GREEN (16 passed); it is harmless and only reads one block more.",
+   "M6 rows are never deleted: 4 failed, '1 wrong checks after write 1'",
+   "M7 changes written for one direction only: 5 failed, 'old state, write 6'",
+   "M8 a merge keeps the block's old counts: 3 failed, 'way 0 after write 9'",
+   "Permanent tests, each broken variant refused on SQLite and PostgreSQL: removals lost, a merge drops one change, a merge clears changes without folding them in, one direction merged, waiting changes ignored; plus the two-statement read fooled by a merge."
+  ],
+  "not_done": [
+   "Two writers at once, a merge racing a writer, and a crash in the middle of a merge were not tested.",
+   "No Confluence closure of realistic size: only 28,870 and 41,154 pairs (200 pages), whose bulk builds took over 150 CPU s each.",
+   "Reads and writes were not measured on scoped-300i and team-m0.01 (sizes only). On scoped-1000i, team-m0.003 and confluence-300u each write kind has one target instead of three.",
+   "Node ids as a live-grown index hands them out were not measured, only bulk-build order and fully random order.",
+   "Block coalescing after many deletions is not implemented in the prototype.",
+   "The full gate was not run; only the new test module, tests/test_tk343_pg_phase.py, tests/test_tk345_closure_blobs.py and two handoff_lint test modules. The test floors were not touched.",
+   "The outbox fix (prune it, or stop writing it in the bulk build) is a recommendation only; no source under src/ changed.",
+   "CPU figures come from a loaded shared machine and are rough ratios."
+  ]
+ },
+ "fix1-Design (a9ad1e80a0e6ae0b0)": {
+  "commit": "2aea43015b6b9460f5a9e159600791b59022b0b7",
+  "summary": "The three defects are corrected in /tmp/claude-0/s/625499367457/scratchpad/wtglue/docs/tk349-changed-subjects-plan-2026-12-24.md on wt/glue. The fourth finding confirms the joint table. Docs only: no source changed, no test modules run; scripts/handoff_lint.py is clean.\n\n1. **Missing Lean driver (major): correct.** Section 9 is rewritten and now covers TtuDriver.lean.\n   - RUN: a private Lean file on the built tree, no sorry, proves the scoped versions of enumJobs2AtT_eq_enumJobs2At, enumJobs2R1T_eq, enumJobs2R2T_eq and cascadeLegT_eq. The row scope is a parameter there, and today's reconcileJobsLR stands in for the residue patch.\n   - Partly disputed: enumJob2DT_eq_enumJob2D does not break if scoping filters a finished job. The capstones keep their statements; that their proofs carry over is READ, not run.\n   - formal/headline_definitions.txt will need a reviewed regeneration.\n\n2. **New defect in the plan's own Lean design.** RUN: its per-key scope was unsound for the model. Removing one parent tuple can cut two edges of one path, and the person is then not named, although both proof premises hold. A round-wide scope names them. The Python prototype names the person on the same case.\n\n3. **Stability theorems: correct, refined.** RUN (word-matching script): 24 in all, 17 plus 7. Of these, 14 are in a headline theorem's dependency cone and need a twin; 10 need nothing. The estimate rises to 45-55 new and 45-55 restated lemmas (REASONED).\n\n4. **SQLite id claim: correct.** Replaced. Section 5 now states never-reused ids as a premise of the dead-node barrier, with the code and test that hold it.\n\n5. **Joint table held.** The checker's runs are recorded as another agent's evidence, including asynchronous catch-up.\n\nPrivate files: /tmp/claude-0/s/625499367457/scratchpad/notes/fix1-Design/ (Scope.lean, Scope2.lean, trap.py, deps.py).",
+  "design_changes": [
+   "Lean scope is round-wide (all frontier rows plus everything that reaches them), not joined per key; the per-key version misses a person when one removal cuts two edges of a path",
+   "Scoping is W3cJob.restrict, a filter on a finished job; enumJob2D and enumJob2DT stay untouched",
+   "TtuDriver.lean is in scope: a changed parent tuple means everyone (tuplesetRow / scopeOfT), target feeders use the round's names; enumJobs2AtT, enumJobs2R1T and enumJobs2R2T take a scope",
+   "Joint list corrected: tupleset and target feeders are modelled in the T driver, proved only inside the fragment and tested outside; CORRESPONDENCE.md section 7.1's channel count is stale and is to be corrected with the Lean change",
+   "Breaks table re-measured by script, with counts for all statements and for those in a headline's cone; 14 stability twins; estimate raised to 45-55 new and 45-55 restated",
+   "Added work: path lemma for removals and adds, pointwise coverage lemma, new conformance shapes outside the fragment, regeneration of headline_definitions.txt",
+   "Never-reused node ids are a stated premise of the dead-node barrier; a bare WildcardIndex on an old SQLite table is noted as not covered",
+   "The two-edge removal is added to the permanent witnesses"
+  ],
+  "sabotages": [
+   "RUN (Lean #eval): with the per-key scope, removing the parent tuple leaves the person out of the scope while check and semR go true to false, so a scoped job would leave a stale ALLOW; the round-wide scope names the person",
+   "Planned for the build, not run: scopeOfT without tuplesetRow, and the per-key join, each to be seen red in the T-driver conformance tests"
+  ],
+  "not_done": [
+   "The Lean patch version of reconcileResidueKeyR and the per-subject chain are designed, not proved",
+   "The scoped T driver was not run against Python's state outside the fragment",
+   "CORRESPONDENCE.md section 7.1 was not edited; the plan assigns that to the Lean change",
+   "The checker's fuzz runs and counts were recorded, not re-run",
+   "Nothing was run on PostgreSQL"
+  ]
+ },
+ "verify-Columnar (a12b8b7b90cda55ee)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "The deciding number, 'building the index needs 441 to 576 bytes of memory per pair (RUN, two worlds)', is not the range of the worlds in the table. It has a unit slip and leaves out the team worlds. 'Over 1 TB at 4.5 billion pairs' still holds, so STOP still follows, but the figure should read roughly 260 to 600 bytes, 1.2 to 2.7 TB.",
+    "evidence": "RUN, rebuilt with the author's own build command, peak minus before: scoped-100i 247.4 MiB / 429,629 pairs = 604 bytes; scoped-1000i 1,547 MiB / 3,642,500 = 445 bytes; team-m0.003 540.5 MiB / 2,162,262 = 262 bytes, and 264 on a second run. ru_maxrss/1024 is MiB, but the doc divided as if it were MB: its two worlds are 604 and 463, not 576 and 441. The results JSON has peak_mb null for scoped-1000i, team-m0.003, team-m0.01 and confluence-100u, and holds a fifth value of about 318 bytes (confluence-300u, 41,154 pairs). The doc mentions none of this. The doc's '2.0 to 2.6 TB' becomes about 1.2 to 2.7 TB (REASONED), still well above 548 GB of disk."
+   },
+   {
+    "severity": "minor",
+    "claim": "The need for the store lock during a merge is labelled REASONED in section 5 and has no permanent test. It is real: a merge without the lock gives a stale ALLOW.",
+    "evidence": "RUN on PostgreSQL 16 with my script: a writer commits the removal of pair 1->15 between the merge's block read and its delete from closure_change; afterwards check(1,15) answers True. The doc does say the merge must hold ReachabilityIndex._lock_store, and lists a merge racing a writer as not tested, so this confirms its text. The prototype's merge() states the lock only in its docstring. A connection lost in the middle of a merge was also tried: both directions stayed right (9 pairs each, removed pair still denied)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The headline C check cost (440 / 536 microseconds) is for one key, but the shipped check asks for several candidate keys in one statement, so a real check on C can cost several times that. The doc says this only in the section 5 table, not beside the read table or in the 'constant-cost' sentence.",
+    "evidence": "READ: src/zanzibar/graphindex/wildcard.py::_check_internal puts all candidate keys in one row-value IN with LIMIT 1; the prototype's Blocks.check asks for one key. Section 5 says 'up to 4 or more blocks per check'. This only strengthens the case against building C now."
+   }
+  ],
+  "not_checked": [
+   "Sizes for scoped-300i, team-m0.01 and both Confluence worlds, the random-node-id variants, the 1,024 and 16,384 block sizes, and the squeezed B variants were not recomputed. For these I only compared the doc's figures with the results JSON.",
+   "What I did recompute (RUN, own SQL; shipped DDL on SQLite, SQLModel create_all with foreign keys on PostgreSQL; rows copied; pg_total_relation_size and SQLite file size) on scoped-100i, team-m0.003 and scoped-1000i matches the doc. A: 57.0 / 57.3 / 57.7 on SQLite, 121.9 / 121.8 / 121.7 on PostgreSQL. B: 22.9 / 23.1 / 23.1 and 97.2 / 97.1 / 97.1. C: 0.34 / 0.22 / 0.26 and 0.42 / 0.25 / 0.27 after VACUUM FULL. C on PostgreSQL is slightly smaller than the doc's figure because I summed after a plain VACUUM FULL. Outbox 80 to 81 and 150 to 151. All indexes were counted, and C decoded by subject to exactly the shipped pairs, counts and flags.",
+   "Read, write, WAL, merge and stream measurements were not rerun. I checked them only against the results JSON, where the figures I compared agree.",
+   "CPU times were not judged beyond agreement with the JSON, because the machine was loaded.",
+   "Whether every edge query fits was settled by reading, not by running the package on B or C. I grepped 26 places (core 15, wildcard 4, processor 2, invariants 3, bulk_build 1, store/build 1), the same count as the doc. All filter by subject, object, pair, direct count or whole store, and B and C keep all of those. The store-wide reads and the name lookups that join Node need the extra work the doc names.",
+   "Concurrency was tried only as one scripted interleaving and one lost connection. No concurrent writers were run under load.",
+   "The TK-349 statement counts were found in the wt/glue draft and the 606,853 figure in the frozen doc, but none was reproduced.",
+   "The 4.5 billion pair figures are extrapolations (REASONED). I checked only their arithmetic, and it is right apart from the memory figure above.",
+   "Test runs: tests/test_tk350_closure_blocks.py passed 16 on SQLite and 16 on PostgreSQL 16. Seven breaks of my own, on SQLite only (removals not written, waiting changes of skipped blocks cleared, changes cleared without folding, one removal per block ignored, one change past the block's end cleared, emptied block kept, one row removal skipped), were all red, 3 to 9 failures each. The full gate, the two handoff_lint modules and the author's known red citation test were not run."
+  ]
+ },
+ "recheck1-Design (a801e498dff51e735)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "All four earlier findings are closed. The Lean design in section 9 now also holds when executed, which the author had listed as not run.",
+    "evidence": "RUN: I wrote an executable version of section 9 on the built Lean tree. It has row scopes, the round-wide scope, tuplesetRow, a filter on the finished job, and the scoped residue patch that the author had only designed. I ran it on random adds and removes.\n- Three schemas inside W4Fragment: 546 steps, 552 scoped jobs, 0 wrong answers against semR.\n- Two schemas with from over a derived relation: 287 steps, 0 differences from the unscoped driver.\n- One schema with wildcard usersets: 74 steps, 0 differences from the unscoped driver.\n\nRUN, directed sabotages:\n- The per-key join leaves user a allowed on c1(d) after the two-edge removal: a stale ALLOW.\n- Dropping tuplesetRow loses user a when a parent tuple is added.\n\nEarlier finding 1, TtuDriver.lean missing: closed. READ of TtuDriver.lean matches the plan's joint table and restatement list.\n\nEarlier finding 2, stability theorem count: closed. Re-running the author's deps.py gives 14 live stability theorems and the same totals as the plan's breaks table.\n\nEarlier finding 3, node ids: closed. READ: sqlite_autoincrement, TablesOutdated and the named test all exist.\n\nEarlier finding 4 asked for no change."
+   },
+   {
+    "severity": "minor",
+    "claim": "I found no joint, row type or ordering where a named subject set misses a changed person.",
+    "evidence": "RUN: the author's prototype with a new generator of my own. It covers mixed-type from (derived on one type, plain on another), mutual recursion, grants of derived relations, stars under but-not, batches that remove everything of one person or group, and remove and re-add in one batch. Each batch was checked against tests/oracle.py and row for row against a shipped twin.\n- Steps 1+4: 418 batches, about 432,000 answers, 104 named component solves, 0 differences.\n- Steps 1+2+3+4: 307 accepted batches, about 317,000 answers, 0 differences.\n- Steps 1+2+3+4 on PostgreSQL 16 with a SQLite shipped twin: 30 batches, 0 differences. This is the first PostgreSQL run of the design, and it is small."
+   },
+   {
+    "severity": "minor",
+    "claim": "Random testing does not catch the per-key scope defect in the Lean design. The plan asks for that sabotage to go red in the T-driver conformance tests, and it will do so only on the exact two-edge witness.",
+    "evidence": "RUN: the per-key join stayed green through the same 546 random in-fragment steps and went red only on the directed sequence: a t1 f; d#r1 t2 f; f parent d; remove f parent d. Section 8 gives this warning for the step 4 over-delete sabotage but not for this one. The plan already lists the witness as permanent, so one sentence is enough."
+   }
+  ],
+  "not_checked": [
+   "The new Lean lemmas (path lemma, per-subject stability twins, pointwise coverage, residue patch) were run on small worlds, not proved. The 45-55 new and 45-55 restated estimate was checked only by re-running the counting script and reading TtuDriver.lean and the cascade definitions.",
+   "The scoped Lean driver was compared with semR and the unscoped Lean driver, not with Python's stored state outside the fragment.",
+   "Asynchronous Store.catch_up was not re-run. The earlier 350 catch-ups are the evidence for that joint, and the prototype file is unchanged since.",
+   "The statement and reconcile counts, the Confluence table and the section 8 Python sabotages were not re-run this time.",
+   "PostgreSQL coverage is 3 schemas and 30 batches from one writer; locking and several instances were not tested.",
+   "The hypothesis campaign, bulk build and larger scale worlds were not run with the prototype."
+  ]
+ },
+ "build-Glue 1 (a4e116bae4aa638c9)": {
+  "commit": "35fc5cb12 on wt/glue is not verified beyond the short hash printed by git: 35fc5cb (step 1), on top of e75f983 (dead-node barrier). Not pushed.",
+  "summary": "Step 1 is built on wt/glue in two commits: e75f983 (dead-node barrier, plan section 5) and 35fc5cb (named subjects across the joints). Code: /tmp/claude-0/s/625499367457/scratchpad/wtglue/src/zanzibar/graphindex/processor.py.\n\nRUN, statements / reconcile calls, 1,000 people, 200 issues, SQLite. \"Before\" is copied from the recorded evidence, not re-run.\n- Widest team add, open world: 616,081 / 185,117 to 6,003 / 302.\n- Wide team adds, scoped world: 117,636 / 46,734 to 1,459 / 62; 104,586 / 41,957 to 1,557 / 77.\n- New issues: 53,855 to 48,990; 85,014 to 83,004; 54,135 unchanged.\n- No measured write is worse by more than one statement and one call.\n- After all 12 open-world writes the row digests equal the shipped ones recorded earlier.\nAll 24 writes: docs/evidence/tk349-step1-counts-2026-12-24.json.\n\nTests RUN green on SQLite: the four new modules (46 tests), all listed groups, test_hypothesis with the default seed, 101 and 202, and formal/conformance in three overlapping parts. Two failures on the way were in tests, not answers: test_backfill_enumeration recorded only `reconcile`, so I made it record `reconcile_subject` too; one floor in a new test was set too high.\n\nPostgreSQL 16: the new modules 46 passed, after fixing a session my fuzz test left open; four existing server modules 37 passed, 3 skipped.\n\nExtra fuzz (SQLite): 1,088 batches, 0 differences from the oracle or from the whole-object cascade's rows.\n\nConfluence: a page that stops inheriting is evaluated for everyone in that write, and later changes above it no longer schedule it. Answers matched the oracle after every step.\n\nThe model gap is logged in CORRESPONDENCE.md 7.1 and 7.7, and the anchor pin is regenerated. The anchor pin is stale at e75f983 alone; 35fc5cb fixes it.",
+  "design_changes": [
+   "The 64-name limit applies only to names that cross to another key. A key's own changed leaf is not limited, as in the shipped code. The plan limited every scope, so a batch of 65 people on an object 10,000 can see would have become 10,000 evaluations (REASONED).",
+   "A dead bare person is named everywhere, the own leaf included (plan section 4 rule b), relying on the barrier and on the rescan of residues that hold the dead id.",
+   "A residue write on a relation nobody reads, or one that changes nobody, now schedules nothing.",
+   "The barrier is one indexed probe on ResidueRef, not a load of every recorded id.",
+   "The reference cascade for the twin fuzz is a test-side patch of one method, _schedule; production has no switch.",
+   "test_backfill_enumeration now records reconcile_subject as well as reconcile."
+  ],
+  "sabotages": [
+   "Permanent, in tests/test_tk349_named_scopes.py; chosen witness as stale ALLOWs / wrong denies, then how many of the 20 witnesses went red (RUN, SQLite):",
+   "last dependent dropped: 4/0, 17 of 20",
+   "`from` dependents dropped: 4/0, 12 of 20",
+   "only the first row's name handed on: 2/0, 4 of 20",
+   "one name of a residue difference dropped: 6/0, 3 of 20",
+   "userset handed on instead of its member: 6/0, 14 of 20",
+   "star treated as a person: 20/0, 3 of 20",
+   "star change treated as its exceptions: 15/0, 2 of 20",
+   "residue compared with the argument: 6/0, 5 of 20",
+   "residue bumps ignored: 6/0, 5 of 20",
+   "parent of a changed parent tuple named: 2/0, 2 of 20",
+   "no dead-node barrier (permanent): raises 'cascade failed to quiesce after 1 strata rounds; the settle pass CHANGED derived state at [('doc', 'zz', 'd')]'",
+   "whole-object scopes against the count test (permanent): all 6 bounds broken; 781 calls / 2,458 statements against 31 / 752 with 24 people and 10 documents",
+   "first row only at paranoia 'fixpoint' (permanent): raises 'I9: the cascade left derived state STALE'",
+   "one extra round, run once: the barrier-off world gives 'no raise', so the barrier test would go red",
+   "scoped settle pass, run once: STAYED GREEN; it still raised in the only witness tried, so no test holds that rule",
+   "the fuzz over seeds 0 to 29 did not see one dropped residue name; only the directed witness holds it"
+  ],
+  "not_done": [
+   "Steps 2, 3 and 4 of the plan. New issues and security-level changes cost about what they did, and a change inside a recursive component (every Confluence page tree) is still solved again for everyone.",
+   "The Lean stage: both drivers still reconcile whole objects. That named scopes are enough is argued and tested, not proved.",
+   "No witness for a scoped settle pass.",
+   "EVERYONE for a star parent and for a dead userset is pinned as a scope only; no case that needs the star-parent one was found, and naming a dead userset was not sabotaged alone.",
+   "The scoped-world writes were compared by counts and changed pairs, not by row digest.",
+   "The full PostgreSQL phase was not run, only the new modules and four existing server modules.",
+   "wt/glue is 10 commits behind wt/road and was not merged with it.",
+   "Test floors in formal/verify.sh and the generated counts were not touched, as instructed; 46 tests were added.",
+   "A copy of the built zcli binary (ignored by git) is left in the worktree under formal/lean/.lake/build/bin for the conformance tests."
+  ]
+ },
+ "verify-Glue 1 (ab1c2d496c3d2ff1b)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "One rule in DeltaProcessor._bump has no witness: when a changed residue id has no node left, the scope must be everyone. The author's not-done list does not mention it.",
+    "evidence": "RUN. I replaced `if len(nodes) == len(changed):` with `if True:` in src/zanzibar/graphindex/processor.py. The four test_tk349_* modules plus test_processor.py stayed green (60 passed). My harness also found 0 differences with this sabotage over 48 schemas and 253,740 oracle facts. REASONED: it is probably harmless, because recordings of a dead id are found by the subject-GC rescan and by the barrier. The rule is conservative, so no wrong answer is known."
+   },
+   {
+    "severity": "minor",
+    "claim": "Nothing tests that the settle pass must stay whole-object. The author discloses this, and I confirmed it. The code comment there says a missed name must raise.",
+    "evidence": "RUN. A source sabotage that reconciles leftover keys only for their named subjects left the same five modules green (60 passed)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The two star-parent rules in the target feeder (hand on EVERYONE, and read the star source at all) are held only by the scope assertion of one directed case. The author discloses this for the first rule.",
+    "evidence": "RUN. Naming people instead of everyone, and leaving out the star source, each turned exactly 1 of 60 tests red: `test_the_changed_people_cross_every_joint[a person joins an org behind a star parent]`. The twin fuzz stayed green under both."
+   },
+   {
+    "severity": "minor",
+    "claim": "The statement that a key's own changed leaf is not limited holds only while no other scope reaches the same key in that round. This affects cost only; answers stay right.",
+    "evidence": "READ, not run. Pass 1 of _map_deltas_to_keys adds own-leaf names without a limit. A later _schedule on the same key takes the union and stores None above 64. So 65 people added directly plus one new name arriving through a joint becomes a whole-object reconcile."
+   },
+   {
+    "severity": "minor",
+    "claim": "No defect: my differential harness found no wrong answer in the shipped code.",
+    "evidence": "RUN, paranoia off, SQLite. About 1,006,700 facts were compared with the oracle (about 120,500 of them true), and about 336,000 with a from-scratch rebuild, over 162 random boolean schemas and 92 random histories on the confluence, jira, userset_over_derived, heterogeneous_tupleset and github schemas (github has no boolean relation).\n- Batches held several adds, removals and re-adds. The async runs reached a lag of 60 log rows, with full and partial catch-up.\n- One run of 33 schemas used SCOPE_LIMIT=2 so that both scope arms ran.\n- The rebuild used the pre-change processor for the transaction runs and build_index for the async runs. All 964 comparisons of nodes, edges and residues with a fresh build were identical.\n- The harness is not vacuous: five of the author's sabotages were each caught within 12 schemas."
+   },
+   {
+    "severity": "minor",
+    "claim": "No defect: the sabotages, claimed counts, listed tests and PostgreSQL leg all check out.",
+    "evidence": "RUN.\n- Sabotages: 22 source sabotages covering every joint. 19 turned the repo's tests red, 2 survived (above), and 1 was my own mistake (a limit of 10^9 made a test build that many names, and it was killed for memory).\n- Counts: all 24 writes were recounted with the old and the new processor. Every statement and reconcile figure equals the evidence file, including 616,081 / 185,117 to 6,003 / 302. The full node, edge and residue digest is equal for all 24, which also closes the author's gap on the scoped world.\n- SQLite tests: 91, 357, 150 and 895 passed; test_hypothesis passed 42 three times (default seed, 7717, 90210); formal/conformance passed 843, 176 and 272.\n- PostgreSQL 16: all 26 server modules, 945 passed, 4 skipped; 787 tests held a server connection.\n- claim_rot --check: 593/593 bodies match. anchor_check: 956 of 956 anchors resolve."
+   }
+  ],
+  "not_checked": [
+   "The Lean stage. That named scopes are enough is tested, not proved, and both Lean drivers still reconcile whole objects.",
+   "My own harness on PostgreSQL. Only the repo's server modules ran there.",
+   "The reasons for the 4 skipped tests on PostgreSQL.",
+   "The limit of 64 with my harness: random histories never reach that many names, so I used a limit of 2 instead. The real limit is covered only by the repo's own test.",
+   "A star parent over a derived relation: the compiler refuses that shape, so it cannot be built.",
+   "Object wildcards (object_wildcard_shapes) in my random schemas; only the existing tests cover them.",
+   "lookup, lookup_reverse and expand in my harness. The repo's lookup oracle tests passed, and the stored rows were equal.",
+   "The author's extra fuzz of 1,088 batches, and the full tests/ directory outside the listed groups.",
+   "The sabotage runs used five modules (the four test_tk349_* and test_processor.py), so a survivor might be red elsewhere in the suite.",
+   "Merging with wt/road: the author says wt/glue is 10 commits behind, and I did not check or try it."
+  ]
+ },
+ "build-Glue 2 (a10538ce31895cdda)": {
+  "commit": "37303b1",
+  "summary": "Step 2 is built and committed on wt/glue (not pushed). For one object, `_SetContext` reads everything its rule needs for all subjects together, in bounded pieces. The rule's existing compiled function then answers per subject in memory. The named path and the whole-object reconcile share this code.\n\nStatements, step 1 -> step 2 (RUN, SQLite, 1,000 people, 200 issues):\n- widest team add: 6,003 -> 4,581\n- middle team add: 238 -> 100\n- new issue 0/1/2: 48,990 / 83,004 / 54,135 -> 34,492 / 63,822 / 36,302\n- security level: 24,099 / 17,859 / 17,859 -> 13,524 / 12,334 / 12,334\n\nFinal rows were identical for all 24 measured writes.\n\nThe gain is modest: about a quarter to a third for new issues and the widest team add; the two costly scoped-world team adds gain only 10% and 17%. Evaluating is now 31 of new issue 0's 34,492 statements. Most of the rest is one edge write per person, which is step 3.\n\nAgainst the old one-at-a-time code: same rows, outbox rows, changed flags and answers in 23 fixed cases and 672 extra random batches.\n\nTests RUN:\n- SQLite: all listed groups green, including hypothesis with seeds 303 and 404. Conformance was split in three: 658 + 415 + 378 passed.\n- One failure on the way: my own minimum for named keys in the fuzz test was a guess (30, real 23); now 20, re-run green.\n- PostgreSQL 16: 47, 83 and 852 passed, 4 skipped (SQLite-only tests). Server stopped, data deleted.\n- ruff, mypy and the claim-rot check pass.",
+  "design_changes": [
+   "No set algebra: the one compiled rule runs per subject over the prefetched reads, so and / or / but not keep a single definition. The number of statements is the same.",
+   "No separate path for scopes of at most 3 names: a set of one person is already cheaper than the old path (6,003 -> 4,581).",
+   "SCOPE_LIMIT (64) is gone. Reads go out in pieces of at most core.IDS_PER_STATEMENT = 900 ids, which keeps each statement under 999 parameters.",
+   "All answers of a pass are taken before its first write; the old code re-read between subjects. Argued to be equivalent and tested against the old code, not proved in Lean; recorded in formal/CORRESPONDENCE.md section 7.1.",
+   "_incoming_concretes, _leaf_concretes, _derived_leaf_neg_ids and _ttu_target_upos_nodes are removed from the processor. The old code lives on as tests/one_at_a_time.py, the reference for the comparison tests. Lean comments still use the old names; CORRESPONDENCE.md maps them.",
+   "Nodes loaded by a pass now fill the per-batch node cache, which saves a lookup per person on the edge writes.",
+   "Existing test pins changed: the statement count in test_tk347 (3 fewer on both databases), one sabotage verdict in test_tk349_named_scopes (6 -> 4 stale ALLOW), and test_tk349_scope_counts now counts people evaluated instead of calls. The SCOPE_LIMIT test is replaced by one that sends 70 people by name."
+  ],
+  "sabotages": [
+   "Permanent, star of a plain leaf ignored: 8 stale ALLOW, 0 wrong deny",
+   "Permanent, an operand's exceptions ignored: 6 stale ALLOW, 0 wrong deny",
+   "Permanent, an operand's stars ignored: 0 stale ALLOW, 3 wrong deny",
+   "Permanent, a userset looked up in the edges: rows differ",
+   "Permanent, only the first parent of a leaf read: 0 stale ALLOW, 2 wrong deny",
+   "Permanent, an edge holder nobody admits any more not listed: 4 stale ALLOW, 0 wrong deny",
+   "Permanent, a person only an operand excludes not listed: 3 stale ALLOW, 0 wrong deny",
+   "Permanent, a named pass drops what the residue says of others: 4 stale ALLOW, 0 wrong deny",
+   "Permanent, a node nobody records any more kept: rows differ",
+   "Permanent, the stored parent itself no member: rows differ",
+   "Permanent, counts: whole-object scopes break the bounds on people (4 of 6); one subject at a time breaks the statement bounds",
+   "One-off, only the first piece of a chunked read sent: _load_nodes 24 wrong deny, _resolve_nodes 39 wrong deny, _residue_states 6 wrong deny, _closure_rows 'the set differs from one subject'. _residue_states first stayed GREEN, because the test had 9 parents under a limit of 12; it now has 15."
+  ],
+  "not_done": [
+   "Step 3 (writing one object's edges as one batch): not asked for, not built. It is where most remaining statements of a new issue are.",
+   "Step 4 (solving a recursive component for named people only): not built. A person moving inside a Confluence page tree still re-solves it for everyone.",
+   "No Lean change and no Lean build; the model gap is logged in formal/CORRESPONDENCE.md section 7.1.",
+   "The real-size statement counts were taken on SQLite only; PostgreSQL ran the tests, not these counts.",
+   "The full gate and the rest of tests/ were not run; only the module groups named in the commit message.",
+   "Several older test comments and docs/architecture/r4bf-bulk-backfill-design.md still use the removed method names."
+  ]
+ },
+ "verify-Glue 2 (a874d5907cd834b90)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The shipped code is right here, but one plausible weakening of the new set evaluation gives a stale ALLOW that no repo test I ran sees. The weakening pools the exceptions (neg) of all operands instead of keeping them paired with each operand's stars, in `src/zanzibar/graphindex/processor.py::_SetContext._member`. Every other `_Operands` field is pooled, so this is a natural future simplification.",
+    "evidence": "RUN. Mutant: last line of `_member` becomes `any(shape in stars for stars, neg in ops.starred) and not any(s_id in neg for stars, neg in ops.starred)`.\nRepo tests on the mutant: test_tk349_* plus test_processor 97 passed; matrix, hypothesis, reg14, tk312, blind_audit and set_evaluation 138 passed; lookup oracle, wildcard property, bulk build, fixtures and others 602 passed; all of formal/conformance with zcli 1291 passed. 0 red.\nDirect witness: folder.viewer = `[user:*] but not blocked`; doc.viewer = `viewer from parent but not base`; doc.only = `base but not viewer from parent`; doc:d in folders f and g, both granted to user:*; a and b blocked in f only; a has base on doc:d. The mutant gives stale ALLOW `user:a only doc:d` and wrong deny `user:b viewer doc:d`. The shipped code gives none.\nMy own harness also catches the mutant (seed 14).\nFix: add this witness and the sabotage to WITNESSES / SABOTAGES in tests/test_tk349_set_evaluation.py. No product change is needed. Scripts: /tmp/claude-0/s/625499367457/scratchpad/notes/verify-glue2/w3.py and sab.py (number 3)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The fallback in `_reconcile_subjects` for a userset subject whose node is gone (`if any(s[0] != '...' for s in gone)`) has no test that goes red when it is removed.",
+    "evidence": "RUN: with the condition set to False, 97 and 138 tests stayed green, test_reg14_residue_gc_elision.py included. Its comment calls it a second barrier behind the real GC guard, and I found no wrong answer from removing it."
+   },
+   {
+    "severity": "minor",
+    "claim": "Three smaller parts of the change have no net. `_remember_nodes`, the source of a claimed saving, can be switched off unseen. The value 900 of IDS_PER_STATEMENT is not pinned. The `everywhere` / 'all'-node reading in `_SetContext` looks unreachable.",
+    "evidence": "RUN: each of the three mutants (`_remember_nodes` does nothing; IDS_PER_STATEMENT = 10**6; `everywhere` empty) left 97 passed. READ: `src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope` refuses object wildcards on every relation a boolean plan reads."
+   },
+   {
+    "severity": "minor",
+    "claim": "The author's conformance figure '658 + 415 + 378 passed' counts 160 tests twice.",
+    "evidence": "RUN: formal/conformance collects 1291 tests, while the three numbers add up to 1451. The first two -k groups overlap by exactly 160. All 1291 did pass in my run."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: set evaluation equals one-at-a-time evaluation and the oracle in everything I compared, on both databases.",
+    "evidence": "RUN, own harness. It compared the new code, tests/one_at_a_time.py and the unmodified processor of 35fc5cb. 146 random schemas (133 SQLite, 13 PostgreSQL), 1,245 accepted batches, limit 900, 13 or 8.\n476,706 oracle facts, 318,834 twin answers, 158,362 node/edge/residue rows, 26,277 outbox rows and 7,365 changed flags (4,061 from named passes; flags against the twin only): 0 differences. The final I9 audit was clean in all 146.\nI also checked that the reference methods are identical to 35fc5cb, except `_reconcile_subjects`, which is new there."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: sets larger than every read limit are right on both databases, and no statement of the new code exceeds 901 parameters.",
+    "evidence": "RUN: 1,300 people and 330 parents on SQLite, 1,000 and 310 on PostgreSQL, 8 steps each. 36,864 oracle facts, 0 wrong; rows and outbox equal to the twin at every step. The old code peaked at 1,151 parameters on SQLite."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: the claimed counts are exact, and the gain is modest, as the author says.",
+    "evidence": "RUN: all 24 writes recounted. Step 1 and step 2 statements, and step 2 people, equal docs/evidence/tk349-step2-counts-2026-12-24.json; final rows identical to the 35fc5cb processor for all 24. Examples: widest team add 6,003 to 4,581; new issue 0 48,990 to 34,492; scoped-200i team adds 0 and 2 only 1,459 to 1,310 and 1,557 to 1,285."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: 17 of my 25 source sabotages turned the repo's tests red, and the existing suites are green.",
+    "evidence": "RUN. Survivors: the major finding, the userset fallback, the three in the third finding, and three I judge equivalent (REASONED): own recorded subjects not listed, direct flag ignored on own edges, two identical leaves sharing operands.\nSQLite: processor/cascade/residue/outbox/matrix/parity/tk312 group 612 passed; store and fixtures 880; lookup/bulk/wildcard 187; hypothesis 42 each with the default seed, 5511 and 86420; conformance 843 + 176 + 272.\nPostgreSQL 16 on port 55856: all modules of scripts/pg_leg.py, 982 passed, 4 skipped."
+   }
+  ],
+  "not_checked": [
+   "The Lean proofs were not built. Conformance ran with the zcli binary copied from the author's worktree; the commit changes no Lean file.",
+   "The real-size statement counts were not repeated on PostgreSQL, only on SQLite.",
+   "The author's figures of 31 and 1,071 statements spent on evaluation were not recounted.",
+   "The rest of tests/ outside the listed groups, the full gate, ruff and mypy were not run.",
+   "The author's 10 permanent sabotages were run only as part of the test module; the one-off sabotages of _load_nodes, _resolve_nodes and _residue_states were not repeated (I broke only the two loops of _closure_rows, both red).",
+   "Concurrent writers were covered only by the repo's own PostgreSQL modules, not by a new test."
+  ]
+ },
+ "fix1-Glue 2 (aa0ffb84ddc4b80f0)": {
+  "commit": "c1128f023c4d713adfe6cf1989452cba78e16d7c",
+  "summary": "Every finding is fixed on wt/glue in 077cfa5 and c1128f0 (not pushed). No answer differed from the oracle in anything run.\n\n1. **Pooled exceptions (major):** your witness, two open folders with one block, is now in WITNESSES, and the sabotage is in SABOTAGES. Pooling gives \"1 stale ALLOW, 1 wrong deny\".\n2. **Userset fallback:** redundant, so I merged it into the dead-node barrier. A new reg14 test blinds the GC guard: the barrier alone clears the dead id, and without it doc:y keeps that id.\n3. **Three unpinned parts:**\n   - The shipped limit of 900 and `_remember_nodes` now have tests.\n   - The `everywhere` read is removed. A test over ten relations shows the compiler refuses an object wildcard on whatever a plan reads.\n4. **Conformance figure:** 658 + 415 + 378 did count 160 tests twice; the real total is 1,291. The new commit message corrects it.\n\n**RUN, SQLite, all green:**\n- test_tk349_* 88; matrix, parity, lookup oracle, bulk build and tk312 180; processor, cascade, residue and outbox 205; wildcard and connected store 133\n- hypothesis 42 each with the default seed, 707 and 808\n- store, fixtures and others 840; formal/conformance 344 + 947 = 1,291\n- regression and claim-rot group: 1,279 passed, 8 failed. All 8 were in test_claim_rot_gate.py, from one stale anchor pin; I regenerated it and that module passes.\n- your three-way harness, seeds 1000 to 1039: 106,983 oracle facts, 0 differences\n\n**RUN, PostgreSQL 16:** 135 passed, then 852 passed and 4 skipped. The server is stopped and deleted.\n\nc1128f0 only rewrites one test to satisfy ruff. After it I reran 15 tests of that module, that test's sabotage and the lint gate, not the full suites.\n\nThe step 2 statement counts were not recounted. No statement was added, and the gain stays modest: about a quarter to a third for new issues and the widest team add.",
+  "design_changes": [
+   "`DeltaProcessor._reconcile_subjects` has one dead-node barrier for every kind of subject. A subject without a node triggers a whole-object reconcile only when the residue really records an id whose node is gone. Before, any userset without a node did.",
+   "`_SetContext` no longer reads an object wildcard ('all') node beside an operand. The compiler refuses that shape on every relation a plan reads, and a test now pins this.",
+   "A comment in `_SetContext._member` says why each operand's exceptions stay paired with its own stars.",
+   "`formal/CORRESPONDENCE.md` (the two passages on the escalation), one anchor pin and the plan document were updated. No Lean file changed."
+  ],
+  "sabotages": [
+   "Permanent: exceptions of all operands pooled: '1 stale ALLOW, 1 wrong deny' (witness 'one of two open folders blocks a person').",
+   "Source edit: the same pooling in `_member`: 1 failed, the new witness, '1 stale ALL...g deny'.",
+   "Permanent: GC guard blinded and barrier off: residue of doc:y keeps the dead id, [('a', ('doc', 'y'), 'upos', <id>)]. With the barrier on: [].",
+   "Source edits: barrier off, and barrier for bare people only: 2 failed each, 'the stale id survived the reconcile: [('a', ('doc', 'y'), 'upos', 6)]'.",
+   "Permanent and as a source edit: `_remember_nodes` does nothing: 363 / 983 statements with 10 / 30 people, against 353 / 953 shipped.",
+   "Source edit: IDS_PER_STATEMENT = 10**6: '4001 parameters in one statement'.",
+   "Source edit: the compiler's object-wildcard refusal off: red at ('org', 'viewer', 'derived-ttu'). Red again after the test was rewritten for ruff."
+  ],
+  "not_done": [
+   "Steps 3 (writing many edges at once) and 4 (recursive components) are not built, as before. One edge write per person is still most of the cost of a new issue.",
+   "The 24-write statement recount was not repeated; the figures in docs/evidence/tk349-step2-counts-2026-12-24.json come from 37303b1.",
+   "The full suites ran on the tree of 077cfa5, not again after c1128f0, which only changes one test.",
+   "Test floors in formal/verify.sh and the generated counts in formal/FINAL_REVIEW.md were left alone as instructed. The new tests raise the live counts, so the coordinator may need to regenerate them.",
+   "The commit message of 37303b1 still has the wrong conformance figure; the correction is in 077cfa5."
+  ]
+ },
+ "recheck1-Glue 2 (aa7c4b06191471890)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "One sibling of the earlier major finding still has no net. The shipped code is right. But pooling the exceptions the OTHER way (stars of all operands united, a person excluded only if every operand excludes them) gives a stale ALLOW, and no test I ran goes red. I grade it minor because the code is correct and the new comment in `_member` forbids pooling, but it is the same class as the finding graded major before. One more witness closes it.",
+    "evidence": "RUN. Mutant of the last line of `src/zanzibar/graphindex/processor.py::_SetContext._member`: `any(shape in stars for stars, _ in ops.starred) and any(s_id not in neg for _, neg in ops.starred)`.\nNot red: 86 tests (set_evaluation, reg14, dead_node_barrier, named_scopes) and 697 tests (scope_fuzz, scope_counts, processor, matrix, hypothesis, lookup oracle, lookup hypothesis, wildcard property, bulk build, parity, fixtures and others). My own harness missed it too, on 42 schemas. I did not run conformance on it.\nWitness: folder.viewer = `[user:*, bot:*] but not blocked`; doc.viewer = `viewer from parent but not hidden`; doc:d in folders f and g; f open to user:*, g open only to bot:*; user:a blocked in f. The mutant gives stale ALLOW `user:a viewer doc:d`; the shipped code gives no difference from the oracle.\nThe new witness 'one of two open folders' cannot show this, because both its folders are open to the same shape.\nScript: /tmp/claude-0/s/625499367457/scratchpad/notes/recheck1-glue2/w4.py (argument m = mutant)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Merging the userset fallback into the barrier changed one small thing the author does not mention. In rare cases the `changed` flag of a single reconcile call now differs from one-at-a-time evaluation. Rows, outbox, answers and the set of changed keys per batch stay the same. The specification asks for the same changed flag, and the test module says the flags of every call are equal, so its fuzz could go red on another seed.",
+    "evidence": "RUN: 1 of about 360 nested-group schemas (seed 6227, batch 4). (doc, r1, y) for the userset group:j#member, whose node is gone, returns False in the new code and True in the twin. The old fallback ran a whole-object reconcile, which also recorded team:u#m one round before its own turn. The new code records it in its own scheduled pass, which returns True.\nREASONED: this is harmless and arguably more exact. A sentence in the docstring of tests/test_tk349_set_evaluation.py or in the plan would be enough.\nScript: dig.py in the same notes directory."
+   },
+   {
+    "severity": "minor",
+    "claim": "Closed: the earlier major finding (pooled exceptions).",
+    "evidence": "RUN: the original mutant is now red on 'one of two open folders blocks a person'. The original witness script gives no difference on the shipped code, and one stale ALLOW plus one wrong deny on the mutant. The permanent sabotage is in SABOTAGES / VERDICTS and passes."
+   },
+   {
+    "severity": "minor",
+    "claim": "Closed: the userset fallback, the three unpinned parts and the conformance figure.",
+    "evidence": "RUN, source sabotages, tests red:\n- barrier off: 4\n- barrier for bare people only: 2\n- barrier for usersets only: 2\n- barrier looks at neg only: 2\n- `_remember_nodes` off: 1\n- limit 10**6: 1\n- limit 1100: 1\n- compiler TTU-target refusal off: 1\n- compiler derived-relation refusal off: 1\nREAD: `_reject_object_wildcard_scope` refuses an object wildcard on derived relations, leaves, tuplesets and TTU targets, so removing the 'all' read is sound.\nformal/conformance: 843 + 176 + 272 = 1,291 passed, 0 skipped."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: set evaluation equals one-at-a-time evaluation, the unmodified processor of 35fc5cb and the oracle, apart from the single per-call flag above.",
+    "evidence": "RUN, new seeds, 484 random schemas (20 seeds run twice), 20 of them on PostgreSQL, limits 900, 13 and 8. A second generator made nested groups on four documents, so that 411 named passes met a userset whose node was gone.\nCompared, counting the repeated seeds: about 1,649,000 oracle facts, 1,103,910 twin answers, 190,385 node/edge/residue rows, 42,382 outbox rows and 13,009 changed flags. 0 stale ALLOW, 0 wrong deny, 0 row or outbox differences. The final I9 audits were clean."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: sets larger than every read limit are right on both databases.",
+    "evidence": "RUN: 1,300 people and 330 parents on SQLite, 1,000 and 310 on PostgreSQL, 8 steps each. 36,864 oracle facts, 0 wrong; rows and outbox equal to the twin at every step. No statement of the new code passes 901 parameters (the old code reached 1,151 on SQLite)."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: the claimed counts still hold exactly at c1128f0, although the author did not recount them. The gain is modest, as stated.",
+    "evidence": "RUN: all 24 writes match docs/evidence/tk349-step2-counts-2026-12-24.json in statements and people, and the final rows equal those of the 35fc5cb processor. Widest team add 6,003 to 4,581. New issues 48,990 to 34,492, 83,004 to 63,822 and 54,135 to 36,302. Many small team adds and revokes gain 0 to 2 statements."
+   },
+   {
+    "severity": "minor",
+    "claim": "Positive result: 15 of my 17 source sabotages turned the repo's tests red, and every existing suite is green.",
+    "evidence": "RUN. The survivors are the first finding and 'userset also looked up in the operand's edges', which I judge equivalent (REASONED: usersets never hold derived edges).\nSQLite: processor/cascade/residue/outbox/matrix/parity/tk312 group 619; store, fixtures, blind audit and claim rot 917; lookup, bulk build and wildcard 187; hypothesis 42 each with the default seed, 31337 and 271828; conformance 1,291.\nPostgreSQL 16 on port 55856: every module of scripts/pg_leg.py, 987 passed, 4 skipped."
+   }
+  ],
+  "not_checked": [
+   "The first finding's mutant was not run against formal/conformance or the rest of tests/, so 'no test sees it' covers only the 783 tests named.",
+   "The tests/ modules outside the named groups were not run (for example the documentation, public-argument and zt* modules), nor scripts/lint_gate.py or verify.sh itself.",
+   "The Lean build was not run. No Lean file changed since 35fc5cb; conformance used the zcli binary already built in the author's worktree.",
+   "The count floors in formal/verify.sh and the generated counts in formal/FINAL_REVIEW.md: the author left them alone as instructed, and the new tests raise the live counts.",
+   "That commit 37303b1 had no per-call flag difference on seed 6227 is REASONED from its code, not run.",
+   "Steps 3 and 4 of the plan are not built and are outside this check."
+  ]
+ },
+ "build-Lean (ae45bece2b64964de)": {
+  "commit": "59d9b81292743c9a5a7debc93814133252a4b188",
+  "summary": "Committed on wt/glue, parent c1128f0, not pushed. One conformance test is RED and needs a decision.\n\nBoth Lean drivers now re-evaluate a dirty key only for the round's changed subjects and keep everyone else's edge and residue entry. The scoped cascade is fully proved inside GraphAdmission + W4Fragment. headline_statements.txt is unchanged, with no sorry, no new axiom and no fragment change.\n\nRUN:\n- `verify.sh lean`: PASSED (787 audits, 0 holes).\n- conf-tile 1, 2, 4, 5: PASSED (260, 259, 259, 259).\n- conf-tile 3: FAILED, 1 failed / 258 passed: formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger.\n- tests test_claim_rot_gate, test_gate_axiom_filter, test_read_scope_guard, test_tk123_no_internal_refs: 64 passed.\n\nWhy it is red: the model adds one copy of a derived edge each time a subject is re-evaluated. Unchanged people are now skipped, so all 22 rows of derived_arm_multiplicity.json observe [1, 1]; 21 were above 1. The test's stacking floor is 18 and it sees 0. Edge sets, residues and untainted multiplicities still match Python. The plan had predicted the goldens would hold; its new note corrects that. I left golden and floor alone because my task forbids golden edits.\n\nRegenerated on purpose: headline_definitions.txt (the plan's section 9 calls for a reviewed regeneration, so please review that diff), audited_theorems.txt (22 added, 0 removed), audited_closure.txt (w3dJobCoverage_enumJob2D_state left the headline closure, 15 names entered), correspondence_anchor_pin.txt.\n\nCORRESPONDENCE.md sections 5, 6, 7.1 and 7.7 are updated; 7.1 states the exact remaining gap. Conformance gained four op-stream shapes and one test that jobs really are scoped.",
+  "design_changes": [
+   "One scope per ROUND, not per key: the backward closure, over the round's start state, of the subjects of all its outbox rows, falling back to everyone if a row names nobody in particular, a star is in it, or the closure check fails. A per-key join is a stale ALLOW in the model (ScopeWitness.per_key_is_unsound, on a store inside the fragment).",
+   "Instead of the plan's pointwise StarsAt / SettledAt split, the proof uses the chain invariant OffScopeOK (whoever a round leaves out is already right), proved together with the projection from the operational chain to the coverage chain.",
+   "Delta and W3cJob gained a scope field. The candidate enumerations are unchanged; finished jobs are restricted afterwards.",
+   "The T driver uses everyone for a key whose own parent tuple changed (tuplesetRow / scopeOfT), otherwise the round scope.",
+   "reachedByW3d2E_toC_d, which is not a pinned headline, now also takes hNoUD, the existing W4Fragment.noUnionDirects field. No headline assumes more."
+  ],
+  "sabotages": [
+   "scopeOfT without the tuplesetRow exception, compiled zcli: test_conformance_tk149_ttu_derived 13 failed, 19 passed. ScopeWitness also stops building: decide proves tupleset_scope_revokes and tupleset_needs_everyone false.",
+   "Each key given only the scope of its own rows, compiled zcli: 2 failed, 30 passed; 'two_edges_of_one_path: only-lean edges=[((user, alice, ..., ), (doc, d1, access, ))]', a stale ALLOW.",
+   "scopeOfT returning everyone, compiled zcli: 1 failed, 31 passed; \"assert {'alice': 3, 'bob': 2} == {'alice': 1, 'bob': 2}\".",
+   "Closure check dropped from roundScope: CascadeStrata.lean:508 'Tactic `rewrite` failed', build failed.",
+   "Removal row naming nobody (some []): CascadeStable.lean:4473 'unsolved goals', build failed.",
+   "All mutants restored: TtuDriver re-run gave 32 passed, Cascade and CascadeStrata matched by sha256."
+  ],
+  "not_done": [
+   "RED: test_derived_arm_multiplicity_ledger. Needs a decision by someone allowed to edit goldens: regenerate formal/conformance/derived_arm_multiplicity.json (ZANZIBAR_UPDATE_SNAPSHOTS=1 only writes a MISSING file, so remove the old one first), and review _MIN_LEDGER_STACKED = 18 in test_conformance_state.py, which now sees 0. The new test_model_reconciles_the_changed_subjects_only still exercises stacking (bob = 2).",
+   "Not proved: Python's smaller per-key scope. It is argued and fuzzed; the proof covers the model's coarser per-round scope.",
+   "Not modelled: naming only the subjects whose answer really changed (_bump), the userset grant arm, the residue bump, the subject-GC rescan, the dead-node barrier, star tupleset parents, recursive components.",
+   "Outside the fragment (a derived relation with a from-clause) the scoped T driver is only compared with Python, on 33 shapes.",
+   "Not run: verify.sh records, the tests/ tiles beyond the four modules named, and the PostgreSQL leg. No product Python changed. MIN_CONF_ALL was not raised for the 5 added tests."
+  ]
+ },
+ "verify-Lean (a922d61e590a5cf57)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The conformance gate is red at this commit, so it cannot be accepted as it stands. I found no fault in the Lean work itself. The remaining step (regenerate one golden, review one floor) was forbidden to the author and needs someone allowed to do it. The author reported this correctly.",
+    "evidence": "RUN, full formal/conformance: 1 failed, 1295 passed. formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger: 'ANTI-VACUITY: the derived-arm ledger observed 22 row(s) (0 with lean multiplicity > 1); floors are 19/18'. REASONED: this is the right consequence of scoping. An unchanged person is no longer re-evaluated, so the model's extra edge copies disappear, which is closer to Python (always 1). To close it: regenerate formal/conformance/derived_arm_multiplicity.json and review _MIN_LEDGER_STACKED = 18. With 0 stacked rows, that floor no longer detects a zcli that clamps counts to 1. In the ledger's place, test_model_reconciles_the_changed_subjects_only (bob = 2) still detects it; say so where the floor is changed."
+   },
+   {
+    "severity": "minor",
+    "claim": "Section 7.1 states one part of the 'exact remaining gap' only vaguely: item (3) says 'Python's rules for everyone differ' without listing them.",
+    "evidence": "READ, src/zanzibar/graphindex/processor.py. Python uses everyone for: a star subject, or a userset whose node is gone (_nameable); a stored userset on a userset-storage leaf; a tupleset feeder; a star parent of a target feeder; a residue write that changes the stars or whose changed id has no node (_bump); a dead subject id (arm A); and the dead-node barrier. The model uses everyone for: an unscoped row, a star in the back-closure, a failed closure check, and tuplesetRow. Items (3) and (4) together cover only some of these by name."
+   },
+   {
+    "severity": "minor",
+    "claim": "The generated counts in formal/FINAL_REVIEW.md are out of date, so the records phase will be red until the counts and floors are regenerated. The author was not allowed to edit that file and said verify.sh records was not run.",
+    "evidence": "RUN, python -m formal.conformance.doc_counts --check reports mismatches: audited theorems 765 in the doc, 787 in the tree; headline definition pin 329 vs 340; CORRESPONDENCE anchors 944 vs 974; test_conformance_tk149_ttu_derived.py 27 vs 32. I did not check how much of this was already stale on the parent commit."
+   },
+   {
+    "severity": "minor",
+    "claim": "Some text still describes the old stacking of derived edges as current.",
+    "evidence": "READ: CORRESPONDENCE.md section 7.2 item 6 ('+1 per reconcile of a key, linear in the number of rounds that dirty it'), the P3 text in formal/conformance/extractor.py, and the docstring of test_derived_arm_multiplicity_ledger ('Lean now 1 ... 6'). It is now one copy per re-evaluation of that subject. Fix together with the golden."
+   },
+   {
+    "severity": "minor",
+    "claim": "For information, no defect: the model is a sound but coarser neighbour of the shipped scheduler, and the document says so. The proof does not cover Python's smaller scope per key.",
+    "evidence": "READ, roundScope / backClose / restrict / residueRowR / applyLoggedR / scopeOfT against _map_deltas_to_keys / _fan_out / _schedule / _reconcile_subjects / _record_answers / _bump. The named pass matches: stars stand, entries outside the scope stay, those inside are judged afresh. A changed parent means everyone in both. Differences: one scope per round against one per key; a job hands on its whole scope where Python hands on only those who changed; the model rebuilds people from the edges where Python reads one row per flipped pair. CORRESPONDENCE 7.1 items (1), (2) and (5) state this, and ScopeWitness.per_key_is_unsound shows why the model cannot simply copy the per-key join. RUN: 600 random add/remove streams (100 on each of 6 schemas, four of them with a from-clause under a boolean, including a page that stops inheriting) gave the same edge set and residues in the Lean driver and in Python."
+   },
+   {
+    "severity": "minor",
+    "claim": "For information, no defect: headline statements, audited names and axioms hold against wt/road, and dropping a joint is caught.",
+    "evidence": "RUN, bash formal/verify.sh lean: PASSED, rc 0, 0 holes, 787 audits, only propext / Classical.choice / Quot.sound, 77/77 statements, 340/340 definitions. Diff against wt/road: headline_statements.txt identical; audited_theorems.txt 22 added, 0 removed; the closure pin loses only w3dJobCoverage_enumJob2D_state. W4Fragment and GraphAdmission are not in the definitions diff. Among audited non-headline theorems, reachedByW3d2E_toC_d gained the existing noUnionDirects premise (disclosed), and some batch lemmas gained InScope, distinct-key or unscoped-job premises. RUN, five Lean mutants of mine, each failing the build: job row names nobody; no star check in roundScope; residue patch drops entries outside the scope; bridge release row names nobody; round 2 uses round 1's scope. RUN, the first one compiled into zcli past the proofs (implemented_by): 9 failed, 23 passed in test_conformance_tk149_ttu_derived.py, including stale ALLOWs in tainted_remove (alice) and parent_upos_remove (carol)."
+   }
+  ],
+  "not_checked": [
+   "The PostgreSQL leg: no product Python changed in this commit, so I did not start a server.",
+   "The tests/ tiles, and verify.sh records as a whole (only doc_counts --check and claim_rot --check were run; claim_rot passed).",
+   "The author's own compiled sabotages (scopeOfT without tuplesetRow, per-key scope, everyone) were not repeated; I ran different ones.",
+   "Whether Python's per-key scope is correct: it is argued and fuzzed elsewhere, not proved, and I did not re-examine that argument.",
+   "The proof scripts were not read line by line; I relied on the Lean kernel, the axiom audit, and reading the definitions and theorem statements.",
+   "My random streams compared edge sets and residues only, not edge multiplicities, and left out star parents, recursive components and schemas with three or more strata."
+  ]
+ },
+ "fix1-Lean (ab8720f86d41ac708)": {
+  "commit": "13f2685d7c5b2f453dd341ca3b8a3eb15f85b891",
+  "summary": "The findings are fixed except two files I may not edit, so conformance is still red on one test. No theorem, statement or definition changed: in Lean, only two comments.\n\nRUN:\n- `bash formal/verify.sh lean`: PASSED, 787 audits, 0 holes.\n- All of formal/conformance plus five gate and record-reader test files: 1 failed, 1416 passed. The failure is test_derived_arm_multiplicity_ledger, against its unregenerated golden.\n\n1. Ledger (major): partly fixed. The model now holds 1 copy on all 22 rows (21 were 2 to 6), so the floor of 18 stacked rows could only become 0. I retired it. test_edge_counts_channel_is_not_clamped takes over its job, on a store the model still holds twice (Lean 2, Python 1). The row floor goes from 19 to 22. The ledger test passes against a regenerated copy at /tmp/claude-0/s/625499367457/scratchpad/notes/fix1-Lean/derived_arm_multiplicity.json.\n2. Everyone rules: fixed. CORRESPONDENCE section 7.1 now has a table of every rule by which Python or the model widens to everyone, with its counterpart or \"none\" (READ on both sides).\n3. FINAL_REVIEW counts: not fixed, file forbidden. RUN on parent c1128f0: three rows were already stale there (tests/ 6287 vs 6377, whole suite, anchors). The audit, definition and conformance counts went stale with the Lean commit. My commit adds one test and a few anchors, so regenerate from this commit.\n4. Old stacking text: fixed in section 7.2 item 6, extractor.py P3, the ledger docstring, two other conformance test files, ReconcileDiff.lean and CascadeStrataEnum.lean. docs/spec-deviations.md has a new entry.\n5 and 6. Information only, no change. The proof gap is as section 7.1 states it: Python's smaller per-key scope is argued and fuzzed, not proved.",
+  "design_changes": [
+   "The derived-arm ledger's floor on stacked rows (_MIN_LEDGER_STACKED = 18, in test_conformance_state.py, not verify.sh) is retired and replaced by the control test test_edge_counts_channel_is_not_clamped. This is a deliberate floor removal, so it needs a reviewer's eye.",
+   "_MIN_LEDGER_ROWS raised from 19 to 22, the measured number of rows."
+  ],
+  "sabotages": [
+   "Cli.lean::edgeCountsJson emitting `min p.2 1`, rebuilt zcli: 3 failed, 58 passed in test_conformance_state.py. New control: `assert [1, 1] == [2, 1]`; nary_union: `lean=1 python=3`; third failure is the already-red ledger. Restored and rebuilt.",
+   "_derived_arm_rows dropping the first derived row per corpus: `ANTI-VACUITY: the derived-arm ledger observed 9 row(s); the floor is 22.` Restored."
+  ],
+  "not_done": [
+   "formal/conformance/derived_arm_multiplicity.json is not regenerated (goldens forbidden), so test_derived_arm_multiplicity_ledger is RED. To close: delete the file, run that test once with ZANZIBAR_UPDATE_SNAPSHOTS=1, then once without.",
+   "formal/FINAL_REVIEW.md counts and the verify.sh collection floors are not regenerated (both forbidden). To close, on the final tree: python -m formal.conformance.doc_counts --generate. verify.sh records was not run and will be red until then.",
+   "Python's smaller per-key scope is still not proved in Lean; the exact gap is in CORRESPONDENCE section 7.1."
+  ]
+ },
+ "recheck1-Lean (a8ca87555707d2424)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "HAND-OFF, MUST LAND BEFORE MERGE. The commit on its own still has one red conformance test, because one golden is not regenerated. This was the earlier major finding. I grade it minor now because the only step left is mechanical, was forbidden to the author, is declared in the commit, and I ran it. The other half of that finding, the stacking floor, is closed.",
+    "evidence": "RUN at 13f2685 as committed: test_derived_arm_multiplicity_ledger fails. All 21 differences are golden=[2..6, 1] observed=[1, 1]. RUN: I regenerated formal/conformance/derived_arm_multiplicity.json in my own worktree. The result is byte-identical to the author's candidate /tmp/claude-0/s/625499367457/scratchpad/notes/fix1-Lean/derived_arm_multiplicity.json. It has the same 22 rows, Python's side stays 1 everywhere, and every Lean value is now 1. RUN with that file in place: verify.sh conf-tile 1/5 to 5/5 all PASSED (260+260+259+259+259 = 1297 tests). No other conformance test is red."
+   },
+   {
+    "severity": "minor",
+    "claim": "HAND-OFF: the generated counts in formal/FINAL_REVIEW.md are still stale, so the records phase stays red until they are regenerated on the final tree. The author may not edit that file and says so.",
+    "evidence": "RUN, python -m formal.conformance.doc_counts --check: conformance 1291 in the doc vs 1297 in the tree, tests/ 6287 vs 6377, audited theorems 765 vs 787, definition pin 329 vs 340, anchors 944 vs 989. The author says three of these rows were already stale on the parent commit; I did not check that."
+   },
+   {
+    "severity": "minor",
+    "claim": "Closed: retiring the floor of 18 stacked rows loses no detection. The new control test does the old floor's job, and the row floor rose from 19 to 22.",
+    "evidence": "RUN: I built a zcli that reports every edge count as at most 1 and used the regenerated golden. The ledger test does not see it, but test_edge_counts_channel_is_not_clamped fails with 'assert [1, 1] == [2, 1]', and test_state_leangraph_vs_pythongraph[nary_union] fails too."
+   },
+   {
+    "severity": "minor",
+    "claim": "Closed: CORRESPONDENCE section 7.1 now lists every rule that widens a scope to everyone, and the old stacking texts are corrected.",
+    "evidence": "READ: I compared the table with _nameable, _map_deltas_to_keys (arm A, userset-storage, tupleset feeder, star parent), _bump, _reconcile_subjects, _run_cascade and _solve_scc, and with roundScope, residueRowR, applyLoggedR, tuplesetRow and scopeOfT. I found no Python rule missing and no wrong counterpart. Section 7.2 item 6, extractor P3, the ledger docstring, two test modules and two Lean comments now say one copy per re-evaluation of the subject."
+   },
+   {
+    "severity": "minor",
+    "claim": "For information, no defect: the model is a sound but coarser neighbour of the shipped scheduler, and section 7.1 says exactly how. Python's smaller scope per key is argued and fuzzed, not proved.",
+    "evidence": "READ: the model has one scope per round, back-closed over the edges at the start of the round; Python has one per key. A model job hands on its whole scope; Python hands on only the subjects whose answer changed. The rule that a changed parent means everyone, which covers a page that stops inheriting, is the same on both sides (tuplesetRow and tupleset_feeders)."
+   },
+   {
+    "severity": "minor",
+    "claim": "For information, no defect: the headline statements, audited names and axioms hold against wt/road, and dropping a joint of the scheduling is caught.",
+    "evidence": "RUN, bash formal/verify.sh lean: PASSED, rc 0, 0 holes, 787 audits, 77/77 statements, 340/340 definitions, 989 anchors resolved. Diff against wt/road (fcc499b): headline_statements.txt identical, no audited name removed, no added sorry, axiom, native_decide, unsafe or implemented_by. This commit changes only comments in Lean. RUN, four new mutants, each fails the build: a write row that names nobody; a remove row that names nobody; scopeOfT without tuplesetRow (ScopeWitness fails); roundScope without its closedness check. RUN: the remove mutant compiled into zcli past the proofs, together with the count clamp, gave 12 failed and 81 passed. The failures include stale ALLOWs in remove_grant, remove_parent and tainted_remove (alice), and in one_reader_leaves and parent_upos_remove (carol)."
+   }
+  ],
+  "not_checked": [
+   "verify.sh records and the tests tiles. I ran only test_claim_rot_gate, test_gate_axiom_filter, test_read_scope_guard, test_tk123_no_internal_refs and test_tk349_named_scopes: 98 passed.",
+   "PostgreSQL: not started. This commit changes no Python library code.",
+   "The random add/remove comparison of Lean and Python (600 streams in the previous check) was not repeated. Since that check, Lean changed only in comments.",
+   "The Lean build reused a copy of the author's build outputs and Mathlib packages. lake checked them against the sources and reported a complete build; I did not build from an empty directory.",
+   "Whether the FINAL_REVIEW rows the author calls already stale on the parent commit really were."
+  ]
+ }
+}

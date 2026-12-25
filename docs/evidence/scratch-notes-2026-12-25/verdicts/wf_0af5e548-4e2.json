@@ -1,0 +1,506 @@
+{
+ "design:index (ac280e5bea81d39b3)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/wtroar/docs/tk335-roaring-index-plan-2026-12-23.md",
+  "summary": "Design only. I wrote one plan file, committed nothing, and `scripts/handoff_lint.py` is clean on it.\n\n**Part 1 (TK-335, with TK-318's API): buildable, but not as the row describes.** Residue changes write no outbox row, so dropping only the subjects named in new outbox rows leaves stale ALLOWs. In a scratch probe of 475 random writes, 1,344 cached answers changed and that rule missed 825. Also treating `*` as everyone still missed 5. The plan's rule missed 0.\n\nThat rule deletes by exact subject (or its star), object type and relation. It hooks both `_flush_outbox` and `_store_residue`, inside the write's own transaction. The probe judged answers by the index's own `lookup`, not the oracle, and had no object wildcards, so build step 2 must add both.\n\nFills use a short claim row that never waits for a writer. The PostgreSQL race argument is reasoned, not run; step 5 tests it.\n\nKnown cost: a new issue drops the bitmap of everyone who can see it, so cold fill time decides what users feel.\n\n**Part 2 (TK-345): probably no-go for write speed, but measure first.** In tiny worlds, rows written fell only 1x to 5x once both directions are stored. For adding a team member, 87% of statements fell outside the closure update. Closure payload does shrink a lot. The plan specifies the script, thresholds, controls, build sketch and Lean effect.\n\n**Upgrade impact:** existing databases need `create_all` for two new tables, or writes fail loudly.",
+  "decisions": [
+   "Hook invalidation at ReachabilityIndex._flush_outbox and DeltaProcessor._store_residue. Runner-up: drop from outbox rows after the cascade; it misses residue changes (825 of 1,344 changed answers in the probe).",
+   "Drop by exact (subject or its star, object type, relation). Runner-up: drop every row of the subject; also sound, but it dropped 7,293 kept answers against 1,387.",
+   "Delete, do not patch. Runner-up: keep the payload and recheck changed objects on read. Delete is the owner's own words, and a writer does not know the caller's ids. M2 can flip this.",
+   "Delete eagerly in the write's transaction, with a memo keyed by (root, nested) transaction. Runner-up: a before_commit listener, which misses raw-connection commits.",
+   "Key rows by subject name, object type, relation, id space and format. Runner-up: node id; subjects without a node still have star answers.",
+   "The caller supplies the id map (BitmapIds with a named space); answers with unmapped names are returned but never cached. Runner-up: library-owned ordinals.",
+   "Fill through a short claim row taken with FOR SHARE SKIP LOCKED. Runner-ups: hold the lock for the whole fill (blocks writers), or compare outbox watermarks (misses residue changes).",
+   "Cache bare subjects only and answer concrete usersets live. Runner-up: a store-wide epoch, which would drop them on every write.",
+   "Run the freshness and stall check before reading the cache, and pass the bitmap to SQL as a parameter. Runner-up: join the cache table directly, which skips that check.",
+   "Detect writers on an older library version with applied_log_id per cached shape. Runner-up: a release note only.",
+   "build_index and rebuild_index delete all cached rows explicitly, because bulk build bypasses both hooks.",
+   "TK-345: build nothing until the measurement says GO. PROVISIONAL thresholds: rows/blobs at least 10, changed bytes no larger than the row bytes replaced, and at most 20% of statements outside the closure update, on every routine write kind at the two largest worlds.",
+   "If GO: keep direct edges as rows, dual-run rows and blobs first. No Lean theorem change is expected (reasoned): re-point anchors and log it in CORRESPONDENCE section 8.1. Part 1 needs only a section 7.3 note and re-pinned anchors."
+  ],
+  "measurements_needed": [
+   "M1: cold fill of ticket#can_view for the median and widest user at the largest worlds that build. Over 0.5 s for the median user means the cache alone misses DEC-42.",
+   "M2: rows dropped per write kind and hit rate over a mixed read/write trace. Hit rate under 50% with M1 over 0.1 s flips delete to keep-payload-and-recheck.",
+   "M3: statements and time the hooks add to a write with every user cached. Over 10% of the write moves the delete to one batch at the end of run_cascade, in the same transaction.",
+   "M4: = ANY(array) against pg_roaringbitmap at 1k, 100k and 1M ids. Decides only which form the docs recommend; the extension's cast and operator are unverified.",
+   "M5: the TK-345 script (section 4.2). GO needs, on every routine write kind at the two largest worlds: rows/blobs >= 10, changed bytes <= the row bytes replaced, and rest <= 0.20."
+  ],
+  "files_touched_by_build": [
+   "src/zanzibar/bitmap_lookup.py (new)",
+   "src/zanzibar/bitmap_sql.py (new)",
+   "src/zanzibar/graphindex/bitmap_cache.py (new)",
+   "src/zanzibar/graphindex/models.py",
+   "src/zanzibar/graphindex/core.py",
+   "src/zanzibar/graphindex/processor.py",
+   "src/zanzibar/graphindex/wildcard.py",
+   "src/zanzibar/store/_store.py",
+   "src/zanzibar/store/apply.py",
+   "src/zanzibar/store/build.py",
+   "src/zanzibar/setengine/engine.py",
+   "src/zanzibar/__init__.py",
+   "tests/test_tk318_lookup_bitmap.py (new)",
+   "tests/test_tk335_bitmap_cache.py (new)",
+   "tests/test_tk335_bitmap_races.py (new)",
+   "tests/test_tk318_bitmap_sql.py (new)",
+   "tests/test_tk122_table_namespace.py",
+   "tests/parity.py",
+   "tests/test_hypothesis.py",
+   "formal/correspondence_anchor_pin.txt",
+   "formal/CORRESPONDENCE.md",
+   "benchmarks/tk345_closure_blobs.py (new)",
+   "benchmarks/ (new script for M1 to M3)",
+   ".github/workflows/gate.yml (only if a PostgreSQL image with the extension is wanted)",
+   "docs/architecture/overview.md",
+   "userdocs/",
+   "CHANGELOG.md"
+  ],
+  "owner_questions": []
+ },
+ "design:engine (af562dfbe7fffe68a)": {
+  "file": "/tmp/claude-0/s/625499367457/scratchpad/wtroar/docs/tk332-finish-plan-2026-12-23.md",
+  "summary": "The finish plan for TK-332 is written: 14 decisions, 10 ordered build steps with sabotages, and the numbers that flip each open choice. Nothing is built, committed or timed.\n\nThe engine becomes a view fed only by TupleLog, behind a new front door, BitmapStore. It decides admission from its own tables, so no process holds the set engine in memory, and opening reads two rows.\n\nProbe results (SQLite, prototype unchanged):\n- Object-bound check/expand evaluation: 0 wrong against the oracle, up to 294,836 facts per run, at most 20 queries per object.\n- Cycle refusal from stored rows: 2,016 writes, 164 refusals, 0 disagreements with SetEngine. Only the forward walk was run; the planned two-ended walk is untested.\n- Every deliberate break turned red. Four of them did so only after special schemas were added, so the plan names the schema for each sabotage.\n\nPrototype faults found:\n- The epoch repeats after a rollback.\n- Equal fingerprints can name different ordinals.\n- A multi-statement read on SQLite gave a false ALLOW. The older design wrongly said SQLite is safe.\n- Ordinals above 2^31 do not fit the PostgreSQL columns.\n\nThe PostgreSQL design and pg_roaringbitmap use are reasoned, not run.\n\nTwo dependencies: step 4 needs the TK-347 fix first, and the output API shares names with docs/tk335-roaring-index-plan-2026-12-23.md. The probe scripts are untracked in /tmp/claude-0/s/625499367457/scratchpad/roar/ and are lost unless step 1 copies them.",
+  "decisions": [
+   "D1: only a tuple log feeds the view, and the stand-alone writer is removed. The log head serves as the per-store version, and existing governance refuses plain SetEngine writes. Runner-up: a version row bumped by SetEngine.",
+   "D2: a separate front door, zanzibar.store.bitmap.BitmapStore, not imported eagerly. Runner-up: Store(index='bitmap').",
+   "D3: the view is always applied in the write transaction, with no sync=False. A read that finds a lag catches up or refuses, and never answers silently from a stale view.",
+   "D4: admission is decided from the engine's own tables: static shape graph first, then a two-ended set-at-a-time walk. SetEngine stays as the test referee. Runner-up: keep delegating to an in-memory SetEngine.",
+   "D5: a random stamp is written on every write, and each read checks it before and after. After 3 lost rounds it falls back to a lock. Runners-up: epoch or fingerprint (both shown unsafe), REPEATABLE READ (refused by rule).",
+   "D6: lock order is SchemaRecord row, then BmStore row. Roll back on BaseException, keep no tuple-derived memory except stamp-keyed caches, and use BigInteger ordinals.",
+   "D7: opening reads two rows. A missing view on a non-empty log is refused with a named build step, verify() is a separate audit, and rebuild streams.",
+   "D8: check, check_many, expand and lookup_reverse use an object-bound cone, one query per relation and level. Runner-up: port SetEngine.expand.",
+   "D9: no pins unless a named number asks for them.",
+   "D10: ids are grouped at rebuild now; live aligned ranges only if a measurement asks for them.",
+   "D11: ordinals stay internal and caller ids are translated at the edge, using the same BitmapLookup and BitmapIds types as the TK-335 plan. An excluded name without an id raises under a star.",
+   "D12: SQL uses a bigint array on PostgreSQL, json_each on SQLite and pg_roaringbitmap as opt-in. A join on our ordinals must also match the generation.",
+   "D13: a bitmap is right as of its watermark. Callers re-check the page they are about to show with check_many.",
+   "D14: keyset paging by ordinal over current state; cursors are refused after a rebuild."
+  ],
+  "measurements_needed": [
+   "Pins: typical or heavy lookup at f=1.0 over 0.25 s predicted (TK-333 M1+M3) starts the design; over 0.5 s measured (TK-334) builds it for that relation only.",
+   "Range-scan fraction (now a guess of 0.25): set where TK-333 M7's cost per range run crosses its cost per row scanned.",
+   "Check shortcut through the subject's own groups: check p50 over 2 ms on SQLite, or M4 median cone over about 50 keys.",
+   "Live id ranges: bytes per typical lookup at least 2x those right after a grouped rebuild once 10% of tickets were added, and that lookup over 0.25 s.",
+   "Reading one container instead of the whole bitmap on a write: write p50 to a user:* family over 15 ms.",
+   "Stored ordinal-to-caller-id translation: translating the heavy answer over 0.25 s.",
+   "Dense bit string in SQL: the filtered query on a heavy subject's bitmap over 0.5 s with the array.",
+   "Bitmap side in every ParityEngine: adds over 25% to the tests tiles, then restrict it to the matrix, lookup oracle and stateful machines."
+  ],
+  "files_touched_by_build": [
+   "src/zanzibar/bitmapengine/models.py",
+   "src/zanzibar/bitmapengine/storage.py",
+   "src/zanzibar/bitmapengine/evaluator.py",
+   "src/zanzibar/bitmapengine/engine.py",
+   "src/zanzibar/bitmapengine/objects.py (new)",
+   "src/zanzibar/bitmapengine/admission.py (new)",
+   "src/zanzibar/store/bitmap.py (new)",
+   "src/zanzibar/store/source.py",
+   "src/zanzibar/bitmap_lookup.py (new, shared with TK-335)",
+   "src/zanzibar/bitmap_sql.py (new, shared with TK-335)",
+   "tests/test_bitmap_storage.py",
+   "tests/test_bitmap_engine_parity.py",
+   "tests/test_bitmap_read_isolation.py (new)",
+   "tests/test_bitmap_objects.py (new)",
+   "tests/test_bitmap_admission.py (new)",
+   "tests/test_bitmap_store.py (new)",
+   "tests/test_bitmap_ha.py (new)",
+   "tests/test_bitmap_output.py (new)",
+   "tests/test_tk320_acceptance_parity.py",
+   "tests/test_tk122_table_namespace.py",
+   "tests/parity.py",
+   "tests/test_matrix.py",
+   "tests/test_lookup_oracle.py",
+   "tests/test_hypothesis.py",
+   "tests/dbengine.py",
+   "formal/verify.sh (test floors)",
+   "formal/CORRESPONDENCE.md (section 7 line)",
+   "benchmarks/atlassian_scale_bench.py",
+   "docs/evidence/tk332-finish-probes-2026-12-23/ (new)",
+   "README.md",
+   "docs/architecture/overview.md",
+   "CHANGELOG.md"
+  ],
+  "owner_questions": [
+   "In your app's tables and search index, what identifies a ticket or page: an integer id, or a key such as PROJ-123? Default until answered: both work, and integer names need no map.",
+   "May your PostgreSQL install the pg_roaringbitmap extension? Default: assume not; the design does not depend on it."
+  ]
+ },
+ "attack:index (a281c526b0996900b)": {
+  "verdict": "FIXABLE",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "The older-writer check (applied_log_id) never says WHICH cursor value the reader compares. With the obvious one, Store.cursor, a second instance holds a stale ORM copy. It then sees a false mismatch after every write by another instance, deletes the whole shape's cached rows for all users, and writes its OLD cursor value back into the shape row. The next instance mismatches in turn, so the cache thrashes. It can also serve a stale ALLOW.",
+    "evidence": "READ: the comment in _store.py::Store.lag says self.cursor.applied_log_id is ORM-cached and 'nothing re-reads' it; _require_index_freshness refreshes it only when the first test fails. RUN (attack-index/p.py): after instance A wrote, instance B's in-memory cursor was 2 while the database had 3, yet B.lookup already returned the new grant. Same result with expire_on_commit True and False. REASONED stale-ALLOW history: the DB cursor is 9 and B holds 5. B claims, resyncs the shape row to 5 and publishes. An older-version writer revokes alice, moves the cursor to 10 and drops nothing. B (expire_on_commit=False, never refreshed) compares 5 == 5 and serves the revoked bitmap.",
+    "fix": "State that the hit path reads payload, shape.applied_log_id and the cursor row's applied_log_id in ONE SQL statement joined on IndexCursor. State that T1 reads the cursor from the database after it holds FOR SHARE. Never use Store.cursor for this. Add a two-instance test with expire_on_commit=False that asserts a write by A costs B only the affected subjects."
+   },
+   {
+    "severity": "major",
+    "claim": "Sabotage S9 (publish without checking the token) stays GREEN under the step-5 test as written, so the token check would be unproven.",
+    "evidence": "REASONED from section 3.4: publish locks an EXISTING claim row. In every interleaving step 5 lists (two sessions; writer between T1 and compute, between compute and publish, rolled back, holding the lock, savepoint) the writer either deleted the claim row, so a publish matched by key alone also finds nothing, or rolled back, so publishing is right. The token matters only with a third actor: reader 1 claims (token A) and computes the old answer; the writer deletes the claim and commits; reader 2 claims the same key (token B); reader 1 publishes into B's row.",
+    "fix": "Add that three-session interleaving to step 5 as the named test for S9: R1 claim and compute, W revoke and commit, R2 claim, R1 publish must be refused. Also add the variant where R2 replaces an aged claim."
+   },
+   {
+    "severity": "major",
+    "claim": "Sabotage S5 (skip the drop in rebuild_index) stays GREEN under the step-2 criterion 'every surviving row equals the oracle's answer'. A rebuild of a caught-up index does not change any answer, so rows kept across it are still right.",
+    "evidence": "RUN (attack-index/p.py): lookups for alice, bob, ghost and * were identical before and after rebuild_index on a boolean store with stars and TTU. READ: rebuild_index rebuilds from the source's current snapshot, so answers move only if the index lagged, was stalled or was corrupt. After step 3, the applied_log_id check would hide the lagging case as well.",
+    "fix": "Name the S5 test: an async store with a pending revoke, a ready row planted from the lagging index, then rebuild_index, asserting the row is gone. Add a corrupted-index case where the cursor value is the same before and after, which applied_log_id cannot catch."
+   },
+   {
+    "severity": "major",
+    "claim": "Sabotage S1 (ignore exclusions on the set engine) stays GREEN on the matrix schemas. Forward exclusions cannot occur on any schema that both backends accept.",
+    "evidence": "RUN (attack-index/r.py): object-wildcard shapes feeding a boolean relation, as positive operand, negative operand or tupleset, were all refused with UnsupportedByGraphIndex. This confirms the plan's fact 6. READ: setengine/engine.py::_lookup adds excluded ids only when the star object holds and a concrete object is refuted, which needs exactly those schemas. test_matrix_4way_boolean passes no object wildcards; only the union matrix does.",
+    "fix": "Point S1 at a set-engine-only boolean schema with object wildcards, compared with the oracle. tests/test_lookup_oracle.py already has one (_OWC_BOOL_SHAPES). Say in step 1 that this leg has no graph side."
+   },
+   {
+    "severity": "major",
+    "claim": "lookup_bitmap is a READ that commits the caller's transaction, and the named guard does not protect the caller. Application rows already flushed or executed in that session are committed early, and only on a cache miss, so the effect is intermittent.",
+    "evidence": "READ: the docstring of source.py::_require_clean_session says a statement already executed or a flushed object 'is invisible to it'. RUN (p.py): with an uncommitted application INSERT in the session the guard passed, and the following commit made the row visible to another session. Store.lookup does not commit today. The intended use, filtering an app's own query on the app's session, is exactly where this bites.",
+    "fix": "Run T1 and T2 on a short separate Session on the same engine, and keep the caller's session for the hit read. When that is not possible (in-memory SQLite on one shared connection), compute live and do not cache. Add a test: flushed app row, cache miss, rollback, the row must be gone."
+   },
+   {
+    "severity": "major",
+    "claim": "At tenant size, no fill can happen while a write runs, and the commit then drops everyone. Under back-to-back writes the hit rate goes to about zero. A single-process M2 trace would not show it.",
+    "evidence": "READ: docs/tk314-scale-results-2026-12-06.md gives 17-58 s per add-issue on the graph index, 4-13 s for a security level, and 88 s to over 240 s for a role member. T1 uses FOR SHARE SKIP LOCKED, so it gets no claim for that whole time. The plan's own section 3.7 says one new issue flips 40 of 40 users in the open world. REASONED: rows are dropped at commit, the next writer takes the lock, and every read is a live compute with no way to cache it. The plan names the drop cost but not the lockout.",
+    "fix": "State the lockout in section 3.7. Make M2 a concurrent trace (one writer session, several readers) that reports hit rate against writer duty cycle, and a reader's 0.5 s bar while a write is open. If the rate is low, go to the D3 runner-up (keep the payload, recheck changed objects). That should be treated as the likely outcome for open tenants, not the exception."
+   },
+   {
+    "severity": "major",
+    "claim": "Every fill commits twice, and each commit runs the paranoia guard. At the recommended production tier (residue) that is two scans of ALL residues of the store per cold lookup. M1 would miss it if run like the existing benchmarks, and step 4 multiplies the full checker across the suite.",
+    "evidence": "READ: invariants.py::ParanoiaGuard.before_commit calls check_residue_hygiene on every commit, whatever the transaction changed; its docstring says O(residue rows + referenced ids). RUN (q.py): a commit after a plain read at tier 'residue' took 0.0006 s with a few residues and 0.174 s with 20,000 starred residues, so two commits cost about 0.35 s of the 0.5 s bar. At tier 'full', check_invariants runs before and after each commit; step 4 fills every grid subject after every op, with two commits per fill. TK-314 measured with paranoia=False.",
+    "fix": "Skip the guard for claim and publish transactions, which write only cache tables (a separate unguarded Session does this). Require M1 to run at paranoia=residue as well as off. In step 4, plant rows inside the op's own transaction or bound the grid, and record suite time before and after."
+   },
+   {
+    "severity": "major",
+    "claim": "On SQLite 'neither step waits for a writer' is false. T1 and publish go through take_row_write_lock, which waits about 40 s before SQLITE_BUSY surfaces.",
+    "evidence": "READ: core.py has SQLITE_BUSY_TIMEOUT_MS = 10_000 and SQLITE_BUSY_RETRIES = 4. RUN (q.py): with another session holding the store lock, take_row_write_lock raised OperationalError after 40.1 s. A plain lookup today does not take that lock.",
+    "fix": "For claim and publish on SQLite, try once with busy_timeout 0 on that connection and restore it afterwards; on busy, return uncached. Test it with a writer holding the lock and a bound of about 1 s."
+   },
+   {
+    "severity": "major",
+    "claim": "One name the resolver cannot map makes the whole answer uncacheable, for every user who can see that object, for as long as its tuples exist. One deleted ticket with leftover tuples in an open project switches the cache off for everyone, silently.",
+    "evidence": "READ: section 3.2, 'The answer still comes back, but is not cached'. REASONED: tuples written before the app row, or left after it is deleted, are ordinary. Synthetic benchmark worlds map every name, so M1 and M2 cannot see this.",
+    "fix": "Cache the payload together with the list of unmapped names. On a hit, resolve only that list again and add any id found. Every other part of the answer stays covered by the drop rule. Test: a name that gains an id later appears without any write."
+   },
+   {
+    "severity": "major",
+    "claim": "covers_all is defined as 'a star on the object side', but a forward lookup also returns object-side 'any' wildcard nodes that grant nothing. Read literally, it gives a user every object of the type: a wrong ALLOW.",
+    "evidence": "RUN (p.py): with 'define member: [user, group:*#member]' and alice in group:g1 only, lookup('user:alice').markers is {('group','member','any')} while check(alice, member, group:g2) is False. READ: the wildcard.py::LookupResult docstring says an 'any' marker from lookup 'is a by-product' and 'carries no claim on its own'. Sections 3.2, 3.3 and 3.5 never say that only variant 'all' counts; 3.5 only says the variant is returned.",
+    "fix": "Write the rule down: covers_all is true only for variant 'all', and 'any' rows are ignored. Add a step-1 test on a [group:*#member] schema with object_type='group', relation='member', and a sabotage that accepts either variant."
+   },
+   {
+    "severity": "minor",
+    "claim": "Section 3.5's single statement returns no node id for the subject, but the residue test needs it ('S not in neg' compares ids). Fetching the id in an earlier statement breaks the one-snapshot argument.",
+    "evidence": "READ: wildcard.py::_collect_residue_memberships tests s_node.id against neg and upos. REASONED: read S as having no node; a concurrent write creates S's node and blocks it in neg; the residue read then finds a star, a neg id it cannot match to S, and returns ALLOW from a mix of two states. The claim deletion stops it being cached, but the live answer returned is still mixed.",
+    "fix": "Select S's node id in the same statement, as a scalar subquery column on arm (b), and say so in 3.5."
+   },
+   {
+    "severity": "minor",
+    "claim": "Step 4 cannot go through Store.lookup_bitmap as described: the ParityEngine's graph side has no Store and no IndexCursor, so the applied_log_id check has nothing to compare.",
+    "evidence": "READ: tests/parity.py::_GraphSide builds its index with make_wildcard_index and runs the processor itself; the module never creates a cursor.",
+    "fix": "Say that step 4 drives the cache module directly and that a store with no cursor row skips the older-writer check. Add a Store-level version through ConnectedBackend."
+   },
+   {
+    "severity": "minor",
+    "claim": "Ruling out eviction because 'rows are small' does not hold at tenant size, and reads can now grow the database without limit.",
+    "evidence": "REASONED: 1,000,000 tickets is up to about 125 KB of raw bits per (user, shape, space), about 2.5 GB for 20,000 users who see much of the tenant, all rewritten when an open-project issue is added. Section 3.2 also caches subjects with no node, so lookups of arbitrary names each add a row.",
+    "fix": "Add a row cap or an age limit on claimed_at, and measure stored bytes and dead rows in M3. Do not store a row for a subject with no node when its answer is empty."
+   },
+   {
+    "severity": "minor",
+    "claim": "D4 cites a file that does not exist.",
+    "evidence": "READ: src/zanzibar/store/cascade_mark.py is absent; the module is src/zanzibar/graphindex/cascade_mark.py.",
+    "fix": "Correct the path."
+   }
+  ]
+ },
+ "attack:engine (ab2abd052e1da41ce)": {
+  "verdict": "FIXABLE",
+  "findings": [
+   {
+    "severity": "blocking",
+    "claim": "Stale ALLOW through the OTHER door. The plan supports a graph Store and a BitmapStore on one store id (D3, step 6), but only handles the bitmap view being behind. A BitmapStore write appends to TupleLog and does not advance the graph index. A sync=True Store on that id then serves untokened reads from an index that is behind, for as long as nobody writes through that Store or calls catch_up. A revoke made through BitmapStore therefore stays ALLOW there with no bound.",
+    "evidence": "RUN on SQLite, existing code (roar/attack-engine/a.py, E1). A TupleSource stood in for the BitmapStore write path (lock, admit, log row, no index apply). History: Store(sync=True) adds user:u viewer doc:d; the second door removes it and commits; Store.check('user:u','viewer','doc:d') returns True with lag()==1 and index_stalled==False. A freshly opened Store also returns True. Cause (READ): _store.py::Store._fresh_enough returns `not index_stalled` when there is no token. The hazard already exists for a bare TupleSource, but this plan turns it into a supported second front door.",
+    "fix": "Pick one and pin it. (a) Refuse a BitmapStore write (or open) when the id has an IndexCursor, and refuse a graph Store on an id that has a BmStore row. (b) Have Store judge lag on untokened reads the way D3 does. (c) Have the BitmapStore write also run advance_index when a cursor exists. Add the reverse direction to step 6: revoke through BitmapStore, then an untokened check on a sync graph Store must not say True."
+   },
+   {
+    "severity": "blocking",
+    "claim": "D7 says 'If there is no view row: an empty log creates one'. That is wrong for a store that has tuples but no log rows, which is exactly what Store.adopt leaves behind. The view is born empty and trusted. Under `but not` this gives a false ALLOW; elsewhere it gives a false DENY. Nothing notices until someone calls verify(), because the open path no longer compares fingerprints.",
+    "evidence": "RUN (a.py, E3). Schema `viewer: [user] but not blocked`. SetEngine stores user:u blocked doc:d, then Store.adopt is called. Afterwards TupleLog has 0 rows and RelationTuple has 1. Store.add_tuple(user:u viewer doc:d) gives Store.check False (correct). An empty view plus that one log row, evaluated by the prototype, gives check True. READ: _store.py::_reject_unlogged_adoption exists for this very case (TK140), but the plan neither mentions it nor reuses it.",
+    "fix": "Create the empty view only when RelationTuple is also empty, tested in one statement under the source lock (an EXISTS probe is still O(1)). Otherwise raise and name build_bitmap_view, which reads RelationTuple. Test and sabotage: an adopted store with a `blocked` tuple and an empty log."
+   },
+   {
+    "severity": "blocking",
+    "claim": "D7 runs build_bitmap_view / rebuild() 'under the source lock' only, while D6 says a catch_up worker takes the BmStore lock only. On PostgreSQL those two do not exclude each other. The worker's row, written under the old ordinals, survives the rebuild. A user created later inherits it, which is a false ALLOW for someone never granted anything.",
+    "evidence": "RUN on a throwaway PostgreSQL 16 at READ COMMITTED (roar/attack-engine/pg.py, part 2), prototype storage with no code changes. The worker holds BmStore FOR UPDATE and applies one lagging row (user:u viewer doc:d1). A concurrent rebuild does not lock BmStore first; it blocks only on the entity rows, continues after the worker commits, and raises no error. An orphan BmSubj row ('doc','viewer','user','...',3) remains. Four new users are then added, each granted only doc:other. check(user:new1, viewer, doc:d0) returns True. D6's heading 'one order everywhere' may have meant rebuild too, but D7's text and step 4 do not say so, and no step 6 sabotage covers it.",
+    "fix": "State that rebuild takes SchemaRecord, then BmStore FOR UPDATE, before its first DELETE, and reads its log head after both locks. Add to step 6: catch_up worker against rebuild, with the sabotage 'rebuild skips the BmStore lock' and this schedule."
+   },
+   {
+    "severity": "major",
+    "claim": "One store-wide stamp plus restart-from-scratch makes heavy lookups lose under ordinary write traffic, even when the writes are unrelated. The fallback then blocks every writer of the store. Overlapping fallback readers can also starve the writer, so R4's 'blocks writers that long, bounded by the bar' does not hold on PostgreSQL.",
+    "evidence": "REASONED with Poisson arithmetic. A 0.5 s read at 5 writes/s loses a round 92% of the time, needs about 3.5 evaluations on average (about 1.8 s against DEC-42's 0.5 s) and reaches the lock 77% of the time. At 2 writes/s it is 2.3 evaluations and 25%. R1 already says Confluence may exceed 0.5 s for one evaluation, and docs/tk333-probe-2026-12-23.md expects tens of thousands of range reads there. RUN on PostgreSQL 16 (pg.py, part 1): with one FOR SHARE held and a FOR UPDATE waiting, a second FOR SHARE was granted at once. The writer was still blocked after the first reader left and got in only when both were gone.",
+    "fix": "On PostgreSQL, evaluate multi-statement reads in a separate short READ ONLY REPEATABLE READ transaction. The reason in store/source.py::assert_read_isolation is about catch-up and watermark writes, which such a read does not do. Header, lag and evaluation then share one snapshot with no retry. On SQLite use an explicit BEGIN for the same effect. If the stamp loop stays, queue fallback readers behind waiting writers, for example by taking the lock exclusively, and add a section 6 row for lookup time under N writes/s."
+   },
+   {
+    "severity": "major",
+    "claim": "`generation` is kept as a plain counter, although P5 and P6 showed that counters are unsafe. It is the only guard on held bitmaps in join_allowed, on StaleCursor and on ids=None results. If the view rows are lost and rebuilt by the named step (build_bitmap_view), or a rebuild is rolled back after someone kept its ordinals, the same generation number names other objects. The SQL filter then shows rows the subject may not see.",
+    "evidence": "RUN (a.py, E4). user:u may view only doc:ok; the held bitmap is {1} at generation 1. The zanzibar_bm_* rows are dropped and the view rebuilt: generation is 1 again and ordinal 1 is now 'secret'. The condition of D12, `zanzibar_bm_store.generation = :generation`, passes.",
+    "fix": "Make generation a random 63-bit value drawn at each build or rebuild, like the stamp, and test drop-and-rebuild as well as rebuild-then-rollback. The sabotage for step 7 should be 'generation is a counter', not only 'drop the condition'."
+   },
+   {
+    "severity": "major",
+    "claim": "Several named sabotages would stay green, or would go red for the wrong reason, so they prove nothing about what they are meant to guard.",
+    "evidence": "REASONED from the plan text and the code.\n(1) Step 1, 'counter instead of random stamp: P5's schedule served from the cache': the answer cache is only built in step 7, so step 1 has nothing to serve from. Other sessions never see rolled-back state.\n(2) Step 6, 'take the two locks in the other order (deadlock)': both locks are taken in one shared path, workers take only BmStore and graph Stores take only SchemaRecord. Reversing it reverses every two-lock holder alike, so no wait cycle forms.\n(3) Step 6, 'drop the BmStore lock (lost bit flip)': two writers are still serialized by the SchemaRecord lock. Only a writer against a lagging catch_up worker can turn red.\n(4) Step 4, 'apply the view after the commit': the next untokened read sees the lag and catches up (D3), so answers stay right.\n(5) Step 5, 'answer from a set engine, corrupt a BmObj row': post_op's verify() goes red on the corruption whether or not the grid asks the view.",
+    "fix": "(1) Move it to step 7.\n(2) Reverse the order in one path only (rebuild or build) and run it against a writer.\n(3) Name the schedule: worker with lag against writer.\n(4) Assert the watermark equals the log head from a second session straight after the commit, with catch_up disabled.\n(5) Turn verify() off in that sabotage and require the grid itself to be red."
+   },
+   {
+    "severity": "major",
+    "claim": "D9's answer cache is called safe 'because the stamp is read first', but reading the stamp first is not enough. An answer stored under the first stamp before the second stamp check passes can be a torn one. If the attempt is then discarded but the cache entry is kept, any later hit on that stamp is served wrong. Under a rolled-back or still-running reader the fault is invisible.",
+    "evidence": "REASONED. P7 is the torn read: True in neither state. A concurrent reader on the same BitmapStore, a retry that reuses per-stamp intermediate values, or page 2 with the old stamp would hit such an entry. The plan says the retry throws the answer away but never says when the cache is filled, and no sabotage covers it.",
+    "fix": "State the rule: insert into the cache only after the second stamp read matched, including evaluator intermediates. Add the sabotage 'fill the cache before the second read', using P7's schedule and inspecting the cache."
+   },
+   {
+    "severity": "minor",
+    "claim": "join_allowed under covers_all denies what it says it allows. An unmentioned name has a NULL ordinal through the OUTER JOIN, and NOT (NULL = ANY(excluded)) is NULL, so the row is dropped whenever the exclusion list is not empty. With an empty list it is kept, so a test without exclusions stays green.",
+    "evidence": "RUN on SQLite (e5.py): `NULL NOT IN (SELECT value FROM json_each('[]'))` is 1; with '[7]' it is NULL. This is reachable for the reverse bitmap: `viewer: [user:*] but not blocked` with one blocked user drops every user no tuple mentions. For forward lookup, a non-empty `excluded` under an object star looks unreachable: schema/compiler.py::_reject_object_wildcard_scope refuses object wildcards feeding a boolean relation, in both engines (RUN: UnsupportedByGraphIndex on such a schema).",
+    "fix": "Use `ordinal IS NULL OR NOT (ordinal = ANY(:excluded))` under covers_all, and test it through lookup_reverse_bitmap. Say in step 7 that the exclusion sabotages must use the reverse direction, or they have no case to turn red on."
+   },
+   {
+    "severity": "minor",
+    "claim": "Reads now end the caller's transaction. An untokened read that finds a lag runs catch_up, which commits per batch and rolls back on failure. The SQLite fallback also ends in a rollback. Statements the caller has already executed on that session are committed or dropped by a check(). A Store.check never does this today.",
+    "evidence": "READ: Store.check runs no commit, and _store.py::Store._catch_up commits or rolls back. source.py::_require_clean_session says it cannot see statements already executed. The plan's argument for SQLite (the read had no pending work) covers only the fallback, not catch_up, and not PostgreSQL. With Session(autoflush=False), unflushed objects are also discarded by the rollback.",
+    "fix": "Require a clean session on reads that may catch up, and refuse with LookupNotFresh when the session is already in a transaction that has written. Otherwise do the catch-up and fallback on a separate session from the same bind. Document it either way."
+   },
+   {
+    "severity": "minor",
+    "claim": "The bounded-memory claim for the streaming build does not hold as written on PostgreSQL. With psycopg2 a plain ordered SELECT is fetched whole into the client before the first row, so 3 million rows sit in memory twice (two passes).",
+    "evidence": "REASONED from psycopg2's default client-side cursor behaviour. The plan names no server-side cursor. docs/tk314-scale-results-2026-12-06.md puts the target at 3,077,807 tuples.",
+    "fix": "Name the mechanism: stream_results / yield_per (a server-side cursor), or keyset batches over the ordered key. Assert peak memory in the step 4 or step 9 test."
+   }
+  ]
+ },
+ "reconcile (a0663fa26c5c30526)": {
+  "summary": "Both designs are reconciled with the attacks, and the build plan is written: /tmp/claude-0/s/625499367457/scratchpad/wtroar/docs/roaring-build-plan-2026-12-23.md (83 lines). I committed nothing, touched no source or tests, and handoff_lint is clean.\n\nAll 24 findings are real. I re-ran the attackers' probes where they had one, PostgreSQL 16 included, and got the same results; the rest I checked by reading or reasoning. One proposed fix was wrong: the schema suggested for index sabotage S1 is now refused by the set engine too. S1 moved to a new uncached \"who can\" bitmap call, lookup_reverse_bitmap.\n\nMain design changes:\n- **Engine reads:** the stamp-and-retry scheme is dropped. Each read now runs in one database snapshot on its own short session. A new probe confirmed this removes the false ALLOW on SQLite (WAL) and PostgreSQL. A read also no longer ends the caller's transaction.\n- **Two front doors on one store id:** a BitmapStore write is refused when a graph index reads that id. An empty view is created only when both the log and the tuples are empty. A rebuild takes both locks, and generation is random.\n- **Index cache:** it fills on its own session, compares only database cursor values, never waits on a writer, and caches unmapped names with the bitmap.\n- **Delete or keep-and-recheck:** this is now decided by measurements M1 and M2 before the cache tables are built. On the graph index a write takes 17 to 58 s per new issue, so in busy open tenants the delete rule would leave almost nothing cached.\n\nThe plan has two shared stages, nine engine stages, six index stages, one closure-count script and one records stage. S1 and C1 can start now. S2 waits for the TK-347 merge, and only the index cache (G3 onward) waits for an idle-machine measurement. Nothing merges before tag v0.1.4, because new modules outside the excluded package would otherwise be packed into the wheel.\n\nThe probe scripts are still untracked, in /tmp/claude-0/s/625499367457/scratchpad/roar/ (reconcile/snap.py is the new one). They are lost unless stage E1 copies them.",
+  "stages": [
+   {
+    "name": "S1 shared output types and SQL form",
+    "files": [
+     "src/zanzibar/bitmap_lookup.py",
+     "src/zanzibar/bitmap_sql.py",
+     "tests/test_bitmap_output_types.py"
+    ],
+    "needs": "nothing; can start now",
+    "exit_check": "Hand-made results give the right SQL rows on SQLite and PostgreSQL. As for every stage: modules green, sabotages red, handoff_lint clean, confirmed by a second agent; the GitHub gate run at each merge."
+   },
+   {
+    "name": "S2 shared seams: non-waiting lock, side session, snapshot read, source lock as a function",
+    "files": [
+     "src/zanzibar/graphindex/core.py",
+     "src/zanzibar/store/source.py",
+     "tests/test_roaring_seams.py"
+    ],
+    "needs": "TK-347 merged",
+    "exit_check": "The torn-read schedule gives True without the snapshot and False with it, on both databases"
+   },
+   {
+    "name": "E1 view format 2",
+    "files": [
+     "src/zanzibar/bitmapengine/models.py",
+     "src/zanzibar/bitmapengine/storage.py",
+     "src/zanzibar/bitmapengine/evaluator.py",
+     "src/zanzibar/bitmapengine/engine.py",
+     "tests/test_bitmap_storage.py",
+     "tests/test_bitmap_read_isolation.py",
+     "docs/evidence/tk332-finish-probes-2026-12-23/"
+    ],
+    "needs": "S2",
+    "exit_check": "Probe scripts tracked; older view formats refused"
+   },
+   {
+    "name": "E2 object-bound side",
+    "files": [
+     "src/zanzibar/bitmapengine/objects.py",
+     "src/zanzibar/bitmapengine/engine.py",
+     "src/zanzibar/bitmapengine/evaluator.py",
+     "tests/test_bitmap_objects.py",
+     "tests/test_bitmap_engine_parity.py"
+    ],
+    "needs": "E1; runs beside E3",
+    "exit_check": "At least 100,000 generated facts with 0 wrong against the oracle"
+   },
+   {
+    "name": "E3 admission from the view",
+    "files": [
+     "src/zanzibar/bitmapengine/admission.py",
+     "tests/test_bitmap_admission.py",
+     "tests/test_tk320_acceptance_parity.py"
+    ],
+    "needs": "E1; runs beside E2",
+    "exit_check": "0 disagreements with SetEngine by exception type and message"
+   },
+   {
+    "name": "E4 BitmapStore front door",
+    "files": [
+     "src/zanzibar/store/bitmap.py",
+     "src/zanzibar/bitmapengine/engine.py",
+     "src/zanzibar/bitmapengine/storage.py",
+     "tests/test_bitmap_store.py",
+     "tests/test_bitmap_storage.py"
+    ],
+    "needs": "E2 and E3",
+    "exit_check": "No in-memory SetEngine left; opening reads no tuple row"
+   },
+   {
+    "name": "E5 join the standing suites",
+    "files": [
+     "tests/parity.py",
+     "tests/test_matrix.py",
+     "tests/test_lookup_oracle.py",
+     "tests/test_hypothesis.py"
+    ],
+    "needs": "E4",
+    "exit_check": "A dispatched fuzz.yml run is green"
+   },
+   {
+    "name": "E6 many instances on PostgreSQL",
+    "files": [
+     "tests/test_bitmap_ha.py",
+     "tests/dbengine.py"
+    ],
+    "needs": "E4; runs beside E7",
+    "exit_check": "verify.sh pg green with the server really used"
+   },
+   {
+    "name": "E7 bitmap output, paging and answer cache",
+    "files": [
+     "src/zanzibar/store/bitmap.py",
+     "tests/test_bitmap_output.py"
+    ],
+    "needs": "S1 and E4",
+    "exit_check": "Rows from SQL equal check per row, on both databases and in both directions"
+   },
+   {
+    "name": "E8 grouped rebuild",
+    "files": [
+     "src/zanzibar/store/bitmap.py",
+     "src/zanzibar/bitmapengine/storage.py",
+     "tests/test_bitmap_grouping.py"
+    ],
+    "needs": "E7",
+    "exit_check": "Answers equal under every group_by"
+   },
+   {
+    "name": "E9 benchmark code; run M-E (TK-334)",
+    "files": [
+     "benchmarks/atlassian_scale_bench.py"
+    ],
+    "needs": "E8. The f=1.0 run needs an idle machine; a lookup with its bitmap over 0.5 s builds a pin for that relation",
+    "exit_check": "Answer check against the set engine at f=0.1"
+   },
+   {
+    "name": "G1 graph and set-engine bitmap API, no cache (TK-318)",
+    "files": [
+     "src/zanzibar/store/_store.py",
+     "src/zanzibar/graphindex/wildcard.py",
+     "src/zanzibar/setengine/engine.py",
+     "src/zanzibar/__init__.py",
+     "tests/test_tk318_lookup_bitmap.py",
+     "tests/test_tk318_bitmap_sql.py"
+    ],
+    "needs": "S1 and S2",
+    "exit_check": "Equals the oracle grid on both backends"
+   },
+   {
+    "name": "G2 script for M1 and M2",
+    "files": [
+     "benchmarks/tk335_cache_probe.py"
+    ],
+    "needs": "G1. The run (M-G) needs an idle machine; a hit rate under 50% at a 10% writer share with cold fill over 0.1 s flips delete to keep-and-recheck",
+    "exit_check": "A hand-worked world gives the drop counts written out by hand"
+   },
+   {
+    "name": "G3 cache tables and invalidation hooks",
+    "files": [
+     "src/zanzibar/graphindex/models.py",
+     "src/zanzibar/graphindex/core.py",
+     "src/zanzibar/graphindex/processor.py",
+     "src/zanzibar/graphindex/bitmap_cache.py",
+     "src/zanzibar/store/build.py",
+     "formal/correspondence_anchor_pin.txt",
+     "tests/test_tk335_bitmap_cache.py",
+     "tests/test_tk122_table_namespace.py"
+    ],
+    "needs": "S2 and the M-G result",
+    "exit_check": "0 wrong surviving rows judged by the oracle, object wildcards included"
+   },
+   {
+    "name": "G4 cache fill and read",
+    "files": [
+     "src/zanzibar/graphindex/bitmap_cache.py",
+     "src/zanzibar/store/_store.py",
+     "src/zanzibar/store/apply.py",
+     "formal/correspondence_anchor_pin.txt",
+     "tests/test_tk335_bitmap_cache.py"
+    ],
+    "needs": "G1 and G3; M3 is then timed on an idle machine",
+    "exit_check": "No miss waits on a writer over 1 s, on both databases"
+   },
+   {
+    "name": "G5 join the standing suites",
+    "files": [
+     "tests/parity.py",
+     "tests/test_matrix.py",
+     "tests/test_hypothesis.py"
+    ],
+    "needs": "G4 and E5",
+    "exit_check": "tests tiles grow by at most 25%; fuzz.yml green"
+   },
+   {
+    "name": "G6 PostgreSQL fill races",
+    "files": [
+     "tests/test_tk335_bitmap_races.py"
+    ],
+    "needs": "G4",
+    "exit_check": "Sabotages S9 and S10 red on the server"
+   },
+   {
+    "name": "C1 closure count script (TK-345)",
+    "files": [
+     "benchmarks/tk345_closure_blobs.py"
+    ],
+    "needs": "nothing; can start now. It gives counts, not times, so load does not matter",
+    "exit_check": "Every control in I-plan section 4.2 seen red. GO leads to a new design; NO-GO closes TK-345"
+   },
+   {
+    "name": "D1 records and lifting the wheel exclusion",
+    "files": [
+     "README.md",
+     "userdocs/",
+     "docs/architecture/overview.md",
+     "formal/CORRESPONDENCE.md",
+     "pyproject.toml",
+     "MANIFEST.in",
+     "tests/test_tk344_release_contents.py"
+    ],
+    "needs": "all built stages, and tag v0.1.4 already published",
+    "exit_check": "Release-contents and docs gates green"
+   }
+  ],
+  "unresolved": [
+   "The engine's read path uses a REPEATABLE READ, READ ONLY transaction for reads only. CLAUDE.md says READ COMMITTED is the only accepted isolation level. The coordinator should show the owner this exception; no builder edits CLAUDE.md.",
+   "The PostgreSQL cache-fill race argument (I-plan section 3.4) is reasoned, not run. Stage G6 tests it.",
+   "The two-ended cycle walk has not been run, only the forward walk. Stage E3 decides; the fallback is the forward walk.",
+   "A snapshot read on a real hot standby is reasoned only; E6 tests a read-only session, not a standby.",
+   "pg_roaringbitmap's cast, operator and ids above 2^31 are unverified. Nothing depends on it.",
+   "Whether the index cache deletes rows or keeps and rechecks them waits for M1 and M2. On current numbers keep-and-recheck looks likelier for open tenants.",
+   "Without an idle machine, G3 to G6 and any claim against the 0.5 s bar stay open.",
+   "The cache row cap (10,000 per store) and the TK-345 thresholds are provisional numbers of the agents."
+  ],
+  "rejected_findings": [
+   "No finding was rejected outright; all 24 describe real problems.",
+   "Index finding 4 (S1 stays green) is right, but its proposed remedy is wrong. It points S1 at a set-engine-only boolean schema with object wildcards (_OWC_BOOL_SHAPES). Since TK-320 the set engine refuses that schema too: tests/test_lookup_oracle.py now pins the refusal, tests/test_tk116_oracle_only_setengine.py covers the family, and my rerun raised UnsupportedByGraphIndex from SetEngine.__init__. S1 now breaks lookup_reverse_bitmap on [user:*] but not blocked."
+  ],
+  "owner_questions": [
+   "In your app's tables and search index, what identifies a ticket or page: an integer id, or a key such as PROJ-123? Default until answered: both work, and integer names need no map.",
+   "May your PostgreSQL install the pg_roaringbitmap extension? Default: assume not; everything works without it."
+  ]
+ }
+}

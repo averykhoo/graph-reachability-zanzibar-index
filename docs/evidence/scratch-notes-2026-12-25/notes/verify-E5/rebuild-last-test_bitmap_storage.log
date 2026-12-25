@@ -1,0 +1,35 @@
+...................F
+=================================== FAILURES ===================================
+_______________ test_segment_boundary_around_65536_ordinals[py] ________________
+
+db = <sqlmodel.orm.session.Session object at 0x7ff30c407d50>, ops = SetOps('py')
+
+    @OPS
+    def test_segment_boundary_around_65536_ordinals(db, ops):
+        """Ordinals 0..n-1 of one group's member bitmap, built in bulk then edited one tuple at
+        a time, around the 65,536 container boundary and the 4,096 array/bitset limit."""
+        n = 65536
+        bulk_members(db, n, store_id='big')
+        st = BitmapView(db, 'big', ops)
+        st.rebuild()
+        key = ('group', 'member', 0, 'user', '...')
+    
+        def segs():
+            _, _, obj, _ = dump(db, 'big')
+            return {seg: (star, (vals[0], vals[-1], len(vals))) for seg, (star, vals) in obj[key].items()}
+    
+        assert st.ordinal('user', 'u65535') == 65535
+>       assert segs() == {0: (False, (0, 65535, 65536))}          # a full block: segmented, one seg
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert {0: (False, (...5534, 65535))} == {0: (False, (...5535, 65536))}
+E         
+E         Differing items:
+E         {0: (False, (0, 65534, 65535))} != {0: (False, (0, 65535, 65536))}
+E         Use -v to get more diff
+
+tests/test_bitmap_storage.py:449: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_bitmap_storage.py::test_segment_boundary_around_65536_ordinals[py]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 19 passed in 2.78s
+FIRED {'rebuilds': 17, 'groups': 65541, 'multi': 1}

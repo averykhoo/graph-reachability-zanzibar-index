@@ -1,0 +1,52 @@
+### M1 ensure_cursor no lock
+   1 (('build', 'open'), (('build', 'IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "zanzibar_store_pkey"'), ('open', 'ok')))
+   10 (('build',), (('build', 'ok'),))
+   10 (('hand',), (('hand', 'ok'),))
+   1 (('open', 'open'), (('open', 'IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "zanzibar_store_pkey"'), ('open', 'ok')))
+   10 (('open',), (('open', 'ok'),))
+   10 (('openasync',), (('openasync', 'ok'),))
+### M1b build_index no lock
+   1 (('build',), (('build', "RuntimeError concurrent writes to source store 'k6' during build_index; retry when the store is quiescent (or stop writers)"),))
+   3 (('build',), (('build', 'ok'),))
+   10 (('hand',), (('hand', 'ok'),))
+   1 (('open', 'open'), (('open', 'IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "zanzibar_store_pkey"'), ('open', 'ok')))
+   10 (('open',), (('open', 'ok'),))
+   10 (('openasync',), (('openasync', 'ok'),))
+### M2 reads in a READ COMMITTED side session
+WRONG rd 42 42 check ('...', 'user', 'u3', 'can', 'doc', 'a') states 1
+WRONG rd 318 324 many None states 7
+WRONG rd 428 428 many None states 1
+WRONG rd 490 495 many None states 6
+WRONG rd 514 514 many None states 1
+pg:t own seed 2 BAD log 513 reads 1654 facts 32423 sig 57 killed 4 {'bw AdmissionRejected': 69, 'bw int': 26, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store 
+### M3 rebuild without the view lock
+pg:t graph seed 4 ok log 55 reads 317 facts 5347 sig 73 killed 4 {'gw int': 17, 'gw AdmissionRejected': 4, 'cu OperationalError: (psycopg2.errors.DeadlockDetected) deadlock detected': 3, 'cu int': 7, 'rd int': 13, "rd LookupNotFresh: lookup() cannot be served:
+### M4 no interrupt mark on _write
+add kbd
+Traceback (most recent call last):
+sqlalchemy.exc.PendingRollbackError: Can't reconnect until invalid transaction is rolled back.  Please rollback() fully before proceeding (Background on this error at: https://sqlalche.me/e/21/8s2b)
+### M5 header read before the lock
+Traceback (most recent call last):
+pg:t graph seed 4 ok log 126 reads 833 facts 13781 sig 59 killed 4 {"gw IndexStalled: check_many() cannot be served: the bitmap view of store 'r4graph0' is behind its log and could not catch up: RuntimeError: the bitmap view is out of s": 20, 'gw AdmissionReje
+### M6 transient recorded
+(Background on this error at: https://sqlalche.me/e/21/e3q8). Clear the cause and run catch_up(), or build_bitmap_view(session, 'catchop0_5')
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+AssertionError: ('catchop0_5', 'OperationalError', 'rollback')
+### M7 lagging untokened read served
+WRONG rd 764 764 part None states 1
+WRONG rd 813 813 part None states 1
+WRONG rd 854 854 part None states 1
+WRONG rd 1012 1012 part None states 1
+WRONG rd 1129 1129 part None states 1
+pg:t src seed 2 BAD log 1150 reads 2481 facts 51334 sig 54 killed 4 {'bw AdmissionRejected': 90, 'bw int': 8, 'rd StaleLookupIds: node_ids of this lookup result cannot be translated: the view was rebuilt since the lookup, or the result came from another store 
+### M8 cursor not asked
+STALE ['build'] v8 lag 10
+STALE ['build'] v9 lag 10
+STALE ['build'] v10 lag 10
+STALE ['build'] v11 lag 10
+Traceback (most recent call last):
+zanzibar.schema.errors.AdmissionRejected: non-existent tuple cannot be removed: user:zz viewer doc:d is not stored
+SABDONE

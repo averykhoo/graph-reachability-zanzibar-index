@@ -1,0 +1,2 @@
+FAIL seed 1000 txn: AssertionError: batch 0 ops=[('add', ('...', 'user', 'c', 'r0', 'org', 'o')), ('add', ('...', 'user', 'b', 'b1', 'folder', 'k')), ('add', ('...', 'user', 'c', 'r0', 'org', 'p')), ('add', ('...', 'user', 'c', 'b0', 'org', 'o')), ('add', ('..
+txn 1000 1030 BAD 1 {'schemas': 1, 'flat': 1, 'batches': 1, 'ops': 38, 'named': 6, 'multi': 3, 'everyone': 6, 'oracle_facts': 624, 'true_facts': 60} cpu 1

@@ -1,0 +1,17 @@
+# fast-proto running note (2026-12-25)
+- worktree wtfastglue (branch wt/fastglue), measuring copies wtfg-base (c1128f0) and wtfg-ref (c1128f0 + patch1), remove both when done
+- READ: plan, 3 reports, mem.py, step3.py, topo.py, patch1.py
+- WROTE docs/evidence/tk349-fastest-glue-2026-12-25/{seam,glue,glueplugin,bench}.py; scratch fast-proto/{rt.sh,b.sh,prof.py}
+- RUN scope fuzz green with SEAM_GUARD (SQL outside the seam refused), reference world = shipped code
+- RUN rows identical to 3a+3b after 8 Jira steps (300i sqlite), new issue 458->51 statements, widest 136->52
+- FOUND: asking "does anyone still hold a direct edge" from the table on a leave read 49,009 rows; reference_count minus the out side answers it with no read
+- RUN fuzz.py (random boolean schemas, oracle): 100..169, 125,490 facts, 0 wrong, 394 row states equal to shipped; Twin second backend 402 batches equal pair for pair, glue unchanged; SEAM_BOUND=1 green (533 early sends)
+- RUN witness.py: 7 rules each red (noclear nocycle nodirty onename send_new send_dead row_stale)
+- running: all.sh -> conf.jsonl 300i.jsonl 1000i.jsonl (PG in pgdir, port 56041, delete at the end)
+- later.sh runs after all.sh: raw.jsonl grow.jsonl fuzz.log two.log t3.log t4.log (ends LATERDONE in fuzz.log)
+- FOUND (RUN, auto_explain): on PostgreSQL the read "what do these 900 objects lead to" seq-scans the whole edge table (3.6M rows, 3 x ~250-650 ms wall); LATERAL one probe an id + SET LOCAL jit=off (SEAM_RAW=1): widest 1000i 929 -> 366 ms, site_join 690 -> 374
+- RUN by reference: upgrade 8 statements, conf upgraded == fresh (27,473 edges); witness_by_reference: 2 sabotages red
+- killed all.sh; later.sh is the chain now
+- RUN rows equal: conf+300i digests same across p/fast/raw and SQLite/PG (same.jsonl); table.py prints the tables; results section of the plan still to write
+- fuzz.log: 0 wrong; 9 of 10 sabotages red (noorder green: only cost); two.log green, nolock red; Twin rerun and t3/t4 still to come
+- DONE: committed 4a2e106; PG stopped and deleted, wtfg-* removed

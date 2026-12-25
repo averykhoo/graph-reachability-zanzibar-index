@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtscale/benchmarks/closure_sets_writes.py", line 264, in <module>
+    if __name__ == '__main__': {'real': real, 'rebuild': rebuild, 'issue': issue, 'checks': checks, 'join': join}[sys.argv[1]](*sys.argv[2:])
+                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtscale/benchmarks/closure_sets_writes.py", line 242, in checks
+    en = K.engine(url if pg else None, 'a'); K.both_forms(en, G.schema_text(world), frozenset(), rows)
+                                             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtscale/benchmarks/closure_sets_check.py", line 205, in both_forms
+    for t in (LITE if en.dialect.name == 'sqlite' else PGT): con.execute(t)
+                                                             ~~~~~~~~~~~^^^
+psycopg2.errors.UndefinedTable: relation "zanzibar_edge" does not exist
+

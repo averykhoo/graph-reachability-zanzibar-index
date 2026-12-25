@@ -1,0 +1,1 @@
+check-merge fcc499b: RUN. bitmap.py = E6 + E7 delta exactly. mix.py (scratchpad/cm) on PG16: 0 wrong of ~15.7k oracle-judged answers, 0 deadlocks; control sabotage 161 wrong. Sabotages a-f red. PG modules 158 + rest green. PASS.

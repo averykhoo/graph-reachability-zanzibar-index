@@ -1,0 +1,18 @@
+== 1 head read before the locks in rebuild | 1 failed, 31 passed in 49.11s
+   opens: []
+   storm: ['BAD 0 w2 bw remove_tuple 99367457/scratchpad/notes/verify-E6/storm.py", line 45, in guard', 'BAD 0 w2 bw add_tuple claude-0/s/625499367457/scratchpad/notes/verify-E6/storm.py", line 45, in guard', 'BAD 0 w2 bw add_tuple aude-0/s/625499367457/scratchpad/notes/verify-E6/storm.py", line 45, in guard', 'BAD 0 w2 bw add_tuple aude-0/s/625499367457/scratchpad/notes/verify-E6/storm.py", line 45, in guard', 'BAD 0 w2 catch_up ent call last):']
+== 2 ensure_cursor takes no lock | 8 failed, 24 passed in 62.38s (0:01:02)
+   opens: ['bad 0', '   1 adopt IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "za', '   1 adopt IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "za', '   1 adopt IntegrityError (psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint "za']
+== 3 graph-index probe before the source lock | 32 passed in 59.08s
+   opens: ['bad 0']
+   storm: ['BAD 0 w1 catch_up last):', 'BAD 1 w2 catch_up  last):', 'judged 920 fails 2']
+== 4 Store open: old order | 9 failed, 23 passed in 41.07s
+   opens: ['bad 0', '   1 adopt OperationalError (psycopg2.errors.DeadlockDetected) deadlock detected DETAIL:  Process 25931 waits ', '   1 adopt OperationalError (psycopg2.errors.DeadlockDetected) deadlock detected DETAIL:  Process 25931 waits ', '   1 adopt OperationalError (psycopg2.errors.DeadlockDetected) deadlock detected DETAIL:  Process 25931 waits ']
+== 5 verify audits a lagging view | 3 failed, 29 passed in 38.35s
+   opens: ['bad 0']
+   storm: ['judged 563 fails 0']
+== 6 verify gives up quietly | 1 failed, 31 passed in 57.22s
+   opens: ['bad 0']
+== 7 rebuild without the view lock | 2 failed, 30 passed in 40.54s
+   opens: ['bad 0']
+   storm: ['BAD 0 b rebuild mp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2351, in _handle_dbapi_exception', 'BAD 0 b build ~~~^', 'BAD 0 w1 catch_up atchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1996, in _exec_single_context', 'BAD 0 w2 catch_up     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^', 'BAD 1 b rebuild tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2351, in _handle_dbapi_exception']

@@ -1,0 +1,12 @@
+fill 6.6
+old 300 edges 61550 {'new issue': 17.7, 'open': 19.5, '-open': 26.9, '+level': 19.9, '-level': 34.8, 'remove issue': 25.0}
+upgrade s 0.03
+new 300 edges 61550 {'new issue': 20.1, 'open': 16.7, '-open': 12.1, '+level': 17.1, '-level': 12.9, 'remove issue': 14.5}
+fill 24.3
+old 1200 edges 245510 {'new issue': 14.7, 'open': 11.5, '-open': 63.0, '+level': 12.0, '-level': 49.7, 'remove issue': 30.8}
+upgrade s 0.12
+new 1200 edges 245510 {'new issue': 14.4, 'open': 11.2, '-open': 7.8, '+level': 12.0, '-level': 10.4, 'remove issue': 11.3}
+fill 91.0
+old 4000 edges 817830 {'new issue': 14.0, 'open': 11.4, '-open': 165.6, '+level': 11.7, '-level': 151.2, 'remove issue': 79.5}
+upgrade s 0.37
+new 4000 edges 817830 {'new issue': 25.7, 'open': 20.9, '-open': 14.7, '+level': 22.2, '-level': 20.8, 'remove issue': 16.5}

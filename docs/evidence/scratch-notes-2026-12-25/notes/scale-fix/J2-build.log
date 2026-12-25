@@ -1,0 +1,17 @@
+  65536/1002060 cpu 31 rss 547 pairs 214,381,539 in 1,307,059 60MB out 324,876 26MB
+  131072/1002060 cpu 57 rss 678 pairs 541,177,519 in 2,645,413 105MB out 659,835 54MB
+  196608/1002060 cpu 84 rss 694 pairs 867,295,256 in 3,984,252 150MB out 1,000,632 85MB
+  262144/1002060 cpu 114 rss 701 pairs 1,124,763,328 in 5,349,115 208MB out 1,356,360 121MB
+  327680/1002060 cpu 142 rss 706 pairs 1,397,230,754 in 6,691,226 237MB out 1,705,610 156MB
+  393216/1002060 cpu 171 rss 783 pairs 1,748,369,488 in 8,087,095 267MB out 2,076,000 195MB
+  458752/1002060 cpu 203 rss 789 pairs 2,118,910,650 in 9,475,259 295MB out 2,450,186 236MB
+  524288/1002060 cpu 239 rss 794 pairs 2,432,265,756 in 10,788,888 333MB out 2,803,582 274MB
+  589824/1002060 cpu 276 rss 799 pairs 2,716,699,264 in 12,105,780 377MB out 3,176,512 318MB
+  655360/1002060 cpu 322 rss 805 pairs 2,990,441,820 in 13,458,220 404MB out 3,553,992 361MB
+  720896/1002060 cpu 355 rss 810 pairs 3,345,598,862 in 14,827,524 427MB out 3,948,916 411MB
+  786432/1002060 cpu 388 rss 821 pairs 3,638,197,797 in 16,209,936 464MB out 4,349,434 459MB
+  851968/1002060 cpu 426 rss 826 pairs 3,934,314,416 in 17,554,566 510MB out 4,744,742 507MB
+  917504/1002060 cpu 483 rss 833 pairs 4,222,363,247 in 19,090,557 551MB out 5,405,001 590MB
+  983040/1002060 cpu 525 rss 838 pairs 4,480,591,089 in 20,351,228 575MB out 5,829,791 649MB
+{"cell": "build", "target": "sqlite", "src": ["jira", "open", "1.0"], "facts": 3077807, "cpu": 702.1, "server_cpu": 0, "wall": 1194, "peak_mb": 852, "start_mb": 64, "builder": {"facts": 3077807, "entities": 1002036, "largest_group": 0}, "pairs": 4527357990, "object_nodes": 20728548, "in_rows": 20728548, "in_bytes": 612651553, "audiences": 186468, "paths_over_1": 6069105, "residues": 2581154, "residue_refs": 9783050, "out_rows": 5966149, "out_bytes": 699158354, "out_pairs": 4527357990, "out_distinct": 2808655, "where_rows": 806179, "nodes": 21055304, "family_rows": 128944, "family_bytes": 12134675, "max_id": 21055338, "first_id": 1, "ids_drawn": 21067247, "rows": {"zanzibar_reach_in": 20728548, "zanzibar_reach_out": 5966149, "zanzibar_residue_ref": 9783050, "zanzibar_residue": 2581154, "zanzibar_reach_where": 806179, "zanzibar_node": 21055304, "zanzibar_index_entity": 1002036, "zanzibar_reach_family": 128944}, "analyze_cpu": 2.0}
+{"cell": "sizes", "file": 4912984064, "zanzibar_node": 991019008, "sqlite_autoindex_zanzibar_node_1": 945233920, "zanzibar_reach_in": 943824896, "zanzibar_reach_out": 853622784, "ix_zanzibar_node_store_id": 248565760, "sqlite_autoindex_zanzibar_residue_ref_1": 191078400, "zanzibar_residue_ref": 178274304, "ix_zanzibar_residue_ref_store_object": 167161856, "zanzibar_residue": 149557248, "sqlite_autoindex_zanzibar_residue_1": 43364352, "ix_zanzibar_residue_object_node_id": 37429248, "zanzibar_reach_where": 31338496, "ix_zanzibar_residue_store_id": 29614080, "zanzibar_index_entity": 28127232}

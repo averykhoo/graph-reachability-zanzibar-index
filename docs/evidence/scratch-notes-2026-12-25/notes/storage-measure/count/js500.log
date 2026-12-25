@@ -1,0 +1,22 @@
+1 0 0 0 cpu s 20 MB
+done {'issues': 500, 'projects': 5, 'schemes': 25, 'levels': 3, 'leveled_issues': 13, 'subtasks': 64, 'users': 1000} tuples 5286 nodes 10828 sets 1574 bases 126 cpu 0 peakMB 22
+0 cpu s 35 MB sets 1574 bases 126 people sets 1095
+0 cpu s 37 MB counted {'nodes': 10892, 'pairs': 1863281, 'people': 1853361, 'stars': 1515, 'usersets': 8405, 'direct': 765112, 'direct_people': 760492, 'gt1': 503}
+0 cpu s 44 MB codec: 50 random blocks byte-identical to closure_blocks_probe.encode
+0 cpu s 44 MB orders
+0 cpu s 46 MB all load {'pairs': 1863217, 'by_object': 0.1274, 'by_subject': 0.2573, 'by_subject_people': 0.2558, 'by_subject_others': 0.5367, 'both': 0.3847, 'gb': 0.001, 'sampled_blocks': (120, 455), 'sampled_subject_blocks': 6}
+0 cpu s 46 MB all bulk {'pairs': 1863217, 'by_object': 0.0723, 'by_subject': 0.1276, 'by_subject_people': 0.1268, 'by_subject_others': 0.2775, 'both': 0.1999, 'gb': 0.0, 'sampled_blocks': (120, 455), 'sampled_subject_blocks': 6}
+0 cpu s 46 MB all random {'pairs': 1863217, 'by_object': 0.3832, 'by_subject': 0.6029, 'by_subject_people': 0.6001, 'by_subject_others': 1.1248, 'both': 0.9861, 'gb': 0.002, 'sampled_blocks': (120, 455), 'sampled_subject_blocks': 6}
+0 cpu s 46 MB all project {'pairs': 1863217, 'by_object': 0.0517, 'by_subject': 0.0948, 'by_subject_people': 0.0946, 'by_subject_others': 0.1477, 'both': 0.1465, 'gb': 0.0, 'sampled_blocks': (120, 455), 'sampled_subject_blocks': 6}
+1 cpu s 46 MB all similar {'pairs': 1863217, 'by_object': 0.0438, 'by_subject': 0.0935, 'by_subject_people': 0.0932, 'by_subject_others': 0.1493, 'both': 0.1373, 'gb': 0.0, 'sampled_blocks': (120, 455), 'sampled_subject_blocks': 6}
+1 cpu s 46 MB no people on leaves load {'pairs': 799795, 'by_object': 0.1402, 'by_subject': 0.2741, 'by_subject_people': 0.2726, 'by_subject_others': 0.5395, 'both': 0.4143, 'gb': 0.0, 'sampled_blocks': (120, 196), 'sampled_subject_blocks': 4}
+1 cpu s 46 MB no people on leaves bulk {'pairs': 799795, 'by_object': 0.1194, 'by_subject': 0.2047, 'by_subject_people': 0.2044, 'by_subject_others': 0.2529, 'both': 0.3241, 'gb': 0.0, 'sampled_blocks': (120, 196), 'sampled_subject_blocks': 4}
+1 cpu s 46 MB no people on leaves random {'pairs': 799795, 'by_object': 0.4529, 'by_subject': 0.5489, 'by_subject_people': 0.5453, 'by_subject_others': 1.177, 'both': 1.0018, 'gb': 0.001, 'sampled_blocks': (120, 196), 'sampled_subject_blocks': 4}
+1 cpu s 46 MB no people on leaves project {'pairs': 799795, 'by_object': 0.0633, 'by_subject': 0.156, 'by_subject_people': 0.156, 'by_subject_others': 0.1584, 'both': 0.2193, 'gb': 0.0, 'sampled_blocks': (120, 196), 'sampled_subject_blocks': 4}
+1 cpu s 46 MB no people on leaves similar {'pairs': 799795, 'by_object': 0.0599, 'by_subject': 0.1525, 'by_subject_people': 0.1525, 'by_subject_others': 0.1584, 'both': 0.2124, 'gb': 0.0, 'sampled_blocks': (120, 196), 'sampled_subject_blocks': 4}
+1 cpu s 46 MB asked only load {'pairs': 196839, 'by_object': 0.1793, 'by_subject': 0.8375, 'by_subject_people': 0.8375, 'by_subject_others': None, 'both': 1.0168, 'gb': 0.0, 'sampled_blocks': (49, 49), 'sampled_subject_blocks': 1}
+1 cpu s 46 MB asked only bulk {'pairs': 196839, 'by_object': 0.1982, 'by_subject': 0.6099, 'by_subject_people': 0.6099, 'by_subject_others': None, 'both': 0.8081, 'gb': 0.0, 'sampled_blocks': (49, 49), 'sampled_subject_blocks': 1}
+1 cpu s 46 MB asked only random {'pairs': 196839, 'by_object': 0.3443, 'by_subject': 1.1068, 'by_subject_people': 1.1068, 'by_subject_others': None, 'both': 1.4511, 'gb': 0.0, 'sampled_blocks': (49, 49), 'sampled_subject_blocks': 1}
+1 cpu s 46 MB asked only project {'pairs': 196839, 'by_object': 0.1005, 'by_subject': 0.4133, 'by_subject_people': 0.4133, 'by_subject_others': None, 'both': 0.5138, 'gb': 0.0, 'sampled_blocks': (49, 49), 'sampled_subject_blocks': 1}
+1 cpu s 46 MB asked only similar {'pairs': 196839, 'by_object': 0.095, 'by_subject': 0.3994, 'by_subject_people': 0.3994, 'by_subject_others': None, 'both': 0.4944, 'gb': 0.0, 'sampled_blocks': (49, 49), 'sampled_subject_blocks': 1}
+1 cpu s 46 MB done

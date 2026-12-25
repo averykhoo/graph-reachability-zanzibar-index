@@ -1,0 +1,4 @@
+guard test_matrix rc=0 20 passed in 54.88s
+guard test_parity_engine rc=0 19 passed in 5.04s
+guard test_lookup_oracle rc=0 59 passed in 298.89s (0:04:58)
+guard test_hypothesis rc=0 42 passed in 302.24s (0:05:02)

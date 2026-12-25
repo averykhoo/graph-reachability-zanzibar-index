@@ -1,0 +1,12 @@
+# scale-proto running note
+- code: wtscale/benchmarks/closure_stream.py (builder), closure_sets.py (form, sink, reads, apply), closure_sets_check.py (campaigns). py.sh runs python there. camp.sh -> camp.log
+- full.sh 'jira open 1.0' J running 06:05 -> J-facts/build/ask.log; ask01b.log = f=0.1 done; campaign camp.sh SIGSTOPped meanwhile (kill -CONT to go on). own PG 56211 up (pg.sh stop)
+- findings: lookup needed family masks + partial index on residues with stars; IN (values) probe goes wrong after ANALYZE -> union all
+- J done: 584 CPU s, 843 MB, 4.88 GB; 3750 checks + 20 lookups equal. next.sh: J-issue.log, then Confluence full -> C-*.log
+- C (confluence full) built: 280 CPU s, 646MB, 1.56GB. q3.sh runs next: team full, PG f=0.1 both, real writes PG 0.0002 -> *.log; then camp.sh + sabotage left
+- 07:20 everything left is queued serially in q7.sh -> *.log, q7.done. real-small-open-tx.log = small real-write replay with a paused transaction open on the server (no dead row reuse: the bad case)
+- replay small: leaving a group logs 45 KB vs 14 KB (3.3x, kill rule 2 on the removal half); new issue logs 4.5x LESS than today
+- q8.sh waits for q7 then J-pg-growth.log, checks.log (today vs sets check cost), q8.done
+- real.log done: only 'person leaves group' breaks 3x (5.3x, 136 KB vs 26 KB), all 5 writes both ways 0.26x of today's log. growth without vacuum f=0.1 200 issues: out +1.4%, in +0.05%
+- sabotage: 10/10 + lock red, unbroken green (edge.log has the 3 rerun). left: PG campaigns, rebuild, C/J full PG, q8, q9; then write README + results section
+- DONE, committed, server stopped, data deleted

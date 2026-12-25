@@ -1,0 +1,2 @@
+1 0 0 0 cpu s 20 MB
+done {'issues': 10000, 'projects': 8, 'schemes': 25, 'levels': 15, 'leveled_issues': 279, 'subtasks': 1138, 'users': 1000} tuples 34298 nodes 205992 sets 9352 bases 297 cpu 1 peakMB 30

@@ -1,0 +1,11 @@
+  65536/632322 cpu 25 rss 310 pairs 12,132,324 in 759,176 12MB out 183,972 6MB
+  131072/632322 cpu 43 rss 323 pairs 22,589,905 in 1,540,269 25MB out 385,876 14MB
+  196608/632322 cpu 61 rss 338 pairs 31,511,629 in 2,327,863 38MB out 595,357 20MB
+  262144/632322 cpu 80 rss 347 pairs 41,839,979 in 3,122,988 50MB out 812,611 29MB
+  327680/632322 cpu 100 rss 353 pairs 50,292,021 in 3,916,500 62MB out 1,026,360 36MB
+  393216/632322 cpu 121 rss 379 pairs 59,053,243 in 4,712,860 75MB out 1,243,995 44MB
+  458752/632322 cpu 142 rss 383 pairs 67,794,127 in 5,507,336 88MB out 1,458,562 51MB
+  524288/632322 cpu 160 rss 385 pairs 77,775,493 in 6,305,990 100MB out 1,674,520 60MB
+  589824/632322 cpu 182 rss 390 pairs 84,390,749 in 7,108,046 114MB out 1,886,540 65MB
+{"cell": "build", "target": "pg", "src": ["confluence", "open", "1.0"], "facts": 3674054, "cpu": 214.9, "server_cpu": 154.4, "wall": 438, "peak_mb": 417, "start_mb": 71, "builder": {"facts": 3674054, "entities": 632301, "largest_group": 0}, "pairs": 87406978, "object_nodes": 7605422, "in_rows": 7605422, "in_bytes": 127251016, "audiences": 105342, "paths_over_1": 344394, "residues": 1833243, "residue_refs": 3665680, "out_rows": 2024811, "out_bytes": 72946489, "out_pairs": 87406978, "out_distinct": 1310452, "direct_over_1": 561, "where_rows": 483101, "nodes": 8287561, "family_rows": 35438, "family_bytes": 5029763, "max_id": 8319993, "first_id": 1, "ids_drawn": 8376006, "rows": {"zanzibar_reach_in": 7605422, "zanzibar_residue_ref": 3665680, "zanzibar_reach_out": 2024811, "zanzibar_residue": 1833243, "zanzibar_reach_where": 483101, "zanzibar_node": 8287561, "zanzibar_index_entity": 632301, "zanzibar_reach_family": 35438}}
+{"cell": "sizes", "zanzibar_node": 1385947136, "zanzibar_reach_in": 834289664, "zanzibar_residue_ref": 435920896, "zanzibar_residue": 295682048, "zanzibar_reach_out": 275562496, "zanzibar_index_entity": 75292672, "zanzibar_reach_where": 64208896, "zanzibar_reach_family": 9854976, "database": 3385360911}

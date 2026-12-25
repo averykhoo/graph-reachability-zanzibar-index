@@ -1,0 +1,1 @@
+['reads', 'bsb', '0', '60'] {'equal': 50, 'refused schema UnsupportedByGraphIndex': 8, 'refused schema DoublyBridgedShapeError': 2} {'oracle': 3000, 'oracle_yes': 369, 'forward': 4623, 'reverse': 4740, 'checks': 24644, 'yes': 1778, 'pairs': 1250, 'dense': 34, 'runs cut': 2, 'stores over one row': 38}

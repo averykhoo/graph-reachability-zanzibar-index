@@ -1,0 +1,1 @@
+['writes', 'rand', '300', '320'] {'refused schema UnsupportedByGraphIndex': 3, 'equal': 17} {'writes': 1020, 'rolled_back': 121, 'changed': 2492, 'object chunks': 4, 'subject chunks': 3, 'checks': 5926, 'yes': 249}

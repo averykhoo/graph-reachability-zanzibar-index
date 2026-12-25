@@ -1,0 +1,62 @@
+F
+=================================== FAILURES ===================================
+______________________ test_matrix_4way_union_wildcard[0] ______________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7fb79af5e2a0>
+seed = 0
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_union_wildcard(load_fga_schema, seed):
+        schema = load_fga_schema('wildcards.fga')
+        graph = GraphBackend(schema, OBJECT_WC)
+        connected = ConnectedBackend(schema, OBJECT_WC)
+        set_py = SetBackend(schema, OBJECT_WC, PySets)
+        set_backends = [set_py] + ([SetBackend(schema, OBJECT_WC, RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+        bitmaps = [BitmapBackend(schema, OBJECT_WC, ops) for ops in ALL_SETOPS]
+        mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
+    
+        pool = _candidate_raw_tuples()
+        grid = _query_grid()
+        rng = random.Random(seed)
+        present, history = set(), []
+    
+        for _ in range(14):
+            if not present or rng.random() < 0.6:
+                cands = [r for r in pool if r not in present]
+                op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
+            else:
+                op, raw = 'remove', rng.choice(sorted(present))
+    
+            accepted = mb.apply(raw, op)
+            if accepted:
+                (present.add if op == 'add' else present.discard)(raw)
+                history.append((op, raw))
+    
+            oracle.bind(present)
+            all_backends = [graph, connected, oracle] + set_backends
+            asked = [(b.name, b.ask(grid)) for b in bitmaps]
+            for q in grid:
+                answers = {b.name: b.check(q) for b in all_backends}
+                answers.update((name, got[q]) for name, got in asked)
+                if len(set(answers.values())) != 1:
+>                   pytest.fail(f'check disagreement seed={seed} q={q}: {answers}\n'
+                                + '\n'.join(f'  {o} {r}' for o, r in history))
+E                   Failed: check disagreement seed=0 q=('...', 'user', 'u1', 'viewer', 'folder', 'f1'): {'graph': False, 'connected': False, 'oracle': False, 'set:py': False, 'set:roaring': False, 'bitmap:py': True, 'bitmap:roaring': True}
+E                     add ('...', 'user', 'u1', 'viewer', 'document', 'd2')
+E                     remove ('...', 'user', 'u1', 'viewer', 'document', 'd2')
+E                     add ('...', 'user', 'u2', 'member', 'group', 'g1')
+E                     add ('member', 'group', 'g1', 'viewer', 'folder', '*')
+E                     add ('...', 'user', '*', 'viewer', 'document', 'd1')
+E                     remove ('...', 'user', 'u2', 'member', 'group', 'g1')
+E                     add ('...', 'user', 'u2', 'viewer', 'folder', 'f2')
+E                     add ('...', 'user', 'u2', 'viewer', 'document', 'd1')
+E                     add ('...', 'user', 'u1', 'viewer', 'folder', 'f1')
+E                     remove ('...', 'user', 'u2', 'viewer', 'document', 'd1')
+E                     remove ('...', 'user', 'u1', 'viewer', 'folder', 'f1')
+
+tests/test_matrix.py:285: Failed
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_union_wildcard[0] - Failed: che...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 3 deselected in 1.35s

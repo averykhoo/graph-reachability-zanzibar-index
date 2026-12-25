@@ -1,0 +1,72 @@
+.........F
+=================================== FAILURES ===================================
+__________________________ test_metamorphic_pairs[0] ___________________________
+
+pair = 0
+
+    @pytest.mark.parametrize('pair', range(len(METAMORPHIC_PAIRS)))
+>   @given(ops=st.lists(st.sampled_from(_PAIR_POOL), min_size=1, max_size=8, unique=True))
+                   ^^^^^^^
+
+tests/test_hypothesis.py:1116: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_hypothesis.py:1122: in test_metamorphic_pairs
+    a, b = left.add_tuple(*raw), right.add_tuple(*raw)
+           ^^^^^^^^^^^^^^^^^^^^
+tests/parity.py:283: in add_tuple
+    return self._apply(tuple(raw), 'add')
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/parity.py:363: in _apply
+    self._assert_grid_parity(context=f'{op} {raw}', last=raw)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.parity.ParityEngine object at 0x7f41fd429e10>
+context = "add ('...', 'user', 'u2', 'b', 'doc', 'd1')"
+last = ('...', 'user', 'u2', 'b', 'doc', 'd1')
+
+    def _assert_grid_parity(self, context: str, last: RawTuple | None = None) -> None:
+        oracle = self._oracle()
+        grid = self._grid(last)
+        # A zero-length grid makes every assertion below unreachable and this
+        # method a no-op that reports success -- see the anti-vacuity note in
+        # `_grid`. Fail instead of passing silently.
+        assert grid, (f'parity grid is EMPTY after {context}: nothing was '
+                      f'compared, so this check passed vacuously')
+        declared = [q for q in grid if not self._undeclared(q)]
+        batch = dict(zip(declared, self.bitmap.check_many(declared), strict=True)) \
+            if declared else {}
+        single = {q for q in declared if q == last or self._bitmap_rng.random() < 0.1}
+        for q in grid:
+            expected = oracle.check(*q)
+            # TK185 step 4 (DEC-16, owner 2026-11-01): a read naming an undeclared relation
+            # (the BL-2 leaf targets `viewer.0`, the `.zz-junk` control) is REFUSED by the set
+            # engine. The cell stays in the grid: the graph index is lenient and must still
+            # answer as the oracle does (the BL-2 fence), and every strict side must refuse it.
+            undeclared = self._undeclared(q)
+            if undeclared:
+                self._assert_refused(q, context)
+            for b in self.stateful:
+                if undeclared and b is not self.graph:
+                    continue
+                if b is self.bitmap:
+>                   assert batch[q] == expected, (
+                           ^^^^^^^^^^^^^^^^^^^^
+                        f'check parity broken after {context}: q={q} '
+                        f'{b.name} check_many={batch[q]} oracle={expected}')
+E                   AssertionError: check parity broken after add ('...', 'user', 'u2', 'b', 'doc', 'd1'): q=('...', 'user', 'u2', 'b', 'doc', 'd1') bitmap:roaring check_many=False oracle=True
+E                   Failing test case: test_metamorphic_pairs(
+E                       pair=0,
+E                       ops=[('...', 'user', '*', 'a', 'doc', 'd1'),
+E                        ('...', 'user', '*', 'a', 'doc', 'd2'),
+E                        ('...', 'user', 'u1', 'a', 'doc', 'd1'),
+E                        ('...', 'user', 'u1', 'a', 'doc', 'd2'),
+E                        ('...', 'user', 'u1', 'b', 'doc', 'd1'),
+E                        ('...', 'user', 'u1', 'b', 'doc', 'd2'),
+E                        ('...', 'user', 'u2', 'b', 'doc', 'd1')],
+E                   )
+
+tests/parity.py:585: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_hypothesis.py::test_metamorphic_pairs[0] - AssertionError: ...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 9 passed in 85.56s (0:01:25)

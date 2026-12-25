@@ -1,0 +1,7 @@
+fanout, limit 1000, 500 x 500: shipped ClosureFanoutExceeded 9 6.5
+fanout, limit 1000, 500 x 500: prototype ClosureFanoutExceeded 5 3.1
+fanout, limit 1000, 500 x 500: no count first accepted 190 4781.1
+fanout, limit 1000, 2000 x 2000: shipped ClosureFanoutExceeded 9 5.7
+fanout, limit 1000, 2000 x 2000: prototype ClosureFanoutExceeded 5 2.5
+fanout, limit 1000, 8000 x 8000: shipped ClosureFanoutExceeded 9 6.1
+fanout, limit 1000, 8000 x 8000: prototype ClosureFanoutExceeded 5 4.6

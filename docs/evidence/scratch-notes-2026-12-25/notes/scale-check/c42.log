@@ -1,0 +1,1 @@
+OUT/IN bits 4 2 bad 0 {'pairs': 8898, 'over1': 731, 'built': 159, 'residues': 504, 'writes': 3759, 'changed': 10950, 'rollback': 320, 'undo_ok': 320, 'compared': 952, 'facts_end': 3219, 'checks': 45689, 'yes': 3490, 'lookups': 11935, 'uset': 10230, 'chunks_out': 11, 'chunks_in': 45, 'refused SchemaError': 41, 'rej': 4} cpu 205

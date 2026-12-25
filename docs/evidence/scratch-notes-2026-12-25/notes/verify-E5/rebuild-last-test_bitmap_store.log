@@ -1,0 +1,104 @@
+......F
+=================================== FAILURES ===================================
+_________________ test_every_answer_is_the_oracles[groups-py] __________________
+
+db = Engine(sqlite:////tmp/pytest-of-root/pytest-1959/test_every_answer_is_the_oracl6/e4.db)
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f0f9f203e20>
+ops = SetOps('py'), name = 'groups'
+
+    @pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
+    @pytest.mark.parametrize('name', ['wildcards', 'boolean', 'owc_star_ttu', 'groups'])
+    def test_every_answer_is_the_oracles(db, load_fga_schema, ops, name):
+        """Every surface over the full grid after every op, and the same accept or refuse as
+        ``SetEngine``; written through one instance and read through another. Each world starts with
+        what a random walk of this length seldom finds, then walks."""
+        if name == 'groups':
+            pool = [('...', 'user', u, 'member', 'group', g) for u in 'uv' for g in 'gh']
+            pool += [('member', 'group', g, r, 'doc', d) for g in 'gh' for r in ('viewer', 'blocked')
+                     for d in 'de'] + [('member', 'group', 'g', 'member', 'group', 'h'),
+                                       ('member', 'group', 'h', 'member', 'group', 'g')]
+            schema, owc = SCHEMA, frozenset()
+        else:
+            schema, owc, pool = _scenarios(load_fga_schema)[name]
+        first, refused = {
+            'wildcards': ([('member', 'group', '*', 'viewer', 'document', 'd1')],
+                          ('...', 'user', '*', 'member', 'group', 'g1')),
+            # a star with an exclusion
+            'boolean': ([('...', 'user', '*', 'public', 'doc', 'd1'),
+                         ('...', 'user', 'u1', 'blocked', 'doc', 'd1')],
+                        ('...', 'user', 'u1', 'viewer', 'doc', 'd1')),
+            'owc_star_ttu': ([('...', 'user', 'u1', 'viewer', 'folder', '*')],
+                             ('...', 'user', 'u1', 'parent', 'doc', '*')),
+            'groups': ([('member', 'group', 'g', 'member', 'group', 'h')],      # a cycle
+                       ('member', 'group', 'h', 'member', 'group', 'g'))}[name]
+        rng = random.Random(name)
+        w = _StoreWorld(db, schema, owc, ops, pool)
+        try:
+            accepted = 0
+            for raw in first:
+                assert w.apply('add', raw) == ('ok', True)
+            assert w.apply('add', refused)[0] == 'raise'
+            excluded = w.bm.eng.lookup_reverse('viewer', 'doc', 'd1') if name == 'boolean' else None
+            assert excluded is None or w.bm.eng.excluded_keys(excluded) == {('user', 'u1', '...')}
+            for _ in range(6):
+                absent = [r for r in sorted(pool) if r not in w.present]
+                if absent and (not w.present or rng.random() < 0.7):
+                    accepted += w.apply('add', rng.choice(absent))[0] == 'ok'
+                else:
+                    w.apply('remove', rng.choice(sorted(w.present)))
+            some = rng.choice(sorted(w.present))
+            assert w.apply('add', some) == ('ok', False)
+            w.apply('remove', some)
+            assert w.apply('remove', some)[0] == 'raise'
+            w.bm.writer.rebuild()
+>           w.assert_state('after a rebuild')
+
+tests/test_bitmap_store.py:283: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_bitmap_store._StoreWorld object at 0x7f0f9f2cfac0>
+ctx = 'after a rebuild'
+
+    def assert_state(self, ctx):
+        oracle = self.oracle()
+        memo: dict = {}
+    
+        def oc(*q):
+            if q not in memo:
+                memo[q] = oracle.check(*q)
+            return memo[q]
+    
+        where = f'[{self.ops.name}] {ctx}\n{self._hist()}'
+        # --- check over the full grid, one call at a time on a third of it, another at each op
+        turn = len(self.history)
+        for (sp, st_, sn) in self.subjects:
+            for (rel, ot, on) in self.objects:
+                q = (sp, st_, sn, rel, ot, on)
+                turn += 1
+                s = _outcome(self.set.eng.check, *q)
+                if s[0] == 'ok' and turn % 3:           # ``check_many`` asks these, below
+                    assert s[1] == oc(*q), f'check{q} set={s[1]} ORACLE={oc(*q)} {where}'
+                    continue
+                b = _outcome(self.bm.eng.check, *q)
+>               assert s == b, f'check{q} set={s} bitmap={b} {where}'
+E               AssertionError: check('member', 'group', 'h', 'blocked', 'doc', 'e') set=('ok', True) bitmap=('ok', False) [py] after a rebuild
+E                   add ('member', 'group', 'g', 'member', 'group', 'h')
+E                   remove ('member', 'group', 'g', 'member', 'group', 'h')
+E                   add ('...', 'user', 'v', 'member', 'group', 'h')
+E                   add ('member', 'group', 'g', 'blocked', 'doc', 'e')
+E                   add ('member', 'group', 'h', 'blocked', 'doc', 'e')
+E                   remove ('...', 'user', 'v', 'member', 'group', 'h')
+E                   add ('member', 'group', 'h', 'viewer', 'doc', 'd')
+E                   add ('member', 'group', 'h', 'viewer', 'doc', 'd')
+E                   remove ('member', 'group', 'h', 'viewer', 'doc', 'd')
+E               assert ('ok', True) == ('ok', False)
+E                 
+E                 At index 1 diff: True != False
+E                 Use -v to get more diff
+
+tests/test_bitmap_engine_parity.py:243: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_bitmap_store.py::test_every_answer_is_the_oracles[groups-py]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 6 passed in 70.26s (0:01:10)
+FIRED {'rebuilds': 14, 'groups': 39, 'multi': 1}

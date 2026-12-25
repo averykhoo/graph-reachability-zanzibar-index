@@ -1,0 +1,1 @@
+TRI 200 222 BAD 0 {'schemas': 13, 'leaf:closure': 108, 'leaf:derived-userset': 19, 'leaf:derived-computed': 38, 'leaf:derived-ttu': 33, 'batch_ok': 74, 'oracle_facts': 28794, 'true_facts': 4461, 'twin_answers': 19260, 'rows': 8714, 'residue_rows': 344, 'outbox': 1737, 'flags': 449, 'named_flags': 211, 'audits': 13, 'batch_ref': 4, 'refused_schema': 8} cpu 82

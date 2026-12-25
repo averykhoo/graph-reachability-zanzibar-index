@@ -1,0 +1,15 @@
+{"world": "conf", "db": "sqlite", "statements": 8, "client_cpu": 0.01, "edges_dropped": 3003, "leaf_nodes_dropped": 133, "other_nodes_dropped": 2}
+{"world": "conf", "ask": "who has can_add_restrictions", "members": 0, "statements": [940, 254, 235], "ms": [304.2, 116.8, 107.2], "answers": "equal"}
+{"world": "conf", "ask": "who has can_edit", "members": 301, "statements": [874, 252, 233], "ms": [281.5, 108.5, 133.9], "answers": "equal"}
+{"world": "conf", "ask": "who has can_manage_restrictions", "members": 4, "statements": [2253, 491, 449], "ms": [715.7, 175.1, 145.9], "answers": "equal"}
+{"world": "conf", "ask": "who has can_remove_restrictions", "members": 3, "statements": [1242, 312, 285], "ms": [299.2, 110.5, 103.6], "answers": "equal"}
+{"world": "conf", "ask": "who has can_view", "members": 304, "statements": [747, 214, 199], "ms": [178.9, 69.1, 65.1], "answers": "equal"}
+{"world": "conf", "ask": "all of u5", "members": 251, "statements": [8, 8, 8], "ms": [5.5, 5.5, 4.5], "answers": "equal"}
+{"world": "conf", "ask": "all of u114", "members": 250, "statements": [8, 8, 8], "ms": [5.5, 5.5, 4.6], "answers": "equal"}
+{"world": "conf", "ask": "sum", "versions": ["as shipped", "parents once", "by reference, once"], "statements": [6072, 1539, 1417], "ms": [1791, 591, 565]}
+{"world": "300i", "db": "sqlite", "statements": 8, "client_cpu": 1.81, "edges_dropped": 649083, "leaf_nodes_dropped": 3893, "other_nodes_dropped": 6}
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtfastglue/docs/evidence/tk349-fastest-glue-2026-12-25/lookups.py", line 16, in <module>
+    kinds = sorted({a for a, _ in rules.compiled.plans if t in a}); t = kinds[0]; name = 'P5' if world == 'conf' else sorted(x for x, in s.execute(text('select distinct name from zanzibar_node where type=:t'), dict(t=t)) if x != '*')[7]
+                                                                        ~~~~~^^^
+IndexError: list index out of range

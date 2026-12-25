@@ -1,0 +1,8 @@
+narrow_join do after stmts 1791 low 0.768 median of medians 0.99 n 4
+narrow_join do before stmts 2511 low 0.996 median of medians 1.252 n 4
+narrow_join undo after stmts 1789 low 0.752 median of medians 0.978 n 4
+narrow_join undo before stmts 2149 low 0.864 median of medians 1.034 n 4
+one_assignee do after stmts 142 low 0.056 median of medians 0.086 n 4
+one_assignee do before stmts 166 low 0.063 median of medians 0.085 n 4
+one_assignee undo after stmts 130 low 0.051 median of medians 0.082 n 4
+one_assignee undo before stmts 142 low 0.053 median of medians 0.073 n 4

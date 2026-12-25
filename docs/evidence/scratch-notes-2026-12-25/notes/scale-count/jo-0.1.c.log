@@ -1,0 +1,6 @@
+1 0 0 0 cpu s 20 MB
+100003 646297 25598 3 cpu s 49 MB
+200002 1323673 45560 7 cpu s 65 MB
+300000 2001756 64292 10 cpu s 80 MB
+300002 2001772 64292 10 cpu s 80 MB
+done {'issues': 100000, 'projects': 80, 'schemes': 25, 'levels': 47, 'leveled_issues': 3027, 'subtasks': 11980, 'users': 1000} tuples 311487 nodes 2079417 sets 66308 bases 1398 cpu 11 peakMB 102

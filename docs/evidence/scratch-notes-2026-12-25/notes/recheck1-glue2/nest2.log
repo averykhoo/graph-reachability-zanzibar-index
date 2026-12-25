@@ -1,0 +1,3 @@
+FLAGS seed 6227 batch 4 [(('doc', 'r1', 'y', True, False), ('doc', 'r1', 'y', True, True)), (('doc', 'r2', 'y', True, False), ('doc', 'r2', 'y', True, True)), (('doc', 'r1', 'y', True, True), ('doc', 'r1', 'y', True, False))]
+TRI 6220 6460 BAD 0 {'schemas': 240, 'leaf:closure': 1700, 'leaf:derived-computed': 975, 'leaf:derived-ttu': 240, 'leaf:derived-userset': 372, 'batch_ref': 364, 'oracle_facts': 836352, 'true_facts': 41512, 'twin_answers': 559872, 'rows': 62146, 'residue_rows': 3981, 'outbox': 16300, 'flags': 5155, 'named_flags': 4121, 'batch_ok': 1796, 'audits': 240, 'flag_batches_differ': 1} 
+PREMISES {'named': 4121, 'named>1': 1211, 'gone_userset': 255, 'gone_bare': 373, 'gone_userset_dead': 0, 'gone_dead': 1, 'member': 21175, 'member_many_starred': 0}

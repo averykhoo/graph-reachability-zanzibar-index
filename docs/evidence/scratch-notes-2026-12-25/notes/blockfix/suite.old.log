@@ -1,0 +1,6 @@
+........................................................................ [ 66%]
+.....................................                                    [100%]
+109 passed in 208.50s (0:03:28)
+
+GLUE {'calls': 4349, 'ex': 42359, 'peak_pending': 5, 'peak_read': 25, 'send': 4419, 'new': 3285, 'chg': 147, 'dead': 684, 'evaluations': 1805, 'keys': 1812, 'across': 744, 'everyone': 773, 'early': 122, 'down': 11, 'solves': 131, 'solve_rounds': 160, 'solve_keys': 141, 'cycles': 38, 'wide': 10}
+rc 0

@@ -1,0 +1,17 @@
+0 neg pooled | 1 failed, 85 passed in 54.93s | test_a_set_leaves_what_one_subject_at_a_time_leaves[one of two open folders blocks a person]
+1 stars and neg paired wrongly: any stars, not excluded by all | 86 passed in 53.78s | 
+2 barrier off | 4 failed, 82 passed in 54.17s | test_reg14_cheap_path_self_heals_a_missing_userset_node ; test_reg14_the_barrier_alone_stops_the_escalation[True] ; test_a_node_that_dies_mid_round_leaves_no_dead_id[True] ; test_a_new_person_does_not_inherit_the_dead_exclusion
+3 barrier for bare only | 2 failed, 84 passed in 52.00s | test_reg14_cheap_path_self_heals_a_missing_userset_node ; test_reg14_the_barrier_alone_stops_the_escalation[True]
+4 barrier for usersets only | 2 failed, 84 passed in 53.50s | test_a_node_that_dies_mid_round_leaves_no_dead_id[True] ; test_a_new_person_does_not_inherit_the_dead_exclusion
+5 barrier looks at neg only | 2 failed, 84 passed in 61.97s (0:01:01) | test_reg14_cheap_path_self_heals_a_missing_userset_node ; test_reg14_the_barrier_alone_stops_the_escalation[True]
+6 remember nodes off | 1 failed, 85 passed in 58.84s | test_the_writes_do_not_look_up_people_the_set_has_read
+7 limit 10**6 | 1 failed, 85 passed in 63.99s (0:01:03) | test_the_shipped_limit_fits_the_oldest_sqlite
+8 limit 1100 | 1 failed, 85 passed in 70.41s (0:01:10) | test_the_shipped_limit_fits_the_oldest_sqlite
+9 compiler TTU-target refusal off | 1 failed, 85 passed in 62.32s (0:01:02) | test_no_operand_can_hold_for_every_object
+10 compiler derived refusal off | 1 failed, 85 passed in 74.78s (0:01:14) | test_no_operand_can_hold_for_every_object
+11 own edge holders not listed | 8 failed, 78 passed in 51.50s | test_a_set_leaves_what_one_subject_at_a_time_leaves[a parent tuple is removed] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[a parent goes and a person changes] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[a stored grant is removed] ; test_random_batches_leave_what_one_subject_at_a_time_leaves[general-seeds0-140-20]
+12 operand residue ids not listed | 19 failed, 67 passed in 45.76s | test_a_set_leaves_what_one_subject_at_a_time_leaves[a group member leaves] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[the group itself leaves] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[an empty group leaves] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[one of everyone is blocked]
+13 star nodes not read for names | 21 failed, 65 passed in 47.04s | test_a_set_leaves_what_one_subject_at_a_time_leaves[one of everyone is blocked] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[two of everyone are blocked] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[one of everyone is unblocked] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[everyone is withdrawn]
+14 userset found in operand edges | 86 passed in 70.19s (0:01:10) | 
+15 covered person keeps the edge | 6 failed, 80 passed in 43.37s | test_a_set_leaves_what_one_subject_at_a_time_leaves[one of everyone is unblocked] ; test_a_set_leaves_what_one_subject_at_a_time_leaves[one of two open folders blocks a person] ; test_random_batches_leave_what_one_subject_at_a_time_leaves[general-seeds0-140-20] ; test_random_batches_leave_what_one_subject_at_a_time_leaves[recursive-seeds1-35-3]
+16 residues: only first chunk | 1 failed, 85 passed in 86.89s (0:01:26) | test_no_statement_takes_more_ids_than_the_limit

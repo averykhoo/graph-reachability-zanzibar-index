@@ -1,0 +1,9 @@
+{'worlds': 70, 'lookups': 62720, 'oracle': 8400, 'bad': 0, 'silent': 0, 'owc': 8, 'ucw': 61, 'ref': 5, 'exc': 28, 'impl': 0, 'ok': 415} 252
+{'worlds': 70, 'lookups': 62720, 'oracle': 8400, 'bad': 0, 'silent': 0, 'owc': 8, 'ucw': 61, 'ref': 5, 'exc': 28, 'impl': 0, 'ok': 415} 497
+SAME2
+{'worlds': 25, 'lookups': 22400, 'oracle': 3000, 'bad': 0, 'silent': 0, 'owc': 4, 'ucw': 24, 'ref': 0, 'exc': 20, 'impl': 0, 'ok': 150} 178
+{'worlds': 25, 'lookups': 22400, 'oracle': 3000, 'bad': 0, 'silent': 0, 'owc': 4, 'ucw': 24, 'ref': 0, 'exc': 20, 'impl': 0, 'ok': 150} 242
+SAME3
+  22400 n3.txt
+  22400 b3.txt
+  44800 total

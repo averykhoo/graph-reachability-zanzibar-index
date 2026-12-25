@@ -1,0 +1,19 @@
+tri rc=0
+recount rc=0
+big rc=0
+nest rc=0
+sab rc=0
+A rc=0 75 passed in 34.10s
+H0 rc=0 42 passed in 134.33s (0:02:14)
+H1 rc=0 42 passed in 98.76s (0:01:38)
+H2 rc=0 42 passed in 108.39s (0:01:48)
+C rc=0 79 passed in 3.05s
+B rc=0 62 passed in 3.89s
+conf1 rc=0 843 passed in 523.40s (0:08:43)
+conf2 rc=0 176 passed in 187.07s (0:03:07)
+conf3 rc=0 272 passed in 89.85s (0:01:29)
+done
+bigpg rc=0
+tripg rc=0
+pgleg rc=0 987 passed, 4 skipped in 2025.34s (0:33:45)
+pgstopped

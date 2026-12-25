@@ -1,0 +1,1 @@
+TRI 5200 5220 BAD 0 {'schemas': 20, 'leaf:closure': 150, 'leaf:derived-userset': 31, 'leaf:derived-computed': 58, 'leaf:derived-ttu': 56, 'batch_ref': 3, 'oracle_facts': 43884, 'true_facts': 7440, 'twin_answers': 29364, 'rows': 14465, 'residue_rows': 590, 'outbox': 2871, 'flags': 806, 'named_flags': 449, 'batch_ok': 117, 'audits': 20} cpu 144

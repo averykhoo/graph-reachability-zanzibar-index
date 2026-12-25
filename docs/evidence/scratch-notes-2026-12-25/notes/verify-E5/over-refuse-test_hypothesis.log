@@ -1,0 +1,88 @@
+............F
+=================================== FAILURES ===================================
+__________________ test_add_then_remove_restores_row_multiset __________________
+  + Exception Group Traceback (most recent call last):
+  |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1216, in test_add_then_remove_restores_row_multiset
+  |     def test_add_then_remove_restores_row_multiset(ast, data):
+  |                    ^^^
+  | ExceptionGroup: Hypothesis found 2 distinct failures. (2 sub-exceptions)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1239, in test_add_then_remove_restores_row_multiset
+    |     _assert_bitmap_add_then_remove(ast, base, applied, extra, True)
+    |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1203, in _assert_bitmap_add_then_remove
+    |     side = _bitmap_after(unparse_schema_ast(ast), base, set(base) - set(applied))
+    |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1175, in _bitmap_after
+    |     assert {raw for raw in writes if not side.apply(raw, 'add')} == set(refused)
+    | AssertionError: assert {('r0', 'doc'... 'doc', 'd1')} == set()
+    |   
+    |   Extra items in the left set:
+    |   ('r0', 'doc', 'd1', 'r2', 'doc', 'd1')
+    |   Use -v to get more diff
+    | Failing test case: test_add_then_remove_restores_row_multiset(
+    |     ast={('doc',
+    |       'parent'): Direct(restrictions=(Restriction(type='doc',
+    |         predicate='...',
+    |         wildcard=False),)),
+    |      ('doc',
+    |       'r0'): Direct(restrictions=(Restriction(type='user',
+    |         predicate='...',
+    |         wildcard=False),)),
+    |      ('doc',
+    |       'r1'): Direct(restrictions=(Restriction(type='user',
+    |         predicate='...',
+    |         wildcard=False),)),
+    |      ('doc',
+    |       'r2'): Intersection(children=(Direct(restrictions=(Restriction(type='doc',
+    |           predicate='r0',
+    |           wildcard=False),)),
+    |        Direct(restrictions=(Restriction(type='user',
+    |           predicate='...',
+    |           wildcard=False),)))),
+    |      ('doc', 'r3'): Exclusion(base=Computed(relation='r2'),
+    |       subtract=TTU(target_rel='r2', tupleset_rel='parent')),
+    |      ('doc', 'r4'): TTU(target_rel='r3', tupleset_rel='parent')},
+    |     data=data(...),
+    | )
+    | Draw 1: [('...', 'doc', 'd1', 'parent', 'doc', 'd1'),
+    |  ('r0', 'doc', 'd1', 'r2', 'doc', 'd1')]
+    | Draw 2: ('...', 'doc', 'd1', 'parent', 'doc', 'd2')
+    +---------------- 2 ----------------
+    | Traceback (most recent call last):
+    |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1239, in test_add_then_remove_restores_row_multiset
+    |     _assert_bitmap_add_then_remove(ast, base, applied, extra, True)
+    |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/tmp/claude-0/s/625499367457/scratchpad/vE5/tests/test_hypothesis.py", line 1206, in _assert_bitmap_add_then_remove
+    |     assert side.apply(extra, 'add') is accepted
+    | AssertionError: assert False is True
+    |  +  where False = apply(('r0', 'doc', 'd1', 'r1', 'doc', 'd1'), 'add')
+    |  +    where apply = <tests.parity._BitmapSide object at 0x7fb3e25fd5c0>.apply
+    | Failing test case: test_add_then_remove_restores_row_multiset(
+    |     ast={('doc',
+    |       'parent'): Direct(restrictions=(Restriction(type='doc',
+    |         predicate='...',
+    |         wildcard=False),)),
+    |      ('doc',
+    |       'r0'): Direct(restrictions=(Restriction(type='user',
+    |         predicate='...',
+    |         wildcard=False),)),
+    |      ('doc',
+    |       'r1'): Intersection(children=(Direct(restrictions=(Restriction(type='user',
+    |           predicate='...',
+    |           wildcard=False),)),
+    |        Direct(restrictions=(Restriction(type='doc',
+    |           predicate='r0',
+    |           wildcard=False),)))),
+    |      ('doc', 'r2'): Exclusion(base=Computed(relation='r1'),
+    |       subtract=TTU(target_rel='r1', tupleset_rel='parent')),
+    |      ('doc', 'r3'): TTU(target_rel='r2', tupleset_rel='parent')},
+    |     data=data(...),
+    | )
+    | Draw 1: [('...', 'doc', 'd1', 'parent', 'doc', 'd1')]
+    | Draw 2: ('r0', 'doc', 'd1', 'r1', 'doc', 'd1')
+    +------------------------------------
+=========================== short test summary info ============================
+FAILED tests/test_hypothesis.py::test_add_then_remove_restores_row_multiset
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 12 passed in 68.36s (0:01:08)

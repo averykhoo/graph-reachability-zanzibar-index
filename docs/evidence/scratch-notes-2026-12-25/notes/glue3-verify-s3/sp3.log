@@ -1,0 +1,40 @@
+CODE glue3v postgresql+psycopg2 paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') IntegrityError update or delete on table "zanzibar_node" violates foreign key constraint "zanzibar_edge_subject_id_fkey" on table "zanzibar_edge" DETAIL:  Key (id)=(1) is stil | stale ALLOW [] | wrong deny []
+CODE glue3v-base postgresql+psycopg2 paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE glue3v sqlite paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny [('...', 'user', 'a', 'member', 'group', 'z')]
+CODE glue3v-base sqlite paranoia off
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE glue3v postgresql+psycopg2 paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') IntegrityError update or delete on table "zanzibar_node" violates foreign key constraint "zanzibar_edge_subject_id_fkey" on table "zanzibar_edge" DETAIL:  Key (id)=(1) is stil | stale ALLOW [] | wrong deny []
+CODE glue3v-base postgresql+psycopg2 paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []
+CODE glue3v sqlite paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny [('...', 'user', 'a', 'member', 'group', 'z')]
+CODE glue3v-base sqlite paranoia residue
+refused ClosureFanoutExceeded
+('a', 'viewer', 'folder', 'g') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'h') ok | stale ALLOW [] | wrong deny []
+('a', 'viewer', 'folder', 'f') ok | stale ALLOW [] | wrong deny []

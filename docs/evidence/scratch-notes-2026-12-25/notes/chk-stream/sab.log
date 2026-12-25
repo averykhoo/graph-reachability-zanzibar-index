@@ -1,0 +1,11 @@
+A stratum order reversed (order bug itself, other way) -> GREEN 197 passed, 25 deselected in 289.42s (0:04:49)
+B cycle: reader told only if not first -> RED FAILED tests/test_tk28_streaming_build.py::test_random_worlds[0-mixed parents] | 1 failed, 5 passed, 25 deselected in 6.19s
+C ALL bridge omitted when no tuple names relation -> RED FAILED tests/test_tk28_streaming_build.py::test_random_worlds[0-crossed] - za... | 1 failed, 6 passed, 25 deselected in 7.28s
+D add_planes: disjoint shortcut wrong for longer y -> RED FAILED tests/test_tk28_streaming_build.py::test_random_worlds[1-star bridges] | 1 failed, 8 passed, 25 deselected in 6.43s
+E path bound off by a power -> RED FAILED tests/test_tk111_path_count_bound.py::test_both_build_index_constructors_apply_the_same_bound[7-True-True] | 1 failed, 158 passed, 25 deselected in 256.05s (0:04:16)
+F no note to guard -> RED FAILED tests/test_tk28_streaming_build.py::test_the_paranoia_guard_hears_of_a_build[full] | 1 failed, 132 passed, 25 deselected in 147.84s (0:02:27)
+G snapshot marker missing -> RED FAILED tests/test_bulk_build.py::test_bulk_build_identical_to_incremental[wildcards] | 1 failed, 139 passed, 25 deselected in 189.94s (0:03:09)
+H spread cache keyed by len -> GREEN 197 passed, 25 deselected in 158.18s (0:02:38)
+I references of derived edges flushed late: lose clear -> GREEN 197 passed, 25 deselected in 183.85s (0:03:03)
+J undeclared object star admitted -> RED FAILED tests/test_tk28_streaming_build.py::test_refusals_are_those_of_the_other_builder | 1 failed, 134 passed, 25 deselected in 151.15s (0:02:31)
+K ids ignore sqlite_sequence -> RED FAILED tests/test_tk28_streaming_build.py::test_an_id_is_never_given_to_a_second_name | 1 failed, 123 passed, 25 deselected in 172.93s (0:02:52)

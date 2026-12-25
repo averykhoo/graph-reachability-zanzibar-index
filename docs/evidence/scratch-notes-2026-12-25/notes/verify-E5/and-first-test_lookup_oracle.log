@@ -1,0 +1,204 @@
+..F
+=================================== FAILURES ===================================
+______________________ test_lookup_oracle_gate_boolean[0] ______________________
+
+self = <test_lookup_oracle._Gate object at 0x7fa2b4432210>, context = 'seed=0'
+
+    def assert_surfaces(self, context=''):
+        oracle = Oracle(self.schema, [OracleTuple(*r) for r in self.present])
+        memo = {}
+    
+        def oc(*q):
+            if q not in memo:
+                memo[q] = oracle.check(*q)
+            return memo[q]
+    
+        try:
+            for subject in self.subjects if self.graph else ():
+                _check_graph_forward(self.graph.widx, self.ast, oc, subject, self.objects,
+                                     self.graph.widx.lookup(*subject))
+            for obj in self.objects if self.graph else ():
+                res = self.graph.widx.lookup_reverse(*obj)
+                if res.excluded_node_ids:
+                    self.graph_reverse_excl += 1
+                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res)
+            refusals: dict = {}
+            for side in self.sets:
+                se = side.se
+                self.set_checks += 1
+                for subject in self.subjects:
+                    if subject in self.undeclared_subjects:
+                        refusals.setdefault(subject, set()).add(
+                            _set_lookup_refusal(se, subject))
+                        self.set_lookup_refused += 1
+                        continue
+                    res = se.lookup(*subject)
+                    if res.excluded_node_ids:
+                        self.set_forward_excl += 1
+                    _check_set_forward(se, oc, subject, self.objects, res)
+                for obj in self.objects:
+                    m = se.expand(*obj)
+                    if len(set(m.neg)):
+                        self.set_reverse_neg += 1
+                        if self.graph:
+                            self.set_reverse_neg_graph_joined += 1
+                    _check_set_expand(se, oc, self.subjects, obj, m, self.unlisted)
+                    _check_set_reverse(se, oc, self.subjects, obj, m,
+                                       se.lookup_reverse(*obj), self.unlisted)
+                    # TK-304 reach counter: an oracle-true subject the set side must NOT
+                    # list (so the pruning half of S1/S3 had something to catch)
+                    self.set_unlisted_true += sum(
+                        1 for s in self.undeclared_subjects if oc(*s, *obj))
+            store = self.bitmap.store
+            self.bitmap_checks += 1
+            for subject in self.subjects:
+                if subject in self.undeclared_subjects:
+                    refusals.setdefault(subject, set()).add(_set_lookup_refusal(store, subject))
+                    self.bitmap_lookup_refused += 1
+                else:
+>                   _check_bitmap_forward(store, self.ast, oc, subject, self.objects,
+                                          store.lookup(*subject))
+
+tests/test_lookup_oracle.py:762: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_lookup_oracle.py:586: in _check_bitmap_forward
+    _check_bitmap_parts(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+what = "bitmap.lookup('editor', 'doc', 'd1')"
+truth = <function _check_bitmap_forward.<locals>.<lambda> at 0x7fa2b47745e0>
+declared = <function _check_bitmap_forward.<locals>.<lambda> at 0x7fa2b47754e0>
+candidates = [('doc', 'd1', 'blocked'), ('doc', 'd2', 'blocked'), ('doc', 'zz-ghost', 'blocked'), ('doc', '*', 'blocked'), ('doc', 'd1', 'editor'), ('doc', 'd2', 'editor'), ...]
+keys = {('doc', 'd1', 'editor'), ('doc', 'd1', 'restricted'), ('doc', 'd1', 'viewer')}
+markers = set(), excluded = set()
+
+    def _check_bitmap_parts(what, truth, declared, candidates, keys, markers, excluded):
+        """One result of three parts against ``truth(type, name, predicate)``. ``candidates`` are
+        ``(type, name, predicate)`` keys, a name of ``'*'`` asking for the marker."""
+        for (t, n, p) in keys:
+            assert n != '*' and declared(t, p), f'{what}: {t}:{n}#{p} is a star or undeclared'
+>           assert truth(t, n, p), f'{what} leaked {t}:{n}#{p} (oracle says no access)'
+E           AssertionError: bitmap.lookup('editor', 'doc', 'd1') leaked doc:d1#restricted (oracle says no access)
+E           assert False
+E            +  where False = <function _check_bitmap_forward.<locals>.<lambda> at 0x7fa2b47745e0>('doc', 'd1', 'restricted')
+
+tests/test_lookup_oracle.py:570: AssertionError
+
+During handling of the above exception, another exception occurred:
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7fa2b4602200>
+seed = 0
+
+    @pytest.mark.parametrize('seed', sorted({0, 1} | _BOOLEAN_EXCLUSION_SEEDS))
+    def test_lookup_oracle_gate_boolean(load_fga_schema, seed):
+        """Boolean fixture: exclusion (viewer), intersection (restricted), TTU over a
+        derived relation (inherited) -- residues, markers and excluded_node_ids live.
+    
+        TK142 (2026-10-14): seed 4 added, because seeds 0 and 1 never visit a state with a
+        non-empty ``expand.neg`` (0 of 1,536 S3 calls), so the exclusion halves of S3 and G3/G4
+        never bit here. On a seed in ``_BOOLEAN_EXCLUSION_SEEDS`` the walk must reach one on
+        both backends (``_assert_exclusions_reached``). Measured 2026-10-14 on seed 4:
+        set_reverse_neg=6, graph_reverse_excl=3.
+    
+        Sabotage, observed 2026-10-14 on ``[4]`` (docs/sabotage-procedure.md):
+        * M1, ``SetEngine.lookup_reverse`` leaves ``excluded_node_ids`` empty (the pre-TK139
+          body): ``lookup/oracle divergence (seed=4): set.lookup_reverse('viewer', 'doc',
+          'd1') [py]: excluded_node_ids set() != expand.neg {0}``. With S3's structural
+          equality also neutralised, the oracle half alone: ``set.lookup_reverse('viewer',
+          'doc', 'd1') [py] vs oracle on subject (...,user,u1): set=True oracle=False``.
+        * G1, ``WildcardIndex.lookup_reverse`` clears ``excluded_node_ids``: ``lookup/oracle
+          divergence (seed=4): graph.lookup_reverse('viewer', 'doc', 'd1') vs oracle on
+          subject (...,user,u1): graph=True oracle=False``.
+        * Under both, ``[0]`` and ``[1]`` stay GREEN (the gap this closes).
+        * Tripwire live, ``_BOOLEAN_EXCLUSION_SEEDS = frozenset({0})``: ``TK142 tripwire
+          (gate_boolean seed=0): the walk never reached an exclusion state
+          (set_reverse_neg=0, set_reverse_neg_graph_joined=0, graph_reverse_excl=0) ...``.
+        """
+>       gate = _run_gate(load_fga_schema('boolean_wildcards.fga'), frozenset(),
+                         _boolean_pool(), seed, walk_steps=8)
+
+tests/test_lookup_oracle.py:871: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_lookup_oracle.py:804: in _run_gate
+    assert_state()
+tests/test_lookup_oracle.py:795: in assert_state
+    gate.assert_surfaces(context=f'seed={seed}')
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_lookup_oracle._Gate object at 0x7fa2b4432210>, context = 'seed=0'
+
+    def assert_surfaces(self, context=''):
+        oracle = Oracle(self.schema, [OracleTuple(*r) for r in self.present])
+        memo = {}
+    
+        def oc(*q):
+            if q not in memo:
+                memo[q] = oracle.check(*q)
+            return memo[q]
+    
+        try:
+            for subject in self.subjects if self.graph else ():
+                _check_graph_forward(self.graph.widx, self.ast, oc, subject, self.objects,
+                                     self.graph.widx.lookup(*subject))
+            for obj in self.objects if self.graph else ():
+                res = self.graph.widx.lookup_reverse(*obj)
+                if res.excluded_node_ids:
+                    self.graph_reverse_excl += 1
+                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res)
+            refusals: dict = {}
+            for side in self.sets:
+                se = side.se
+                self.set_checks += 1
+                for subject in self.subjects:
+                    if subject in self.undeclared_subjects:
+                        refusals.setdefault(subject, set()).add(
+                            _set_lookup_refusal(se, subject))
+                        self.set_lookup_refused += 1
+                        continue
+                    res = se.lookup(*subject)
+                    if res.excluded_node_ids:
+                        self.set_forward_excl += 1
+                    _check_set_forward(se, oc, subject, self.objects, res)
+                for obj in self.objects:
+                    m = se.expand(*obj)
+                    if len(set(m.neg)):
+                        self.set_reverse_neg += 1
+                        if self.graph:
+                            self.set_reverse_neg_graph_joined += 1
+                    _check_set_expand(se, oc, self.subjects, obj, m, self.unlisted)
+                    _check_set_reverse(se, oc, self.subjects, obj, m,
+                                       se.lookup_reverse(*obj), self.unlisted)
+                    # TK-304 reach counter: an oracle-true subject the set side must NOT
+                    # list (so the pruning half of S1/S3 had something to catch)
+                    self.set_unlisted_true += sum(
+                        1 for s in self.undeclared_subjects if oc(*s, *obj))
+            store = self.bitmap.store
+            self.bitmap_checks += 1
+            for subject in self.subjects:
+                if subject in self.undeclared_subjects:
+                    refusals.setdefault(subject, set()).add(_set_lookup_refusal(store, subject))
+                    self.bitmap_lookup_refused += 1
+                else:
+                    _check_bitmap_forward(store, self.ast, oc, subject, self.objects,
+                                          store.lookup(*subject))
+            for obj in self.objects:
+                _keys, _markers, excluded = _check_bitmap_reverse(
+                    store, self.ast, oc, self.subjects, obj, self.unlisted)
+                self.bitmap_reverse_excl += bool(excluded)
+            for subject, messages in refusals.items():
+                assert len(messages) == 1, (
+                    f'the strict sides refuse lookup{subject} differently: {messages}')
+        except AssertionError as e:
+>           pytest.fail(f'lookup/oracle divergence ({context}): {e}\nhistory:\n'
+                        + '\n'.join(f'  {op} {raw}' for op, raw in self.history))
+E           Failed: lookup/oracle divergence (seed=0): bitmap.lookup('editor', 'doc', 'd1') leaked doc:d1#restricted (oracle says no access)
+E           assert False
+E            +  where False = <function _check_bitmap_forward.<locals>.<lambda> at 0x7fa2b47745e0>('doc', 'd1', 'restricted')
+E           history:
+E             add ('member', 'group', 'g2', 'editor', 'doc', 'd1')
+
+tests/test_lookup_oracle.py:772: Failed
+=========================== short test summary info ============================
+FAILED tests/test_lookup_oracle.py::test_lookup_oracle_gate_boolean[0] - Fail...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 2 passed, 10 deselected in 9.06s

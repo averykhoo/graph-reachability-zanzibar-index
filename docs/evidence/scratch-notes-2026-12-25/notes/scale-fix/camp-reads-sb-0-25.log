@@ -1,0 +1,1 @@
+['reads', 'sb', '0', '25'] {'equal': 21, 'refused schema DoublyBridgedShapeError': 4} {'oracle': 1254, 'oracle_yes': 216, 'forward': 894, 'reverse': 1032, 'checks': 3576, 'yes': 386, 'pairs': 318, 'dense': 15, 'runs cut': 1, 'stores over one row': 15}

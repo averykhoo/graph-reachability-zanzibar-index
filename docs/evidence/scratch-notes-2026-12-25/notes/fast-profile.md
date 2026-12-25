@@ -1,0 +1,23 @@
+# fast-profile running note
+- wtfp at 229a5d9 (code = c1128f0; HEAD 09d40e5 already holds half of the 3a build, so the prototype is measured on the code it was written for)
+- PG 56011; harness fp.py, prototype step3.py (copy), patches later
+- RUN sqlite 300i RpMAG ms: new issue 342/454 undo, level 94/83, narrow 61/61 (matches section 11). Profile: SQLAlchemy ~65-75% of client CPU, driver+SQLite 16-25%, our code 10% (35% in widest).
+- RUN floor sqlite 300i ms: new issue 27/26, level 5/8.5, widest 10/11, narrow 1.2, conf site join 0.9. So 10-200x headroom.
+- FOUND: gc_many reads ALL incoming edges of every touched object (142,580 rows for widest; 928 needed)
+- RUN mem.py (whole write in memory, sent once): identical row digests, statements new issue 460->90, narrow 107->36
+- FOUND PG: _resolve_nodes (row-value IN of 225 4-tuples) = ~290 of 394 ms server CPU of widest join 300i; node delete FK scan 45 ms each. stmt-pg.jsonl of batch1: counts of 2nd/3rd/4th write kind are 2x/3x/4x too high (listener registered per kind) -> divide
+- mem.py under pytest: memplugin.py, rt.sh
+- FOUND PG: row-value IN (225 node keys) 27.2 ms server vs 1.1 ms with name = ANY per (predicate,type); 400 edge pairs 32.0 vs 1.3 ms (explain2.py)
+- mem.py tests t2.log: 16 failed 171 passed
+- ORM expiry fix in flush; tests/test_cascade_quiesce_gc 12 passed
+- FOUND TK-353: composite FK edge(store_id,subject_id)/(store_id,object_id)->node(store_id,id) + unique node(store_id,id) replacing ix_zanzibar_node_store_id: delete 21 nodes 1000i 3522 -> 1.9 ms server; index bytes 230326272 -> 230883328 (plain two indexes: 282771456); 1.8 s DDL. (c.sql, f.sql, del.py)
+- b2 done (cmp.jsonl, 3 interleaved rounds); b3 running floors (floor2.jsonl)
+- digests on PG + sqlite all identical (same-pg.txt, same-conf.txt, same-widest.txt)
+- fin.py -> final-tables.txt; t3.log wider tests running; next: PG 1000i widest server 738 ms statement
+- FOUND PG: reading outs of 855 people-objects: planner picks seq scan of 3.6M rows 309 ms vs index 1.5 ms (estimate 2.7M rows, real 0); lateral OFFSET 0 form -> 1 ms + 24 ms JIT. Test PGOPTIONS jit=off enable_seqscan=off. mem: _residue_records_dead_id now in memory (conf undo 185->146 st)
+- last.jsonl final 3a+3b vs mem; machine 2x faster than floor2 -> rerunning side by side into side.jsonl. t3.log timed out rc 124 at ~40% with 0 failures (was SIGSTOPped)
+- !! INSTRUMENT BROKEN: spin.ref was a running min, hit 0.0. cmp/floor2/last/cmp3a/cmp3b/side.jsonl ms values INVALID as absolutes and across files -> void/. Statement counts, digests, server ms from explain/del/pair scripts unaffected. Redo with constant ref.
+- redo running: b6.sh -> fin.jsonl, constant ref 2.65 ms, raw kept. old files in void/
+- fin-table.txt = VALID final numbers
+- t4.log: 10 failed 216 passed; checking tk111
+- DONE: report.md written, PG stopped and deleted, worktree removed

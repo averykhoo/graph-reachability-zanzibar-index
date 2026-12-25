@@ -1,0 +1,30 @@
+pages, 0 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 677.0 | of the removal 42213 31 606.8 | database work of reading the people 18
+pages, 0 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 48189 29 678.7 | of the removal 45248 32 617.9 | database work of reading the people 41
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 0 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 47260 28 660.6 | of the removal 53367 31 610.0 | database work of reading the people 18
+pages, 0 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 47302 29 676.1 | of the removal 53418 32 631.0 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY
+pages, 500000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 875.0 | of the removal 42213 31 717.7 | database work of reading the people 18
+pages, 500000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 73189 29 731.0 | of the removal 70248 32 674.2 | database work of reading the people 25041
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 500000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 48125 28 760.5 | of the removal 42170 31 709.9 | database work of reading the people 18
+pages, 500000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 48168 29 746.0 | of the removal 42218 32 709.5 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY
+pages, 2000000 unrelated pairs, no statistics, prototype: database work, statements, client CPU ms of the add 48165 28 683.4 | of the removal 42213 31 619.4 | database work of reading the people 18
+pages, 2000000 unrelated pairs, no statistics, paged by person: database work, statements, client CPU ms of the add 148189 29 782.3 | of the removal 145248 32 715.3 | database work of reading the people 100041
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id>?)
+pages, 2000000 unrelated pairs, with statistics, prototype: database work, statements, client CPU ms of the add 48125 28 691.7 | of the removal 42170 31 641.6 | database work of reading the people 18
+pages, 2000000 unrelated pairs, with statistics, paged by person: database work, statements, client CPU ms of the add 48168 29 697.5 | of the removal 42218 32 657.2 | database work of reading the people 66
+   plan of the people: SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?)
+   plan of one stretch of the objects: SEARCH zanzibar_edge USING INDEX sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=? AND object_id>?)
+   plan of the people paged by person (broken): SEARCH zanzibar_edge USING INDEX ix_zanzibar_edge_store_object (store_id=? AND object_id=?) / USE TEMP B-TREE FOR ORDER BY

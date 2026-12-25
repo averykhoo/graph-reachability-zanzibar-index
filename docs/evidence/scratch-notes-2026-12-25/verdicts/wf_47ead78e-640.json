@@ -1,0 +1,147 @@
+{
+ "bench-build (a4833195c5657fce4)": {
+  "commit": "5847319053874389d031ce1b22ed9871cc215620",
+  "summary": "The benchmark can now compare the set engine, the roaring engine and the graph index at full size, but no full-size cell has been run yet. It is committed on wt/bench, not pushed. The main checkout was not touched.\n\nWhat was added (READ):\n- `benchmarks/full_scale.py`, reached through `benchmarks/atlassian_scale_bench.py --mode full` (runs one cell) and `--mode report-full` (prints one Markdown table per site, size and restricted share).\n- Each stage runs in its own process: seed, first build, disk, open, reads, writes, disk, vacuum, throughput. All three engines leave the same kind of record.\n- It covers every item in the task: latency, sizes, statements, client and PostgreSQL server CPU, throughput, memory, disk, WAL and answers compared across engines.\n- Table sizes come from the engine's own models, so the graph index's three new tables will be counted once they have models in the graphindex package. A `zanzibar_*` table nobody lists is still counted and named.\n- A cell that was stopped or never run keeps its column and says why. An engine whose answers differ gets WRONG in place of its figure.\n- A second cell on the same machine is refused by a lock file. Figures taken on a busy machine carry a `~`.\n\nSmoke run (RUN, load about 5, so no time in it is a result):\n- 11 of the 12 cells completed and every compared answer agreed.\n- The graph index on Confluence with PostgreSQL was stopped at the 150 s build limit and is reported as not built.\n\nWhat the coordinator should know before the final run:\n- The graph index as stored today will not build either site at full size. Open Jira needs about 610 GB (READ, docs/tk350-full-size-plan-2026-12-25.md on wt/scale). Confluence uses the one-tuple-at-a-time builder and took 137 s for 260 pages (RUN, busy machine).\n- The set engine's lookup throughput will read 0 at full size: one lookup takes 317 to 565 s (READ, docs/tk314-scale-results-2026-12-06.md), longer than the window. Its four-client runs need about 40 GB, so on this machine they will be recorded as not run (REASONED).\n- The planned 24 cells are both sites, with Confluence at 50%, 20% and 5% restricted, on three engines and two databases. They should take about 1.5 days one after another, nearly half of it graph cells that will not build (REASONED). `--build-cap 1800` shortens those.\n\nTests (RUN): `tests/test_tk334_full_scale.py` has 24 passing on SQLite; 23 passed on PostgreSQL 16 before the last test was added. Five related modules: 154 passed. `scripts/handoff_lint.py` is clean.\n\nThe doc is /tmp/claude-0/s/625499367457/scratchpad/wtbench/docs/tk334-full-scale-benchmark-2026-12-25.md (118 lines). My PostgreSQL server is stopped and deleted, and none of my processes are left.",
+  "sample": "SMOKE RUN, NOT A RESULT (RUN 2026-12-25; Jira f=0.001, 1,000 issues, 60 people; load about 5; every timed figure is marked ~ for not clean). Selected rows, shortened. Latency is p50 / p95 / p99 in ms.\n\n| | set, SQLite | roaring, SQLite | graph, SQLite | set, PostgreSQL | roaring, PostgreSQL | graph, PostgreSQL |\n|---|---|---|---|---|---|---|\n| state | done | done | done | done | done | done |\n| first bulk build | none: loads at every open | ~0.187 s | ~14.2 s | none: loads at every open | ~0.198 s | ~26.2 s |\n| disk before writes, MB (tables + indexes) | 0.349 + 0.428 | 0.63 + 0.661 | 9.82 + 16.4 | 0.62 + 0.875 | 1.23 + 1.45 | 28.2 + 30.7 |\n| check, allowed | ~0.098 / 0.188 / 0.517; 0 statements | ~1.38 / 3.23 / 7.41; 6 | ~1.65 / 4.44 / 7.21; 4 | ~0.0613 / 0.114 / 0.36; 0 | ~2.9 / 4.01 / 4.47; 6 | ~2.33 / 2.61 / 6.57; 4 |\n| insert: one new issue, p50 | ~8.25 | ~21.8 | ~1,148 (3 of 10 fit the time box) | ~7.25 | ~23.7 | ~2,167 (n=1) |\n| mix, 2 clients and a writer, per second | ~check 31.5, lookup 3.5, write 15 | ~check 256, lookup 28.5, write 9 | ~check 472, lookup 52.5, write 0 | ~check 57, lookup 6.5, write 18 | ~check 245, lookup 27.5, write 6.5 | ~check 147, lookup 16, write 0; 1 cut at the end |\n\nConfluence, f=0.0003, 260 pages, 50% restricted: five cells done. Graph index on PostgreSQL: NOT BUILT, build stopped by time (limit 150 s) after 150 s at \"building\", memory 79.6 MB, database 9.5 MB.\n\nFull report: /tmp/claude-0/s/625499367457/scratchpad/wtbench/docs/evidence/tk334-full-scale-smoke-2026-12-25/report.txt; raw records beside it in records.jsonl.",
+  "sabotages": [
+   "28 breaks, one at a time in a throwaway copy of the tree, all red (RUN). Literal outputs are in the docstring of tests/test_tk334_full_scale.py.",
+   "Percentile rounds down: assert [1, 2, 2, 3] == [1, 2, 3, 4]",
+   "A p95 of any number of calls: assert (1, 1.0, None, 1.0) == (1, None, None, 1.0)",
+   "CPU attribution, four breaks, all red: an ended process brings its whole life; our own meter counts; another connection's parallel worker counts as ours; a process born meanwhile is skipped",
+   "Every PostgreSQL process on the machine counts: assert {'live': {102... 'ended': 2.0} == {'live': {101... 'ended': 2.0}",
+   "Clean flag, two breaks. Idle wait ignored: assert (True, 0.1, 1.0, 8.0) == (False, 0.1, 1.0, 8.0). Our server's CPU taken for somebody else's: assert (False, 0.6, 1.0, 8.0) == (True, 0.1, 1.0, 8.0)",
+   "Throughput window, two breaks, both red: the warm-up counts; the instant the window ends counts",
+   "A client counts its errors as done: assert (100 == ((101 - 1) - 4)). This one stayed GREEN at first because no test covered it; I added a client test and it then went red. A retry counted as an error is red too.",
+   "Table sizes, three breaks, all red: an unlisted table is dropped; indexes are counted as tables; the graph index's tables are hard-coded by name",
+   "Stopped and missing cells, four breaks, all red: a killed stage counts as finished ('disk' != 'stopped'); no record of what was not run ('done' != 'not_run'); the report shows only cells that ran (assert (3 == 7)); a dead cell says done ('NOT BUILT: done')",
+   "Report, two breaks, both red: a figure from a busy machine looks clean; work that nobody finished is left out instead of shown as 0",
+   "Running cells, two breaks. Two cells at once: Failed: DID NOT RAISE SystemExit. The build does not wait for a quiet machine: assert (False)",
+   "Answers, four breaks, all red: answers never compared (KeyError: ('bitmap', 'sqlite')); the graph index writes nothing; the roaring engine allows everything; its lookup in its own numbers loses one"
+  ],
+  "not_done": [
+   "No full-size cell was run; that needs an otherwise idle machine. Exact commands are in section 2 of the doc.",
+   "The graph index's three new tables are not on this branch, so their sizes and full-size cells are untested. A stand-in table added in a test was picked up automatically.",
+   "Confluence at 5% and 20% restricted was not smoke-run, only the default 50%. The option is passed through and reported per share.",
+   "The smoke records were taken from the uncommitted tree on b415167. Small later edits (the build also waits for a quiet machine, lookup size check, report wording) are covered by the tests but not by a repeated smoke run.",
+   "The newest test (work nobody finished shows as 0) ran on SQLite only; it uses no database.",
+   "No build time for the roaring engine at full size was found, so its duration estimate of 0.5 to 1.5 hours is weak.",
+   "Throughput compares the answers of checks only; lookups there are timed, not compared. Lookup answers are compared in the reads stage.",
+   "The generated counts block in formal/FINAL_REVIEW.md was left alone as instructed. New tests were added, so the coordinator needs to regenerate it with python -m formal.conformance.doc_counts --generate.",
+   "TK-334 was not commented on or moved, because tasks/ was off limits.",
+   "The gate was not run, only the fast checks listed in the commit message."
+  ]
+ },
+ "bench-check (ad00b4c3ebe354c9a)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "Autovacuum CPU is counted as the CPU of the server processes that served the calls. In benchmarks/full_scale.py, attribute_cpu puts any process that ended during a stretch into 'ended', and serving() adds 'ended' to the figure. An autovacuum worker that finishes inside the stretch is therefore charged to the engine and does not appear in the 'server CPU beside the writes' row. The doc (section 1) says autovacuum stands apart. The 'ended' part is also in 10 ms ticks, coarse against sub-millisecond per-operation figures.",
+    "evidence": "RUN, with the benchmark's own Meter and the default autovacuum_naptime of 1 min. A 1.5M-row table had just been loaded and the tracked connection sent only 'select 1' for 30 s, which is the default window. First stretch, with the worker in it: {'backends': 0.103988, 'autovacuum': 0.000565, 'ended': 0.41}, serving = 0.877 ms per operation. The next two stretches of the same work gave 0.156 and 0.14 ms. So 0.41 s of autovacuum was charged to 586 trivial reads, about 6 times the true figure. READ: the code comment admits the ended processes 'can no longer be told apart', and the test pins ended=2.5 as serving, including an autovacuum worker whose title was known. The smoke sites are too small to show it ('ended' was at most 0.01 s in the measured stages). The roaring and graph engines write large tables of their own at full size, so they would carry it more than the set engine (REASONED). Possible fix: sample process titles during the stretch, or report 'ended' apart."
+   },
+   {
+    "severity": "major",
+    "claim": "The documented stop for a server whose CPU cannot be read does not exist. Doc section 2 says: '--dsn must be a server on this machine, or its CPU cannot be read and the cell stops with that as the reason.' In fact the cell runs to the end, exits 0 and reports 'done'. Every PostgreSQL server-CPU figure becomes '-', which the legend explains as SQLite working inside the client. The reason is never recorded.",
+    "evidence": "RUN: I ran the same PostgreSQL 16 in its own pid namespace, as a container would look, with the doc's cell() command at smoke size (roaring, Jira, f=0.0003). Result: rc 0, state 'done', 'first bulk build ~0.221 s, cpu 0.0815 + - s', 'check, 1 client ~153; cores 0.38 + -'. 'not on this machine' appears 0 times in the records. READ: Meter.__init__ catches the AssertionError and sets why_no_server_cpu, and nothing ever reads or emits that attribute. In the final run this could lose a whole PostgreSQL side's server CPU after days of work and still look complete."
+   },
+   {
+    "severity": "minor",
+    "claim": "The mix workload asks 'what can X see' for only 3 of the 30 people. The step counter picks a lookup when i % 10 == 9 and then uses the same i for people[i % len(people)]. With 30 people only positions 9, 19 and 29 are ever used: two typical and one nested person, never a heavy or groupless one.",
+    "evidence": "RUN on both sites at f=0.01 and 0.05 with the default 1,000 users: 30 people each time, and the index sequence hits exactly 3. CPU per lookup for those 3 against all 30 (SQLite, f=0.003): Confluence roaring 5.4 vs 6.2 ms, set 173.8 vs 194.4 ms; Jira roaring 7.0 vs 7.1 ms, set 320 vs 276 ms. All engines get the same 3, but the bias goes both ways by about 10 to 16%. Fix: use a separate counter for lookups."
+   },
+   {
+    "severity": "minor",
+    "claim": "The report leaves out the first-pass maximum that the doc says stands beside the figures, and it does not say that every read figure is a warm repeat of the same questions.",
+    "evidence": "READ: max_first_ms is written to the records but one_table never prints it, and LEGEND does not mention repeats. The set engine holds everything in memory; the other two read a database that will not fit in shared buffers at full size, so the cold cost is the part a reader would miss."
+   },
+   {
+    "severity": "minor",
+    "claim": "The CPU and WAL figures in a cell are means over all calls, while the latency beside them is p50 / p95 / p99. The legend says only 'ms per operation'.",
+    "evidence": "RUN: 'insert: one new issue' for the set engine on SQLite shows p50 8.23 ms beside cpu 21.8 ms, because one of the 10 calls took 242 ms. It reads as more CPU than elapsed time."
+   },
+   {
+    "severity": "minor",
+    "claim": "After a client loses its connection during throughput, its new backend is no longer counted as serving.",
+    "evidence": "RUN: I terminated client backends during the windows. The errors were counted and shown correctly ('errors 2'). In 'lookup, 1 client' the server CPU then read backends 0.0, ended 0.542, other 0.273; 'other' is left out of the figure, so about a third of the server CPU was lost. Backend pids are collected once, at 'ready'."
+   },
+   {
+    "severity": "minor",
+    "claim": "For PostgreSQL the free-disk guard watches the disk of --dbdir, not the disk that holds the server's data directory.",
+    "evidence": "READ: Cell.breach calls shutil.disk_usage(self.dir), a directory under --dbdir. The doc's final command puts --dbdir on /big/disk and gives the server only as a DSN, so a PostgreSQL disk elsewhere can fill up unnoticed. Only the 60,000 MB database cap is left, and that does not include WAL."
+   }
+  ],
+  "not_checked": [
+   "No full-size cell was run, so the expected durations, the memory guard for 4 clients and the 24-cell total are unchecked.",
+   "The doc's commands were run with its own cell() function at smoke size, with later flags overriding scale, counts, windows, --op-box and --idle-wait 0. The 900 s idle wait was not exercised: load stayed near 6, so every timed figure of mine is also not clean. I did not see a clean (unmarked) figure on a quiet machine.",
+   "Cells I ran: Jira set and roaring on both databases, Jira graph on PostgreSQL, Confluence at 5% restricted for roaring on PostgreSQL and set on SQLite. All exited 0 and every compared answer agreed. I did not run graph on SQLite, Confluence graph, or Confluence at 20% or 50%.",
+   "My independent check (own loop, /proc/<pid>/stat ticks, own SQL) agreed with the benchmark for roaring on PostgreSQL: check client CPU 2.07 vs 2.13 ms, server CPU 1.05 vs 1.39 ms, about 6 statements in both; tables plus indexes 1.281 + 1.469 vs 1.268 + 1.469 MB. For the set engine on SQLite, lookup CPU was 104 vs 89 ms and the file 0.77 vs 0.74 to 0.80 MB; its check CPU was 0.064 vs 0.106 ms, with latency differing likewise. Throughput was compared only loosely, because the machine was busy.",
+   "The graph index was cross-checked only through its records, not with an independent measurement.",
+   "WAL per write was not checked by a second method.",
+   "The planned three-table form of the graph index is not on this branch.",
+   "The author's 28 sabotages were not repeated. The 24 tests of tests/test_tk334_full_scale.py passed on SQLite (91 s); I did not run them on PostgreSQL.",
+   "Whether --call-cap can interrupt one long PostgreSQL statement was not tested. By reading, a Python signal handler may only run after the driver returns (REASONED)."
+  ]
+ },
+ "bench-fix (ab236c3a99e8e39e6)": {
+  "commit": "9fab993703afeabdf93faef3a3a1be4ad09226c4",
+  "summary": "All seven findings were real, and all are fixed on branch wt/bench. The code and tests are in 87633e8; the doc and the new smoke evidence are in 9fab993. Nothing was pushed.\n\n1. Autovacuum CPU (major): fixed.\n- A small standard-library process, benchmarks/server_cpu.py, looks at the server's processes every 50 ms and names the ones that end. Autovacuum now stands apart from the calls.\n- CPU of processes that came and went between two looks is recorded as \"ended unseen\". It is never counted as serving, and the report prints it when it exceeds 5% of the figure.\n- RUN, the checker's setup (1.5M rows, 'select 1', three stretches of 25 s): 0.080, 0.070 and 0.081 ms of server CPU per read. Autovacuum stood beside the last two with 0.169 and 0.118 s. The checker had seen 0.877 ms.\n- RUN: the watcher uses about 1.5% of a core.\n- RUN: parallel workers that live about 20 ms are only about half seen. The rest shows as \"ended unseen\".\n\n2. Server whose CPU cannot be read (major): fixed.\n- The cell now stops before the seed with exit 3, NOT BUILT and the reason. RUN with PostgreSQL in its own pid namespace.\n- It also makes the backend do some work and checks that its CPU rises, so another process with the same number cannot pass for it.\n\n3. Mix lookups: checks and lookups now have separate counters, and the list of people is shuffled. The report says how many different people the lookups asked for.\n\n4. First pass: its p50 and maximum are in the report, and the legend says read figures are warm repeats.\n\n5. Means and percentiles: the mean latency now stands beside the CPU, and the legend and doc say CPU and WAL are means.\n\n6. Lost connections: clients report their server processes again at the end. RUN with every client backend terminated once in every window: their CPU stayed in the serving figure and the errors were still counted.\n\n7. Disk guard: it also watches the server's data directory and WAL. A server whose disk cannot be reached stops the cell.\n\nTests: tests/test_tk334_full_scale.py passes 33 on SQLite and 33 on PostgreSQL 16. The neighbouring benchmark and doc-lint tests also pass.\n\nSmoke run: all 12 cells (3 engines, 2 sites, 2 databases) have figures and no answer differs. That includes Confluence on the graph index in PostgreSQL, which did not finish in the earlier smoke run. The 1-minute load was about 6.5 on 4 cores, so every time carries the \"not clean\" mark and says nothing about which engine is faster.\n\nThe PostgreSQL servers I started are stopped and their data deleted.",
+  "sample": "SMOKE RUN on a busy machine, NOT A RESULT. \"~\" = not clean. cpu = client + server, ms per operation. All 12 cells are in /tmp/claude-0/s/625499367457/scratchpad/wtbench/docs/evidence/tk334-full-scale-smoke-2026-12-25/report.txt\n\nJira f=0.001, 1,000 issues, 60 people, PostgreSQL columns:\n| | set engine | roaring engine | graph index |\n|---|---|---|---|\n| first bulk build | none: it loads at every open | ~0.437 s, cpu 0.141 + 0.0691 s | ~39.3 s, cpu 15.7 + 7.57 s, bulk |\n| what can X see | ~156 / 233 / - (max 273, n=56); first pass 155 (max 283); st 0; mean 162, cpu 102 + 0; size 991 (max 995) | ~25.8 / 50.3 / - (max 62.7, n=56); first pass 37.5 (max 64.2); st 42; mean 28.3, cpu 11.3 + 6.34; size 991 (max 995) | ~36.4 / 60.9 / - (max 75.3, n=56); first pass 28.9 (max 65.9); st 3; mean 39.5, cpu 9.72 + 14.9; size 991 (max 995) |\n| insert: one new issue | ~14.9 / - / - (max 165, n=10); st 12; mean 30.1, cpu 19.9 + 1.97; WAL 2 KB | ~86.2 / - / - (max 110, n=10); st 73; mean 86.2, cpu 31.6 + 11.4; WAL 4.78 KB | ~5,027 / - / - (max 5,027, n=1); st 5,496; mean 5,027, cpu 2,875 + 873; pairs 411 (max 411); WAL 1,300 KB; stopped after 1 of 10: the time box of 10 s was used up |\n| mix, 2 clients and a writer: per second | ~check 18, lookup 2, write 5; cores 0.61 + 0.05; no error, no retry; 6 people | ~check 56, lookup 6, write 2.5; cores 0.55 + 0.25; no error, no retry; 13 people | ~check 122, lookup 13.5, write 0; cores 0.57 + 0.34; no error, no retry; 24 people; 1 cut at the end |\n\nServer whose CPU cannot be read (RUN, pid namespace, before the message was reworded slightly): \"NOT BUILT, seed stopped by the CPU of the server cannot be read: [Errno 2] No such file or directory: '/proc/11/stat' after 0 s at \"before the first stage\", memory 0 MB, database 0 MB\"",
+  "sabotages": [
+   "43 deliberate breaks, one at a time in a copy of the tree, all red. The first pass of this list proved nothing (pytest exited 3 because the copy was not a git repository); it was run again after that was fixed. The new breaks follow.",
+   "what ended unseen counts as serving (the original fault): assert (1.25 == (0.5 + 0.25))",
+   "what was seen to end is not told apart: assert {'backends': ...r': 0.25, ...} == {'backends': ...r': 0.25, ...}",
+   "a process that ended brings its whole life: assert {'backends': ...r': 0.75, ...} == {'backends': ...r': 0.25, ...}",
+   "a backend of ours that ended is nobody's: assert {'parallel': ...ended': 0.125} == {'backends': ...': 0.125, ...}",
+   "a newborn process with the postmaster's title is taken by that name: assert {'backends': ...: 0.1875, ...} == {'backends': ...': 0.125, ...}",
+   "the watcher forgets who has gone: assert [] == [(102, 'postg...er db ', 0.5)]",
+   "a dead process loses its name: (103, '', 0.5) != (103, 'postgres: autovacuum worker db ', 0.5)",
+   "a process number given again counts as the same process: assert [(103, 'postg...er db ', 0.5)] == [(102, 'postg...er db ', 0.5)]",
+   "a process with the right number will do for our backend: Failed: DID NOT RAISE Unreadable",
+   "the cell does not ask before it starts: benchmarks.full_scale.Unreadable: process 9 of this machine is not our backend",
+   "only the disk of --dbdir is watched: At index 1 diff: 'seed' != 'stopped'",
+   "one counter for checks and lookups: assert (630 > 40 and {'u20', 'u21', 'u4'} == {'u0', 'u1', ...",
+   "the people come kind by kind: assert {False} == {False, True}",
+   "the first pass is not in the report: '1 / 2 / 3; st 4; mean 1.25, cpu 0.5 + -' != '1 / 2 / 3; first pass 5 (max 60); st 4; mean 1.25, cpu 0.5 + -'",
+   "the mean is not in the report: '1 / 2 / 3; first pass 5 (max 60); st 4; cpu 0.5 + -' != '1 / 2 / 3; first pass 5 (max 60); st 4; mean 1.25, cpu 0.5 + -'",
+   "what ended unseen is not in the report: '... cpu 0.5 + 0.5 |' != '... cpu 0.5 + 0.5 (+ up to 0.06 of processes that ended unseen) |'"
+  ],
+  "not_done": [
+   "No full-size cell was run: smoke sizes only, as told. The full-size durations in the doc are still REASONED.",
+   "No test covers that a throughput window adds the server processes a client reports at its end. Only the manual run with terminated backends shows it.",
+   "Tables in a PostgreSQL tablespace outside the data directory are not watched by the disk guard; the doc says so.",
+   "A true cold read is not measured: the disk cache is never emptied. The first pass is the nearest figure, and the report says so.",
+   "Parallel workers that live less than about 50 ms can stay unattributed; the report prints them as an upper bound instead of guessing.",
+   "TK-334's board row was not updated, because tasks/ was off limits."
+  ]
+ },
+ "bench-recheck (ad469c1446a594202)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "In the throughput runs the list of checks is still taken kind by kind. The author shuffled the list of people for this reason, but not the checks. A slow engine gets through only part of the kinds within a window, a fast one through all of them. The report says how many people the lookups asked for, but not how many different checks.",
+    "evidence": "READ: client() walks known.json in the generator's order, starting at client*7919. RUN on SQLite at f=0.01 with 5,000 checks: on Confluence the order is listed 887, space_member 995, intersection 636, unrestricted_member 996, random 995. Roaring CPU per check was 4.0 / 4.8 / 7.8 / 4.1 / 4.2 ms, mean 4.8. On Jira it was 1.17 to 1.51 ms, mean 1.32. REASONED: four slow clients in a mix window start at 0, 3407, 2302 and 1197 and would average about 5.2 instead of 4.8 ms, so the bias is around 10%. One shuffle of known.json fixes it."
+   },
+   {
+    "severity": "minor",
+    "claim": "When the time box cuts the repeats of a read, neither the report nor the record's 'stopped' field says so. The first people in the list then count more often than the others.",
+    "evidence": "READ: in ask(), the repeat loop breaks on the time box without setting `stopped`. RUN: 'what can X see', set engine on PostgreSQL, shows n=86, while every other engine did over 100 calls on the same 28 people, with no note. The author's sample has the same (n=42 against n=56). It is visible only when n is under 100, since n is not printed above that. At full size the set engine's first pass itself is cut, and that is stated."
+   },
+   {
+    "severity": "minor",
+    "claim": "If the benchmark runs as an ordinary user, neither root nor the owner of the server's data directory, the WAL disk is probably left unwatched without a word. The doc says it is watched.",
+    "evidence": "REASONED from server_disks(): each path is tried under suppress(OSError), and one success is enough. An outsider can stat the 0700 data directory but not data/pg_wal inside it. RUN as root: both paths are found and watched. My attempt to run it as an unprivileged user failed on an unrelated import error, so this is not confirmed. It matters only when the WAL is on another disk."
+   }
+  ],
+  "not_checked": [
+   "No full-size cell was run. The full-size durations in the doc stay REASONED.",
+   "I did not run a complete graph-index cell. I ran only one graph build on PostgreSQL, capped at 10 s, which was correctly recorded as NOT BUILT with exit 3. The graph figures in the sample are the author's.",
+   "The doc's commands were run with smoke-size values and --idle-wait 0 added after them, for the set and roaring engines on Jira (both databases) and roaring on Confluence (PostgreSQL). They were not run at --scale 1.0.",
+   "My independent client measured the roaring engine only, on Jira with SQLite and on Confluence with PostgreSQL, with 1 and 2 clients. In the same stretch on PostgreSQL, the Meter agreed with getrusage and /proc/<pid>/stat within about 1% (for example client 2.286 against 2.285 ms, server 1.350 against 1.346 ms per check). On SQLite, throughput agreed for checks: 674 against 674 per second with 1 client, 592 against 632 with 2. Lookups gave 128 against 188 and 150 against 197 per second, measured at different moments.",
+   "PostgreSQL throughput could not be compared closely between separate runs. The machine carried a load of 5 to 7 on 4 cores, and CPU per operation moved by up to about 3 times between runs. The benchmark marks all such figures as not clean.",
+   "Earlier findings confirmed closed by my own runs: autovacuum apart from the calls (0.055 to 0.061 ms per 'select 1' in all four stretches, with up to 0.17 s of autovacuum beside it), the server in its own pid namespace (exit 3, NOT BUILT, reason given), backends terminated in every window (errors 1/2/1/2/3 counted, CPU stayed in the serving figure), and the mix asking all 28 people. The first pass, the mean and the legend are in the report. The disk guard's paths were found as root; I did not fill a disk to trigger it.",
+   "The 43 sabotages were not repeated. The 33 tests pass on SQLite and on PostgreSQL 16, and the committed report is what the committed records produce, apart from one blank line at the end.",
+   "Tablespaces outside the data directory, a true cold read, and parallel workers shorter than 50 ms were not checked. The author names all three as limits."
+  ]
+ }
+}

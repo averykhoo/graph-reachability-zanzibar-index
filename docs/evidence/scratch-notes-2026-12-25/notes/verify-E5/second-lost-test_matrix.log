@@ -1,0 +1,53 @@
+.F
+=================================== FAILURES ===================================
+______________________ test_matrix_4way_union_wildcard[1] ______________________
+
+load_fga_schema = <function load_fga_schema.<locals>._load at 0x7f8e7f1c6ac0>
+seed = 1
+
+    @pytest.mark.parametrize('seed', [0, 1, 2])
+    def test_matrix_4way_union_wildcard(load_fga_schema, seed):
+        schema = load_fga_schema('wildcards.fga')
+        graph = GraphBackend(schema, OBJECT_WC)
+        connected = ConnectedBackend(schema, OBJECT_WC)
+        set_py = SetBackend(schema, OBJECT_WC, PySets)
+        set_backends = [set_py] + ([SetBackend(schema, OBJECT_WC, RoaringSets)] if RoaringSets else [])
+        oracle = OracleBackend(schema)
+        bitmaps = [BitmapBackend(schema, OBJECT_WC, ops) for ops in ALL_SETOPS]
+        mb = MultiBackend([graph, connected] + set_backends + bitmaps, decider=graph)
+    
+        pool = _candidate_raw_tuples()
+        grid = _query_grid()
+        rng = random.Random(seed)
+        present, history = set(), []
+    
+        for _ in range(14):
+            if not present or rng.random() < 0.6:
+                cands = [r for r in pool if r not in present]
+                op, raw = ('add', rng.choice(cands)) if cands else ('remove', rng.choice(sorted(present)))
+            else:
+                op, raw = 'remove', rng.choice(sorted(present))
+    
+>           accepted = mb.apply(raw, op)
+                       ^^^^^^^^^^^^^^^^^
+
+tests/test_matrix.py:273: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_matrix.MultiBackend object at 0x7f8e7ef207d0>
+raw = ('...', 'user', 'u1', 'member', 'group', 'g1'), op = 'remove'
+
+    def apply(self, raw, op) -> bool:
+        results = {b.name: b.apply(raw, op) for b in self.stateful}
+        decision = results[self.decider.name]
+>       assert all(v == decision for v in results.values()), \
+            f'accept/reject disagreement on {op} {raw}: {results}'
+E       AssertionError: accept/reject disagreement on remove ('...', 'user', 'u1', 'member', 'group', 'g1'): {'graph': True, 'connected': True, 'set:py': True, 'set:roaring': True, 'bitmap:py': False, 'bitmap:roaring': False}
+E       assert False
+E        +  where False = all(<generator object MultiBackend.apply.<locals>.<genexpr> at 0x7f8e7ecfac20>)
+
+tests/test_matrix.py:239: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_matrix.py::test_matrix_4way_union_wildcard[1] - AssertionEr...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 1 passed, 3 deselected in 2.82s

@@ -1,0 +1,1 @@
+['writes', 'rec', '0', '25'] {'equal': 25} {'writes': 1500, 'rolled_back': 185, 'changed': 6392, 'object chunks': 6, 'subject chunks': 4, 'checks': 9904, 'yes': 331}

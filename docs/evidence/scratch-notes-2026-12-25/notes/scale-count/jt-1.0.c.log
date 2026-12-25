@@ -1,0 +1,9 @@
+1 0 0 0 cpu s 20 MB
+100001 680969 1567 3 cpu s 32 MB
+200002 1387017 2282 4 cpu s 41 MB
+300001 2090643 2896 6 cpu s 50 MB
+400002 2795889 3389 8 cpu s 58 MB
+500001 3513612 3822 10 cpu s 66 MB
+600001 4217587 4203 12 cpu s 75 MB
+700003 4776691 21233 14 cpu s 89 MB
+done {'issues': 240397, 'projects': 181, 'ordinary_projects': 179, 'teams': 139, 'schemes': 24, 'users': 1000, 'helpdesk_issues': 11000, 'public_issues': 3000, 'helpdesk_agents': 8, 'helpdesk_participants': 26306, 'issues_per_ordinary_project_median': 712, 'issues_per_ordinary_project_max': 6000, 'issue_mult': 1.0, 'mean_team_size': 10.21, 'mean_teams_per_person': 1.419} tuples 714773 nodes 4860993 sets 23105 bases 1791 cpu 15 peakMB 141

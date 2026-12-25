@@ -1,0 +1,68 @@
+............F
+=================================== FAILURES ===================================
+__________________ test_add_then_remove_restores_row_multiset __________________
+
+    @given(ast=schema_asts(), data=st.data())
+>   def test_add_then_remove_restores_row_multiset(ast, data):
+                   ^^^
+
+tests/test_hypothesis.py:1216: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_hypothesis.py:1239: in test_add_then_remove_restores_row_multiset
+    _assert_bitmap_add_then_remove(ast, base, applied, extra, True)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ast = {('doc', 'parent'): Direct(restrictions=(Restriction(type='doc', predicate='...', wildcard=False),)), ('doc', 'r0'): I...0'), subtract=TTU(target_rel='r0', tupleset_rel='parent')), ('doc', 'r2'): TTU(target_rel='r1', tupleset_rel='parent')}
+base = [], applied = [], extra = ('...', 'doc', 'd1', 'parent', 'doc', 'd1')
+accepted = True
+
+    def _assert_bitmap_add_then_remove(ast, base, applied, extra, accepted):
+        """Sabotage (2026-12-24, ``BitmapStore.verify`` OFF, ``-x --hypothesis-seed=1``), both red in
+        ``test_add_then_remove_restores_row_multiset`` at the last comparison here:
+    
+        * a removal leaves the object side's bit: ``assert ([[], [('bm',..., False, ...]) == ([[], [],
+          [('..., False, ...])``;
+        * a removal does not count the mention down: ``assert ([[], [], [('..., False, ...]) == ([[],
+          [], [('..., False, ...])``.
+    
+        And ``rebuild`` losing the star flags is red in ``BoolStarBridgeParityMachine``: ``check parity
+        broken after add ('...', 'folder', '*', 'parent', 'folder', 'y'): q=('...', 'folder',
+        'zz-ghost', 'parent', 'folder', 'x') bitmap:roaring check_many=False oracle=True``."""
+        side = _bitmap_after(unparse_schema_ast(ast), base, set(base) - set(applied))
+        grid = _grid(ast)
+        before = _bitmap_rows(side), side.check_many(grid)
+        assert side.apply(extra, 'add') is accepted
+        if accepted:
+            side.post_op()
+            assert side.apply(extra, 'remove')
+            side.post_op()
+>       assert (_bitmap_rows(side), side.check_many(grid)) == before
+E       AssertionError: assert ([[('bm', 'do..., False, ...]) == ([[], [], [('..., False, ...])
+E         
+E         At index 0 diff: [[('bm', 'doc', 'parent', 'doc', '...', 0, -1, False, b':0\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00')], [('bm', 'doc', 'parent', 0, 'doc', '...', -1, False, b':0\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00')], [('430c7bab22bedb755745a130b21989a2a8c9c9a3e7ff1ae6ae2bec71b2cd2f85',)], [('doc', 'd1', 0, 2)]] != [[], [], [('0000000000000000000000000000000000000000000000000000000000000000',)], []]
+E         Use -v to get more diff
+E       Failing test case: test_add_then_remove_restores_row_multiset(
+E           ast={('doc',
+E             'parent'): Direct(restrictions=(Restriction(type='doc',
+E               predicate='...',
+E               wildcard=False),)),
+E            ('doc',
+E             'r0'): Intersection(children=(Direct(restrictions=(Restriction(type='user',
+E                 predicate='...',
+E                 wildcard=False),)),
+E              Direct(restrictions=(Restriction(type='user',
+E                 predicate='...',
+E                 wildcard=False),)))),
+E            ('doc', 'r1'): Exclusion(base=Computed(relation='r0'),
+E             subtract=TTU(target_rel='r0', tupleset_rel='parent')),
+E            ('doc', 'r2'): TTU(target_rel='r1', tupleset_rel='parent')},
+E           data=data(...),
+E       )
+E       Draw 1: []
+E       Draw 2: ('...', 'doc', 'd1', 'parent', 'doc', 'd1')
+
+tests/test_hypothesis.py:1211: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_hypothesis.py::test_add_then_remove_restores_row_multiset
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 12 passed in 41.11s

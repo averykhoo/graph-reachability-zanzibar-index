@@ -1,0 +1,11 @@
+# scale-decide running note
+- worktree wtscale, branch wt/scale from b15243b. Read: scale-count, scale-builder, tk350 (wtcol), redesign, glue plan s11, fast-algorithm, fast-schema, roaring check cost, tk314.
+- wtfastglue plan does not exist yet (05:10 UTC); fast-* reports read instead.
+- Outbox per pair in bulk build is already gone at b15243b (SNAPSHOT marker, READ bulk_build.py).
+- Idea under test: rows updated in place, no change table, no merge: out(subject, chunk of 4,096 object ids) and into(object). Measuring size with scale-builder's sb.py + my sink u_sink.py.
+- RUN 05:20 jira open f=1.0 in-place rows (jo.json): 4,527,357,990 pairs; c_in 20,728,548 rows 772 MB bodies + 158 MB direct/count planes; c_out at 4,096 ids 4,280,898 rows 459 MB (at 65,536: 434,517 rows 330 MB), largest row 4,223 B; SQLite file 1,945,583,616 B; 377 CPU s, 640 MB peak.
+- next: cf, jt, js sizes (full.sh, resumable by *.json), then pg.sh data/jo-u.db (load, size, wr.py writes/reads), wr.py on SQLite.
+- RUN 05:32 PG 16, jira open f=1.0 loaded: c_in 20,728,548 rows total 2,209,775,616 B; c_out 4,280,898 rows total 758,882,304 B (2.97 GB, 0.66 B/pair). wr-pg.log / wr-sqlite.log: check 1 row, 7-9 us client + 20 us server; new issue with adjacent ids 1,021 rows; old issue with scattered ids 10,974 rows and 87-110 MB WAL right after a checkpoint (3.7-4.0 MB with full_page_writes off). So: keep one object's nodes in one out row. Measuring what object-major ids cost in bytes (remap.py, f=0.1).
+- PG server stopped and deleted (pg.sh).
+- RUN remap (f=0.1, 40 people): out bytes by relation 1,753,570; by object 27,812,003; by object with deflated bit string 2,275,951.
+- DONE: docs/tk350-full-size-plan-2026-12-25.md + docs/evidence/tk350-full-size-plan-2026-12-25/ committed on wt/scale (worktree wtscale). data/ deleted, PG gone. Not run: Jira scoped; real writes with counts (plan row 0).

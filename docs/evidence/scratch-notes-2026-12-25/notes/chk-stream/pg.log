@@ -1,0 +1,2 @@
+100 106 {'failed build': 4, 'restored': 4, 'looks': 89, 'ok': 6, 'too late': 2} 83 s
+60000 60060 {'incremental': 60, 'bulk': 120, 'equal': 60, 'recursive': 13, 'bool': 25, 'owc': 9, 'v>1': 6, 'cnt>1': 54, 'neg': 0, 'upos': 23, 'edges': 13143} 104 s

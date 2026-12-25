@@ -1,0 +1,9 @@
+{"ask": "who has can_add_restrictions", "statements": 42, "ms": 13.7, "wall": 16.7, "members": 0, "digest": "c87cf7509664"}
+{"ask": "who has can_edit", "statements": 44, "ms": 19.0, "wall": 22.4, "members": 301, "digest": "0365b93a0387"}
+{"ask": "who has can_manage_restrictions", "statements": 49, "ms": 17.1, "wall": 20.9, "members": 4, "digest": "123d633fc854"}
+{"ask": "who has can_remove_restrictions", "statements": 47, "ms": 14.7, "wall": 18.0, "members": 3, "digest": "3d83aa4150b6"}
+{"ask": "who has can_view", "statements": 38, "ms": 15.6, "wall": 19.1, "members": 304, "digest": "7d5c185a9ff5"}
+{"ask": "all of user:u5", "statements": 8, "ms": 5.6, "wall": 8.6, "members": 251, "digest": "f2632798d01e"}
+{"ask": "all of user:u114", "statements": 8, "ms": 5.5, "wall": 8.5, "members": 250, "digest": "239d2936af35"}
+{"ask": "all of group:all#member", "statements": 354, "ms": 84.9, "wall": 92.2, "members": 10, "digest": "7900000a6ffe"}
+{"ask": "all of group:team#member", "statements": 350, "ms": 83.8, "wall": 91.5, "members": 1, "digest": "4566c5433be8"}

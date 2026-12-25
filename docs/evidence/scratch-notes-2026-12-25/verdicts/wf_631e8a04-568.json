@@ -1,0 +1,186 @@
+{
+ "glue3-compare (a68bb0df778af9be0)": {
+  "commit": "229a5d9bf0bc17d26cd62617a9db8d1699d67c87",
+  "summary": "Section 11 of /tmp/claude-0/s/625499367457/scratchpad/wtglue3/docs/tk349-changed-subjects-plan-2026-12-24.md (76 added lines); evidence in docs/evidence/tk349-step3-shape-2026-12-25/. No source changed.\n\nRUN, CPU s / statements, 300 issues, before -> c1128f0 -> 3a+3b prototype -> set SQL:\n- New issue, SQLite: 12.3/48,850 -> 5.98/31,381 -> 0.34/458 -> 0.08/239. PostgreSQL: 16.5 -> 10.7 -> 1.02 -> 0.20.\n- Widest join (905 pairs), SQLite: 255/1,369,894 -> 3.90/16,062 -> 0.23/136 -> 0.05/252. PostgreSQL: 459 -> 6.50 -> 0.56 -> 0.28.\n- Level change, SQLite: 2.47 -> 1.23 -> 0.09 -> 0.02. PostgreSQL: 4.75 -> 2.16 -> 0.15 -> 0.06.\n1,000 issues also ran. Row digests are equal across before, now and all step 3 variants. paranoia=residue adds 5 to 11 statements; its CPU is within noise.\n\nDecision: multi-row statements built in Python, one form for both databases; INSERT ... SELECT is not worth building (PostgreSQL new issue 2.5 s against 0.6 to 1.0). Order:\n1. 3a, a batch per object. A new issue takes about 455 statements.\n2. Step 4, the recursive component. Confluence site join, 300 people: 328,920 statements now, 3,477 with 3a, 1,888 with 3a and 4, 903 with all.\n3. 3b, a batch per round, for joins and leaves.\n\nA gap to the set SQL remains: mostly 2 to 6 times its CPU, and 11 to 14 times (up to 4.1 s) on PostgreSQL for writes that delete nodes. There, one node deletion costs 45 ms in foreign-key checks that no index serves.\n\nTests with the 3a+3b prototype: 147 of 149 on SQLite, 75 of 76 on PostgreSQL. With step 4 added, the recursion and scope-fuzz tests gave 41 of 42. All reds are existing sabotage or cost controls the build must re-aim.\n\nLimits: shared machine, no Store layer, \"before\" ran once, PostgreSQL parallel-worker CPU not counted.",
+  "design_changes": [
+   "Step 3 is multi-row statements built in Python, the same on SQLite and PostgreSQL; no INSERT ... SELECT and no dialect branch.",
+   "Step 3 is split: 3a (one batch per object, user-edge region rows as one Core insert, one IN read of subjects in _map_deltas_to_keys), then step 4, then 3b (one batch per stratum of a round plus shared reads). If Confluence is not wanted soon, 3b may go before step 4.",
+   "Correction to section 6: the fan-out limit stays per edge; a limit on the batch's total would refuse writes accepted today.",
+   "READ: ParanoiaGuard does not record pairs written by Core statements, so the batch must report its pairs to the guard or a missing outbox row goes unseen by it.",
+   "The dead-node barrier witness must move across two strata, and the _remember_nodes cost pin must be re-aimed, because the batch makes both old controls stop biting.",
+   "Separate small task proposed in the doc: on PostgreSQL the edge table's foreign keys on subject_id and object_id have no index that starts with them, so each node deletion scans (45 ms at 1.1 million edges)."
+  ],
+  "sabotages": [
+   "All on the private 3a+3b prototype, SQLite, tests test_tk349_set_evaluation.py, test_tk349_named_scopes.py and test_processor.py. Control without sabotage: 1 failed, 89 passed (the known cost pin).",
+   "Batch loses its last new edge: 44 failed, 46 passed.",
+   "Batch keeps its last dead edge: 26 failed, 64 passed, with stale ALLOWs reported.",
+   "Batch loses its last outbox row: 42 failed, 48 passed, with stale ALLOWs reported."
+  ],
+  "not_done": [
+   "The code before step 1 was not run for the widest join at 1,000 issues, and ran once elsewhere.",
+   "Writes were measured on the index directly, not through Store/TupleSource admission.",
+   "The fan-out and path-count limits were not tested on the batch prototype; no sabotage was run against step 4's prototype.",
+   "The Confluence comparison ran on SQLite only, with 40 pages and 100 or 300 people; 3a alone and 3a + 4 were not run at 100 people.",
+   "The set prototype's facts were compared with c1128f0's on SQLite at 300 issues only.",
+   "The claim that a new issue's statements do not grow with the people is REASONED for the Jira world; it was RUN only in a small test world (76 statements with 10 and with 30 people).",
+   "The PostgreSQL node-deletion cost was measured, not fixed, and no task record was made for it.",
+   "The set prototype's task id TK-350 has no record on this branch and the record lint refuses it, so the doc names the prototype by file and branch instead."
+  ]
+ },
+ "glue3-build-s3 (a6987307765fd80ab)": {
+  "commit": "13ac403cb",
+  "summary": "Step 3a (one batch per object) is built on wt/glue3 in four commits: 09d40e5 adds, c729b8a removals, 61410c6 evidence and plan, 13ac403 one re-based statement count.\n\nStatements and SQLite CPU seconds, before -> after (RUN, 1,000 people, 300 issues; resulting rows identical on both databases):\n- new issue 31,381 -> 464 (6.10 -> 0.35); removal 24,626 -> 387 (5.01 -> 0.30)\n- level change 6,148 -> 248 (1.36 -> 0.08); back 7,577 -> 214 (1.53 -> 0.08)\n- widest team join 16,062 -> 11,409 (3.87 -> 2.96); leave 13,657 -> 11,407 (5.02 -> 3.02)\n- one ordinary person joins a team 2,512 -> 1,791 (0.62 -> 0.48); leaves 2,149 -> 1,789 (0.56 -> 0.47)\n- one assignee 166 -> 142 (0.041 -> 0.034); removed 142 -> 130\n\nPostgreSQL: new issue 11.5 -> 0.65 s. Single-person CPU there was too noisy to rank: the first run and some medians read slower after the change (load up to 13). Statements fell, Python calls fell 8-24%, and the lowest reading fell in each.\n\nTests (RUN):\n- all of tests/ on SQLite in six parts: 5,865 passed, 20 skipped, 11 failed. The 11 were the stale anchor pin (8), a spy watching only the old writer (2) and a pinned statement count (1). All fixed and re-run green; the whole of tests/ was not re-run afterwards. Source was the same throughout.\n- PostgreSQL leg: 1,019 passed, 4 skipped.\n- hypothesis seeds 303 and 404: 60 passed each.\n- formal/conformance: 658 + 633 passed.\n- claim_rot --check: 597/597.\n\nEvidence: /tmp/claude-0/s/625499367457/scratchpad/wtglue3/docs/evidence/tk349-step3a-counts-2026-12-25.json. My PostgreSQL server is stopped and deleted. Nothing pushed.",
+  "design_changes": [
+   "The fan-out cap stays PER EDGE, not on the batch's total as the task text says. Plan section 11 corrects this: a total would refuse writes that are admitted one edge at a time. The refusal is still atomic and asked before the first write.",
+   "Only 3a is built (batch per object), as section 11 orders; batch per round (3b) comes after step 4.",
+   "The batch takes only bare people that nothing reaches, on types without crossing middles. Usersets, stars and subjects without a node still go one edge at a time.",
+   "A reconcile now writes all gains, then all losses. Outbox row content is unchanged; the order differs only in a pass that both adds and removes.",
+   "Batched statements bypass the session's objects, so held closure rows are dropped from the session, held node counts are updated, and a new hook (note_edge_flips) tells the paranoia guard which pairs flipped.",
+   "Existing tests changed: test_tk349_set_evaluation (one write per person no longer exists), test_tk342_autoflush_off (new hook listed), test_stored_cache_scope (spies on the new writer too), test_tk347_interrupted_write (71 -> 68 statements on SQLite, 69 -> 66 on PostgreSQL).",
+   "formal/CORRESPONDENCE.md: affected rows updated; the independence of a batch's edges is logged in section 7.1 as argued, not proved. No Lean definition changed."
+  ],
+  "sabotages": [
+   "37 sabotages, all red on SQLite; literal output is in the docstring of tests/test_tk349_edge_batches.py.",
+   "Three were green at first (one unbounded piece, only the first piece of recorders, a collected node stays in the cache) and got a witness that now fails.",
+   "no store lock: 1 failed, StopIteration",
+   "nobody asks what reaches the people (cycle): 3 failed, DID NOT RAISE InvariantViolation",
+   "no fan-out cap: 3 failed, DID NOT RAISE ClosureFanoutExceeded; cap shared by three edges: 2 failed; cap asked after the writes: 1 failed",
+   "no path-count limit: 1 failed",
+   "last new row lost: 19 failed, I13 reference_count 2 != direct-edge degree 1; last dead row stays: 13 failed, I1 edge references a missing node",
+   "people not counted: 19 failed; object counts one edge: 17 failed",
+   "derived flag not set: 18 failed, I5",
+   "object not pinned: 6 failed; a node without an edge stays: 6 failed",
+   "no bridges for the object: 1 failed, I3; bridges left behind: 1 failed",
+   "last outbox row lost: 17 failed, closure flip not in the outbox; outbox row without names: 18 failed, I10",
+   "no cascade owed: 1 failed, DID NOT RAISE CascadeNotRun; anybody may write a derived family: 1 failed",
+   "paranoia guard not told of new rows, or of dead rows: 1 failed each",
+   "one unbounded piece: 1 failed (320); one unbounded read: 1 failed (1004)"
+  ],
+  "not_done": [
+   "Step 4 and step 3b are not built. One person over many objects (team join and leave) is still written object by object, so the widest join is still 11,409 statements.",
+   "Found, not fixed, and present before this step: on PostgreSQL each deleted node scans the edge table, because no index leads with subject_id or object_id. RUN at 1,146,632 closure rows: 62.8 ms + 8.5 ms per node. It is now most of a new issue's removal there (1.2 of 1.6 s) and grows with the store. Recorded in the plan doc.",
+   "No clean PostgreSQL CPU comparison for single-person writes; a quiet machine is needed to confirm the size of the gain in seconds.",
+   "The 1,000-issue world and the Confluence world were not measured for this step.",
+   "The sabotages ran on SQLite only; the test module itself is green on both databases.",
+   "The independence of a batch's edges has no Lean proof.",
+   "New tests raise the collected count; the floors in formal/verify.sh and the counts in formal/FINAL_REVIEW.md were left alone as instructed."
+  ]
+ },
+ "glue3-verify-s3 (afc9daf6b30134749)": {
+  "verdict": "FAIL",
+  "findings": [
+   {
+    "severity": "major",
+    "claim": "Regression: after a rolled-back SAVEPOINT the batch leaves wrong reference counts on Node objects the session still holds, and the next write in the same transaction stores them. A node is later collected while it has live edges. On PostgreSQL a revocation then fails with a foreign-key error each time that count reaches zero; on SQLite the person loses unrelated access. The code before this step is correct in the same scenario.",
+    "evidence": "RUN, /tmp/claude-0/s/625499367457/scratchpad/notes/glue3-verify-s3/sp3.py (output in sp3.log), paranoia off and residue, both databases. Scenario: `with session.begin_nested():` run a write whose first batch succeeds and whose second is refused by the fan-out cap; keep the exception in a list; go on with ordinary removals. 13ac403 on PostgreSQL: removing user:a viewer folder:f gives `IntegrityError update or delete on table \"zanzibar_node\" violates foreign key constraint \"zanzibar_edge_subject_id_fkey\"`. 13ac403 on SQLite: 'ok', then wrong deny [('...','user','a','member','group','z')]. 229a5d9: ok and 0 wrong answers on both. At paranoia full on PostgreSQL the new code reports `I13: reference_count 4 != direct-edge degree 5`, the old code nothing. sp.py shows the stale objects directly, e.g. ('a','...',held 3, stored 5).\nCAUSE (READ): src/zanzibar/graphindex/core.py::ReachabilityIndex._count_edges updates rows by a Core UPDATE and the object by `set_committed_value`. SQLAlchemy's savepoint rollback expires only objects that were modified or flushed inside the savepoint, so these keep the undone count. The one-edge path then writes `_node.reference_count += count` from it.\nNEEDS: a Node object still referenced at the rollback (a kept exception is enough) and a further write before the outer commit or rollback. A full rollback is safe. Store commits every write, so this concerns the index-level API. `_lock_store`'s own docstring calls a savepoint around a speculative write 'an ordinary caller pattern'. No test covers a savepoint around a batch.\nFIX: make the held objects follow a savepoint rollback (change the count through the ORM, or expire them on soft rollback), with a witness test on both databases."
+   },
+   {
+    "severity": "minor",
+    "claim": "The batch asks MAX_PATH_COUNT for removals too, so it can refuse a removal that the one-edge path never refuses.",
+    "evidence": "RUN (s15.py, bound.py), with the limit lowered below a stored count: count 4, limit 2, a loss that leaves 3 gives PathCountExceeded in the batch and 'ok' one edge at a time. READ: _change_edges_piece tests `new > MAX_PATH_COUNT` whatever the sign of count; _add_indirect_edges_batch_unsafe tests only `delta > 0`, with the comment 'a removal is never refused here'. Reachable only if a stored count is already over the limit, which the constant normally prevents. Fix: ask only when count > 0."
+   },
+   {
+    "severity": "minor",
+    "claim": "Several guards of the batch are not pinned by the repo's tests. The code is right; the affected cases look unreachable or without effect today.",
+    "evidence": "RUN, sab.py, 17 mutants of my own. Green in tests/test_tk349_edge_batches.py (32) and in 12 further modules (199): path multiplicity dropped (`n * count` to `count`); the path limit not asked of the direct pair; `_any_reached` reading only its first piece; the derived flag kept on a surviving row; a zero-count closure row accepted; only the first dead subject id asked for its recorders (also green in 168 more tests including hypothesis and lookup oracle, and no difference in 288 batches of my harness). Every row the 892 measured derived batches reached had count 1, so multiplicity cannot matter on a derived relation now. The module already tests `_write_people` on a plain relation; a diamond there would pin the first two."
+   },
+   {
+    "severity": "minor",
+    "claim": "Not caused by this commit: on SQLite, a savepoint rollback with a kept exception gives a stale ALLOW, before and after this step.",
+    "evidence": "RUN (sp4.py): after the rollback, removing three tuples returns 'ok' and all three people still have access ('stale ALLOW 3'), on 229a5d9 and on 13ac403. PostgreSQL is clean on 229a5d9 in the same sequence. REASONED cause: SQLite reuses the rolled-back outbox ids and outbox_rows returns the old DeltaOutbox objects from the session's identity map, so the cascade misses the loss. It deserves its own task."
+   },
+   {
+    "severity": "minor",
+    "claim": "The author's SQLite test total is misadded.",
+    "evidence": "READ, the author's suite0-5.log: 844 + 793 + 1,281 + 826 + 1,061 + 1,590 = 6,395 passed and 11 failed, not 5,865 passed. My own full re-run at 13ac403: 857 + 793 + 1,281 + 826 + 1,062 + 1,590 = 6,409 passed, 20 skipped, 0 failed."
+   },
+   {
+    "severity": "minor",
+    "claim": "Everything else I checked holds: rows, answers, refusals, concurrency, counts and CPU seconds.",
+    "evidence": "All RUN.\nDIFFERENTIAL: about 627,000 facts against the oracle, 0 wrong. SQLite 57 random boolean schemas / 684 batches: nodes, edges, residues and outbox contents equal to one edge at a time and to the real 229a5d9 code (only node ids in cycle messages differ; outbox order differs from 229a5d9 in 7 batches). PostgreSQL 21 schemas / 252 batches: equal to one edge at a time (outbox order differs in 12). 234 rebuilds in one transaction equal.\nASYNC STORE: 43 schemas, 4,055 writes, lag up to 113: index right at the applied prefix, equal to the sync store and to 86 bulk and non-bulk builds.\nLARGE SETS: 1,300 people (PostgreSQL) and 2,000 (SQLite) with 330 folders equal; at most 903 parameters a statement.\nREFUSALS: 3,039 attempts over 31 schemas with the cap swept 1-14 and the path limit from the largest stored count up: same verdicts and texts; 86 cap and 4 path refusals came from inside the batch. Refused Store writes left log and index unchanged. The batch called directly on plain diamonds (path counts up to 72, 1,098 batches) equals one by one.\nCONCURRENCY: two writer processes on PostgreSQL, 29 schemas, 3,900 or so writes: oracle, replay and audit clean.\nSABOTAGE: 11 of my 17 mutants red.\nRECOUNT: all 20 SQLite statement counts and row digests match exactly. CPU before to after: new issue 6.86 to 0.55 s (lowest 6.11 to 0.40), level change 1.50 to 0.09, one assignee 0.065 to 0.036. PostgreSQL single-person writes, interleaved, lowest readings: narrow join 0.996 to 0.768, leave 0.864 to 0.752, one assignee 0.063 to 0.056, removed 0.053 to 0.051: not slower.\nTESTS: hypothesis, lookup and wildcard property with seeds 31337 and 90210: 69 passed each. PostgreSQL leg 1,019 passed, 4 skipped. formal/conformance 1,291 passed. claim_rot --check rc 0."
+   }
+  ],
+  "not_checked": [
+   "PostgreSQL CPU seconds for a new issue, a level change and the widest join (only single-person writes were re-measured there)",
+   "The 1,000-issue world and the Confluence world",
+   "My sabotages on PostgreSQL (SQLite only)",
+   "The author's 37 sabotages were read, not re-run",
+   "The PostgreSQL differential was compared with one edge at a time in the new code, not with the 229a5d9 code",
+   "A Lean build: the conformance run used the zcli binary already built in the main checkout; formal/lean is identical to that checkout's",
+   "The PostgreSQL scan on each deleted node that the author reports was not re-measured",
+   "No fix for the savepoint defect was tried"
+  ]
+ },
+ "glue3-fix1-s3 (a618bc1e080b570c4)": {
+  "commit": "8cf84dd8 on wt/glue3 (short hash 8cf84dd)",
+  "summary": "All findings are handled in one commit, 8cf84dd, on top of 13ac403.\n\n- Savepoint defect (major): fixed. After a savepoint rollback, every index object the session holds is read again on next use. RUN: sp3.py at paranoia off, residue and full on both databases now gives ok, 0 stale ALLOW and 0 wrong deny.\n- SQLite stale ALLOW from reused outbox ids (it existed before this step): fixed by the same change. RUN: sp4.py on both databases equals a rebuild after each of its 6 writes, 0 stale ALLOW. It needs no task of its own.\n- Path limit on removals: fixed; the batch now asks only for additions.\n- Unpinned guards: the six named, plus the removal rule, are pinned in tests/test_tk349_edge_batch_guards.py (7 tests).\n- Misadded total: READ, the old logs give 6,395 passed and 11 failed. The plan and the commit message now say so.\n\nTests RUN at 8cf84dd:\n- tests/ on SQLite, in six runs: 6,424 passed, 20 skipped, 0 failed (6,409 before, plus 15 new).\n- PostgreSQL leg: 1,034 passed, 4 skipped.\n- formal/conformance: 1,291 passed, with the main checkout's zcli binary (its formal/lean is identical). An earlier run without the binary skipped 733.\n- Hypothesis, lookup oracle and wildcard property with seeds 777 and 4242: 106 passed each.\n- claim_rot --generate changed 2 anchors, whose rows I re-read; --check is clean.\n\nNew files:\n- /tmp/claude-0/s/625499367457/scratchpad/wtglue3/tests/test_tk349_savepoints.py\n- /tmp/claude-0/s/625499367457/scratchpad/wtglue3/tests/test_tk349_edge_batch_guards.py\n\nPostgreSQL is stopped and its data deleted; my clones are deleted. Nothing was pushed.",
+  "design_changes": [
+   "src/zanzibar/graphindex/core.py::_follow_savepoint_rollbacks: ReachabilityIndex._lock_store, which index writes pass through, installs one after_soft_rollback listener per session. When a savepoint rolls back it expires the held Node, Edge, Residue, ResidueRef, IndexEntity and DeltaOutbox objects. The caller's other objects keep their values.",
+   "A write without a savepoint pays one dictionary lookup each time the store lock is really taken, and no extra SQL (READ; the existing statement-count tests stayed green).",
+   "_change_edges_piece asks MAX_PATH_COUNT only when edges are added, as the one-edge path does.",
+   "formal/CORRESPONDENCE.md section 7: two words added to the batch line ('additions only'). No Lean definition changed.",
+   "The plan has a dated correction note above section 1."
+  ],
+  "sabotages": [
+   "Savepoint, nothing forgets: 8 failed on both databases; SQLite '3 stale ALLOW, 0 wrong deny', PostgreSQL 'I13: reference_count 5 != direct-edge degree 6'",
+   "Savepoint, nodes keep their values: 8 failed on both, I13 as above",
+   "Savepoint, outbox rows keep their values: 5 failed on SQLite, '3 stale ALLOW, 0 wrong deny'. GREEN on PostgreSQL (REASONED: a sequence gives no id twice, so the fault cannot occur there)",
+   "Savepoint, every object forgets: 1 failed on both",
+   "Savepoint, one listener per write: 1 failed on both, 'assert 0 == 1'",
+   "Guard, one path a target whatever the count: 2 failed on both",
+   "Guard, limit not asked of the edge itself: 1 failed on both",
+   "Guard, limit asked of removals too: 1 failed on both, PathCountExceeded against ok",
+   "Guard, derived flag stays on a kept row: 1 failed on both, '[True, True, True] == [False, False, False]'",
+   "Guard, only the first piece asked what reaches it: 1 failed on both, 'assert not True'",
+   "Guard, a closure row without a path accepted: 1 failed on both, 'DID NOT RAISE InvariantViolation'",
+   "Guard, only the first dead subject asked for: 1 failed on both, 'missing'"
+  ],
+  "not_done": [
+   "The before/after counts and CPU seconds of step 3a were not measured again: the write path gained no SQL, and the statement-count tests are green.",
+   "The tests/ modules outside the PostgreSQL leg ran on SQLite only.",
+   "Still open from step 3a: on PostgreSQL deleting a node scans the edge table, because no index starts with subject_id or object_id.",
+   "Steps 4 and 3b of the plan are not built."
+  ]
+ },
+ "glue3-recheck1-s3 (a82df228d8ee90516)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "In the savepoint fix, making Edge objects forget undone values is a needed guard, but no repo test pins it. The shipped code is right. If someone removed Edge from _ROW_CLASSES, the tests I ran would stay green while later writes break.",
+    "evidence": "RUN. Mutant: Edge removed from src/zanzibar/graphindex/core.py::_ROW_CLASSES. The three step 3 modules stay green (47 passed), and so do 11 wider modules (179 passed). My harness (/tmp/claude-0/s/625499367457/scratchpad/notes/glue3-recheck1-s3/h.py with DROP=Edge, seeds 5-17, SQLite) fails with 'InvariantViolation: pure-indirect delta for a brand-new edge must be positive'. REASONED cause: SQLite gives a rolled-back edge id out again, and the held Edge object answers for the new row. Fix: one witness in tests/test_tk349_savepoints.py that fails with Edge dropped. Dropping Residue, or ResidueRef and IndexEntity, is also green in the same repo tests, but my harness found no effect from it either."
+   },
+   {
+    "severity": "minor",
+    "claim": "The order 'adds first, then removals' inside one reconcile is not pinned by a test. I found no effect on state.",
+    "evidence": "RUN: swapping the loop to (False, True) in processor.py leaves 47 + 179 tests green. REASONED: the gaining and losing people are different subjects, so only the order of outbox rows can change. The one-edge twin inherits the same loop, so it cannot notice."
+   },
+   {
+    "severity": "minor",
+    "claim": "All earlier findings are closed.",
+    "evidence": "RUN. (1) Savepoint defect: sp3.py at paranoia off, residue and full on SQLite and PostgreSQL gives ok, 0 stale ALLOW, 0 wrong deny. (2) SQLite stale ALLOW: sp4.py at paranoia off and residue on both databases equals a rebuild after each of its 6 writes, while 229a5d9 still shows 3 stale ALLOWs on SQLite. (3) Path limit on removals: _change_edges_piece now asks only when count > 0, and the mutant that asks always is red. (4) Unpinned guards: of the old green mutants I re-ran path multiplicity, which is red in tests/test_tk349_edge_batch_guards.py; the others are READ there, each with its own test. (5) Misadded total: READ, corrected in the plan and the commit message."
+   },
+   {
+    "severity": "minor",
+    "claim": "My own differential harness, exact limits and concurrency runs found no difference and no wrong answer.",
+    "evidence": "All RUN, with a new schema generator (nested groups, usersets of derived relations, stars, recursion through parents, there-and-back writes).\nBATCH AGAINST ONE AT A TIME: 1 to 3 writes per transaction, savepoints kept, undone or nested, every loaded object held alive, random paranoia level, small statement pieces. SQLite, seeds 5-44: 33 schemas, 396 transactions, 684 savepoints, 52,385 edge rows (6,735 with more than one path, up to 13), 11,191 outbox rows, 66 rebuilds, 102,960 facts. PostgreSQL: 14 schemas, 168 transactions, 336 savepoints, 23,794 edge rows, 5,585 outbox rows, 28 rebuilds, 43,680 facts. An earlier SQLite smoke run (seeds 0-4) added 12,480 facts. Nodes, edges, residues, outbox contents and refusal texts were equal; 0 stale ALLOW, 0 wrong deny.\nASYNC STORE, lag up to 96: 18 schemas, 1,487 writes, 66,040 facts, equal to the sync store and to 36 bulk and non-bulk builds.\nTWO WRITER PROCESSES on PostgreSQL, 507 undone savepoints: 22 schemas, 30,800 facts, oracle, replay and audit clean.\nEXACT LIMITS (edge.py, both databases): cap from one below to two above the row count, path limit from 1 to one above the count, for 1, 2 or 5 people. The batch refuses exactly below the bound, with the same text as one at a time. All 27 cap and 27 path refusals came from inside the batch and left rows and outbox unchanged; none of the 177 blocks written back at limit 1 was refused. bound.py: 1,134 more attempts and 400 Store writes, same verdicts, refusals atomic.\nAbout 256,000 oracle facts in total."
+   },
+   {
+    "severity": "minor",
+    "claim": "Sabotage, counts, CPU seconds and existing tests hold up.",
+    "evidence": "All RUN.\nSABOTAGE: 21 of my 25 mutants are red in the repo's own tests: store lock, reach check, cap (missing, and asked of removals), path limit (missing, and asked of removals), path multiplicity, reference counts (two), derived flag, implicit-node collection, outbox gains and losses, bridges (two), cascade-owed mark, held edge rows, exclusivity, savepoint nodes, savepoint outbox rows, savepoint listener. The 4 green ones are in the first two findings.\nRECOUNT, SQLite, 229a5d9 to 8cf84dd: all 20 statement counts and row digests equal the published ones. Median CPU seconds and statements: new issue 6.10 to 0.39 s (31,381 to 464); widest join 4.09 to 3.18 s, leave 3.65 to 3.18 s; narrow join 0.67 to 0.52 s, leave 0.54 to 0.49 s; level change 1.26 to 0.09 s (6,148 to 248); one assignee 0.040 to 0.036 s.\nPostgreSQL, single-person writes, interleaved, lowest readings: narrow join 1.007 to 0.763, leave 0.869 to 0.752, one assignee 0.064 to 0.055, removed 0.055 to 0.050. Not slower.\nTESTS: tests/ on SQLite in six parts: 859 + 851 + 1,333 + 781 + 1,017 + 1,583 = 6,424 passed, 20 skipped, 0 failed. Hypothesis, lookup and wildcard property with seeds 5150 and 271828: 69 passed each. formal/conformance: 1,291 passed, using the main checkout's zcli build (formal/lean is identical). Full PostgreSQL leg: 1,034 passed, 4 skipped. claim_rot --check rc 0."
+   }
+  ],
+  "not_checked": [
+   "PostgreSQL CPU seconds for new issue, level change and widest join were not measured again; only narrow join and one assignee were.",
+   "I did not compare outbox row ORDER in my harness, only contents; the repo's own edge-batch tests assert the order.",
+   "The tests/ modules outside the PostgreSQL leg ran on SQLite only.",
+   "I did not regenerate the correspondence anchor pin. I read the diff of the CORRESPONDENCE.md section 7 line and ran claim_rot --check; I did not read again the full rows of the mapped functions. No Lean build was run.",
+   "Merging with the parallel edits to formal/lean and CORRESPONDENCE.md on wt/glue was not tried.",
+   "The path limit was tested by lowering MAX_PATH_COUNT, not at its real value.",
+   "I did not re-run the mutants for the derived flag on a kept row, the zero-count closure row, the first-piece reach check and the dead-subject recorders; their tests exist and pass.",
+   "The PostgreSQL scan on deleting a node (no index starting with subject_id or object_id) is still open, as the author says; I did not measure it.",
+   "The named commit 8cf84dd8 does not resolve; I checked the head of wt/glue3, 8cf84dd02d71221c34611ead4e0d30effbb8180a."
+  ]
+ }
+}
