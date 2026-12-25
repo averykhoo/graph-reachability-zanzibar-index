@@ -604,6 +604,11 @@ class DeltaProcessor:
         if key not in self._declared:
             return False
         have = self._declared[key]
+        if have is None and scope is not None:
+            # What was read for everyone holds everyone's rows, but nobody looked up the nodes
+            # of subjects who had none of them.
+            m.find((*s, '') for s in scope)
+            return True
         return have is None or scope is not None and have.issuperset(scope)
 
     def _declare(self, group: Mapping[Key, Collection[SubjectKey] | None],

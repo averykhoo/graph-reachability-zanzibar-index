@@ -92,6 +92,17 @@ type page
     define aa: [user] but not other
     define zz: [user, user:*] but not blocked
 '''
+SELF = '''model
+  schema 1.1
+type user
+type page
+  relations
+    define parent: [page]
+    define entry: [user]
+    define both: entry and entry from parent
+    define only: entry but not entry from parent
+    define up: only from parent
+'''
 DOC = HEAD + '''type doc
   relations
     define e: [user, group#member]
@@ -259,6 +270,8 @@ WITNESSES = {
         [remove(bare('a', 'aa', 'page:p1'), bare('a', 'blocked', 'page:p0'))]),
     'an operand on the same object': (
         KID, add(A0, B0, bare('a', 'ok', 'page:p0')), [add(bare('b', 'ok', 'page:p0'))]),
+    'a page becomes its own parent': (
+        SELF, add(A0, B0), [add(up('p0', 'p0'))]),
     'one person joins and leaves a group on many documents': (
         DOC, add(*(grant('g', 'e', f'doc:p{i}') for i in range(SPREAD))),
         [add(bare('a', 'member', 'group:g'), bare('b', 'member', 'group:h')),
@@ -419,6 +432,14 @@ def _loss_as_gain(mp):
     mp.setattr(Overlay, '_flip', lambda self, s, o, added: real(self, s, o, True))
 
 
+def _everyone_is_anyone(mp):
+    """A key read for everyone counts as read for any name (a real fault, found 2026-12-25 by
+    ``test_tk349_small_bound.py``): nobody has asked for a node of a person without rows."""
+    real = processor.DeltaProcessor._was_declared
+    mp.setattr(processor.DeltaProcessor, '_was_declared', lambda self, m, key, scope: real(
+        self, m, key, None if self._declared.get(key, scope) is None else scope))
+
+
 #: rule -> (how it is broken, the world that needs it, route, bound, how that world fails)
 SABOTAGES = {
     'the operands not declared': (
@@ -433,6 +454,8 @@ SABOTAGES = {
         _declaring(lambda mp: mp.setattr(
             Overlay, 'read_into', lambda self, o, at_most=None: True)),
         'two people leave a tree', 'public', 50_000, 'UndeclaredRead'),
+    'declared for everyone is declared for any name': (
+        _everyone_is_anyone, 'a page becomes its own parent', 'public', 5, 'UndeclaredRead'),
     'only the first parent': (
         _first_parent, 'a page with two parents', 'public', 50_000, 'wrong deny'),
     'only one of several people handed on': (
