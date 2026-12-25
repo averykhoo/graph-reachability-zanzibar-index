@@ -8,8 +8,9 @@ build either one on its own. This page shows how to use the set engine on its ow
 warns against writing to the graph index on its own.
 
 **In an application, prefer the `Store`**, with one exception. Open a set engine without a
-`Store` for tooling, experiments, and write-heavy loads where the graph index is the wrong
-trade (see [When not to use this library](../explanation/limits.md#when-not-to-use-this-library)).
+`Store` for tooling and experiments. For a load where the graph index is the wrong trade, such as
+frequent writes to large groups, use a [`BitmapStore`](bitmap-store.md), which needs no index and
+holds no tuples in memory.
 Never write to the graph index without a `Store`: driving it yourself means doing by hand
 what the `Store` does on every write, and a skipped step fails silently, so the index then
 gives wrong answers with no error.
@@ -19,9 +20,7 @@ gives wrong answers with no error.
 
 Use the **set engine on its own** when you want answers computed from stored tuples and you
 do not need the graph index, the tuple log or freshness tokens. Examples are a test, a
-script that evaluates a model against some tuples, a one-off analysis, or a load where
-writes far outnumber reads, so the graph index's write-time cost does not pay off. Keep in
-mind:
+script that evaluates a model against some tuples, or a one-off analysis. Keep in mind:
 
 - It never commits. `add_tuple` and `remove_tuple` stage rows on your session, and you
   commit it.

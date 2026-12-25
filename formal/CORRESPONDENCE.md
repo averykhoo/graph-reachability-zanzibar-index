@@ -1123,6 +1123,35 @@ The bullet is corrected in place below.
 These were neither mapped nor declared. None is a bug; each is a place where an
 auditor must know the pin is a Python↔Python differential, not a Lean twin.
 
+* **The bitmap engine (added 2026-12-25, `TK-332`).** `src/zanzibar/bitmapengine/` and
+  `BitmapStore` (`src/zanzibar/store/bitmap.py`) are a third evaluator over the same tuples, with their
+  state in the `zanzibar_bm_*` tables. **Nothing in Lean describes them, and no theorem covers
+  them**: not lookup (`src/zanzibar/bitmapengine/evaluator.py`), not `check` and "who
+  can" (`src/zanzibar/bitmapengine/objects.py`), not the upkeep of the rows
+  (`src/zanzibar/bitmapengine/storage.py`). The equivalence theorems are about the set
+  engine and the graph index only. What stands in for a proof, all Python to Python:
+  - agreement with the independent oracle, the set engine and the graph index over full query grids:
+    `tests/test_matrix.py`, `tests/parity.py` (so every test that uses `ParityEngine`),
+    `tests/test_lookup_oracle.py`, `tests/test_hypothesis.py`;
+  - its own nets: `tests/test_bitmap_objects.py`, `tests/test_bitmap_engine_parity.py`,
+    `tests/test_bitmap_admission.py` (which writes it accepts), `tests/test_bitmap_confluence_inherit.py`;
+  - transactions, locks and several instances: `tests/test_bitmap_store.py`, `tests/test_bitmap_ha.py`;
+  - at run time `src/zanzibar/store/bitmap.py::BitmapStore.verify`, on request: the stored rows
+    against the tuples, then `check`, `lookup` and `lookup_reverse` against each other on a sample.
+
+* **The id map and the bitmap answers (added 2026-12-25, `TK-318`).** `lookup_bitmap` on every
+  backend is the plain lookup's answer, with each name replaced by a number. Lean has no numbers and
+  no bitmaps, so this last step is unmodelled. For the graph index the numbers are in
+  `zanzibar_index_entity`, kept by `src/zanzibar/graphindex/core.py::ReachabilityIndex._name_entity`
+  and `src/zanzibar/graphindex/id_map.py::complete_id_map`, and started afresh by
+  `src/zanzibar/graphindex/id_map.py::restart_id_map` in a build. The map is written beside the
+  closure and nothing in the closure, the cascade or `check` reads it, so the graph theorems do not
+  depend on it (REASONED). The contract is `src/zanzibar/bitmap_lookup.py::IdMapTable`: within one
+  generation a name keeps its number and no number goes to a second name. A break of it could show a
+  row to someone who may not see it. Pinned by `tests/test_tk318_lookup_bitmap.py` (against the
+  oracle), `tests/test_tk318_bitmap_sql.py` (the SQL conditions) and
+  `tests/test_bitmap_output_types.py`.
+
 * **The async apply step's STALL marker and the read-path freshness fallback (added
   2026-10-02b, `TK111`).** `src/zanzibar/store/_store.py::Store.catch_up` now
   records any failure on the cursor row via `::Store._record_stall`, and

@@ -2,6 +2,16 @@
 
 > **ACTIVE-PLAN** (2026-12-23), live until `TK-347` closes, then FROZEN. Home row: `TK-347`.
 > Corrections are appended, dated, directly below this line; the body is provenance.
+>
+> **Correction 2026-12-25 (READ).** Two statements about `BitmapEngine` below are out of date: the census row "`BitmapEngine`
+> writers (unreleased)", and "`BitmapEngine` (a prototype, not in the wheel) has no mark; its fingerprint check stands".
+> - `BitmapEngine` no longer writes; it only reads (`b110c43`). `store/bitmap.py::BitmapStore` writes, and owns the
+>   transaction: `add_tuple`, `remove_tuple`, `catch_up` and `rebuild` commit through `_interrupt.py::commit_owned`, so an
+>   interrupt rolls back first, as in `Store`. `build_bitmap_view` does the same.
+> - The view's own writers (`bitmapengine/storage.py::BitmapView`) carry the interrupt mark since `416f773`, so a caller who
+>   drives the view himself cannot commit a half either.
+> - No read or write compares a fingerprint any more. `BitmapStore.verify` compares the view with the tuples on request.
+> - Both ship in the 0.1.4 wheel.
 
 Labels: **READ** = first-hand reading of the code; **RUN** = first-hand run; **REASONED** = an
 argument, not checked by a run. Paths are under `src/zanzibar/`. The census was written before

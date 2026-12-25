@@ -108,6 +108,9 @@ in-memory bitmaps, built by replaying every stored tuple when it opens and again
   one per request.
 - The set engine's memory per tuple has not been measured on its own.
 
+A {py:class}`zanzibar.store.bitmap.BitmapStore` has no such state. It holds nothing about the
+tuples in memory, and opening it reads the schema and one row.
+
 ## Two caps on a single write
 
 ### The write fan-out cap
@@ -265,14 +268,13 @@ This library is probably the wrong choice if:
   a schema with `and` / `but not` also updates those relations on every write. Granting
   large groups is where the rows multiply: a store kept up with at most about one write
   every 3 s when each added 10,000 rows, and one every 30 s at 100,000.
-  - **Use the set engine on its own instead**, as
-    [Use the backends directly](../how-to/backends-direct.md#use-the-set-engine-on-its-own)
-    shows. It has no per-row cost: a write stores one
-    tuple, so its write rate is your database's insert rate. It pays elsewhere. Every read
-    computes its answer, and that cost has not been measured for large groups. Every
-    process holds all the tuples in memory and replays them when it opens. There is no
-    tuple log and there are no tokens, so one process does not see another's writes until
-    it calls `rebuild()`.
+  - **Use a `BitmapStore` instead**, as
+    [Keep permissions as bitmaps in the database](../how-to/bitmap-store.md) shows. A write is a
+    few row updates, however many people it reaches. A check costs more than with the graph
+    index. The set engine on its own
+    ([Use the backends directly](../how-to/backends-direct.md#use-the-set-engine-on-its-own))
+    has cheap writes too, but it holds all the tuples in memory and has no tuple log, so one
+    process does not see another's writes until it calls `rebuild()`.
   - **Async mode (`sync=False`) is not a way around it.** It takes the index work out of
     the write, but the index still applies every row later, at the same cost per row. It
     absorbs bursts. Under a rate that stays above what `catch_up()` can apply, the index

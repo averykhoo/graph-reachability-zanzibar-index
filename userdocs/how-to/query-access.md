@@ -229,6 +229,27 @@ an object-side `"all"` marker from `lookup`, meaning "this relation on every obj
 type"; see
 [How wildcards show up in lookups](../explanation/wildcard-extensions.md#how-wildcards-show-up-in-lookups).
 
+## Filter your own table by what a user may see
+
+To show the newest 50 tickets that alice may see, do not list all her tickets by name. Ask for
+the answer as a compressed set of numbers, and let the database join it to your table:
+
+```python
+from zanzibar import join_allowed
+
+seen = store.lookup_bitmap("user:alice", object_type="doc", relation="viewer")
+print(len(seen.bitmap()))  # -> 2
+print(seen.covers_all)  # -> False
+print(seen.unmapped)  # -> ()
+# then: select(Doc).where(join_allowed(Doc.name, seen, engine))
+```
+
+[Show only the rows a user may see](bitmap-store.md#show-only-the-rows-a-user-may-see) has the
+whole recipe, with the mistakes to avoid. One of them loses rows without an error: `seen.unmapped`
+lists allowed names that have no number, and a filter that ignores it leaves their rows out. On an
+async store, a name that `catch_up()` has not reached yet is not in the answer at all, as with
+`lookup`.
+
 ## Expand a relation on one object
 
 `expand` answers "who has this relation on this object?" with an

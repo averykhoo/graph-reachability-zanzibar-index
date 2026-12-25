@@ -81,7 +81,10 @@ class GraphIndexOwnsWrites(ZanzibarError, RuntimeError):
         super().__init__(
             f'store {store_id!r} has a graph index ({index_store_id!r}), which would not see a '
             f'BitmapStore write: its reads could go on allowing what this write revokes. Write '
-            f'through Store(session, {store_id!r}); this BitmapStore follows its log')
+            f'through Store(session, {store_id!r}); this BitmapStore follows its log. To add a '
+            f'graph index to a store of bitmaps, build it first, with zanzibar.store.build_index'
+            f'(session, {store_id!r}), and open the Store after that: a Store opened before the '
+            f'index is built denies everybody until its catch_up() or its next write')
 
     def __reduce__(self):
         return type(self), (self.store_id, self.index_store_id)

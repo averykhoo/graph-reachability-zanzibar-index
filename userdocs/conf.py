@@ -109,6 +109,12 @@ nitpick_ignore = [
     ("py:class", "zanzibar.schema.rules.Filter"),
     ("py:class", "zanzibar.schema.syntax.DeclaredRelations"),
     ("py:class", "zanzibar.store.models.IndexCursor"),
+    # In the signatures of the bitmap lookups (0.1.4), and in no ``__all__`` either.
+    ("py:class", "zanzibar.bitmapengine.engine.BitmapLookupResult"),
+    ("py:class", "zanzibar.bitmap_lookup.Codec"),
+    ("py:class", "zanzibar.bitmap_lookup.IdSource"),
+    ("py:class", "zanzibar.bitmap_lookup.OrdinalScope"),
+    ("py:class", "zanzibar.bitmap_lookup.ResolvedIds"),
 ]
 
 # -- Public names for internal module paths ----------------------------------

@@ -11,6 +11,11 @@ Two backends give the same answers with opposite cost models. The set engine sto
 the raw tuples and computes each answer when you ask; the graph index stores every implied
 relationship ahead of time, so a check is a few indexed lookups and the work moves to writes.
 
+For data where one write would touch too many rows, there is a second kind of store since 0.1.4:
+[`BitmapStore`](https://averykhoo.github.io/graph-reachability-zanzibar-index/explanation/two-backends.html#a-store-without-the-graph-index)
+keeps compressed bitmaps in the database instead of the graph index. Its writes stay small, and its
+checks cost more.
+
 **Status: alpha, research code, no support promised.** It is heavily tested but has never
 run in production, it has no performance target, and the API may change in any 0.x release.
 Issues and pull requests are welcome; answers are best-effort.

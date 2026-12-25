@@ -44,10 +44,11 @@ The code for step 2:
 
 ```python
 # not run: it rebuilds the index in your own database
-from sqlmodel import Session, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 from zanzibar.store import rebuild_index
 
 engine = create_engine(DATABASE_URL)   # your database, WITHOUT isolation_level="AUTOCOMMIT"
+SQLModel.metadata.create_all(engine)   # adds the tables that are new in 0.1.4
 with Session(engine) as session:       # a new session, with nothing pending
     rebuild_index(session, "my-app")   # your store id
 ```
@@ -115,6 +116,24 @@ open transaction, and what happened next decides what is wrong now:
 
 ### What else changed
 
+- **An existing database needs new tables.** Run `SQLModel.metadata.create_all(engine)` once, after
+  `import zanzibar.store`. It creates only what is missing. Without `zanzibar_index_entity` and
+  `zanzibar_index_generation` a `Store` raises {py:exc}`zanzibar.TablesNotCreated`. The
+  [bitmap store](../how-to/bitmap-store.md) has four tables of its own, needed only if you use it.
+- **New: a store that keeps bitmaps in the database instead of a graph index**,
+  {py:class}`zanzibar.store.bitmap.BitmapStore`. Its writes stay small however many people they
+  reach, and its checks cost more. How to choose, with what we measured:
+  [Keep permissions as bitmaps in the database](../how-to/bitmap-store.md#choose-a-store).
+- **New: `lookup_bitmap`, `lookup_reverse_bitmap` and `join_allowed`**, to filter your own table by
+  what a user may see, in SQL
+  ([Show only the rows a user may see](../how-to/bitmap-store.md#show-only-the-rows-a-user-may-see)).
+  Look at `unmapped` in the answer: a filter that ignores it loses rows without an error.
+- **`build_index` and `rebuild_index` write one `SNAPSHOT` row to the change outbox**, not one row for
+  each pair. This matters only if code of yours follows the outbox. Upgrade every process first, then
+  take one new copy of the index. Reading from before a build raises
+  {py:exc}`zanzibar.SnapshotRequired`, and so does `run_cascade(0)` on such a store. See
+  [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself).
+- `build_index` and `Store.adopt` make other writers wait instead of failing when one writes meanwhile.
 - A standalone set engine now refuses the wildcard combinations that a `Store` always refused,
   such as `[group:*#member]` where `group#member` uses `but not`, with
   {py:exc}`zanzibar.UnsupportedByGraphIndex`. If you run such a schema on a set engine, change it

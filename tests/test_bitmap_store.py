@@ -672,6 +672,8 @@ def test_a_bitmap_store_does_not_write_beside_a_graph_index(db, pair):
         with pytest.raises(GraphIndexOwnsWrites) as refusal:
             write()
         assert refusal.value.store_id == 's' and state(db) == before
+        # The order that works: a Store opened before the build answers from an empty index.
+        assert "build it first, with zanzibar.store.build_index(session, 's')" in str(refusal.value)
     graph.remove_tuple(*U_VIEWS_D)
     assert graph.check(*OK) is bitmap.check(*OK) is False
 

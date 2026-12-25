@@ -73,6 +73,11 @@ Two further gates use the same idea:
   to all the backends at once and fails the test unless they agree on every query, so a test written
   for some other purpose also checks equivalence as a side effect.
 
+The [bitmap store](../how-to/bitmap-store.md) (new in 0.1.4) runs in the same comparisons: in the
+matrix, in the lookup gate, in the test engine that runs every backend at once, and in the
+random sequences of the next section. It is a separate evaluator over its own tables, so an error
+in it shows as a disagreement.
+
 What the matrix cannot catch: a disagreement on a schema shape, or a pattern of tuples,
 that no corpus contains.
 

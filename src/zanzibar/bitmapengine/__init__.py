@@ -1,12 +1,12 @@
 """
 bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 
-STATUS: unfinished, and not part of a release yet. An application uses
-``zanzibar.store.bitmap.BitmapStore``, which owns the transactions, the locks, the tuple log and
-the snapshots. This package is what it is made of: the view and its upkeep (``storage.py``), which
-writes are accepted (``admission.py``), "what can this subject reach" (``lookup``, in
-``evaluator.py``), "who can" and ``check`` (``objects.py``), and ``BitmapEngine``, which puts the
-reads behind one door (``engine.py``). Each module says how, and its limits.
+Internal: an application uses ``zanzibar.store.bitmap.BitmapStore``, which owns the transactions,
+the locks, the tuple log and the snapshots. This package is what it is made of: the view and its
+upkeep (``storage.py``), which writes are accepted (``admission.py``), "what can this subject
+reach" (``lookup``, in ``evaluator.py``), "who can" and ``check`` (``objects.py``), and
+``BitmapEngine``, which puts the reads behind one door (``engine.py``). Each module says how, and
+its limits.
 
 What is stored (all tables ``zanzibar_bm_*``; a view rebuildable from
 ``zanzibar_relation_tuple``, which stays the source of truth)

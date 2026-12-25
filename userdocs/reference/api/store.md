@@ -16,8 +16,8 @@ are documented here under their top-level names.
 ```{eval-rst}
 .. autoclass:: zanzibar.Store
    :members: adopt, add_tuple, remove_tuple, catch_up, index_stalled, stall_error,
-             refresh, lag, check, check_many, lookup, lookup_reverse, expand, result_keys,
-             excluded_keys, watermark
+             refresh, lag, check, check_many, lookup, lookup_reverse, lookup_bitmap,
+             lookup_reverse_bitmap, expand, result_keys, excluded_keys, watermark
 
    The constructor opens an existing store, or creates one when ``schema`` is given.
    Every argument, with its type, default and meaning, is listed under "Store
@@ -213,6 +213,13 @@ does not maintain a graph index.
 
       Which build ran: ``'bulk'`` or ``'incremental'``.
 ```
+
+Both builds number the names of the index afresh, so a bitmap that
+{py:meth}`~zanzibar.Store.lookup_bitmap` gave before a rebuild matches no row afterwards. Look up
+again.
+
+A store that keeps its permissions as bitmaps, without a graph index, is on
+[its own page](bitmaps.md).
 
 ## The schema record and the tuple log
 

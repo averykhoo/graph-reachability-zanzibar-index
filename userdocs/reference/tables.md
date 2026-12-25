@@ -1,7 +1,8 @@
 # Database tables
 
-The library stores everything in twelve tables, all named `zanzibar_*`, with every explicit
-index named `ix_zanzibar_*`. Many stores share one set of tables: each row carries its store
+The library stores everything in sixteen tables, all named `zanzibar_*`, with every explicit
+index named `ix_zanzibar_*`. Twelve of them belong to every {py:class}`~zanzibar.Store`. The other
+four exist only if you import the [bitmap store](../how-to/bitmap-store.md). Many stores share one set of tables: each row carries its store
 id.
 
 ## Creating them
@@ -27,6 +28,19 @@ SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
 ```
 
+The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
+
+```python
+import zanzibar.store.bitmap
+
+SQLModel.metadata.create_all(engine)  # adds the missing ones
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")))  # -> ['zanzibar_bm_entity', 'zanzibar_bm_obj', 'zanzibar_bm_store', 'zanzibar_bm_subj']
+```
+
+**Version 0.1.4 added six tables**: `zanzibar_index_entity`, `zanzibar_index_generation` and these
+four. A database from an older version needs `create_all` once after you upgrade. It creates only
+the missing tables and leaves the others as they are.
+
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the
 first {py:class}`~zanzibar.Store` then raises {py:exc}`zanzibar.TablesNotCreated`.
@@ -50,10 +64,15 @@ migrations.
 | `zanzibar_index_entity` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation` | one row per graph index store id: which numbering the integers belong to | per store |
 | `zanzibar_delta_outbox` | a row for every change in reachability, read by the `and` / `but not` maintenance. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
+| `zanzibar_bm_store` | bitmap store: one row per store, with the format of its bitmaps and how far in the tuple log they are | per store |
+| `zanzibar_bm_entity` | bitmap store: a number for each entity name. Only a rebuild drops rows. | per name |
+| `zanzibar_bm_subj` | bitmap store: for a subject and a relation, the set of objects, compressed | with the live tuples |
+| `zanzibar_bm_obj` | bitmap store: for an object and a relation, the set of subjects, compressed | with the live tuples |
 
 Of these, `zanzibar_schema_record`, `zanzibar_tuple_log` and `zanzibar_relation_tuple` are
-the source data. Everything else is the graph index, which can be built again from them
-({py:func}`zanzibar.store.rebuild_index`).
+the source data. The `zanzibar_bm_*` tables are the bitmap store's and can be built again from
+them ({py:func}`zanzibar.store.bitmap.build_bitmap_view`). Everything else is the graph index,
+which can be built again too ({py:func}`zanzibar.store.rebuild_index`).
 
 Nothing prunes `zanzibar_delta_outbox` for you; prune it with
 {py:func}`zanzibar.graphindex.prune_outbox`. The tuple log is not compacted.
@@ -68,12 +87,13 @@ exported for reading; the library's write path is {py:class}`zanzibar.Store`.
 ## Deleting a store
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
-close every `Store` instance on that store id, then delete its rows from all twelve tables in
-one transaction. Ten tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
+close every `Store` and `BitmapStore` instance on that store id, then delete its rows from all the
+tables you have in one transaction. Most tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
 and `zanzibar_index_cursor` in `index_store_id`. Delete the graph index's rows before
 `zanzibar_store`, which they reference. The SQL is yours to write and run; for example:
 
 ```sql
+-- the graph index
 DELETE FROM zanzibar_residue_ref    WHERE store_id = :id;
 DELETE FROM zanzibar_residue        WHERE store_id = :id;
 DELETE FROM zanzibar_edge           WHERE store_id = :id;
@@ -83,6 +103,12 @@ DELETE FROM zanzibar_index_generation WHERE store_id = :id;
 DELETE FROM zanzibar_delta_outbox   WHERE store_id = :id;
 DELETE FROM zanzibar_index_cursor   WHERE index_store_id = :id;
 DELETE FROM zanzibar_store          WHERE id = :id;
+-- the next four only if you use the bitmap store
+DELETE FROM zanzibar_bm_subj        WHERE store_id = :id;
+DELETE FROM zanzibar_bm_obj         WHERE store_id = :id;
+DELETE FROM zanzibar_bm_entity      WHERE store_id = :id;
+DELETE FROM zanzibar_bm_store       WHERE store_id = :id;
+-- the source data
 DELETE FROM zanzibar_relation_tuple WHERE store_id = :id;
 DELETE FROM zanzibar_tuple_log      WHERE store_id = :id;
 DELETE FROM zanzibar_schema_record  WHERE store_id = :id;

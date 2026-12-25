@@ -12,7 +12,8 @@ this package directly only to run the set engine on its own.
 
 ```{eval-rst}
 .. autoclass:: zanzibar.setengine.SetEngine
-   :members: rebuild, check, check_many, lookup, filter_result, result_keys, excluded_keys
+   :members: rebuild, check, check_many, lookup, filter_result, result_keys, excluded_keys,
+             lookup_bitmap, lookup_reverse_bitmap
 
    ``SetEngine(session, store_id, schema=None, *, object_wildcard_shapes=frozenset(),
    ops=RoaringSets, ruleset=None)`` opens the set engine on ``store_id`` and replays its

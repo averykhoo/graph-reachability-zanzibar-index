@@ -56,6 +56,8 @@ src/zanzibar/
   graphindex/          the graph index (closure core, wildcard façade,
                        boolean delta processor, invariants, outbox)
   setengine/           the set engine (bitmap evaluation, MemberSet, interner)
+  bitmapengine/        the bitmap engine: roaring bitmaps kept in the database (used through
+                       store/bitmap.py::BitmapStore)
   store/               the composed system: source-of-truth tuples + permanent
                        log feeding the index (sync or async), freshness tokens,
                        offline index builds - the Zanzibar/Leopard split
@@ -511,8 +513,8 @@ schema rewrite to rules/filters
 
 ## The two backends: a memoization spectrum
 
-The repo now ships **two evaluation backends with identical semantics and opposite cost
-models** — they are the two endpoints of a single memoization spectrum:
+Since 0.1.4 there is a third, the bitmap engine: see the last bullet. The repo started with
+**two evaluation backends with identical semantics and opposite cost models** — they are the two endpoints of a single memoization spectrum:
 
 * the **graph index** (`zanzibar.graphindex`, `WildcardIndex`) memoizes *everything at write time*.
   It materialises the full transitive closure (plus wildcard bridges) as ref-counted
@@ -530,6 +532,13 @@ models** — they are the two endpoints of a single memoization spectrum:
   tuple mentioning an entity is removed its id (and mapping) is freed and recycled — so
   in-memory size tracks the *live* entity count, not the lifetime count, and high churn of
   temporary entities cannot leak (nor exhaust the uint32 id domain).
+* the **bitmap engine** (`src/zanzibar/bitmapengine/`, used through
+  `zanzibar.store.bitmap.BitmapStore`) also computes answers when asked, but keeps its state in
+  the **database**, as roaring bitmaps. A write changes a few rows, however many people it
+  reaches, and a process holds no tuples in memory. A check costs more than on the graph index.
+  Use it when groups or folders are so large that the graph index's writes are too slow. It is
+  tested against the other two and the oracle, and is not covered by the Lean proofs. How to
+  choose and use it: `userdocs/how-to/bitmap-store.md`.
 
 **Identifier validation.** Surrogate identities (entity types, entity names, relations)
 are constrained on every write — in *both* backends — to a strict, delimiter-free charset
@@ -660,10 +669,10 @@ documented hook).
 
 ### Non-goals (documented hooks only)
 
-Cross-query caching / version-counter invalidation; bitmap snapshot persistence
-(`BitMap.serialize()` blobs — state is in-memory, rebuilt from `RelationTuple` on open); deltas
-from the set engine; wiring the graph backend through `RelationTuple` (harness-level fan-out
-only — `WildcardIndex` is finished code); an asynchronous delta processor, i.e. a boolean cascade
+Cross-query caching / version-counter invalidation; persistence for the set engine (its state
+is in memory, rebuilt from `RelationTuple` on open; the bitmap engine is the one that stores its
+bitmaps); deltas from the set engine; wiring the graph backend through `RelationTuple`
+(harness-level fan-out only — `WildcardIndex` is finished code); an asynchronous delta processor, i.e. a boolean cascade
 run outside the write transaction (the replay property keeps the seam viable;
 SAVEPOINT-per-delta noted in the spec; index catch-up itself IS async-capable, via
 `Store(sync=False)` + a caller-scheduled `catch_up()`); exposing derived-relation deltas
