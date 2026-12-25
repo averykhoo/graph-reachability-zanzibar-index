@@ -36,7 +36,7 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 
 from .cascade_mark import clear as _clear_cascade_owed
-from .core import persisted_id
+from .core import IDS_PER_STATEMENT, persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
 from .models import Edge, Node, ResidueRef, Residue
@@ -705,9 +705,9 @@ class DeltaProcessor:
         """Types T with a stored ``T:*`` tupleset tuple on ``(obj, ts)``."""
         return self._stored_tupleset_subjects(object_type, obj_name, ts, parent_types)[1]
 
-    def _keys_referencing(self, node_id: int) -> list[Key]:
-        """Reconcile keys of every residue whose ``neg``/``upos`` records this subject
-        node id -- an UNCONDITIONAL scan, on every schema.
+    def _keys_referencing(self, *node_ids: int) -> list[Key]:
+        """Reconcile keys of every residue whose ``neg``/``upos`` records one of these subject
+        node ids -- an UNCONDITIONAL scan, on every schema.
 
         A recorded id is in general NOT justified by a direct edge on the recording
         object (TTU from-chain usersets and lifted userset memberships are edge-free by
@@ -723,18 +723,16 @@ class DeltaProcessor:
         The liveness filter is retained deliberately: a reference whose recording
         object node row is gone yields no key, exactly as the scan it replaced did,
         so ``_residue_references`` keeps its meaning."""
-        out: list[Key] = []
-        rows = self.session.exec(
-            select(ResidueRef)
-            .where(ResidueRef.store_id == self.store_id)
-            .where(ResidueRef.subject_node_id == node_id)
-            .order_by(ResidueRef.object_node_id)      # type: ignore[arg-type]
-        ).all()
-        for row in rows:
-            obj = self.session.get(Node, row.object_node_id)
-            if obj is not None:
-                out.append((obj.type, obj.predicate, obj.name))
-        return out
+        out: dict[Key, None] = {}
+        for i in range(0, len(node_ids), IDS_PER_STATEMENT):
+            out.update(dict.fromkeys(self.session.exec(
+                select(Node.type, Node.predicate, Node.name)
+                .join(ResidueRef, col(ResidueRef.object_node_id) == col(Node.id))
+                .where(ResidueRef.store_id == self.store_id)
+                .where(col(ResidueRef.subject_node_id).in_(node_ids[i:i + IDS_PER_STATEMENT]))
+                .order_by(col(Node.id))
+            ).all()))
+        return [(t, p, n) for t, p, n in out]
 
     def _residue_references(self, node_id: int) -> bool:
         return bool(self._keys_referencing(node_id))
@@ -789,14 +787,15 @@ class DeltaProcessor:
         """``_write_derived`` for several live subjects of one object, written together where
         the edges allow it."""
         object_type, rel, obj_name = key
-        together = False
-        if people and add:
+        if not people:
+            return
+        if add:                                         # pinned, as in ``_write_derived``
             self.idx.node(rel, object_type, obj_name, create_if_missing=True, implicit=False)
-            self.widx.processor_writes = True
-            try:
-                together = self.widx._add_people(people, rel, object_type, obj_name)
-            finally:
-                self.widx.processor_writes = False
+        self.widx.processor_writes = True
+        try:
+            together = self.widx._write_people(people, rel, object_type, obj_name, add)
+        finally:
+            self.widx.processor_writes = False
         if not together:
             for n in people:
                 self._write_derived((n.predicate, n.type, n.name), object_type, rel, obj_name,
@@ -1365,10 +1364,9 @@ class DeltaProcessor:
         # memberships, X4; transitively-reached closure-leaf concretes) are not
         # edge-justified anywhere and no other delta reaches them -- reconcile every
         # residue still holding the id, which prunes it wholesale.
-        for nid in {r.subject_node_id for r in rows}:
-            if get_by_id(nid) is None:
-                for ref_key in self._keys_referencing(nid):
-                    self._schedule(keys, ref_key, None)
+        for ref_key in self._keys_referencing(*sorted(
+                nid for nid in ids if get_by_id(nid) is None)):
+            self._schedule(keys, ref_key, None)
 
         # -- pass 1, per row: the leaf's own key, and whose reach of the object changed --
         changed: dict[Key, Scope] = {}
@@ -1791,15 +1789,13 @@ class DeltaProcessor:
             obj_node = self._node(rel, object_type, obj_name)
             if obj_node is None:
                 return False
-            changed = False
             old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
             subjects = self._nodes_by_ids(
                 e.subject_id for e in self._direct_incoming(persisted_id(obj_node)))
-            for n in sorted(subjects.values(),
-                            key=lambda n: (n.predicate, n.type, n.name)):
-                self._write_derived((n.predicate, n.type, n.name), object_type, rel,
-                                    obj_name, add=False)
-                changed = True
+            self._write_derived_people(
+                sorted(subjects.values(), key=lambda n: (n.predicate, n.type, n.name)), key,
+                add=False)
+            changed = bool(subjects)
             if old_stars or old_neg or old_upos:
                 self._store_residue(object_type, rel, obj_name, frozenset(), set(), set())
                 changed = True

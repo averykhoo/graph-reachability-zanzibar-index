@@ -6,9 +6,9 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from enum import Enum
 from types import EllipsisType
-from typing import Final, Protocol, cast
-from sqlalchemy import (CursorResult, Engine, Integer, Row, String, func, insert, literal,
-                        select as sa_select, tuple_, update)
+from typing import Final, NoReturn, Protocol, cast
+from sqlalchemy import (CursorResult, Engine, Integer, Row, String, delete, func, insert,
+                        literal, select as sa_select, tuple_, update)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.orm.attributes import set_committed_value
@@ -898,6 +898,7 @@ class ReachabilityIndex:
                     self._raise_path_count(from_id, to_id, new)
 
         fresh: list[dict] = []
+        dead: list[Edge] = []
         for from_id, to_id, indirect_delta in deltas:
             triple = existing.get((from_id, to_id))
 
@@ -918,8 +919,7 @@ class ReachabilityIndex:
 
             # If both fall to zero, delete entirely (direct is zero here iff it was).
             if triple.direct_edge_count == 0 and new_indirect == 0:
-                self.session.delete(triple)
-                del existing[(from_id, to_id)]
+                dead.append(triple)
                 self._emit(triple.subject_id, triple.object_id, "REMOVED", node_map)
                 continue
 
@@ -941,6 +941,7 @@ class ReachabilityIndex:
 
             if old_indirect == 0 and new_indirect > 0:
                 self._emit(triple.subject_id, triple.object_id, "ADDED", node_map)
+        self._delete_edges([(persisted_id(e), e.subject_id, e.object_id) for e in dead])
         self._insert_edges(fresh)
 
     def _raise_path_count(self, from_id: int, to_id: int, new: int) -> None:
@@ -967,6 +968,17 @@ class ReachabilityIndex:
             self.session.execute(insert(Edge), rows)
             note_edge_flips(self.session, self.store_id,
                             [(r['subject_id'], r['object_id']) for r in rows], was_present=False)
+
+    def _delete_edges(self, rows: list[tuple[int, int, int]]) -> None:
+        """Delete ``Edge`` rows ``(id, subject id, object id)`` together, the mirror of
+        ``_insert_edges``."""
+        for i in range(0, len(rows), IDS_PER_STATEMENT):
+            self.session.execute(
+                delete(Edge).where(col(Edge.id).in_([r[0] for r in rows[i:i + IDS_PER_STATEMENT]]))
+                .execution_options(synchronize_session=False))
+        self._forget_edges(r[0] for r in rows)
+        note_edge_flips(self.session, self.store_id, [(s, o) for _, s, o in rows],
+                        was_present=True)
 
     def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
         """N16 outbox-drain boundary: this is the SOLE driver of ``_emit`` (every
@@ -1528,12 +1540,12 @@ class ReachabilityIndex:
             ).first() is not None
             for i in range(0, len(node_ids), IDS_PER_STATEMENT))
 
-    def _paths_below(self, subject_id: int, object_id: int) -> dict[int, int]:
-        """``{node: path count}`` of everything ``object_id`` reaches, for adding edges to it
-        from ``subject_id`` and others that nothing reaches: each such edge adds one closure
+    def _paths_below(self, subject_id: int, object_id: int, count: int) -> dict[int, int]:
+        """``{node: path count}`` of everything ``object_id`` reaches, for changing edges to it
+        from ``subject_id`` and others that nothing reaches. Each edge ADDED adds one closure
         row per entry, so the fan-out cap is asked once, for one edge, before anything is
-        written. No more rows are loaded than the cap allows."""
-        cap = self.max_closure_fanout
+        written, and no more rows are loaded than it allows. A removal is never capped."""
+        cap = self.max_closure_fanout if count > 0 else 0
         refuse = bool(cap) and not self._fanout_cap_suspended.on
         rows = select(Edge.object_id, Edge.indirect_edge_count).where(
             Edge.store_id == self.store_id).where(Edge.subject_id == object_id)
@@ -1550,9 +1562,11 @@ class ReachabilityIndex:
             raise InvariantViolation('a zero-count closure row is stored')
         return below
 
-    def _add_edges_from_unreached(self, subject_ids: Sequence[int], object_id: int) -> None:
-        """``add_edge_by_id`` from each of ``subject_ids`` to ONE object, written together: the
-        same refusals, the same final rows and the same outbox rows as one edge at a time.
+    def _change_edges_from_unreached(self, subject_ids: Sequence[int], object_id: int,
+                                     count: int) -> None:
+        """``add_edge_by_id`` (``count`` 1) or ``remove_edge_by_id`` (-1) from each of
+        ``subject_ids`` to ONE object, written together: the same refusals, the same final rows
+        and the same outbox rows as one edge at a time.
 
         The caller holds the store lock, names each subject once, and has asked
         ``_any_reached`` about them. So no subject has an ancestor: each edge touches only the
@@ -1562,47 +1576,68 @@ class ReachabilityIndex:
         The fan-out cap is a bound on ONE edge, and stays that: a bound on the sum would refuse
         a set of edges that is admitted one by one."""
         # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md section 11 (3a).
-        below = self._paths_below(subject_ids[0], object_id)
+        if count not in (-1, 1):
+            raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
+        below = self._paths_below(subject_ids[0], object_id, count)
         nodes = self._load_nodes([object_id, *below])
         size = min(IDS_PER_STATEMENT // 2, max(1, EDGE_ROWS_PER_BATCH // (len(below) + 1)))
         try:
             for i in range(0, len(subject_ids), size):
-                self._add_edges_piece(subject_ids[i:i + size], object_id, below, nodes)
+                self._change_edges_piece(subject_ids[i:i + size], object_id, below, nodes, count)
         finally:
             self._outbox_buffer = []            # as in ``_add_direct_edge_unsafe``
-        self._count_edges_on(nodes[object_id], len(subject_ids))
+        self._count_edges({object_id: nodes[object_id]}, count * len(subject_ids))
 
-    def _add_edges_piece(self, subject_ids: Sequence[int], object_id: int,
-                         below: dict[int, int], nodes: dict[int, Node]) -> None:
-        """One bounded piece of ``_add_edges_from_unreached``."""
+    def _change_edges_piece(self, subject_ids: Sequence[int], object_id: int,
+                            below: dict[int, int], nodes: dict[int, Node], count: int) -> None:
+        """One bounded piece of ``_change_edges_from_unreached``."""
         subjects = self._load_nodes(subject_ids)
         for nid in (*subject_ids, object_id):
             if nid not in subjects and nid not in nodes:
                 raise ValueError(f'node id {nid} no longer exists (concurrent removal?)')
         nodes = {**nodes, **subjects}
         stored = self._stored_edges(subject_ids, [object_id, *below])
-        # (subject, target, direct, paths), in the order one edge at a time writes them
-        pairs = [(s, t, d, n) for s in subject_ids
-                 for t, d, n in (*((t, 0, n) for t, n in below.items()), (object_id, 1, 1))]
-        for s, t, _d, n in pairs:                       # all of them before the first write
-            new = n + (stored[s, t].indirect_edge_count if (s, t) in stored else 0)
-            if new > MAX_PATH_COUNT:
-                self._raise_path_count(s, t, new)
+        # (target, direct, paths) of one subject, in the order one edge at a time writes them:
+        # the direct edge comes last when it is added, first when it goes
+        own, rest = (object_id, count, count), [(t, 0, n * count) for t, n in below.items()]
+        targets = [*rest, own] if count > 0 else [own, *rest]
+        for s in subject_ids:                           # every refusal before the first write
+            if count < 0 and ((s, object_id) not in stored
+                              or stored[s, object_id].direct_edge_count == 0):
+                self._raise_no_direct_edge(s, object_id)
+            for t, _d, n in targets:
+                new = n + (stored[s, t].indirect_edge_count if (s, t) in stored else 0)
+                if new > MAX_PATH_COUNT:
+                    self._raise_path_count(s, t, new)
 
         fresh: list[dict] = []
-        grown: dict[tuple[int, int, bool], list[int]] = {}
-        for s, t, d, n in pairs:
-            row = stored.get((s, t))
-            if row is None:
-                fresh.append(self._edge_row(s, t, d, n))
-                self._emit(s, t, 'ADDED', nodes)
-            else:
-                derived = row.derived or bool(self._writing_derived and d > 0)
-                grown.setdefault((d, n, derived), []).append(row.id)
-        self._change_edge_counts(grown)
+        dead: list[tuple[int, int, int]] = []
+        kept: dict[tuple[int, int, bool], list[int]] = {}
+        for s in subject_ids:
+            for t, d, n in targets:
+                row = stored.get((s, t))
+                if row is None:
+                    if n < 0:
+                        raise InvariantViolation(f'no closure row to take a path from: {s} -> {t}')
+                    fresh.append(self._edge_row(s, t, d, n))
+                    self._emit(s, t, 'ADDED', nodes)
+                    continue
+                direct, paths = row.direct_edge_count + d, row.indirect_edge_count + n
+                if direct == paths == 0:
+                    dead.append((row.id, s, t))
+                    self._emit(s, t, 'REMOVED', nodes)
+                    continue
+                if not (paths >= direct >= 0 and paths > 0):
+                    raise InvariantViolation(
+                        f'the counts of closure row {s} -> {t} would be {direct} direct edges '
+                        f'and {paths} paths')
+                derived = direct > 0 and (row.derived or bool(self._writing_derived and d > 0))
+                kept.setdefault((d, n, derived), []).append(row.id)
+        self._delete_edges(dead)
+        self._change_edge_counts(kept)
         self._insert_edges(fresh)
         self._flush_outbox()
-        self._count_edges_from(subjects, 1)
+        self._count_edges(subjects, count)
 
     def _stored_edges(self, subject_ids: Sequence[int], object_ids: Sequence[int]
                       ) -> dict[tuple[int, int], Row]:
@@ -1642,21 +1677,29 @@ class ReachabilityIndex:
             if held is not None:
                 self.session.expunge(held)
 
-    def _count_edges_from(self, nodes: dict[int, Node], count: int) -> None:
-        """Count one more direct edge on each of ``nodes``: ``reference_count`` of the rows, and
-        of the objects the session holds."""
-        ids = list(nodes)
-        for i in range(0, len(ids), IDS_PER_STATEMENT):
+    def _count_edges(self, nodes: dict[int, Node], count: int) -> None:
+        """``count`` more (or fewer) direct edges on each of ``nodes``: ``reference_count`` of
+        the rows, and of the objects the session holds. An implicit node without an edge goes."""
+        left = []
+        for i, n in nodes.items():
+            if n.reference_count + count < 0:
+                raise InvariantViolation('reference_count would go negative')
+            if n.reference_count + count == 0 and n.implicit:
+                self._evict_node(n)                 # N15: evict before delete
+                self.session.delete(n)
+            else:
+                left.append(i)
+        for i in range(0, len(left), IDS_PER_STATEMENT):
             self.session.execute(
-                update(Node).where(col(Node.id).in_(ids[i:i + IDS_PER_STATEMENT]))
+                update(Node).where(col(Node.id).in_(left[i:i + IDS_PER_STATEMENT]))
                 .values(reference_count=Node.reference_count + count)
                 .execution_options(synchronize_session=False))
-        for n in nodes.values():
-            set_committed_value(n, 'reference_count', n.reference_count + count)
+        for i in left:
+            set_committed_value(nodes[i], 'reference_count', nodes[i].reference_count + count)
 
-    def _count_edges_on(self, node: Node, count: int) -> None:
-        node.reference_count += count
-        self.session.add(node)
+    def _raise_no_direct_edge(self, subject_id: int, object_id: int) -> NoReturn:
+        raise AdmissionRejected(
+            f'{subject_id=} has no direct edge to {object_id=}, cannot remove nonexistent edge')
 
     def _remove_edge_locked(self, subject_id: int, object_id: int) -> None:
         """Direct-edge existence check + ref-counted -1 update. Caller holds the
@@ -1681,8 +1724,7 @@ class ReachabilityIndex:
             # (that one is the node-resolution miss; this one is the edge-row miss).
             # Validity parity with the set engine's 'non-existent tuple cannot be
             # removed'.
-            raise AdmissionRejected(
-                f'{subject_id=} has no direct edge to {object_id=}, cannot remove nonexistent edge')
+            self._raise_no_direct_edge(subject_id, object_id)
 
         self._add_direct_edge_unsafe(subject_id, object_id, -1)
 
