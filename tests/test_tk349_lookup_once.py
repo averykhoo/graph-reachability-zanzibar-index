@@ -345,12 +345,15 @@ def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
     ask the database: answered from there it would be refused, and under ``but not`` allowed."""
     engine = engine_for(tmp_path)
     with closing(world(engine, *tree(2), ('add', bare('u5', 'reader', 'page:p0')))) as w:
+        plan = w.rs.compiled.plans['page', 'view']
+        leaf = next(spec.predicate for spec in plan.leaves if spec.kind == 'closure')
         asked = []
 
         def ask(widx):
-            res = widx._derived_reverse('view', 'page', f'p{DEPTH - 1}')
-            asked.append(widx._check_internal('...', 'user', 'u5', 'reader', 'page', 'p0'))
-            asked.append(widx.check('...', 'user', 'u5', 'view', 'page', f'p{DEPTH - 1}'))
+            res = widx._derived_reverse('view', 'page', 'p0')
+            node = widx.idx.cached_concrete_node(leaf, 'page', 'p0')
+            asked.append(('to', node.id) in widx._reach)
+            asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))
             return res
         w.widx._read_once(ask)
         assert asked == [True, True]

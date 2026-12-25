@@ -1581,7 +1581,7 @@ class WildcardIndex:
         """Every userset member (as a key) of these untainted ``(relation, type, name)``,
         leaf families included, under the self-relation (TK144): the ordinary reverse
         closure plus ``_self_reverse_extra``. A candidate source for the derived case."""
-        reached = self.idx.usersets_reaching(self.idx.resolve_node_ids(
+        reached = self.idx._usersets_reaching(self.idx.resolve_node_ids(
             [(r, t, n, '') for r, t, n in targets]
             + [(r, t, '*', 'all') for r, t, _n in targets
                if (t, r) in self.schema_info.object_wildcard_shapes]).values())

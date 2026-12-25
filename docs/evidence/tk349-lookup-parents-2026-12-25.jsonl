@@ -1,0 +1,104 @@
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_add_restrictions", "statements": 940, "ms": 195.4, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_edit", "statements": 874, "ms": 226.3, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_manage_restrictions", "statements": 2253, "ms": 557.9, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_remove_restrictions", "statements": 1242, "ms": 330.3, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_view", "statements": 747, "ms": 182.2, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of user:u5", "statements": 8, "ms": 5.7, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of user:u114", "statements": 8, "ms": 5.5, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_add_restrictions", "statements": 42, "ms": 13.7, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_edit", "statements": 44, "ms": 18.3, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_manage_restrictions", "statements": 49, "ms": 20.0, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_remove_restrictions", "statements": 47, "ms": 16.8, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_view", "statements": 38, "ms": 17.3, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of user:u5", "statements": 8, "ms": 5.7, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of user:u114", "statements": 8, "ms": 5.6, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_add_restrictions", "statements": 940, "ms": 242.2, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_edit", "statements": 874, "ms": 232.3, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_manage_restrictions", "statements": 2253, "ms": 545.6, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_remove_restrictions", "statements": 1242, "ms": 332.5, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "who has can_view", "statements": 747, "ms": 182.9, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of user:u5", "statements": 8, "ms": 5.6, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of user:u114", "statements": 8, "ms": 5.5, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_add_restrictions", "statements": 42, "ms": 14.7, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_edit", "statements": 44, "ms": 18.5, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_manage_restrictions", "statements": 49, "ms": 18.1, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_remove_restrictions", "statements": 47, "ms": 15.4, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "who has can_view", "statements": 38, "ms": 17.1, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of user:u5", "statements": 8, "ms": 6.1, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of user:u114", "statements": 8, "ms": 6.0, "members": 250, "digest": "239d2936af35"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has assignee_browse", "statements": 6, "ms": 2.1, "members": 0, "digest": "532c1d5d7d1a"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has browse", "statements": 21, "ms": 13.8, "members": 168, "digest": "8a65832f8855"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has can_edit", "statements": 29, "ms": 19.6, "members": 166, "digest": "a5e88e5c1334"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has can_view", "statements": 24, "ms": 13.6, "members": 169, "digest": "a39ef8123bf3"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has edit_grantee", "statements": 17, "ms": 23.1, "members": 1002, "digest": "7d07cbbd5082"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has level_blocked", "statements": 7, "ms": 2.5, "members": 0, "digest": "792b1025e9e8"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has level_member", "statements": 6, "ms": 2.4, "members": 0, "digest": "1b8da229cbe7"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has reporter_browse", "statements": 10, "ms": 3.1, "members": 2, "digest": "65246856e72a"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of user:u5", "statements": 10, "ms": 25.5, "members": 562, "digest": "8f6366ea4cf0"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of user:u114", "statements": 10, "ms": 25.6, "members": 559, "digest": "b9319a2fd4e7"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has assignee_browse", "statements": 19, "ms": 5.1, "members": 0, "digest": "532c1d5d7d1a"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has browse", "statements": 590, "ms": 204.3, "members": 168, "digest": "8a65832f8855"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has can_edit", "statements": 903, "ms": 321.5, "members": 166, "digest": "a5e88e5c1334"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has can_view", "statements": 646, "ms": 213.9, "members": 169, "digest": "a39ef8123bf3"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has edit_grantee", "statements": 210, "ms": 108.8, "members": 1002, "digest": "7d07cbbd5082"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has level_blocked", "statements": 33, "ms": 9.1, "members": 0, "digest": "792b1025e9e8"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has level_member", "statements": 58, "ms": 15.4, "members": 0, "digest": "1b8da229cbe7"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has reporter_browse", "statements": 23, "ms": 5.0, "members": 2, "digest": "65246856e72a"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of user:u5", "statements": 10, "ms": 25.7, "members": 562, "digest": "8f6366ea4cf0"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of user:u114", "statements": 10, "ms": 26.2, "members": 559, "digest": "b9319a2fd4e7"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has assignee_browse", "statements": 6, "ms": 2.1, "members": 0, "digest": "532c1d5d7d1a"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has browse", "statements": 21, "ms": 13.8, "members": 168, "digest": "8a65832f8855"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has can_edit", "statements": 29, "ms": 21.9, "members": 166, "digest": "a5e88e5c1334"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has can_view", "statements": 24, "ms": 16.7, "members": 169, "digest": "a39ef8123bf3"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has edit_grantee", "statements": 17, "ms": 25.3, "members": 1002, "digest": "7d07cbbd5082"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has level_blocked", "statements": 7, "ms": 2.5, "members": 0, "digest": "792b1025e9e8"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has level_member", "statements": 6, "ms": 2.2, "members": 0, "digest": "1b8da229cbe7"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "who has reporter_browse", "statements": 10, "ms": 2.7, "members": 2, "digest": "65246856e72a"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of user:u5", "statements": 10, "ms": 25.3, "members": 562, "digest": "8f6366ea4cf0"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of user:u114", "statements": 10, "ms": 24.5, "members": 559, "digest": "b9319a2fd4e7"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has assignee_browse", "statements": 19, "ms": 4.7, "members": 0, "digest": "532c1d5d7d1a"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has browse", "statements": 590, "ms": 217.6, "members": 168, "digest": "8a65832f8855"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has can_edit", "statements": 903, "ms": 321.6, "members": 166, "digest": "a5e88e5c1334"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has can_view", "statements": 646, "ms": 200.3, "members": 169, "digest": "a39ef8123bf3"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has edit_grantee", "statements": 210, "ms": 121.9, "members": 1002, "digest": "7d07cbbd5082"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has level_blocked", "statements": 33, "ms": 10.2, "members": 0, "digest": "792b1025e9e8"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has level_member", "statements": 58, "ms": 18.0, "members": 0, "digest": "1b8da229cbe7"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "who has reporter_browse", "statements": 23, "ms": 5.6, "members": 2, "digest": "65246856e72a"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of user:u5", "statements": 10, "ms": 26.5, "members": 562, "digest": "8f6366ea4cf0"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of user:u114", "statements": 10, "ms": 26.3, "members": 559, "digest": "b9319a2fd4e7"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_add_restrictions", "statements": 42, "ms": 19.6, "wall": 29.6, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_edit", "statements": 44, "ms": 21.7, "wall": 32.8, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_manage_restrictions", "statements": 49, "ms": 23.5, "wall": 48.8, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_remove_restrictions", "statements": 47, "ms": 19.8, "wall": 30.8, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_view", "statements": 38, "ms": 19.4, "wall": 28.6, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "all of user:u5", "statements": 8, "ms": 6.4, "wall": 20.6, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "all of user:u114", "statements": 8, "ms": 6.2, "wall": 18.8, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_add_restrictions", "statements": 940, "ms": 319.7, "wall": 560.2, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_edit", "statements": 874, "ms": 303.0, "wall": 545.1, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_manage_restrictions", "statements": 2253, "ms": 715.2, "wall": 1127.2, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_remove_restrictions", "statements": 1242, "ms": 427.3, "wall": 664.2, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_view", "statements": 747, "ms": 239.3, "wall": 332.5, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "all of user:u5", "statements": 8, "ms": 6.4, "wall": 21.3, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "all of user:u114", "statements": 8, "ms": 6.3, "wall": 19.5, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_add_restrictions", "statements": 42, "ms": 20.1, "wall": 36.7, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_edit", "statements": 44, "ms": 21.5, "wall": 32.4, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_manage_restrictions", "statements": 49, "ms": 24.0, "wall": 46.3, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_remove_restrictions", "statements": 47, "ms": 22.1, "wall": 64.0, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "who has can_view", "statements": 38, "ms": 21.0, "wall": 58.9, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "all of user:u5", "statements": 8, "ms": 6.4, "wall": 19.6, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "postgresql", "code": "read once", "ask": "all of user:u114", "statements": 8, "ms": 6.6, "wall": 26.8, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_add_restrictions", "statements": 940, "ms": 327.2, "wall": 496.6, "members": 0, "digest": "c87cf7509664"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_edit", "statements": 874, "ms": 365.1, "wall": 571.8, "members": 301, "digest": "0365b93a0387"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_manage_restrictions", "statements": 2253, "ms": 724.7, "wall": 1089.4, "members": 4, "digest": "123d633fc854"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_remove_restrictions", "statements": 1242, "ms": 422.5, "wall": 959.6, "members": 3, "digest": "3d83aa4150b6"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "who has can_view", "statements": 747, "ms": 288.7, "wall": 736.1, "members": 304, "digest": "7d5c185a9ff5"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "all of user:u5", "statements": 8, "ms": 6.4, "wall": 19.3, "members": 251, "digest": "f2632798d01e"}
+{"world": "conf", "db": "postgresql", "code": "80021ac", "ask": "all of user:u114", "statements": 8, "ms": 6.3, "wall": 19.4, "members": 250, "digest": "239d2936af35"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of group:all#member", "statements": 7072, "ms": 1632.9, "wall": 2301.1, "members": 10, "digest": "7900000a6ffe"}
+{"world": "conf", "db": "sqlite", "code": "80021ac", "ask": "all of group:team#member", "statements": 7069, "ms": 1659.7, "wall": 2278.6, "members": 1, "digest": "4566c5433be8"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of group:all#member", "statements": 354, "ms": 94.3, "wall": 174.3, "members": 10, "digest": "7900000a6ffe"}
+{"world": "conf", "db": "sqlite", "code": "read once", "ask": "all of group:team#member", "statements": 350, "ms": 85.6, "wall": 93.4, "members": 1, "digest": "4566c5433be8"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of group:g0#member", "statements": 23936, "ms": 6473.6, "wall": 8866.8, "members": 1, "digest": "1b82aa320250"}
+{"world": "300i", "db": "sqlite", "code": "80021ac", "ask": "all of group:g1#member", "statements": 23937, "ms": 6322.9, "wall": 8457.8, "members": 2, "digest": "1527c6917e56"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of group:g0#member", "statements": 3667, "ms": 944.6, "wall": 1151.5, "members": 1, "digest": "1b82aa320250"}
+{"world": "300i", "db": "sqlite", "code": "read once", "ask": "all of group:g1#member", "statements": 3668, "ms": 946.7, "wall": 1345.0, "members": 2, "digest": "1527c6917e56"}

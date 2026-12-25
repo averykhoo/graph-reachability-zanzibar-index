@@ -19,6 +19,9 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
 - The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
   `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
   `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones.
+- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
+  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
+  same. A write that commits during such a lookup now makes it start again (twice at most, then it reads as before).
 
 ## [0.1.4] - 2026-12-23
 

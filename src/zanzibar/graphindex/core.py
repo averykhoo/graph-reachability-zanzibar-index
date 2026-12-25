@@ -1864,7 +1864,7 @@ class ReachabilityIndex:
         ).all()
         return {t.subject_id for t in triples if t.indirect_edge_count > 0}
 
-    def usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Node]]:
+    def _usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Node]]:
         """The nodes other than bare names (``user:alice``, ``user:*``) that can reach each of
         these nodes, by id."""
         out: dict[int, dict[int, Node]] = {i: {} for i in object_ids}

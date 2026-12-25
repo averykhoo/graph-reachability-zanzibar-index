@@ -1432,7 +1432,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   (§7.5 item 4). **`TK-349` (2026-12-25):** both decide usersets by a `check` each, and now
   read the rows those checks share once per lookup, on a private copy of the index
   (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`; the candidates' closure rows
-  come from `src/zanzibar/graphindex/core.py::ReachabilityIndex.usersets_reaching`). The plan
+  come from `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan
   evaluation and the probes are the same code. That a kept row equals the row a second read
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. Net: `tests/test_tk349_lookup_once.py`.
