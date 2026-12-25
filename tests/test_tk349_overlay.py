@@ -856,6 +856,27 @@ def test_a_refused_edge_is_not_read_first(worlds, count, n, monkeypatch):
     assert w.rows() == before
 
 
+@pytest.mark.parametrize('broken', [False, True])
+def test_a_group_leaves_more_documents_than_memory_holds(worlds, bound, monkeypatch, broken):
+    """Through ``Store``, one membership that decides far more pairs than four times the bound, so
+    its flips are sent and forgotten before the cascade is over. Broken (the later rounds do not hear
+    what was sent, ``_sent_flips_lost``), the documents stay readable: stale ALLOW."""
+    w = worlds(DOC, paranoia='off')
+    store = Store(w.session, 'large', schema=DOC)
+    docs = [f'd{i}' for i in range(60)]
+    for d in docs:
+        store.add_tuple('group:g#member', 'e', f'doc:{d}')
+    store.add_tuple('user:a', 'member', 'group:g')
+    held = [sum(store.check('...', 'user', 'a', r, 'doc', d) for d in docs) for r in ('view', 'see')]
+    bound(4)
+    if broken:
+        _sent_flips_lost(monkeypatch)
+    store.remove_tuple('user:a', 'member', 'group:g')
+    left = [sum(store.check('...', 'user', 'a', r, 'doc', d) for d in docs) for r in ('view', 'see')]
+    assert held == [60, 60] and (sum(left) > 0) is broken, left
+    w.session.commit()
+
+
 @pytest.mark.parametrize('size', [40, 7])
 def test_no_more_pairs_wait_than_the_bound(worlds, bound, opened, size):
     """One person gains 150 documents of three relations, a chain of edges makes the later ones

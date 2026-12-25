@@ -1,0 +1,13 @@
+== 7000 80 bound 50000
+(7077, 6) ok ok ['outbox order']
+(7077, 7) ok ok ['outbox order']
+(7077, 8) ok ok ['outbox order']
+{'equal ok': 333, 'wrong': 0, 'equal AdmissionRejected': 49, 'outbox order': 5}
+== 7100 60 BOUND=1
+{'equal ok': 243, 'wrong': 0, 'equal AdmissionRejected': 36}
+== 7200 60 BOUND=3 CAP=6 PATHS=3
+(7210, 7) ok ok ['outbox order']
+(7210, 8) ok ok ['outbox order']
+(7227, 5) ok ok ['outbox order']
+{'equal AdmissionRejected': 20, 'wrong': 0, 'equal ok': 210, 'outbox order': 9, 'equal ClosureFanoutExceeded': 1}
+ALLDONE

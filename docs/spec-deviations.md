@@ -35,7 +35,8 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 that the next step reads back. `src/zanzibar/graphindex/overlay.py::Overlay` now holds the rows one write call has read and changed;
 the core, the bridges, the processor and the cascade's frontier read it first, and the database only for what it does not know. The rows go out
 when the outermost call ends (`::write_call`), or before a change that would make more than `::PAIRS_IN_MEMORY` (50,000) pairs wait.
-The rows, and the order of the outbox rows, are those of before.
+The rows, and the order of the outbox rows, are those of before. On PostgreSQL that order used to follow the order in which the server returned
+rows, so it could differ from the one on SQLite; no difference was seen any more (`docs/tk349-seam-in-src-2026-12-25.md`).
 
 **What a user can see.** (1) Nodes, edges and residues no longer pass through the session's flush. (2) A statement on the same
 `Session` during a call (only a listener can run one) makes the rows go out first; one on the raw `Connection` does not. (3) A call cut off inside
