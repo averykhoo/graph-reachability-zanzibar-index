@@ -4,6 +4,8 @@
 > (the id form would fail `scripts/handoff_lint.py` on this branch; restore it at the merge): **row 353**, the foreign keys of the edge table on PostgreSQL (step 1); **row 351**, leaf sinks (superseded by step 5 if this
 > plan is taken); **row 350**, the storage form, planned elsewhere; **row 352**, each distinct audience stored once.
 > Corrections are appended dated at the top. A decision document: nothing in `src/`, `tests/`, `tasks/` or `formal/` changed, and nothing here is built.
+> **2026-12-25, later the same day: the prototype of section 8 was built and measured. Results, predicted against measured, and build / do not build for each change: section 10.** Three statements above it are corrected there:
+> the open question of section 5 (the region walk) is solved; one read of the seam scans the whole edge table on PostgreSQL unless it is written another way; `jit = off` moves from step 6 into step 3.
 > Labels: **RUN** (executed; by the named report unless it says "here"), **READ** (first-hand in the code at `13ac403`, the head of `wt/glue3`, or in the named file), **REASONED** (argued, not run).
 > Inputs, all read whole: `docs/tk349-changed-subjects-plan-2026-12-24.md` ("the plan"; its section 11 has the timings and the order 3a, step 4, 3b);
 > `docs/tk350-full-size-plan-2026-12-25.md` on branch `wt/scale` ("the full-size plan"; its section 4 states the storage seam); and three independent reports of this session,
@@ -155,3 +157,161 @@ Step 5 already has stand-alone evidence; it needs no prototype to decide the pla
 - The reports used different bases: the algorithm report ran on a half-built 3a, the schema report on `c1128f0`, the profile report on `229a5d9`, each with the 3a + 3b prototype. No two proposals were ever run together except by the schema report.
 - Nothing of steps 2, 4 or 5 ran its tests on PostgreSQL. The in-place upgrade of step 5 ran on SQLite only. Step 3 has no concurrency test and no test-suite run on PostgreSQL.
 - Worlds are synthetic, 1,000 people, 300 or 1,000 issues, 40 to 121 pages. Nothing here was measured at 1,000,000 issues or 600,800 pages; section 5 is the argument that it need not be feared, not a measurement.
+
+## 10. Results of the prototype (2026-12-25)
+
+A private prototype of steps 1 to 5, in `docs/evidence/tk349-fastest-glue-2026-12-25/`; nothing in `src/` changed. Everything here is **RUN** by this note unless marked.
+`seam.py` (420 lines) is the seam and the write kept in memory, one piece of code; `glue.py` (425) is the glue on it, with the recursive solve; `packed.py` is a toy second storage form; `by_reference.py` is step 5,
+applied to a copy. Each file's first lines say how to run it. Raw figures: `results.jsonl`; fuzz, sabotage and two-writer output: `runs.txt`.
+
+### Verdict
+
+**The plan holds, and none of the kills of section 8 fired.** No hub node is cut out, no live count is read to choose a method, and the glue did not change for the second storage form. Every write takes 24 to 97 statements,
+and that number does not grow with people. With steps 1 to 4, every one of the listed writes on both databases costs 2.3 to 135 times less CPU than the 3a + 3b prototype.
+
+| # | change | verdict | deciding figure |
+|---|---|---|---|
+| 1 | composite foreign keys (row 353) | **build** | PostgreSQL, 1,000 issues, on top of steps 2 to 4: issue removed 3,432 to 160 ms, level undone 1,476 to 57 ms. Without it these two grow with the store, whatever else is built |
+| 2 | recursive component in dependency order | **build**, with the upward walk below | page move 597 to 5 ms, 1,767 to 26 statements, and the same 26 with 40 and with 121 pages |
+| 3 | the seam, one write in memory, one batch per stratum | **build**, with the five amendments below | new issue 343 to 86 ms on SQLite and 617 to 224 on PostgreSQL (300 issues); widest join 666 to 225 and 2,326 to 929 (1,000 issues) |
+| 4 | named people inside a recursive component | **build together with 2**: it is the same loop, 60 lines | a person joins the site: 199 to 17 ms, 904 to 66 statements, the same 66 with 100 and with 300 people |
+| 5 | operands by reference | **build, last**, after the Lean estimate of section 4 | with driver text, new issue 67 to 56 ms and 153 to 86, site join at 1,000 issues 208 to 125 and 427 to 277. Passes the stop rule by (b), stored rows, not by (c). Confluence gains nothing |
+| 6a | on PostgreSQL: one spelled-out index probe an id for "what do these lead to", and `SET LOCAL jit = off` | **build, inside step 3** | without them that read scans the whole edge table: widest join at 1,000 issues 929 to 326 ms |
+| 6b | the two bulk inserts as driver text | **build for PostgreSQL** (new issue 224 to 153 ms; a page restriction 278 to 188, both together with 6a), **not for SQLite** (0% to 22%, inside the noise on most writes) | |
+| 6c | the rest of step 6: exceptions read from `zanzibar_residue_ref`, all objects of one plan evaluated together | **not built, not measured**; the second is the only candidate left for the two writes still far from the floor | |
+
+### Predicted against measured (SQLite, ms / statements; 300 issues, or Confluence with 40 pages)
+
+| write | floor | predicted for steps 2, 4 and 5 | measured, steps 2 to 4 | measured, steps 2 to 5 | |
+|---|---|---|---|---|---|
+| new issue | 27 | 35 / 50 | 86 / 51 | 54 / 40 | slower than predicted: the 3,718 rows left are inserted by our own Python and the driver |
+| level change | 5 | 16 / 40 | 19 / 39 | 17 / 36 | as predicted |
+| widest join | 8 | 45 / 55 | 67 / 52 | 60 / 53 | slower |
+| narrow join | 2 | 9 / 35 | 14 / 42 | 12 / 44 | slower by 3 ms |
+| person joins the Confluence site | 1 | 5 / 30 to 50 | 17 / 66 | 18 / 68 | 3 times the prediction, 11 times less than before |
+| restrict a page | 24 | 100 / 150 | 142 / 67 | 133 / 64 | fewer statements, more CPU |
+| page move (13 pages move) | not measured | 64 statements | 5 / 26 | 5 / 27 | better |
+
+Stop rule of section 7: the new issue, the level change, the narrow join and the site join are within 3 times the floor or 20 ms of it. **The widest join and the page restriction are not, on SQLite** (about 55 against 8 and 133 against 24).
+What is left there is our Python per changed pair, not SQL: 13 pages times 282 people through the pointwise evaluator. By the rule, 6c is the next thing to try, and nothing else.
+
+### All figures
+
+CPU ms, client plus server, median of 3 after one warm-up, scaled to one machine speed by a fixed loop run before and after each write (other work shared the machine); each cell is the write, then its undo, then the statements of the write.
+The graph index alone, without the `Store`, its own checks off. c1128f0 is the head of `wt/glue`; "3a + 3b" is the earlier prototype, with step 4 on Confluence. PostgreSQL columns have the composite foreign keys, except c1128f0.
+"Driver text" is 6a and 6b together. c1128f0 on Confluence and PostgreSQL has 2 runs, not 3.
+
+**Jira, 300 issues, SQLite**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference, driver text |
+|---|---|---|---|---|---|
+| new issue; removed | 6,335, 5,550 / 31,381 | 343, 487 / 458 | 86, 91 / 51 | 67, 81 / 51 | 56, 58 / 40 |
+| security level; undone | 1,168, 1,334 / 6,148 | 92, 84 / 256 | 19, 21 / 39 | 17, 19 / 39 | 16, 17 / 36 |
+| widest group join; leave | 4,564, 3,334 / 16,062 | 205, 240 / 136 | 67, 74 / 52 | 63, 66 / 52 | 55, 62 / 53 |
+| narrow group join; leave | 573, 514 / 2,512 | 54, 53 / 107 | 14, 14 / 42 | 13, 12 / 42 | 12, 12 / 44 |
+| person joins the site; leaves | 2,084, 1,837 / 9,298 | 311, 426 / 108 | 86, 80 / 48 | 82, 84 / 48 | 57, 65 / 52 |
+
+**Jira, 300 issues, PostgreSQL**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference, driver text |
+|---|---|---|---|---|---|
+| new issue; removed | 7,122, 7,971 / 29,263 | 617, 784 / 460 | 224, 146 / 42 | 153, 126 / 37 | 86, 69 / 39 |
+| security level; undone | 2,762, 3,474 / 6,143 | 139, 142 / 253 | 32, 50 / 33 | 27, 43 / 34 | 24, 36 / 36 |
+| widest group join; leave | 6,524, 4,525 / 15,909 | 560, 629 / 136 | 156, 141 / 52 | 110, 94 / 53 | 101, 96 / 54 |
+| narrow group join; leave | 1,049, 831 / 2,511 | 107, 106 / 107 | 25, 23 / 42 | 21, 19 / 43 | 24, 24 / 45 |
+| person joins the site; leaves | 3,590, 3,408 / 8,650 | 571, 806 / 108 | 137, 149 / 48 | 116, 113 / 49 | 102, 87 / 53 |
+
+**Jira, 1,000 issues, SQLite**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference, driver text |
+|---|---|---|---|---|---|
+| new issue; removed | 5,741, 4,886 / 31,381 | 292, 727 / 458 | 84, 93 / 51 | 82, 91 / 51 | 52, 43 / 40 |
+| security level; undone | 1,845, 1,912 / 7,157 | 96, 88 / 259 | 25, 24 / 41 | 24, 21 / 41 | 21, 15 / 38 |
+| widest group join; leave | 11,346, 10,705 / 52,142 | 666, 654 / 262 | 225, 223 / 80 | 179, 224 / 80 | 216, 254 / 77 |
+| narrow group join; leave | 2,001, 1,845 / 8,911 | 149, 149 / 113 | 35, 35 / 42 | 35, 31 / 42 | 27, 31 / 44 |
+| person joins the site; leaves | 6,230, 6,976 / 29,877 | 1,211, 1,853 / 201 | 268, 241 / 81 | 208, 196 / 81 | 125, 179 / 74 |
+
+**Jira, 1,000 issues, PostgreSQL**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference, driver text |
+|---|---|---|---|---|---|
+| new issue; removed | 15,739, 13,868 / 29,263 | 619, 1,211 / 460 | 248, 160 / 42 | 157, 105 / 37 | 100, 84 / 39 |
+| security level; undone | 2,648, 3,676 / 7,152 | 156, 169 / 256 | 38, 57 / 35 | 26, 36 / 36 | 24, 34 / 38 |
+| widest group join; leave | 18,731, 17,621 / 51,687 | 2,326, 2,075 / 262 | 929, 921 / 84 | 326, 331 / 81 | 336, 277 / 78 |
+| narrow group join; leave | 3,767, 3,201 / 8,910 | 257, 248 / 113 | 83, 55 / 42 | 62, 52 / 43 | 55, 49 / 45 |
+| person joins the site; leaves | 12,877, 12,316 / 27,833 | 2,454, 3,635 / 205 | 690, 780 / 85 | 427, 359 / 82 | 277, 282 / 75 |
+
+**Confluence, 40 pages, 300 people, SQLite**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference (without driver text) |
+|---|---|---|---|---|---|
+| person joins the site; leaves | 47,179, 58,103 / 328,921 | 199, 182 / 904 | 17, 17 / 66 | 16, 18 / 66 | 18, 18 / 68 |
+| page restricted; lifted | 15,000, 20,011 / 96,874 | 639, 619 / 1,950 | 142, 152 / 67 | 154, 134 / 67 | 133, 142 / 64 |
+| new page; removed | 1,941, 1,700 / 9,375 | 114, 112 / 373 | 19, 19 / 55 | 18, 19 / 55 | 19, 19 / 52 |
+| page moved; back | - | 597, 602 / 1,767 | 5, 5 / 26 | 5, 5 / 26 | 5, 5 / 27 |
+
+**Confluence, 40 pages, 300 people, PostgreSQL**
+
+| write | c1128f0 | 3a + 3b | steps 2 to 4 | + driver text | + by reference (without driver text) |
+|---|---|---|---|---|---|
+| person joins the site; leaves | 67,307, 145,480 / 328,867 (one run) | 354, 338 / 904 | 39, 33 / 66 | 32, 32 / 67 | 39, 36 / 68 |
+| page restricted; lifted | 30,747, 33,452 / 96,785 | 1,306, 1,682 / 1,940 | 278, 451 / 73 | 188, 302 / 67 | 258, 389 / 70 |
+| new page; removed | 3,956, 3,228 / 9,371 | 230, 224 / 370 | 52, 43 / 46 | 40, 34 / 47 | 51, 39 / 46 |
+| page moved; back | 50,016, 47,696 / 107,438 (one run) | 1,425, 1,420 / 1,754 | 11, 10 / 26 | 11, 11 / 27 | 11, 11 / 27 |
+
+"-": the page move on c1128f0 was not waited for on SQLite. 3a + 3b on the tables as shipped, for step 1: `results.jsonl`, `tables: shipped`.
+
+**Growth** (SQLite, steps 2 to 4; site join / restrict / page move, statements): 100 people and 40 pages 66 / 67 / 26; 300 people and 40 pages 66 / 67 / 26; 100 people and 121 pages 75 / 77 / 26; 300 people and 121 pages 75 / 78 / 26.
+One more level of the tree costs 9 statements. CPU follows the pairs that change: a site join 14, 15, 37 and 36 ms; a restriction 50, 155, 134 and 407.
+
+### Are the answers right?
+
+- **Same rows.** After each of 138 measured steps one digest of all node, edge, residue, reference and ordinal rows, by name: equal between 3a + 3b, the prototype and the prototype with driver text, on both databases (1,000 issues on SQLite only);
+  c1128f0's own Confluence site join gives it too. The outbox is equal on Jira. On Confluence it is shorter, as intended: a page move writes 2 rows for 7,828, a restriction 7,370 for 7,916 (7,202 pairs really change).
+- **Oracle, steps 1 to 4: 1,080,546 facts, 0 wrong**, over 278 random schemas (101 with recursion through stored tuples) with stars, usersets, nested groups, removals and re-adds, and 3,502 whole row states equal to c1128f0's.
+  Of these, 151,866 with the full invariant checks on in every commit; 169,506 with the buffer bound at 1 (867 early sends); 75,966 on PostgreSQL. After every write the outbox replays to the closure.
+- **Oracle, with step 5: 441,210 facts, 0 wrong**, 59,712 of them on PostgreSQL.
+- **Second storage form:** 131,196 of the facts were answered to the glue from the packed tables, with 1,333 reads and all pairs and counts after 470 batches equal to the rows. No line of `glue.py` knows about it.
+- **Two writers** on PostgreSQL, 120 writes on shared objects: 0 errors, answers right, rows equal to a fresh store. Without the store lock: 17 errors and a red audit.
+- **Suites on the prototype:** the hypothesis machine and the Atlassian fixtures, 439 of 439; the validation matrix, scope fuzz, processor, blind-audit and lookup-oracle modules green. **18 tests are red, all read:** 17 replace or count a method of the
+  shipped processor that the prototype no longer calls, so what they break or count is not there; one pins that a two-page cycle tells its readers about everyone, and now it tells them only the person who changed. They are owed a rewrite in step 3, as section 4 says.
+
+**Sabotage.** 9 of 10 rules went red in 60 fuzz seeds (0 wrong cases without a break), and the directed worlds of `witness.py` make 7 of them red by name:
+
+| rule broken | fuzz: wrong cases | directed world |
+|---|---|---|
+| a read does not see a pair removed earlier in the same write | 5, all stale ALLOW | 2 stale ALLOW |
+| the reverse read does not see pending pairs | 4 | none written |
+| the batch loses its last new pair / keeps its last dead pair / loses its last outbox row | 26 / 26 / 22 | 1 wrong deny / 1 stale ALLOW / none |
+| a data cycle is taken for a tree | 3 | 4 stale ALLOW |
+| a cycle is not cleared for the named people first | 1, stale ALLOW | 4 stale ALLOW |
+| a changed key does not tell the keys below it | 8 | 6 stale ALLOW |
+| one changed person is dropped on the way down | 2 | 3 stale ALLOW |
+| keys evaluated in any order | **0, stays green** | none |
+| step 5: "through the parent" dependents dropped / "same object" dependents dropped | not run | 2 / 1 stale ALLOW |
+
+The order is not a safety rule here: a key evaluated too early is told again when its input changes. It only saves work. That differs from the algorithm report's one-pass prototype, where reversing the order gave wrong answers, and it is safer: **build it this way.**
+The cycle case, which stayed green through 2,000 random batches before, now has a directed world that needs the clearing (section 8's last kill).
+
+### What changes in the plan
+
+1. **Step 2, the open point of section 5 is solved.** The solve never walks the subtree. From each waiting key it reads UP (the keys it depends on, one read a level), evaluates every key none of whose ancestors waits, and goes down only below keys whose answer changed.
+   A key found among its own ancestors is on a data cycle. Cost: the depth of the tree above, plus what changed.
+2. **The seam needs one more operation than the full-size plan's section 4 lists:** `reach(subjects, types, relations)`, "which objects of these kinds do these lead to", by name, for finding dependents.
+   It joins the node table today; the toy second form answers it from `out` plus node names. The full set used: `into`, `into` direct only, `out`, `rect` (two id lists, any size), `reach`, `write` (new, changed, dead: once), and `drop`.
+3. **"Does anybody still hold this object directly?" must be arithmetic, not a read:** the node's reference count minus its outgoing direct edges. Asked of the table, a leave read 49,009 pairs, the whole audience of 260 issues.
+4. **On PostgreSQL, a list of 900 ids in `out` reads the whole edge table** (3.6 million rows, 3 times a write, seen with `auto_explain`): the planner takes every id for an average source. That is a cost growing with the site, so 6a is part of step 3.
+   A cheaper cure is open, REASONED: most of these objects can never lead anywhere, and the compiled schema knows which relations can.
+5. **Whole-write entry points are part of the gain:** all edges of a write and their cascade must be one call. `Store` and `TupleSource` were not wired in the prototype; `src/zanzibar/store/apply.py::advance_index` is the place (REASONED).
+
+**Upgrade steps.** 1: `composite_fk.sql`, PostgreSQL only; an existing SQLite store keeps its tables and is not refused (READ, `src/zanzibar/store/schema_io.py::refuse_reusable_node_ids` looks only for the node table's id rule). 2 to 4, 6: none, same rows.
+5: `upgrade_by_reference.py`, 8 statements in one transaction: 649,083 of the edges of the 300-issue store and 2,121,828 of the 1,000-issue store deleted in 2.2 and 8.2 CPU seconds; the upgraded Confluence store equals a fresh build row for row
+(27,473 edges, 124 residues, 734 nodes). The same statements on PostgreSQL left the same rows (counts and sums over ids and counts of edges, nodes and residues; Confluence and 300 issues). The form stamp was not built.
+
+### Limits of this section
+
+- Synthetic worlds of 300 and 1,000 issues, 40 and 121 pages. Nothing was run at 1,000,000 issues or 600,800 pages.
+- The prototype does not warn when a suspended fan-out limit is passed, as the shipped code does; the limit itself is kept. The limits on fan-out and path count were not sabotaged.
+- 6a and 6b were timed together on most writes, so their shares are not known apart; only the widest and site joins at 1,000 issues were seen with 6a's parts added one at a time.
+- Two fuzz runs stopped on faults of the harness and were run again or dropped: the toy form's tables vanished with a refused first write (fixed), and the toy form alone cannot serve `check`, which reads the edge table (dropped).
+- The engine-level refusal of SQL outside the seam covers the write call only. `check`, the lookups and the invariant checks still read the edge table directly.

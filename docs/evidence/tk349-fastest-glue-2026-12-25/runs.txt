@@ -1,0 +1,57 @@
+fuzz.py, one line a run (the first three were started by hand, the rest by a script)
+{'first': 1, 'n': 6, 'paranoia': 'residue', 'db': 'sqlite', 'refused schemas': 4, 'schemas': 2, 'recursive schemas': 1, 'writes': 26, 'removals': 22, 'facts': 6888, 'row states compared': 26, 'no boolean relation': 1, 'refused writes': 2} {'calls': 28, 'solves': 24, 'solve_keys': 37, 'cycles': 6}
+{'first': 100, 'n': 70, 'paranoia': 'residue', 'db': 'sqlite', 'refused schemas': 38, 'schemas': 32, 'recursive schemas': 14, 'writes': 381, 'removals': 344, 'facts': 125490, 'row states compared': 394, 'no boolean relation': 13, 'refused writes': 45} {'calls': 426, 'solves': 144, 'solve_keys': 225, 'cycles': 13}
+{'first': 100, 'n': 45, 'paranoia': 'residue', 'form': 'ref', 'db': 'sqlite', 'refused schemas': 24, 'schemas': 21, 'recursive schemas': 7, 'writes': 245, 'removals': 221, 'facts': 76794, 'no boolean relation': 12, 'refused writes': 34} {'calls': 279, 'solves': 81, 'solve_keys': 122, 'cycles': 7}
+{'first': 1000, 'n': 300, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 257, 'refused schemas': 196, 'schemas': 104, 'recursive schemas': 40, 'writes': 1265, 'removals': 1221, 'facts': 419634, 'row states compared': 1316, 'no boolean relation': 43, 'refused writes': 145} {'calls': 1410, 'solves': 435, 'solve_keys': 721, 'cycles': 63}
+{'first': 2000, 'n': 120, 'paranoia': 'full', 'bound': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 84, 'schemas': 39, 'recursive schemas': 10, 'writes': 480, 'removals': 457, 'facts': 151866, 'row states compared': 489, 'refused schemas': 81, 'no boolean relation': 16, 'refused writes': 47} {'calls': 527, 'solves': 90, 'solve_keys': 123, 'cycles': 8}
+{'first': 3000, 'n': 120, 'paranoia': 'off', 'bound': '1', 'back': None, 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 92, 'refused schemas': 74, 'schemas': 46, 'recursive schemas': 16, 'writes': 561, 'removals': 556, 'facts': 169506, 'row states compared': 580, 'no boolean relation': 23, 'refused writes': 54} {'calls': 615, 'early': 867, 'solves': 191, 'solve_keys': 287, 'cycles': 40}
+{'first': 5000, 'n': 200, 'paranoia': 'off', 'bound': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 135, 'refused schemas': 147, 'no boolean relation': 29, 'schemas': 53, 'recursive schemas': 16, 'refused writes': 55, 'removals': 614, 'writes': 660, 'facts': 230664} {'calls': 715, 'solves': 158, 'solve_keys': 339, 'cycles': 10}
+{'first': 5300, 'n': 60, 'paranoia': 'full', 'bound': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'sqlite', 'cpu': 40, 'schemas': 21, 'recursive schemas': 8, 'writes': 252, 'removals': 217, 'facts': 74040, 'refused writes': 26, 'refused schemas': 39, 'no boolean relation': 10} {'calls': 278, 'solves': 86, 'solve_keys': 127, 'cycles': 29}
+{'first': 6000, 'n': 50, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': None, 'db': 'pg', 'cpu': 48, 'refused schemas': 31, 'schemas': 19, 'recursive schemas': 5, 'writes': 232, 'removals': 216, 'facts': 75966, 'row states compared': 241, 'no boolean relation': 10, 'refused writes': 25} {'calls': 257, 'solves': 37, 'solve_keys': 60, 'cycles': 1}
+{'first': 6000, 'n': 40, 'paranoia': 'off', 'bound': None, 'back': None, 'form': 'ref', 'sabotage': None, 'db': 'pg', 'cpu': 35, 'refused schemas': 24, 'schemas': 16, 'recursive schemas': 5, 'writes': 192, 'removals': 174, 'facts': 59712, 'no boolean relation': 9, 'refused writes': 25} {'calls': 217, 'solves': 37, 'solve_keys': 60, 'cycles': 1}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'seam_read', 'db': 'sqlite', 'cpu': 47, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 311, 'removals': 305, 'facts': 92070, 'stale ALLOW': 0, 'wrong deny': 2, 'wrong cases': 4, 'failed: InvariantViolation': 2, 'no boolean relation': 10, 'refused writes': 46} {'calls': 357, 'solves': 124, 'solve_keys': 239, 'cycles': 27}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'row_stale', 'db': 'sqlite', 'cpu': 41, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 302, 'removals': 292, 'facts': 89352, 'stale ALLOW': 8, 'wrong deny': 0, 'wrong cases': 5, 'no boolean relation': 10, 'refused writes': 46} {'calls': 348, 'solves': 120, 'solve_keys': 231, 'cycles': 24}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'send_new', 'db': 'sqlite', 'cpu': 2, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 32, 'removals': 55, 'failed: AssertionError': 26, 'wrong cases': 26, 'facts': 3966, 'no boolean relation': 10, 'refused writes': 23} {'calls': 55, 'solves': 12, 'solve_keys': 43, 'cycles': 3, 'sabotaged': 35}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'send_dead', 'db': 'sqlite', 'cpu': 7, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 66, 'removals': 83, 'facts': 12096, 'failed: KeyError': 25, 'wrong cases': 26, 'no boolean relation': 10, 'refused writes': 26, 'failed: AssertionError': 1} {'calls': 92, 'solves': 35, 'solve_keys': 73, 'cycles': 13, 'sabotaged': 27}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'send_outbox', 'db': 'sqlite', 'cpu': 7, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 78, 'removals': 96, 'failed: AssertionError': 22, 'wrong cases': 22, 'no boolean relation': 10, 'facts': 23430, 'refused writes': 27} {'calls': 105, 'solves': 18, 'solve_keys': 48, 'cycles': 3, 'sabotaged': 88}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'noorder', 'db': 'sqlite', 'cpu': 57, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 321, 'removals': 318, 'facts': 97446, 'no boolean relation': 10, 'refused writes': 47} {'calls': 368, 'solves': 134, 'solve_keys': 295, 'cycles': 28}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'nocycle', 'db': 'sqlite', 'cpu': 41, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'failed: AssertionError': 3, 'wrong cases': 3, 'writes': 287, 'removals': 286, 'facts': 90792, 'no boolean relation': 10, 'refused writes': 47} {'calls': 337, 'solves': 106, 'solve_keys': 256}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'nodirty', 'db': 'sqlite', 'cpu': 34, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 292, 'removals': 281, 'facts': 83010, 'stale ALLOW': 1, 'wrong deny': 11, 'wrong cases': 8, 'failed: InvariantViolation': 3, 'no boolean relation': 10, 'refused writes': 46} {'calls': 338, 'solves': 108, 'solve_keys': 166, 'cycles': 26}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'onename', 'db': 'sqlite', 'cpu': 42, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 309, 'removals': 302, 'facts': 91020, 'stale ALLOW': 3, 'wrong deny': 2, 'wrong cases': 2, 'no boolean relation': 10, 'refused writes': 47} {'calls': 356, 'solves': 122, 'solve_keys': 222, 'cycles': 27, 'sabotaged': 20}
+{'first': 1000, 'n': 60, 'paranoia': 'off', 'bound': None, 'back': None, 'form': None, 'sabotage': 'noclear', 'db': 'sqlite', 'cpu': 47, 'refused schemas': 33, 'schemas': 27, 'recursive schemas': 12, 'writes': 313, 'removals': 308, 'facts': 94422, 'no boolean relation': 10, 'refused writes': 47, 'stale ALLOW': 2, 'wrong deny': 0, 'wrong cases': 1} {'calls': 360, 'solves': 126, 'solve_keys': 264, 'cycles': 21}
+{'first': 4000, 'n': 120, 'paranoia': 'off', 'bound': None, 'back': 'Twin', 'form': None, 'sabotage': None, 'db': 'sqlite', 'cpu': 99, 'schemas': 36, 'recursive schemas': 15, 'writes': 440, 'removals': 419, 'facts': 131196, 'row states compared': 456, 'refused schemas': 84, 'no boolean relation': 18, 'refused writes': 45} {'calls': 485, 'twin_batches': 470, 'twin_pairs': 3088, 'solves': 171, 'solve_keys': 277, 'twin_reads': 1333, 'cycles': 15}
+
+two_writers.py, with and without the store lock
+{'rounds': 60, 'lock': True, 'calls': 121, 'errors': {}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'clean'}
+GREEN
+{'rounds': 60, 'lock': False, 'calls': 121, 'errors': {'IntegrityError': 5, 'InvariantViolation': 11, 'AttributeError': 1}, 'stale_allow': 0, 'wrong_deny': 0, 'facts': 63, 'edges_and_residues_equal_a_fresh_store': True, 'audit': 'InvariantViolation'}
+RED
+
+witness.py
+a person leaves a two page cycle: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+a page is its own parent: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   2 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   2 stale ALLOW, 0 wrong deny of 40
+a cycle below a tree: GREEN 0 stale ALLOW, 0 wrong deny of 40
+    noclear: RED   4 stale ALLOW, 0 wrong deny of 40
+    nocycle: RED   4 stale ALLOW, 0 wrong deny of 40
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 40
+two people leave a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   6 stale ALLOW, 0 wrong deny of 20
+    onename: RED   3 stale ALLOW, 0 wrong deny of 20
+a star with exceptions in a tree: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    nodirty: RED   4 stale ALLOW, 0 wrong deny of 20
+    onename: RED   2 stale ALLOW, 0 wrong deny of 20
+a page moves, two keys of one path wait at once: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    send_new: RED   0 stale ALLOW, 1 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+a membership and its group leave in one write: GREEN 0 stale ALLOW, 0 wrong deny of 20
+    row_stale: RED   2 stale ALLOW, 0 wrong deny of 20
+    send_dead: RED   1 stale ALLOW, 0 wrong deny of 20
+
+witness_by_reference.py
+as compiled  GREEN 0 stale ALLOW, 0 wrong deny over 7 writes
+dropped ttu RED 2 stale ALLOW, 1 wrong deny over 7 writes
+dropped computed RED 1 stale ALLOW, 0 wrong deny over 7 writes
