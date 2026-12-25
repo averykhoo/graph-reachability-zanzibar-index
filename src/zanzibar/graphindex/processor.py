@@ -30,10 +30,11 @@ from contextlib import contextmanager
 from typing import NamedTuple, cast
 
 from sqlalchemy.orm.util import identity_key
-from sqlmodel import col, func, select
+from sqlmodel import col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
+from zanzibar.schema.boolean import _tarjan_sccs
 
 from .cascade_mark import clear as _clear_cascade_owed
 from .core import IDS_PER_STATEMENT, persisted_id
@@ -289,31 +290,10 @@ class _SetContext(_EvalContext):
                  also: Iterable[SubjectKey] = ()):
         super().__init__(proc, key[0], key[2])
         idx, tainted = proc.idx, proc.compiled.tainted
-        plan = proc.compiled.plans[(key[0], key[1])]
-        self._leaves: dict[tuple, _Operands] = {}
-        identities: list[SubjectKey] = []
-        for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
-            if spec.kind == 'closure':
-                self._leaves[spec.kind, node.predicate] = _Operands(
-                    [(key[0], node.predicate, key[2])])
-            elif spec.kind == 'derived-computed':
-                self._leaves[spec.kind, node.relation] = _Operands(
-                    [(key[0], node.relation, key[2])])
-            elif spec.kind == 'derived-userset':
-                t, p = node.subject_type, node.subject_predicate
-                ops = _Operands((t, p, x) for x in dict.fromkeys(proc.stored_userset_subjects(
-                    key[0], key[2], node.predicate, t, p)))
-                self._leaves[spec.kind, node.predicate, t, p] = ops
-                identities += [(p, t, x) for _t, _p, x in ops.keys]
-            elif spec.kind == 'derived-ttu':
-                concretes, star_types = proc._stored_tupleset_subjects(
-                    key[0], key[2], node.tupleset_rel, node.parent_types)
-                self._leaves[spec.kind, node.target_rel, node.tupleset_rel,
-                             node.parent_types] = _Operands(
-                    ((t, node.target_rel, x) for t, x in
-                     proc._expand_tupleset_parents(concretes, star_types)), star_types)
-            else:
-                raise TypeError(f'unknown leaf kind {spec.kind!r}')
+        self._leaves = proc._operands_of(key)
+        identities: list[SubjectKey] = [
+            (r, t, n) for leaf, ops in self._leaves.items() if leaf[0] == 'derived-userset'
+            for t, r, n in ops.keys]
 
         # -- the nodes: operands, the object's own, the star node of each shape, the subjects --
         # No operand can hold for EVERY object (a ``T:*`` object): the compiler refuses such a
@@ -589,6 +569,34 @@ class DeltaProcessor:
         if cache is not None:
             cache[key] = tuple(out)     # immutable snapshot
         return out
+
+    def _operands_of(self, key: Key) -> dict[tuple, _Operands]:
+        """What each leaf of ``key``'s plan reads: which relation, on which objects. Raw stored
+        tuples and the compiled plan only, never an answer. ONE home, for the evaluation
+        (``_SetContext``) and for the order of a recursive solve (``_scc_inputs``): a key the
+        evaluation reads and the order does not know would be a stale ALLOW."""
+        plan = self.compiled.plans[(key[0], key[1])]
+        leaves: dict[tuple, _Operands] = {}
+        for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
+            if spec.kind == 'closure':
+                leaves[spec.kind, node.predicate] = _Operands([(key[0], node.predicate, key[2])])
+            elif spec.kind == 'derived-computed':
+                leaves[spec.kind, node.relation] = _Operands([(key[0], node.relation, key[2])])
+            elif spec.kind == 'derived-userset':
+                t, p = node.subject_type, node.subject_predicate
+                leaves[spec.kind, node.predicate, t, p] = _Operands(
+                    (t, p, x) for x in dict.fromkeys(self.stored_userset_subjects(
+                        key[0], key[2], node.predicate, t, p)))
+            elif spec.kind == 'derived-ttu':
+                concretes, star_types = self._stored_tupleset_subjects(
+                    key[0], key[2], node.tupleset_rel, node.parent_types)
+                leaves[spec.kind, node.target_rel, node.tupleset_rel,
+                       node.parent_types] = _Operands(
+                    ((t, node.target_rel, x) for t, x in
+                     self._expand_tupleset_parents(concretes, star_types)), star_types)
+            else:
+                raise TypeError(f'unknown leaf kind {spec.kind!r}')
+        return leaves
 
     def _instances_of_type(self, t: str) -> list[str]:
         """Concrete instance names of a type, for the strict ∀⇒∃ expansion of a STAR
@@ -1762,7 +1770,7 @@ class DeltaProcessor:
                 f'(scheduled union: {list(keys)})')
 
     # ------------------------------------------------------------------ #
-    # Recursive SCCs (TK-312, DEC-25): least-fixpoint solve, over-delete + re-derive
+    # Recursive SCCs (TK-312, DEC-25): least fixpoint, inputs first; a data cycle from empty
     # ------------------------------------------------------------------ #
 
     def _scc_dependents(self, key: Key, sid: int) -> list[Key]:
@@ -1805,51 +1813,106 @@ class DeltaProcessor:
                 self._gc_public_node(object_type, rel, obj_name)
             return changed
 
+    def _scc_inputs(self, key: Key, sid: int) -> list[Key]:
+        """The keys of the SAME recursive SCC ``sid`` that ``key`` READS: the other direction of
+        ``_scc_dependents``, and by construction what its evaluation reads."""
+        return sorted({k for ops in self._operands_of(key).values() for k in ops.keys
+                       if (plan := self.compiled.plans.get((k[0], k[1]))) is not None
+                       and plan.scc == sid})
+
+    def _scc_parts(self, graph: dict[Key, list[Key]]) -> list[tuple[list[Key], bool]]:
+        """``graph`` (key -> the keys it reads) cut into its strongly connected parts, what is
+        read before its readers, each with whether it is a DATA CYCLE."""
+        return [(part, len(part) > 1 or part[0] in graph[part[0]])
+                for part in _tarjan_sccs(sorted(graph), graph)]
+
     def _scc_requeue(self, adj: dict, key: Key) -> list[Key]:
-        """The region keys to re-derive after ``key`` changed during a solve. A named
+        """The keys of a data cycle to derive again after ``key`` changed. A named
         seam so the one-pass sabotage (``tests/test_tk312_scc_solve.py``) patches ONE
         symbol; do not inline it."""
         return adj[key]
 
+    def _scc_told(self, readers: list[Key]) -> list[Key]:
+        """The keys to evaluate because a key they read changed. A named seam, as
+        ``_scc_requeue``: a reader missing here is a stale ALLOW."""
+        return readers
+
     def _solve_scc(self, sid: int, scheduled) -> None:
-        """Solve recursive SCC ``sid`` as a LEAST fixpoint for the ``scheduled`` keys and
-        everything downstream of them inside the SCC (DEC-25; plan section 3.3).
+        """Bring recursive SCC ``sid`` to its LEAST fixpoint, given that every key whose stored
+        tuples or inputs OUTSIDE the SCC changed is in ``scheduled`` (DEC-25).
 
-        1. REGION: the closure of ``scheduled`` under same-SCC dependents (a visited set:
-           a data cycle revisits).
-        2. OVER-DELETE: ``_clear_derived_key`` for every region key. Re-deriving from the
-           persisted state instead is unsound on cyclic data: a self-supporting cycle
-           keeps itself alive ("a views because b views because a").
-        3. RE-DERIVE: a worklist of ``reconcile`` over the region; a key that changed
-           re-enqueues its region dependents. Keys outside the region are fixed while it
-           is solved (lower strata and the rest of the SCC are unchanged), so truth only
-           grows from the empty state and the iteration reaches the least fixpoint.
-           A defensive cap raises ``InvariantViolation`` instead of looping.
-        """
-        members = set(self.compiled.sccs[sid])
-        adj: dict[Key, list[Key]] = {}
-        queue = deque(sorted(scheduled))
-        while queue:
-            k = queue.popleft()
-            if k in adj:
-                continue
-            if (k[0], k[1]) not in members:
-                raise InvariantViolation(
-                    f'_solve_scc({sid}): key {k} is not a member of SCC {sorted(members)}')
-            adj[k] = self._scc_dependents(k, sid)
-            queue.extend(d for d in adj[k] if d not in adj)
-        region = sorted(adj)
+        A key waits when it is scheduled or a key it reads changed. From the waiting keys the
+        solve reads UP (what they read, transitively), then takes the strongly connected parts
+        of what it found, inputs first:
 
-        for k in region:                                  # over-delete
+        * a part without a waiting key is left alone;
+        * a single key that does not read itself is reconciled once, IN PLACE;
+        * a DATA CYCLE (``a`` parent ``b``, ``b`` parent ``a``) is cleared whole and derived
+          again from empty, because a pair on a cycle can hold itself up ("a views because b
+          views because a").
+
+        Only below a key that changed do its readers wait, so a moved page whose audience stays
+        the same costs its ancestors, not its subtree.
+
+        WHY THAT IS THE LEAST FIXPOINT, by induction over the parts, inputs first. An evaluated
+        part reads only final keys, so its value is the only one possible. A part left alone has
+        the stored tuples it had and inputs with the values they had; the old state was the least
+        fixpoint, and a least fixpoint cut down to some of its keys is the least fixpoint of
+        those keys with the others held still (also when the old cycle was larger and is now
+        broken: the key that lost the tuple was scheduled). So the old state must be right, as
+        for every scoped pass; ``audit_fixpoint`` and ``backfill`` schedule every key.
+
+        WHY NO KEY COMES TWICE. ``known`` is closed upwards, so a key found later is read by no
+        known key: it is never above one, and never on a cycle with one."""
+        known: dict[Key, list[Key]] = {}
+        waiting: set[Key] = set(scheduled)
+        for k in sorted(waiting):
+            plan = self.compiled.plans.get((k[0], k[1]))
+            if plan is None or plan.scc != sid:
+                raise InvariantViolation(f'_solve_scc({sid}): key {k} is not a member of SCC '
+                                         f'{sorted(self.compiled.sccs[sid])}')
+        with self._stored_cache_scope():
+            while waiting:
+                again = sorted(waiting & known.keys())
+                if again:
+                    raise InvariantViolation(
+                        f'_solve_scc({sid}): {again} read a key that was solved after them: '
+                        f'the readers of a key and the inputs of a key disagree')
+                found: dict[Key, list[Key]] = {}
+                queue = deque(sorted(waiting))
+                while queue:
+                    k = queue.popleft()
+                    if k not in found:
+                        found[k] = self._scc_inputs(k, sid)
+                        queue.extend(i for i in found[k] if i not in known)
+                known.update(found)
+                for part, cyclic in self._scc_parts(found):
+                    if waiting.isdisjoint(part):
+                        continue
+                    waiting.difference_update(part)
+                    # who reads a key follows from stored tuples alone, so it may be asked before
+                    # or after the key is written
+                    if cyclic:
+                        readers = {k: self._scc_dependents(k, sid) for k in part}
+                        self._solve_cycle(sid, part, readers)      # cleared: tell every reader
+                    else:
+                        readers = {k: self._scc_dependents(k, sid) for k in part
+                                   if self.reconcile(*k)}
+                    inside = set(part)
+                    waiting.update(r for told in readers.values() for r in self._scc_told(told)
+                                   if r not in inside)
+
+    def _solve_cycle(self, sid: int, part: list[Key], readers: dict[Key, list[Key]]) -> None:
+        """Clear the keys of one data cycle and derive them again from empty, by a worklist.
+        What they read outside ``part`` is final, so truth only grows and the iteration reaches
+        the least fixpoint. ``InvariantViolation`` instead of a loop without end."""
+        for k in part:
             self._clear_derived_key(k)
-
-        node_rows = self.session.exec(
-            select(func.count()).select_from(Node).where(Node.store_id == self.store_id)
-        ).one()
-        cap = (len(region) + 1) * (node_rows + 1)
-        pending = set(region)
-        work = deque(region)
-        steps = 0
+        # A fact about one subject has a derivation that passes each key at most once, so it
+        # stands after as many sweeps as there are keys, and one more finds nothing to do:
+        # ``n * (n + 1)`` steps. The cap leaves room above that.
+        cap = (len(part) + 1) ** 2
+        steps, pending, work = 0, set(part), deque(part)
         while work:
             k = work.popleft()
             pending.discard(k)
@@ -1857,10 +1920,10 @@ class DeltaProcessor:
             if steps > cap:
                 raise InvariantViolation(
                     f'_solve_scc({sid}) did not converge within {cap} reconciles '
-                    f'(region {region})')
+                    f'(data cycle {part})')
             if self.reconcile(*k):
-                for d in self._scc_requeue(adj, k):
-                    if d not in pending:
+                for d in self._scc_requeue(readers, k):
+                    if d in readers and d not in pending:
                         pending.add(d)
                         work.append(d)
 

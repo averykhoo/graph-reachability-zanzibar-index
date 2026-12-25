@@ -13,8 +13,8 @@ What is pinned (each against the oracle, never a hand-edited golden):
 * data cycle with / without an entry, self-parent, star entry;
 * REVOKE inside a cycle (the over-delete case): after the entry goes nobody is a member, not
   "a views because b views because a";
-* two-level restriction: re-adding a restriction re-derives a chain whose child sorts BEFORE
-  its parent (names chosen so one in-order pass cannot get it right);
+* two-level restriction: re-adding a restriction re-derives a chain, and a ring, whose child
+  sorts BEFORE its parent (names chosen so one pass by name cannot get it right);
 * the store after each solve is row-for-row the store a fresh ``build_index`` builds
   (``snapshot_rows``: the add-then-remove canonical form);
 * ``audit_fixpoint`` sees a hand-planted SELF-SUPPORTING cycle, which per-key I9 cannot
@@ -25,14 +25,15 @@ SABOTAGE (2026-12-08, claude-sonnet-5-5). Each is a permanent test below: the wo
 honestly, ONE symbol is then patched, and the scenario that guards it must FAIL with the
 named message; the sibling test runs the same scenario unpatched (the control, green):
 
-* S1 ``DeltaProcessor._clear_derived_key`` -> no-op (skip the region clear):
+* S1 ``DeltaProcessor._clear_derived_key`` -> no-op (skip the clear of a data cycle):
   ``test_sabotage_no_region_clear_keeps_a_self_supporting_cycle`` -- the scenario raised
   ``AssertionError: alice must not view a after the entry is revoked`` (the cycle outlives
   its entry). Control: ``test_revoke_inside_a_data_cycle_leaves_nobody`` passes.
-* S2 ``DeltaProcessor._scc_requeue`` -> ``[]`` (one pass, no re-enqueue):
-  ``test_sabotage_one_pass_leaves_a_child_underived`` -- the scenario raised
-  ``AssertionError: alice must view x again (two levels below the grant)``. Control:
-  ``test_two_level_restriction_revoke_and_restore`` passes.
+* S2 ``DeltaProcessor._scc_requeue`` -> ``[]`` (one pass round a data cycle, no re-enqueue):
+  ``test_sabotage_one_pass_leaves_a_ring_underived`` -- the scenario raised
+  ``AssertionError: alice must view x again (two pages round the ring)``. Control:
+  ``test_a_restriction_on_a_ring_revoke_and_restore`` passes. (Re-aimed 2026-12-25: until then
+  the witness was a chain, which is now solved in order and needs no re-enqueue.)
 * S5 ``DeltaProcessor._scc_snapshot`` -> ``{}`` (no from-scratch comparison in the audit):
   ``test_sabotage_audit_without_comparison_misses_a_planted_cycle`` -- the audit raised
   nothing (``Failed: DID NOT RAISE InvariantViolation``). Control:
@@ -229,12 +230,31 @@ def test_two_level_restriction_revoke_and_restore():
     _two_level_restriction(World(_chain()))
 
 
-def test_sabotage_one_pass_leaves_a_child_underived(monkeypatch):
-    """S2: one in-order pass (no re-enqueue) reconciles x before y, so x stays false."""
-    w = World(_chain())                               # built honestly, THEN sabotaged
+def _restriction_on_a_ring(w):
+    assert w.truth()[('alice', 'x')]
+    w.revoke(U('alice', 'ok', 'y'), 'y')
+    assert not w.truth()[('alice', 'y')] and not w.truth()[('alice', 'x')]
+    w.assert_equivalent('restriction on the ring')
+    w.grant(U('alice', 'ok', 'y'), 'y')
+    assert w.truth()[('alice', 'x')], 'alice must view x again (two pages round the ring)'
+    w.assert_equivalent('restriction on the ring lifted')
+
+
+def _ring():
+    return World(_chain() + [PARENT('z', 'x')])        # x reads y reads z reads x; entry on z
+
+
+def test_a_restriction_on_a_ring_revoke_and_restore():
+    _restriction_on_a_ring(_ring())
+
+
+def test_sabotage_one_pass_leaves_a_ring_underived(monkeypatch):
+    """S2: a DATA CYCLE derived in one pass (no re-enqueue) takes x and y before z, so both stay
+    false. A chain no longer needs the re-enqueue (it is solved inputs first), hence the ring."""
+    w = _ring()                                       # built honestly, THEN sabotaged
     monkeypatch.setattr(DeltaProcessor, '_scc_requeue', lambda self, adj, key: [])
     with pytest.raises(AssertionError, match='alice must view x again'):
-        _two_level_restriction(w)
+        _restriction_on_a_ring(w)
 
 
 def test_star_entry_through_a_data_cycle():

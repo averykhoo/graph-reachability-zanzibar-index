@@ -19,6 +19,10 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
 - The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
   `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
   `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones.
+- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
+  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
+  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
+  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
 
 ## [0.1.4] - 2026-12-23
 
