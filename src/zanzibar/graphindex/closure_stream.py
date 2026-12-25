@@ -41,7 +41,7 @@ from bisect import bisect_right
 from collections import defaultdict, deque
 from functools import reduce
 from operator import or_
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Hashable, Iterable, Iterator, Protocol, TypeVar
 
 from zanzibar.schema import Entity, RelationalTriple, RuleSet, norm_pred
 from zanzibar.schema.boolean import (PClosureLeaf, PDerivedComputed, PDerivedTTU, PDerivedUserset,
@@ -58,12 +58,15 @@ if TYPE_CHECKING:
 #: many nodes share one.
 IdSet = Any
 Planes = tuple[IdSet, ...]
+_Node = TypeVar('_Node', bound=Hashable)
 #: ``(subject predicate, subject type, subject name, relation, object type, object name)``
 Fact = tuple[str, str, str, str, str, str]
 
 #: Ranges of large relations start at a multiple of this, so that the containers of a roaring
 #: bitmap never mix two relations.
 _CONTAINER = 1 << 16
+#: How many different sets ``spread`` and ``counted`` remember at once.
+_SHARED_SETS = 4096
 
 
 class Sink(Protocol):
@@ -168,12 +171,12 @@ def largest_count(planes: Planes) -> int:
     return best
 
 
-def strong_components(needs: dict[int, list[int]]) -> Iterator[list[int]]:
+def strong_components(needs: dict[_Node, list[_Node]]) -> Iterator[list[_Node]]:
     """The strongly connected parts of ``{node: [what it needs]}``, what is needed first."""
-    index: dict[int, int] = {}
-    low: dict[int, int] = {}
-    waiting: set[int] = set()
-    stack: list[int] = []
+    index: dict[_Node, int] = {}
+    low: dict[_Node, int] = {}
+    waiting: set[_Node] = set()
+    stack: list[_Node] = []
     for root in needs:
         if root in index:
             continue
@@ -544,12 +547,10 @@ class ClosureBuilder:
         """Work everything out, telling ``sink`` as it goes."""
         self._plan_order()
         self._number_nodes()
-        self.evaluators: dict[int, list[tuple[str, Callable[[_Object], IdSet]]]] = defaultdict(list)
-        for stratum in self.strata:
-            for t, relation in stratum:
-                if t in self.types:
-                    self.evaluators[self.types[t]].append(
-                        (relation, self._compile(self.plans[t, relation].tree)))
+        self.evaluators: dict[int, list[tuple[str, Callable[[_Object], IdSet]]]] = {
+            number: [(relation, self._compile(self.plans[t, relation].tree))
+                     for relation in self._boolean_relations(t)]
+            for t, number in self.types.items()}
         self.sink = sink
         while True:
             try:
@@ -558,6 +559,16 @@ class ClosureBuilder:
             except _Late as late:
                 sink.restart()
                 self.known_late = self.known_late | late.nodes
+
+    def _boolean_relations(self, type_name: str) -> list[str]:
+        """The boolean relations of a type, each after those it reads on the SAME object. The
+        strata do not say that: relations that are recursive together (``inherited: view from
+        parent``, ``view: owner or inherited``) are one stratum, in no order. On one object they
+        never go round in a circle (the parsers refuse a cycle of computed relations)."""
+        reads = {relation: [leaf.relation for leaf in self.plans[t, relation].leaf_nodes
+                            if isinstance(leaf, PDerivedComputed)]
+                 for stratum in self.strata for t, relation in stratum if t == type_name}
+        return [relation for part in strong_components(reads) for relation in part]
 
     def _build_all(self) -> None:
         self.unbuilt_readers = array('i', self.unread)
@@ -760,15 +771,16 @@ class ClosureBuilder:
             return reached
         # Many objects share one audience, and must go on sharing one set. The entry holds
         # the set itself, so its ``id`` cannot pass to another one meanwhile.
-        got = self.spread.get(id(reached))
+        key = id(reached)
+        got = self.spread.get(key)
         if got is not None:
             return got[1]
         out = reached
         for star in reached & self.any_nodes:
             out = _union(out, self.stands_for[star])
-        if len(self.spread) >= 4096:
+        if len(self.spread) >= _SHARED_SETS:
             self.spread.clear()
-        self.spread[id(reached)] = (reached, out)
+        self.spread[key] = (reached, out)
         return out
 
     def _compile(self, tree) -> Callable[[_Object], IdSet]:
@@ -782,7 +794,9 @@ class ClosureBuilder:
             return closure
         if isinstance(tree, PDerivedComputed):
             relation = tree.relation
-            return lambda obj: obj.members.get(relation, self.nobody)
+            # Not ``get``: a relation read before it is worked out must stop the build. Taken for
+            # empty, it would allow what a ``but not`` over it denies.
+            return lambda obj: obj.members[relation]
         if isinstance(tree, PDerivedUserset):
             storage = tree.predicate
 
@@ -870,7 +884,7 @@ class ClosureBuilder:
             self.references[node] += len(edges)
             # each subject has one direct edge here: counted per DIFFERENT set, at the end
             seen = self.counted.get(id(edges))
-            if seen is None and len(self.counted) >= 4096:
+            if seen is None and len(self.counted) >= _SHARED_SETS:
                 self._count_references()
             self.counted[id(edges)] = (edges, 1 if seen is None else seen[1] + 1)
             self.sink.pairs(node, (edges,), None)
@@ -960,6 +974,8 @@ class ClosureBuilder:
                     readers[x].append(v)
         nothing = (self.nobody,) * 4
         state = {v: (nothing, 0) for v in boolean}
+        for v in boolean:
+            part[v][0].members[part[v][1]] = self.nobody
         waiting, work = set(boolean), deque(boolean)
         steps, cap = 0, (len(boolean) + 1) ** 2
         while work:

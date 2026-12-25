@@ -4,6 +4,25 @@
 > `wt/scale`, the build list. Labels: **RUN** (executed for this note, 2026-12-25), **READ**, **REASONED**. Corrections go on
 > top, dated. Scripts and raw figures: `docs/evidence/tk28-streaming-builder-2026-12-25/`.
 
+> **Correction, 2026-12-25, after an independent check. The first version (86a508b) could write a WRONG ALLOW**, on both databases.
+> It took the boolean relations of one object in the order the compiler lists them. Relations that are recursive together
+> (`inherited: can_view from parent`, `can_view: (owner or inherited) but not banned`) are one stratum, listed by name, not by
+> need. So `can_view` could be worked out while `inherited` still read as empty: the viewer from above was lost, and a relation
+> `but not can_view` let that person in (RUN: three tuples, 3 of 6 pairs of names). It was never released or pushed.
+>
+> - **Repair:** `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._boolean_relations` puts them in order, once per type,
+>   so it costs nothing per object (RUN: `count.py` before and after, no difference beyond noise). And a relation read too early now
+>   stops the build instead of reading as empty.
+> - **Why no test saw it:** no world had two relations of one page that are recursive together, listed in the wrong order. New: the
+>   family `helpers`, with drawn names, and `test_a_helper_relation_is_worked_out_before_its_reader`, all six pairs of names against
+>   the oracle. On the first version 8 of these tests are red.
+> - **Four more sabotages.** The check found two rules that no test noticed: the key of the shared-audience cache, and the reference
+>   counts once more than 4,096 different sets are in use. The sabotage tests now run with that limit at 2.
+> - **947 more worlds, none different** (RUN, `campaign.txt`): 737 on SQLite and 210 on PostgreSQL, 477 of them from the check's
+>   own generator.
+> - The measurements below are of the first version. Pairs, nodes and residues of Jira and Confluence at f = 0.03 are the same
+>   after the repair (RUN, `count.py`); their names happened to sort well.
+
 ## What changed
 
 `build_index`, `rebuild_index` and `Store.adopt` with `bulk=True` (the default) have a new builder. It writes today's tables, and
@@ -30,7 +49,7 @@ shares nothing with the builder but the compiled schema, it takes every schema, 
 
 | rule | check, in `tests/test_tk28_streaming_build.py` unless named |
 |---|---|
-| same nodes, reference counts, `implicit`; pairs, direct and path counts, `derived`; residues with version; the reverse index | seven families of random worlds on SQLite and PostgreSQL, and page graphs with cycles that need many rounds; before the commit 2,540 more worlds on SQLite, no difference (RUN, `campaign.txt`) |
+| same nodes, reference counts, `implicit`; pairs, direct and path counts, `derived`; residues with version; the reverse index | eight families of random worlds on SQLite and PostgreSQL, and page graphs with cycles that need many rounds; 2,540 more worlds on SQLite before the first commit, 947 on both databases after the repair, no difference (RUN, `campaign.txt`) |
 | same refusals | a tuple past the admission, an undeclared `*`, a cycle of plain usersets; the path-count bound: `tests/test_tk111_path_count_bound.py` |
 | one `SNAPSHOT` row, generation, cursor | `tests/test_outbox_snapshot.py`, `tests/test_bulk_build.py` |
 | a node id never goes to a second name | two stores, a rebuild from other tuples, a rebuild of nothing, a build rolled back, two builders beside a writer |
@@ -38,7 +57,7 @@ shares nothing with the builder but the compiled schema, it takes every schema, 
 | the index goes on living | 12 adds and removes after a build under the paranoia guard, each against the oracle, and at the end the rows of a fresh load |
 | the paranoia guard hears of it | `src/zanzibar/graphindex/invariants.py::note_bulk_load`: rows loaded with `COPY` pass by the session's listeners |
 
-**Each rule of the builder is broken once, for good** (`test_sabotage`, 17 of them, and two for ids and transactions). Two things
+**Each rule of the builder is broken once, for good** (`test_sabotage`, 21 of them, and two for ids and transactions). Two things
 came out of that. A first version of the loop passed all of them for a wrong reason (every build failed with `IndexExists`); its
 control, the unbroken builder, was red and showed it. And three rules had no test: one got a new family of worlds (folders that
 only an `owner` tuple names), and two were guards that nothing could reach, which are deleted, with the reason at the place.
@@ -118,6 +137,10 @@ so before; the old builder could not get near it. At this size the rows are the 
 for. PostgreSQL's write-ahead log comes on top, about twice the table (READ, the prototype's report).
 
 ## Limits
+
+- **Found by the check, older than this and not fixed:** asking whether a USERSET is a member (`page:p0#can_view` of a page 100 levels
+  below) raises `RecursionError` in the read path. The same with either builder, over equal rows (RUN, 100 and 600 levels); a person
+  at that depth is answered.
 
 - The temporary file goes where Python's `tempfile` puts it. It holds names' numbers, never names, and has no name in the file
   system on Linux. It is small on these worlds (sets, not pairs); a world whose audiences are all different needs more.

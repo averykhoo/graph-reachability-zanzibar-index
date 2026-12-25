@@ -164,10 +164,36 @@ def _crossed(r):
     return _CROSSED, frozenset({('folder', 'viewer'), ('folder', 'parent')}), pool
 
 
+def _helpers_schema(names, ask, r=None):
+    """``names[0]`` takes ``names[-1]`` from the parents, each next one reads the one before it on
+    the SAME page, and ``ask`` reads the last. All but ``ask`` are recursive together. Their names
+    alone decide in which order the compiler lists them."""
+    lines = ['define parent: [page]', 'define owner: [user, user:*]', 'define banned: [user]',
+             f'define {names[0]}: {names[-1]} from parent',
+             *(f'define {b}: {a} or [user]' for a, b in itertools.pairwise(names[:-1])),
+             f'define {names[-1]}: (owner or {names[-2]}) but not banned',
+             f'define {ask}: [user, user:*, page#{names[-1]}] but not {names[-1]}']
+    if r is not None:
+        r.shuffle(lines)
+    return 'type user\ntype page\n  relations\n' + ''.join(f'    {line}\n' for line in lines)
+
+
+def _helpers(r):
+    *names, ask = r.sample('abcdefgh', r.choice((3, 4, 5)))
+    p, u = ['p0', 'p1', 'p2', 'p3'], ['u0', 'u1', 'u2']
+    pool = [('...', 'page', a, 'parent', 'page', b) for a in p for b in p if r.random() < .5]
+    pool += [U(x, 'owner', 'page', a) for x in [*u, '*'] for a in p[:2]]
+    pool += [U(x, ask, 'page', a) for x in [*u, '*'] for a in p]
+    pool += [U(x, n, 'page', a) for n in names[1:-1] for x in u for a in p]
+    pool += [U(x, 'banned', 'page', a) for x in u for a in p[:3] if r.random() < .3]
+    pool += [(names[-1], 'page', a, ask, 'page', b) for a in p for b in p if r.random() < .3]
+    return _helpers_schema(names, ask, r), frozenset(), pool
+
+
 FAMILIES = {'schemas': _random_schema, 'star bridges': _star_bridges,
             'boolean star bridges': _boolean_star_bridges, 'recursive': _recursive, 'groups': _groups,
             'mixed parents': _mixed_parents,
-            'crossed': _crossed}
+            'crossed': _crossed, 'helpers': _helpers}
 
 
 def world(family: str, seed: int):
@@ -300,6 +326,27 @@ def test_random_worlds(engine, family, seed):
 def test_cycles_that_need_many_rounds(engine, seed):
     with Session(engine) as s:
         assert compare(s, *page_graph(seed)) == []
+
+
+@pytest.mark.parametrize('names', list(itertools.permutations(('can_view', 'inherited', 'zview'), 2)),
+                         ids='-'.join)
+def test_a_helper_relation_is_worked_out_before_its_reader(engine, names):
+    """A page inherits its viewers through a relation of its own, under every order of names. The
+    first builder took the relations of a page in the compiler's listing order: for three of
+    these six it lost ann's ``can_view`` on the child and so ALLOWED her ``ask``, which is ``but
+    not can_view``."""
+    text = _helpers_schema(names, 'ask')
+    facts = [U('ann', 'owner', 'page', 'root'), ('...', 'page', 'root', 'parent', 'page', 'child'),
+             U('ann', 'ask', 'page', 'child'), U('bob', 'ask', 'page', 'child')]
+    with Session(engine) as s:
+        seeded(s, text, frozenset(), facts)
+        assert build_index(s, 'src').constructor == 'bulk'
+        st, oracle = Store(s, 'src'), Oracle(text, [OracleTuple(*t) for t in facts])
+        for user, may in (('ann', (True, True, False)), ('bob', (False, False, True))):
+            for relation, want in zip((*names, 'ask'), may, strict=True):
+                q = ('...', 'user', user, relation, 'page', 'child')
+                assert oracle.check(*q) is want
+                assert st.widx.check(*q) is want, q
 
 
 def test_the_worlds_reach_what_they_are_for():
@@ -755,6 +802,15 @@ SABOTAGES = {
     'a type is forgotten that a star parent reads': (
         closure_stream, 'self.unread = n_out ',
         'self.unread = n_out\n        for s, _ in extra: n_out[s] -= 1 '),
+    'a relation is read before it is worked out': (
+        closure_stream, 'if isinstance(leaf, PDerivedComputed)]\n', 'if False]\n'),
+    'an edge that two tuples make counts for one': (
+        closure_stream, '(nobody,) * shift + x', 'x'),
+    'two audiences of one size are taken for one': (
+        closure_stream, 'key = id(reached)', 'key = len(reached)'),
+    'references are lost when many sets are in use': (
+        closure_stream, '>= _SHARED_SETS:\n                self._count_references()',
+        '>= _SHARED_SETS:\n                self.counted.clear()'),
     'the reverse index is not written': (
         bulk_module, 'refs.extend((store_id, s, object_id) for s in sorted({*blocked, *listed}))', 'pass'),
     'a boolean pair is not marked derived': (
@@ -786,16 +842,26 @@ def referee():
 _FRESH = itertools.count()
 
 
-def _broken(module, old, new):
-    """``module`` compiled again with one line changed."""
+def _broken(module, *changes):
+    """``module`` compiled again with each ``(old, new)`` of ``changes`` made."""
     import inspect
     import types
     source = inspect.getsource(module)
-    assert source.count(old) == 1, f'the sabotage must be rewritten: {source.count(old)} x {old!r}'
+    for old, new in changes:
+        assert source.count(old) == 1, f'the sabotage must be rewritten: {source.count(old)} x {old!r}'
+        source = source.replace(old, new)
     copy = types.ModuleType(module.__name__)
     copy.__package__ = module.__package__
-    exec(compile(source.replace(old, new), module.__file__, 'exec'), copy.__dict__)
+    exec(compile(source, module.__file__, 'exec'), copy.__dict__)
     return copy
+
+
+def _small(module, old=None, new=None):
+    """``module`` broken at one line, with its limits so small that these worlds go over them."""
+    limits = {bulk_module: ('_READ_ROWS = 10_000', '_READ_ROWS = 7'),
+              closure_stream: ('_SHARED_SETS = 4096', '_SHARED_SETS = 2')}
+    changes = [limits[module]] + ([(old, new)] if old else [])
+    return _broken(module, *changes)
 
 
 def _first_difference(referee, build):
@@ -819,18 +885,19 @@ def _first_difference(referee, build):
 
 
 def test_the_unbroken_builder_differs_nowhere(referee):
-    """The control: the same loop over the module compiled again, unchanged."""
+    """The control: the same loop as it is, and with both modules compiled again, unbroken."""
     assert _first_difference(referee, bulk_module.bulk_build) is None
-    same = _broken(bulk_module, '_READ_ROWS = 10_000', '_READ_ROWS = 7')
+    same = _small(bulk_module)
+    same.ClosureBuilder = _small(closure_stream).ClosureBuilder
     assert _first_difference(referee, same.bulk_build) is None
 
 
 @pytest.mark.parametrize('what', SABOTAGES)
 def test_sabotage(referee, what):
     module, old, new = SABOTAGES[what]
-    broken = _broken(module, old, new)
+    broken = _small(module, old, new)
     if module is closure_stream:
-        writer = _broken(bulk_module, '_READ_ROWS = 10_000', '_READ_ROWS = 7')
+        writer = _small(bulk_module)
         writer.ClosureBuilder = broken.ClosureBuilder
         broken = writer
     found = _first_difference(referee, broken.bulk_build)

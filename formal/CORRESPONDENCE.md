@@ -2383,6 +2383,9 @@ no-Lean-impact change, not perf only.)*
     (`src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle`), in the steps of
     `src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_cycle` so that residue versions agree. Until this date
     `build_index` took the tuple-by-tuple load for a recursive schema.
+  - *Order inside one object.* `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._boolean_relations`: each boolean
+    relation after those it reads there. A stratum does not say it, because it holds a whole recursive component. Until this
+    was added (the same day) the builder could lose a member, and so allow through a `but not`.
   - *Crossable middles (I14)*: `src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._find_bridged_nodes`, the counterpart of
     `src/zanzibar/graphindex/wildcard.py::WildcardIndex._ensure_entity_middles`.
   **The nets.** `tests/test_tk28_streaming_build.py`: random worlds against the tuple-by-tuple load, all

@@ -365,12 +365,13 @@ src/zanzibar/graphindex/cascade_mark.py::_cascade_check_waived	py:function	1ee00
 src/zanzibar/graphindex/cascade_mark.py::clear	py:function	8705c132e7b84525
 src/zanzibar/graphindex/cascade_mark.py::note_write	py:function	57cf75f7c179d16a
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder	py:class-shell	77e40cf2612795e5
-src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._build_boolean	py:function	788575cb04b8f0ef
-src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._compile	py:function	4d04d03c6658f44f
+src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._boolean_relations	py:function	4793f40fc70eccde
+src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._build_boolean	py:function	1b7e5c753b0ce591
+src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._compile	py:function	a8e0059672d7c288
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._compile_ttu	py:function	0db75705fe7292cc
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._find_bridged_nodes	py:function	34d000b2c2115e78
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._refuse_overflow	py:function	5c9648758846815d
-src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle	py:function	bd4b3ae8438a8c20
+src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle	py:function	c55cd04ad94adc6e
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._split	py:function	5bb22fbe7521b6a3
 src/zanzibar/graphindex/closure_stream.py::add_planes	py:function	99d1e276838ecfa8
 src/zanzibar/graphindex/closure_stream.py::times	py:function	0b3d7f28f926aa07
