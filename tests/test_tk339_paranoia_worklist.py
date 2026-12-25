@@ -590,8 +590,8 @@ def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
     session = _bulk_store()
     real, seen = store_build._materialise, {}
 
-    def corrupt(sess, src_id, idx_id, widx, ruleset, *, bulk):
-        out = real(sess, src_id, idx_id, widx, ruleset, bulk=bulk)
+    def corrupt(sess, src_id, idx_id, widx, ruleset, *, bulk, replaces):
+        out = real(sess, src_id, idx_id, widx, ruleset, bulk=bulk, replaces=replaces)
         seen['edges'] = len(sess.exec(select(Edge).where(Edge.store_id == idx_id)).all())
         seen['rows_before'] = len(sess.exec(select(DeltaOutbox)
                                             .where(DeltaOutbox.store_id == idx_id)).all())
