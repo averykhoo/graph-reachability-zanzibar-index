@@ -252,6 +252,17 @@ def members_in(body: bytes, layout: Layout = LAYOUT) -> BitMap:
     return _decode_set(_parts_of_in(bytes(body))[2], layout.in_bits)
 
 
+def direct_count_in(body: bytes, layout: Layout = LAYOUT) -> int:
+    """How many members of the row of ``encode_in`` are direct, decoding one set at most."""
+    head, sets, members = _parts_of_in(bytes(body))
+    mode = head & 3
+    if mode == 3:
+        raise InvariantViolation('damaged body: sets that do not fit each other')
+    if mode == 0:
+        return 0
+    return len(_decode_set(members if mode == 1 else sets[0], layout.in_bits))
+
+
 def decode_in(body: bytes, layout: Layout = LAYOUT) -> InRow:
     """The row of ``encode_in``. A body that is cut, too long, or whose sets do not fit each
     other raises ``InvariantViolation``."""

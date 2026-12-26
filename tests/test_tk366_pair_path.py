@@ -257,7 +257,9 @@ def test_a_write_reaches_the_pair_table_only_through_the_module(tmp_path, monkey
     every = {name for name in vars(RowPairs) if not name.startswith('__')}
     # asked for only by the states the next test builds
     assert every - set(calls) <= {'direct_sums_out', 'direct_touching', 'sizes', 'paths_into',
-                                  'paths_out_of', 'largest_paths'}, every - set(calls)
+                                  'paths_out_of', 'largest_paths',
+                                  # no write asks it yet (TK-370: ``held_directly``)
+                                  'direct_counts_into'}, every - set(calls)
 
 
 # --------------------------------------------------------------------------- #

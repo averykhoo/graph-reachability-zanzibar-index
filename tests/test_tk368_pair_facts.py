@@ -12,26 +12,38 @@ Row: TK-368.
 Sabotage (2026-12-26). Each edit applied to the source alone, this module run on SQLite without
 ``test_sabotage``, the file restored; failures and the first ``E`` line, literal:
 
-    into ignores its limit                 9 failed   AssertionError: ('into', 1)
-    out_of ignores its limit               7 failed   AssertionError: ('out_of', 1)
+    into ignores its limit                10 failed   AssertionError: ('into', 1)
+    out_of ignores its limit               8 failed   AssertionError: ('out_of', 1)
     a pair without counts is not refused  14 failed   Failed: DID NOT RAISE InvariantViolation
     a missing row drops its pairs          7 failed   Failed: DID NOT RAISE InvariantViolation
-    wildcard nodes left out of reached     7 failed   AssertionError: ('reached', ('doc', 'view'))
-    a leaf asked through reach_where       8 failed   AssertionError: ('reached', ('doc', 'view.0'))
+    wildcard nodes left out of reached     8 failed   AssertionError: ('reached', ('doc', 'view'))
+    a leaf asked through reach_where       9 failed   AssertionError: ('reached', ('doc', 'view.0'))
     a reach_where hole not refused         1 failed   Failed: DID NOT RAISE InvariantViolation
-    a missing family not refused           1 failed   Failed: DID NOT RAISE InvariantViolation
-    a family id that is no node passes     2 failed   KeyError: 20
-    direct_touching without the out side   8 failed   AssertionError: ('direct_touching', 8)
+    a missing family not refused           1 failed   AssertionError: Regex pattern did not match.
+    a family id that is no node passes     3 failed   KeyError: 20
+    direct_touching without the out side  11 failed   AssertionError: ('direct_touching', 8)
     direct_into gives every pair           8 failed   assert {(7, 8, 0, 1,...83647, False)} == ...
-    direct_sums_out keeps the last one     8 failed   AssertionError: direct_sums_out
-    sizes counts rows, not members         9 failed   AssertionError: sizes
+    direct_sums_out keeps the last one     9 failed   AssertionError: direct_sums_out
+    sizes counts rows, not members        10 failed   AssertionError: sizes
     block by out forgets the object mask   6 failed   AssertionError: block
     block by in keeps other subjects       7 failed   AssertionError: block
     paths_into does not sort its chunks    1 failed   AssertionError: ('paths_into', 20)
-    keys not below the new order numbers   8 failed   AssertionError: (221360928884514619400, 12, 8)
+    paths_out_of does not sort chunks      1 failed   AssertionError: ('paths_out_of', 59)
+    keys not below the new order numbers   9 failed   AssertionError: (221360928884514619400, 12, 8)
     a read goes through the session        1 failed   AssertionError: {'begin', 'insert', 'select'}
     a limit reads every row                1 failed   assert (5 == 5 and 41 == 1)
     the library imports the module         1 failed   assert ['wildcard.py'] == []
+    direct > paths not refused             7 failed   Failed: DID NOT RAISE InvariantViolation
+    the same, out side of direct_touching  1 failed   Failed: DID NOT RAISE InvariantViolation
+    a where bit without a node passes      1 failed   Failed: DID NOT RAISE InvariantViolation
+    the family read names store 'a'        1 failed   InvariantViolation: reach_where names chunk 0 of 2, ...
+    the node check ignores the store       1 failed   Failed: DID NOT RAISE InvariantViolation
+    block by out asks all at once          1 failed   AssertionError: ('largest_paths', 262144)
+    block by out lists, then batches       1 failed   AssertionError: ('largest_paths', 24)
+    paths_out_of asks all at once          1 failed   AssertionError: 4096
+    direct_sums_out asks all at once       1 failed   AssertionError: ('direct_sums_out', 262144)
+    direct subjects counted as members     5 failed   AssertionError: direct_counts_into
+    rows count every pair as direct        8 failed   AssertionError: direct_counts_into
 
 The kept faults of ``test_sabotage``, the first assertion each breaks:
 
@@ -41,10 +53,13 @@ The kept faults of ``test_sabotage``, the first assertion each breaks:
 """
 from __future__ import annotations
 
+import itertools
 import random
+import tracemalloc
 from pathlib import Path
 
 import pytest
+from pyroaring import BitMap
 from sqlalchemy import delete, event, insert, select, update
 from sqlmodel import Session
 
@@ -90,12 +105,12 @@ def _small_pieces(patch):
 class Both:
     """One store written in both forms."""
 
-    def __init__(self, session, layout):
-        self.session, self.layout = session, layout
+    def __init__(self, session, layout, store='a'):
+        self.session, self.layout, self.store = session, layout, store
         self.model = Model()
-        self.sets = PairSets(session, 'a', _test_layout=layout)
-        self.rows = RowPairs(session, 'a')
-        self.new = SetPairs(session, 'a', _test_layout=layout)
+        self.sets = PairSets(session, store, _test_layout=layout)
+        self.rows = RowPairs(session, store)
+        self.new = SetPairs(session, store, _test_layout=layout)
         self.wild: dict[int, tuple[str, str]] = {}      # id -> kind of a wildcard node
 
     def node(self, i, kind):
@@ -124,7 +139,7 @@ class Both:
         self.sets.apply(changes, born, died)
         for (s, o) in changes:
             conn.execute(delete(_EDGE).where(_EDGE.c.subject_id == s, _EDGE.c.object_id == o))
-        rows = [dict(store_id='a', subject_id=s, object_id=o, direct_edge_count=d,
+        rows = [dict(store_id=self.store, subject_id=s, object_id=o, direct_edge_count=d,
                      indirect_edge_count=n, derived=False)
                 for (s, o) in changes for d, n in [self.model.pairs.get((s, o), (0, 0))] if n]
         if rows:                        # not in the order of the ids: rows order by age
@@ -183,6 +198,10 @@ def compare(world, subjects, objects):
         some += bool(want)
     want = {tuple(r) for r in rows.sizes(objects, subjects)}
     assert set(new.sizes(objects, subjects)) == want, 'sizes'
+    ids = sorted({*subjects, *objects})
+    want = {(o, int(n)) for o, n in rows.direct_counts_into(ids)}
+    got = new.direct_counts_into(ids)
+    assert len(got) == len(set(got)) and set(got) == want, 'direct_counts_into'
     want = {(s, int(n)) for s, n in rows.direct_sums_out(subjects)}
     got = new.direct_sums_out(subjects)
     assert len(got) == len(set(got)) and set(got) == want, 'direct_sums_out'
@@ -243,7 +262,9 @@ def test_random_histories_answer_like_the_rows(engine, monkeypatch, seed):
 
 def test_no_answer_rests_on_the_order_of_the_rows(engine, monkeypatch):
     """A database gives rows in any order without ``ORDER BY``; here every read by id or by
-    key gives them backwards."""
+    key gives them backwards, and batches are small, so that no sort within one hides it."""
+    _small_pieces(monkeypatch)
+    monkeypatch.setattr(pairfacts, 'PAIRS_PER_BATCH', 1)
     for name in ('rows_by_id', 'rows_by_key'):
         real = getattr(core, name)
         monkeypatch.setattr(core, name, lambda *a, _real=real, **k: _real(*a, **k)[::-1])
@@ -313,6 +334,8 @@ def test_long_lists_and_the_borders_of_the_layout(engine):
             tuple(r) for r in rows.sizes(sorted(ids), sorted(ids))}
         assert set(new.direct_sums_out(ids)) == {
             (s, int(n)) for s, n in rows.direct_sums_out(ids)}
+        assert set(new.direct_counts_into(ids)) == {
+            (o, int(n)) for o, n in rows.direct_counts_into(ids)}
         assert new.largest_paths(many, [1, 4095]) == rows.largest_paths(many, [1, 4095]) == 7
         assert new.largest_paths(edges, edges) == core.MAX_PATH_COUNT
         for kind in (('doc', 'view'), ('doc', 'edit')):
@@ -397,6 +420,161 @@ def test_reached_raises_on_tables_that_disagree(engine, damage, predicate, said)
         session.rollback()
 
 
+def test_reached_raises_on_a_where_bit_without_a_node(engine):
+    """Chunk 2 keeps a family of the kind (node 21, which 1 does not reach), and ``reach_out``
+    of 1 keeps the chunk (node 22): only the reached node of the kind is gone."""
+    with Session(engine) as session:
+        world = small_world(session)
+        add_nodes(session, 'a', [21, 22])
+        world.sets.apply({(1, 22): (1, 1)})
+        conn = session.connection()
+        assert world.new.reached([1], 'doc', 'view')
+        conn.execute(update(_FAMILY).where(_FAMILY.c.chunk == 2, _FAMILY.c.predicate == 'view')
+                     .values(body=pairsets.encode_bits(1 << 21 % 8, SMALL)))
+        with pytest.raises(InvariantViolation, match='reaches no node of the family'):
+            world.new.reached([1], 'doc', 'view')
+        session.rollback()
+
+
+#: Every read that gives both counts of a pair, over the pair (1, 20).
+_BOTH_COUNTS = {
+    'into': lambda new: new.into([20]),
+    'into with a limit': lambda new: new.into([20], limit=50),
+    'out_of': lambda new: new.out_of([1]),
+    'direct_into': lambda new: new.direct_into([20]),
+    'block': lambda new: list(new.block([1], [20])),
+    'direct_touching, in side': lambda new: new.direct_touching(20),
+    'direct_touching, out side': lambda new: new.direct_touching(1),
+}
+
+
+@pytest.mark.parametrize('read', sorted(_BOTH_COUNTS))
+def test_more_direct_edges_than_paths_raises(engine, read):
+    with Session(engine) as session:
+        world = small_world(session)
+        _BOTH_COUNTS[read](world.new)
+        conn = session.connection()
+        at = (_IN.c.object_id == 20, _IN.c.chunk == 0)
+        row = pairsets.decode_in(conn.execute(select(_IN.c.body).where(*at)).scalar_one(), SMALL)
+        row.directs = [BitMap([1])]             # direct count 2, path count left at 1
+        row.paths = []
+        conn.execute(update(_IN).where(*at).values(body=pairsets.encode_in(row)))
+        with pytest.raises(InvariantViolation,
+                           match=r'\(1, 20\) direct count 2 with path count 1'):
+            _BOTH_COUNTS[read](world.new)
+        session.rollback()
+
+
+# --------------------------------------------------------------------------- #
+# Two stores in the same chunks
+# --------------------------------------------------------------------------- #
+
+def two_stores(session):
+    """Stores 'a' and 'b' with nodes in turn, so every chunk holds both. Each has one concrete
+    and one wildcard node of each kind that is asked about, and two subjects that reach all of
+    them."""
+    ids = itertools.count(1)
+    worlds = {store: Both(session, SMALL, store) for store in ('a', 'b')}
+    nodes = {store: dict(subjects=[], objects=[]) for store in worlds}
+    what = [(None, ''), (None, '')] + [(k, w) for k in ASKED for w in ('', 'any')]
+    for (kind, wildcard), (store, world) in itertools.product(what, worlds.items()):
+        i = next(ids)
+        add_nodes(session, store, [i])
+        world.model.kinds[i] = None if wildcard else kind
+        if kind is None:
+            nodes[store]['subjects'].append(i)
+            continue
+        nodes[store]['objects'].append(i)
+        session.connection().execute(update(_NODE).where(_NODE.c.id == i).values(
+            type=kind[0], predicate=kind[1], name='*' if wildcard else f'n{i}',
+            wildcard=wildcard))
+    for store, world in worlds.items():
+        changes = {(s, o): (1, 1 + s % 3) for s in nodes[store]['subjects']
+                   for o in nodes[store]['objects']}
+        world.model.pairs = changes
+        world.write(changes, [(i, *k) for i, k in world.model.kinds.items() if k], [], [])
+    return worlds, nodes
+
+
+def test_two_stores_in_the_same_chunks(engine):
+    with Session(engine) as session:
+        worlds, nodes = two_stores(session)
+        for store, world in worlds.items():
+            mine = nodes[store]
+            assert compare(world, mine['subjects'], mine['objects']) > 3
+            for kind in ASKED:
+                got = world.new.reached(mine['subjects'][:1], *kind)
+                assert {o for _, o, _ in got} <= set(mine['objects']) and len(got) == 2, kind
+        session.rollback()
+
+
+def test_a_family_that_names_another_stores_node_raises(engine):
+    with Session(engine) as session:
+        worlds, nodes = two_stores(session)
+        a, b = worlds['a'], worlds['b']
+        kind = ASKED[0]
+        theirs = next(i for i, k in b.model.kinds.items() if k == kind)
+        s = nodes['a']['subjects'][0]
+        conn = session.connection()
+        chunk, bit = theirs >> SMALL.out_bits, theirs % (1 << SMALL.out_bits)
+        for table, at in (
+                (_OUT, (_OUT.c.subject_id == s, _OUT.c.chunk == chunk)),
+                (_FAMILY, (_FAMILY.c.store_id == 'a', _FAMILY.c.chunk == chunk,
+                           _FAMILY.c.type == kind[0], _FAMILY.c.predicate == kind[1]))):
+            body = conn.execute(select(table.c.body).where(*at)).scalar_one()
+            conn.execute(update(table).where(*at).values(body=pairsets.encode_bits(
+                pairsets.decode_bits(body, SMALL) | 1 << bit, SMALL)))
+        with pytest.raises(InvariantViolation, match=f'holds {theirs}, which is no'):
+            a.new.reached([s], *kind)
+        session.rollback()
+
+
+# --------------------------------------------------------------------------- #
+# The bound on what waits for counts
+# --------------------------------------------------------------------------- #
+
+def test_reads_by_the_out_side_hold_no_more_than_a_batch(engine, monkeypatch):
+    """64 subjects that each reach the same 4,096 objects (262,144 pairs): a list of them
+    alone is over 20 MB. The reads that start from ``reach_out`` and answer with less than the
+    pairs stay far below that, and ask for counts a batch of 1,000 at a time."""
+    monkeypatch.setattr(pairfacts, 'PAIRS_PER_BATCH', 1000)
+    with Session(engine) as session:
+        session.connection()
+        subjects = [i * 65536 + 5 for i in range(1, 65)]
+        objects = list(range(4096, 8192))
+        body = pairsets.encode_in(pairsets.InRow(BitMap([5]), BitMap([5])))
+        core.upsert_rows(session, _IN, ('object_id', 'chunk', 'body'), ('object_id', 'chunk'),
+                         [(o, s >> 16, body) for o in objects for s in subjects])
+        every = pairsets.encode_bits((1 << 4096) - 1)
+        session.connection().execute(insert(_OUT), [dict(subject_id=s, chunk=1, body=every)
+                                                    for s in subjects])
+        new = SetPairs(session, 'a')
+        asked: list[int] = []
+        real = SetPairs._counted
+
+        def spy(self, wanted):
+            asked.append(sum(len(v) for v in wanted.values()))
+            return real(self, wanted)
+
+        monkeypatch.setattr(SetPairs, '_counted', spy)
+        for name, read in (('largest_paths', lambda: new.largest_paths(subjects, objects)),
+                           ('direct_sums_out', lambda: new.direct_sums_out(subjects))):
+            asked.clear()
+            tracemalloc.start()
+            try:
+                read()
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            assert sum(asked) == 64 * 4096 and max(asked) <= 1000, (name, max(asked))
+            assert peak < 12 << 20, (name, peak >> 20)
+        for read in (new.paths_out_of, new.direct_touching):
+            asked.clear()
+            assert len(read(subjects[0])) == 4096
+            assert sum(asked) == 4096 and max(asked) <= 1000, max(asked)
+        session.rollback()
+
+
 # --------------------------------------------------------------------------- #
 # Only reads; reads no more than asked
 # --------------------------------------------------------------------------- #
@@ -419,6 +597,7 @@ def test_it_only_reads_and_never_flushes(engine):
             new = world.new
             new.into([20]), new.into([20], limit=1), new.direct_into([20])
             new.paths_into(20), list(new.sizes([20], [1])), new.reached([1], 'doc', 'view')
+            new.direct_counts_into([20])
         finally:
             event.remove(engine, 'before_cursor_execute', note)
         assert 'select' in sent and set(sent) <= {'select', 'begin'}, set(sent)
@@ -456,6 +635,8 @@ def test_a_limit_and_a_size_decode_no_more_than_they_need(engine, monkeypatch):
         assert len(world.new.out_of([1], limit=5)) == 5
         assert len(outs) == 1 and len(ins) <= 5
         ins.clear(), outs.clear(), each.clear()
+        assert world.new.direct_counts_into([1]) == [(1, 640)]
+        assert not ins and not each
         assert set(world.new.sizes([1], [1])) == {(0, 1, 640), (1, 1, 640)}
         assert not ins and not each
         assert world.new.largest_paths(ids, [1]) == 3 and not each

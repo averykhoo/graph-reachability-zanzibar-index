@@ -23,7 +23,8 @@ from sqlmodel import Session
 from . import core
 from .invariants import InvariantViolation
 from .models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere
-from .pairsets import LAYOUT, InRow, Layout, bits_of, decode_bits, decode_in, members_in
+from .pairsets import (LAYOUT, InRow, Layout, bits_of, decode_bits, decode_in,
+                       direct_count_in, members_in)
 
 _IN: Any = ReachIn.__table__              # type: ignore[attr-defined]
 _OUT: Any = ReachOut.__table__            # type: ignore[attr-defined]
@@ -69,13 +70,21 @@ def _largest(planes: Sequence[BitMap], among: BitMap) -> int:
     return 1 + value
 
 
+def _refuse_direct_over_paths(direct: int, paths: int, subject_id: int, object_id: int) -> None:
+    """A direct edge is one of the paths: fewer paths than that means a count was lost."""
+    if direct > paths:
+        raise InvariantViolation(f'reach_in gives the pair ({subject_id}, {object_id}) '
+                                 f'direct count {direct} with path count {paths}')
+
+
 def _pair_rows(row: InRow, base: int, object_id: int, among: BitMap) -> Iterator[PairRow]:
     """The pair rows of the members ``among`` of one ``reach_in`` row."""
     paths = _counts(row.paths, among)
     direct = _counts(row.directs, among & row.direct)
     for x in among:
-        s = base + x
-        yield pair_key(s, object_id), s, object_id, direct.get(x, 0), paths[x], False
+        s, d, n = base + x, direct.get(x, 0), paths[x]
+        _refuse_direct_over_paths(d, n, s, object_id)
+        yield pair_key(s, object_id), s, object_id, d, n, False
 
 
 class SetPairs:
@@ -84,8 +93,8 @@ class SetPairs:
     The names and answers are those of ``pairstore.py::RowPairs``, with these differences:
     ``key`` is no row id but ``pair_key`` (subject id, then object id), so "in ``key`` order"
     is by subject, not oldest first; ``derived`` is always ``False``; and the tables have no
-    store column, so every id given must be a node of this store. It writes nothing and
-    flushes nothing. A call can take several statements, so the caller holds the store's lock
+    store column, so every id given must be a node of this store. No id argument may name an
+    id twice (it would be counted twice). It writes nothing and flushes nothing. A call can take several statements, so the caller holds the store's lock
     (every write does). ``_test_layout`` is for tests."""
 
     def __init__(self, session: Session, store_id: str, *, _test_layout: Layout | None = None):
@@ -155,6 +164,12 @@ class SetPairs:
                                           _OUT.c.subject_id, sorted(subjects)):
             yield s, chunk, decode_bits(body, self.layout)
 
+    def _objects_of(self, subject_id: int) -> Iterator[int]:
+        """The objects the subject's ``reach_out`` rows name, ascending."""
+        for _, chunk, mask in sorted(self._outs((subject_id,))):
+            for y in bits_of(mask):
+                yield (chunk << self.layout.out_bits) + y
+
     def _wanted(self, pairs: Iterable[tuple[int, int]]) -> dict[tuple[int, int], BitMap]:
         """``(subject, object)`` pairs as ``_counted`` takes them."""
         bits, mask = self.layout.in_bits, (1 << self.layout.in_bits) - 1
@@ -193,9 +208,10 @@ class SetPairs:
         out_keys = ((s, c) for s in sorted(subjects) for c in sorted(o_chunks))
         for rows in self._by_keys((_OUT.c.subject_id, _OUT.c.chunk, _OUT.c.body),
                                   (_OUT.c.subject_id, _OUT.c.chunk), out_keys):
-            found = [(s, (chunk << self.layout.out_bits) + x) for s, chunk, body in rows
-                     for x in bits_of(decode_bits(body, self.layout) & o_chunks[chunk])]
-            yield from self._counted(self._wanted(found))
+            found = ((s, (chunk << self.layout.out_bits) + x) for s, chunk, body in rows
+                     for x in bits_of(decode_bits(body, self.layout) & o_chunks[chunk]))
+            for some in itertools.batched(found, PAIRS_PER_BATCH, strict=False):
+                yield from self._counted(self._wanted(some))
 
     # -- pair rows --
 
@@ -277,9 +293,11 @@ class SetPairs:
         """``(object, paths)`` of every pair that starts at ``s``, by object id."""
         chunk_of_s, x = s >> self.layout.in_bits, s & (1 << self.layout.in_bits) - 1
         mine = BitMap([x])
-        wanted = {((chunk << self.layout.out_bits) + y, chunk_of_s): mine
-                  for _, chunk, mask in self._outs((s,)) for y in bits_of(mask)}
-        return [(o, _counts(row.paths, mine)[x]) for o, _, row, _ in self._counted(wanted)]
+        out: list[tuple[int, int]] = []
+        for batch in itertools.batched(self._objects_of(s), PAIRS_PER_BATCH, strict=False):
+            wanted = {(o, chunk_of_s): mine for o in batch}
+            out += [(o, _counts(row.paths, mine)[x]) for o, _, row, _ in self._counted(wanted)]
+        return out
 
     def direct_touching(self, node_id: int) -> list[tuple[int, int, int]]:
         """``(subject, object, direct count)`` of the direct edges at either end of a node,
@@ -287,14 +305,15 @@ class SetPairs:
         out = [(s, o, d) for _, s, o, d, _, _ in self.direct_into((node_id,))]
         chunk_of, x = node_id >> self.layout.in_bits, node_id & (1 << self.layout.in_bits) - 1
         mine = BitMap([x])
-        objects = ((chunk << self.layout.out_bits) + y
-                   for _, chunk, mask in self._outs((node_id,)) for y in bits_of(mask))
-        for batch in itertools.batched(objects, PAIRS_PER_BATCH, strict=False):
+        for batch in itertools.batched(self._objects_of(node_id), PAIRS_PER_BATCH,
+                                       strict=False):
             # A self pair was read from its in side.
             wanted = {(o, chunk_of): mine for o in batch if o != node_id}
             for o, _, row, _ in self._counted(wanted):
                 if x in row.direct:
-                    out.append((node_id, o, _counts(row.directs, mine)[x]))
+                    d = _counts(row.directs, mine)[x]
+                    _refuse_direct_over_paths(d, _counts(row.paths, mine)[x], node_id, o)
+                    out.append((node_id, o, d))
         return sorted(out)
 
     def sizes(self, objects: Sequence[int], subjects: Sequence[int]
@@ -324,6 +343,14 @@ class SetPairs:
                 for x, d in _counts(row.directs, among & row.direct).items():
                     totals[base + x] += d
         return list(totals.items())
+
+    def direct_counts_into(self, objects: Collection[int]) -> list[tuple[int, int]]:
+        """``(object, direct pairs that end on it)``, for those with one. Lists no pair."""
+        counted: dict[int, int] = defaultdict(int)
+        for o, body in self._whole((_IN.c.object_id, _IN.c.body), _IN.c.object_id,
+                                   sorted(objects)):
+            counted[o] += direct_count_in(body, self.layout)
+        return [(o, many) for o, many in counted.items() if many]
 
     def largest_paths(self, subjects: list[int], objects: list[int]) -> int:
         """The largest path count of a pair of ``subjects`` x ``objects``; 0 without one."""
@@ -397,9 +424,13 @@ class SetPairs:
             family.update((c, decode_bits(body, self.layout)) for c, body in part)
         out = []
         for s, chunk, mask in rows:
+            hit = mask & family.get(chunk, 0)
             if not leaf and chunk not in family:
                 raise InvariantViolation(
                     f'reach_where names chunk {chunk} of {s}, which has no family')
+            if not leaf and not hit:
+                raise InvariantViolation(f'reach_where names chunk {chunk} of {s}, '
+                                         'which reaches no node of the family')
             base = chunk << self.layout.out_bits
-            out += [(s, base + y) for y in bits_of(mask & family.get(chunk, 0))]
+            out += [(s, base + y) for y in bits_of(hit)]
         return out

@@ -152,6 +152,13 @@ class RowPairs:
             _edge.c.subject_id, sorted(subjects), _edge.c.store_id == self.store_id,
             _edge.c.direct_edge_count > 0, group=True)
 
+    def direct_counts_into(self, objects: Collection[int]) -> list:
+        """``(object, direct pairs that end on it)``, for those with one."""
+        return core.rows_by_id(
+            self.session, (_edge.c.object_id, func.count()), _edge.c.object_id,
+            sorted(objects), _edge.c.store_id == self.store_id,
+            _edge.c.direct_edge_count > 0, group=True)
+
     def largest_paths(self, subjects: list[int], objects: list[int]) -> int:
         """The largest path count of a pair of ``subjects`` x ``objects``; 0 without one."""
         size, most = core.IDS_PER_STATEMENT // 2, 0
