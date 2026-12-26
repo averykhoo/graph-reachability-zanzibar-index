@@ -2,12 +2,12 @@
 type: Task
 id: TK-344
 title: 'Release 0.1.4: the autoflush and rollback fixes for wrong ALLOWs'
-pri: NOW
+pri: NEXT
 state: open
 deps: []
 source: session 2026-12-23a
 created: 2026-12-23
-moved: 2026-12-23a
+moved: 2026-12-26a
 updated: 2026-12-26a
 ---
 
