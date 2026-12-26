@@ -37,6 +37,8 @@ concurrency:
   # A newer push to a work branch replaces its older run; master and release tags always finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') }}
 
+# Log uploads: `.gate-runs` is hidden, so each says include-hidden-files (it holds run logs, the
+# ledger and test ids; no job here has a secret). A failed log upload never reddens a job.
 env:
   PYTHONUTF8: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -124,10 +126,12 @@ jobs:
 
       - name: Upload gate logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: gate-runs-lean
+          name: gate-runs-lean-${{ github.run_attempt }}
           path: .gate-runs/
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
@@ -172,10 +176,12 @@ jobs:
 
       - name: Upload gate logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: gate-runs-conf-${{ matrix.tile }}
+          name: gate-runs-conf-${{ matrix.tile }}-${{ github.run_attempt }}
           path: .gate-runs/
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
@@ -207,10 +213,12 @@ jobs:
 
       - name: Upload gate logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: gate-runs-tests-${{ matrix.tile }}
+          name: gate-runs-tests-${{ matrix.tile }}-${{ github.run_attempt }}
           path: .gate-runs/
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
@@ -266,13 +274,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          retention-days: 14
 
       - name: Upload gate logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: gate-runs-pg-${{ matrix.tile }}
+          name: gate-runs-pg-${{ matrix.tile }}-${{ github.run_attempt }}
           path: .gate-runs/
           include-hidden-files: true
           if-no-files-found: ignore

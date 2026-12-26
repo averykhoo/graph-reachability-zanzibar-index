@@ -67,6 +67,20 @@ lock class -> 4 failed in test_gate_lock.py. `scripts/gate_status.py`: a tile co
 verdict, the merge not counted, the new phases not code-scoped -> 1, 1, 2 failed. gate.yml:
 no `if: always()` (`a skipped job is not red`), the fail step only on `failure`, a three-tile
 matrix, `pg-merge:3`, no `include-hidden-files`, an `if: always()` upload -> red, each.
+
+SABOTAGE 2026-12-26, later, for what an independent check left unseen (restored likewise):
+
+  * the merge given `--min-all 1 --min-tests 1`, `--min-tests 1` or `--min-all 1` -> 1 failed
+    each, real_floors.
+  * a tile's `run_conf "$tilen"` made `run_conf 1` -> 1 failed, fewer_tests; the old `.evidence`
+    not removed -> 1 failed, earlier_runs; `NEED=1` -> 1 failed, early_floor; a constant for the
+    tile's commit -> 1 failed, two_tiles; collections compared by length -> 1 failed
+    [same-length-collection], `DID NOT RAISE`.
+  * gate.yml: an `if:` on the tile step (`no tile step but the log upload is conditional`) or on
+    the merge step, a matrix `exclude:`, a log name without `run_attempt`, a log upload without
+    `continue-on-error` or without the hidden files, `continue-on-error` on the evidence upload
+    or on a verify step (`a verdict step may not`, `assert 5 == 4`), evidence kept 3 days -> red.
+  * `gate_status.py` ignoring a FAILED merge -> 1 failed [pg-merge:4-FAILED].
 """
 import json
 import os
@@ -308,7 +322,10 @@ def test_each_ci_tile_starts_its_own_server_and_uploads_its_evidence():
     assert "path: .gate-runs/pg-tile-*.json" in upload and "include-hidden-files: true" in upload
     assert "if-no-files-found: error" in upload and "overwrite: true" in upload
     assert not re.search(r"^        if:", upload, re.M), "only a green tile uploads evidence"
-    assert "continue-on-error" not in job and "pytest" not in job, "the phase decides, not the job"
+    assert "pytest" not in job, "the phase decides, not the job"
+    assert "retention-days: 14" in upload, upload
+    assert _ifs(job) == ["        if: always()"], "no tile step but the log upload is conditional"
+    assert "exclude:" not in job and "include:" not in job, "the matrix is the tile list"
     _pinned(job, 4)
 
 
@@ -322,8 +339,24 @@ def test_the_ci_merge_job_is_red_unless_every_tile_was_green():
     assert "if: needs.postgres-tile.result != 'success'" in first and "exit 1" in first, first
     assert "pattern: pg-evidence-*" in job and "path: .gate-runs\n" in job and "merge-multiple: true" in job
     assert re.search(rf"^        run: bash formal/verify\.sh pg-merge:{k}$", job, re.M), job
-    assert "continue-on-error" not in job and "pytest" not in job
+    assert "pytest" not in job
+    assert _ifs(job) == ["    if: always()", "        if: needs.postgres-tile.result != 'success'"]
     _pinned(job, 3)
+
+
+def _ifs(job: str) -> list[str]:
+    return [ln for ln in job.splitlines() if re.match(r"\s*(- )?if:", ln)]
+
+
+def test_only_log_uploads_may_fail_quietly_and_they_upload_the_hidden_directory():
+    text = _gate_yml()
+    steps = re.split(r"\n(?=      - )", text)
+    logs = [s for s in steps if "- name: Upload gate logs" in s]
+    assert len(logs) == 4, len(logs)
+    for step in logs:
+        assert "continue-on-error: true" in step and "include-hidden-files: true" in step, step
+        assert re.search(r"^          name: gate-runs-\S.*-\$\{\{ github\.run_attempt \}\}$", step, re.M), step
+    assert len(re.findall(r"^\s*continue-on-error:", text, re.M)) == len(logs), "a verdict step may not"
 
 
 # --------------------------------------------------------------------------- #
@@ -364,13 +397,14 @@ def test_the_merge_judges_the_sum_of_the_tiles(tmp_path):
     ({"tile3": {"tile": 4}}, {}, "is not a tile of 3"),
     ({"tile3": {"tiles": 2}}, {}, "is not a tile of 3"),
     ({"tile2": {"collected": _ALL[:-1]}}, {}, "did not collect the same"),
+    ({"tile2": {"collected": [*_ALL[:-1], "tests/test_b.py::other"]}}, {}, "did not collect the same"),
     ({}, {"min_all": 13}, "collected only 12"),
     ({"tile1": {"selected": []}}, {}, "no partition.*4 of 12 in no tile"),
     ({"tile1": {"selected": _ALL}}, {}, "no partition: 20 test"),
     ({"tile1": {"skipped": 1}, "tile2": {"skipped": 1}}, {}, r"skipped 2 test.*budget 1"),
     ({"tile2": {"xfailed": 1}}, {}, r"xfailed 1 test.*budget 0"),
 ], ids=["silent-module", "floor", "stale-commit", "stale-tree", "no-tree", "duplicate",
-        "tile-out-of-range", "other-k", "other-collection", "shrunk", "gap", "overlap",
+        "tile-out-of-range", "other-k", "other-collection", "same-length-collection", "shrunk", "gap", "overlap",
         "skips-add-up", "xfail"])
 def test_the_merge_is_red(tmp_path, change, args, why):
     kw = _records(tmp_path, **change)
@@ -388,7 +422,7 @@ def test_the_merge_needs_every_tile_and_every_module(tmp_path):
 
 
 def _verify(runs: Path, tmp_path: Path, phase: str, *, evidence: int | None = None,
-            rc: int = 0, dsn: bool = True, skips: int = 0, collect_rc: int = 0):
+            rc: int = 0, dsn: bool = True, skips: int = 0, collect_rc: int = 0, lost: int = 0, writes: bool = True):
     """Run the real verify.sh tile or merge. The wrapper collects MIN_PG_ALL ids spread over
     the derived modules, "runs" a tile's argument file, and reports `evidence` server tests
     per module (None: a third of the floor's share, enough for every check)."""
@@ -408,8 +442,8 @@ def _verify(runs: Path, tmp_path: Path, phase: str, *, evidence: int | None = No
         '  *"pg_leg.py --probe"*) echo "16.0 (fake)"; exit 0 ;;\n'
         f'  *--collect-only*) cat "{(tmp_path / "nodes.txt").as_posix()}"; exit {collect_rc} ;;\n'
         '  *"-p scripts.pg_leg"*) for a in "$@"; do case "$a" in @*) f="${a#@}" ;; esac; done\n'
-        f'    cp "{(tmp_path / "write.json").as_posix()}" "$ZANZIBAR_PG_EVIDENCE"\n'
-        f'    echo "$(($(grep -c :: "$f") - {skips})) passed, {skips} skipped in 1.00s"; exit {rc} ;;\n'
+        f'    {"cp" if writes else ": no plugin"} "{(tmp_path / "write.json").as_posix()}" "$ZANZIBAR_PG_EVIDENCE"\n'
+        f'    echo "$(($(grep -c :: "$f") - {skips} - {lost})) passed, {skips} skipped in 1.00s"; exit {rc} ;;\n'
         "esac\n"
         f'exec "{Path(sys.executable).as_posix()}" "$@"\n').encode())
     fake.chmod(0o755)
@@ -432,7 +466,9 @@ def test_two_tiles_and_their_merge_pass_and_a_lost_or_stale_file_is_red(tmp_path
         assert rc == 0 and row[3] == "PASSED" and row[4].startswith("t2c:"), text[-3000:]
     rc, text, row = _verify(runs, tmp_path, "pg-merge:2", dsn=False)
     assert rc == 0 and row[3] == "PASSED", text[-3000:]
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
     one = runs / "pg-tile-1of2.json"
+    assert json.loads(one.read_text(encoding="utf-8"))["commit"] == head
     good = one.read_text(encoding="utf-8")
     one.write_text(json.dumps({**json.loads(good), "commit": "0" * 40}), encoding="utf-8")
     rc, text, row = _verify(runs, tmp_path, "pg-merge:2", dsn=False)
@@ -453,6 +489,66 @@ def test_the_skip_budget_is_for_the_leg_not_for_each_tile(tmp_path):
     rc, text, row = _verify(runs, tmp_path, "pg-merge:2", dsn=False)
     assert rc != 0 and row[3] == "FAILED", text[-3000:]
     assert f"skipped {2 * budget} test(s) in all (budget {budget})" in text, text[-3000:]
+
+
+def _floor(name: str) -> int:
+    return int(re.search(rf"^{name}=(\d+)$", VERIFY_SH.read_text(encoding="utf-8"), re.M)[1])
+
+
+def test_the_merge_is_given_the_real_floors(tmp_path):
+    """Two green tiles, then their files lowered by one test against each floor."""
+    runs = tmp_path / "runs"
+    for i in (1, 2):
+        rc, text, _ = _verify(runs, tmp_path, f"pg-tile:{i}/2")
+        assert rc == 0, text[-3000:]
+    files = [runs / f"pg-tile-{i}of2.json" for i in (1, 2)]
+    recs = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    mods = pg_leg.server_modules()
+
+    def merge(total: int, drop: int = 0):
+        first = {m: 1 for m in mods}
+        first[mods[0]] += total - 2 * len(mods)
+        for n, (f, rec) in enumerate(zip(files, recs)):
+            gone = set(rec["collected"][len(rec["collected"]) - drop:])
+            f.write_text(json.dumps({**rec, "on_server": first if n == 0 else {m: 1 for m in mods},
+                                     "collected": [c for c in rec["collected"] if c not in gone],
+                                     "selected": [c for c in rec["selected"] if c not in gone]}),
+                         encoding="utf-8")
+        return _verify(runs, tmp_path, "pg-merge:2", dsn=False)
+
+    on, every = _floor("MIN_PG_ON_SERVER"), _floor("MIN_PG_ALL")
+    rc, text, _ = merge(on)
+    assert rc == 0, text[-3000:]
+    rc, text, row = merge(on - 1)
+    assert rc != 0 and row[3] == "FAILED" and f"below the floor of {on}" in text, text[-3000:]
+    rc, text, row = merge(on, drop=1)
+    assert rc != 0 and f"collected only {every - 1} test(s), below the floor of {every}" in text, text[-3000:]
+
+
+def test_a_tile_that_passes_fewer_tests_than_it_selected_is_red(tmp_path):
+    runs = tmp_path / "runs"
+    rc, text, row = _verify(runs, tmp_path, "pg-tile:1/2", lost=1)
+    assert rc != 0 and row[3] == "FAILED" and "below this phase's floor" in text, text[-3000:]
+    assert not (runs / "pg-tile-1of2.json").exists()
+
+
+def test_a_tile_below_its_early_floor_is_red(tmp_path):
+    """Not only a tile with nothing on the server: one with under half its share."""
+    tilen = (_floor("MIN_PG_ALL") - 1) // 2 + 1
+    need = tilen * _floor("MIN_PG_ON_SERVER") // _floor("MIN_PG_ALL") // 2
+    per = (need - 1) // len(pg_leg.server_modules())
+    assert per > 0
+    rc, text, _ = _verify(tmp_path / "runs", tmp_path, "pg-tile:1/2", evidence=per)
+    assert rc != 0 and f"below its early floor of {need}" in text, text[-3000:]
+
+
+def test_a_tile_never_reads_an_earlier_runs_evidence(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "pg-tile-1of2.evidence").write_text(
+        json.dumps({m: 100 for m in pg_leg.server_modules()}), encoding="utf-8")
+    rc, text, _ = _verify(runs, tmp_path, "pg-tile:1/2", writes=False)
+    assert rc != 0 and "no evidence that any test reached the server" in text, text[-3000:]
 
 
 @pytest.mark.parametrize("kw,needle", [
@@ -500,13 +596,15 @@ def test_the_gate_is_covered_without_pg_and_the_report_says_what_pg_did(
     assert says in out.splitlines()[-1], out
 
 
-@pytest.mark.parametrize("phase,says", [
-    ("pg-merge:4", "pg (optional): PASSED on this tree"),
-    ("pg-tile:1/4", "pg (optional): did NOT run on this tree"),
+@pytest.mark.parametrize("phase,status,says", [
+    ("pg-merge:4", "PASSED", "pg (optional): PASSED on this tree"),
+    ("pg-merge:4", "FAILED", "pg (optional): FAILED on this tree"),
+    ("pg-tile:1/4", "PASSED", "pg (optional): did NOT run on this tree"),
 ])
-def test_the_merge_speaks_for_pg_and_a_tile_does_not(tmp_path, monkeypatch, capsys, phase, says):
+def test_the_merge_speaks_for_pg_and_a_tile_does_not(tmp_path, monkeypatch, capsys, phase, status,
+                                                     says):
     assert gate_status.phase_scope(phase) == gate_status.SCOPE_CODE
-    rc, out = _report(tmp_path, monkeypatch, capsys, "PASSED", phase=phase)
+    rc, out = _report(tmp_path, monkeypatch, capsys, status, phase=phase)
     assert rc == 0 and says in out.splitlines()[-1], out
 
 
