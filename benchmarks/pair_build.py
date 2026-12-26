@@ -1,4 +1,5 @@
-"""The bulk build's two writers of pairs, measured: time, memory, temporary disk, final size.
+"""The bulk build's two writers of pairs, measured: time, memory, temporary disk, final size;
+and a check that the pair tables hold the right answers.
 
     python -m benchmarks.pair_build seed  --world jira --f 0.1 --db sqlite --at /dir/jira.sqlite
     python -m benchmarks.pair_build build --form sets --db sqlite --at /dir/jira.sqlite
@@ -10,6 +11,19 @@ seeded database (a copy of the file, or ``create database x template seeded``). 
 process, so that the memory figure is the build's. A watchdog ends the process when its memory
 passes ``--max-rss-gb`` or the disk under ``--disk`` has less than ``--min-free-gb`` free.
 
+``check`` reads a ``--form sets`` build of a Jira world and exits 1 on anything wrong:
+
+* the two directions hold the same pairs: count and checksums of subject and object ids;
+* for sampled tickets, ``tests/oracle.py`` over the stored tuples walked back from the ticket
+  says who may do what, and the pair tables and residues must say the same, ``has``, ``counts``
+  and ``reached`` alike. A sample that only allows or only denies is a failure too.
+
+It adds an index on the stored tuples' objects to the database, for its walk. ``compare``
+exits 1 unless two ``check`` runs (SQLite, PostgreSQL) counted the same pairs and rows.
+
+    python -m benchmarks.pair_build check --db sqlite --at /dir/jira.sqlite --counts-out a.json
+    python -m benchmarks.pair_build compare a.json b.json
+
 Results and the commands of the full-size run: docs/tk367-pair-builder-2026-12-26.md (TK-367).
 """
 from __future__ import annotations
@@ -18,6 +32,7 @@ import argparse
 import functools
 import json
 import os
+import random
 import shutil
 import sys
 import threading
@@ -25,6 +40,7 @@ import time
 import warnings
 from pathlib import Path
 
+from pyroaring import BitMap
 from sqlalchemy import create_engine, text
 from sqlmodel import Session
 
@@ -123,9 +139,18 @@ def sizes(db: str, eng, at: str) -> dict:
     return {k: round(v, 1) for k, v in out.items() if v >= 0.05}
 
 
+def server_temp(eng) -> tuple[int, int]:
+    """``(files, bytes)`` of the temporary files PostgreSQL itself wrote for this database."""
+    time.sleep(1)       # the statistics of a closed connection arrive a moment later
+    with eng.connect() as c:
+        return tuple(c.execute(text('select temp_files, temp_bytes from pg_stat_database '
+                                    'where datname = current_database()')).one())
+
+
 def build(a) -> None:
     eng = engine_of(a.db, a.at)
     before = sizes(a.db, eng, a.at)
+    temp_before = server_temp(eng) if a.db == 'pg' else None
     watch = Watch(a.disk, a.max_rss_gb, a.min_free_gb)
     spent: dict = {}
     waiting_bytes: dict = {}
@@ -160,6 +185,10 @@ def build(a) -> None:
     watch.look()
     watch.stop.set()
     peak = status_mb('self', 'VmHWM')
+    temp = None
+    if temp_before:
+        eng.dispose()
+        temp = [now - was for now, was in zip(server_temp(eng), temp_before, strict=True)]
     after = sizes(a.db, eng, a.at)
     with eng.connect() as c:
         rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t in (
@@ -173,11 +202,168 @@ def build(a) -> None:
         db=a.db, form=a.form, at=a.at, wall_s=round(wall, 1), client_cpu_s=round(cpu, 1),
         phase_s={k: round(v, 1) for k, v in spent.items()}, peak_rss_mb=round(peak),
         server_backend_anon_mb=round(watch.server_anon) if a.db == 'pg' else None,
+        server_temp_files=temp and temp[0], server_temp_mb=temp and round(temp[1] / 2**20, 1),
         waiting_file_mb=round(sum(waiting_bytes.values()) / 2**20, 1),
         disk_used_peak_mb=round((watch.free_at_start - watch.least_free) / 2**20),
         grown_mb=round(after['database'] - before['database'], 1), pairs=pairs, sizes_mb=after,
         rows=rows)),
         flush=True)
+
+
+def _bit_planes(width: int) -> list:
+    """For each bit ``k`` of an offset below ``2**width``: the offsets that have it."""
+    out = []
+    for k in range(width):
+        members = BitMap()
+        for start in range(1 << k, 1 << width, 2 << k):
+            members.add_range(start, start + (1 << k))
+        out.append(members)
+    return out
+
+
+def totals(connection) -> dict:
+    """``(pairs, sum of subjects, sum of objects, sum of subject x object)`` of each direction.
+    A pair in one direction and not the other, or under another id there, changes them."""
+    layout = pairsets.LAYOUT
+    planes = _bit_planes(layout.in_bits)
+    masks = [sum(1 << i for i in range(1 << layout.out_bits) if i >> k & 1)
+             for k in range(layout.out_bits)]
+    streamed = connection.execution_options(yield_per=1000)
+    into, out = [0, 0, 0, 0], [0, 0, 0, 0]
+    seen: dict = {}
+    for obj, chunk, body in streamed.execute(
+            text('select object_id, chunk, body from zanzibar_reach_in')):
+        body = bytes(body)
+        got = seen.get(body)
+        if got is None:
+            members = pairsets.decode_in(body).members
+            if len(seen) >= 200_000:
+                seen.clear()
+            got = seen[body] = (len(members), sum(members.intersection_cardinality(p) << k
+                                                  for k, p in enumerate(planes)))
+        n, subjects = got[0], got[1] + got[0] * (chunk << layout.in_bits)
+        for i, v in enumerate((n, subjects, n * obj, obj * subjects)):
+            into[i] += v
+    for subject, chunk, body in streamed.execute(
+            text('select subject_id, chunk, body from zanzibar_reach_out')):
+        mask = pairsets.decode_bits(body)
+        n = mask.bit_count()
+        objects = sum((mask & m).bit_count() << k for k, m in enumerate(masks))
+        objects += n * (chunk << layout.out_bits)
+        for i, v in enumerate((n, n * subject, objects, subject * objects)):
+            out[i] += v
+    return dict(reach_in=into, reach_out=out)
+
+
+def sample(session, store: str, tickets: int, users: int, seed_: int = 3) -> dict:
+    """The sampled questions of ``check``: the oracle over each ticket's own tuples against the
+    pair tables and residues of ``store``."""
+    from tests.oracle import Oracle, OracleTuple
+
+    def q(sql: str, **values):
+        return session.execute(text(sql), dict(values, s=store)).all()
+
+    def names(where: str) -> list:
+        return sorted(n for n, in q('select distinct object_name from zanzibar_relation_tuple '
+                                    f"where store_id = :s and object_type = 'ticket' and {where}"))
+
+    def node(predicate: str, type_: str, name: str) -> int | None:
+        got = q('select id from zanzibar_node where store_id = :s and predicate = :p and '
+                "type = :t and name = :n and wildcard = ''", p=predicate, t=type_, n=name)
+        return got[0][0] if got else None
+
+    every, leveled = names("relation = 'project'"), names("relation = 'security_level'")
+    people = sorted(n for n, in q(
+        "select distinct subject_name from zanzibar_relation_tuple where store_id = :s and "
+        "subject_type = 'user' and subject_name <> '*'"))
+    r = random.Random(seed_)
+    pairs, schema = pairsets.PairSets(session, store), gen.schema_text('jira')
+    seen: dict = dict(tickets=0, questions=0, allow=0, deny=0, stored_pairs=0, problems=[])
+
+    def wrong(what: str, *where) -> None:
+        seen['problems'].append(' '.join(map(str, (what, *where))))
+
+    for i in range(tickets):
+        ticket = r.choice(leveled) if i % 3 == 0 and leveled else r.choice(every)
+        todo, met, facts = [('ticket', ticket)], {('ticket', ticket)}, []
+        while todo:                     # the stored tuples, walked back from the ticket
+            type_, name = todo.pop()
+            for sp, st, sn, rel in q(
+                    'select subject_predicate, subject_type, subject_name, relation from '
+                    'zanzibar_relation_tuple where store_id = :s and object_type = :t and '
+                    'object_name = :n', t=type_, n=name):
+                facts.append(OracleTuple(sp, st, sn, rel, type_, name))
+                if st != 'user' and (st, sn) not in met:
+                    met.add((st, sn))
+                    todo.append((st, sn))
+        oracle = Oracle(schema, facts)
+        named = [f.subject_name for f in facts if f.object_type == 'ticket'
+                 and f.subject_type == 'user' and f.subject_name != '*']
+        seen['tickets'] += 1
+        for relation in ('can_view', 'can_edit', 'browse'):
+            obj = node(relation, 'ticket', ticket)
+            found = q('select stars, neg, upos from zanzibar_residue where object_node_id = :o',
+                      o=obj) if obj else []
+            stars, neg, upos = map(json.loads, found[0]) if found else ([], [], [])
+            for user in sorted({*r.sample(people, min(users, len(people))), *named}):
+                x = node('...', 'user', user)
+                key = [(x, obj)] if obj and x else []
+                pair = bool(key) and pairs.has(key)
+                if pair != bool(key and key[0] in pairs.counts(key)):
+                    wrong('reach_in and reach_out disagree', user, relation, ticket)
+                if pair and obj not in pairs.reached(x, 'ticket', relation):
+                    wrong('not reached', user, relation, ticket)
+                got = pair or (['user', '...'] in stars and x not in neg) or x in upos
+                want = oracle.check('...', 'user', user, relation, 'ticket', ticket)
+                if got != want:
+                    wrong('answer', got, 'oracle', want, user, relation, ticket)
+                seen['questions'] += 1
+                seen['allow' if want else 'deny'] += 1
+                seen['stored_pairs'] += pair
+    return seen
+
+
+def check_store(session, store: str, tickets: int, users: int) -> dict:
+    """Everything ``check`` asks of one build; ``problems`` is empty when it is right."""
+    both = totals(session.connection())
+    out = sample(session, store, tickets, users)
+    if both['reach_in'] != both['reach_out']:
+        out['problems'].append(f'the two directions differ: {both}')
+    if not out['allow'] or not out['deny']:
+        out['problems'].append('the sample has no ALLOW or no DENY: it says nothing')
+    rows = {t: session.execute(text(f'select count(*) from zanzibar_{t}')).scalar_one() for t in
+            ('node', 'residue', 'reach_in', 'reach_out', 'reach_family', 'reach_where')}
+    out['counts'] = dict(rows, pairs=both['reach_in'][0])
+    return out
+
+
+def check(a) -> None:
+    eng = engine_of(a.db, a.at)
+    with eng.begin() as c:
+        c.execute(text('create index if not exists ix_zanzibar_tk367_check on '
+                       'zanzibar_relation_tuple (object_type, object_name)'))
+    if a.db == 'pg':
+        with eng.connect().execution_options(isolation_level='AUTOCOMMIT') as c:
+            c.execute(text('analyze'))
+    t = time.time()
+    with Session(eng) as s:
+        out = check_store(s, STORE, a.tickets, a.users)
+    if a.counts_out:
+        Path(a.counts_out).write_text(json.dumps(out['counts']))
+    problems = out.pop('problems')
+    print(json.dumps(dict(check=a.db, seconds=round(time.time() - t, 1), wrong=len(problems),
+                          first=problems[:5], **out)), flush=True)
+    if problems:
+        sys.exit(1)
+
+
+def compare(a) -> None:
+    one, other = (json.loads(Path(p).read_text()) for p in (a.one, a.other))
+    differ = sorted(k for k in {*one, *other} if one.get(k) != other.get(k))
+    print(json.dumps(dict(compare=[a.one, a.other], differ=differ, one=one, other=other)),
+          flush=True)
+    if differ:
+        sys.exit(1)
 
 
 def main(argv=None) -> None:
@@ -196,9 +382,18 @@ def main(argv=None) -> None:
             q.add_argument('--disk', default='/var/tmp', help='the file system to watch')
             q.add_argument('--max-rss-gb', type=float, default=11)
             q.add_argument('--min-free-gb', type=float, default=10)
+    q = sub.add_parser('check')
+    q.add_argument('--db', choices=('sqlite', 'pg'), required=True)
+    q.add_argument('--at', required=True, help='SQLite file, or PostgreSQL URL')
+    q.add_argument('--tickets', type=int, default=100)
+    q.add_argument('--users', type=int, default=8, help='drawn per ticket, beside its own')
+    q.add_argument('--counts-out')
+    q = sub.add_parser('compare')
+    q.add_argument('one')
+    q.add_argument('other')
     a = p.parse_args(argv)
     warnings.simplefilter('ignore')
-    {'seed': seed, 'build': build}[a.what](a)
+    {'seed': seed, 'build': build, 'check': check, 'compare': compare}[a.what](a)
 
 
 if __name__ == '__main__':

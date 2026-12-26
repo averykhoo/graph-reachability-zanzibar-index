@@ -28,6 +28,9 @@ Sabotage (2026-12-26), each edit applied to the source alone and the file restor
     no second reservation over a gap        RuntimeError: generator raised StopIteration
     rebuild clears without asking           no such table / relation does not exist
     some tables missing is skipped          DID NOT RAISE TablesNotCreated
+    check does not compare the directions   AssertionError: [] (3 damaged builds)
+    check does not ask the oracle           AssertionError: [] (rows under the next object)
+    compare never refuses                   DID NOT RAISE SystemExit
 """
 from __future__ import annotations
 
@@ -49,7 +52,7 @@ from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import pairsets
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node, ReachOut
+from zanzibar.graphindex.models import Edge, Node, ReachIn, ReachOut
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import ALL_SETOPS
 from zanzibar.store import TupleSource, build_index, rebuild_index
@@ -429,6 +432,80 @@ def test_open_audiences_are_folded_at_the_byte_cap(engine, monkeypatch, cap):
     with Session(engine) as s:
         assert compare(s, *world('groups', 1), pairsets.LAYOUT) == []
     assert max(held) == 1 if cap == 1 else max(held) > 5, max(held)
+
+
+# --------------------------------------------------------------------------- #
+# The full-size run's check (benchmarks/pair_build.py)
+# --------------------------------------------------------------------------- #
+
+def _checked(engine, patch, *, writer_shift: int = 0, damage=None) -> list[str]:
+    """What ``pair_build.py check`` says of a small Jira built into pair sets. ``writer_shift``:
+    the writer puts every object's pairs under that much later an id; ``damage`` is run on the
+    built database."""
+    from benchmarks import atlassian_scale_bench as base
+    from benchmarks import atlassian_scale_gen as gen_world
+    from benchmarks import pair_build
+    base.seed(engine, 's', gen_world.schema_text('jira'),
+              gen_world.generate(gen_world.make_world('jira', 0.002)))
+    if writer_shift:
+        real = bulk_module.PairSetRows._object
+
+        def shifted(self, object_id, *args):
+            real(self, object_id + writer_shift, *args)
+        patch.setattr(bulk_module.PairSetRows, '_object', shifted)
+    with Session(engine) as s:
+        build(s, 's', sets=True, source='s')
+        if damage:
+            damage(s)
+            s.commit()
+        found = pair_build.check_store(s, 's', tickets=25, users=4)
+        assert found['tickets'] == 25 and found['allow'] + found['deny'] == found['questions']
+        return found['problems']
+
+
+def test_the_full_size_check_passes_a_right_build(engine, monkeypatch):
+    assert _checked(engine, monkeypatch) == []
+
+
+def _one_row(s, model):
+    return s.exec(select(model)).first()
+
+
+def _moved_bit(s) -> None:
+    row = _one_row(s, ReachOut)
+    mask = pairsets.decode_bits(row.body)
+    free = next(i for i in range(4096) if not mask >> i & 1)
+    row.body = pairsets.encode_bits(mask & (mask - 1) | 1 << free)
+
+
+def _missing_row(model):
+    return lambda s: s.delete(_one_row(s, model))
+
+
+@pytest.mark.parametrize('damage', [_moved_bit, _missing_row(ReachOut), _missing_row(ReachIn)],
+                         ids=['a moved bit', 'no reach_out row', 'no reach_in row'])
+def test_the_full_size_check_sees_damage(engine, monkeypatch, damage):
+    """One row among tens of thousands, sampled or not: the two directions no longer agree."""
+    problems = _checked(engine, monkeypatch, damage=damage)
+    assert any(p.startswith('the two directions differ') for p in problems), problems[:3]
+
+
+def test_the_full_size_check_sees_rows_under_the_next_object(engine, monkeypatch):
+    """Wrong in both directions alike, so only the oracle's answers can tell."""
+    problems = _checked(engine, monkeypatch, writer_shift=1)
+    assert any(p.startswith('answer') for p in problems), problems[:3]
+
+
+def test_the_full_size_compare_refuses_other_counts(tmp_path):
+    from benchmarks import pair_build
+    one, other = tmp_path / 'a.json', tmp_path / 'b.json'
+    one.write_text('{"pairs": 3, "reach_in": 2}')
+    other.write_text('{"pairs": 3, "reach_in": 2}')
+    pair_build.main(['compare', str(one), str(other)])
+    other.write_text('{"pairs": 2, "reach_in": 2}')
+    with pytest.raises(SystemExit) as refused:
+        pair_build.main(['compare', str(one), str(other)])
+    assert refused.value.code == 1
 
 
 def test_an_id_out_of_order_is_refused(engine, monkeypatch):

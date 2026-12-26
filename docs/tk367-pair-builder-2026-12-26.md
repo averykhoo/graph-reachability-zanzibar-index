@@ -139,14 +139,19 @@ Row writer at full size: 6.7 GB / 47.3 million pairs = 142 bytes a pair on Postg
 
 What could break the estimate: `reach_out` is inserted a chunk at a time, so its key (subject, chunk) is filled out of order; on SQLite the B-tree may leave the page cache at full size and slow down more than ten times the data suggests. The count of pairs that the script takes afterwards decodes 20 million rows and adds several minutes.
 
-**The command** (machine otherwise idle, about 1.5 hours in all; a server of one's own, since it drops `tk367_seed` and `tk367_sets`):
+**The command** (machine otherwise idle, about 2 hours in all with the checks; REASONED):
 
 ```
 ZANZIBAR_PY=/root/.venvs/zanzibar/bin/python bash benchmarks/pair_build_full.sh \
     /var/tmp/tk367full postgresql+psycopg2://postgres@127.0.0.1:55467 /var/tmp/tk367pg/data
 ```
 
-It needs a PostgreSQL 16 server at that URL, run as a user who can read `/proc` of the backend, `psql` on the path, and PGDATA's disk as the third argument. Results go to `/var/tmp/tk367full/pair_build_full.jsonl`. A build is ended (exit 3, nothing committed) above 11 GB of process memory or under 10 GB of free disk. The script was tried whole with `PAIR_BUILD_F=0.01` (RUN, exit 0).
+It needs a PostgreSQL 16 server at that URL, run as a user who can read `/proc` of the backend, `psql` on the path, and PGDATA's disk as the third argument. Results go to `/var/tmp/tk367full/pair_build_full.jsonl`. A build is ended (exit 3, nothing committed) above 11 GB of process memory or under 10 GB of free disk.
+
+- **Each build is checked before it is deleted** (`benchmarks/pair_build.py::check_store`): the two directions must hold the same pairs (count and checksums of ids, over every row); 100 sampled tickets, their stored tuples walked back, are asked of `tests/oracle.py`, and the pairs and residues must answer alike; SQLite and PostgreSQL must have counted the same pairs and rows. One wrong answer ends the script non-zero.
+- It refuses to start over its files or databases `tk367_seed` and `tk367_sets` if they are there, and on any exit removes those it made. `KEEP=1` keeps them.
+- Tried whole with `PAIR_BUILD_F=0.01` (RUN, exit 0, about 2 minutes): 3,016 questions on each database, 1,992 ALLOW and 1,024 DENY, 0 wrong; 47,300,107 pairs and equal row counts on both. PostgreSQL wrote 1 temporary file of 4.6 MB for the build. With the PostgreSQL build's memory limit set to 0.09 GB (RUN): exit 3, no database and no file of the script left, a file of someone else's in the work folder kept.
+- The check takes 17 to 23 s at 1%. At full size the pass over every row is the larger part: several minutes for each database (REASONED).
 
 ## Not done
 
