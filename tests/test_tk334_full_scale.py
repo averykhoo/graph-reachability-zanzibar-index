@@ -1404,8 +1404,9 @@ def test_the_graph_index_is_recorded_as_not_built_once(cell, tmp_path, capsys):
     assert (rc, recs) == (0, []) and 'recorded once as not built (jira, run' in capsys.readouterr().out
     assert cell('bitmap', '--seed-cache', str(cache), '--world', 'confluence', '--restricted-share', '0.5')[0] == 0
     page = fs.report(tmp_path / 'out.jsonl')
-    confluence = page.split('### Confluence')[1]
-    assert 'recorded once as not built (Jira, f=0.0002)' in confluence, confluence[:900]
+    for part in page.split('## Detail'):                # the summary's table and the detail's
+        confluence = part.split('### Confluence')[1]
+        assert 'recorded once as not built (Jira, f=0.0002)' in confluence, confluence[:900]
     if rdbms_dsn():
         from sqlalchemy import create_engine, text
         from sqlalchemy.pool import NullPool
