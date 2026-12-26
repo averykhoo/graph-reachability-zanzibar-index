@@ -33,7 +33,7 @@ import json
 import pytest
 from sqlmodel import select
 
-from tests.cascade_world import object_by_object
+from tests.one_at_a_time import object_by_object
 from zanzibar.graphindex.invariants import check_invariants
 from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_watermark

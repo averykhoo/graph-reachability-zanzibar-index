@@ -766,7 +766,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=7111
+MIN_TESTS_ALL=7312
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -831,8 +831,10 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   all, measured), of which 132 held a PostgreSQL connection (this file alone, PostgreSQL 16.16).
 # RAISED again the same day by 26 more tests there, and to the measured count of one whole run of this
 #   phase on PostgreSQL 16.16: 1514 passed, 4 skipped, 1254 held a connection (the old 1051 was a sum).
-MIN_PG_ALL=1688
-MIN_PG_ON_SERVER=1269
+# RAISED 2026-12-26 (TK-349 joined with TK-357): 52 modules; 1904 collected, 1523 held a connection (a whole
+#   run of the phase on PostgreSQL 16.16 had 1520; +3 are test_cascade_fixpoint_tier.py, run alone).
+MIN_PG_ALL=1904
+MIN_PG_ON_SERVER=1523
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

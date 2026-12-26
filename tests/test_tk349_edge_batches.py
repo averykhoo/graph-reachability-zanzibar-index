@@ -61,7 +61,8 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import col, func, select
 
-from tests.cascade_world import World, bare, engine_for, object_by_object
+from tests.cascade_world import World, bare, engine_for
+from tests.one_at_a_time import object_by_object
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
                                            sees_f)

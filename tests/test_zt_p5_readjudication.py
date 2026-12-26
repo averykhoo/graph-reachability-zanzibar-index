@@ -495,7 +495,7 @@ def test_zt_p5_from_chain_target_shape_IS_reachable(by):
     """
     import zanzibar.graphindex.blocks as B
     import zanzibar.graphindex.processor as P
-    from tests.cascade_world import object_by_object
+    from tests.one_at_a_time import object_by_object
     from tests.test_matrix import GraphBackend, SetBackend
 
     rs = parse_openfga_schema(FROM_CHAIN_SCHEMA)

@@ -122,7 +122,7 @@ from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
-from tests.cascade_world import object_by_object
+from tests.one_at_a_time import object_by_object
 from tests.wildcard_helpers import make_wildcard_index
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 

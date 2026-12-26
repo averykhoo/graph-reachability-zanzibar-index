@@ -22,7 +22,8 @@ world commits, "no raise", because the extra round repairs what the settle pass 
 
 import pytest
 
-from tests.cascade_world import World, bare, engine_for, object_by_object
+from tests.cascade_world import World, bare, engine_for
+from tests.one_at_a_time import object_by_object
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.processor import DeltaProcessor
 

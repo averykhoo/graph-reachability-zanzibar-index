@@ -70,7 +70,8 @@ from zanzibar.graphindex.invariants import (InvariantViolation, PARANOIA_ENV_VAR
                                  install_paranoia, paranoia_at_least)
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import outbox_watermark
-from tests.cascade_world import World, _memory_engine, bare, object_by_object
+from tests.cascade_world import World, bare, engine_for
+from tests.one_at_a_time import object_by_object
 from tests.oracle import Oracle, OracleTuple
 from tests.test_cascade_quiesce_gc import (LEFTOVER_KEY as GC_LEFTOVER_KEY,
                                            SCHEMA as GC_SCHEMA, WITNESS as GC_WITNESS)
@@ -539,11 +540,11 @@ type doc
 
 
 @pytest.mark.parametrize('level', ['off', PARANOIA_FULL, PARANOIA_FIXPOINT])
-def test_only_the_tier_sees_a_block_evaluation_that_did_nothing(monkeypatch, level):
+def test_only_the_tier_sees_a_block_evaluation_that_did_nothing(tmp_path, monkeypatch, level):
     """``blocks.evaluate`` replaced by nothing: ``'fixpoint'`` refuses, the levels below commit
     a stale ALLOW. Sabotage, 2026-12-26: the tier takes an empty union -> ``DID NOT RAISE
     InvariantViolation``."""
-    w = World(_memory_engine(None), UNHEARD, paranoia=level)
+    w = World(engine_for(tmp_path), UNHEARD, paranoia=level)
     w.run(('add', bare('a', 'g', 'doc:d')))
     monkeypatch.setattr(blocks, 'evaluate', lambda proc, m, scopes: None)
     exclude = ('add', bare('a', 'no', 'doc:d'))

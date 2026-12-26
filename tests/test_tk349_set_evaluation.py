@@ -32,7 +32,8 @@ from functools import partial
 import pytest
 from sqlalchemy import event
 
-from tests.cascade_world import World, bare, engine_for, object_by_object, record_scopes
+from tests.cascade_world import World, bare, engine_for, record_scopes
+from tests.one_at_a_time import object_by_object
 from tests.one_at_a_time import OneAtATime
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (CASES, E_IN_F, ELSEWHERE, GRANT, GRID, IN_F,
