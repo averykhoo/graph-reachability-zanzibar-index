@@ -30,6 +30,7 @@ import random
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,8 @@ import zlib
 from pathlib import Path
 
 from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from benchmarks import atlassian_scale_bench as base
@@ -313,7 +316,8 @@ def question_lists(qs: dict) -> tuple:
     """``(checks, objects, people)``: the questions of the reads, in the order they are asked."""
     checks = list({' '.join(q[1]): q for q in qs['checks']}.values())
     objects = [*{q[1][2]: q for q in qs['reverses']}.values()]
-    people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('groupless', 'typical', 'heavy', 'nested').index(x[0]))
+    # The typical and the heavy person first: of a slow lookup only the first two are asked.
+    people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('typical', 'heavy', 'groupless', 'nested').index(x[0]))
     people = [*{x[0]: x for x in reversed(people)}.values()][::-1] + people     # one of each kind first
     return checks, objects, [*{x[1]: x for x in people}.values()]
 
@@ -327,14 +331,14 @@ def read_calls(action: str, qs: dict, found: dict) -> list:
     if action != 'check':                       # the first object of each kind
         firsts = {q[0]: q for q in reversed(objects)}
         return [(q[0], q[1][2], q) for q in objects if firsts[q[0]] is q][:2]
-    known, out = found.get('check', {}), []
+    known, out, each = found.get('check', {}), [], 1 if 'check' in found.get('slow', []) else 2
     for yes in (True, False):                   # two kinds of check of each answer; the very first asked warms up
         kinds: dict = {}
         for q in checks[1:]:
             if known.get(' '.join(q[1]), [None])[0] == int(yes):
                 kinds.setdefault(q[0], q)
-        out += [(kind, ' '.join(q[1]), q) for kind, q in list(kinds.items())[:2]]
-    return out or [(q[0], ' '.join(q[1]), q) for q in checks[1:3]]
+        out += [(kind, ' '.join(q[1]), q) for kind, q in list(kinds.items())[:each]]
+    return out or [(q[0], ' '.join(q[1]), q) for q in checks[1:1 + each]]
 
 
 def server_disks(target: base.Target) -> list:
@@ -639,6 +643,7 @@ class Stage:
         self.wrong, self.sizes = 0, {}
         self.found: dict = {}           # op -> {name: [size, answer]} of the first pass, for the memory stage
         self.calls = 0                  # reads made
+        self.slow: set = set()          # actions a call of which took over ``--slow-s``
         self.first_write = False        # the next write is this process's first
         self.stopped = False            # a forked call of the memory stage did not end
 
@@ -758,6 +763,10 @@ class Stage:
         what the engines are compared by, outside the time. ``split``: a record per class of answer."""
         box, answers, first, stopped = self.a.op_box, {}, [], None
         used_up = f'the time box of {box:g} s was used up'
+        # A call over ``--slow-s`` makes the action slow: it gets two measured calls in all. Not the process's very
+        # first call, which builds what later calls use.
+        measured, slow, over = 0, False, self.a.slow_s
+        enough = f'a call took over {over:g} s, so two are made at most'
 
         def one(q) -> tuple:
             self.at(f'{op} {name(q)}')
@@ -766,6 +775,11 @@ class Stage:
             with limit(cap):
                 got = call(q)
             c1, t1 = time.process_time_ns(), time.perf_counter_ns()
+            nonlocal measured, slow
+            measured += 1
+            if t1 - t0 > over * 1e9 and self.calls > 1:
+                slow = True
+                self.slow.add(op)
             return t1 - t0, c1 - c0, self.stmts.n - n0, got
 
         def record(part: str, runs: list, spent: dict, which: str, cut: str | None) -> None:
@@ -773,7 +787,10 @@ class Stage:
             serve = serving(server)
             keep = {r[4] for r in runs}
             firsts = latency([r[0] for r in first if r[4] in keep])
-            self.emit('op', op=op + part, **latency([r[0] for r in runs]),
+            figures = latency([r[0] for r in runs])
+            if slow:
+                figures.update(p95_ms=None, p99_ms=None)
+            self.emit('op', op=op + part, slow=slow, **figures,
                       first_p50_ms=firsts['p50_ms'], first_max_ms=firsts['max_ms'],
                       which=which, distinct=len({r[4] for r in runs}), asked=len(questions), stopped=stopped, repeats_stopped=cut,
                       size_p50=percentile([r[3] for r in runs], 0.5), size_max=max(r[3] for r in runs),
@@ -784,8 +801,8 @@ class Stage:
 
         mark, began = self.meter.now(), time.perf_counter()
         for q in questions:
-            if time.perf_counter() - began > box:
-                stopped = f'after {len(first)} of {len(questions)}: {used_up}'
+            if (slow and measured >= 2) or time.perf_counter() - began > box:
+                stopped = f'after {len(first)} of {len(questions)}: {enough if slow and measured >= 2 else used_up}'
                 break
             try:
                 ns, cpu, sent, got = one(q)
@@ -813,8 +830,8 @@ class Stage:
             again, cut = [] if stopped else qs * rounds, None       # after a cut first pass there are none
             try:
                 for q in again:
-                    if time.perf_counter() - began > box:
-                        cut = f'after {len(runs)} of {len(again)}: {used_up}'
+                    if (slow and measured >= 2) or time.perf_counter() - began > box:
+                        cut = f'after {len(runs)} of {len(again)}: {enough if slow and measured >= 2 else used_up}'
                         break
                     ns, cpu, sent, got = one(q)
                     n = size(got)
@@ -843,7 +860,7 @@ class Stage:
                 return bool(got), int(got)
             named = lambda q: ' '.join(q[1])  # noqa: E731
             checks, objects, people = question_lists(qs)
-            keep = lambda: Path(self.spec['found']).write_text(json.dumps(self.found))  # noqa: E731
+            keep = lambda: Path(self.spec['found']).write_text(json.dumps(dict(self.found, slow=sorted(self.slow))))  # noqa: E731
             for op, fresh in (('check', False), *([('check, caught up first', True)] if self.side is SetSide else [])):
                 def check(q, fresh=fresh):
                     if fresh:
@@ -875,20 +892,22 @@ class Stage:
                     self.expect(all(one[k] == other[k] for k in one.keys() & other.keys()), 'the two forms of a lookup differ in size', op=op)
             # Two referees outside every time: check, which walks from the object, and a person who is nobody.
             rnd = random.Random(a.seed + 3)
-            slow = self.side is SetSide and a.scale > 0.1       # a lookup takes minutes there, and this asks again
-            for user in [] if slow else asked:
+            # They ask again: not when a lookup is slow (two calls at most), nor at a size where it surely is.
+            slow = 'what can X see' in self.slow
+            for user in [] if slow or (self.side is SetSide and a.scale > 0.1) else asked:
                 self.at(f'referee {user}')
                 got = e.can_see(user, self.obj, ids).bitmap()
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects']))
                 self.expect([i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
-            nobody = e.can_see('ghost0', self.obj, ids).bitmap()
-            self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
-                        'a person who is nobody sees something that check refuses')
+            if not slow:
+                nobody = e.can_see('ghost0', self.obj, ids).bitmap()
+                self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
+                            'a person who is nobody sees something that check refuses')
             many = base.proc_mb('VmHWM')                            # before garbage is collected by us
             gc.collect()
             self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(loaded, many),
-                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, server_mb=backends_mb(self.meter.mine))
+                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, referees_skipped=slow, server_mb=backends_mb(self.meter.mine))
 
     # -- writes --------------------------------------------------------------- #
 
@@ -918,7 +937,11 @@ class Stage:
         answers: dict = {}
         flips, refused, stopped, began, start = 0, None, None, time.perf_counter(), self.meter.now()
         ask = lambda probes: [e.check(*q) for q in probes]  # noqa: E731
+        slow = False
         for i, rep in enumerate(plan['reps']):
+            if slow and i >= 2:
+                stopped = f"after {i} of {len(plan['reps'])}: a call took over {self.a.slow_s:g} s, so two are made at most"
+                break
             if time.perf_counter() - began > self.a.op_box:
                 stopped = f"after {i} of {len(plan['reps'])}: the time box of {self.a.op_box:g} s was used up"
                 break
@@ -946,8 +969,10 @@ class Stage:
                     self.expect(what == 'insert', 'a write could not be taken back', kind=plan['kind'], error=refused)
                     break
                 t1, c1 = time.perf_counter_ns(), time.process_time_ns()
-                if first:
+                if first:                       # it is its own figure, and does not make the action slow
                     first_done = self.written(opening, t0, t1, outer, None)
+                else:
+                    slow |= t1 - t0 > self.a.slow_s * 1e9
                 sent = self.stmts.n - n0
                 cpu = self.meter.share(a, self.meter.snapshot() if a else None)
                 did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), serving(cpu), None if wal is None else self.meter.wal() - wal,
@@ -974,7 +999,10 @@ class Stage:
         for what, runs in did.items():
             mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731, B023
             cpu, server, ended = mean(1), mean(4), mean(6)
-            self.emit('op', op=f"{what}: {plan['kind']}", wide=plan['wide'], target=plan['target'], **latency([r[0] for r in runs]), which='each once',
+            figures = latency([r[0] for r in runs])
+            if slow:
+                figures.update(p95_ms=None, p99_ms=None)
+            self.emit('op', op=f"{what}: {plan['kind']}", wide=plan['wide'], target=plan['target'], slow=slow, **figures, which='each once',
                       asked=len(plan['reps']), stopped=refused or stopped, refused=bool(refused), tuples=len(plan['reps'][0]['ops']),
                       size_p50=percentile([r[3] for r in runs if r[3] is not None], 0.5), size_max=max((r[3] for r in runs if r[3] is not None), default=None),
                       size_is='pairs of the closure that changed' if self.side is GraphSide else None,
@@ -1429,6 +1457,7 @@ class Cell:
         self.dirty = False                      # a killed write may be in: the known answers no longer bind
         self.key = dict(site=a.world, profile=a.profile, scale=a.scale, share=a.restricted_share if a.world == 'confluence' else None, users=a.users,
                         seed=a.seed, engine=a.backend, db=a.db, run=f'{time.time_ns()}')
+        self.template: str | None = None        # PostgreSQL: the database that was copied for this cell
         self.spec = dict(args={k: v for k, v in vars(a).items() if k != 'dsn'}, key=self.key, out=str(base.resolve_out(a.out)), dir=str(self.dir), idle=False,
                          dsn=self.target.dsn, schema=None, path=None, **{n: str(self.dir / f'{n}.json') for n in ('questions', 'known', 'progress', 'found', 'pending', 'job')})
         self.app = f"tk334-{self.key['run']}"
@@ -1519,9 +1548,110 @@ class Cell:
                 c.execute(text('select pg_terminate_backend(pid) from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()'), dict(n=self.app))
         return False
 
+    # -- one seeded database for the three engines ----------------------------- #
+
+    def seeded(self) -> bool:
+        """The tuples and the questions of this site, size and database, generated and loaded once under
+        ``--seed-cache`` and copied for each cell, so that no cell's writes reach another's. The generator is seeded
+        and gives the same bytes every time; the key holds every input of it and the code that runs."""
+        a = self.a
+        key = seed_key(a)
+        cache = Path(a.seed_cache)
+        cache.mkdir(parents=True, exist_ok=True)
+        meta = cache / f'{key}-{a.db}.json'
+        if a.db == 'sqlite':
+            saved = cache / f'{key}.sqlite'
+        else:
+            saved, admin = f'tk334_seed_{key}', self.admin()
+        have = meta.exists() and (saved.exists() if a.db == 'sqlite' else database_exists(admin, saved))
+        if not have:
+            if not self.seed_anew(saved, meta):
+                return False
+        else:
+            self.emit('seed', **json.loads(meta.read_text())['record'], reused=True)
+        kept = json.loads(meta.read_text())
+        Path(self.spec['questions']).write_text(kept['questions'])
+        if a.db == 'sqlite':
+            shutil.copyfile(saved, self.target.path)
+        else:
+            self.use(admin, f"tk334_cell_{self.key['run']}", template=saved)
+        return True
+
+    def seed_anew(self, saved, meta: Path) -> bool:
+        """The seed stage into a database of its own, which gets its name only when the stage has ended whole."""
+        a = self.a
+        if a.db == 'sqlite':
+            own = self.target.path
+            self.target.path = Path(f'{saved}.partial')
+            for left in ('', '-wal', '-shm'):
+                Path(f'{saved}.partial{left}').unlink(missing_ok=True)
+        else:
+            admin, building = self.admin(), f'{saved}_partial'
+            with admin.connect() as c:
+                for name in (building, saved):
+                    c.execute(text(f'drop database if exists {name} with (force)'))
+            self.use(admin, building)
+        self.boot.dispose()
+        self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None, dsn=self.target.dsn)
+        self.boot = self.target.engine()
+        ok = self.run_stage('seed', a.build_cap)
+        self.boot.dispose()
+        if ok:
+            record = next(r for r in reversed(read_records(Path(self.spec['out']))) if r['phase'] == 'seed' and r['run'] == self.key['run'])
+            meta.write_text(json.dumps(dict(questions=Path(self.spec['questions']).read_text(),
+                                            record={k: v for k, v in record.items() if k not in (*self.key, 'phase', 'at')})))
+        if a.db == 'sqlite':
+            if ok:
+                with contextlib.closing(sqlite3.connect(self.target.path)) as c:
+                    c.execute('pragma wal_checkpoint(truncate)')
+                os.replace(self.target.path, saved)
+            self.target.path = own
+        else:
+            if ok:
+                with self.admin().connect() as c:       # a stage's backends may outlive it by a moment
+                    c.execute(text('select pg_terminate_backend(pid, 5000) from pg_stat_activity where datname = :n'), dict(n=f'{saved}_partial'))
+                    c.execute(text(f'alter database {saved}_partial rename to {saved}'))
+            self.target.dsn, self.template = self.first_dsn, None
+        self.spec.update(path=str(self.target.path) if self.target.path else None, dsn=self.target.dsn)
+        self.boot = self.target.engine()
+        return ok
+
+    def admin(self):
+        return create_engine(self.first_dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool)
+
+    def use(self, admin, database: str, template: str | None = None) -> None:
+        """Creates ``database`` (empty with the cell's schema, or a copy of ``template``) and turns the cell to it."""
+        url = make_url(self.first_dsn).set(database=database)
+        with admin.connect() as c:
+            c.execute(text(f'create database {database}' + (f' template {template} strategy file_copy' if template else '')))
+        self.target.dsn = url.render_as_string(hide_password=False)
+        self.target.schema_name = SEED_SCHEMA
+        if not template:
+            eng = create_engine(self.target.dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool)
+            with eng.connect() as c:
+                c.execute(text(f'create schema {SEED_SCHEMA}'))
+        self.template = database
+        self.spec.update(dsn=self.target.dsn, schema=SEED_SCHEMA)
+
+    def clean_up(self) -> None:
+        """Drops what this cell made; a saved seed stays for the next cell."""
+        if self.a.db == 'pg' and self.a.seed_cache:
+            if self.template:
+                self.boot.dispose()
+                with self.admin().connect() as c:
+                    c.execute(text(f'drop database if exists {self.template} with (force)'))
+        else:
+            self.target.cleanup()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
     def run(self) -> int:
         a = self.a
-        self.target.begin(f'{a.world}-{a.scale}-{a.backend}')
+        self.first_dsn = self.target.dsn
+        if a.db == 'pg' and a.seed_cache:       # the cell gets a database of its own, not a schema of the DSN's
+            self.target.info = base.live_dialect(create_engine(self.first_dsn, poolclass=NullPool))
+            self.target.schema_name = 'public'
+        else:
+            self.target.begin(f'{a.world}-{a.scale}-{a.backend}')
         self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None)
         self.boot = self.target.engine()
         stages = [('build', lambda: self.timed('build', a.build_cap)), ('disk before', lambda: self.disk('before')), ('open', self.opens),
@@ -1531,7 +1661,7 @@ class Cell:
         try:
             self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
                       options=self.spec['args'], **self.target.info, tables=SIDES[a.backend].tables())
-            ok = self.readable() and self.run_stage('seed', a.build_cap)
+            ok = self.readable() and (self.seeded() if a.seed_cache else self.run_stage('seed', a.build_cap))
             for i, (name, stage) in enumerate(stages):
                 if not ok:
                     self.emit('not_run', stages=[n for n, _ in stages[i:]], why='the tuples are not in' if i == 0 else 'the store is not built')
@@ -1543,8 +1673,7 @@ class Cell:
         finally:
             self.boot.dispose()
             if not a.keep_db:
-                self.target.cleanup()
-                shutil.rmtree(self.dir, ignore_errors=True)
+                self.clean_up()
 
     def readable(self) -> bool:
         """Asked before days of work, not found out after them: can the server's CPU and disk be read?"""
@@ -1591,11 +1720,17 @@ class Cell:
             return False
         ok = True
         n = a.clients
+        slow = any(r['phase'] == 'op' and r.get('slow') and r['op'].startswith('what can X see') and r['run'] == self.key['run']
+                   for r in read_records(Path(self.spec['out'])))
         self.kids: dict = {}                    # number -> a loaded client, which serves every window that needs it
         try:
-            for what, roles in ((f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))):
+            windows = [(f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))]
+            for what, roles in [*windows, (f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write'])]:
+                if slow and roles[0] != 'check':        # they would make more calls of the slow lookup
+                    self.emit('throughput', what=what, clients=len(roles), not_run=f'a lookup takes over {a.slow_s:g} s, and two calls of it are made at most')
+                    continue
                 ok &= self.window(what, roles)
-            return self.window(f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write']) and ok
+            return ok
         finally:
             self.drop(list(self.kids))
 
@@ -1706,6 +1841,26 @@ class Cell:
         return True
 
 
+#: The schema of a seeded PostgreSQL database and of its copies.
+SEED_SCHEMA = 'tk334'
+
+
+def seed_key(a) -> str:
+    """Everything the seeded database and the questions depend on: the world's inputs, the counts of the questions, and
+    the code of the generator, the questions and the tables."""
+    inputs = [a.world, a.scale, a.profile, a.group_depth, a.users, a.seed, a.checks, a.reverses, a.write_reps, a.wide_reps]
+    if a.world == 'confluence':
+        inputs += [a.restricted_share, a.overlap]
+    code = [Path(gen.__file__), Path(__file__), Path(base.__file__), *sorted((base.ROOT / 'src' / 'zanzibar').rglob('*models*.py'))]
+    text_of = gen.schema_text(a.world)
+    return hashlib.sha256(repr((inputs, text_of, [hashlib.sha256(f.read_bytes()).hexdigest() for f in code])).encode()).hexdigest()[:16]
+
+
+def database_exists(admin, name: str) -> bool:
+    with admin.connect() as c:
+        return c.execute(text('select count(*) from pg_database where datname = :n'), dict(n=name)).scalar_one() > 0
+
+
 def run_cell(a) -> int:
     """One cell. Two at once would measure each other, so the second is refused."""
     with LOCK.open('w') as lock:
@@ -1780,7 +1935,7 @@ def one_table(cells: dict) -> list:
     def times(r: dict) -> str:
         t = ' / '.join(num(r[k]) for k in ('p50_ms', 'p95_ms', 'p99_ms'))
         few = r['p99_ms'] is None
-        said = [f"max {num(r['max_ms'])}"] * few + [f"n={r['count']}"] * (few or bool(r.get('repeats_stopped')))
+        said = [f"max {num(r['max_ms'])}"] * few + [f"n={r['count']}"] * (few or bool(r.get('repeats_stopped')) or bool(r.get('slow')))
         return f"{t} ({', '.join(said)})" if said else t
 
     def ended(part, whole) -> str:
@@ -1957,7 +2112,7 @@ def summary_table(cells: dict, db: str) -> list:
             return 'no figure', 'no figure'
         if not r['count']:
             return (f"no figure: {r['stopped']}",) * 2
-        flags = ['FIRST PASS ONLY'] * (r['which'] == 'first pass' and bool(r.get('first_max_ms'))) + ['repeats cut'] * bool(r.get('repeats_stopped')) \
+        flags = [f"slow: n={r['count']}"] * bool(r.get('slow')) + ['FIRST PASS ONLY'] * (r['which'] == 'first pass' and bool(r.get('first_max_ms'))) + ['repeats cut'] * bool(r.get('repeats_stopped')) \
             + ['stopped early'] * (op.startswith(('insert', 'delete')) and bool(r['stopped']))
         tail = f" ({', '.join(flags)})" if flags else ''
         tilde = '' if r.get('clean') else '~'

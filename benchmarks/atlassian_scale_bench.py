@@ -2255,6 +2255,9 @@ def _main() -> int:
     p.add_argument('--disk-floor-mb', type=float, default=5000.0, dest='disk_floor_mb', help='bitmap: stop when the disk of --dbdir has less left')
     p.add_argument('--keep-db', action='store_true', dest='keep_db', help='bitmap: leave the SQLite file (default: deleted at the end)')
     f = p.add_argument_group('--mode full (benchmarks/full_scale.py)')
+    f.add_argument('--slow-s', type=float, default=2.0, dest='slow_s', help='an action a call of which takes longer gets two measured calls, and no p95')
+    f.add_argument('--seed-cache', default=None, dest='seed_cache',
+                   help='keep the seeded database here (PostgreSQL: a database tk334_seed_<key> on the server) and copy it for each cell')
     f.add_argument('--clients', type=int, default=4, help='processes of the many-client throughput runs')
     f.add_argument('--window', type=float, default=30.0, help='seconds counted per throughput run')
     f.add_argument('--warm-up', type=float, default=5.0, dest='warm_up', help='seconds all clients already work before it')

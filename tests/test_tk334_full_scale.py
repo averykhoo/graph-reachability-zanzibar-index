@@ -339,7 +339,7 @@ def test_repeats_that_were_cut_are_said_apart_from_a_cut_first_pass(box, breaks_
         if clock[0] == breaks_at:
             raise fs.Cut
         return 7
-    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=box), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, found={}, expect=lambda ok, what, **_: ok,
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=box, slow_s=2.0), calls=0, slow=set(), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, found={}, expect=lambda ok, what, **_: ok,
                                   meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)), eng=types.SimpleNamespace(dispose=lambda: None),
                                   emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
     fs.Stage.ask(stage, 'who can see Y', list('abcd'), call, lambda got: (got, got), int, 3, cap=5)
@@ -1160,3 +1160,148 @@ def test_a_throughput_client_is_loaded_once_and_serves_every_window(clients, loa
     flow = [r for r in recs if r['phase'] == 'throughput']
     assert rc == 0 and len(flow) == (3 if clients == 1 else 5) and spawned.count('client') == loaded, spawned
     assert all(sum(o['done'] for o in r['ops'].values()) > 0 and not r['wrong'] and not r['errors'] for r in flow), flow
+
+
+# -- a slow action is run twice, not more --------------------------------------------- #
+
+@pytest.mark.parametrize('costs, rounds, calls, stopped, cut', [
+    ([3, 3, 3, 3], 3, 2, 'after 2 of 4', None),
+    ([3, 1, 1, 1], 3, 16, None, None),                        # the process's first call does not count
+    ([3, 1, 1, 1], 0, 4, None, None),
+    ([1, 1, 3, 1], 3, 3, 'after 3 of 4', None),
+    ([1, 1, 1, 1, 3], 3, 5, None, 'after 1 of 12'),           # slow only when asked again
+])
+def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, calls, stopped, cut, monkeypatch):
+    """``--slow-s``: once a call takes longer, two measured calls in all, and no p95.
+
+    SABOTAGES: @SLOW@"""
+    clock, made, recs = [0], [], []
+    monkeypatch.setattr(fs, 'time', types.SimpleNamespace(perf_counter=lambda: clock[0], perf_counter_ns=lambda: clock[0] * 10**9, process_time_ns=lambda: 0))
+
+    def call(q):
+        made.append(q)
+        clock[0] += costs[min(len(made), len(costs)) - 1]
+        return 7
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=1000, slow_s=2.0), calls=0, slow=set(), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, found={},
+                                  expect=lambda ok, what, **_: ok, meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
+                                  eng=types.SimpleNamespace(dispose=lambda: None), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
+    questions = list('abcd')
+    fs.Stage.ask(stage, 'what can X see', questions, call, lambda got: (got, got), int, rounds)
+    r, = recs
+    said = lambda x: x and x.split(':')[0]                  # noqa: E731
+    assert (len(made), said(r['stopped']), said(r['repeats_stopped'])) == (calls, stopped, cut), (made, r)
+    assert r['slow'] == (stopped is not None or cut is not None) == ('what can X see' in stage.slow)
+    assert not r['slow'] or (r['p95_ms'] is None is r['p99_ms'] and r['count'] <= calls)
+
+
+def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(cell, tmp_path):
+    """Every call is over a limit of a microsecond: two calls of each read and of each write, one person of each of two
+    kinds (the two the memory stage asks too), no referee, no window of lookups.
+
+    SABOTAGES: @ALLSLOW@"""
+    rc, recs = cell('set', '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5')
+    assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
+    ops = {r['op']: r for r in recs if r['phase'] == 'op'}
+    reads = {o: r for o, r in ops.items() if not o.startswith(('insert', 'delete', 'check, caught'))}
+    assert all(r['slow'] and r['count'] <= (3 if o.startswith('check') else 2) and r['p95_ms'] is None for o, r in reads.items()), {o: r['count'] for o, r in reads.items()}
+    assert reads['what can X see']['count'] == 2 and reads['expand']['count'] == 2
+    writes = {o: r for o, r in ops.items() if o.startswith(('insert', 'delete'))}
+    assert all(r['slow'] and r['count'] == 2 and r['stopped'].startswith('after 2 of 5') for r in writes.values()), writes
+    assert next(r for r in recs if r['phase'] == 'memory')['referees_skipped'] is True
+    mem = [r['op'] for r in recs if r['phase'] == 'mem' and not r['first']]
+    assert [mem.count(x) for x in fs.READ_ACTIONS][1:] == [2, 2, 2] and mem.count('check') in (1, 2), mem    # checks: one of each answer the reads got to
+    flow = {r['what']: r for r in recs if r['phase'] == 'throughput'}
+    assert [w for w, r in flow.items() if r.get('not_run')] == ['lookup, 1 client', 'mix, 1 client and a writer'] and not flow['check, 1 client'].get('not_run'), flow
+    page = fs.report(tmp_path / 'out.jsonl')
+    assert 'slow: n=2' in page.split('## Detail')[0] and 'two are made at most' in page
+
+
+def test_the_two_people_asked_of_a_slow_lookup_are_a_typical_and_a_heavy_one():
+    """SABOTAGE: @PEOPLE@"""
+    qs = _questions()
+    assert [u for _, u in fs.question_lists(qs)[2][:2]] == ['u2', 'u1']
+    assert [name for _, name, _ in fs.read_calls('what can X see', qs, {})] == ['u1', 'u2']
+    yes = {f'... user u{n} can_view ticket T{n}': [int(n < 5), n < 5] for n in range(8)}
+    assert [(kind, name.split()[2]) for kind, name, _ in fs.read_calls('check', qs, {'check': yes, 'slow': ['check']})] == [('reporter', 'u1'), ('ghost', 'u5')]
+
+
+# -- one seeded database for the three engines ------------------------------------------ #
+
+def test_the_generator_gives_the_same_bytes_for_the_same_seed():
+    """In two processes whose string hashes differ: nothing comes out of the order of a set.
+
+    SABOTAGE: @SEEDED@"""
+    code = """
+import hashlib, json
+from benchmarks import atlassian_scale_gen as gen, full_scale as fs
+out = []
+for site in ('jira', 'confluence'):
+    w = gen.make_world(site, 0.001, n_users=60)
+    tuples = list(gen.generate(w))
+    qs = (gen.jira_queries if site == 'jira' else gen.confluence_queries)(w, n_checks=100, n_reverse=10)
+    out.append(hashlib.sha256(json.dumps([tuples, qs, fs.write_plan(w, 3, 2, 1)]).encode()).hexdigest())
+print(json.dumps(out))
+"""
+    got = [subprocess.run([sys.executable, '-c', code], cwd=bench.ROOT, capture_output=True, text=True, check=True,
+                          env=dict(os.environ, PYTHONHASHSEED=seed, PYTHONPATH=f"{bench.ROOT}{os.pathsep}{bench.ROOT / 'src'}")).stdout for seed in ('1', '2')]
+    assert got[0] == got[1] and len(set(json.loads(got[0]))) == 2
+
+
+def test_the_key_of_a_saved_seed_holds_what_it_was_made_from():
+    """SABOTAGE: @KEY@"""
+    a = dict(world='confluence', scale=0.1, profile='open', group_depth=0, users=100, seed=1, checks=10, reverses=5, write_reps=3, wide_reps=2, restricted_share=0.5,
+             overlap=0.6, backend='set', db='sqlite', op_box=1.0)
+    key = lambda **kw: fs.seed_key(types.SimpleNamespace(**{**a, **kw}))       # noqa: E731
+    assert key() == key(backend='graph', db='pg', op_box=9.0)
+    others = [key(**{k: v}) for k, v in dict(world='jira', scale=0.2, users=101, seed=2, checks=11, reverses=6, write_reps=4, wide_reps=3, restricted_share=0.2, overlap=0.5).items()]
+    assert len({key(), *others}) == 11
+
+
+def test_one_seed_serves_the_engines_and_no_write_reaches_it(cell, tmp_path, monkeypatch):
+    """Two engines, one generated and loaded database: each gets a copy, and what they write stays in the copy.
+
+    SABOTAGES: @COPY@"""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import NullPool
+    real, spawned = fs.Cell.spawn, []
+
+    def spawn(self, stage, n=0, **more):
+        spawned.append(stage)
+        return real(self, stage, n, **more)
+    monkeypatch.setattr(fs.Cell, 'spawn', spawn)
+    cache = tmp_path / 'seeds'
+    rc, recs = cell('bitmap', '--seed-cache', str(cache), '--build-cap', '0.01')       # a seed that was cut leaves nothing
+    assert rc == 3 and not list(cache.glob('*.json')) and not list(cache.glob('*.sqlite'))
+    runs = {}
+    for engine in ('bitmap', 'set'):
+        spawned.clear()
+        rc, recs = cell(engine, '--seed-cache', str(cache))
+        assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
+        seed, = [r for r in recs if r['phase'] == 'seed']
+        runs[engine] = (seed, spawned.count('seed'), recs)
+    (first, made, one), (again, not_again, two) = runs['bitmap'], runs['set']
+    assert (made, not_again, bool(first.get('reused')), again['reused']) == (1, 0, False, True)
+    assert (first['questions_sha'], first['tuples']) == (again['questions_sha'], again['tuples'])
+    assert not fs.compare({(r[0]['engine'], r[0]['db']): r for r in (one, two)})[0]
+    meta, = cache.glob('*.json')
+    if meta.name.endswith('-sqlite.json'):
+        saved, = cache.glob('*.sqlite')
+        eng, schema = create_engine(f'sqlite:///{saved}', poolclass=NullPool), ''
+    else:
+        from sqlalchemy.engine import make_url
+        url = make_url(rdbms_dsn())
+        saved = f"tk334_seed_{meta.name.removesuffix('-pg.json')}"
+        eng, schema = create_engine(url.set(database=saved), poolclass=NullPool), 'tk334.'
+    try:
+        with eng.connect() as c:
+            assert c.execute(text(f'select count(*) from {schema}zanzibar_tuple_log')).scalar_one() == 0
+            assert c.execute(text(f'select count(*) from {schema}zanzibar_relation_tuple')).scalar_one() == first['tuples']
+    finally:
+        eng.dispose()
+        if schema:
+            admin = create_engine(rdbms_dsn(), isolation_level='AUTOCOMMIT', poolclass=NullPool)
+            with admin.connect() as c:
+                left = [n for n, in c.execute(text("select datname from pg_database where datname like 'tk334_%'"))]
+                for n in left:
+                    c.execute(text(f'drop database {n} with (force)'))
+            assert left == [saved], left
