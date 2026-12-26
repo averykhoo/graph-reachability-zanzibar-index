@@ -54,11 +54,12 @@ Temporary disk is the waiting file of `bulk_build.py::_Waiting` (the same for bo
 - `rebuild_index` is the recovery tool, so it works on a database that has none of the four `zanzibar_reach_*` tables (one made by 0.1.4 and not given `create_all`): it asks the inspector (`store/schema_io.py::missing_tables`) and skips the clear. Some but not all of them raises `TablesNotCreated`. `CHANGELOG.md` was not touched (G10).
 - Another PostgreSQL session that drew ids during the reservation could leave a build short of aligned ids (`StopIteration`); `_write_nodes` now reserves the shortfall (`tests/test_tk367_pair_builder.py::test_a_gap_over_the_aligned_id`).
 
-## Owed at the merge
+## Merged with `dec54fe` (2026-12-26)
 
-- Anchor pins (RUN): `bulk_build.py::PairSetRows` anchored and not pinned; `bulk_build.py::bulk_build` and `store/build.py::rebuild_index` bodies changed. `tests/test_claim_rot_gate.py` fails 8 tests until they are repinned.
-- `tests/test_tk342_autoflush_off.py` was red at `1bdc4e0` itself (TK-364's names); the hunk of `c023514` is applied here with the new names, so expect a small overlap at the merge.
-- Count floors and the counts block.
+- One conflict, `tests/test_tk342_autoflush_off.py`: both sides kept. Anchor pins regenerated (RUN, `claim_rot --check` clean, 649 of 649): `bulk_build`, `rebuild_index`, `PairSetRows` are this row's.
+- RUN after the merge: SQLite 1612 passed (pair, rebuild, census, pin and record-reader modules), PostgreSQL 377 passed (`test_tk121`, `test_tk28`, `test_tk364`, `test_tk367`, `test_tk365`).
+- Server-backed tests, collected with a DSN and holding a PostgreSQL connection (RUN, `-p scripts.pg_leg`): `test_tk367` 105, `test_tk364` 41 (38 at `1bdc4e0`).
+- Owed: the count floors and the counts block.
 
 ## Sabotage (RUN, 2026-12-26)
 
@@ -156,5 +157,5 @@ It needs a PostgreSQL 16 server at that URL, run as a user who can read `/proc` 
 ## Not done
 
 - The full-size build.
-- Anchor pins, count floors, the counts block (the merge).
+- Count floors and the counts block (the merge).
 - Nothing reads the new tables (G5); writes do not keep them (G7); the self-checks do not see them (G8).
