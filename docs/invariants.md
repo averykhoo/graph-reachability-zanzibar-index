@@ -180,3 +180,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** tile counts are fixed numbers and the queue is not ours
 - **control:** individual: the watcher reports the wall time of every push; raise the tile count when a tile passes 15 minutes
 - **from:** TK-331, session 2026-12-26a
+
+## RISK-26: At the bound of 2^31-1 paths on one pair, moving a person between two groups in one write can be refused where it was accepted before
+
+- **affects:** only stores with billions of paths on one pair
+- **why not eliminated:** additions of a block are written before its removals
+- **control:** individual: loud PathCountExceeded, no wrong answer; test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both and docs/spec-deviations.md 2026-12-26b
+- **from:** TK-349, session 2026-12-26a

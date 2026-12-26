@@ -4,12 +4,14 @@ id: TK-349
 title: 'Graph index: re-check only the people a change touched, not everyone on each object'
 brief: A missed subject is a stale ALLOW; the Lean model moves with it
 pri: NEXT
-state: open
+state: closed
 deps: []
 source: session 2026-12-23a
 created: 2026-12-24
-moved: 2026-12-23a
+moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 A wide team change re-derives every person on every affected object, though only one person changed. Tell dependents WHO changed.
@@ -73,3 +75,5 @@ Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement
 - 2026-12-26a (claude-code/cloud): bfd7f6b: TK-349: merge the write kept in memory with the one-read lookups and the streaming builder
 - 2026-12-26a (claude-code/cloud): Small debts closed and merged: tests/test_tk349_cut_after_send.py (35 cases) for a half-sent edge, and the cause of the cartesian-product warning (core.py::reached_names). The older checker mutant of seed 25627 was TWO edits (waiting without partial, and the guard of write_call); it reproduces on 5ab4c1a and the new tests catch it. Independent check: PASS. PAIRS_IN_MEMORY tuning moved to the blocks step (branch wt/blocks, building).
 - 2026-12-26a (claude-code/cloud): Block writer (6f39b80) checked by three agents: no wrong answer found (about 10,200 random writes against 85e5688 and the oracle, 65 mutants, every write route, two PostgreSQL writers). PASS WITH FIXES. The one that matters: merged as is with TK-357, blocks.py::_write does not raise DeltaProcessor._changes, so a cascade refused on size inside it commits a stale ALLOW with no refusal; two lines fix it. Also test gaps (exceptions of one operand applied to all, in _across, unseen), two false statements about write order, stale counts. Being repaired on wt/glue, which joins both branches; another agent then checks the joined tree.
+- 2026-12-26a (claude-code/cloud): closed: TK-349: closed, merged as e22b76d
+  residual risk: RISK-26
