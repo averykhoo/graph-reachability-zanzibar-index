@@ -228,10 +228,9 @@ def encode_in(row: InRow) -> bytes:
     return head + b''.join(struct.pack('<H', len(x)) + x for x in sets) + _encode_set(row.members)
 
 
-def decode_in(body: bytes, layout: Layout = LAYOUT) -> InRow:
-    """The row of ``encode_in``. A body that is cut, too long, or whose sets do not fit each
-    other raises ``InvariantViolation``."""
-    body = bytes(body)
+def _parts_of_in(body: bytes) -> tuple[int, list[bytes], bytes]:
+    """A body of ``encode_in`` cut into its head byte, its sets and its members, none of them
+    decoded."""
     if not body or body[0] & 128 and len(body) < 2:
         raise InvariantViolation('damaged body: no head')
     head, at, n_direct = body[0], 1, 0
@@ -243,9 +242,23 @@ def decode_in(body: bytes, layout: Layout = LAYOUT) -> InRow:
         length = int.from_bytes(body[at:at + 2], 'little')
         if at + 2 + length > len(body):
             raise InvariantViolation('damaged body: cut inside a set')
-        sets.append(_decode_set(body[at + 2:at + 2 + length], layout.in_bits))
+        sets.append(body[at + 2:at + 2 + length])
         at += 2 + length
-    members = _decode_set(body[at:], layout.in_bits)
+    return head, sets, body[at:]
+
+
+def members_in(body: bytes, layout: Layout = LAYOUT) -> BitMap:
+    """The members of the row of ``encode_in``, decoding nothing else."""
+    return _decode_set(_parts_of_in(bytes(body))[2], layout.in_bits)
+
+
+def decode_in(body: bytes, layout: Layout = LAYOUT) -> InRow:
+    """The row of ``encode_in``. A body that is cut, too long, or whose sets do not fit each
+    other raises ``InvariantViolation``."""
+    head, packed, last = _parts_of_in(bytes(body))
+    mode, n_paths = head & 3, head >> 2 & 31
+    sets = [_decode_set(b, layout.in_bits) for b in packed]
+    members = _decode_set(last, layout.in_bits)
     direct = sets.pop(0) if mode == 2 else members.copy() if mode == 1 else BitMap()
     paths, directs = sets[:n_paths], sets[n_paths:]
     if (mode == 3 or not members or not direct <= members
