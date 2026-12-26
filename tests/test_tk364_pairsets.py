@@ -8,29 +8,41 @@ every border. Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
 Planted faults stay in the module (``test_the_comparison_sees_a_planted_fault``,
 ``test_two_writers_without_the_lock_are_seen``).
 
-Sabotage (2026-12-26), each edit applied to the source alone, the file restored by sha256; all
-red, first failing line and count of failed tests (SQLite unless said):
+Sabotage (2026-12-26), each edit applied to the source alone and the file restored; all red,
+first failing line and count of failed tests (SQLite unless said):
 
-    path and direct planes lost on unpack      AssertionError: reach_in      11
-    planes left out on pack                    AssertionError: reach_in      11
-    reach_out never written                    AssertionError: reach_out     14
-    removals never reach reach_out             AssertionError: reach_out     12 (PostgreSQL too)
-    reach_in never written back                AssertionError: reach_in      17
-    off by one at a reach_out chunk border     AssertionError: reach_family   8
-    off by one at a reach_in chunk border      AssertionError: reach_in       8
-    off by one in the reach_where block        AssertionError: reach_where    9
-    empty reach_in row kept                    empty reach_in row 68,0        9 (PostgreSQL too)
-    empty reach_out row kept                   empty reach_out row 16,0       9
-    empty reach_family row kept                empty reach_family row 7,...   9
-    where bit judged before the additions      AssertionError: reach_where    1 (seed 5)
-    deaths applied before births               AssertionError: reach_family   7
-    where bit never cleared                    AssertionError: reach_where   10
-    apply takes no lock, SQLite                OperationalError: locked       2 (two writers)
-    apply takes no lock, PostgreSQL            AssertionError: reach_in       2 (two writers)
-    batches ignored (1000 keys)                assert 3 <= 2                  1
-    apply reads an object's whole side         SELECT ... reach_in            2
-    clear deletes from zanzibar_node           ('DELETE', 'zanzibar_node')    1
-    SQLite probes by row-value IN (core.py)    SEARCH ... (subject_id=?)      1
+    path and direct planes lost on unpack      AssertionError: reach_in
+    planes left out on pack                    AssertionError: reach_in
+    reach_out never written                    AssertionError: reach_out
+    removals never reach reach_out             AssertionError: reach_out
+    reach_in never written back                AssertionError: reach_in
+    off by one at a chunk border (out, in)     reach_family, reach_in       8, 8
+    off by one in the reach_where block        AssertionError: reach_where  9
+    empty in / out / family row kept           refused body, empty row      17, 14, 10
+    where bit judged before the additions      AssertionError: reach_where  1 (seed 5)
+    deaths applied before births               AssertionError: reach_family 7
+    where bit never cleared                    AssertionError: reach_where  12
+    apply takes no lock, SQLite / PostgreSQL   locked / reach_in            3, 3
+    batches ignored (1000 keys)                assert 3 <= 2                1
+    apply reads an object's whole side         SEARCH ... (object_id=?)     2
+    clear deletes from zanzibar_node           ('DELETE', 'zanzibar_node')  1
+    birth / death order not checked            DID NOT RAISE                1, 1 (birth: PG too)
+    death checked on the object side only      DID NOT RAISE                1
+    '...' read as a leaf / nothing as a leaf   assert not True, reach_where 1, 8
+    reach_out / reach_where misfit unchecked   DID NOT RAISE                2, 1
+    family rows of every store read            assert [] == [2]             1
+    clear takes no lock, SQLite / PostgreSQL   DELETE first / did not wait  2, 2
+    keyed read drops a short part / a key      counts differ                2, 3
+    keyed delete by the first key only, PG     AssertionError: reach_family 8
+    reached skips a chunk that holds nothing   DID NOT RAISE                1
+    list count, L count, bitmap length, bit
+      string length, deflate tail, offsets,
+      sets that do not fit: each unchecked     DID NOT RAISE                1 each
+    clear leaves rows of no node               orphans != {}                1
+    iter_pairs ordered by the row's object id  a TEMP B-TREE in the plan    1
+    store without its row accepted             DID NOT RAISE                1
+    cached SQL not keyed by its table          KeyError / damaged body      36
+    SQLite probes by row-value IN (core.py)    SEARCH ... (subject_id=?)    1
 """
 from __future__ import annotations
 
@@ -821,6 +833,8 @@ def _bodies():
         yield f'row-{n}', encode_in(row), decode_in
     run = InRow(BitMap(range(100, 900)))
     yield 'row-run', encode_in(run), decode_in
+    # Members alone: no other set would notice a member cut off or added.
+    yield 'row-plain', encode_in(InRow(BitMap([3, 7, 9]))), decode_in
 
 
 def test_a_cut_or_lengthened_body_raises():
@@ -834,7 +848,7 @@ def test_a_cut_or_lengthened_body_raises():
         for n in cuts:
             with pytest.raises(InvariantViolation):
                 decode(body[:n])
-        for tail in (b'\x00', b'\x00\x00', b'\x09\x00'):
+        for tail in (b'\x00', b'\x00\x00', b'\x09\x00', b'\xff\xff'):
             with pytest.raises(InvariantViolation):
                 decode(body + tail)
     assert kinds == {b'L', b'Z', b'B'}
