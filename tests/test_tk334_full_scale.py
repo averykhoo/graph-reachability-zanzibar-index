@@ -343,7 +343,7 @@ def test_repeats_that_were_cut_are_said_apart_from_a_cut_first_pass(box, breaks_
                                   meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)), eng=types.SimpleNamespace(dispose=lambda: None),
                                   emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
     fs.Stage.ask(stage, 'who can see Y', list('abcd'), call, lambda got: (got, got), int, 3, cap=5)
-    r, = recs
+    r, = [x for x in recs if x['phase'] == 'op']
     assert (r['stopped'], r['repeats_stopped'], r['count'], r['which']) == (first, repeats, n, 'repeat' if n in (12, 7) or breaks_at == 9 else 'first pass')
     page = _written(tmp_path / 'r', dict(engine='set', db='pg', **r))
     row = next(x for x in page.splitlines() if x.startswith('| who can see Y |'))
@@ -903,6 +903,12 @@ def test_the_memory_stage_asks_the_chosen_question_in_the_app_numbers(side, form
     for i in (0, 1):
         fs.Stage.memory_read(stage, engine, 'who can see Y', i, None, None)
     assert asked == ['T0', 'T2'] and [(r['phase'], r['size'], r['call']) for r in recs] == [('mem', 2, 'plain: T0'), ('mem', 3, 'level: T2')]
+    answers['T2'] = [3, 'other']                    # the same size, another answer
+    recs.clear()
+    stage.answered = lambda: {form: {'T0': [2, 'two'], 'T2': [3, 'three']}}
+    fs.Stage.memory_read(stage, engine, 'who can see Y', 1, None, None)
+    assert [r['phase'] for r in recs] == ['mem', 'assertion_failed']
+    stage.answered = lambda: json.loads((tmp_path / 'found').read_text())
     answers['T2'] = [4, 'four']                     # what it answers now is not what the reads got
     recs.clear()
     fs.Stage.memory_read(stage, engine, 'who can see Y', 1, None, None)
@@ -1132,7 +1138,7 @@ def test_the_summary_says_every_caveat(tmp_path):
                 mem(f'insert: {small}', 4.0, kind=small, tuples=1, server=dict(base_mb=5.0, extra_mb=6.0, shared_extra_mb=7.0, looks=2)),
                 mem(f'insert: {new}', 5.0, kind=new, tuples=3, call='first write after opening', first=True, timed=True, ms=220000.0, clean=False),
                 mem(f'insert: {new}', 8.0, kind=new, tuples=3, call='insert'),
-                dict(phase='memory', rss_opened_mb=20.0, rss_settled_mb=21.0, rss_peak_mb=99.0, reads_peak_mb=63.0, reads_why_not=None, reads_calls=1234, reads_lookups=56, server_mb=None)]
+                dict(phase='memory', rss_opened_mb=20.0, rss_settled_mb=21.0, rss_peak_mb=99.0, reads_peak_mb=63.0, reads_why_not=None, reads_calls=1234, reads_who=50, reads_see=6, server_mb=None)]
         recs += [dict(engine=e, db='sqlite', **r) for r in rows]
     path = tmp_path / 'r'
     page = _written(path, *recs)
@@ -1151,7 +1157,7 @@ def test_the_summary_says_every_caveat(tmp_path):
     first = f'first write after opening: {new} (3 tuples)'
     assert st(first) == ['~220,000', '- (n=1)', '20 + 5'], st(first)     # both of the one call of the writes stage, not the fork's 8
     assert all('WRONG' in c for c in ro(first)), ro(first)
-    assert st('peak of the process over many reads') == ['-', '-', '20 + 43 (1,234 reads, 56 of them lookups)']
+    assert st('peak of the process over many reads') == ['-', '-', '20 + 43 (1,234 reads; lookups among them: 50 who can see Y, 6 what can X see)']
     detail = page.split('## Detail')[1]
     row = next(x for x in detail.splitlines() if x.startswith(f'| insert: {new} |'))
     assert '; 3 tuples a time;' in row and 'WRONG' in row
@@ -1222,11 +1228,14 @@ def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, 
                                   eng=types.SimpleNamespace(dispose=lambda: None), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
     questions = list('abcd')
     fs.Stage.ask(stage, 'check', questions, call, lambda got: (got, got), int, rounds)
-    r, = recs
+    r, = [x for x in recs if x['phase'] == 'op']
+    assert [x['phase'] for x in recs].count('not_checked') == int(r['slow'] and rounds > 0)
     said = lambda x: x and x.split(':')[0]                  # noqa: E731
     assert (len(made), said(r['stopped']), said(r['repeats_stopped'])) == (calls, stopped, cut), (made, r)
     assert r['slow'] == (stopped is not None or cut is not None) == ('check' in stage.slow)
     assert not r['slow'] or (r['p95_ms'] is None is r['p99_ms'] and r['count'] <= calls)
+    if cut:     # only a repeat was slow: the figures are the first pass's, one slow call does not stand for the action
+        assert (r['which'], r['count'], r['p50_ms']) == ('first pass', 4, 1000.0) and 'the first pass is published' in r['repeats_stopped'], r
 
 
 @pytest.mark.parametrize('engine', ['set', 'bitmap'])
@@ -1237,7 +1246,10 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     SABOTAGES: the writes go on: ``assert False`` (every write is slow, count 2); the unmeasured lookups are made all the same:
     ``assert 1 == 0``; the lookup windows run: ``assert ([] == ['lookup, 1 c...and a writer']``; the summary does not say it:
     ``assert ('slow: n=1' in ...``."""
-    rc, recs = cell(engine, '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5')
+    rc, recs = cell(engine, '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5', *(('--opens', '0') if engine == 'set' else ()))
+    assert [r['of'] for r in recs if r['phase'] == 'open'] == ([] if engine == 'set' else ['open']) + ['reads', 'writes', 'memory']
+    said = {r['what'].split(':')[0] for r in recs if r['phase'] == 'not_checked'}
+    assert {'check against "what can X see"', *fs.LOOKUPS, 'what can X see'} <= said, said
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     ops = {r['op']: r for r in recs if r['phase'] == 'op'}
     reads = {o: r for o, r in ops.items() if not o.startswith(('insert', 'delete', 'check, caught'))}
@@ -1269,6 +1281,171 @@ def test_of_a_slow_lookup_the_heavy_person_is_asked_and_the_first_object_of_each
     assert [(kind, name.split()[2]) for kind, name, _ in fs.read_calls('check', qs, {'check': yes, 'slow': ['check']})] == [('reporter', 'u1'), ('ghost', 'u5')]
 
 
+# -- what the report calls a failure ------------------------------------------------- #
+
+def test_the_answer_digests_hold_the_content_not_the_size():
+    """SABOTAGE (2026-12-26): the digest takes the lengths: ``assert 'f0...' != 'f0...'``, the same for two answers."""
+    def got(ids, out=(), every=False):
+        return types.SimpleNamespace(unmapped=None, covers_all=every, bitmap=lambda: set(ids), excluded_bitmap=lambda: set(out))
+    assert fs.answer_of(got([1, 2]))[0] != fs.answer_of(got([1, 3]))[0] and fs.answer_of(got([1, 2]))[1] == 2
+    assert fs.answer_of(got([], [4], True))[0] != fs.answer_of(got([], [5], True))[0]
+    assert fs.answer_of(got([1]))[0] != fs.answer_of(got([1], every=True))[0]
+    assert fs.answer_of(got([2, 1])) == fs.answer_of(got([1, 2]))
+    keys = lambda *k: types.SimpleNamespace(markers=[], excluded_keys=[], keys=[('user', x, '...') for x in k])        # noqa: E731
+    assert fs.expand_answer(keys('a', 'b'))[0] != fs.expand_answer(keys('a', 'c'))[0]
+
+
+def test_the_referees_see_a_person_who_is_given_too_much(tmp_path):
+    """SABOTAGE (2026-12-26): the comparison with ``check`` is removed: ``assert [] == ['check and "what can X see" disagree', ...]``."""
+    recs: list = []
+
+    class Sees(_Got):
+        def bitmap(self):
+            return {fs.OWN}
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(can_see=lambda user, obj, ids=None: _Got() if user == 'ghost0' else Sees()))
+    stage.ask = lambda op, questions, *a, name=str, **kw: [name(q) for q in questions]
+    fs.Stage.reads(stage)
+    assert {r['where'] for r in recs if r['phase'] == 'assertion_failed'} == {'check and "what can X see" disagree'}, recs
+
+
+def test_a_repeat_with_another_answer_is_a_failure():
+    """SABOTAGE (2026-12-26): not compared: ``assert 'assertion_failed' in ['op']``."""
+    recs, made = [], []
+    stage = _reads_stage(Path('.'), lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
+    stage.ask('expand', ['a'], lambda q: made.append(q) or len(made), lambda got: (got, got), int, 1)
+    assert 'assertion_failed' in [r['phase'] for r in recs]
+
+
+@pytest.mark.parametrize('broken, said', [
+    (None, None), ('answer', 'WRONG: 1 of 1 answers differ'), ('own check', 'a client got another answer'),
+    ('exit 1', 'ended with a failed check'), ('questions', 'asked different questions')])
+def test_a_wrong_answer_makes_the_report_red(broken, said, tmp_path, monkeypatch, capsys):
+    """SABOTAGE (2026-12-26): ``report-full`` returns 0 whatever it prints: ``assert (0, ...) == (1, ...)`` in the four broken cases."""
+    def cell(engine):
+        answer = 'b' if broken == 'answer' and engine == 'bitmap' else 'a'
+        return [dict(engine=engine, db='sqlite', phase='seed', counts={}, settings={}, questions_sha='s2' if broken == 'questions' and engine == 'set' else 's1'),
+                dict(engine=engine, db='sqlite', phase='op', op='check, allowed', count=0, stopped='x', answers={'q': answer}),
+                *([dict(engine=engine, db='sqlite', phase='assertion_failed', where='a client got another answer than one process alone')] if broken == 'own check' and engine == 'set' else []),
+                dict(engine=engine, db='sqlite', phase='not_checked', what='the thing', why='it is slow'),
+                dict(engine=engine, db='sqlite', phase='done', rc=1 if broken == 'exit 1' and engine == 'set' else 0)]
+    _written(tmp_path / 'r', *cell('set'), *cell('bitmap'))
+    monkeypatch.setattr(sys, 'argv', ['bench', '--mode', 'report-full', '--out', str(tmp_path / 'r')])
+    rc = bench.main()
+    page = capsys.readouterr().out
+    assert rc == int(broken is not None), page.split('## Summary')[0][-600:]
+    assert 'Not checked: Jira, f=1: set engine, sqlite: the thing: it is slow' in page
+    assert (said in page) if said else '**FAILED**' not in page
+
+
+# -- a rerun, what is left behind, and the graph index recorded once ------------------- #
+
+def test_a_finished_cell_is_not_run_again_and_leftovers_are_printed_not_deleted(cell, tmp_path, capsys):
+    """SABOTAGES (2026-12-26): a finished cell is not looked for: ``assert [{'phase': 'start', ...}, ...] == []``; the options are not
+    in the signature: ``assert [] != []`` (the changed option is skipped too); leftovers are not looked for: red on ``[leftover``;
+    what is printed is also removed: red on ``assert stale.exists()``."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import NullPool
+    cache, stale = tmp_path / 'seeds', tmp_path / 'db' / 'full-stale'
+    stale.mkdir(parents=True)
+    (stale / 'x.sqlite').write_bytes(b'x' * 2**20)
+    cache.mkdir()
+    (cache / 'gone.sqlite.partial').write_bytes(b'x')
+    dsn, name = rdbms_dsn(), f'tk334_left_{os.getpid()}_{time.time_ns()}'
+    admin = create_engine(dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool) if dsn else None
+    if admin is not None:
+        with admin.connect() as c:
+            c.execute(text(f'create database {name}'))
+    try:
+        rc, first = cell('set', '--seed-cache', str(cache))
+        assert rc == 0 and first
+        said = capsys.readouterr().out
+        assert f'[leftover, not deleted] directory {stale} (1 MB)' in said and 'gone.sqlite.partial' in said, said[:600]
+        assert dsn is None or f'[leftover, not deleted] database {name}' in said
+        kept = json.loads(next(cache.glob('*.json')).read_text())['database']
+        rc, recs = cell('set', '--seed-cache', str(cache))
+        said = capsys.readouterr().out
+        assert (rc, recs) == (0, []) and '[not run] already finished' in said, said
+        assert not any(kept in line for line in said.splitlines() if line.startswith('[leftover'))      # a saved seed is not a leftover
+        assert stale.exists() and (cache / 'gone.sqlite.partial').exists()
+        for more in (('--again',), ('--lookup-reps', '2')):
+            rc, recs = cell('set', '--seed-cache', str(cache), *more)
+            assert rc == 0 and recs, more
+        if admin is not None:
+            with admin.connect() as c:
+                assert c.execute(text('select count(*) from pg_database where datname = :n'), dict(n=name)).scalar_one() == 1
+    finally:
+        if admin is not None:
+            with admin.connect() as c:
+                c.execute(text(f'drop database {name}'))
+                for x in [json.loads(m.read_text())['database'] for m in cache.glob('*.json')]:
+                    c.execute(text(f'drop database {x} with (force)'))
+
+
+@pytest.mark.parametrize('rc, stops, skipped', [(0, [], True), (1, [], False), (3, [('build', 'time (limit 600 s)')], True), (3, [('seed', 'time (limit 9 s)')], False),
+                                                (3, [('reads', 'free memory of the machine (floor 1000 MB)')], False), (None, [], False)])
+def test_only_a_cell_that_finished_is_skipped(rc, stops, skipped, tmp_path, monkeypatch):
+    """SABOTAGE (2026-12-26): any last record will do: ``assert True is False`` for the run that ended without a word."""
+    monkeypatch.setattr(fs, 'run_signature', lambda a: 'sig')
+    recs = [dict(phase='start', sig='sig'), *(dict(phase='stopped', stage=a, why=b) for a, b in stops), *([] if rc is None else [dict(phase='done', rc=rc)])]
+    (tmp_path / 'r').write_text(''.join(json.dumps(dict(run='1', **r)) + '\n' for r in recs))
+    assert (fs.already(types.SimpleNamespace(out=str(tmp_path / 'r'), backend='set')) is not None) == skipped
+
+
+def test_the_graph_index_is_recorded_as_not_built_once(cell, tmp_path, capsys):
+    """The other sites are not tried, and the report says so in their columns.
+
+    SABOTAGES (2026-12-26): every site is tried: ``assert (3, [...]) == (0, [])``; the report does not say it: red on ``recorded once``."""
+    cache = tmp_path / 'seeds'
+    assert cell('bitmap', '--seed-cache', str(cache))[0] == 0                                          # the seed, with time enough
+    rc, recs = cell('graph', '--seed-cache', str(cache), '--build-cap', '0.05')
+    assert rc == 3 and [r['stage'] for r in recs if r['phase'] == 'stopped'] == ['build']
+    capsys.readouterr()
+    rc, recs = cell('graph', '--seed-cache', str(cache), '--build-cap', '0.05', '--world', 'confluence')
+    assert (rc, recs) == (0, []) and 'recorded once as not built (jira, run' in capsys.readouterr().out
+    assert cell('bitmap', '--seed-cache', str(cache), '--world', 'confluence', '--restricted-share', '0.5')[0] == 0
+    page = fs.report(tmp_path / 'out.jsonl')
+    confluence = page.split('### Confluence')[1]
+    assert 'recorded once as not built (Jira, f=0.0002)' in confluence, confluence[:900]
+    if rdbms_dsn():
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
+        with create_engine(rdbms_dsn(), isolation_level='AUTOCOMMIT', poolclass=NullPool).connect() as c:
+            for x in [json.loads(m.read_text())['database'] for m in cache.glob('*.json')]:
+                c.execute(text(f'drop database {x} with (force)'))
+
+
+@pytest.mark.parametrize('every', [None, 0.2])
+def test_the_sampler_looks_as_seldom_as_it_is_told(every, tmp_path, monkeypatch):
+    """And a timed call is told ``TIMED_LOOK``: every 5 ms the sampler slowed the call it watched.
+
+    SABOTAGES (2026-12-26): the period is ignored: ``assert 172 < 15``; the timed call is sampled like a copy's: ``assert [0.005] == [0.05]``;
+    no ``go`` before the call: ``assert [] == [0.05]``."""
+    (tmp_path / '1' / 'task' / '1').mkdir(parents=True)
+    child = subprocess.Popen([sys.executable, '-I', fs.server_mem.__file__, '1', str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline() == 'ready\n'
+        child.stdin.write(f"go{'' if every is None else f' {every}'}\n")
+        child.stdin.flush()
+        child.stdout.readline()
+        time.sleep(1.0)
+        _status(tmp_path, 101, 1, 'postgres: app db idle', 10, 10)
+        (tmp_path / '1' / 'task' / '1' / 'children').write_text('101')
+        time.sleep(0.5)
+        child.stdin.write('stop 101\n')
+        child.stdin.flush()
+        looks = json.loads(child.stdout.readline())['looks']
+    finally:
+        child.stdin.close()
+        child.wait()
+        child.stdout.close()
+    assert looks < 15 if every else looks > 40, looks
+    went: list = []
+    stage = _reads_stage(tmp_path, lambda *a, **k: None, None)
+    stage.target.kind, stage.sampler = 'pg', types.SimpleNamespace(go=went.append)
+    stage.arm()
+    assert went == [fs.TIMED_LOOK] == [0.05]
+
+
 # -- a slow lookup, and the memory of its timed call ----------------------------------- #
 
 class _Got:
@@ -1291,7 +1468,7 @@ def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
     qs = dict(_questions(), objects=4)
     stage = types.SimpleNamespace(
         a=types.SimpleNamespace(check_rounds=1, lookup_reps=1, call_cap=None, scale=0.01, seed=1, op_box=100.0, slow_s=100.0), side=side, obj='ticket', prefix='T',
-        questions=lambda: qs, connect=lambda: None, at=lambda what: None, opened=opened or (lambda session: engine), sizes={}, found={}, slow=set(), calls=0, lookups=0,
+        questions=lambda: qs, connect=lambda: None, at=lambda what: None, opened=opened or (lambda session: engine), sizes={}, found={}, slow=set(), calls=0, lookups={},
         spec=dict(found=str(tmp_path / 'found'), known=str(tmp_path / 'known')), stmts=types.SimpleNamespace(n=0), eng=types.SimpleNamespace(dispose=lambda: None),
         target=types.SimpleNamespace(kind='sqlite'), high=0.0, sampler=None, unmeasurable=None, born=0.0, emit=emit,
         meter=types.SimpleNamespace(mine=set(), now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
@@ -1316,7 +1493,7 @@ def test_a_slow_lookup_is_asked_once(costs, calls, monkeypatch):
     stage = _reads_stage(Path('.'), lambda phase, **kw: recs.append(kw), None)
     stage.a.slow_s, stage.a.op_box, stage.calls = 2.0, 1000, 1
     stage.ask('what can X see', list('abcd'), call, lambda got: (got, got), int, 3)
-    r, = recs
+    r, = [x for x in recs if 'count' in x]
     assert len(made) == calls == r['count'] and r['stopped'].startswith(f'after {calls} of 4') and 'one is made at most' in r['stopped'], (made, r)
 
 
@@ -1407,7 +1584,9 @@ def test_the_referees_judge_the_form_of_the_lookup_they_call(side, slow, asked, 
     fs.Stage.reads(stage)
     r, = [r for r in recs if r['phase'] == 'memory']
     people = len(fs.question_lists(_questions())[2])
-    assert (r['referee_lookups'], len(calls), r['reads_lookups']) == ((people + 1,) * 3 if asked else (0,) * 3), r
+    assert (r['referee_lookups'], len(calls), r['reads_see']) == ((people + 1,) * 3 if asked else (0,) * 3), r
+    assert (r['reads_who'], r['reads_lookups']) == (0, r['reads_see'])
+    assert [x['what'] for x in recs if x['phase'] == 'not_checked'] == ([] if asked else ['check against "what can X see"']), recs
 
 
 @pytest.mark.parametrize('slow, held_back', [('what can X see, own ids', False), ('what can X see', True)])
@@ -1438,7 +1617,7 @@ def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow,
     monkeypatch.setattr(fs.gc, 'freeze', lambda: None)
     engine = types.SimpleNamespace(write=lambda op, raw: order.append(op))
     stage = types.SimpleNamespace(connect=lambda: types.SimpleNamespace(dispose=lambda: None), questions=lambda: qs, answered=lambda: dict(slow=[slow]), side=side, spec=dict(job=str(tmp_path / 'job')),
-                                  at=lambda what: None, opened=lambda s: engine, meter=types.SimpleNamespace(close=lambda: None), stored=lambda raw: True,
+                                  at=lambda what: None, emit=lambda phase, **kw: None, opened=lambda s: engine, meter=types.SimpleNamespace(close=lambda: None), stored=lambda raw: True,
                                   forked=lambda work, name: order.append(name))
     stage.warm = types.MethodType(fs.Stage.warm, stage)
     fs.Stage.memory(stage)
@@ -1618,7 +1797,7 @@ def test_one_seed_serves_the_engines_and_no_write_reaches_it(cell, tmp_path, mon
             eng.dispose()
 
         meta.unlink()                                   # the cache no longer names it: it is not this next run's to remove
-        rc, _ = ran('set')
+        rc, _ = ran('set', '--again')
         other = json.loads(meta.read_text())['database']
         assert rc == 0 and other != saved
         kept = made() if dsn else sorted(p.name for p in cache.glob('*.sqlite*'))

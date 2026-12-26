@@ -2,7 +2,7 @@
 
     python -I benchmarks/server_mem.py <pid of the postmaster>
 
-A line ``go`` on stdin starts sampling every ``LOOK`` seconds, ``stop <pid>...`` (our backends) answers with one JSON line.
+A line ``go [seconds]`` on stdin starts sampling that often (``LOOK`` when not said), ``stop <pid>...`` (our backends) answers with one JSON line.
 At each look the private memory (RssAnon) of those backends and their parallel workers alive THEN is added up, and the
 largest sum is kept: processes that never lived together are never added. A peak between two looks is missed.
 """
@@ -86,14 +86,15 @@ class Sampler:
 
 def main() -> int:
     s = Sampler(int(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else Path('/proc'))
-    going = False
+    going, every = False, LOOK
     print('ready', flush=True)
     while True:
-        if not select.select([sys.stdin], [], [], LOOK if going else None)[0]:
+        if not select.select([sys.stdin], [], [], every if going else None)[0]:
             s.look()
             continue
         word = sys.stdin.readline().split()
-        if word == ['go']:
+        if word[:1] == ['go']:
+            every = float(word[1]) if len(word) > 1 else LOOK
             s.begin()
             going = True
             print('going', flush=True)
