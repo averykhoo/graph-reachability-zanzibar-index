@@ -41,7 +41,7 @@ from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
 from .models import Edge, Node
-from .overlay import Overlay, Record, opened
+from .overlay import Overlay, Record, UndeclaredRead, opened
 from .wildcard import WildcardIndex
 
 SubjectKey = tuple[str, str, str]      # (predicate, type, name); predicate '...' for bare
@@ -135,6 +135,51 @@ class FixpointTier(NamedTuple):
 
 def _shape(pred: str, s_type: str) -> tuple[str, str]:
     return (s_type, pred)
+
+
+def _check_change_tables(compiled: CompiledBooleans, declared: Collection[tuple[str, str]]) -> None:
+    """Every relation a plan reads must be one whose changes the cascade hands on to that plan;
+    otherwise the plan's answers go stale unseen. ``UndeclaredRead``, when a processor is built,
+    for a table of the compiler that misses an entry. ``declared``: every ``(type, relation)``."""
+    for (t, rel), plan in compiled.plans.items():
+        def told(table: Mapping, at: tuple[str, str], via: str, **more: str) -> bool:
+            return any(e.dependent == (t, rel) and e.via == via
+                       and all(getattr(e, k) == v for k, v in more.items())
+                       for e in table.get(at, ()))
+
+        def need(ok: bool, what: str) -> None:
+            if not ok:
+                raise UndeclaredRead(f'{t}#{rel} reads {what}, and no table hands a change of it '
+                                     f'on to {t}#{rel}')
+
+        def stored(leaf: str) -> bool:
+            family = compiled.namespace.get((t, leaf))
+            return isinstance(family, LeafFamily) and family.owner_relation == rel
+
+        for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
+            if spec.kind == 'closure':
+                need(stored(node.predicate), f'{t}#{node.predicate}')
+            elif spec.kind == 'derived-computed':
+                need(told(compiled.dependents, (t, node.relation), 'computed'),
+                     f'{t}#{node.relation}')
+            elif spec.kind == 'derived-userset':
+                at = (node.subject_type, node.subject_predicate)
+                need(stored(node.predicate)
+                     and told(compiled.dependents, at, 'userset', leaf=node.predicate),
+                     f'{at[0]}#{at[1]}')
+            else:
+                ts = node.tupleset_rel
+                need(told(compiled.tupleset_feeders, (t, ts), 'ttu', tupleset_rel=ts),
+                     f'{t}#{ts}')
+                for parent in node.parent_types:
+                    at = (parent, node.target_rel)
+                    # a parent type without that relation has nobody in it
+                    if at in compiled.tainted:
+                        need(told(compiled.dependents, at, 'ttu', tupleset_rel=ts),
+                             f'{at[0]}#{at[1]}')
+                    elif at in declared:
+                        need(told(compiled.target_feeders, at, 'ttu', tupleset_rel=ts),
+                             f'{at[0]}#{at[1]}')
 
 
 class _EvalContext:
@@ -477,6 +522,7 @@ class DeltaProcessor:
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §5.
 
     def __init__(self, widx: WildcardIndex, compiled: CompiledBooleans):
+        _check_change_tables(compiled, widx._declared_keys())
         self.widx = widx
         self.idx = widx.idx
         self.session = widx.idx.session
