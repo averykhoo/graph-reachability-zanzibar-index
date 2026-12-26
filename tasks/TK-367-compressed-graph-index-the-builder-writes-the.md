@@ -29,3 +29,5 @@ equal to the row writer pair by pair, by name. **Then one full-size build of ope
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): FIRST STEP, before anything calls it (independent check of TK-364, finding A, measured by the checker): `src/zanzibar/graphindex/pairsets.py::PairSets.clear` scans the rows of EVERY store (the `_no_node` arm): 5.5 s on PostgreSQL and 0.7 s on SQLite to clear an empty store beside 1.2 million rows of another. It would also delete the pairs of a store that committed pairs before their node rows. Fix: drop that arm from `clear`, move orphan deletion to a separate method that is called explicitly. This also removes a possible deadlock between two clears (reasoned, not reproduced). Also: `core.py::_copy_line` must write bytes for the bulk load.

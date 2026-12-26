@@ -117,13 +117,13 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
 | {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step. Only code that follows the outbox itself sees this. Take a new copy; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
-| {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session was cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`. Nothing of it is stored. Call `session.rollback()` and make the write again. A `Store` rolls its own interrupted writes back by itself. |
+| {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session did not finish: cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`, or a cascade, `advance_index` or size-refused graph index write that raised part way. Nothing of it is stored. Call `session.rollback()` and make the whole write again. A `Store` rolls its own unfinished writes back by itself. |
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a {py:class}`~zanzibar.store.bitmap.BitmapStore` is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. To add an index to a store of bitmaps, build it before you open the `Store`; see [Add a graph index to a store of bitmaps](../how-to/bitmap-store.md#add-a-graph-index-to-a-store-of-bitmaps). |
 | {py:exc}`~zanzibar.StaleCursor` | {py:meth}`BitmapStore.lookup_page <zanzibar.store.bitmap.BitmapStore.lookup_page>` is asked for the next page of a listing, and the store was rebuilt since the page before. Start the listing again, without a cursor. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`; or, for a {py:class}`~zanzibar.store.bitmap.BitmapStore` on either database, its session cannot get a second database connection to read on. Raised when the store opens. |
 | {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
-| {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again. A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
+| {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again (after a cascade that raised, only roll back). A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
 | {py:exc}`~zanzibar.TablesNotCreated` | a {py:class}`~zanzibar.Store` opens on a database without the `zanzibar_*` tables. Run `SQLModel.metadata.create_all(engine)` after importing the library. See [Database tables](tables.md). |
@@ -483,18 +483,21 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
 
-   An earlier write on this session was cut off part way by ``KeyboardInterrupt``,
-   ``SystemExit``, ``asyncio.CancelledError`` or another exception that is not an
-   ``Exception``, and its transaction is still open. Committing it would store half a write,
+   An earlier write on this session did not finish and its transaction is still open: it was
+   cut off part way by ``KeyboardInterrupt``, ``SystemExit``, ``asyncio.CancelledError`` or
+   another exception that is not an ``Exception``, or it raised part way where running it
+   again would not finish the work (a ``DeltaProcessor`` call, ``advance_index``, or a graph
+   index write refused for size). Committing it would store half a write,
    so ``session.commit()`` and every further write through a ``TupleSource``, a set engine
-   or the graph index classes are refused. Call ``session.rollback()`` and make the write
-   again. A ``Store`` rolls its own interrupted writes back; it raises this only where doing
-   so would drop pending rows of yours, or for a write that was not its own.
+   or the graph index classes are refused. Call ``session.rollback()`` and make the whole write
+   again; a rollback to a savepoint taken before it is enough (for ``add_tuple``, before the
+   first edge of the tuple). A ``Store`` rolls its own interrupted writes back; it raises this
+   only where doing so would drop pending rows of yours, or for a write that was not its own.
 
    .. py:attribute:: write
       :type: str
 
-      The call that was cut off, such as ``'TupleSource.add'``.
+      The call that did not finish, such as ``'TupleSource.add'``.
 
 .. py:exception:: zanzibar.GraphIndexOwnsWrites
 

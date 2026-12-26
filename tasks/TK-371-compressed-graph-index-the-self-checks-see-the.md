@@ -29,3 +29,5 @@ one planted fault per rule, each refused at commit; the number of pairs seen mus
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): From the check of TK-364: a node declared born in two families, or listed as born twice in one call, is still accepted by the pair sets; and the paranoia guard does not see these tables yet. Both belong here.

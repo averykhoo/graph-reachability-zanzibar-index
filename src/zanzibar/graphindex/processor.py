@@ -23,6 +23,7 @@ of derived writes, so a hit means a corrupted store.
 
 from __future__ import annotations
 
+import functools
 from collections import deque
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -33,10 +34,13 @@ from typing import NamedTuple, cast
 from sqlmodel import select
 
 from zanzibar._autoflush import own_autoflush
+from zanzibar._interrupt import refusing_after_a_change
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 from zanzibar.schema.boolean import _tarjan_sccs
 
 from .cascade_mark import clear as _clear_cascade_owed
+from .cascade_mark import keep_bumps as _keep_bumps
+from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
@@ -465,6 +469,18 @@ class _SetContext(_EvalContext):
         return ops.stars() | {(t, target) for t in ops.star_types}
 
 
+def _refused_if_cut(method):
+    """An exception out of ``method`` after it changed something refuses the session's commit
+    until a rollback: running it again would not finish the work (TK-357)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        start = self._changes
+        with refusing_after_a_change(self.session, f'DeltaProcessor.{method.__name__}',
+                                     lambda: self._changes != start):
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class DeltaProcessor:
     """Maintains a ``WildcardIndex``'s derived (``and`` / ``but not``) relations.
 
@@ -496,6 +512,10 @@ class DeltaProcessor:
         # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
         # answer changed there, unioned over the round's bumps of that key.
         self._bumped: dict[Key, Scope] = {}
+        self._changes = 0       # goes up before each write
+        # The write call of the cascade or backfill under way, which checks the dependents
+        # of its own bumps. Bumps made outside it are kept for the transaction.
+        self._covered: Overlay | None = None
         # Last cascade's settle pass, or None if it drained without one (TK73). This is
         # the ONLY way to observe that the fixpoint assertion actually ran and what it
         # concluded: ``reconcile`` is a REPAIRING mutator, so a test that calls it after
@@ -1062,6 +1082,7 @@ class DeltaProcessor:
                 self._stored_cache = None
 
     @own_autoflush(lambda self: self.session)
+    @_refused_if_cut
     def reconcile_subject(self, object_type: str, rel: str, obj_name: str,
                           s: SubjectKey) -> bool:
         """Bring one subject's membership in the derived relation ``(object_type, rel)``
@@ -1075,6 +1096,7 @@ class DeltaProcessor:
         return self._reconcile_subjects(object_type, rel, obj_name, {s})
 
     @own_autoflush(lambda self: self.session)
+    @_refused_if_cut
     def reconcile_subjects(self, object_type: str, rel: str, obj_name: str,
                            subjects: Iterable[SubjectKey]) -> bool:
         """``reconcile_subject`` for a set of subjects of one object, with a number of reads
@@ -1130,6 +1152,7 @@ class DeltaProcessor:
             return m.records_dead_id(persisted_id(obj_node))
 
     @own_autoflush(lambda self: self.session)
+    @_refused_if_cut
     def reconcile(self, object_type: str, rel: str, obj_name: str) -> bool:
         """Recompute the derived relation ``(object_type, rel)`` on ``obj_name`` in
         full. Returns True iff anything changed (False at a fixpoint)."""
@@ -1159,6 +1182,7 @@ class DeltaProcessor:
         # (2) every answer BEFORE the first write: ``ctx`` is a snapshot
         with self._overlay().closed():
             answers = {s: bool(check(ctx, s)) for s in ctx.subjects}
+        self._changes += 1                              # the first write can follow
 
         if new_stars is None:
             stars, seen = old_stars, set(ctx._ids.values())
@@ -1403,11 +1427,12 @@ class DeltaProcessor:
             return                                      # nobody reads this relation
         changed = (neg ^ old.neg) | (upos ^ old.upos)
         names: Scope = None
-        if stars == old.stars:
-            m = self._overlay()
-            if not m.gone(changed):
-                names = {m.names[i][:3] for i in changed}       # type: ignore[index]
+        m = self._overlay()
+        if stars == old.stars and not m.gone(changed):
+            names = {m.names[i][:3] for i in changed}           # type: ignore[index]
         self._schedule(self._bumped, key, names)
+        if m is not self._covered:
+            self._schedule(_keep_bumps(self.session, self.store_id), key, names)
 
     # ------------------------------------------------------------------ #
     # Delta → key mapping (§5.2) + cascade loop (§5.1)
@@ -1601,6 +1626,7 @@ class DeltaProcessor:
             m.reach((persisted_id(nodes[k]) for k in keys if k in nodes), dep_t, predicate)
 
     @own_autoflush(lambda self: self.session)
+    @_refused_if_cut
     def run_cascade(self, txn_start_watermark: int) -> None:
         """The in-transaction cascade: per stratum round, map the frontier's
         deltas (plus pending residue bumps) to keys, reconcile each, advance.
@@ -1643,9 +1669,13 @@ class DeltaProcessor:
             paranoia_level(self.session, self.store_id), PARANOIA_FIXPOINT) else None
         with self.idx._write_call() as m, self._stored_cache_scope():
             m.listen(txn_start_watermark)
+            for key, scope in _kept_bumps(self.session, self.store_id).items():
+                self._schedule(self._bumped, key, scope)
             try:
+                self._covered = m
                 self._run_cascade(m)
             finally:
+                self._covered = None
                 m.deaf()
         self._check_cascade_fixpoint()
         # TK3: the debt is paid only on a NORMAL return -- a cascade (or fixpoint tier)
@@ -1881,6 +1911,7 @@ class DeltaProcessor:
                 return False
             old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
             subjects = self._nodes_by_ids(self._direct_incoming(persisted_id(obj_node)))
+            self._changes += 1                          # the first write can follow
             self._write_derived_people(
                 sorted(subjects.values(), key=lambda n: (n.predicate, n.type, n.name)), key,
                 add=False)
@@ -1918,6 +1949,7 @@ class DeltaProcessor:
         ``_scc_requeue``: a reader missing here is a stale ALLOW."""
         return readers
 
+    @_refused_if_cut
     def _solve_scc(self, sid: int, scheduled) -> None:
         """Bring recursive SCC ``sid`` to its LEAST fixpoint, given that every key whose stored
         tuples or inputs OUTSIDE the SCC changed is in ``scheduled`` (DEC-25).
@@ -2106,6 +2138,7 @@ class DeltaProcessor:
             return m.names_of_shape(object_type, predicate)
 
     @own_autoflush(lambda self: self.session)
+    @_refused_if_cut
     def backfill(self, chunk_size: int = 200) -> None:
         """Bootstrap/repair derived state from existing leaf data: per stratum
         in topo order, reconcile every object with any positive-leaf state. Chunked,
@@ -2118,7 +2151,11 @@ class DeltaProcessor:
         # least fixpoint over every live key of its members. The stratum's plain
         # relations and its SCCs never depend on each other (one stratum, no edge).
         with self.idx._write_call() as m:
-            self._backfill(m, chunk_size)
+            try:
+                self._covered = m       # it reconciles every dependent itself
+                self._backfill(m, chunk_size)
+            finally:
+                self._covered = None
         self._bumped = {}
         _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 
