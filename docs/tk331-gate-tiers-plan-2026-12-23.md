@@ -1,5 +1,7 @@
 # TK-331: where gate time goes, and tiers of gates (plan, 2026-12-23)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-331 closed; below, the plan as it stood
+
 **ACTIVE-PLAN, opened 2026-12-23 (session 2026-12-22a), for `TK-331`. The body is provenance, not a living status.**
 Live state is the task row (`context-engine task show TK-331`). Corrections append **dated at the top**, never edited
 into the body. Freeze when the row closes. Owner word: `DEC-41` ("changing up the gates or running it less often or
