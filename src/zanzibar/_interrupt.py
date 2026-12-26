@@ -1,4 +1,4 @@
-"""An interrupted write is never committed half done.
+"""A write that did not finish is never committed half done.
 
 An interrupt is an exception that is not an ``Exception``: ``KeyboardInterrupt``,
 ``SystemExit``, ``asyncio.CancelledError``, or what a signal handler raises. It can land
@@ -11,6 +11,17 @@ session's commit with ``InterruptedWrite``. So nothing has to run at the moment 
 interrupt for the half write to be safe: a second interrupt inside the cleanup changes nothing.
 A mark dies with its transaction (rollback or close), and one made inside a savepoint with that
 savepoint's rollback. The cost is a few dict operations per call. No SQL, ever.
+
+An ordinary ``Exception`` is the other case. Out of most caller-owned calls it leaves no mark:
+a caller may go on after a refusal, and must roll back after any other error, as always. A
+refused edge of a raw graph index write stores no edge, but can leave the node rows it made
+for it. Two
+calls can raise one with work half done that running them again does not finish:
+``DeltaProcessor`` (the residue bumps live only in memory) and ``advance_index`` (rows applied,
+cursor not moved). Both run under ``refusing_after_a_change``: once something was changed, the
+same refusal stands until a rollback. So it does after ``WildcardIndex.add_tuple`` refuses an
+edge on size (``IndexResourceLimit``): the edge can be one of several that one tuple stands
+for, and the others are already staged (TK-357).
 
 Two kinds of caller:
 
@@ -29,18 +40,19 @@ session joined to a transaction begun outside it, roll THAT back after an interr
 interrupt inside the caller's OWN ``session.commit()`` can come after the database committed
 and before SQLAlchemy noted it; ``session.rollback()`` then reports a rollback that did not
 happen, and the memory of a ``SetEngine`` follows it: rebuild it (a ``TupleSource`` reads the
-write back from the log at its next write or tokened read). An ordinary ``Exception`` out of a
-caller-owned call leaves no mark: a refusal staged nothing, and after any other error the
-caller must roll back, as always. A SECOND interrupt, while the first one unwinds, can also
+write back from the log at its next write or tokened read). A SECOND interrupt, while the first
+one unwinds, can also
 skip the ``finally`` that closes a per-batch cache of the graph index classes: a ``Store``
 resets them, someone who drives those classes by hand must make new ones.
 """
 # TK-347; census and decision: docs/tk347-interrupted-write-2026-12-23.md.
+# TK-357 (ordinary exceptions): docs/tk357-cut-cascade-2026-12-26.md.
 from __future__ import annotations
 
 import gc
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import event
@@ -186,6 +198,26 @@ def poison(session: Session, name: str) -> None:
         mark = Mark(name, False, session)
         _put(session, mark)
     mark.broken = True
+
+
+def poison_unless_owned(session: Session, name: str) -> None:
+    """``poison``, except in a transaction we own: its owner rolls it back."""
+    mark = standing(session)
+    if mark is None or not mark.owned:
+        poison(session, name)
+
+
+@contextmanager
+def refusing_after_a_change(session: Session, name: str,
+                            changed: Callable[[], bool]) -> Iterator[None]:
+    """``poison_unless_owned`` if the block raises and ``changed()`` says work was staged or
+    memory dropped."""
+    try:
+        yield
+    except BaseException:
+        if changed():
+            poison_unless_owned(session, name)
+        raise
 
 
 def run_owned(session: Session, name: str, fn: Callable[..., Any], args: tuple, kwargs: dict,

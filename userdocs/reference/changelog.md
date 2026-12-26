@@ -11,6 +11,12 @@ Read it before you upgrade: any 0.x release may change the API, including a patc
 For some stores, installing it is not enough. All three were confirmed in every
 release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as affected.
 
+It also fixes a fourth such bug that only code driving the graph index by hand can meet, not a
+`Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
+a revoked user allowed; `advance_index` called again after it raised could too. Now the commit
+raises {py:exc}`zanzibar.InterruptedWrite` until `session.rollback()`. If you committed after such
+an error, rebuild the index.
+
 (upgrade-0-1-4)=
 ### Do you have something to repair?
 
