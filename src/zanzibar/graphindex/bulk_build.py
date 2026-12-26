@@ -18,8 +18,10 @@ ends, however it ends.
 **Node ids** are chosen here, since the pairs need them, but they come from the table's own
 counter (``core.py::reserve_node_ids``), so an id is never given to a second name.
 
-**``PairRows`` is the only writer of pairs.** It takes what the builder said, a batch of objects
-at a time. Another form of the closure is another class with the same method.
+**Two writers of pairs.** Each takes what the builder said, a batch of objects at a time, and
+``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge`` and is the default.
+``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), which nothing
+reads yet; only ``bulk_build(pair_sets=True)`` chooses it, and it writes no edge row.
 
 Everything happens in the caller's transaction, and nothing is committed here.
 """
@@ -28,10 +30,12 @@ Everything happens in the caller's transaction, and nothing is committed here.
 
 from __future__ import annotations
 
+import itertools
 import json
 import pickle
 import tempfile
 from array import array
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
 
 from sqlmodel import Session, select
@@ -41,10 +45,11 @@ from zanzibar.schema import RuleSet
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import SetOps
 
+from . import pairsets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, reserve_node_ids
-from .invariants import note_bulk_load
-from .models import Edge, Node, Residue, ResidueRef
+from .invariants import InvariantViolation, note_bulk_load
+from .models import Edge, Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue, ResidueRef
 from .outbox import write_snapshot_marker
 
 if TYPE_CHECKING:
@@ -57,6 +62,15 @@ _BATCH_PAIRS = 50_000
 _BATCH_OBJECTS = 2_000
 #: What may wait in memory before the file goes to disk.
 _WAIT_IN_MEMORY = 16 << 20
+#: ``PairSetRows``: rows of one table, and bytes of their bodies, that wait to be written; the
+#: audiences and encoded rows it remembers; the audiences of one chunk before they are folded.
+_SET_ROWS = 20_000
+_SET_BYTES = 8 << 20
+_AUDIENCES = 4096
+_AUDIENCE_BYTES = 32 << 20
+#: A build of this many nodes starts its ids where a row of ``reach_in`` starts, so that the
+#: nodes numbered first (people among them) are not cut over two rows of every object.
+_ALIGN_FROM = 1 << 16
 
 #: ``(node, planes, direct counts, or None for a boolean relation)``, as ``Sink.pairs`` is told
 PairsOfNode = tuple[int, Planes, dict[int, int] | None]
@@ -98,8 +112,10 @@ class _WaitingClosure:
 
     def __init__(self) -> None:
         self.of_nodes, self.residues = _Waiting(), _Waiting()
+        self.order = array('I')     # the nodes of ``of_nodes``, as they wait
 
     def pairs(self, node: int, planes: Planes, direct: dict[int, int] | None) -> None:
+        self.order.append(node)
         self.of_nodes.add((node, planes, direct), len(planes[0]))
 
     def residue(self, node: int, relation: str, stars: list[tuple[str, str]], neg: IdSet,
@@ -109,6 +125,7 @@ class _WaitingClosure:
     def restart(self) -> None:
         self.of_nodes.clear()
         self.residues.clear()
+        del self.order[:]
 
     def close(self) -> None:
         self.of_nodes.file.close()
@@ -129,6 +146,9 @@ class PairRows:
         """Append the pairs of these nodes; how many there were."""
         return load_rows(self.session, cast(Any, Edge).__table__, self.COLUMNS, self._rows(batch))
 
+    def finish(self) -> None:
+        """Nothing waits: ``write`` writes all of its batch."""
+
     def _rows(self, batch: Iterable[PairsOfNode]) -> Iterator[tuple]:
         store_id, ids = self.store_id, self.ids
         for node, planes, direct in batch:
@@ -148,6 +168,215 @@ class PairRows:
                     yield store_id, ids[s], object_id, direct.get(s, 0), n, False
 
 
+class _Rows:
+    """Rows of one table that wait to be written together."""
+
+    def __init__(self, session: Session, model: Any, columns: tuple[str, ...]):
+        self.session, self.table, self.columns = session, model.__table__, columns
+        self.rows: list[tuple] = []
+        self.bytes = 0
+
+    def add(self, row: tuple, size: int = 0) -> None:
+        self.rows.append(row)
+        self.bytes += size
+        if len(self.rows) >= _SET_ROWS or self.bytes >= _SET_BYTES:
+            self.send()
+
+    def send(self) -> None:
+        load_rows(self.session, self.table, self.columns, self.rows)
+        self.rows, self.bytes = [], 0
+
+
+class _Audience:
+    """One set of subjects, as ids, with what was worked out about it."""
+
+    __slots__ = ('ids', 'bodies')
+
+    def __init__(self, ids: pairsets.BitMap):
+        self.ids = ids
+        self.bodies: list[tuple[int, bytes]] | None = None     # its ``reach_in`` rows, all direct
+
+
+class PairSetRows:
+    """Writes pairs as the sets of ``pairsets.py``, into its four tables.
+
+    ``reach_in`` is one row or a few for each object, written from the builder's sets.
+    ``reach_out`` turns the pairs round, and needs no sort: the caller gives the nodes rising
+    ids in the order ``write`` hears of them, so the objects of one chunk come together and the
+    chunk is written when the next begins. One chunk of 4,096 objects is open at a time, and
+    one block of ``reach_where``. An id out of that order raises.
+
+    ``families``: ``{(chunk, type, predicate): bits}`` of the concrete nodes written."""
+
+    def __init__(self, session: Session, store_id: str, ids: array,
+                 families: dict[tuple[int, str, str], int]):
+        self.store_id, self.ids, self.families = store_id, ids, families
+        self.layout = pairsets.LAYOUT
+        self.in_rows = _Rows(session, ReachIn, ('object_id', 'chunk', 'body'))
+        self.out_rows = _Rows(session, ReachOut, ('subject_id', 'chunk', 'body'))
+        self.where_rows = _Rows(session, ReachWhere,
+                                ('subject_id', 'type', 'predicate', 'block', 'chunks'))
+        self.family_rows = _Rows(session, ReachFamily,
+                                 ('store_id', 'chunk', 'type', 'predicate', 'body'))
+        # what ``reach_where`` lists, by chunk
+        self.listed: dict[int, list[tuple[tuple[str, str], int]]] = defaultdict(list)
+        for (chunk, type_, predicate), bits in families.items():
+            if not pairsets._is_leaf(predicate):
+                self.listed[chunk].append(((type_, predicate), bits))
+        self.known: dict[bytes, _Audience] = {}
+        self.known_bytes = 0
+        self.chunk = -1                                     # the open chunk of object ids
+        self.open: dict[bytes, list] = {}                   # audience -> [ids, object bits]
+        self.open_bytes = 0
+        self.reached: dict[int, int] = defaultdict(int)     # subject -> object bits, folded
+        self.block = -1
+        self.where: dict[tuple[int, str, str], int] = defaultdict(int)
+
+    def write(self, batch: Iterable[PairsOfNode]) -> None:
+        for node, planes, direct in batch:
+            self._object(self.ids[node], planes, direct)
+
+    def finish(self) -> None:
+        """Write what is still open, and the families."""
+        self._close_chunk()
+        self._close_block()
+        for (chunk, type_, predicate), bits in sorted(self.families.items()):
+            self.family_rows.add((self.store_id, chunk, type_, predicate,
+                                  pairsets.encode_bits(bits, self.layout)))
+        for rows in (self.in_rows, self.out_rows, self.where_rows, self.family_rows):
+            rows.send()
+
+    def _ids_of(self, nodes: Iterable[int]) -> pairsets.BitMap:
+        return pairsets.BitMap(map(self.ids.__getitem__, nodes))
+
+    def _object(self, object_id: int, planes: Planes, direct: dict[int, int] | None) -> None:
+        nodes = pairsets.BitMap(everybody(planes))
+        key = nodes.serialize()
+        audience = self.known.get(key)
+        if audience is None:
+            if len(self.known) >= _AUDIENCES or self.known_bytes >= _AUDIENCE_BYTES:
+                self.known.clear()
+                self.known_bytes = 0
+            audience = self.known[key] = _Audience(self._ids_of(nodes))
+            self.known_bytes += 2 * len(key)
+        self._add_in(object_id, audience, nodes, planes, direct)
+        self._add_out(object_id, key, audience.ids)
+
+    def _add_in(self, object_id: int, audience: _Audience, nodes: pairsets.BitMap,
+                planes: Planes, direct: dict[int, int] | None) -> None:
+        # ``direct`` None: a boolean relation, whose every pair is one direct edge and one path.
+        all_direct = direct is None or (len(direct) == len(nodes)
+                                        and max(direct.values()) == 1)
+        if all_direct and len(planes) == 1:
+            if audience.bodies is None:
+                audience.bodies = [(c, pairsets.encode_in(pairsets.InRow(m, m.copy())))
+                                   for c, m in self._cut(audience.ids)]
+                self.known_bytes += sum(len(b) for _, b in audience.bodies)
+            for chunk, body in audience.bodies:
+                self.in_rows.add((object_id, chunk, body), len(body))
+            return
+        linked = audience.ids
+        directs: list = []
+        if direct is not None and not all_direct:
+            if len(direct) != len(nodes):
+                linked = self._ids_of(direct)
+            over = [(s, n - 1) for s, n in direct.items() if n > 1]
+            for i in range(max((n for _, n in over), default=0).bit_length()):
+                directs.append(self._ids_of(s for s, n in over if n >> i & 1))
+        # The builder's planes hold the count, the row's (count - 1): take one off every member.
+        paths: list = []
+        if len(planes) > 1:
+            borrow = nodes
+            for plane in planes:
+                plane = pairsets.BitMap(plane)
+                paths.append(self._ids_of(plane ^ borrow))
+                borrow = borrow - plane
+        for chunk, members in self._cut(audience.ids):
+            base = chunk << self.layout.in_bits
+            span = (base, base + (1 << self.layout.in_bits))
+            here = [_within(p, span) for p in paths]
+            there = [_within(q, span) for q in directs]
+            while here and not here[-1]:
+                here.pop()
+            while there and not there[-1]:
+                there.pop()
+            body = pairsets.encode_in(pairsets.InRow(members, _within(linked, span), here, there))
+            self.in_rows.add((object_id, chunk, body), len(body))
+
+    def _cut(self, ids: pairsets.BitMap) -> Iterator[tuple[int, pairsets.BitMap]]:
+        """``(chunk of subject ids, the offsets in it)`` of a set that is not empty."""
+        bits = self.layout.in_bits
+        chunk, last = ids.min() >> bits, ids.max() >> bits
+        if chunk == last:
+            yield chunk, ids.shift(-(chunk << bits)) if chunk else ids
+            return
+        while True:
+            base = chunk << bits
+            yield chunk, _within(ids, (base, base + (1 << bits)))
+            if chunk == last:
+                return
+            chunk = ids[ids.rank(base + (1 << bits) - 1)] >> bits      # the next that has any
+
+    def _add_out(self, object_id: int, key: bytes, subjects: pairsets.BitMap) -> None:
+        chunk, bit = object_id >> self.layout.out_bits, object_id & (1 << self.layout.out_bits) - 1
+        if chunk != self.chunk:
+            if chunk < self.chunk:
+                raise InvariantViolation(f'bulk_build: object {object_id} came after its chunk '
+                                         f'was written')
+            self._close_chunk()
+            self.chunk = chunk
+        held = self.open.get(key)
+        if held is None:
+            if self.open_bytes >= _AUDIENCE_BYTES:
+                self._fold()
+            self.open[key] = [subjects, 1 << bit]
+            self.open_bytes += 2 * len(key)
+        else:
+            held[1] |= 1 << bit
+
+    def _fold(self) -> None:
+        """Turn the open audiences round, into the objects of each subject."""
+        reached = self.reached
+        for subjects, objects in self.open.values():
+            for s in subjects:
+                reached[s] |= objects
+        self.open.clear()
+        self.open_bytes = 0
+
+    def _close_chunk(self) -> None:
+        self._fold()
+        if not self.reached:
+            return
+        block, i = divmod(self.chunk, self.layout.where_chunks)
+        if block != self.block:
+            self._close_block()
+            self.block = block
+        listed, here = self.listed.get(self.chunk, []), 1 << i
+        # Many subjects reach the same objects of a chunk: each such set is encoded once.
+        seen: dict[int, tuple[bytes, list[tuple[str, str]]]] = {}
+        for s in sorted(self.reached):
+            objects = self.reached[s]
+            got = seen.get(objects)
+            if got is None:
+                got = seen[objects] = (pairsets.encode_bits(objects, self.layout),
+                                       [family for family, bits in listed if bits & objects])
+            body, families = got
+            self.out_rows.add((s, self.chunk, body), len(body))
+            for type_, predicate in families:
+                self.where[s, type_, predicate] |= here
+        self.reached.clear()
+
+    def _close_block(self) -> None:
+        for (s, type_, predicate), chunks in sorted(self.where.items()):
+            self.where_rows.add((s, type_, predicate, self.block, chunks))
+        self.where.clear()
+
+
+def _within(ids: pairsets.BitMap, span: tuple[int, int]) -> pairsets.BitMap:
+    """The members of ``ids`` in ``range(*span)``, as offsets from its start."""
+    return (ids & pairsets.BitMap(range(*span))).shift(-span[0])
+
+
 def _facts(session: Session, source_store_id: str) -> Iterable[Fact]:
     """The stored tuples in id order, a few at a time, without ORM objects."""
     return cast(Iterable[Fact], session.exec(
@@ -160,17 +389,32 @@ def _facts(session: Session, source_store_id: str) -> Iterable[Fact]:
         .execution_options(yield_per=_READ_ROWS)))
 
 
-def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder) -> array:
-    """Write every node; the id of each of the builder's node numbers (0: no such node)."""
-    runs = reserve_node_ids(session, len(builder.exists))
-    fresh = (i for first, last in runs for i in range(first, last + 1))
+def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder,
+                 told: array | None = None,
+                 families: dict[tuple[int, str, str], int] | None = None) -> array:
+    """Write every node; the id of each of the builder's node numbers (0: no such node).
+
+    ``told`` and ``families`` are for ``PairSetRows``. ``told``: the nodes that have pairs, in
+    the order they wait; they take the highest ids, rising in that order, after all the others.
+    ``families`` is filled with the concrete ids written."""
+    count, layout = len(builder.exists), pairsets.LAYOUT
+    align = 1 << layout.in_bits if told is not None and count >= _ALIGN_FROM else 1
+    runs = reserve_node_ids(session, count + align - 1)
+    reserved = (i for first, last in runs for i in range(first, last + 1))
+    fresh = itertools.dropwhile(lambda i: i % align, reserved)
     # As narrow as the ids allow: this is one entry per node.
     wide = bool(runs) and runs[-1][1] > 2 ** 31 - 1
     ids = array('q' if wide else 'i', bytes((8 if wide else 4) * builder.n_numbers))
+    order: Iterable[int] | None = None
+    if told is not None:
+        # Those without pairs are only subjects: in number order, which keeps a family together.
+        order = itertools.chain(sorted(builder.exists - builder.new(told)), told)
 
     def rows() -> Iterator[tuple]:
-        for node, pred, type_, name, wildcard, implicit, references in builder.nodes():
+        for node, pred, type_, name, wildcard, implicit, references in builder.nodes(order):
             ids[node] = i = next(fresh)
+            if families is not None and not wildcard:
+                families[i >> layout.out_bits, type_, pred] |= 1 << (i & (1 << layout.out_bits) - 1)
             yield i, store_id, pred, type_, name, wildcard, implicit, references
 
     load_rows(session, cast(Any, Node).__table__,
@@ -202,10 +446,12 @@ def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiti
 @own_autoflush()
 def bulk_build(session: Session, source_store_id: str, index_store_id: str,
                ruleset: RuleSet, schema_info: 'SchemaInfo', *,
-               ops: SetOps | None = None) -> None:
+               ops: SetOps | None = None, pair_sets: bool = False) -> None:
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
-    with (default: ``pyroaring``'s where it is installed, builtin ones otherwise)."""
+    with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
+    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows; nothing reads
+    such a build yet, and the self-checks of a commit are not told of it."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
@@ -214,12 +460,19 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     waiting = _WaitingClosure()
     try:
         builder.run(waiting)
-        ids = _write_nodes(session, index_store_id, builder)
+        families: dict[tuple[int, str, str], int] = defaultdict(int)
+        ids = _write_nodes(session, index_store_id, builder,
+                           *((waiting.order, families) if pair_sets else ()))
         del builder
         _write_residues(session, index_store_id, ids, waiting.residues)
-        writer = PairRows(session, index_store_id, ids)
+        writer = (PairSetRows(session, index_store_id, ids, families) if pair_sets
+                  else PairRows(session, index_store_id, ids))
         for batch in waiting.of_nodes.batches():
             writer.write(cast(list[PairsOfNode], batch))
+        writer.finish()
     finally:
         waiting.close()
-    note_bulk_load(session, index_store_id)
+    # The self-checks count a node's references over edge rows: a build without them has none
+    # to check until they read the new tables (G8 of docs/tk334-breakdown-2026-12-26.md).
+    if not pair_sets:
+        note_bulk_load(session, index_store_id)
