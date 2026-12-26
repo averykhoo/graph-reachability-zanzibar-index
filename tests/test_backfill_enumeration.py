@@ -122,6 +122,7 @@ from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
+from tests.cascade_world import object_by_object
 from tests.wildcard_helpers import make_wildcard_index
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 
@@ -182,7 +183,7 @@ def _live_arm():
     returned True (since TK-349 a dependent key usually takes the entry for named subjects)."""
     rs = parse_openfga_schema(_SCHEMA, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
-    proc = DeltaProcessor(widx, rs.compiled)
+    proc = object_by_object(DeltaProcessor(widx, rs.compiled))     # it says what changed
 
     changed = set()
 

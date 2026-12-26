@@ -61,7 +61,7 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import col, func, select
 
-from tests.cascade_world import World, bare, engine_for
+from tests.cascade_world import World, bare, engine_for, object_by_object
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
                                            sees_f)
@@ -535,6 +535,8 @@ def test_the_statements_do_not_grow_with_the_people(tmp_path):
         for n in (10, 30):
             w = World(engine, SCHEMA, store_id=f'{processor.__name__}{n}', paranoia='off',
                       processor=processor)
+            if processor is OneEdge:
+                object_by_object(w.proc)    # a block has read the pairs of every edge already
             with closing(w):
                 w.run(*adds(*sees_f(*(f'p{i}' for i in range(n)))))
                 for way in (adds, removes):

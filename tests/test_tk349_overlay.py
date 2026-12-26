@@ -53,7 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests import cascade_world as cw
-from tests.cascade_world import World, bare
+from tests.cascade_world import World, bare, object_by_object
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
@@ -384,7 +384,19 @@ def _declaring(change):
                 change(inner)
                 return real(self, group, **kw)
         mp.setattr(processor.DeltaProcessor, '_declare', declare)
+        _one_object_at_a_time(mp)
     return patch
+
+
+def _one_object_at_a_time(mp):
+    """The declarations weakened here are those of one object; the blocks of a cascade read
+    for themselves (``test_tk349_blocks.py``)."""
+    real = processor.DeltaProcessor.__init__
+
+    def init(self, *args, **kw):
+        real(self, *args, **kw)
+        object_by_object(self)
+    mp.setattr(processor.DeltaProcessor, '__init__', init)
 
 
 def _own_node_only(mp):

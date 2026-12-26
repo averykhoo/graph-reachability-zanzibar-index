@@ -15,6 +15,14 @@ from zanzibar.graphindex.processor import DeltaProcessor, SubjectKey, _EvalConte
 
 
 class OneAtATime(DeltaProcessor):
+    def _evaluate_stratum(self, scopes):
+        """No blocks either: one key at a time."""
+        for (object_type, rel, obj_name), subjects in scopes.items():
+            if subjects is None:
+                self.reconcile(object_type, rel, obj_name)
+            else:
+                self.reconcile_subjects(object_type, rel, obj_name, subjects)
+
     def _reconcile_subjects(self, object_type, rel, obj_name, subjects):
         return any([self._reconcile_subject(object_type, rel, obj_name, s)
                     for s in sorted(subjects)])

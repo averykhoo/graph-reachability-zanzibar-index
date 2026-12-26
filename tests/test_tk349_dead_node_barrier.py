@@ -22,7 +22,7 @@ world commits, "no raise", because the extra round repairs what the settle pass 
 
 import pytest
 
-from tests.cascade_world import World, bare, engine_for
+from tests.cascade_world import World, bare, engine_for, object_by_object
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.processor import DeltaProcessor
 
@@ -71,6 +71,7 @@ def test_a_new_person_does_not_inherit_the_dead_exclusion(tmp_path):
 
 def test_without_the_barrier_the_write_is_refused(tmp_path, monkeypatch):
     w, batch = _world(tmp_path)
+    object_by_object(w.proc)    # a block reads both keys before either is written
     monkeypatch.setattr(DeltaProcessor, '_residue_records_dead_id', lambda self, *key: False)
     with pytest.raises(InvariantViolation, match=r"CHANGED derived state at \[\('doc', 'zz', 'd'\)\]"):
         w.run(*batch)

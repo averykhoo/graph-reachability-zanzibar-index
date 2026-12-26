@@ -133,6 +133,22 @@ def record_scopes(proc):
     return seen
 
 
+def object_by_object(proc):
+    """Make the cascades of ``proc`` bring keys up to date one at a time, through
+    ``reconcile`` / ``reconcile_subjects`` as they are on ``proc`` at the time of the call,
+    instead of as blocks (``graphindex/blocks.py``). For tests that watch or weaken the
+    evaluation of one object, which the recursive component, the settle pass, the backfill
+    and the audit still use."""
+    def one_at_a_time(scopes):
+        for (object_type, rel, obj_name), subjects in scopes.items():
+            if subjects is None:
+                proc.reconcile(object_type, rel, obj_name)
+            else:
+                proc.reconcile_subjects(object_type, rel, obj_name, subjects)
+    proc._evaluate_stratum = one_at_a_time
+    return proc
+
+
 def whole_object(proc):
     """Make ``proc`` the reference cascade: every scope that crosses to a dependent key is
     EVERYONE, as before TK-349."""

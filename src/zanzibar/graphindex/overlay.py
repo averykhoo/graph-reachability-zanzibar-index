@@ -423,6 +423,40 @@ class Overlay:
                     if q is not None and q.n > 0:
                         yield o, s, q.d
 
+    # -- sets over rows that were read, for the evaluation of blocks (``blocks.py``) --
+
+    def require(self, subjects: set[int], objects: Iterable[int]) -> None:
+        """Every pair of ``subjects`` x ``objects`` was read, so that one which is not here
+        does not exist; otherwise ``UndeclaredRead``. ``from_among`` and ``to_among`` rest on it."""
+        open_s = subjects - self.full_s
+        for o in objects:
+            if o in self.full_o:
+                continue
+            rest = open_s
+            for asked in self.asked.get(o, ()):
+                rest = rest.difference(asked)
+            if rest:
+                raise UndeclaredRead(f'who reaches node {o} was never read for {sorted(rest)[:5]}')
+
+    def from_among(self, o: int, subjects: set[int], *, direct: bool = False) -> set[int]:
+        """Those of ``subjects`` with a path (``direct``: an edge) to ``o``. After ``require``."""
+        of_o = self.by_o.get(o)
+        if not of_o:
+            return set()
+        hit = of_o.keys() & subjects
+        return ({s for s in hit if of_o[s].d > 0} if direct
+                else {s for s in hit if of_o[s].n > 0})
+
+    def to_among(self, s: int, objects: Iterable[int], *, direct: bool = False) -> set[int]:
+        """Those of ``objects`` that ``s`` has a path (``direct``: an edge) to. After
+        ``require``."""
+        of_s = self.by_s.get(s)
+        if not of_s:
+            return set()
+        hit = of_s.keys() & objects
+        return ({o for o in hit if of_s[o].d > 0} if direct
+                else {o for o in hit if of_s[o].n > 0})
+
     def direct_degrees(self, node_id: int) -> dict[int, int]:
         """How many direct edges join this node and each other one."""
         if node_id in self.full_s and node_id in self.full_o:

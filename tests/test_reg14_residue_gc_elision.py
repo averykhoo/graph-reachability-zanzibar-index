@@ -33,6 +33,7 @@ import json
 import pytest
 from sqlmodel import select
 
+from tests.cascade_world import object_by_object
 from zanzibar.graphindex.invariants import check_invariants
 from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_watermark
@@ -247,6 +248,9 @@ def test_reg14_the_barrier_alone_stops_the_escalation(monkeypatch, barrier):
     if not barrier:
         monkeypatch.setattr(DeltaProcessor, '_residue_records_dead_id', lambda self, *key: False)
     g = _Harness(REG14_SCHEMA, paranoia=False)
+    # the barrier is needed where one key is written before the next is read; a block reads
+    # both first, and collects nodes after all of it (``test_tk349_blocks.py`` has a piece a key)
+    object_by_object(g.proc)
     try:
         for raw in REG14_SETUP:
             g.apply(raw, 'add')

@@ -36,6 +36,7 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 from zanzibar.schema.boolean import _tarjan_sccs
 
+from . import blocks
 from .cascade_mark import clear as _clear_cascade_owed
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
@@ -717,17 +718,16 @@ class DeltaProcessor:
             m.read_direct(ids)
             m.load_nodes(p.s for i in ids for p in m.direct(i))
 
-    def _declare_pieces(self, keys: list[Key], scopes: Mapping[Key, Scope]) -> Iterator[Key]:
-        """``keys`` in their order, each after what its evaluation reads was read: together for
-        as many keys as fit the bound."""
-        m, at, size = self._overlay(), 0, len(keys)
-        while at < len(keys):
-            m.breathe()
-            while not self._declare({k: scopes[k] for k in keys[at:at + size]},
-                                    whole=size == 1):
-                size = max(1, size // 2)
-            yield from keys[at:at + size]
-            at += size
+    def _evaluate_stratum(self, scopes: Mapping[Key, Scope]) -> None:
+        """Bring the keys of ONE stratum of a cascade round up to date, as blocks
+        (``blocks.py``). A named method: the test twin replaces it with one
+        ``reconcile_subjects`` / ``reconcile`` a key."""
+        blocks.evaluate(self, self._overlay(), scopes)
+
+    def _decide_piece(self, piece: blocks._Piece) -> list[blocks._Change]:
+        """Every change of one piece of blocks, decided and not yet written. A named method:
+        tests and ``benchmarks/tk345_closure_blobs.py`` count whom it evaluates."""
+        return piece.decide()
 
     # ------------------------------------------------------------------ #
     # Enumerations (all data-bounded: stored edges / nodes / residues only)
@@ -1736,13 +1736,7 @@ class DeltaProcessor:
                 for _, group in groupby(sorted(keys, key=lambda k: (stratum_of(k), k)),
                                         key=stratum_of):
                     # keys of one stratum do not read each other's answers
-                    for key in self._declare_pieces(list(group), keys):
-                        object_type, rel, obj_name = key
-                        subjects = keys[key]
-                        if subjects is None:
-                            self.reconcile(object_type, rel, obj_name)
-                        else:
-                            self.reconcile_subjects(object_type, rel, obj_name, subjects)
+                    self._evaluate_stratum({key: keys[key] for key in group})
 
             if not parked:
                 break

@@ -32,7 +32,7 @@ from functools import partial
 import pytest
 from sqlalchemy import event
 
-from tests.cascade_world import World, bare, engine_for, record_scopes
+from tests.cascade_world import World, bare, engine_for, object_by_object, record_scopes
 from tests.one_at_a_time import OneAtATime
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (CASES, E_IN_F, ELSEWHERE, GRANT, GRID, IN_F,
@@ -44,19 +44,25 @@ from zanzibar.graphindex.processor import DeltaProcessor, _EvalContext, _SetCont
 from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
 
 
-def _flags(proc):
-    """The ``(key, changed)`` of every reconcile call the cascades of ``proc`` make."""
+def _dispatched(proc):
+    """``(key, scope)`` of everything the cascades of ``proc`` hand to evaluation from now on,
+    and the call that stops recording."""
     out = []
+    real = proc._evaluate_stratum
 
-    def recording(real):
-        def call(object_type, rel, obj_name, *subjects):
-            changed = real(object_type, rel, obj_name, *subjects)
-            out.append(((object_type, rel, obj_name), len(subjects), changed))
-            return changed
-        return call
-    proc.reconcile = recording(proc.reconcile)
-    proc.reconcile_subjects = recording(proc.reconcile_subjects)
-    return out
+    def recording(scopes):
+        out.extend((key, scope if scope is None else frozenset(scope))
+                   for key, scope in scopes.items())
+        return real(scopes)
+    was = proc.__dict__.get('_evaluate_stratum')
+    proc._evaluate_stratum = recording
+
+    def stop():
+        if was is None:
+            del proc._evaluate_stratum
+        else:
+            proc._evaluate_stratum = was
+    return out, stop
 
 
 def _live_keys(proc):
@@ -131,7 +137,7 @@ def _step(new, old, ops, grid):
     """Run one batch through both worlds; what differs, or None, and the verdict."""
     verdicts, sent, flags = [], [], []
     for w in (new, old):
-        seen = _flags(w.proc)
+        seen, stop = _dispatched(w.proc)
         last = outbox_watermark(w.session, w.store_id)
         try:
             w.run(*ops)
@@ -139,7 +145,7 @@ def _step(new, old, ops, grid):
         except AdmissionRejected:
             verdicts.append('refused')
         finally:
-            del w.proc.reconcile, w.proc.reconcile_subjects
+            stop()
         sent.append(w.outbox(last))
         flags.append(seen)
     if verdicts[0] != verdicts[1]:
@@ -150,7 +156,7 @@ def _step(new, old, ops, grid):
     if new.rows() != old.rows():
         return 'rows differ', None
     if flags[0] != flags[1]:
-        return f'changed flags differ: {[x for x in zip(*flags, strict=False) if x[0] != x[1]][:1]}', None
+        return f'keys or scopes differ: {[x for x in zip(*flags, strict=False) if x[0] != x[1]][:1]}', None
     if sent[0] != sent[1]:
         return f'outbox rows differ: {sent[0] - sent[1]} / {sent[1] - sent[0]}', None
     differs = _set_differs(new, sorted({q[:3] for q in grid}))
@@ -389,6 +395,7 @@ def test_each_weakened_set_is_seen(tmp_path, monkeypatch, name):
     new, old = _twins(engine_for(tmp_path), schema)
     with closing(new), closing(old):
         assert _step(new, old, adds(*before), grid) == (None, 'ok')
+        object_by_object(new.proc)          # what is weakened here evaluates one object
         SABOTAGES[name](new.proc, monkeypatch)
         assert _step(new, old, batch, grid)[0] == verdict
 

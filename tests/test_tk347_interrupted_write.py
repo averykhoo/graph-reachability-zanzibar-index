@@ -586,16 +586,16 @@ def test_every_line_of_a_write(world, write, files):
 def test_a_real_ctrl_c(world, monkeypatch):
     """A real SIGINT with Python's own handler, sent from inside the cascade: no timer."""
     world.open('block')
-    real = DeltaProcessor.reconcile_subjects
+    real = DeltaProcessor._evaluate_stratum
     old = signal.signal(signal.SIGINT, signal.default_int_handler)
 
-    def reconcile_subjects(self, *args):
+    def evaluate_stratum(self, *args):
         result = real(self, *args)
         signal.raise_signal(signal.SIGINT)
         return result
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(DeltaProcessor, 'reconcile_subjects', reconcile_subjects)
+            patch.setattr(DeltaProcessor, '_evaluate_stratum', evaluate_stratum)
             with pytest.raises(KeyboardInterrupt):
                 world.write()
     finally:

@@ -70,6 +70,7 @@ from zanzibar.graphindex.invariants import (InvariantViolation, PARANOIA_ENV_VAR
                                  install_paranoia, paranoia_at_least)
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import outbox_watermark
+from tests.cascade_world import object_by_object
 from tests.oracle import Oracle, OracleTuple
 from tests.test_cascade_quiesce_gc import (LEFTOVER_KEY as GC_LEFTOVER_KEY,
                                            SCHEMA as GC_SCHEMA, WITNESS as GC_WITNESS)
@@ -132,7 +133,7 @@ class Arm:
                          level=level)
         for raw, op in SETUP:
             assert self.graph.apply(raw, op), f'setup write rejected: {raw}'
-        self.proc = self.graph.proc
+        self.proc = object_by_object(self.graph.proc)
         self.skipped = 0
         self.dispatched = []
         #: Whether the cascade's own node-resolution cache was still installed when the
@@ -295,7 +296,7 @@ def test_the_suppressed_reconcile_makes_the_store_oracle_wrong():
                          level=PARANOIA_FULL)          # tier OFF
         for raw, op in SETUP:
             assert graph.apply(raw, op)
-        proc, state = graph.proc, {'skipped': 0, 'armed': False}
+        proc, state = object_by_object(graph.proc), {'skipped': 0, 'armed': False}
         o_rec, o_recs = proc.reconcile, proc.reconcile_subjects
 
         def hit(key):

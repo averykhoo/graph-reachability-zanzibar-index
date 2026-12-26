@@ -50,15 +50,24 @@ def count(world, *ops):
         n['people'] += len(ctx.subjects)
         return record(key, ctx, stars)
 
+    decide = proc._decide_piece
+
+    def decided(piece):                 # the same count for a block: every subject on every object
+        for g in piece.groups:
+            subjects = len(g.people) + len(g.usersets) if g.names is None else len(g.names)
+            n['people'] += subjects * len(g.objects)
+        return decide(piece)
+
     def seen(_conn, _cur, _sql, _params, _ctx, many):
         n['sql'] += 1
     proc._record_answers = evaluated
+    proc._decide_piece = decided
     event.listen(world.engine, 'before_cursor_execute', seen)
     try:
         world.run(*ops)
     finally:
         event.remove(world.engine, 'before_cursor_execute', seen)
-        del proc._record_answers
+        del proc._record_answers, proc._decide_piece
     return n['people'], n['sql']
 
 

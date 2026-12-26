@@ -357,6 +357,15 @@ class Meter:
                 self.reconciles += sum(1 for s in ctx.subjects if s[0] == '...')
                 return real_record(key, ctx, stars)
             proc._record_answers = record
+            real_decide = proc._decide_piece
+
+            def decide(piece):              # the same, for the people of a block
+                for g in piece.groups:
+                    names = g.names if g.names is not None else (
+                        [('...',)] * len(g.people) + [s for s, _ in g.usersets])
+                    self.reconciles += sum(1 for s in names if s[0] == '...') * len(g.objects)
+                return real_decide(piece)
+            proc._decide_piece = decide
 
     def measure(self, before: dict, before_blobs: dict, write) -> tuple[dict, dict, dict]:
         """Run ``write`` (which commits) and return (counts, closure after, blobs after)."""
