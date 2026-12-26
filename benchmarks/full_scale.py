@@ -384,10 +384,14 @@ def server_disks(target: base.Target) -> list:
 # The engines behind one set of calls
 # ---------------------------------------------------------------------------
 
+#: Where the app's own numbers begin: far from the library's, so that no answer in one form passes for the other.
+OWN = 10**9
+
+
 def own_number(name: str) -> int:
-    """The app's own integer for a name: T17 -> 17; anything outside the generated world a high one."""
+    """The app's own integer for a name: T17 -> OWN + 17; anything outside the generated world a higher one."""
     m = re.fullmatch(r'(?:T|PG|u)(\d+)', name)
-    return int(m[1]) if m else 2**31 + zlib.crc32(name.encode()) // 2
+    return OWN + int(m[1]) if m else 2**31 + zlib.crc32(name.encode()) // 2
 
 
 def own_ids():
@@ -972,12 +976,12 @@ class Stage:
                 refereed += 1
                 got = e.can_see(user, self.obj, ids).bitmap()
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects']))
-                self.expect([i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
+                self.expect([OWN + i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
             if not slow:
                 refereed += 1
                 nobody = e.can_see('ghost0', self.obj, ids).bitmap()
-                self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
+                self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i - OWN}') for i in [x for x in nobody if x < 2**31][:50]),
                             'a person who is nobody sees something that check refuses')
             many = max(self.high, base.proc_mb('VmHWM'))           # before garbage is collected by us
             if self.sampler:
