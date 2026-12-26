@@ -31,3 +31,4 @@ cut graph against whole graph on random writes over every test schema, both kind
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Built, 14605fd on wt/setwrite, not merged; independent check running. The cycle check keeps only edges the schema says can lie on a loop. First write on SQLite, busy machine: Jira at 0.1 19.0 s and +435 MB before, 0.9 ms after; Confluence at 0.1 13.1 s before, 5 ms after. Full size not run. One change of behaviour: a stored tuple the schema no longer admits does not raise at the first write (standalone SetEngine only).
+- 2026-12-26a (claude-code/cloud): Independent check: PASS, no wrong accept or refusal against the old engine, the graph index and the bitmap admission. Three small notes are being closed on wt/setwrite before the merge.

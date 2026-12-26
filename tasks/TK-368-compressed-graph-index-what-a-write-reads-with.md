@@ -29,3 +29,5 @@ row and new form answer every method alike. Break: all counts read as 1; off by 
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): From TK-364 and the red gate on 1bdc4e0: the pair sets are listed as not wired in, in `tests/test_tk342_autoflush_off.py::UNDECORATED`. The first library code that calls them must do so under a decorated method, after a flush (they never flush the pending nodes of the caller), and with the refusal of TK-357 around `PairSets.apply`, which can raise half way and leave the transaction half written.

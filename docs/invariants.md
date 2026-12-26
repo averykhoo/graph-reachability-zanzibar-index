@@ -159,3 +159,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** only a checksum would catch it, and the database guards its own pages
 - **control:** individual: the decoder refuses every cut or lengthened body tried
 - **from:** TK-364, session 2026-12-26a
+
+## RISK-23: The guard that keeps audits on the one reader does not see getattr(models, "Edge")
+
+- **affects:** audits of the graph index
+- **why not eliminated:** nobody writes it by accident and the plainer forms are caught
+- **control:** individual: test_tk365_pairstore guard test, sabotaged form by form
+- **from:** TK-365, session 2026-12-26a

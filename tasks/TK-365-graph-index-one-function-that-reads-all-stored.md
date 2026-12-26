@@ -4,12 +4,14 @@ id: TK-365
 title: 'Graph index: one function that reads all stored pairs'
 brief: Row G2 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 One function that reads all stored pairs; checkers, conformance and tests use it.
@@ -32,3 +34,5 @@ nothing changes; same test counts. Break: it drops one pair; it returns none. St
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Being built (session 2026-12-26a), wt/pairstore.
+- 2026-12-26a (claude-code/cloud): closed: One reader for the pairs in the audits, merged
+  residual risk: RISK-23
