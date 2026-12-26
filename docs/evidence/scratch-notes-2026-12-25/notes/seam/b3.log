@@ -1,0 +1,62 @@
+
+==============================================================================
+cascade — demorgans_law_2/graph scale=6, 5 incremental write+cascade cycles (boolean)   [R6-10, R6-11, R6-12]
+==============================================================================
+  dataset: 154 raw tuples (bootstrap, unprofiled)
+  incremental writes    : 5 fresh tuples through run_cascade
+
+  wall (profiled)       : 0.28 s
+  SQL statements        : 189  (37.8 per write+cascade cycle)   <- the metric that transfers to PostgreSQL
+      edge                67  (13.4 per cycle)
+      node                64  (12.8 per cycle)
+      other               33  (6.6 per cycle)
+      residue             25  (5.0 per cycle)
+  _stored_tupleset_subj : 36 calls, 0.00 s cum  (  0.3%)  <- R6-10
+      _direct_incoming  : 18 calls, 0.00 s cum  (  0.1%)   (the Edge SELECT)
+      _nodes_by_ids     : 18 calls, 0.00 s cum  (  0.0%)   (the Node IN SELECT)
+      tupleset_parents  : 0 calls
+      _instances_of_type: 0 calls   (RC2 star arm — demorgans stores no `T:*` tupleset parent, so 0 is EXPECTED and means this arm is unmeasured here)
+  memo                  : 18 hits / 18 misses over 36 guarded calls (50.0% hit rate); 5 scopes, largest 4 distinct keys (ASSERTED nonzero above)
+      shape check: keys_max 4 vs mean keys/scope 3.6 -- equal means every scope reached the same key set (the predicted O(leaves)); scopes == cycles (5) ASSERTED above
+  _residue_cache_scope  : 0 scopes entered  <- R6-11 (cProfile ncalls 0, halved -- @contextmanager, see _ctxmgr_entries)
+  _stored_cache_scope   : 28 scopes entered (cProfile ncalls 56, halved)
+  reconcile_subjects    : 23 calls over 23 distinct keys SUMMED PER CASCADE (1.00x intra-run re-reconcile; worst single cascade 5 calls)  <- R6-12
+
+         116857 function calls (115575 primitive calls) in 0.283 seconds
+
+   Ordered by: internal time
+   List reduced from 1072 to 18 due to restriction <18>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     2043    0.015    0.000    0.029    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/coercions.py:323(expect)
+      193    0.014    0.000    0.019    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/cache_key.py:209(_generate_cache_key)
+      179    0.013    0.000    0.013    0.000 {method 'execute' of 'sqlite3.Cursor' objects}
+     5691    0.011    0.000    0.012    0.000 {method 'get' of 'dict' objects}
+       46    0.008    0.000    0.010    0.000 /tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:279(__init__)
+      123    0.008    0.000    0.009    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+       15    0.008    0.001    0.008    0.001 /tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/overlay.py:1073(_send_edges)
+  888/837    0.006    0.000    0.012    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py:1452(__get__)
+      355    0.005    0.000    0.030    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/type_api.py:270(operate)
+      408    0.005    0.000    0.005    0.000 {method 'search' of 're.Pattern' objects}
+       25    0.005    0.000    0.005    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/compiler.py:4031(visit_bindparam)
+      517    0.005    0.000    0.006    0.000 /usr/local/lib/python3.13/re/__init__.py:330(_compile)
+     1353    0.005    0.000    0.005    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/attr.py:396(__iter__)
+  651/591    0.005    0.000    0.075    0.000 {built-in method builtins.next}
+       77    0.005    0.000    0.014    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/engine/cursor.py:313(_adapt_to_context)
+     2125    0.005    0.000    0.005    0.000 {method 'append' of 'list' objects}
+      189    0.004    0.000    0.004    0.000 {method 'split' of 'str' objects}
+       83    0.004    0.000    0.004    0.000 /tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/sql/base.py:262(_select_iterables)
+
+
+
+  UNPROFILED wall       : 0.052 s for 5 cycles (10.4 ms/cycle)
+  [R6-10] NOT MOTIVATED
+        claim   : cascade check_fn re-enumerates stored tupleset/userset tuples via SQL once per candidate
+        measured: 36 calls,   0.3% of the boolean build
+  [R6-11] NOT MOTIVATED
+        claim   : residue cache is torn down between every reconcile_subject call
+        measured: 0 cache scopes for 23 reconciles
+  [R6-12] NOT MOTIVATED
+        claim   : _bumped is un-deduplicated, so one reconcile can re-trigger the same key
+        measured: 23 calls over 23 distinct keys summed PER CASCADE = 1.00x intra-run (worst cascade: 5 calls)
+

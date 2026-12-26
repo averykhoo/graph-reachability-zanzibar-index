@@ -1,0 +1,19 @@
+................................                                         [100%]
+============================= slowest 12 durations =============================
+13.47s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[five pairs-2]
+10.40s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[five pairs-1]
+9.26s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[five pairs-0]
+9.26s call     tests/test_tk349_small_bound.py::test_matrix_star_parents[five pairs]
+7.14s call     tests/test_tk349_small_bound.py::test_matrix_star_parents[one pair]
+6.55s call     tests/test_tk349_small_bound.py::test_permutation_invariance[five pairs]
+6.53s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[one pair-2]
+6.30s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[one pair-0]
+5.87s call     tests/test_tk349_small_bound.py::test_matrix_4way_boolean[one pair-1]
+5.45s call     tests/test_tk349_small_bound.py::test_matrix_4way_crossable_star_ttu[five pairs-0]
+5.33s call     tests/test_tk349_small_bound.py::test_matrix_4way_crossable_star_ttu[five pairs-1]
+4.49s call     tests/test_tk349_small_bound.py::test_matrix_4way_crossable_star_ttu[five pairs-2]
+32 passed in 148.87s (0:02:28)
+
+real	2m30.993s
+user	1m32.290s
+sys	0m0.455s

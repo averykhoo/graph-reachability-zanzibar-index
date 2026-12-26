@@ -1,0 +1,55 @@
+## the operands not declared
+    UndeclaredRead 153 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'two people leave a tree'), (50000, 'public', 'a star with exceptions in a tree')]
+## no residue declared
+    UndeclaredRead 153 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'two people leave a tree'), (50000, 'public', 'a star with exceptions in a tree')]
+## no pairs declared for names
+    UndeclaredRead 96 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'one person is excepted from a star that '), (50000, 'public', 'three people are excepted from a star')]
+## no pairs declared for everyone
+    UndeclaredRead 81 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'two people leave a tree'), (50000, 'public', 'a star with exceptions in a tree')]
+## no stored parents declared
+## a declaration outlives what was read
+    UndeclaredRead 153 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'two people leave a tree'), (50000, 'public', 'a star with exceptions in a tree')]
+## only the first parent
+    InvariantViolation 9 [(50000, 'public', 'a cycle below a tree'), (50000, 'outer', 'a cycle below a tree'), (50000, 'outer2', 'a cycle below a tree'), (5, 'public', 'a cycle below a tree')]
+    wrong deny 9 [(50000, 'public', 'a page with two parents'), (50000, 'outer', 'a page with two parents'), (50000, 'outer2', 'a page with two parents'), (5, 'public', 'a page with two parents')]
+## only one of several people handed on
+    stale ALLOW 15 [(50000, 'public', 'three people are excepted from a star'), (50000, 'public', 'two people leave what three pages read'), (50000, 'outer', 'three people are excepted from a star'), (50000, 'outer', 'two people leave what three pages read')]
+    wrong deny 6 [(50000, 'public', 'a page with two parents'), (50000, 'outer', 'a page with two parents'), (5, 'public', 'a page with two parents'), (5, 'outer', 'a page with two parents')]
+## a changed residue not handed on
+    stale ALLOW 21 [(50000, 'public', 'one person is excepted from a star that '), (50000, 'public', 'three people are excepted from a star'), (50000, 'outer', 'one person is excepted from a star that '), (50000, 'outer', 'three people are excepted from a star')]
+## a data cycle not cleared
+    stale ALLOW 18 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'outer', 'a person leaves a two page cycle'), (50000, 'outer', 'a cycle below a tree')]
+## the dead-node barrier removed
+    InvariantViolation 6 [(50000, 'public', 'a person dies in one key and is recorded'), (50000, 'outer', 'a person dies in one key and is recorded'), (5, 'public', 'a person dies in one key and is recorded'), (5, 'outer', 'a person dies in one key and is recorded')]
+## flips sent before the cascade not heard
+    stale ALLOW 51 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'public', 'two people leave a tree'), (50000, 'public', 'a star with exceptions in a tree')]
+    wrong deny 6 [(50000, 'public', 'one person gains three pages'), (50000, 'public', 'an operand on the same object'), (5, 'public', 'one person gains three pages'), (5, 'public', 'an operand on the same object')]
+    rows 4 [(50000, 'outer', 'an exception goes and comes back in one '), (5, 'outer', 'an exception goes and comes back in one '), (1, 'outer', 'an exception goes and comes back in one '), (1, 'outer2', 'a page moves and people change with it')]
+## flips sent during the cascade not heard
+    stale ALLOW 22 [(50000, 'public', 'a person leaves a two page cycle'), (50000, 'public', 'a cycle below a tree'), (50000, 'outer', 'a person leaves a two page cycle'), (50000, 'outer', 'a cycle below a tree')]
+    wrong deny 2 [(1, 'public', 'a page with two parents'), (1, 'outer', 'a page with two parents')]
+## what an object leads to asked of the database
+## recorded subjects asked of the database
+    rows 14 [(50000, 'public', 'a membership and its group leave in one '), (50000, 'public', 'the last grant and the last member of a '), (50000, 'outer', 'a membership and its group leave in one '), (50000, 'outer', 'the last grant and the last member of a ')]
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/../notes/seam/explore.py", line 17, in <module>
+    got=T.run_witness(make,w,how,paranoia='off',size=size,patch=patch)
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk349_overlay.py", line 266, in run_witness
+    fresh.run(('add', raw))
+                  ^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/cascade_world.py", line 89, in rows
+    edges = Counter(
+        (name[e.subject_id], name[e.object_id], e.direct_edge_count,
+         e.indirect_edge_count, e.derived)
+        for e in self.session.exec(
+            select(Edge).where(Edge.store_id == self.store_id)).all())
+  File "/usr/local/lib/python3.13/collections/__init__.py", line 614, in __init__
+    self.update(iterable, **kwds)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/collections/__init__.py", line 706, in update
+    _count_elements(self, iterable)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/cascade_world.py", line 90, in <genexpr>
+    (name[e.subject_id], name[e.object_id], e.direct_edge_count,
+     ~~~~^^^^^^^^^^^^^^
+KeyError: 7

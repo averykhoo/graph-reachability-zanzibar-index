@@ -1,0 +1,21 @@
+j10.wtchkint.jsonl {'steps': 270, 'refused': 77}
+j20.wtchkint.jsonl {'steps': 360, 'refused': 14, 'DIFF outboxset': 64, 'DIFF outboxorder': 65}
+   outboxset ((20123, 5), ['ok', 'ok'], ['ok', 'ok'])
+   outboxorder ((20123, 5), ['ok', 'ok'], ['ok', 'ok'])
+j30.wtchkint.jsonl {'steps': 270, 'refused': 7, 'DIFF outboxset': 40, 'DIFF outboxorder': 42}
+   outboxset ((20202, 8), ['ok', 'ok'], ['ok', 'ok'])
+   outboxorder ((20202, 8), ['ok', 'ok'], ['ok', 'ok'])
+j40.wtchkint.jsonl {'steps': 270, 'refused': 11, 'DIFF outboxset': 62, 'DIFF outboxorder': 62}
+   outboxset ((20312, 3), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+   outboxorder ((20312, 3), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+j50.wtchkint.jsonl {'steps': 225, 'refused': 59, 'DIFF outcome': 1}
+   outcome ((20407, 7), ['c', 'AdmissionRejected', 'spback', 'ok'], ['c', 'spback', 'ok'])
+j60.wtchkint.jsonl {'steps': 225, 'refused': 64, 'DIFF midreads': 1}
+   midreads ((20516, 2), ['c', 'c', 'spback', 'ok'], ['c', 'c', 'spback', 'ok'])
+j70.wtchkint.jsonl {'steps': 180, 'refused': 9, 'DIFF outboxset': 33, 'DIFF outboxorder': 34}
+   outboxset ((20603, 2), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+   outboxorder ((20603, 2), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+j80.wtchkint.jsonl {'steps': 135, 'refused': 7, 'DIFF outboxset': 27, 'DIFF outboxorder': 27}
+   outboxset ((20714, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((20714, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+j90.wtchkint.jsonl {'steps': 135, 'refused': 37}

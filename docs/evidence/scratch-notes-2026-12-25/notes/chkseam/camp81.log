@@ -1,0 +1,22 @@
+j11.wtchkint.jsonl {'steps': 270, 'refused': 73}
+j21.wtchkint.jsonl {'steps': 360, 'refused': 15, 'DIFF outboxset': 61, 'DIFF outboxorder': 62}
+   outboxset ((21137, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'lag', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'lag', 'ok'])
+   outboxorder ((21137, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'lag', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'lag', 'ok'])
+j31.wtchkint.jsonl {'steps': 270, 'refused': 7, 'DIFF outboxset': 55, 'DIFF outboxorder': 59}
+   outboxset ((21206, 8), ['ok', 'ok', 'lag', 'ok'], ['ok', 'ok', 'lag', 'ok'])
+   outboxorder ((21206, 8), ['ok', 'ok', 'lag', 'ok'], ['ok', 'ok', 'lag', 'ok'])
+j41.wtchkint.jsonl {'steps': 270, 'refused': 13, 'DIFF outboxset': 49, 'DIFF outboxorder': 49}
+   outboxset ((21301, 7), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+   outboxorder ((21301, 7), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+j51.wtchkint.jsonl {'steps': 225, 'refused': 55, 'DIFF nodes': 3, 'missing': 1}
+   nodes ((21408, 7), ['AdmissionRejected', 'RAdmissionRejected'], ['AdmissionRejected', 'RAdmissionRejected'])
+   missing (21408, 'AUDIT')
+j61.wtchkint.jsonl {'steps': 225, 'refused': 52}
+j71.wtchkint.jsonl {'steps': 180, 'DIFF outboxset': 36, 'DIFF outboxorder': 37, 'refused': 4}
+   outboxset ((21616, 7), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((21616, 7), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+j81.wtchkint.jsonl {'steps': 135, 'refused': 5, 'DIFF outboxset': 17, 'DIFF outboxorder': 17}
+   outboxset ((21712, 5), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((21712, 5), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+j91.wtchkint.jsonl {'steps': 135, 'refused': 34, 'DIFF outboxorder': 2}
+   outboxorder ((21807, 7), ['c', 'ok'], ['c', 'ok'])

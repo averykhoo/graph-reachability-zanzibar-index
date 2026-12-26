@@ -90,5 +90,80 @@
    "The 'before' figures of the old builder, Jira f=0.01, and the full-size estimates were not re-measured.",
    "PostgreSQL drivers other than psycopg2."
   ]
+ },
+ "stream-fix1 (a22fffef300290877)": {
+  "commit": "47ff131ee1248e81ae70fdf001428d538cadd6df",
+  "verdict": "DONE",
+  "summary": "The wrong ALLOW is reproduced and repaired on wt/stream (one local commit on top of 86a508b, not pushed).\n\n**Cause:** boolean relations of one type that are recursive together were worked out in the compiler's listing order. One could read its sibling as empty, and a `but not` over it then let the person in.\n\n**Repair:** `ClosureBuilder._boolean_relations` in `closure_stream.py` orders them once per type by what they read on the same object, so nothing is added per object. A relation read too early now stops the build instead of counting as empty.\n\n**Tests:**\n- A new family of random worlds, `helpers`, with drawn relation names. It feeds the comparison, the writes after a build and the sabotage tests.\n- The checker's three tuples (plus one for bob) under all six name pairs, against the oracle.\n- On the old code 8 of the new tests are red.\n- Four more sabotage tests: evaluation order, the shared-audience cache key, reference counts past 4,096 different sets, and the lost shift in path counts. The sabotage tests now run with that limit at 2, so these worlds go over it.\n\n**Documents:** a dated correction on top of `/tmp/claude-0/s/625499367457/scratchpad/wtstream/docs/tk28-streaming-builder-2026-12-25.md`, a CORRESPONDENCE entry with its pin, the counts block, floors, and the campaign with the checker's world generator as evidence.\n\nThe RecursionError the checker saw is older than this work. It comes from the read path, and both builders give it over equal rows, already at 100 levels. A person's check at that depth is answered.",
+  "numbers": [
+   "RUN: 947 further random worlds after the repair, 0 different: 737 on SQLite and 210 on PostgreSQL; 477 of them from the checker's own generator, seeds 1000 to 1376 among them",
+   "RUN: verify.sh pg as one whole phase: 1514 passed, 4 skipped, 1254 tests held a PostgreSQL connection",
+   "RUN, SQLite: 2082 passed in the 39 other test modules that build an index, plus test_tk343 and test_tk99",
+   "RUN, SQLite: 443 passed in the new test file and the 4 conformance modules that build in bulk",
+   "RUN, SQLite: 1521 passed, 25 skipped in the test modules that read source or documents",
+   "RUN: ruff, mypy, handoff_lint and verify.sh records clean",
+   "RUN, builder alone, Confluence f=0.03, 6 runs each on a busy machine: 1.6 to 1.9 s before, 1.6 to 2.8 s after (fastest 1.6 s both); Jira f=0.03: 8.2 and 8.6 s before, 9.3 and 11.2 s after, not repeated further; same pairs and nodes, same peak memory",
+   "Floors raised: MIN_TESTS_ALL 6915 to 6941, MIN_PG_ALL 1492 to 1518, MIN_PG_ON_SERVER 1051 to 1254 (now measured, not a sum)"
+  ],
+  "not_done": [
+   "Older bug, not fixed: check() of a userset subject raises RecursionError about 100 page levels down (read path, same with both builders). It wants a task on the board",
+   "Older bug, not fixed: the full paranoia tier can refuse a correct write on SQLite with 'I7: residue version regressed'",
+   "Board not updated and context-engine lint not run, because this worktree has no engine environment: TK-28 needs a note, and TK-237 and TK-273 probably want closing",
+   "The full-size timings against a database were not repeated after the repair; only the builder alone was",
+   "The slightly slower Jira times after the repair (9.3 and 11.2 s against 8.2 and 8.6 s) are taken as machine noise: the change adds no work per object, but this was not measured on a quiet machine",
+   "The test modules of tests/ that neither build an index nor read source, the other conformance modules and verify.sh lean were not re-run; no Lean file changed",
+   "lookup, lookup_reverse, lookup_bitmap and expand were not called directly after a build; rows were compared with a fresh load, and check() with the oracle",
+   "PostgreSQL drivers other than psycopg2 are still tested only by hiding COPY"
+  ]
+ },
+ "stream-check2 (a3fe1b7d3e5cbc534)": {
+  "verdict": "PASS",
+  "findings": [
+   {
+    "severity": "minor",
+    "claim": "Older fault, not caused by this branch, but the author's note does not cover it. Asking whether a USERSET is a member costs exponential time on dense data cycles. The doc's Limits section only mentions the RecursionError on long chains. This belongs on the board together with that error, because a small store can hang a reader.",
+    "evidence": "RUN on 47ff131 with the INCREMENTAL constructor. The schema is `can_view: (owner or can_view from parent) but not banned`, and every page is a parent of every other page. One check of `page:ghost#can_view` on `can_view page:p0` took 0.05 s at 5 pages, 0.26 s at 6, 1.6 s at 7 and 12.0 s at 8.\n\nThe bulk-built index hangs in the same way on my world 1380 (42 tuples). The read path, src/zanzibar/graphindex/wildcard.py, is not changed between a0832ad and 47ff131 (READ, git diff).\n\nI also confirmed the author's RecursionError claim: at 150 page levels it comes with both constructors, while a person's check at that depth is answered.\n\nScripts: /tmp/claude-0/s/625499367457/scratchpad/notes/chk-stream2/slow.py and rec.py."
+   },
+   {
+    "severity": "minor",
+    "claim": "Earlier major 1 (evaluation order, a wrong ALLOW) is closed, and I found no new fault from the repair.",
+    "evidence": "RUN. My earlier demo gives the oracle's answer for all 6 name pairs, on SQLite and on PostgreSQL 16.\n\nI wrote a new generator (m.py) for worlds with several mutually recursive boolean relations per type, 1 to 3 types, random names, self-parents and granted usersets. Against the old closure_stream.py it found 15 differing stores in 64.\n\nAgainst 47ff131 it found none:\n- 887 worlds on SQLite, 689 of them with two or more recursive booleans on one type\n- 338 worlds on PostgreSQL, 257 of them of that kind\n- 350 worlds of my first generator, 51 with object wildcards\n- 18 directed worlds (dense cycles, rings, chains), all with residue versions above 1\n- 25 worlds with pyroaring blocked\n\nEvery world outside the last two groups was built with both set types."
+   },
+   {
+    "severity": "minor",
+    "claim": "Earlier major 2 and the untested rules are closed: the repository's tests now notice the order bug, the shared-audience cache key and the lost reference counts.",
+    "evidence": "RUN. I made ten breakages in the source and ran the six builder test modules without the file's own test_sabotage cases. All ten went red:\n- the old bug put back\n- the order reversed\n- cycle relations not started empty\n- same-object reads left out of the group order\n- the cache keyed by len\n- counts cleared at the limit\n- a lost shift in path counts\n- an object forgotten too early\n- a broken strong_components\n- only the first read used for the order"
+   },
+   {
+    "severity": "minor",
+    "claim": "Gap from the earlier check now covered: lookup, lookup_reverse and check called directly on a bulk-built index agree with the oracle.",
+    "evidence": "RUN. I used the exact two-sided checks of tests/test_lookup_oracle.py on every third world:\n- SQLite: 3,236 forward and 3,216 reverse lookups\n- PostgreSQL: 857 forward and 835 reverse lookups\n- up to 150 random check() calls per world\n\nNothing was wrong. 21 worlds were cut off after 6 s; I put these down to the slow userset read above (REASONED)."
+   },
+   {
+    "severity": "minor",
+    "claim": "The whole life of a store holds on the shipped commit, on both databases.",
+    "evidence": "RUN. 59 worlds passed on SQLite and 36 on PostgreSQL. Each had two stores, an async store with lag, prune_outbox before and after, writes after the build checked against the oracle, rows compared with a fresh load, node ids never reused, and every tuple removed at the end with nothing left over.\n\nIn 38 (SQLite) and 23 (PostgreSQL) of the worlds a rebuild was broken off partway, and every table was unchanged. Readers looked 336 and 207 times during rebuilds and always saw the whole old index.\n\n11 more worlds (8 and 3) were cut off at 40 s. All are of the dense kind. For four of them I ran the build alone: 0.02 s, with 0 differing rows."
+   },
+   {
+    "severity": "minor",
+    "claim": "The repair costs no measurable time, so the author's slower Jira figures were machine noise. Memory stays low.",
+    "evidence": "RUN, builder alone, old and new in turn:\n- Jira f=0.03: 6.5 to 6.8 s new, 6.5 to 6.7 s old, 78 to 79 MB both\n- Confluence f=0.1: 5.0 and 5.1 s new, 5.3 s old, 137 MB both\n\nRUN, whole build on PostgreSQL:\n- Confluence f=0.003: 528k pairs, 8.6 s, 85 MB\n- Confluence f=0.01: 1.39M pairs, 25.0 s, 97 MB\n- Jira f=0.0003: 1.52M pairs, 23.8 s, 77 MB\n- Jira f=0.001: 4.83M pairs, 78.8 s, 81 MB\n\nRUN, whole build on SQLite: Confluence 1.9 s with 77 MB, then 5.6 s with 87 MB. The cost per pair stays about level."
+   },
+   {
+    "severity": "minor",
+    "claim": "The repository's own checks that I re-ran are green, and the raised MIN_TESTS_ALL is the live count.",
+    "evidence": "RUN at 47ff131:\n- test_tk28_streaming_build.py: 184 passed on SQLite\n- five other builder modules: 64 passed on SQLite\n- test_tk28_streaming_build.py and test_bulk_build.py on PostgreSQL: 192 passed\n- tests/ collects 6941\n- ruff, mypy, handoff_lint and verify.sh records: clean"
+   }
+  ],
+  "not_checked": [
+   "The whole of tests/, the full PostgreSQL phase (so the new floors MIN_PG_ALL 1518 and MIN_PG_ON_SERVER 1254 are the author's figures), the conformance modules and verify.sh lean.",
+   "lookup_bitmap, lookup_reverse_bitmap and expand were not called directly after a build.",
+   "My own test of two builders beside a writer: I only ran the author's, which passes on PostgreSQL.",
+   "A COPY that does not escape backslashes was not tried as a breakage.",
+   "Timings against a database for Jira on SQLite, Jira f=0.01 and full size, and the old builder's 'before' figures.",
+   "PostgreSQL drivers other than psycopg2.",
+   "257 further SQLite worlds (seeds 1123 to 1379) printed no difference, but that run was stopped by my time limit before its summary, so they are not in the counts.",
+   "The author's 947 worlds were not repeated, as those are the author's own runs."
+  ]
  }
 }

@@ -1,0 +1,12 @@
+zanzibar_delta_outbox 3642500
+zanzibar_index_cursor 1
+zanzibar_index_entity 2096
+zanzibar_index_generation 1
+zanzibar_relation_tuple 6813
+zanzibar_residue_ref 7566
+zanzibar_schema_record 2
+zanzibar_store 1
+zanzibar_tuple_log 0
+zanzibar_node 22368
+zanzibar_edge 3642500
+zanzibar_residue 2968

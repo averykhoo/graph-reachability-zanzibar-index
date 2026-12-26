@@ -1,0 +1,38 @@
+EXTRA {(('...', 'user', 'a', ''), ('final', 'page', 'p3', ''))} MISSING set()
+   1 ADDED 1 page p0 ... 2 page p1 parent
+   2 ADDED 1 page p0 ... 3 page p2 parent
+   3 ADDED 1 page p0 ... 4 page p3 parent
+   4 ADDED 5 user a ... 6 page p0 entry
+   5 ADDED 5 user a ... 7 page p0 view.0
+   6 ADDED 8 user b ... 6 page p0 entry
+   7 ADDED 8 user b ... 7 page p0 view.0
+   8 ADDED 5 user a ... 9 page p0 view
+   9 ADDED 8 user b ... 9 page p0 view
+   10 ADDED 5 user a ... 10 page p1 final
+   11 ADDED 8 user b ... 10 page p1 final
+   12 ADDED 5 user a ... 11 page p2 final
+   13 ADDED 8 user b ... 11 page p2 final
+   14 ADDED 5 user a ... 12 page p3 final
+   15 ADDED 8 user b ... 12 page p3 final
+   16 REMOVED 5 user a ... 6 page p0 entry
+   17 REMOVED 5 user a ... 7 page p0 view.0
+   18 REMOVED 8 user b ... 6 page p0 entry
+   19 REMOVED 8 user b ... 7 page p0 view.0
+   20 REMOVED 5 user a ... 9 page p0 view
+   21 REMOVED 8 user b ... 9 page p0 view
+   22 REMOVED 5 user a ... 10 page p1 final
+   23 REMOVED 8 user b ... 10 page p1 final
+   24 REMOVED 5 user a ... 11 page p2 final
+   25 REMOVED 8 user b ... 11 page p2 final
+   26 REMOVED 5    12 page p3 final
+   27 REMOVED 8 user b ... 12 page p3 final
+   node (1, 'page', 'p0', '...', '')
+   node (10, 'page', 'p1', 'final', '')
+   node (11, 'page', 'p2', 'final', '')
+   node (12, 'page', 'p3', 'final', '')
+   node (2, 'page', 'p1', 'parent', '')
+   node (3, 'page', 'p2', 'parent', '')
+   node (4, 'page', 'p3', 'parent', '')
+   node (9, 'page', 'p0', 'view', '')
+outbox
+1 of 1

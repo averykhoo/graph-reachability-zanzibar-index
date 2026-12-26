@@ -1,0 +1,169 @@
+........................................................................ [ 11%]
+........................................................................ [ 22%]
+........................................................................ [ 33%]
+........................................................................ [ 45%]
+........................................................................ [ 56%]
+........................................................................ [ 67%]
+........................................................................ [ 79%]
+........................................................................ [ 90%]
+..........................................................F.             [100%]
+=================================== FAILURES ===================================
+E   AssertionError: strict Sphinx build failed (rc=2):
+      
+      Extension error!
+      
+      Versions
+      ========
+      
+      * Platform:         linux; (Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39)
+      * Python version:   3.13.18 (CPython)
+      * Sphinx version:   8.2.3
+      * Docutils version: 0.21.2
+      * Jinja2 version:   3.1.6
+      * Pygments version: 2.21.1
+      
+      Last Messages
+      =============
+      
+      
+          reading sources... [ 83%]
+          reference/exceptions
+      
+          reading sources... [ 85%]
+          reference/index
+      
+          reading sources... [ 87%]
+          reference/refused-shapes
+      
+      Loaded Extensions
+      =================
+      
+      * sphinx.ext.mathjax (8.2.3)
+      * alabaster (1.0.0)
+      * sphinxcontrib.applehelp (2.0.0)
+      * sphinxcontrib.devhelp (2.0.0)
+      * sphinxcontrib.htmlhelp (2.1.0)
+      * sphinxcontrib.serializinghtml (2.0.0)
+      * sphinxcontrib.qthelp (2.0.0)
+      * myst_parser (4.0.1)
+      * sphinx.ext.autodoc.preserve_defaults (8.2.3)
+      * sphinx.ext.autodoc.type_comment (8.2.3)
+      * sphinx.ext.autodoc.typehints (8.2.3)
+      * sphinx.ext.autodoc (8.2.3)
+      * sphinx.ext.intersphinx (8.2.3)
+      * refused_shapes (2)
+      * furo (2025.12.19)
+      * sphinx_basic_ng (1.0.0.beta2)
+      
+      Traceback
+      =========
+      
+            File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/userdocs/_ext/refused_shapes.py", line 1249, in resolve
+              raise ExtensionError("refused-shapes:" + "".join("\n  " + e for e in errors))
+          sphinx.errors.ExtensionError: refused-shapes:
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'ANY' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a proof, test-suite or compiler-internal term 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'COPY' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'PROBED' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a source path or file::symbol 'docs/' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a proof, test-suite or compiler-internal term 'oracle' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TUPLES' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'AFTER' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'BEFORE' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains an internal task id 'TK80' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a private name '_strip_bridges' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            OVERRIDES entry ('graphindex/wildcard.py', 'remove_node', 0) names no REFUSED SHAPE block under src/zanzibar/; it is stale.
+      
+      
+      The full traceback has been saved in:
+      /tmp/sphinx-err-9miccfje.log
+      
+      To report this error to the developers, please open an issue at <https://github.com/sphinx-doc/sphinx/issues/>. Thanks!
+      Please also report this if it was a user error, so that a better error message can be provided next time.
+      
+      
+      
+      Extension error!
+      
+      Versions
+      ========
+      
+      * Platform:         linux; (Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39)
+      * Python version:   3.13.18 (CPython)
+      * Sphinx version:   8.2.3
+      * Docutils version: 0.21.2
+      * Jinja2 version:   3.1.6
+      * Pygments version: 2.21.1
+      
+      Last Messages
+      =============
+      
+      
+          reading sources... [ 83%]
+          reference/exceptions
+      
+          reading sources... [ 85%]
+          reference/index
+      
+          reading sources... [ 87%]
+          reference/refused-shapes
+      
+      Loaded Extensions
+      =================
+      
+      * sphinx.ext.mathjax (8.2.3)
+      * alabaster (1.0.0)
+      * sphinxcontrib.applehelp (2.0.0)
+      * sphinxcontrib.devhelp (2.0.0)
+      * sphinxcontrib.htmlhelp (2.1.0)
+      * sphinxcontrib.serializinghtml (2.0.0)
+      * sphinxcontrib.qthelp (2.0.0)
+      * myst_parser (4.0.1)
+      * sphinx.ext.autodoc.preserve_defaults (8.2.3)
+      * sphinx.ext.autodoc.type_comment (8.2.3)
+      * sphinx.ext.autodoc.typehints (8.2.3)
+      * sphinx.ext.autodoc (8.2.3)
+      * sphinx.ext.intersphinx (8.2.3)
+      * refused_shapes (2)
+      * furo (2025.12.19)
+      * sphinx_basic_ng (1.0.0.beta2)
+      
+      Traceback
+      =========
+      
+            File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/userdocs/_ext/refused_shapes.py", line 1249, in resolve
+              raise ExtensionError("refused-shapes:" + "".join("\n  " + e for e in errors))
+          sphinx.errors.ExtensionError: refused-shapes:
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'ANY' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a proof, test-suite or compiler-internal term 'TTU' in 'a Computed/TTU source or target, a TTU tupleset subject or TTU-produced subject, a boolean routing relation or'. Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'COPY' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'PROBED' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a source path or file::symbol 'docs/' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a proof, test-suite or compiler-internal term 'oracle' in "`RuleSet.apply` stored a COPY of each such tuple on another node, and this method deletes one node's edges and". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'TUPLES' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'AFTER' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered prose shouts 'BEFORE' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add it to EMPHASIS (lowercased) or CAPS_ALLOWED, or override the text.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains an internal task id 'TK80' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            src/zanzibar/graphindex/wildcard.py:867 (_remove_node_locked, block 0): rendered text contains a private name '_strip_bridges' in "Remove the node's incident TUPLES through the write path (`RuleSet.apply` + `remove_tuple`, then `run_cascade`". Add a PHRASES rule or an OVERRIDES entry, or reword the comment.
+            OVERRIDES entry ('graphindex/wildcard.py', 'remove_node', 0) names no REFUSED SHAPE block under src/zanzibar/; it is stale.
+      
+      
+      The full traceback has been saved in:
+      /tmp/sphinx-err-9miccfje.log
+      
+      To report this error to the developers, please open an issue at <https://github.com/sphinx-doc/sphinx/issues/>. Thanks!
+      Please also report this if it was a user error, so that a better error message can be provided next time.
+      
+    assert 2 == 0
+     +  where 2 = CompletedProcess(args=['/tmp/claude-0/s/625499367457/scratchpad/wtseam/../v313/bin/python', '-m', 'sphinx', '-W', '-n'... Thanks!\nPlease also report this if it was a user error, so that a better error message can be provided next time.\n').returncode
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_userdocs_build.py:90: AssertionError: strict Sphinx build failed (rc=2):
+=========================== short test summary info ============================
+FAILED tests/test_userdocs_build.py::test_userdocs_build_strictly - Assertion...
+1 failed, 635 passed in 204.51s (0:03:24)
+rc=1

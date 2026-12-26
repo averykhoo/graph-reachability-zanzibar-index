@@ -1,0 +1,9 @@
+a1.wtchkseam.jsonl {'steps': 405, 'refused': 18, 'DIFF outboxorder': 1}
+   outboxorder ((2003, 4), ['ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok'])
+a5.wtchkseam.jsonl {'steps': 405, 'refused': 9}
+ad.wtchkseam.jsonl {'steps': 405, 'refused': 16}
+s2.wtchkseam.jsonl {'steps': 405, 'refused': 16}
+a12.wtchkseam.jsonl {'steps': 405, 'refused': 29}
+sd.wtchkseam.jsonl {'steps': 405, 'refused': 11}
+sc.wtchkseam.jsonl {'steps': 405, 'refused': 9}
+ac.wtchkseam.jsonl {'steps': 405, 'refused': 15}

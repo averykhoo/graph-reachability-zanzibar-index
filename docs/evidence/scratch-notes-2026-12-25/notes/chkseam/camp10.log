@@ -1,0 +1,43 @@
+{'steps foreign': 20, 'steps rebuild': 30, 'steps adv+rebuild': 17, 'steps adv': 38, 'read': 881, 'rebuilt': 27, 'retry': 224, 'w': 375, 'beside': 15}
+{'steps adv': 31, 'steps adv+rebuild': 15, 'steps rebuild': 21, 'read': 171, 'rebuilt': 131, 'w': 300, 'beside': 12, 'steps foreign': 17}
+{'steps': 232, 'fired line': 74, 'goon raised InterruptedWrite': 21, 'commit refused after KeyboardInterrupt CascadeNotRun': 26, 'fired stmt': 75, 'saved refused': 4, 'saved KeyboardInterrupt': 4, 'commit refused after Boom CascadeNotRun': 17, 'saved Boom': 18, 'commit refused after refused CascadeNotRun': 4, 'committed after Boom': 19, 'committed partial after Boom': 9, 'goon raised AdmissionRejected': 2, 'save-commit refused PendingRollbackError': 7, 'commit refused after KeyboardInterrupt InterruptedWrite': 8, 'committed after refused': 2, 'committed partial after refused': 2}
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtchkint/../notes/chkseam/brk.py", line 105, in <module>
+    if v: print('  ',k,str(v)[:700])
+          ~~~~~^^^^^^^^^^^^^^^^^^^^^
+BrokenPipeError: [Errno 32] Broken pipe
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtchkint/../notes/chkseam/brk.py", line 102, in <module>
+    for i in range(A1,A1+A2): run(i)
+                              ~~~^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtchkint/../notes/chkseam/brk.py", line 85, in run
+    s.commit(); note(f'committed after {failed}',seed,step,tag)
+    ~~~~~~~~^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 2177, in commit
+    trans.commit(_to_root=True)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction.commit>", line 2, in commit
+    return target(fn, self, _to_root=_to_root)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1412, in commit
+    self._prepare_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction._prepare_impl>", line 2, in _prepare_impl
+    return target(fn, self)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1374, in _prepare_impl
+    self.session.dispatch.before_commit(self.session)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/event/attr.py", line 514, in __call__
+    fn(*args, **kw)
+    ~~^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtchkint/src/zanzibar/graphindex/overlay.py", line 142, in _before_commit
+    raise InvariantViolation(
+        f'commit inside an open write call of store {m.store_id!r}: '
+        f'{len(m.changed)} closure rows were not sent yet')
+zanzibar.graphindex.invariants.InvariantViolation: commit inside an open write call of store 's': 3 closure rows were not sent yet
+{'steps': 800, 'refused cycle': 36, 'refused cap': 1}
+{'compared': 101, 'pruned': 49, 'damage drop caught InvariantViolation': 15, 'damage count COMMITTED': 14, 'damage neg caught InvariantViolation': 1}
+{'acc': 630, 'rej': 370, 'checked sync': 10, 'checked mix': 10, 'two steps': 160}

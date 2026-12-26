@@ -1,0 +1,479 @@
+...............F......F.....................F..                          [100%]
+=================================== FAILURES ===================================
+_______________ test_every_boundary_with_every_follow_up[retry] ________________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e77cfb60>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e7553600>)
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 74}
+____________ test_every_boundary_with_every_follow_up[other write] _____________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e7299f90>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e72b9d00>)
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 148}
+________________ test_every_boundary_with_every_follow_up[read] ________________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e753f9d0>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e728dee0>)
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 159}
+______________ test_every_boundary_with_every_follow_up[catch_up] ______________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e770a3f0>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e7218fe0>)
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 170}
+______________ test_every_boundary_with_every_follow_up[refresh] _______________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e770a8b0>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e71c94e0>)
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 181}
+__________ test_every_boundary_with_every_follow_up[rollback, retry] ___________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e7339eb0>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e71c8680>)
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 191}
+________________ test_every_boundary_with_every_follow_up[none] ________________
+tests/test_tk347_interrupted_write.py:308: in test_every_boundary_with_every_follow_up
+    assert _sweep(world, 'block',
+E   AssertionError: assert 74 > 150
+E    +  where 74 = _sweep(<test_tk347_interrupted_write.World object at 0x7fa4e7319150>, 'block', <function test_every_boundary_with_every_follow_up.<locals>.<lambda> at 0x7fa4e7026fc0>)
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 201}
+__________ test_every_boundary_on_the_other_shapes[unblock-True-True] __________
+tests/test_tk347_interrupted_write.py:325: in test_every_boundary_on_the_other_shapes
+    assert n > (100 if sync else 20)
+E   assert 77 > 100
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 278}
+___________ test_every_boundary_on_the_other_shapes[file-True-True] ____________
+tests/test_tk347_interrupted_write.py:325: in test_every_boundary_on_the_other_shapes
+    assert n > (100 if sync else 20)
+E   assert 59 > 100
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 337}
+__________ test_every_boundary_on_the_other_shapes[unfile-True-True] ___________
+tests/test_tk347_interrupted_write.py:325: in test_every_boundary_on_the_other_shapes
+    assert n > (100 if sync else 20)
+E   assert 67 > 100
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 404}
+__________ test_every_boundary_on_the_other_shapes[block-True-False] ___________
+tests/test_tk347_interrupted_write.py:325: in test_every_boundary_on_the_other_shapes
+    assert n > (100 if sync else 20)
+E   assert 74 > 100
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 842}
+__________ test_every_boundary_on_the_other_shapes[unfile-True-False] __________
+tests/test_tk347_interrupted_write.py:325: in test_every_boundary_on_the_other_shapes
+    assert n > (100 if sync else 20)
+E   assert 67 > 100
+------------------------------ Captured log call -------------------------------
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 139, in _call
+    self._hit('before ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: before do_rollback
+ERROR    sqlalchemy.pool.impl.QueuePool:base.py:1073 Exception during reset or similar
+Traceback (most recent call last):
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1051, in _finalize_fairy
+    fairy._reset(
+    ~~~~~~~~~~~~^
+        pool,
+        ^^^^^
+    ...<2 lines>...
+        asyncio_safe=can_manipulate_connection,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/claude-0/s/625499367457/scratchpad/v313/lib/python3.13/site-packages/sqlalchemy/pool/base.py", line 1523, in _reset
+    pool._dialect.do_rollback(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 141, in _call
+    self._hit('after ' + name)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk347_interrupted_write.py", line 148, in _hit
+    raise KeyboardInterrupt(name)
+KeyboardInterrupt: after do_rollback
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 909}
+___________________ test_every_boundary_of_a_worker_catch_up ___________________
+tests/test_tk347_interrupted_write.py:348: in test_every_boundary_of_a_worker_catch_up
+    assert seen.count('after do_commit') == 2 and len(seen) > 200
+E   AssertionError: assert (2 == 2 and 132 > 200)
+E    +  where 2 = <built-in method count of list object at 0x7fa4e72b4640>('after do_commit')
+E    +    where <built-in method count of list object at 0x7fa4e72b4640> = ['after_transaction_create', 'before_cursor_execute', 'after_cursor_execute', 'before do_begin', 'after do_begin', 'after_begin', ...].count
+E    +  and   132 = len(['after_transaction_create', 'before_cursor_execute', 'after_cursor_execute', 'before do_begin', 'after do_begin', 'after_begin', ...])
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 1140}
+_________________ test_a_second_interrupt_inside_the_recovery __________________
+tests/test_tk347_interrupted_write.py:497: in test_a_second_interrupt_inside_the_recovery
+    interrupted_once()
+tests/test_tk347_interrupted_write.py:496: in interrupted_once
+    assert world.hook.run(world.write, 100)[1]
+E   assert False
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 1607}
+________________ test_an_uninterrupted_write_sends_the_same_sql ________________
+src/zanzibar/setengine/engine.py:395: in _drive
+    sub = stack[-1].send(value)
+          ^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration: MemberSet(pos=FrozenBitMap([0]), stars=frozenset(), neg=FrozenBitMap([]), ipos=frozenset(), ineg=frozenset())
+
+During handling of the above exception, another exception occurred:
+tests/test_tk347_interrupted_write.py:956: in test_an_uninterrupted_write_sends_the_same_sql
+    assert len(marked) == STATEMENTS_BEFORE[world.engine.dialect.name]
+E   AssertionError: assert 29 == 68
+E    +  where 29 = len(['BEGIN', 'UPDATE zanzibar_schema_record SET created_at=zanzibar_schema_record.created_at WHERE zanzibar_schema_record..., ?, ?, ?, ?, ?)', 'UPDATE zanzibar_store SET description=zanzibar_store.description WHERE zanzibar_store.id = ?', ...])
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 1741, 'line': 1414}
+============================= slowest 5 durations ==============================
+64.29s call     tests/test_tk347_interrupted_write.py::test_every_line_of_a_write[block]
+56.43s call     tests/test_tk347_interrupted_write.py::test_every_line_of_a_write[unfile]
+28.23s call     tests/test_tk347_interrupted_write.py::test_an_interrupt_while_tailing_the_log
+26.72s call     tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[unblock-False-False]
+17.86s call     tests/test_tk347_interrupted_write.py::test_the_set_engine_never_answers_from_half_a_change[TupleSource]
+=========================== short test summary info ============================
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[retry]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[other write]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[read]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[catch_up]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[refresh]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[rollback, retry]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_with_every_follow_up[none]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[unblock-True-True]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[file-True-True]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[unfile-True-True]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[block-True-False]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_on_the_other_shapes[unfile-True-False]
+FAILED tests/test_tk347_interrupted_write.py::test_every_boundary_of_a_worker_catch_up
+FAILED tests/test_tk347_interrupted_write.py::test_a_second_interrupt_inside_the_recovery
+FAILED tests/test_tk347_interrupted_write.py::test_an_uninterrupted_write_sends_the_same_sql
+15 failed, 32 passed in 369.53s (0:06:09)

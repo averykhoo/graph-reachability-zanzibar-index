@@ -1,0 +1,17 @@
+| 300i new_issue | 450 to 55; 373 to 57 | 309 to 122; 300 to 128 | 452 to 39; 375 to 52 | 568 to 261; 446 to 198 |
+| 300i level | 240 to 40; 206 to 47 | 74 to 33; 70 to 36 | 237 to 34; 206 to 47 | 123 to 51; 152 to 70 |
+| 300i widest | 11,408 to 44; 11,406 to 44 | 2,789 to 158; 3,059 to 187 | 11,408 to 42; 11,406 to 42 | 4,917 to 231; 4,882 to 194 |
+| 300i narrow | 1,790 to 38; 1,788 to 38 | 447 to 34; 445 to 32 | 1,790 to 38; 1,788 to 38 | 753 to 72; 737 to 68 |
+| 300i site_join | 6,963 to 38; 7,536 to 44 | 1,650 to 176; 1,916 to 207 | 6,963 to 33; 7,536 to 38 | 3,282 to 244; 4,245 to 235 |
+| 1000i new_issue | 450 to 55; 373 to 57 | 341 to 122; 299 to 129 | 452 to 39; 375 to 52 | 645 to 241; 437 to 175 |
+| 1000i level | 241 to 41; 208 to 47 | 81 to 40; 85 to 51 | 238 to 35; 208 to 47 | 152 to 53; 135 to 71 |
+| 1000i widest | 37,070 to 78; 37,068 to 78 | 9,035 to 567; 10,660 to 587 | 37,070 to 63; 37,068 to 63 | 15,533 to 739; 16,247 to 692 |
+| 1000i narrow | 6,335 to 39; 6,333 to 39 | 1,518 to 84; 1,538 to 80 | 6,335 to 39; 6,333 to 39 | 2,525 to 147; 2,836 to 124 |
+| 1000i site_join | 22,464 to 71; 24,352 to 81 | 5,716 to 656; 6,370 to 672 | 22,468 to 40; 24,354 to 45 | 10,229 to 794; 10,599 to 717 |
+| conf site_join | 1,910 to 63; 1,908 to 66 | 630 to 101; 609 to 120 | 1,910 to 63; 1,908 to 66 | 1,188 to 168; 1,067 to 141 |
+| conf restrict | 728 to 57; 736 to 56 | 565 to 220; 466 to 211 | 728 to 56; 736 to 56 | 836 to 261; 1,111 to 409 |
+| conf new_page | 367 to 60; 279 to 46 | 122 to 37; 96 to 36 | 364 to 51; 279 to 46 | 197 to 80; 147 to 68 |
+| conf move_page | 53 to 30; 49 to 28 | 16 to 13; 15 to 13 | 53 to 30; 49 to 28 | 24 to 26; 22 to 24 |
+sqlite times faster: min 1.1 median 4.2 max 19.2 28
+pg times faster: min 0.9 median 5.1 max 25.1 28
+runs a cell {4}

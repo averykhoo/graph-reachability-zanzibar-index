@@ -1,0 +1,32 @@
+# chkseam note
+- 22:40 read overlay.py, doc
+- READ suspicion A: Overlay._set zeroes n0/d0 of a pair removed and re-added in one call (`replaced`) while its old row is still stored; size_into/size_out/held_directly then add DB count + (n>0)-(n0>0) => counts it twice. Only when node not in full_s/full_o (side > bound). To test: advance_index(cap active) batch [remove u1 g, add u1 g, grant g] with |g| > bound.
+- my fuzzer fz.py/gen.py/cmp.py/go.sh works; smoke 6 seeds each route equal (PYTHONHASHSEED fixed; outbox order depends on it in BOTH trees)
+- FINDING 1 (confirmed, bound 5, dirA.py ROUTE=sync): async-lag log rows [remove u1 g, add u1 g, grant g#member plain doc:d], store reopened sync=True, next add_tuple -> "InvariantViolation closure region count mismatch: count(*) gave (9, 0), the loaded region has (8, 0)"; 706bcea accepts. Cause Overlay._set replaced + size_into. Loud, no stale ALLOW; catch_up works. Default bound needs a group > 50,000.
+- FINDING 1 confirmed at DEFAULT bound with group of 50,010 members (dirAbig.py), old tree accepts
+- 22:45 brk.py (cuts at random statements/lines, rollback/commit/savepoint) 12 histories bound 3 clean; camp3 running. fuzz w1,a1,a5 equal (1 trivially different outbox order; 1 old-tree-only stale midread)
+- PG: /var/tmp/chkseam-pg-ogCq port 55917 (mine; stop+delete at end)
+- brk bound3/default (80 histories): no row leak, no wrong answers after rollback/savepoint. One Boom at a random LINE inside add_tuple + commit without rollback leaves node without bridge (check same in ref)
+- fuzz: w4 seed 1120 step 8 same wrong ALLOW in BOTH trees (preexisting or my misuse) - look
+- two-stores 'ROWS' were my harness bugs (fixed: conc.py plan order, fz.py BEGIN recipe); after the fix clean: conc 4000+4 sqlite
+- 22:57 fuzz so far equal: widx bounds 1,4,default,9+caps,20(off); async 1,5,12,default; sync 2,default (45 seeds x 9 steps each). Seeds 1120/1201 wrong in both = my missing BEGIN recipe (gone after fix). Seed 1406: OLD tree wrong after session.expunge_all between writes, NEW right. midread diffs: old had unflushed refcounts; new right.
+- PG widx bound 2: 225 steps equal bar outbox order x2; default 180 equal
+- 23:00 plain ReachabilityIndex vs my own path-count model (ri.py): 3600 steps at bounds 1,5,6,default, path limit 5: outcomes, rows, refcounts, outbox replay all right
+- outbox replica + prune (cons.py): ~800 comparisons right; paranoia full catches a deleted edge and ref row; a +1 indirect count by raw SQL is NOT caught, same in old
+- PG fuzz (p2,pd,pa,ps) 720 steps equal bar outbox order x2
+- PG conc.py: 20 seeds two writers + async mix, two stores: right, no deadlock/retry
+- coordinator: also check bfd7f6b (merge on wt/int2): repeat w/ lookups + build/rebuild; worktree wtchkint; report per commit
+- FINDING 1 also present on bfd7f6b
+- cost.py (200 vs 2000 docs): statements constant (31-41 a write vs 209-286 old), CPU flat, no table scans
+- MUTANT m2 (names_reached ignores the rows waiting) SURVIVES 257 tests (overlay, small_bound, edge batches, set evaluation, matrix, tk158, reg14) -> test gap; directed repro next
+- dirM2.py: mutant m2 gives stale ALLOW (v True, truth False) in one catch_up batch [add parent, add x]; real code right. Existing files tested do not notice
+- m2 survives 280 further tests (named_scopes, ordered_solve, scope_counts, hypothesis, fixpoint tier, tk312*, connectedstore, tk73/74). bfd7f6b i1-i3 (lookups+rebuild) rows/answers/lookups equal to 706bcea; outbox differs only after a rebuild of a recursive schema (bulk now, was incremental) - expected
+- 23:27 bfd7f6b: i1-i8 (fuzz with lookups+rebuild, SQLite+PG), intw (rebuild in/after open write, foreign statement inside call, writer+rebuilder+reader threads; SQLite+PG), brk, cons, ri, conc: all right
+- mutants m14 (partial not refused) and m15 (held_directly ignores waiting) survive the 257; tk347 to be tried on m14; m2 vs whole tests/ started
+- coordinator: 5ab4c1a repairs finding 1 + m2; move to it (wtchkint re-checked out)
+- 5ab4c1a: dirA, dirAbig (default bound), dirM2 right
+- 23:36 5ab4c1a: j1-j3 x2 (AGAIN batches) rows/answers/lookups equal; m2 now caught; survivors m14?,m15,m16,m17 (n2 equivalent)
+- 23:46 20407 (old refuses remove), 20516 (mid raw read), 21408 (old wrong refcount after expunge): being classified
+- 23:55 20407: old tree lost the edge after a savepoint rollback, new right; 20516 old unflushed refcount. brk 24600 on 5ab4c1a: InvariantViolation 'commit inside an open write call' after a line cut -> looking
+- 00:07 25622 = my cut inside is_sqlite's broad except, artefact. Mutant m14 (partial not refused) BREAKS at brk2.py 25627 bound 3 (committed refcount 4 != degree 3); real code right; repo tests (overlay + tk347) do not see it: test gap. l1-l4 equal.
+- 00:08 done, cleaned up. l5,l6 equal bar outbox (l5 after rebuild; l6 order once). Verdict 5ab4c1a PASS, 24906fd/bfd7f6b carry finding 1 (minor)

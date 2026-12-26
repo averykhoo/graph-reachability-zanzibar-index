@@ -1,0 +1,9 @@
+l1.wtchkint.jsonl {'steps': 360, 'refused': 16}
+l2.wtchkint.jsonl {'steps': 225, 'refused': 7}
+l3.wtchkint.jsonl {'steps': 270, 'refused': 8}
+l4.wtchkint.jsonl {'steps': 270, 'refused': 66}
+l5.wtchkint.jsonl {'steps': 135, 'refused': 4, 'DIFF outboxset': 18, 'DIFF outboxorder': 18}
+   outboxset ((26406, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((26406, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+l6.wtchkint.jsonl {'steps': 180, 'refused': 5, 'DIFF outboxorder': 1}
+   outboxorder ((26517, 0), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])

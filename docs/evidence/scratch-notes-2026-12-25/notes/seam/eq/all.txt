@@ -1,0 +1,13 @@
+== 5100 150 f1 BOUND=1
+{'equal ok': 490, 'wrong': 0, 'equal AdmissionRejected': 17}
+== 5300 150 f2 BOUND=2
+{'equal ok': 638, 'wrong': 0, 'equal AdmissionRejected': 44}
+== 6000 300 f3
+{'equal ok': 1069, 'wrong': 0, 'equal AdmissionRejected': 118}
+== 5500 150 f4 BOUND=3 CAP=6 PATHS=3
+{'equal ok': 555, 'wrong': 0, 'equal AdmissionRejected': 45, 'equal ClosureFanoutExceeded': 7}
+== 5700 100 f5 BOUND=5 PARANOIA=full
+{'equal ok': 237, 'wrong': 0, 'equal AdmissionRejected': 26}
+== 5900 100 f6 BOUND=1 PARANOIA=off STEPS=20
+{'equal ok': 606, 'wrong': 0, 'equal AdmissionRejected': 49}
+ALLDONE

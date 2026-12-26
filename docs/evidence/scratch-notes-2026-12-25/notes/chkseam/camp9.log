@@ -1,0 +1,14 @@
+k1.wtchkint.jsonl {'steps': 360, 'refused': 15}
+k2.wtchkint.jsonl {'steps': 360, 'refused': 14}
+k3.wtchkint.jsonl {'steps': 360, 'refused': 16, 'DIFF outboxorder': 2}
+   outboxorder ((23215, 2), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+k4.wtchkint.jsonl {'steps': 225, 'refused': 8}
+ src/zanzibar/graphindex/overlay.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+m15a.wtchkmut.jsonl {'steps': 360, 'refused': 14}
+m15b.wtchkmut.jsonl {'steps': 270, 'refused': 9, 'DIFF outboxorder': 2}
+   outboxorder ((23215, 2), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+ src/zanzibar/graphindex/overlay.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+m17a.wtchkmut.jsonl {'steps': 360, 'refused': 16, 'DIFF outboxorder': 2}
+   outboxorder ((23215, 2), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'])

@@ -1,0 +1,20 @@
+i1.wtchkint.jsonl {'steps': 270, 'refused': 67}
+i2.wtchkint.jsonl {'steps': 360, 'refused': 13, 'DIFF outboxset': 54, 'DIFF outboxorder': 54}
+   outboxset ((11129, 7), ['ok', 'ok'], ['ok', 'ok'])
+   outboxorder ((11129, 7), ['ok', 'ok'], ['ok', 'ok'])
+i3.wtchkint.jsonl {'steps': 360, 'refused': 11, 'DIFF outboxset': 74, 'DIFF outboxorder': 75}
+   outboxset ((11224, 6), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+   outboxorder ((11224, 6), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+i4.wtchkint.jsonl {'steps': 270, 'refused': 73}
+i5.wtchkint.jsonl {'steps': 360, 'refused': 11, 'DIFF outboxset': 69, 'DIFF outboxorder': 69}
+   outboxset ((11403, 2), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+   outboxorder ((11403, 2), ['ok', 'ok', 'ok'], ['ok', 'ok', 'ok'])
+i6.wtchkint.jsonl {'steps': 225, 'refused': 5, 'DIFF outboxset': 35, 'DIFF outboxorder': 35}
+   outboxset ((11511, 8), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((11511, 8), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+i7.wtchkint.jsonl {'steps': 180, 'refused': 5, 'DIFF outboxset': 32, 'DIFF outboxorder': 32}
+   outboxset ((11615, 1), ['ok', 'ok'], ['ok', 'ok'])
+   outboxorder ((11615, 1), ['ok', 'ok'], ['ok', 'ok'])
+i8.wtchkint.jsonl {'steps': 135, 'refused': 2, 'DIFF outboxset': 30, 'DIFF outboxorder': 30}
+   outboxset ((11712, 7), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+   outboxorder ((11712, 7), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])

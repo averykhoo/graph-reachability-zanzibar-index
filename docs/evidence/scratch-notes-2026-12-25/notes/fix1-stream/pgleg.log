@@ -1,0 +1,80 @@
+=== verify.sh: phase 'pg' started 20:08:08; no PASSED run of this phase in the ledger to estimate from ===
+gate lock acquired: /tmp/claude-0/s/625499367457/scratchpad/wtstream/.gate-runs/gate-tests.lock (phase pg)
+  read-scope guard: armed
+  interpreter: /tmp/claude-0/s/625499367457/scratchpad/v313/bin/python
+  set engine: RoaringSets present (both SetOps legs will really run)
+  server: PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+--- [pg] 41 server-backed module(s), 1518 node id(s) (floor 1492) ---
+  tests/test_bitmap_admission.py
+  tests/test_bitmap_confluence_inherit.py
+  tests/test_bitmap_grouping.py
+  tests/test_bitmap_ha.py
+  tests/test_bitmap_objects.py
+  tests/test_bitmap_one_statement.py
+  tests/test_bitmap_output.py
+  tests/test_bitmap_output_types.py
+  tests/test_bitmap_read_isolation.py
+  tests/test_bitmap_store.py
+  tests/test_concurrency.py
+  tests/test_connectedstore_concurrency.py
+  tests/test_connectedstore_multi_instance.py
+  tests/test_outbox_snapshot.py
+  tests/test_postgres_ha.py
+  tests/test_roaring_seams.py
+  tests/test_tk140_one_write_path.py
+  tests/test_tk157_store_adopt.py
+  tests/test_tk158_cheap_refusal.py
+  tests/test_tk28_streaming_build.py
+  tests/test_tk315_check_many.py
+  tests/test_tk317_multi_replica_revoke.py
+  tests/test_tk318_bitmap_sql.py
+  tests/test_tk318_lookup_bitmap.py
+  tests/test_tk334_bitmap_bench.py
+  tests/test_tk334_full_scale.py
+  tests/test_tk335_cache_probe.py
+  tests/test_tk341_rollback.py
+  tests/test_tk342_autoflush_off.py
+  tests/test_tk344_autocommit_refusal.py
+  tests/test_tk347_interrupted_write.py
+  tests/test_tk349_dead_node_barrier.py
+  tests/test_tk349_edge_batch_guards.py
+  tests/test_tk349_edge_batches.py
+  tests/test_tk349_named_scopes.py
+  tests/test_tk349_ordered_solve.py
+  tests/test_tk349_savepoints.py
+  tests/test_tk349_scope_counts.py
+  tests/test_tk349_scope_fuzz.py
+  tests/test_tk349_set_evaluation.py
+  tests/test_tk353_edge_foreign_keys.py
+=== [pg] the server-backed tests (on ZANZIBAR_TEST_DSN) ===
+  target: server-backed modules (1518 node ids)   (minimum passed: 1518)
+........................................................................ [  4%]
+........................................................................ [  9%]
+........................................................................ [ 14%]
+........................................................................ [ 18%]
+........................................................................ [ 23%]
+.....................................s..s..s............................ [ 28%]
+........................................................................ [ 33%]
+........................................................................ [ 37%]
+........................................................................ [ 42%]
+........................................................................ [ 47%]
+...........................s............................................ [ 52%]
+........................................................................ [ 56%]
+........................................................................ [ 61%]
+........................................................................ [ 66%]
+........................................................................ [ 71%]
+........................................................................ [ 75%]
+........................................................................ [ 80%]
+........................................................................ [ 85%]
+........................................................................ [ 90%]
+........................................................................ [ 94%]
+........................................................................ [ 99%]
+......                                                                   [100%]
+1514 passed, 4 skipped in 2355.59s (0:39:15)
+  pg summary: 1514 passed, 4 skipped in 2355.59s (0:39:15)
+  pg tests passed; checking that they used the server
+=== pg phase PASSED (1254 test(s) in 41 module(s) held a PostgreSQL connection; floor 1051) ===
+
+=== verify.sh: phase 'pg' PASSED ===
+    run log: .gate-runs/20261225-200808-pg.log   (ledger: .gate-runs/ledger.tsv)
+rc=0

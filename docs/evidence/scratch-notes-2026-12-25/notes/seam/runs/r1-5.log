@@ -1,0 +1,35 @@
+........................................................................ [  9%]
+........................................................................ [ 18%]
+........................................................................ [ 27%]
+........................................................................ [ 36%]
+........................................................................ [ 45%]
+........................................................................ [ 54%]
+........................................................................ [ 63%]
+........................................................................ [ 72%]
+........................................................................ [ 81%]
+.......................................................................F [ 90%]
+FFF.............................F....................................... [ 99%]
+.....                                                                    [100%]
+=================================== FAILURES ===================================
+E   zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:542: zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+E   zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:542: zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+E   zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:542: zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+E   zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:542: zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+E   AssertionError: the _gc_subject_node strip arm did not emit on this fixture: []
+    assert [] == [('folder', 'f1')]
+      
+      Right contains one more item: ('folder', 'f1')
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk79_outbox_replica.py:302: AssertionError: the _gc_subject_node strip arm did not emit on this fixture: []
+=========================== short test summary info ============================
+FAILED tests/test_tk349_ordered_solve.py::test_the_rows_are_those_of_the_region_solve_and_the_answers_the_oracles[VIEW]
+FAILED tests/test_tk349_ordered_solve.py::test_the_rows_are_those_of_the_region_solve_and_the_answers_the_oracles[GATED]
+FAILED tests/test_tk349_ordered_solve.py::test_the_rows_are_those_of_the_region_solve_and_the_answers_the_oracles[MIXED]
+FAILED tests/test_tk349_ordered_solve.py::test_the_rows_are_those_of_the_region_solve_and_the_answers_the_oracles[NEST]
+FAILED tests/test_tk79_outbox_replica.py::test_subject_gc_strip_arm_rows_reach_the_replica
+5 failed, 792 passed in 584.11s (0:09:44)
+rc=1

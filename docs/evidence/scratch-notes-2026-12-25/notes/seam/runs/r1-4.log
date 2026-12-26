@@ -1,0 +1,76 @@
+........................................................................ [ 10%]
+..............FFFFFF.F.FFFFF............................................ [ 20%]
+........................................................................ [ 31%]
+........................................................................ [ 41%]
+.............................FF.....F................................... [ 51%]
+........................................................................ [ 62%]
+........................................................................ [ 72%]
+.............F.......................................................... [ 82%]
+.........................................................FF............. [ 93%]
+................................................                         [100%]
+=================================== FAILURES ===================================
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_cascade_fixpoint_tier.py:172: AttributeError: 'ReachabilityIndex' object has no attribute '_node_cache'
+E   AssertionError: assert ['UndeclaredRead'] == []
+      
+      Left contains one more item: 'UndeclaredRead'
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk123_top_level.py:137: AssertionError: assert ['UndeclaredRead'] == []
+E   AssertionError: assert ['UndeclaredR...teLockUnsafe'] == ['WriteLockUnsafe']
+      
+      At index 0 diff: 'UndeclaredRead' != 'WriteLockUnsafe'
+      Left contains one more item: 'WriteLockUnsafe'
+      Use -v to get more diff
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk123_top_level.py:147: AssertionError: assert ['UndeclaredR...teLockUnsafe'] == ['WriteLockUnsafe']
+E   AssertionError: not rooted at ZanzibarError: ['zanzibar.graphindex.overlay.UndeclaredRead']
+    assert not ['zanzibar.graphindex.overlay.UndeclaredRead']
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk123_top_level.py:264: AssertionError: not rooted at ZanzibarError: ['zanzibar.graphindex.overlay.UndeclaredRead']
+E   zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:529: zanzibar.graphindex.invariants.InvariantViolation: a derived relation is evaluated for a write outside a write call
+E   TypeError: the JSON object must be str, bytes or bytearray, not frozenset
+/usr/local/lib/python3.13/json/__init__.py:345: TypeError: the JSON object must be str, bytes or bytearray, not frozenset
+E   TypeError: unsupported operand type(s) for ^: 'set' and 'str'
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/src/zanzibar/graphindex/processor.py:1386: TypeError: unsupported operand type(s) for ^: 'set' and 'str'
+=========================== short test summary info ============================
+FAILED tests/test_cascade_fixpoint_tier.py::test_full_does_not_imply_the_tier
+FAILED tests/test_cascade_fixpoint_tier.py::test_tier_runs_and_is_a_fixpoint_on_clean_traffic
+FAILED tests/test_cascade_fixpoint_tier.py::test_tier_detects_a_skipped_reconcile[skip_key0]
+FAILED tests/test_cascade_fixpoint_tier.py::test_tier_detects_a_skipped_reconcile[skip_key1]
+FAILED tests/test_cascade_fixpoint_tier.py::test_tier_detects_a_skipped_reconcile[skip_key2]
+FAILED tests/test_cascade_fixpoint_tier.py::test_tier_detects_a_skipped_reconcile[skip_key3]
+FAILED tests/test_cascade_fixpoint_tier.py::test_the_tier_runs_outside_the_cache_scopes
+FAILED tests/test_cascade_fixpoint_tier.py::test_sabotage_reconciled_union_ships_dead[skip_key0]
+FAILED tests/test_cascade_fixpoint_tier.py::test_sabotage_reconciled_union_ships_dead[skip_key1]
+FAILED tests/test_cascade_fixpoint_tier.py::test_sabotage_reconciled_union_ships_dead[skip_key2]
+FAILED tests/test_cascade_fixpoint_tier.py::test_sabotage_reconciled_union_ships_dead[skip_key3]
+FAILED tests/test_cascade_fixpoint_tier.py::test_the_sabotaged_union_is_not_trivially_empty
+FAILED tests/test_tk123_top_level.py::test_every_exception_is_exported_from_the_top_level
+FAILED tests/test_tk123_top_level.py::test_census_detects_a_missing_export - ...
+FAILED tests/test_tk123_top_level.py::test_every_exception_is_rooted_and_keeps_its_builtin_base
+FAILED tests/test_tk312_scc_solve.py::test_scc_dependents_is_fan_out_filtered_to_the_scc
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[treat_a_star_change_as_its_exceptions]
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[compare_a_residue_with_the_argument]
+18 failed, 678 passed in 606.18s (0:10:06)
+rc=1

@@ -1,0 +1,18 @@
+m1 sent flips not reread | 1 failed in 2.76s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[50000-public] 3s
+m2 names_reached ignores waiting | 257 passed in 257.54s (0:04:17) | 258s
+m3 overlap counts as read | 1 failed, 11 passed in 25.70s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[1-outer2] 26s
+m4 forget keeps epoch | 1 failed, 4 passed in 9.69s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[5-public] 10s
+m5 waiting node values lost | 1 failed, 4 passed in 12.58s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[5-public] 13s
+m6 stale recorder witness | 1 failed in 2.64s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[50000-public] 3s
+m7 sizes ignore waiting | 1 failed, 86 passed in 52.93s | FAILED tests/test_tk349_overlay.py::test_no_more_pairs_wait_than_the_bound[7] 54s
+m8 dead id by kill ignored | 1 failed in 2.30s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[50000-public] 3s
+m9 no forget after foreign write | 1 failed, 30 passed in 31.94s | FAILED tests/test_tk349_overlay.py::test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows 33s
+m10 old watermark ignored | 1 failed in 1.31s | FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[50000-public] 2s
+m11 derived flag sticks | 1 failed, 162 passed in 180.93s (0:03:00) | FAILED tests/test_tk349_edge_batch_guards.py::test_a_row_that_keeps_a_path_is_no_longer_derived 182s
+m12 lock after open | 1 failed, 31 passed in 26.72s | FAILED tests/test_tk349_overlay.py::test_no_statement_of_the_index_itself_makes_the_overlay_send_early[public] 27s
+m13 undeclared is no | 1 failed, 12 passed in 29.98s | FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[the operands not declared] 31s
+m14 partial not refused | 257 passed in 310.31s (0:05:10) | 311s
+m15 held_directly ignores waiting | 257 passed in 274.38s (0:04:34) | 275s
+m16 reborn residue updates | 257 passed in 276.10s (0:04:36) | 277s
+m17 made list not entity epoch | 257 passed in 269.14s (0:04:29) | 270s
+m18 old txn overlay used | 1 failed, 74 passed in 31.87s | FAILED tests/test_tk349_overlay.py::test_an_overlay_left_behind_is_not_used_by_a_later_transaction 32s

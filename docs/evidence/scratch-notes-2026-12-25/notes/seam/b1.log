@@ -1,0 +1,23 @@
+open-u40: starting
+open-u40: building
+open-u40: reading every answer
+open-u40: M1: widest person, paranoia off
+open-u40: M1: median person, paranoia off
+open-u40: M1: widest person, paranoia residue
+open-u40: M1: median person, paranoia residue
+open-u40: M2: write 1 of 15, add_ordinary_issue 0
+open-u40: M2: write 2 of 15, add_public_issue 0
+open-u40: M2: write 3 of 15, add_team_member 0
+open-u40: M2: write 4 of 15, revoke_team_member 0
+open-u40: M2: write 5 of 15, set_level 0
+open-u40: M2: write 6 of 15, add_ordinary_issue 1
+open-u40: M2: write 7 of 15, add_public_issue 1
+open-u40: M2: write 8 of 15, add_team_member 1
+open-u40: M2: write 9 of 15, revoke_team_member 1
+open-u40: M2: write 10 of 15, set_level 1
+open-u40: M2: write 11 of 15, add_ordinary_issue 2
+open-u40: M2: write 12 of 15, add_public_issue 2
+open-u40: M2: write 13 of 15, add_team_member 2
+open-u40: M2: write 14 of 15, revoke_team_member 2
+open-u40: M2: write 15 of 15, set_level 2
+open-u40: complete

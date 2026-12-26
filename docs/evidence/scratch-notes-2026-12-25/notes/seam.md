@@ -8,3 +8,4 @@ PYTHONHASHSEED=0: rows and exact ordered outbox equal 40 seeds (old code itself 
 - conf-tiles 1-5 green (verify.sh, runs/c1.sum c2.sum). tests tiles: runs/f2.sum; tile 1 had 2 reds (both fixed), tiles 1+2 to rerun on final tree (f3).
 - bench alternating: res.jsonl (alt.sh), table.py; then pub.sh copies evidence. Equality final: eq/all.txt (eqall.sh).
 - left: PG leg (runs/pgleg), doc placeholders (@TABLE@ @FACTORS@ @EQUAL@ @RUNS@), records phase, stop PG server.
+22:35 final: g1 tiles, gc conf, pgleg3, r1 records, l1 lean green; PG server stopped, /var/tmp/seam-pg-j39t3d NOT deleted (removal refused by the harness)

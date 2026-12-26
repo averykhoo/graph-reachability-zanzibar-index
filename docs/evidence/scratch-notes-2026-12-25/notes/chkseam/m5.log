@@ -1,0 +1,7 @@
+m2 | 1 failed, 2 passed in 6.42s ['FAILED tests/test_tk349_overlay.py::test_every_world_is_right_at_every_bound_and_by_every_route[50000-outer]']
+m15 | 113 passed in 79.83s (0:01:19) []
+n1 again kept as row | 1 failed, 92 passed in 38.16s ['FAILED tests/test_tk349_overlay.py::test_a_tuple_goes_and_comes_back_in_one_batch[sync-_old_row_stays-people]']
+n2 again not cleared | 113 passed in 64.74s (0:01:04) []
+m7 | 1 failed, 102 passed in 43.71s ['FAILED tests/test_tk349_overlay.py::test_what_is_counted_does_not_depend_on_what_was_sent']
+m16 | 113 passed in 70.80s (0:01:10) []
+m14 | 162 passed in 330.44s (0:05:30) []

@@ -1,0 +1,80 @@
+## a statement of the caller does not send | 1 failed, 1 passed, 74 deselected in 0.95s
+     E   assert (9 == 9 and 0 == 1)
+     E    +  where 9 = len({(18, 2): <zanzibar.graphindex.overlay.Pair object at 0x7f66db1d4d60>, (18, 3): <zanzibar.graphindex.overlay.Pair obje...ndex.overlay.Pair object at 0x7f66db1d4dd0>, (18, 5): <za
+     E    +    where {(18, 2): <zanzibar.graphindex.overlay.Pair object at 0x7f66db1d4d60>, (18, 3): <zanzibar.graphindex.overlay.Pair obje...ndex.overlay.Pair object at 0x7f66db1d4dd0>, (18, 5): <zanzibar
+    
+      test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows
+## a write of the caller does not forget | 1 failed, 75 deselected in 3.98s
+     E   assert not {1: {2: <zanzibar.graphindex.overlay.Pair object at 0x7f356ad403c0>, 3: <zanzibar.graphindex.overlay.Pair object at 0x...raphindex.overlay.Pair object at 0x7f356ad40970>, 5: <zanzibar.g
+     E    +  where {1: {2: <zanzibar.graphindex.overlay.Pair object at 0x7f356ad403c0>, 3: <zanzibar.graphindex.overlay.Pair object at 0x...raphindex.overlay.Pair object at 0x7f356ad40970>, 5: <zanzibar.gr
+    
+      test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows
+## the commit does not look at open calls | 1 failed, 75 deselected in 0.78s
+     E   Failed: DID NOT RAISE InvariantViolation
+    
+      test_a_commit_inside_an_open_call_is_refused
+## a dropped write does not refuse the commit | 17 failed, 7 passed, 52 deselected in 5.29s
+     E   Failed: DID NOT RAISE InterruptedWrite
+     E   Failed: DID NOT RAISE InterruptedWrite
+     E   Failed: DID NOT RAISE InterruptedWrite
+    
+      test_a_write_cut_off_half_way_cannot_be_committed[public-_set-RuntimeError]
+      test_a_write_cut_off_half_way_cannot_be_committed[public-_send_edges-RuntimeError]
+      test_a_write_cut_off_half_way_cannot_be_committed[public-_send_records-RuntimeError]
+      test_a_write_cut_off_half_way_cannot_be_committed[public-_send_nodes-RuntimeError]
+## a refusal drops what was finished | 1 failed, 75 deselected in 0.68s
+     E   AssertionError: assert False
+     E    +  where False = check('...', 'user', 'a', 'member', 'group', 'g')
+     E    +    where check = <zanzibar.graphindex.wildcard.WildcardIndex object at 0x7feccc6b1be0>.check
+    
+      test_a_refused_edge_leaves_the_ones_before_it
+## an overlay is good in any transaction | 1 failed, 75 deselected in 0.63s
+     E   AssertionError: assert <zanzibar.graphindex.overlay.Overlay object at 0x7f6914aae850> is None
+     E    +  where <zanzibar.graphindex.overlay.Overlay object at 0x7f6914aae850> = <function opened at 0x7f691494bba0>(<sqlmodel.orm.session.Session object at 0x7f6914ad4830>, 'w0')
+     E    +    where <function opened at 0x7f691494bba0> = overlay.opened
+    
+      test_an_overlay_left_behind_is_not_used_by_a_later_transaction
+## one overlay for every store | 1 failed, 75 deselected in 0.74s
+     E   assert <zanzibar.graphindex.overlay.Overlay object at 0x7f4eb35df390> is not <zanzibar.graphindex.overlay.Overlay object at 0x7f4eb35df390>
+    
+      test_two_stores_and_two_sessions_share_nothing
+## a change of memory is not marked as torn | 2 failed, 22 passed, 52 deselected in 7.09s
+     E   Failed: DID NOT RAISE InterruptedWrite
+     E   Failed: DID NOT RAISE InterruptedWrite
+    
+      test_a_write_cut_off_half_way_cannot_be_committed[public-_set-RuntimeError]
+      test_a_write_cut_off_half_way_cannot_be_committed[one call-_set-RuntimeError]
+## a send is not marked as torn | 24 passed, 52 deselected in 6.33s
+    
+## the bound is not asked | 2 failed, 12 passed, 62 deselected in 71.37s (0:01:11)
+     E   assert 301 <= 40
+     E    +  where 301 = max(<generator object test_no_more_pairs_wait_than_the_bound.<locals>.<genexpr> at 0x7fa6a4a2b4c0>)
+     E   assert 301 <= 7
+    
+      test_no_more_pairs_wait_than_the_bound[40]
+      test_no_more_pairs_wait_than_the_bound[7]
+## the region is read before the limit | 2 failed, 74 deselected in 1.43s
+     E   AssertionError: (8, 60)
+     E   assert (8 <= 12 and 60 <= 21)
+     E    +  where 8 = len(['SELECT zanzibar_delta_outbox.id \nFROM zanzibar_delta_outbox \nWHERE zanzibar_delta_outbox.store_id = ? ORDER BY zan...r_edge \nWHERE zanzibar_edge.store_id = ? AND zanzibar_ed
+    
+      test_a_refused_edge_is_not_read_first[30]
+      test_a_refused_edge_is_not_read_first[90]
+## the sum of the ways is not asked | 1 failed, 75 deselected in 0.59s
+     E   Failed: DID NOT RAISE PathCountExceeded
+    
+      test_one_way_too_many_is_refused_before_anything_is_written
+## the lock is taken after the first read | 1 failed, 75 deselected in 0.65s
+     E   AssertionError: ['SELECT zanzibar_node.id, zanzibar_node.store_id, zanzibar_node.predicate, zanzibar_node.type, zanzibar_node.name, za...anzibar_node.predicate, zanzibar_node.type, zanzibar_node.n
+     E   assert 9 < 0
+     E    +  where 9 = <function test_the_locks_come_first_and_in_their_order.<locals>.first at 0x7f5da6bc0860>(['SELECT zanzibar_node.id, zanzibar_node.store_id, zanzibar_node.predicate, zanzibar_node.typ
+    
+      test_the_locks_come_first_and_in_their_order
+## the end of a call does not send | 3 failed, 1 passed, 72 deselected in 0.90s
+     E   AssertionError: assert False
+     E    +  where False = check('...', 'user', 'a', 'see', 'doc', 'd1')
+     E    +    where check = <zanzibar.graphindex.wildcard.WildcardIndex object at 0x7fa93b4c1d30>.check
+    
+      test_a_savepoint_takes_its_write_back_and_the_next_write_does_not_see_it
+      test_a_callers_nested_transaction_keeps_what_it_released
+      test_a_reader_between_two_writes_sees_the_first

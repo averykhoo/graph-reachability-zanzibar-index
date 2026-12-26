@@ -1,0 +1,28 @@
+pytest
+sqlmodel
+pyroaring
+hypothesis
+# The user-docs build (userdocs/, TK151) runs INSIDE the gate (tests/test_userdocs_build.py),
+# so these are test dependencies too. Same ranges as pyproject.toml's `docs` extra.
+sphinx>=8,<9
+myst-parser>=4,<5
+furo
+# The build backend: tests/test_tk344_release_contents.py builds the wheel and the sdist.
+# Same range as pyproject.toml's `[build-system]`.
+setuptools>=77
+# The linter and type checker the gate runs (verify.sh lean, step 4h; TK182). Same EXACT pins
+# as pyproject.toml's `lint` extra -- scripts/lint_gate.py refuses any other version.
+ruff==0.17.3
+mypy==2.4.1
+
+# PostgreSQL driver -- needed ONLY for the server leg of the gate (`verify.sh pg`: CI's
+# `postgres` job, optional locally; scripts/pg_leg.py derives its test modules). Everything else runs on stdlib
+# sqlite3, so a checkout without this installed is still fully green -- with no DSN set,
+# tests/conftest.py drops that module at COLLECTION rather than skipping it (verify.sh
+# tolerates zero skips, deliberately).
+# Bring the server up with `bash scripts/pg_local.sh start` and export ZANZIBAR_TEST_DSN.
+# The DSN scripts/pg_local.sh prints is `postgresql+psycopg2://...`, hence psycopg2 and
+# not psycopg (v3); psycopg works too, but only if you also change the DSN's driver
+# suffix to `postgresql+psycopg://`. SQLite and PostgreSQL are the only supported
+# backends -- see docs/architecture/overview.md, "Supported database backends".
+psycopg2-binary

@@ -1,0 +1,20 @@
+w1.wtchkseam.jsonl {'steps': 405, 'refused': 85, 'DIFF midreads': 1}
+   midreads ((1038, 6), ['c', 'ok'], ['c', 'ok'])
+w4.wtchkseam.jsonl {'steps': 405, 'refused': 96, 'old ALLOW': 7, 'new ALLOW': 7}
+   old ALLOW ((1120, 8), [1, 0, [['...', 'user', 'u0', 'r0', 'doc', 'd1'], True, False, False]])
+   new ALLOW ((1120, 8), [1, 0, [['...', 'user', 'u0', 'r0', 'doc', 'd1'], True, False, False]])
+wd.wtchkseam.jsonl {'steps': 405, 'refused': 97, 'old deny': 6, 'new deny': 6}
+   old deny ((1201, 6), [0, 7, [['...', 'user', 'u0', 'r2', 'folder', 'f1'], False, True, True]])
+   new deny ((1201, 6), [0, 7, [['...', 'user', 'u0', 'r2', 'folder', 'f1'], False, True, True]])
+wc.wtchkseam.jsonl {'steps': 405, 'refused': 96, 'DIFF midreads': 1}
+   midreads ((1314, 6), ['c', 'spback', 'ok'], ['c', 'spback', 'ok'])
+w20.wtchkseam.jsonl {'steps': 405, 'refused': 102, 'missing': 1, 'DIFF nodes': 2, 'DIFF edges': 1, 'DIFF outboxset': 1, 'DIFF outboxorder': 1, 'old deny': 1}
+   missing (1406, 'AUDIT')
+   nodes ((1406, 8), ['ok'], ['ok'])
+   edges ((1406, 8), ['ok'], ['ok'])
+   outboxset ((1406, 8), ['ok'], ['ok'])
+   outboxorder ((1406, 8), ['ok'], ['ok'])
+   old deny ((1406, 8), [0, 2, [['...', 'user', 'u0', 'member', 'group', 'g0'], False, True, True]])
+w50.wtchkseam.jsonl {'steps': 269, 'refused': 70, 'crash old=InvariantViolation new=False': 1}
+   crash ((1526, 8), [8, 'CRASH', 'InvariantViolation', "store='s1526' [pre-commit] I1: edge references a missing node: id=29 object_id=70 indirect_edge_count=1 store_id='s1526' subject_id=69 direct_edge_count=1 derived=False"], [8, ['c', 'c', 'c', 'ok'], '1da9c228', '961fc024'])
+wdc.wtchkseam.jsonl {'steps': 405, 'refused': 100}

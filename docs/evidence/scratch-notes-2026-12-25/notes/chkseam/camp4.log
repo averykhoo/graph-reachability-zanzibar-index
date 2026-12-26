@@ -1,0 +1,18 @@
+p2.wtchkseam.jsonl {'steps': 225, 'refused': 61, 'DIFF outboxorder': 2}
+   outboxorder ((5019, 6), ['c', 'ok'], ['c', 'ok'])
+pd.wtchkseam.jsonl {'steps': 180, 'refused': 51}
+pa.wtchkseam.jsonl {'steps': 180, 'refused': 4}
+ps.wtchkseam.jsonl {'steps': 135, 'refused': 4}
+{'acc': 719, 'rej': 481, 'checked sync': 12, 'checked mix': 12, 'two steps': 192}
+{'acc': 490, 'rej': 310, 'checked sync': 8, 'checked mix': 8, 'two steps': 128}
+{'steps': 164, 'fired stmt': 46, 'saved Boom': 19, 'fired line': 54, 'saved KeyboardInterrupt': 7, 'goon raised InterruptedWrite': 13, 'commit refused after KeyboardInterrupt CascadeNotRun': 14, 'commit refused after KeyboardInterrupt InterruptedWrite': 6, 'committed after Boom': 8, 'committed partial after Boom': 4, 'save-commit refused PendingRollbackError': 8, 'commit refused after Boom CascadeNotRun': 16, 'commit refused after Boom PendingRollbackError': 1, 'commit refused after refused CascadeNotRun': 1, 'saved refused': 1, 'goon raised AdmissionRejected': 1}
+   goon raised InterruptedWrite ('WildcardIndex.add_tuple was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make the write again',)
+   commit refused after KeyboardInterrupt CascadeNotRun ("commit refused: store 's' (first unpaired write: add_tuple) wrote to the graph index on a schema with boolean (and / but not) relations, but no DeltaProcessor.run_cascade ran in this transaction after",)
+   commit refused after KeyboardInterrupt InterruptedWrite ('WildcardIndex.remove_tuple was interrupted part way and its transaction is still open; committing now would store half of it. Call session.rollback(), then make the write again',)
+   committed after Boom (5600, 11, 'line/Boom/goon')
+   committed partial after Boom (5600, 11, 'line/Boom/goon')
+   save-commit refused PendingRollbackError (5603, 4, 'stmt/KeyboardInterrupt/save', "Can't reconnect until invalid transaction is rolled back.  Please rollback() fully before proceeding (Background on this error at: https://sqlalche.me/e/21/8s2b)")
+   commit refused after Boom CascadeNotRun ("commit refused: store 's' (first unpaired write: remove_tuple) wrote to the graph index on a schema with boolean (and / but not) relations, but no DeltaProcessor.run_cascade ran in this transaction af",)
+   commit refused after Boom PendingRollbackError ("This Session's transaction has been rolled back due to a previous exception during flush. To begin a new transaction with this Session, first issue Session.rollback(). Original exception was: cut (Bac",)
+   commit refused after refused CascadeNotRun ("commit refused: store 's' (first unpaired write: add_tuple) wrote to the graph index on a schema with boolean (and / but not) relations, but no DeltaProcessor.run_cascade ran in this transaction after",)
+   goon raised AdmissionRejected ('Non-existent edge cannot be removed',)

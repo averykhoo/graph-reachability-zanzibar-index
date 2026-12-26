@@ -1,0 +1,2 @@
+block 190 {'rollback': 22, 'close': 22} [(('rollback', 'after_cursor_execute'), 22), (('close', 'after_cursor_execute'), 22)]
+unblock 175 {'rollback': 25, 'close': 25} [(('rollback', 'after_cursor_execute'), 21), (('close', 'after_cursor_execute'), 21), (('rollback', 'after_flush'), 2), (('rollback', 'after_transaction_end'), 2), (('close', 'after_flush'), 2), (('close', 'after_transaction_end'), 2)]

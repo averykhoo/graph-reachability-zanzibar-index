@@ -1,0 +1,28 @@
+........................................................................ [  8%]
+........................................................................ [ 17%]
+........................................................................ [ 26%]
+........................................................................ [ 34%]
+........................................................................ [ 43%]
+........................................................................ [ 52%]
+........................................................................ [ 61%]
+........................................................................ [ 69%]
+........................................................................ [ 78%]
+........................................................................ [ 87%]
+........................................................................ [ 96%]
+......................FFF......                                          [100%]
+=================================== FAILURES ===================================
+E   AssertionError: self-loop: at position 3 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+    assert {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...} != {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...}
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk95_truncated_fanout_rollback.py:210: AssertionError: self-loop: at position 3 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+E   AssertionError: two-cycle: at position 3 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+    assert {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...} != {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...}
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk95_truncated_fanout_rollback.py:210: AssertionError: two-cycle: at position 3 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+E   AssertionError: cap-fanout: at position 2 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+    assert {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...} != {'zanzibar_bm_entity': [], 'zanzibar_bm_obj': [], 'zanzibar_bm_store': [], 'zanzibar_bm_subj': [], ...}
+/tmp/claude-0/s/625499367457/scratchpad/wtseam/tests/test_tk95_truncated_fanout_rollback.py:210: AssertionError: cap-fanout: at position 2 the prefix had written NOTHING -- the rollback would have nothing to undo and this case proves nothing
+=========================== short test summary info ============================
+FAILED tests/test_tk95_truncated_fanout_rollback.py::test_advance_index_batch_rollback_is_order_independent[self-loop]
+FAILED tests/test_tk95_truncated_fanout_rollback.py::test_advance_index_batch_rollback_is_order_independent[two-cycle]
+FAILED tests/test_tk95_truncated_fanout_rollback.py::test_advance_index_batch_rollback_is_order_independent[cap-fanout]
+3 failed, 820 passed in 606.52s (0:10:06)
+rc=1

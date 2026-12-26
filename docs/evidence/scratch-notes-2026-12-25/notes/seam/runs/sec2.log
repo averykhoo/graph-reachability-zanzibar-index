@@ -1,0 +1,73 @@
+F
+=================================== FAILURES ===================================
+__________ test_a_second_interrupt_inside_the_recovery[_run_cascade] ___________
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlite3.OperationalError: database is locked
+
+The above exception was the direct cause of the following exception:
+tests/test_tk347_interrupted_write.py:514: in test_a_second_interrupt_inside_the_recovery
+    first = next(at for at in range(1, 100) if where in called(at))
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_tk347_interrupted_write.py:514: in <genexpr>
+    first = next(at for at in range(1, 100) if where in called(at))
+                                                        ^^^^^^^^^^
+tests/test_tk347_interrupted_write.py:502: in called
+    world.open('block')
+tests/test_tk347_interrupted_write.py:178: in open
+    self.store = Store(self.session, self.store_id, schema=self.schema, sync=sync)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/zanzibar/_autoflush.py:89: in wrapper
+    return call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+src/zanzibar/_autoflush.py:76: in call
+    return run(session, fn.__qualname__.removesuffix('.__init__'), fn, args, kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/zanzibar/_interrupt.py:202: in run_owned
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+src/zanzibar/store/_store.py:511: in __init__
+    probe_store_write_lock(session, store_id)
+src/zanzibar/graphindex/core.py:579: in probe_store_write_lock
+    take_row_write_lock(session, *store_lock_statements(store_id))
+src/zanzibar/graphindex/core.py:416: in take_row_write_lock
+    session.execute(stmt)
+../v313/lib/python3.13/site-packages/sqlmodel/orm/session.py:142: in execute
+    return super().execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py:2555: in execute
+    return self._execute_internal(
+../v313/lib/python3.13/site-packages/sqlalchemy/orm/session.py:2445: in _execute_internal
+    compile_state_cls.orm_execute_statement(
+../v313/lib/python3.13/site-packages/sqlalchemy/orm/bulk_persistence.py:1693: in orm_execute_statement
+    return super().orm_execute_statement(
+../v313/lib/python3.13/site-packages/sqlalchemy/orm/context.py:367: in orm_execute_statement
+    result = conn.execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+../v313/lib/python3.13/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+../v313/lib/python3.13/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+E   sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) database is locked
+E   [SQL: UPDATE zanzibar_store SET description=zanzibar_store.description WHERE zanzibar_store.id = ?]
+E   [parameters: ('s25',)]
+E   (Background on this error at: https://sqlalche.me/e/21/e3q8)
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {'boundary': 25}
+=========================== short test summary info ============================
+FAILED tests/test_tk347_interrupted_write.py::test_a_second_interrupt_inside_the_recovery[_run_cascade]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 362.14s (0:06:02)
+rc=1

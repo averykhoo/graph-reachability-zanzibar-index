@@ -1,1 +1,26 @@
-{}
+{
+ "seam-build (ae4e501345686b46d)": {
+  "commit": "24906fd",
+  "verdict": "DONE",
+  "summary": "Step 3 is built on wt/seam (worktree /tmp/claude-0/s/625499367457/scratchpad/wtseam); not pushed.\n\n- src/zanzibar/graphindex/overlay.py holds one write call's rows and sends them once at the end, or earlier past PAIRS_IN_MEMORY (50,000 pairs). Its calls take blocks. An operand not declared raises UndeclaredRead. No table changed.\n- Seams for B: Overlay.holding, DeltaProcessor._declare, _SetContext.\n\nRUN, all green on this src/: tests, conformance, the PostgreSQL modules, records, lean, ruff, mypy, handoff_lint.\n\nTwo faults the suites found, both fixed, each with a directed world:\n1. At bound 1, an outbox row lost the name of a person who died in the same write.\n2. At small bounds, a legal write was refused with UndeclaredRead. At the default bound it needs more than 200,000 pairs and names held (REASONED).\n\nThe stale ALLOW found on the prototype (flips sent, then forgotten) does not occur here; it is tested through Store, with a sabotage that turns it red.\n\nFor review:\n- Rows equal 706bcea in every comparison. On PostgreSQL the outbox order differed in 14 writes: the old code followed the server's row order. Where compared, the new order is the old SQLite order.\n- Several tests that patched removed functions or counted statements were adapted; the document lists the main ones.\n- Moving a Confluence page did not get cheaper.\n- CPU times are from a shared machine: read them as factors.\n\nFigures and limits: docs/tk349-seam-in-src-2026-12-25.md.",
+  "numbers": [
+   "tests/ on SQLite: 6,885 passed (4 tiles); 2 cases added afterwards ran alone on both databases; MIN_TESTS_ALL=6887",
+   "formal/conformance: 1,297 passed (5 tiles)",
+   "PostgreSQL leg, 42 modules: 1,457 passed, 4 skipped (budget 4); run directly with the pg_leg plugin, not through verify.sh pg; MIN_PG_ALL=1463 (collected)",
+   "tests/test_tk349_overlay.py: 95 passed on SQLite and on PostgreSQL; 15 rules are broken again on every run",
+   "Widest join, 1,000 issues, statements: SQLite 37,070 to 78; PostgreSQL 37,070 to 63",
+   "Widest join, 1,000 issues, CPU ms: SQLite 9,035 to 567; PostgreSQL 15,533 to 739",
+   "Widest join, 300 issues, statements: SQLite 11,408 to 44; PostgreSQL 11,408 to 42",
+   "CPU before divided by after, 28 writes and undos: SQLite 1.1 to 19.2, median 4.2; PostgreSQL 0.9 to 25.1, median 5.1",
+   "Equality with 706bcea on PostgreSQL, final code: 800 writes accepted, 106 refused alike, 0 wrong facts, outbox order differs in 14 writes",
+   "Equality with 706bcea on SQLite after the last fix: 613 accepted, 32 refused alike, 0 differences; before that fix 3,595 accepted, 306 refused alike, 0 differences"
+  ],
+  "not_done": [
+   "My PostgreSQL server is stopped, but its data directory /var/tmp/seam-pg-j39t3d is not deleted: the harness refused the removal. Someone needs to delete it by hand.",
+   "The record engine's own lint did not run: its environment is not on this machine.",
+   "The full tiles and the PostgreSQL leg were not repeated after the last test (2 cases) was added; src/ has not changed since they ran.",
+   "The timing runs of the nine writes predate the last fix, which adds one node lookup.",
+   "Nothing was measured at 1,000,000 issues, and the 50,000 bound was not tuned."
+  ]
+ }
+}

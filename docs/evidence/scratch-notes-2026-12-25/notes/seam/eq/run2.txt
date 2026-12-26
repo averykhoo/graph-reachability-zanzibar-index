@@ -1,0 +1,3 @@
+{'equal ok': 564, 'wrong': 0, 'equal AdmissionRejected': 59}
+{'equal ok': 207, 'wrong': 0, 'equal AdmissionRejected': 12}
+{'equal ok': 422, 'wrong': 0, 'equal AdmissionRejected': 53, 'equal ClosureFanoutExceeded': 1}

@@ -1,0 +1,12 @@
+F...............................................................         [100%]
+=================================== FAILURES ===================================
+________________ test_an_uninterrupted_write_sends_the_same_sql ________________
+tests/test_tk347_interrupted_write.py:974: in test_an_uninterrupted_write_sends_the_same_sql
+    assert len(marked) == STATEMENTS[world.engine.dialect.name]
+E   AssertionError: assert 26 == 27
+E    +  where 26 = len(['SELECT zanzibar_schema_record.store_id, zanzibar_schema_record.schema_text, zanzibar_schema_record.object_wildcard_s...fter, zanzibar_index_cursor.stall_error \nFROM zanzibar_index_cursor \nWHERE zanzibar_index_cursor.id = %(pk_1)s', ...])
+--------------------------- Captured stdout teardown ---------------------------
+interruptions tried so far: {}
+=========================== short test summary info ============================
+FAILED tests/test_tk347_interrupted_write.py::test_an_uninterrupted_write_sends_the_same_sql
+1 failed, 63 passed, 12 deselected in 93.73s (0:01:33)
