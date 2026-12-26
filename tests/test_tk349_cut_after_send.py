@@ -2,9 +2,11 @@
 (TK-349, ``src/zanzibar/graphindex/overlay.py``).
 
 An edge is several changes: the direct edge, the paths through it, the counts of its two nodes.
-When they do not fit the bound, the first are sent before the next are made. A failure between the
-two leaves nothing waiting in memory, yet the transaction holds a part of the edge: only
-``Overlay.partial`` still says so, and ``Overlay.waiting`` must count it.
+A failure between two of them must leave the commit refused, and ``Overlay.partial`` is what says
+so, to two readers. When the edge did not fit the bound, its first changes are sent already and
+nothing waits in memory: ``Overlay.waiting`` must count ``partial``. When everything still waits,
+the handler of ``write_call`` must not send it, or nothing waits afterwards either; there
+``waiting`` and the handler each cover for the other.
 
 The smallest world: user ``a`` is in group ``g``, and the members of ``g`` join, or leave, group
 ``h``. The other two writes that mark their steps the same way (a node is removed; many subjects
@@ -16,14 +18,16 @@ that then get committed. The last two tests pin what else ``waiting`` must count
 """
 
 import contextlib
-from dataclasses import dataclass
+import inspect
+from dataclasses import dataclass, replace
 
 import pytest
 from sqlmodel import select
 
 from tests.cascade_world import World, bare, engine_for
+from tests.wildcard_helpers import assert_wildcard_invariants
 from zanzibar._interrupt import InterruptedWrite
-from zanzibar.graphindex import overlay
+from zanzibar.graphindex import core, overlay
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.overlay import Overlay
 
@@ -96,14 +100,17 @@ def world(tmp_path):
     w.close()
 
 
-def _fail_in_the_edge(mp, step):
+def _fail_in_the_edge(mp, step, outside=False):
     """Raise inside an edge: with a ``step`` ``(method, n)``, instead of the ``n``-th call of
     ``Overlay.<method>``; without one, right after the first ``send`` made inside the edge.
-    Returns ``(sends, rows wait)`` as they were then."""
+    Returns ``(sends, rows wait)`` as they were then. ``outside``: the edge has ended by then, as
+    if the failing step stood after its ``one_change``."""
     seen, send, calls = [], Overlay.send, []
 
     def cut(self):
         seen.append((self.sends, self._rows_wait))
+        if outside:
+            self.partial = False
         raise RuntimeError('cut')
 
     def send_then_cut(self):
@@ -131,13 +138,13 @@ def _answers(w, write):
     return tuple(w.widx.check(*s, 'member', 'group', 'h') for s in WRITES[write].asked)
 
 
-def _cut(w, mp, write, size):
-    """Make ``write``, fail it half way and commit all the same. True: the commit was taken."""
-    spec, (bound, sends, rows_wait) = WRITES[write], SENT[size]
+def _cut(w, mp, spec, size, outside=False):
+    """Make ``spec``, fail it half way and commit all the same. True: the commit was taken."""
+    bound, sends, rows_wait = SENT[size]
     w.run(*(('add', raw) for raw in spec.before))
     mp.setattr(overlay, 'PAIRS_IN_MEMORY', bound)
     with pytest.MonkeyPatch.context() as cut:
-        seen = _fail_in_the_edge(cut, None if sends else spec.step)
+        seen = _fail_in_the_edge(cut, None if sends else spec.step, outside)
         with pytest.raises(RuntimeError, match='cut'):
             spec.call(w)
     assert seen == [(sends, rows_wait)], 'the failure did not land where meant'
@@ -153,7 +160,7 @@ def _cut(w, mp, write, size):
 @pytest.mark.parametrize('write', WRITES)
 def test_a_write_cut_off_between_two_steps_of_an_edge_is_not_committed(world, monkeypatch,
                                                                        write, size):
-    assert not _cut(world, monkeypatch, write, size)
+    assert not _cut(world, monkeypatch, WRITES[write], size)
     world.stored = set(WRITES[write].before)
     assert world.diffs(EVERY) == ([], [])
     world.run(('add', bare('z', 'member', 'group:h')))              # the session writes on
@@ -185,11 +192,27 @@ def _no_one_change(mp):
     mp.setattr(Overlay, 'one_change', lambda self: contextlib.nullcontext())
 
 
+def _waiting_and_the_handler_ignore_partial(mp):
+    """Two rules that cover each other while everything waits: ``write_call`` does not send after
+    a failure inside an edge, and ``waiting`` counts ``partial``. Without the first alone the half
+    edge is sent and the commit still refused; without the second alone it is not sent, so rows
+    wait and the commit is refused. Without both it is sent, nothing waits, and it is taken."""
+    _waiting_ignores_partial(mp)
+    source = inspect.getsource(inspect.unwrap(overlay.write_call))
+    guard = 'if not (m.torn or m.partial):'
+    assert source.count(guard) == 1, 'the handler of write_call has changed'
+    made = dict(vars(overlay))
+    exec(source.replace(guard, 'if not m.torn:'), made)
+    mp.setattr(core, 'write_call', made['write_call'])
+
+
 #: rule -> (how it is taken out, where the failure lands)
 RULES = {
     'partial not waited for': (_waiting_ignores_partial, 'sent in pieces'),
     'partial cleared by a failure': (_partial_ends_with_a_failure, 'all waits'),
     'steps not marked': (_no_one_change, 'all waits'),
+    'partial seen by neither the handler nor waiting': (
+        _waiting_and_the_handler_ignore_partial, 'all waits'),
 }
 #: write -> the answers that are then committed
 WRONG = {
@@ -212,10 +235,12 @@ def test_each_broken_rule_lets_half_an_edge_in(world, monkeypatch, rule, write):
         ``one_change`` marks nothing        8 failed: assert not True (``all waits``), DID NOT
                                             RAISE RuntimeError (``sent in pieces``: no send is
                                             then seen to fall inside an edge)
+        ``waiting`` without ``partial``
+        and ``if not m.torn``               8 failed: AssertionError: assert not True
     """
     patch, size = RULES[rule]
     patch(monkeypatch)
-    assert _cut(world, monkeypatch, write, size), 'commit refused'
+    assert _cut(world, monkeypatch, WRITES[write], size), 'commit refused'
     assert _answers(world, write) == WRONG[write]
     # Neither the tuples before the write nor the ones after it give these rows.
     for tuples in (WRITES[write].before, WRITES[write].after):
@@ -223,11 +248,38 @@ def test_each_broken_rule_lets_half_an_edge_in(world, monkeypatch, rule, write):
         assert world.diffs(EVERY) != ([], [])
 
 
+#: write -> the call of ``set_node`` that fails: the first of the two counts of an edge, or, of
+#: many subjects, the count of the object after those of the subjects
+COUNTS = {'g joins h': 1, 'g leaves h': 1, 'a and b join h at once': 3}
+
+
+@pytest.mark.parametrize('outside', [False, True])
+@pytest.mark.parametrize('write', COUNTS)
+def test_the_node_counts_are_part_of_the_edge(world, monkeypatch, write, outside):
+    """The counts move last, when every row of the closure is right: a failure there must still
+    refuse the commit. ``outside`` is the rule taken out.
+
+    SABOTAGE 2026-12-26, the count loop of ``core.py::_add_direct_edge_unsafe`` and the
+    ``set_node(target, ...)`` of ``_change_edges_from_unreached`` moved out of their
+    ``one_change``: the three ``False`` cases red, ``AssertionError: assert True == False``
+    (the commit was taken), the rest of the file green.
+    """
+    spec = replace(WRITES[write], step=('set_node', COUNTS[write]))
+    assert _cut(world, monkeypatch, spec, 'all waits', outside) == outside
+    if outside:
+        with pytest.raises(AssertionError, match='I13'):
+            assert_wildcard_invariants(world.widx)
+    else:
+        assert_wildcard_invariants(world.widx)
+        world.stored = set(spec.before)
+        assert world.diffs(EVERY) == ([], [])
+
+
 def test_the_path_of_a_removed_edge_stays_for_good(world, monkeypatch):
     """What the broken rule leaves behind: ``a`` leaves ``g`` afterwards, no tuple leads to
     ``h`` any more, and ``a`` is still let in."""
     _waiting_ignores_partial(monkeypatch)
-    assert _cut(world, monkeypatch, 'g leaves h', 'sent in pieces')
+    assert _cut(world, monkeypatch, WRITES['g leaves h'], 'sent in pieces')
     world.stored = {A_IN_G, A_IN_K}
     world.run(('remove', A_IN_G))
     assert world.diffs([(*A, 'member', 'group', 'h')]) == ([(*A, 'member', 'group', 'h')], [])
