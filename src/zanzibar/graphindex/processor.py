@@ -46,7 +46,7 @@ from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
 from .models import Edge, Node
-from .overlay import Overlay, Record, UndeclaredRead, opened
+from .overlay import Overlay, Record, UndeclaredRead, opened, rows_changed
 from .wildcard import WildcardIndex
 
 SubjectKey = tuple[str, str, str]      # (predicate, type, name); predicate '...' for bare
@@ -152,6 +152,10 @@ def _check_change_tables(compiled: CompiledBooleans, declared: Collection[tuple[
                    and all(getattr(e, k) == v for k, v in more.items())
                    for e in table.get(at, ()))
 
+    def family_of(at: tuple[str, str]) -> bool:
+        # ``_map_deltas_to_keys`` hands a derived relation's changes on through this entry
+        return isinstance(compiled.namespace.get(at), DerivedFamily)
+
     def need(owner: tuple[str, str], ok: bool, what: str) -> None:
         if not ok:
             name = '#'.join(owner)
@@ -168,11 +172,13 @@ def _check_change_tables(compiled: CompiledBooleans, declared: Collection[tuple[
             if spec.kind == 'closure':
                 need(key, stored(key, node.predicate), f'{t}#{node.predicate}')
             elif spec.kind == 'derived-computed':
-                need(key, told(key, compiled.dependents, (t, node.relation), 'computed'),
+                at = (t, node.relation)
+                need(key, family_of(at) and told(key, compiled.dependents, at, 'computed'),
                      f'{t}#{node.relation}')
             elif spec.kind == 'derived-userset':
                 at = (node.subject_type, node.subject_predicate)
                 need(key, stored(key, node.predicate)
+                     and family_of(at)
                      and told(key, compiled.dependents, at, 'userset', leaf=node.predicate),
                      f'{at[0]}#{at[1]}')
             else:
@@ -183,7 +189,8 @@ def _check_change_tables(compiled: CompiledBooleans, declared: Collection[tuple[
                     at = (parent, node.target_rel)
                     # a parent type without that relation has nobody in it
                     if at in compiled.tainted:
-                        need(key, told(key, compiled.dependents, at, 'ttu', tupleset_rel=ts),
+                        need(key, family_of(at)
+                             and told(key, compiled.dependents, at, 'ttu', tupleset_rel=ts),
                              f'{at[0]}#{at[1]}')
                     elif at in declared:
                         need(key, told(key, compiled.target_feeders, at, 'ttu', tupleset_rel=ts),
@@ -523,9 +530,9 @@ def _refused_if_cut(method):
     until a rollback: running it again would not finish the work (TK-357)."""
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
-        start = self._changes
+        start = rows_changed(self.session)
         with refusing_after_a_change(self.session, f'DeltaProcessor.{method.__name__}',
-                                     lambda: self._changes != start):
+                                     lambda: rows_changed(self.session) != start):
             return method(self, *args, **kwargs)
     return wrapper
 
@@ -562,7 +569,6 @@ class DeltaProcessor:
         # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
         # answer changed there, unioned over the round's bumps of that key.
         self._bumped: dict[Key, Scope] = {}
-        self._changes = 0       # goes up before each write
         # The write call of the cascade or backfill under way, which checks the dependents
         # of its own bumps. Bumps made outside it are kept for the transaction.
         self._covered: Overlay | None = None
@@ -1231,7 +1237,6 @@ class DeltaProcessor:
         # (2) every answer BEFORE the first write: ``ctx`` is a snapshot
         with self._overlay().closed():
             answers = {s: bool(check(ctx, s)) for s in ctx.subjects}
-        self._changes += 1                              # the first write can follow
 
         if new_stars is None:
             stars, seen = old_stars, set(ctx._ids.values())
@@ -1954,7 +1959,6 @@ class DeltaProcessor:
                 return False
             old_stars, old_neg, old_upos = self._residue_state(object_type, rel, obj_name)
             subjects = self._nodes_by_ids(self._direct_incoming(persisted_id(obj_node)))
-            self._changes += 1                          # the first write can follow
             self._write_derived_people(
                 sorted(subjects.values(), key=lambda n: (n.predicate, n.type, n.name)), key,
                 add=False)

@@ -23,7 +23,9 @@ from tests import test_tk349_overlay as ov
 from tests.cascade_world import World, engine_for
 from tests.one_at_a_time import OneAtATime
 from tests.test_matrix import AdmissionRejected
-from zanzibar.graphindex import blocks, overlay
+from tests.test_tk349_set_evaluation import OPEN_GRID, TWO_OPEN_FOLDERS
+from zanzibar.graphindex import blocks, core, overlay
+from zanzibar.graphindex.core import PathCountExceeded
 from zanzibar.graphindex.outbox import outbox_watermark
 
 SIDES = ('across', 'down')
@@ -128,16 +130,15 @@ CAUGHT = {
         'a person dies in one key and is recorded in the next', 'across', 50_000, 'rows'),
 }
 
-#: Broken and NOT seen by any witness or by the random histories (RUN 2026-12-26). The two
-#: orders are precautions: a person who gains a key holds a stored tuple, which keeps the node
-#: whatever is removed or collected first. A person without a node is admitted only by a star,
-#: and then holds no edge, so there is nothing to write for one (REASONED).
-NOT_SEEN = ('removals before additions', 'dropped nodes collected before the edges',
-            'a person without a node not written')
+#: Broken and NOT seen by any world or by the random histories (RUN 2026-12-26). Collection
+#: takes only a node with no edge, residue or reference, so no edge write touches it: collecting
+#: last is a precaution (REASONED).
+NOT_SEEN = ('dropped nodes collected before the edges',)
 
 
 def test_every_mutant_is_accounted_for():
-    assert set(CAUGHT) | set(NOT_SEEN) == set(blocks_mutants.MUTANTS)
+    assert (set(CAUGHT) | set(NOT_SEEN) | {r for r, *_ in SMALL_CAUGHT} | {HELD}
+            == set(blocks_mutants.MUTANTS))
     for rule in blocks_mutants.MUTANTS:     # each still applies to the source as it is
         blocks_mutants.mutant(rule)
 
@@ -146,6 +147,224 @@ def test_every_mutant_is_accounted_for():
 def test_each_broken_rule_of_the_blocks_is_seen(memory, rule):
     name, side, size, failure = CAUGHT[rule]
     assert _witness(memory, name, side=side, size=size, rule=rule) == failure
+
+
+# --------------------------------------------------------------------------- #
+# Worlds of their own, compared with one object at a time
+# --------------------------------------------------------------------------- #
+
+def _u(person, rel, doc='d'):
+    return ('...', 'user', person, rel, 'doc', doc)
+
+
+# A star arrives on an operand while a key still has the old stars: for one round a person who
+# holds no stored tuple any more gains the key.
+LATE_STAR = '''model
+  schema 1.1
+type user
+type doc
+  relations
+    define x: [user]
+    define n: [user]
+    define c: [user, user:*] but not n
+    define a: [user] but not c
+    define b: ([user] or c) but not x
+'''
+# stored wildcard usersets: what their records hold is evaluated again at every check, so only
+# the rows show a wrong one
+USERSET_STAR = '''model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+type folder
+  relations
+    define blocked: [group#member]
+    define viewer: [group#member, group:*#member] but not blocked
+type doc
+  relations
+    define parent: [folder]
+    define no: [group#member]
+    define view: viewer from parent but not no
+'''
+
+
+def _g(name, rel, obj_type='folder', obj='f'):
+    return ('member', 'group', name, rel, obj_type, obj)
+
+
+def _star_history(with_a):
+    held = [_u('p', 'b'), _u('p', 'x'), *([_u('p', 'a')] if with_a else [])]
+    return [[('add', t) for t in (*held, _u('q', 'a'))],
+            [*(('remove', t) for t in held), ('add', _u('*', 'c'))]]
+
+
+#: world -> (schema, batches, grid)
+SMALL = {
+    'a star arrives, the person held by an edge that goes': (
+        LATE_STAR, _star_history(True), [_u(p, r) for p in 'pq*' for r in 'abc']),
+    'a star arrives, the person without a node': (
+        LATE_STAR, _star_history(False), [_u(p, r) for p in 'pq*' for r in 'abc']),
+    'two open folders, blocked in one': (
+        TWO_OPEN_FOLDERS,
+        [[('add', t) for t in (
+            ('...', 'folder', 'f', 'parent', 'doc', 'd'),
+            ('...', 'folder', 'g', 'parent', 'doc', 'd'), cw.bare('a', 'base', 'doc:d'),
+            cw.bare('*', 'viewer', 'folder:f'), cw.bare('*', 'viewer', 'folder:g'),
+            cw.bare('b', 'blocked', 'folder:g'))],
+         [('add', cw.bare('a', 'blocked', 'folder:f'))]], OPEN_GRID),
+    'a userset excepted under a userset star': (
+        USERSET_STAR,
+        [[('add', ('...', 'folder', 'f', 'parent', 'doc', 'd')),
+          ('add', _g('*', 'viewer'))], [('add', _g('g', 'blocked'))]],
+        [_g('g', 'view', 'doc', 'd')]),
+    'a userset no longer excepted': (
+        USERSET_STAR,
+        [[('add', ('...', 'folder', 'f', 'parent', 'doc', 'd')), ('add', _g('*', 'viewer')),
+          ('add', _g('g', 'blocked'))], [('remove', _g('g', 'blocked'))]],
+        [_g('g', 'view', 'doc', 'd')]),
+}
+
+
+def _small(name, monkeypatch, *, side, size, rule=None):
+    """What the last batch of world ``name`` shows: 'green', 'stale ALLOW', 'wrong deny',
+    'rows', 'outbox', or the name of the exception."""
+    schema, batches, grid = SMALL[name]
+    engine = cw._memory_engine(None)
+    with closing(World(engine, schema, store_id='new', paranoia='off')) as new, \
+            closing(World(engine, schema, store_id='old', paranoia='off',
+                          processor=OneAtATime)) as old:
+        for step, ops in enumerate(batches):
+            seen = []
+            for w, is_new in ((new, True), (old, False)):
+                last = outbox_watermark(w.session, w.store_id)
+                with monkeypatch.context() as mp:
+                    if is_new:
+                        mp.setattr(blocks, 'SIDE', side)
+                        mp.setattr(overlay, 'PAIRS_IN_MEMORY', size)
+                        if rule is not None and step == len(batches) - 1:
+                            evaluate = blocks_mutants.mutant(rule)
+                            evaluate.__globals__['SIDE'] = side
+                            mp.setattr(blocks, 'evaluate', evaluate)
+                    try:
+                        ov.send(w, ops)
+                    except Exception as exc:
+                        return type(exc).__name__
+                seen.append(w.outbox(last))
+        allow, deny = new.diffs(grid)
+        if allow or deny:
+            return 'stale ALLOW' if allow else 'wrong deny'
+        if new.rows() != old.rows():
+            return 'rows'
+        return 'green' if seen[0] == seen[1] else 'outbox'
+
+
+@pytest.mark.parametrize('size', [overlay.PAIRS_IN_MEMORY, 1])
+@pytest.mark.parametrize('side', [None, *SIDES])
+@pytest.mark.parametrize('name', SMALL)
+def test_the_small_worlds(monkeypatch, name, side, size):
+    assert _small(name, monkeypatch, side=side, size=size) == 'green'
+
+
+#: (rule, world, side, how it then fails), at the shipped bound. RUN 2026-12-26, SQLite. With
+#: ``blocks.py`` itself removing first: ``4 failed``, ``assert 'ValueError' == 'green'``
+SMALL_CAUGHT = [
+    ('removals before additions', 'a star arrives, the person held by an edge that goes',
+     'across', 'ValueError'),
+    ('a person without a node not written', 'a star arrives, the person without a node',
+     'across', 'outbox'),
+    ('exceptions of one operand for all, a person at a time',
+     'two open folders, blocked in one', 'across', 'stale ALLOW'),
+    ('exceptions of one operand for all, an object at a time',
+     'two open folders, blocked in one', 'down', 'stale ALLOW'),
+    ('a userset excepted by an operand admitted', 'a userset excepted under a userset star',
+     None, 'rows'),
+    ('a userset exception not forgotten', 'a userset no longer excepted', None, 'rows'),
+]
+
+
+@pytest.mark.parametrize('rule, name, side, failure', SMALL_CAUGHT,
+                         ids=[r for r, *_ in SMALL_CAUGHT])
+def test_each_broken_rule_is_seen_in_a_small_world(monkeypatch, rule, name, side, failure):
+    assert _small(name, monkeypatch, side=side, size=overlay.PAIRS_IN_MEMORY,
+                  rule=rule) == failure
+
+
+# --------------------------------------------------------------------------- #
+# How much is held, and what the path bound refuses
+# --------------------------------------------------------------------------- #
+
+HELD = 'a piece that does not fit is accepted'
+MANY = '''model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+type doc
+  relations
+    define no: [user]
+    define g: [group#member]
+    define view: g but not no
+'''
+
+
+@pytest.mark.parametrize('rule', [None, HELD])
+def test_a_small_bound_bounds_what_is_held(memory, monkeypatch, rule):
+    """20 people gain 60 documents at a bound of 50 pairs: a piece is halved until it fits, so
+    no more than four times the bound is ever held."""
+    monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', 50)
+    held, done = [], overlay.Overlay._done
+
+    def note(self, was):
+        done(self, was)
+        held.append(self.most_held)
+    monkeypatch.setattr(overlay.Overlay, '_done', note)
+    w = memory(MANY, paranoia='off')
+    w.run(*(('add', ('member', 'group', 'g', 'g', 'doc', f'd{i}')) for i in range(60)))
+    if rule is not None:
+        monkeypatch.setattr(blocks, 'evaluate', blocks_mutants.mutant(rule))
+    held.clear()
+    w.run(*(('add', cw.bare(f'u{i}', 'member', 'group:g')) for i in range(20)))
+    assert (max(held) <= 4 * 50) == (rule is None), max(held)
+    assert w.diffs([('...', 'user', 'u3', 'view', 'doc', 'd9')]) == ([], [])
+
+
+# person p moves from group 1 to group 2, both of which view one page
+MOVED = '''model
+  schema 1.1
+type user
+type group
+  relations
+    define x: [user]
+    define a: [user] but not x
+type page
+  relations
+    define z: [user]
+    define v: [group#a] but not z
+'''
+
+
+@pytest.mark.parametrize('size, moved', [(1, True), (2, True), (50_000, False)])
+def test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both(
+        memory, monkeypatch, size, moved):
+    """All additions of a piece go before its removals, so both paths are counted for a moment
+    (``blocks.py::_write``). One object at a time accepts this move (RUN 2026-12-26)."""
+    def t(person, group):
+        return ('...', 'user', person, 'a', 'group', group)
+    monkeypatch.setattr(core, 'MAX_PATH_COUNT', 1)
+    monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', size)
+    w = memory(MOVED, paranoia='off')
+    ov.send(w, [('add', ('a', 'group', g, 'v', 'page', '1')) for g in '12']
+            + [('add', t('p', '1'))])
+    move = [('remove', t('p', '1')), ('add', t('p', '2'))]
+    if moved:
+        ov.send(w, move)
+    else:
+        with pytest.raises(PathCountExceeded):
+            ov.send(w, move)
+    assert w.diffs([('...', 'user', 'p', 'v', 'page', '1')]) == ([], [])
 
 
 # --------------------------------------------------------------------------- #

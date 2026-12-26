@@ -585,9 +585,10 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
     any more. The canonical form of ``DeltaProcessor._record_answers``, step by step.
 
     ⚠ No node is collected before every record of the piece is stored: a userset that one key
-    drops and another records must live. All additions go before all removals, and collection
-    comes last, as a precaution: no world here needs either order (a person who gains a key holds
-    a stored tuple, which keeps the node)."""
+    drops and another records must live. All additions go before all removals: for a round a key
+    can gain a person who holds no stored tuple any more, and a removal first takes their node.
+    So a move at the path-count bound can be refused that one object at a time accepts.
+    Collection comes last as a precaution (``tests/test_tk349_blocks.py`` has both worlds)."""
     idx, widx = proc.idx, proc.widx
     dropped: list[tuple[_Change, set[int]]] = []
     public: list[Key] = []

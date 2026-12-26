@@ -378,6 +378,7 @@ src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle	py:functi
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._split	py:function	5bb22fbe7521b6a3
 src/zanzibar/graphindex/closure_stream.py::add_planes	py:function	99d1e276838ecfa8
 src/zanzibar/graphindex/closure_stream.py::times	py:function	0b3d7f28f926aa07
+src/zanzibar/graphindex/core.py::MAX_PATH_COUNT	py:assign	e1ced412070f43ee
 src/zanzibar/graphindex/core.py::ReachabilityIndex	py:class-shell	0423972313cbaf4e
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe	py:function	0566f0c81e61b7ad
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	9ddad8cdebc69c9d
@@ -417,12 +418,12 @@ src/zanzibar/graphindex/overlay.py::Overlay._add	py:function	e3d590734cfa6d48
 src/zanzibar/graphindex/overlay.py::Overlay._name_entities	py:function	097c8524b2979ae5
 src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	fbf92a9f5a64e484
 src/zanzibar/graphindex/overlay.py::Overlay._send_records	py:function	2904c3e1105058f5
-src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	c820bf966ed3b612
+src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	68c55eb268256340
 src/zanzibar/graphindex/overlay.py::Overlay.change_block	py:function	caa78c0228939618
 src/zanzibar/graphindex/overlay.py::Overlay.change_direct	py:function	1dd93bf76f3673fe
 src/zanzibar/graphindex/overlay.py::Overlay.closed	py:function	ed535f55d5a3d915
 src/zanzibar/graphindex/overlay.py::Overlay.hear	py:function	5e35afd8948e73e1
-src/zanzibar/graphindex/overlay.py::Overlay.kill	py:function	852b982ee5d5b07c
+src/zanzibar/graphindex/overlay.py::Overlay.kill	py:function	4b39fbb3eeb0b4e2
 src/zanzibar/graphindex/overlay.py::Overlay.listen	py:function	b98b6c55c2fff1d4
 src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4ec
 src/zanzibar/graphindex/overlay.py::Overlay.read_block	py:function	ba5d24675cb7cd78
@@ -433,7 +434,7 @@ src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab7
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
 src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b1872
 src/zanzibar/graphindex/processor.py::DeltaProcessor	py:class-shell	f678d6653dd2702e
-src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	6d1c7b3e6e2f8634
+src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	e9cbcda4ad4c2d81
 src/zanzibar/graphindex/processor.py::DeltaProcessor._any_residue_reference	py:function	9a7f20f7a9eaae41
 src/zanzibar/graphindex/processor.py::DeltaProcessor._bump	py:function	8b7d8c40d84cd070
 src/zanzibar/graphindex/processor.py::DeltaProcessor._declare	py:function	618a5af6c751ed4a
@@ -452,7 +453,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._objects_reached	py:functio
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile	py:function	752acab85c2b5c77
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subject	py:function	c82fbf9a639e2429
 src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects	py:function	d07c9c5bfb7fb60d
-src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	f7c061411cba9cc7
+src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	46ffbb01669461b3
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id	py:function	6a5fc9207398b112
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_references	py:function	37a9f8d66ac0c1f3
 src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade	py:function	17218d3906933939
@@ -659,5 +660,6 @@ tests/test_tk228_lookup_shared_memo.py::test_admitted_ttu_cycle_fires_the_rule	p
 tests/test_tk228_lookup_shared_memo.py::test_call_local_hit_blocks_promotion	py:function	77c42828399bd904
 tests/test_tk228_lookup_shared_memo.py::test_cyclic_ast_stays_call_local	py:function	acc023f539f333ea
 tests/test_tk228_lookup_shared_memo.py::test_shared_lookup_equals_fresh_sweep	py:function	eb7b08a77836abdc
+tests/test_tk349_blocks.py::test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both	py:function	cf5749f50c9d641a
 tests/test_ttu_tupleset_parent_types.py::test_rc2_positive_control_star_parent_on_untainted_tupleset	py:function	d835f38a48fed43b
 tests/test_zt_p5_readjudication.py::test_zt_p5_group_userset_admission_domains_are_identical	py:function	a31f5bb1ef146acc

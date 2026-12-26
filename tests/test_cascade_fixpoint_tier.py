@@ -64,13 +64,13 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from zanzibar.store import Store
-from zanzibar.graphindex import overlay
+from zanzibar.graphindex import blocks, overlay
 from zanzibar.graphindex.invariants import (InvariantViolation, PARANOIA_ENV_VAR,
                                  PARANOIA_FIXPOINT, PARANOIA_FULL,
                                  install_paranoia, paranoia_at_least)
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import outbox_watermark
-from tests.cascade_world import object_by_object
+from tests.cascade_world import World, _memory_engine, bare, object_by_object
 from tests.oracle import Oracle, OracleTuple
 from tests.test_cascade_quiesce_gc import (LEFTOVER_KEY as GC_LEFTOVER_KEY,
                                            SCHEMA as GC_SCHEMA, WITNESS as GC_WITNESS)
@@ -521,3 +521,36 @@ def test_the_env_var_arms_the_tier_end_to_end(monkeypatch):
     finally:
         session.rollback()
         session.close()
+
+
+# --------------------------------------------------------------------------- #
+# the block evaluation of a stratum did nothing (TK-349)
+# --------------------------------------------------------------------------- #
+
+UNHEARD = '''model
+  schema 1.1
+type user
+type doc
+  relations
+    define no: [user]
+    define g: [user]
+    define view: g but not no
+'''
+
+
+@pytest.mark.parametrize('level', ['off', PARANOIA_FULL, PARANOIA_FIXPOINT])
+def test_only_the_tier_sees_a_block_evaluation_that_did_nothing(monkeypatch, level):
+    """``blocks.evaluate`` replaced by nothing: ``'fixpoint'`` refuses, the levels below commit
+    a stale ALLOW. Sabotage, 2026-12-26: the tier takes an empty union -> ``DID NOT RAISE
+    InvariantViolation``."""
+    w = World(_memory_engine(None), UNHEARD, paranoia=level)
+    w.run(('add', bare('a', 'g', 'doc:d')))
+    monkeypatch.setattr(blocks, 'evaluate', lambda proc, m, scopes: None)
+    exclude = ('add', bare('a', 'no', 'doc:d'))
+    if level == PARANOIA_FIXPOINT:
+        with pytest.raises(InvariantViolation, match='I9'):
+            w.run(exclude)
+    else:
+        w.run(exclude)
+        assert w.diffs([('...', 'user', 'a', 'view', 'doc', 'd')])[0]        # STALE ALLOW
+    w.close()

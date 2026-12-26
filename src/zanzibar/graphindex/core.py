@@ -25,7 +25,7 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
 from .invariants import InvariantViolation
 from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
                      ResidueRef)
-from .overlay import Overlay, opened, write_call
+from .overlay import Overlay, opened, refuse_open, write_call
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ def _forget_undone_values(session: Session, previous: SessionTransaction) -> Non
         for held in session.identity_map.values():
             if isinstance(held, _ROW_CLASSES):
                 session.expire(held)
+        refuse_open(session)
 
 
 # At most this many ids or key parts go into one ``IN`` list (or pair of lists): with the store

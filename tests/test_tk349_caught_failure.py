@@ -11,6 +11,10 @@ Refusals are another thing: they are raised before anything changes, so the call
 
 SABOTAGE, permanent in ``test_the_old_rules_commit_half_an_edge``. Run on the code before the
 repair, 2026-12-26, the same steps: ``commit taken; (a in h, g#member in h) = (True, False)``.
+Run once each on a copy of the tree, the same day: ``wildcard.py`` refuses nothing on a size
+refusal -> ``2 failed``: ``DID NOT RAISE InterruptedWrite``; a torn change forgotten by
+``change_block`` or ``clear_block`` -> ``2 failed`` each: ``DID NOT RAISE any of
+(InterruptedWrite, InvariantViolation)``.
 """
 
 import contextlib
@@ -127,26 +131,68 @@ def _not_there(w, mp):
 @pytest.mark.parametrize('refusal', [_cap, _paths, _not_there])
 def test_a_refusal_leaves_the_call_and_a_savepoint_usable(world, monkeypatch, refusal,
                                                           savepoint):
-    """A refused edge, caught inside the open call, or rolled back to a savepoint: what follows
-    is committed."""
+    """A refused edge, rolled back to a savepoint: what follows is committed. So it is after an
+    ``AdmissionRejected`` caught inside the open call. A SIZE refusal caught there stands until
+    a rollback (TK-357): the next write and the commit are refused."""
+    stands = not savepoint and refusal is not _not_there
     with monkeypatch.context() as mp:
         kind, refused = refusal(world, mp)
+
+        def write_on():
+            world.widx.idx.max_closure_fanout = 0
+            mp.setattr(core, 'MAX_PATH_COUNT', 2 ** 31)
+            world.widx.add_tuple('...', 'user', 'z', 'member', 'group', 'k')
         if savepoint:
             nested = world.session.begin_nested()
             with pytest.raises(kind):
                 refused()
             nested.rollback()
-            world.widx.idx.max_closure_fanout = 0
-            world.widx.add_tuple('...', 'user', 'z', 'member', 'group', 'k')
+            write_on()
         else:
             with world.widx.idx._write_call():
                 with pytest.raises(kind):
                     refused()
-                world.widx.idx.max_closure_fanout = 0
-                mp.setattr(core, 'MAX_PATH_COUNT', 2 ** 31)
-                world.widx.add_tuple('...', 'user', 'z', 'member', 'group', 'k')
+                if stands:
+                    with pytest.raises(InterruptedWrite):
+                        write_on()
+                else:
+                    write_on()
+    if stands:
+        with pytest.raises(InterruptedWrite):
+            world.session.commit()
+        world.session.rollback()
+        assert world.diffs(EVERY) == ([], [])
+        return
     world.session.commit()
     assert world.widx.check('...', 'user', 'z', 'member', 'group', 'k')
     if refusal is not _paths:       # (its first edge, the one that fits, stands)
         world.stored = {*BEFORE, bare('z', 'member', 'group:k')}
         assert world.diffs(EVERY) == ([], [])
+
+
+#: the changes of memory -> how one is made on the pairs of ``g`` and ``h``
+CHANGES = {
+    'change_direct': lambda m, s, o: m.change_direct(s, o, 1, False),
+    'change_block': lambda m, s, o: m.change_block([(s, 1)], [(o, 1)], 1),
+    'clear_block': lambda m, s, o: m.clear_block([s], [o]),
+}
+
+
+@pytest.mark.parametrize('later', CHANGES)
+@pytest.mark.parametrize('cut', ['change_block', 'clear_block'])
+def test_a_later_change_does_not_forget_a_torn_one(world, monkeypatch, cut, later):
+    """The overlay is driven directly: no public route cuts one of these and goes on."""
+    node = world.widx._get_concrete
+    a, z = (node('...', 'user', 'a').id, node('...', 'user', 'a').id)
+    g, h = node('member', 'group', 'g').id, node('member', 'group', 'h').id
+    with pytest.raises((InterruptedWrite, InvariantViolation)):
+        with world.widx.idx._write_call() as m:
+            with monkeypatch.context() as mp, pytest.raises(RuntimeError, match='cut'):
+                _fail_once(mp, '_set')
+                CHANGES[cut](m, a, h)
+            assert m.torn
+            CHANGES[later](m, z, g)
+    with pytest.raises(InterruptedWrite):
+        world.session.commit()
+    world.session.rollback()
+    assert world.diffs(EVERY) == ([], [])

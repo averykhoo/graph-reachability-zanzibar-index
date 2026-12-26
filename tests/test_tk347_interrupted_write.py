@@ -560,16 +560,19 @@ def _by_line(fn, at=None, files=OUR_FILES):
         sys.settrace(old)
 
 
-@pytest.mark.parametrize('write, files', [
-    ('block', OUR_FILES), ('unfile', OUR_FILES), ('unblock', ('/graphindex/overlay.py',))],
-    ids=['block', 'unfile', 'unblock, the overlay'])
-def test_every_line_of_a_write(world, write, files):
+@pytest.mark.parametrize('write, files, at_least', [
+    ('block', OUR_FILES, 200), ('unfile', OUR_FILES, 200),
+    ('unblock', ('/graphindex/overlay.py',), 200), ('unblock', ('/graphindex/blocks.py',), 100)],
+    ids=['block', 'unfile', 'unblock, the overlay', 'unblock, the blocks'])
+def test_every_line_of_a_write(world, write, files, at_least):
     """Memory has moments no statement shows: the tuple in the set engine, its counters not; a
-    closure pair changed, its flip not noted."""
+    closure pair changed, its flip not noted. Sabotage of the block arm, 2026-12-26:
+    ``_interrupt.py::run_owned`` keeps the transaction after an interrupt -> ``sqlite3.
+    OperationalError: database is locked``."""
     world.open(write)
     lines, _ = _by_line(world.write, files=files)
     world.close()
-    assert len(lines) > 200
+    assert len(lines) > at_least
     for at in range(1, len(lines) + 1):
         for kind in FOLLOW_UPS if FULL else _one_each(at):
             world.open(write)

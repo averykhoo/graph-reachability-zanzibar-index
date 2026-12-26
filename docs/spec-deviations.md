@@ -29,6 +29,15 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-26b — `TK-349` blocks: at the path-count bound a move can be refused that was accepted
+
+**What changed.** `graphindex/blocks.py::_write` writes all additions of a piece before its removals (it must: for one
+round a key can gain a person who holds no stored tuple any more). A subject moved from one key to another, both
+leading to one object, is counted on both paths for that moment, so at `core.py::MAX_PATH_COUNT` (2^31-1 paths on one
+pair) the write raises `PathCountExceeded` where one object at a time accepted it; with a small `PAIRS_IN_MEMORY` the
+keys fall into different pieces and it is accepted. No access is granted wrongly. Pinned by
+`tests/test_tk349_blocks.py::test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both`.
+
 ## 2026-12-26 — `TK-357`: a cascade or apply step that raised part way refuses the commit
 
 **What changed.** The boolean spec §5 runs the cascade in the write's transaction and says nothing about one that raises.

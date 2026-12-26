@@ -639,9 +639,14 @@ The bullet is corrected in place below.
   each other, so what is decided and stored per key is the modelled pass, and **no Lean
   definition changes**. Argued, and netted by `tests/test_tk349_blocks.py` and
   `tests/test_tk349_set_evaluation.py` (rows and outbox equal to one object at a time); not
-  proved. Three things differ from a run of single passes: a node is collected after all keys of
-  the piece, not after its key; so the dead-node barrier can fire only across pieces; and the
-  order of outbox rows within a stratum differs (their multiset does not).
+  proved. Four things differ from a run of single passes: a node is collected after all keys of
+  the piece, not after its key; so the dead-node barrier can fire only across pieces; the
+  order of outbox rows within a stratum differs (their multiset does not); and all additions of a
+  piece are written before its removals, so at the path-count bound
+  (`src/zanzibar/graphindex/core.py::MAX_PATH_COUNT`) a move that single passes accept can be
+  refused with `PathCountExceeded`, depending on where the pieces are cut (pinned by
+  `tests/test_tk349_blocks.py::test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both`).
+  The model has no path bound.
   `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` and
   `::DeltaProcessor._reconcile_subjects`, to which the rows of §5 point, still run for the settle
   pass, the recursive components, the `fixpoint` tier, backfill and audit.

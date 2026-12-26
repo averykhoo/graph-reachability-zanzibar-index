@@ -55,6 +55,18 @@ MUTANTS = {
         '    for add in (True, False):\n',
         '    for _c, ids in dropped:\n        for i in sorted(ids):\n'
         '            proc._gc_subject_node(i)\n    for add in (True, False):\n')],
+    'exceptions of one operand for all, a person at a time': [(
+        'if person not in neg:\n                            out.update(keys)',
+        'if not any(person in n for n, _k in but):\n                            out.update(keys)')],
+    'exceptions of one operand for all, an object at a time': [(
+        'out |= who - rec.neg\n',
+        'out |= who - set().union(*(m.record(j).neg for j in ids if j in o.derived))\n')],
+    'a userset excepted by an operand admitted': [(
+        'if shape in rec.stars and self.id not in rec.neg:', 'if shape in rec.stars:')],
+    'a userset exception not forgotten': [(
+        '                    c.neg.discard(i)\n', '')],
+    'a piece that does not fit is accepted': [(
+        '    if asked > m.bound and not whole:\n        return None\n', '')],
     'nothing collected': [(
         'proc._gc_subject_node(i)\n    for key in public:\n        proc._gc_public_node(*key)',
         'pass\n    for key in public:\n        pass')],

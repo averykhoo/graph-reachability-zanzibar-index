@@ -5,6 +5,16 @@
 > `docs/evidence/tk349-fastest-glue-2026-12-25/`. Corrections go on top, dated.
 > Labels: **READ** (first-hand in the code at `85e5688`), **REASONED**, **RUN**.
 
+## 2026-12-26, after the independent check (RUN unless marked)
+
+- **The rows and outbox are unchanged, but not every refusal.** All additions of a piece go before all removals, so at
+  the path-count bound a move that one object at a time accepts can be refused (`docs/spec-deviations.md` 2026-12-26b).
+- **Additions before removals is required, not a precaution**, and a person without a node IS written (and removed in
+  the next round, both in the outbox). Both claims below are wrong; the worlds are in `tests/test_tk349_blocks.py::SMALL`.
+  Only "collection last" is a precaution (REASONED).
+- **With TK-357 the block writer was not counted**, so a cascade cut in `blocks.py` could be committed (a stale ALLOW).
+  The count is now kept by the overlay's change methods: `docs/tk357-cut-cascade-2026-12-26.md`.
+
 ## 2026-12-26, built: results and corrections (RUN unless marked)
 
 **State.** C and B are on `wt/blocks`. Answers, rows and outbox are unchanged. The gain is **smaller than hoped and

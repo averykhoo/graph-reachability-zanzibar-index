@@ -51,6 +51,7 @@ NodeKey = tuple[str, str, str, str]              # (predicate, type, name, wildc
 
 _OVERLAYS = 'zanzibar_overlays'                  # ``session.info`` key: {store id: open overlay}
 _LISTENS = 'zanzibar_overlay_listens'            # ``session.info`` key: listeners installed
+_CHANGES = 'zanzibar_overlay_changes'            # ``session.info`` key: ``rows_changed``
 _NEW = 1 << 62                                   # order numbers of rows without an id start here
 _UNKNOWN = -1                                    # the id of a row this call has inserted
 
@@ -122,6 +123,19 @@ def opened(session: Session, store_id: str) -> Overlay | None:
     overlays = session.info.get(_OVERLAYS)
     m = overlays.get(store_id) if overlays else None
     return m if m is not None and m.txn is session.get_transaction() else None
+
+
+def rows_changed(session: Session) -> int:
+    """Goes up before every change an overlay of this session takes into memory, and never
+    down: two equal readings mean that no row was changed in between (TK-357)."""
+    return session.info.get(_CHANGES, 0)
+
+
+def refuse_open(session: Session) -> None:
+    """Rows of the open calls were undone under them (a SAVEPOINT rolled back inside): what
+    they hold in memory is wrong, so each ends as a half made edge does, refusing the commit."""
+    for m in _open_ones(session):
+        m.partial = True
 
 
 def _before_statement(state: Any) -> None:
@@ -255,6 +269,13 @@ class Overlay:
             yield
         finally:
             self._closed -= 1
+
+    def _changing(self) -> None:
+        """A row is about to change. Every method that puts a row among those that wait
+        (``_rows_wait``) or inserts one calls this first
+        (``tests/test_tk357_cut_cascade.py``)."""
+        info = self.session.info
+        info[_CHANGES] = info.get(_CHANGES, 0) + 1
 
     def _reading(self, what: str, ids: Any) -> None:
         if self._closed:
@@ -587,6 +608,7 @@ class Overlay:
 
     def _set(self, p: Pair, d: int, n: int, v: bool) -> None:
         """New counts for one pair, and its flip."""
+        self._changing()
         if (n > 0) != (p.n > 0):
             self.flips.append((p.s, p.o, n > 0))
             if n > 0:
@@ -821,6 +843,7 @@ class Overlay:
         keys = list(dict.fromkeys(keys))
         if not self.dead_keys.isdisjoint(keys):
             self.send()                       # the row of the same key must go first
+        self._changing()
         self._name_entities(dict.fromkeys((t, n) for _p, t, n, w in keys if w == ''))
         # Not a flush: one that is interrupted leaves its cursor open for as long as the
         # transaction is remembered (``Mark``), and on SQLite the database locked with it.
@@ -895,6 +918,7 @@ class Overlay:
         total, flag = node.reference_count + count, node.implicit if implicit is None else implicit
         if total < 0:
             raise InvariantViolation('reference_count would go negative')
+        self._changing()
         if count < 0 and total == 0 and flag:
             self.kill(node)
             return
@@ -906,6 +930,7 @@ class Overlay:
 
     def kill(self, node: Node) -> None:
         """Remove a node that has no edge left. Its rows go out with the next ``send``."""
+        self._changing()
         i = core.persisted_id(node)
         key = (node.predicate, node.type, node.name, node.wildcard)
         self.node_was.pop(i, None)
@@ -944,6 +969,7 @@ class Overlay:
     def set_record(self, object_node_id: int, relation: str, stars: frozenset,
                    neg: Collection[int], upos: Collection[int]) -> None:
         """A new residue on one object node; an empty one removes the row."""
+        self._changing()
         old = self.record(object_node_id)
         if old.empty and old.stored:
             self.reborn.append(object_node_id)

@@ -6,17 +6,15 @@ docs/tk357-cut-cascade-2026-12-26.md. The guard is ``src/zanzibar/_interrupt.py`
 ``ZANZIBAR_TEST_DSN`` set the module runs on that server.
 
 Sabotage (``docs/sabotage-procedure.md``), 2026-12-26, SQLite: each mutant applied to a copy of
-the tree (anchor asserted to match exactly once), this module run; unmutated, all 46 pass. First
-failing line:
+the tree (anchor asserted to match exactly once), this module run. First failing line:
 
   S0  the first version's run, ``src/`` without any refusal -> ``committed a wrong index, cut at
       line 296``, ``assert {'lower': True, 'e': False, 'z': True} == {'lower': True, 'e': True,
       'z': False}``.
   S1  the processor never refuses -> ``17 failed``: ``DID NOT RAISE any of (InterruptedWrite,
       CascadeNotRun)``.
-  S3  written answers not counted -> ``14 failed``: ``DID NOT RAISE any of (InterruptedWrite,
-      CascadeNotRun)``.
-  S4  emptied keys not counted -> ``3 failed``: ``DID NOT RAISE InterruptedWrite``.
+  S3 / S4 / S14  were of ``DeltaProcessor._changes``, which the overlay's count replaced (A1
+      to A3 below).
   S5  ``run_cascade`` unguarded -> ``2 failed``: ``RuntimeError: stale`` (the second call ran).
   S6 / S7  ``reconcile`` / ``reconcile_subjects`` unguarded -> ``2 failed`` each: ``DID NOT RAISE
       InterruptedWrite``, and the sweep commits a wrong index.
@@ -27,8 +25,6 @@ failing line:
       DeltaProcessor.reconcile did not finish``.
   S12 ``reconcile_subject`` unguarded -> ``1 failed``: ``DID NOT RAISE InterruptedWrite``.
   S13 ``_solve_scc`` unguarded -> ``2 failed``: the same line, both audit cuts.
-  S14 an emptied key counted after the emptying ends -> ``1 failed``: the same line, ``while
-      emptying``.
   S15 only ``ClosureFanoutExceeded`` refused, not ``PathCountExceeded`` -> ``1 failed``: the
       same line.
   S16 ``advance_index`` counted as begun after the nodes are made -> ``1 failed``: the same line.
@@ -44,8 +40,20 @@ failing line:
   K3 / K4  a cascade's own bumps kept / a backfill's kept -> ``4`` / ``3 failed``: ``assert not
       {('doc', 'lower', '1'): {('...', 'user', 'alice')}}``.
 
-The line numbers count the distinct lines the cut call reaches, and move with ``processor.py``.
+The overlay's count and the savepoint inside an open call (56 tests):
+
+  A1  no change is counted -> ``23 failed``: ``DID NOT RAISE any of (InterruptedWrite,
+      CascadeNotRun)``.
+  A2  a closure pair is not counted -> ``1 failed``, the census: ``AssertionError: {'_set'}``.
+  A3  a residue is not counted -> ``19 failed``: ``DID NOT RAISE any of (InterruptedWrite,
+      CascadeNotRun)``.
+  F1  ``core.py`` does not call ``refuse_open`` -> ``1 failed``: ``DID NOT RAISE
+      InterruptedWrite``.
+
+The line numbers count the distinct lines the cut call reaches, and move with the file cut.
 """
+import ast
+import inspect
 import os
 import sys
 import warnings
@@ -61,7 +69,7 @@ from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
                       InterruptedWrite, PathCountExceeded)
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay
 from zanzibar.graphindex.cascade_mark import BUMPED_KEY, kept_bumps
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
@@ -498,8 +506,18 @@ BEFORE_THE_CUT = {'run_cascade after a reconcile': lambda world: world.pr.reconc
 CUT_CALLS['run_cascade after a reconcile'] = CUT_CALLS['run_cascade']
 
 
-@pytest.mark.parametrize('call', CUT_CALLS)
-def test_cut_at_every_line_then_cascade_and_commit(world, call):
+#: where the cuts land. Rows are changed through ``blocks.py`` and ``overlay.py`` too
+CUT_FILES = {'processor': PROCESSOR, 'blocks': ('/graphindex/blocks.py',),
+             'overlay': ('/graphindex/overlay.py',)}
+#: (the call that is cut, the files it is cut in, a new processor runs the next cascade)
+CUTS = [(call, 'processor', False) for call in CUT_CALLS] + [
+    ('run_cascade', files, new) for files in CUT_FILES for new in (False, True)
+    if (files, new) != ('processor', False)]
+
+
+@pytest.mark.parametrize('call, files, new', CUTS, ids=[
+    f'{call}-{files}-{"new" if new else "same"}' for call, files, new in CUTS])
+def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
     world.open(tuples=BASE[:3])                         # no cap here, so nothing to fill one
     ended: Counter = Counter()
     step = 1 if FULL else 8 if world.server else 1 if call == 'run_cascade' else 4
@@ -508,16 +526,16 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call):
         at += step
         wm = _revoke(world, cap=0)
         BEFORE_THE_CUT.get(call, lambda world: None)(world)
-        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, PROCESSOR):
+        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, CUT_FILES[files]):
             world.s.rollback()
             break
-        if not call.startswith('run_cascade'):
-            # What the cut call meant to tell the next cascade lives in its processor only.
+        # A direct call that is cut told its own processor only what the next cascade must do.
+        if new or not call.startswith('run_cascade'):
             world.pr = DeltaProcessor(world.wx, world.rules.compiled)
         try:
             world.pr.run_cascade(wm)
             world.s.commit()
-        except InterruptedWrite:
+        except (InterruptedWrite, CascadeNotRun, InvariantViolation):
             world.s.rollback()
             assert world.answers() == BEFORE, at
             ended['refused'] += 1
@@ -526,7 +544,7 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call):
         ended['right'] += 1
         _restore(world)
     # both happen: before the first write a cut costs nothing, after it a rollback
-    assert ended['refused'] > 40 // step and ended['right'] > 4 // step, ended
+    assert ended['refused'] > 20 // step and ended['right'] > 16 // step, ended
     world.audit()                                       # after all those rounds
 
 
@@ -892,3 +910,122 @@ def test_sabotage_without_the_refusal_half_a_tuple_is_stored(world, monkeypatch)
     world.pr.run_cascade(wm)
     world.s.commit()
     assert world.answers() == HALF                              # an editor, and still ``can``
+
+
+# --------------------------------------------------------------------------- #
+# what counts as "changed": the overlay's change methods (``Overlay._changing``)
+# --------------------------------------------------------------------------- #
+
+# The block writer (``blocks.py``) refuses on a cap after it stored ``lower``'s residue.
+BLOCKS_DSL = DSL.replace('member: [doc#e]',
+                         'member: [doc#x0]') + '    define x0: direct but not exempt\n'
+BLOCKS_RELATIONS = (*RELATIONS, 'x0')
+BLOCKS_BASE = [*(t for t in BASE if '#e' not in t[0]),
+               *((f'{DOC}#x0', 'member', f'group:{g}') for g in 'abc')]
+
+
+def _refused_in_blocks(world):
+    """The refusal comes out of the block writer; new index objects, the cascade, a commit."""
+    world.open(BLOCKS_DSL, BLOCKS_BASE, BLOCKS_RELATIONS)
+    wm = _revoke(world)
+    with pytest.raises(ClosureFanoutExceeded):
+        world.pr.run_cascade(wm)
+    world.fresh()
+    world.pr.run_cascade(wm)
+    world.s.commit()
+
+
+def test_a_refusal_in_the_block_writer_is_kept(world):
+    before = _oracle(BLOCKS_DSL, BLOCKS_BASE, BLOCKS_RELATIONS)
+    with pytest.raises(InterruptedWrite):
+        _refused_in_blocks(world)
+    world.s.rollback()
+    assert world.answers() == before
+
+
+def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
+    """Sabotage, permanent: the same steps when no change of a row is counted."""
+    monkeypatch.setattr(overlay.Overlay, '_changing', lambda self: None)
+    _refused_in_blocks(world)
+    want = _oracle(BLOCKS_DSL, [t for t in BLOCKS_BASE if t != EXEMPT], BLOCKS_RELATIONS)
+    assert not want['z'] and world.answers()['z']               # STALE ALLOW
+
+
+#: methods that change the containers because they have written, or given up, what waits
+_AFTER_SENDING = {'__init__', 'send', '_send_edges', '_send_records', '_send_nodes',
+                  '_insert_edges', '_send_flips', 'forget', 'drop', 'deaf'}
+
+
+def _uncounted(source):
+    """``(methods of Overlay that change a row, those of them without _changing())``."""
+    cls = next(n for n in ast.parse(source).body
+               if isinstance(n, ast.ClassDef) and n.name == 'Overlay')
+    methods = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
+
+    def mine(node):
+        return (node.attr if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name) and node.value.id == 'self' else None)
+    waiting = {mine(n) for n in ast.walk(methods['_rows_wait'])} - {None}
+    changes, bare = set(), set()
+    for name, method in methods.items():
+        if name in _AFTER_SENDING:
+            continue
+        touched = counted = False
+        for n in ast.walk(method):
+            if isinstance(n, ast.Call):
+                f = n.func
+                counted |= mine(f) == '_changing'
+                touched |= isinstance(f, ast.Name) and f.id == 'insert'
+                touched |= (isinstance(f, ast.Attribute) and mine(f.value) in waiting
+                            and f.attr in {'add', 'append', 'extend', 'update', 'pop',
+                                           'setdefault', 'remove', 'discard', 'clear'})
+            elif isinstance(n, (ast.Attribute, ast.Subscript)) and not isinstance(
+                    n.ctx, ast.Load):
+                touched |= mine(n if isinstance(n, ast.Attribute) else n.value) in waiting
+        if touched:
+            changes.add(name)
+            if not counted:
+                bare.add(name)
+    return changes, bare
+
+
+def test_every_method_that_changes_a_row_is_counted():
+    source = inspect.getsource(overlay)
+    changes, bare = _uncounted(source)
+    assert changes >= {'_set', 'set_node', 'kill', 'create', 'set_record'} and not bare, bare
+    # the census sees a count that is taken away
+    cut = source.replace("""        \"\"\"A new residue on one object node; an empty one removes the row.\"\"\"
+        self._changing()
+""", '')
+    assert cut != source and _uncounted(cut)[1] == {'set_record'}
+
+
+# --------------------------------------------------------------------------- #
+# a savepoint rolled back inside an open write call
+# --------------------------------------------------------------------------- #
+
+def _savepoint_inside_an_open_call(world):
+    """The revocation, a cascade under a savepoint that is sent and rolled back, the cascade
+    again: the open call still holds what the savepoint undid."""
+    world.open(tuples=BASE[:3])
+    wm = _revoke(world, cap=0)
+    with world.wx.idx._write_call() as m:
+        sp = world.s.begin_nested()
+        world.pr.run_cascade(wm)
+        m.send()
+        sp.rollback()
+        world.pr.run_cascade(wm)
+    world.s.commit()
+
+
+def test_a_savepoint_rolled_back_inside_an_open_call_refuses(world):
+    with pytest.raises(InterruptedWrite):
+        _savepoint_inside_an_open_call(world)
+    world.s.rollback()
+    assert world.answers() == BEFORE
+
+
+def test_sabotage_an_open_call_that_is_not_told_commits_wrong_answers(world, monkeypatch):
+    monkeypatch.setattr(core, 'refuse_open', lambda session: None)
+    _savepoint_inside_an_open_call(world)
+    assert world.answers() != AFTER

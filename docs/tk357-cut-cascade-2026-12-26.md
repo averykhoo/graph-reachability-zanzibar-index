@@ -3,6 +3,14 @@
 > **ACTIVE-PLAN** (2026-12-26), live until `TK-357` closes, then FROZEN. Home row: `TK-357`.
 > Corrections are appended, dated, directly below this line; the body is provenance.
 
+> **2026-12-26, at the join with `TK-349` part B** (RUN). "Changed" is no longer `DeltaProcessor._changes`, which the
+> block writer (`graphindex/blocks.py`) did not raise: a cascade refused in it was committed. The counter is gone; the
+> overlay counts every change of a row where the change is made (`overlay.py::Overlay._changing`, read by
+> `::rows_changed`), and a census test fails a method that changes a row without it. So a cut before the first row
+> changed now commits (and is right) where it was refused. Also: a savepoint rolled back inside an open write call, a
+> fault older than both branches, refuses the commit (`overlay.py::refuse_open`, private API only).
+> Evidence: `tests/test_tk357_cut_cascade.py`.
+>
 > **2026-12-26, after the independent check** (RUN unless marked). The check found the claims below short in five places.
 >
 > 1. **The "Not covered" entry on a direct `reconcile` was a live stale ALLOW through public calls**, not a corner: a
