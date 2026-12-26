@@ -278,6 +278,9 @@ WITNESSES = {
         KIN, [*FAN, *add(STAR0)], [add(bare('a', 'blocked', 'page:p0'))]),
     'three people are excepted from a star': (
         KIN, [FAN[0], *add(STAR0)], [add(*(bare(u, 'blocked', 'page:p0') for u in 'abc'))]),
+    'a person is no longer hidden under a star': (
+        KIN, [*FAN, *add(STAR0, bare('b', 'hidden', 'page:p1'), bare('b', 'hidden', 'page:p3'))],
+        [remove(bare('b', 'hidden', 'page:p1'))]),
     'one person loses three pages': (KIN, [*FAN, *add(A0, B0)], [remove(A0)]),
     'one person gains three pages': (KIN, [*FAN, *add(B0)], [add(A0)]),
     'a page with two parents': (

@@ -629,6 +629,23 @@ The bullet is corrected in place below.
   regenerated for it the same day; its old floor on stacked rows is replaced by a control store
   (`formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
 
+* **NEW 2026-12-26 (`TK-349` part B) - one evaluation serves many keys.**
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade` hands the keys of one
+  stratum of a round together to `src/zanzibar/graphindex/blocks.py::evaluate`, which reads them
+  in pieces, decides every key of a piece from that one snapshot by set algebra over the compiled
+  plan (per person the set of objects, or per object the set of people), and then writes: every
+  record, every new edge, every edge that goes, the unused nodes. The model's jobs run one after
+  another in `GraphIndex/CascadeStrata.lean::runCascade2`; keys of one stratum read no answer of
+  each other, so what is decided and stored per key is the modelled pass, and **no Lean
+  definition changes**. Argued, and netted by `tests/test_tk349_blocks.py` and
+  `tests/test_tk349_set_evaluation.py` (rows and outbox equal to one object at a time); not
+  proved. Three things differ from a run of single passes: a node is collected after all keys of
+  the piece, not after its key; so the dead-node barrier can fire only across pieces; and the
+  order of outbox rows within a stratum differs (their multiset does not).
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile` and
+  `::DeltaProcessor._reconcile_subjects`, to which the rows of §5 point, still run for the settle
+  pass, the recursive components, the `fixpoint` tier, backfill and audit.
+
 * **NEW 2026-12-24 (`TK-349` step 2) - Python reads everything one object needs for all its
   subjects first, then evaluates them.** `src/zanzibar/graphindex/processor.py::_SetContext` reads
   the operands' nodes, residues and closure rows once; the plan's own `check_fn` / `stars_fn` then

@@ -582,10 +582,10 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
     """Every record, then every new edge, then every edge that goes, then the nodes nobody needs
     any more. The canonical form of ``DeltaProcessor._record_answers``, step by step.
 
-    ⚠ ALL additions before ALL removals, across the keys: a person's last edge can go on one key
-    while they gain on another, and the implicit node would be collected in between. And no node
-    is collected before every record is stored: a userset that one key drops and another
-    records must live."""
+    ⚠ No node is collected before every record of the piece is stored: a userset that one key
+    drops and another records must live. All additions go before all removals, and collection
+    comes last, as a precaution: no world here needs either order (a person who gains a key holds
+    a stored tuple, which keeps the node)."""
     idx, widx = proc.idx, proc.widx
     dropped: list[tuple[_Change, set[int]]] = []
     public: list[Key] = []

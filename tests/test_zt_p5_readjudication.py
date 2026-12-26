@@ -480,7 +480,8 @@ _FC_GRANT = ('member', 'folder', '*', 'shared', 'folder', 'g')   # grant into w_
 _FC_PARENT = ('...', 'folder', 'f1', 'fparent', 'doc', 'd1')     # from-chain parent
 
 
-def test_zt_p5_from_chain_target_shape_IS_reachable():
+@pytest.mark.parametrize('by', ['blocks', 'one object'])
+def test_zt_p5_from_chain_target_shape_IS_reachable(by):
     """The 2026-07-13 "no currently-compilable schema class reaches this shape"
     claim is DISPROVED: `folder#member` is UNTAINTED, is in `bridged_in_shapes`,
     already carries a grant in its `w_any`, and reconcile step 2a interns its
@@ -492,7 +493,9 @@ def test_zt_p5_from_chain_target_shape_IS_reachable():
     note across the 2026-07-17 Fix A lift, the `rootB` widening and the Direct-arm
     corpora.
     """
+    import zanzibar.graphindex.blocks as B
     import zanzibar.graphindex.processor as P
+    from tests.cascade_world import object_by_object
     from tests.test_matrix import GraphBackend, SetBackend
 
     rs = parse_openfga_schema(FROM_CHAIN_SCHEMA)
@@ -504,19 +507,26 @@ def test_zt_p5_from_chain_target_shape_IS_reachable():
 
     seen = []
     original = P.DeltaProcessor._from_chain_keys
+    wanted = B._wanted          # the same subjects, where a cascade decides keys as blocks
 
-    def spy(self, object_type, obj_name, plan):
-        keys = original(self, object_type, obj_name, plan)
+    def note(proc, keys):
         for (sp, st, sn) in keys:
             seen.append(dict(key=(sp, st, sn),
-                             fresh=self._node(sp, st, sn) is None,
+                             fresh=proc._node(sp, st, sn) is None,
                              bridged_in=(st, sp) in si.bridged_in_shapes,
-                             tainted=(st, sp) in self.compiled.tainted))
+                             tainted=(st, sp) in proc.compiled.tainted))
         return keys
+
+    def spy(self, object_type, obj_name, plan):
+        return note(self, original(self, object_type, obj_name, plan))
 
     P.DeltaProcessor._from_chain_keys = spy
     try:
         g = GraphBackend(FROM_CHAIN_SCHEMA)
+        if by == 'one object':
+            object_by_object(g.proc)
+        else:
+            B._wanted = lambda o: note(g.proc, wanted(o))
         sets = [SetBackend(FROM_CHAIN_SCHEMA, frozenset(), o) for o in ALL_SETOPS]
         try:
             # the GRANT lands first, so it is "already sitting in the w_any" when
@@ -564,6 +574,7 @@ def test_zt_p5_from_chain_target_shape_IS_reachable():
                 s.close()
     finally:
         P.DeltaProcessor._from_chain_keys = original
+        B._wanted = wanted
 
 
 # ===========================================================================
