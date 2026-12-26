@@ -38,7 +38,10 @@ first failing line and count of failed tests (SQLite unless said):
     list count, L count, bitmap length, bit
       string length, deflate tail, offsets,
       sets that do not fit: each unchecked     DID NOT RAISE                1 each
-    clear leaves rows of no node               orphans != {}                1
+    clear_orphans leaves rows of no node       orphans != {}                1
+    clear deletes rows of no node again        assert {} == {(80, 4): ...}  3
+    clear does not ask the family rows         reach_in left, orphans       2
+    clear deletes by a subquery over nodes     assert {} == {(80, 4): ...}  3
     iter_pairs ordered by the row's object id  a TEMP B-TREE in the plan    1
     store without its row accepted             DID NOT RAISE                1
     cached SQL not keyed by its table          KeyError / damaged body      36
@@ -410,6 +413,79 @@ def test_clear_takes_one_store_only(engine):
         assert_tables(session, other, SMALL, 'b')
         assert list(PairSets(session, 'a', _test_layout=SMALL).iter_pairs()) == []
         assert list(PairSets(session, 'b', _test_layout=SMALL).iter_pairs()) == [(3, 4, 1, 1)]
+
+
+def test_clear_leaves_pairs_whose_nodes_are_not_there_yet(engine):
+    """A store may have pairs before its node rows (a writer in one transaction, in any order):
+    ``clear`` of another store knows nothing of them and leaves them."""
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2])
+        PairSets(session, 'a', _test_layout=SMALL).apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        PairSets(session, 'b', _test_layout=SMALL).apply({(70, 80): (1, 2)},
+                                                         [(80, 'doc', 'view')])
+        PairSets(session, 'a', _test_layout=SMALL).clear()
+        other = Model()
+        other.pairs, other.kinds = {(70, 80): (1, 2)}, {80: ('doc', 'view')}
+        assert_tables(session, other, SMALL, 'b')
+
+
+def test_clear_finds_a_node_that_went_without_its_pairs(engine):
+    """A node row deleted while its pairs stayed is still named by the store's family rows."""
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        session.delete(session.get(Node, 2))
+        session.flush()
+        sets.clear()
+        assert stored_tables(session) == ({}, {}, {}, {})
+
+
+def test_clear_reads_no_row_of_another_store(engine, monkeypatch):
+    """The plan of every statement of ``clear`` on a pair table looks up the store's own ids:
+    none reads a table from end to end, beside a store many times larger."""
+    monkeypatch.setattr(pairsets, 'IDS_PER_DELETE', 4)
+    with Session(engine) as session:
+        add_nodes(session, 'a', range(1, 11))
+        add_nodes(session, 'b', range(100, 140))
+        PairSets(session, 'a', _test_layout=SMALL).apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        session.commit()
+    big = [(s, c) for s in range(100, 140) for c in range(500)]
+    with engine.begin() as conn:
+        conn.execute(ReachOut.__table__.insert(),
+                     [dict(subject_id=s, chunk=c, body=encode_bits(1, SMALL)) for s, c in big])
+        conn.execute(ReachIn.__table__.insert(),
+                     [dict(object_id=s, chunk=c, body=b'x') for s, c in big])
+        conn.execute(ReachWhere.__table__.insert(),
+                     [dict(subject_id=s, type='doc', predicate='view', block=c, chunks=1)
+                      for s, c in big])
+        conn.execute(ReachFamily.__table__.insert(),
+                     [dict(store_id='b', chunk=c, type='doc', predicate='view',
+                           body=encode_bits(1, SMALL)) for c in range(20_000)])
+    if engine.dialect.name != 'sqlite':
+        with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as conn:
+            conn.exec_driver_sql('analyze')
+    seen = []
+
+    def watch(conn, cursor, statement, parameters, context, executemany):
+        if PAIR_TABLE_PREFIX in statement:
+            seen.append((statement, parameters))
+
+    with Session(engine) as session:
+        event.listen(engine, 'before_cursor_execute', watch)
+        try:
+            PairSets(session, 'a', _test_layout=SMALL).clear()
+        finally:
+            event.remove(engine, 'before_cursor_execute', watch)
+        explain = 'explain query plan ' if engine.dialect.name == 'sqlite' else 'explain '
+        deletes = 0
+        for statement, parameters in seen:
+            plan = '\n'.join(str(row[-1]) for row in session.connection().exec_driver_sql(
+                explain + statement, parameters))
+            deletes += statement.lower().startswith('delete')
+            assert f'Seq Scan on {PAIR_TABLE_PREFIX}' not in plan, (statement, plan)
+            assert f'SCAN {PAIR_TABLE_PREFIX}' not in plan, (statement, plan)
+        assert deletes >= 10, deletes     # three tables for each batch of ids, and the family
 
 
 def test_only_the_pair_tables_are_written(engine):
@@ -811,7 +887,10 @@ def test_rows_of_no_node_are_listed_and_cleared(engine):
         assert list(a.iter_pairs()) == [(1, 2, 1, 1)]
         assert a.orphans() == {'zanzibar_reach_out': [50], 'zanzibar_reach_in': [60],
                                'zanzibar_reach_where': [50]}
+        # ``clear`` finds what its family rows name (60), not what nothing says is its own (50).
         a.clear()
+        assert a.orphans() == {'zanzibar_reach_out': [50], 'zanzibar_reach_where': [50]}
+        a.clear_orphans()
         assert a.orphans() == {}
         other = Model()
         other.pairs, other.kinds = {(3, 4): (1, 1)}, {4: ('doc', 'view')}
