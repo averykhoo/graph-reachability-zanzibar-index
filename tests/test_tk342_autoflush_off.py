@@ -710,7 +710,7 @@ UNDECORATED = {
         READS: '__init__',
         'flushes first, then calls decorated checkers': 'before_commit',
         'reads on a session of its own': 'after_commit'},
-    'graphindex.overlay': {MEMORY: 'opened', 'flushes first': 'write_call'},
+    'graphindex.overlay': {MEMORY: 'opened refuse_open rows_changed', 'flushes first': 'write_call'},
     'graphindex.outbox': {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
