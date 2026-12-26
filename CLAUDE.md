@@ -183,7 +183,7 @@ the format its header gives; owner words go in verbatim, with their date. The en
   `python -m formal.conformance.doc_counts --generate`). Re-measure with
   `pytest <dir> -q --collect-only` before quoting one anywhere.
 - **The gate = `bash formal/verify.sh <phase>`**, because the one-shot blows the harness's
-  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/4`…`4/4`; a
+  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/8`…`8/8`; a
   tests tile may run beside `lean` or a conf tile (lock classes in `verify.sh`).
   The tiles are a structural partition (collected fresh, index mod K), so a new test file
   needs no list update. Every phase asserts a count floor, a nonzero pass count, the pytest

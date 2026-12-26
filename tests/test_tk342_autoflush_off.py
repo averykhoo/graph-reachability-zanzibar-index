@@ -725,6 +725,7 @@ UNDECORATED = {
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '
                  'clear_orphans',
         'rebuild_index, which is decorated and refuses a session with pending rows': 'clear'},
+    'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '

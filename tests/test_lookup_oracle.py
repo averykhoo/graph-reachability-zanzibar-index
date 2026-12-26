@@ -294,11 +294,19 @@ def _undeclared_subject(ast, types, subject):
 # Graph-side checkers (take the result so the tamper tests can corrupt it)
 # ---------------------------------------------------------------------------
 
-def _gnode_id(widx, pred, entity_type, name):
+def _gnode_id(widx, pred, entity_type, name, ids=None):
+    """The node id, or None. ``ids`` is the caller's memo for ONE state of ONE index: never
+    keep it past a write, a remembered "no such node" lets a check pass (TK-331)."""
+    key = (pred, entity_type, name)
+    if ids is not None and key in ids:
+        return ids[key]
     try:
-        return widx.idx.node(pred, entity_type, name, create_if_missing=False).id
+        nid = widx.idx.node(pred, entity_type, name, create_if_missing=False).id
     except KeyError:
-        return None
+        nid = None
+    if ids is not None:
+        ids[key] = nid
+    return nid
 
 
 def _is_leaf_pred(pred: str) -> bool:
@@ -307,7 +315,7 @@ def _is_leaf_pred(pred: str) -> bool:
     return pred != '...' and '.' in pred
 
 
-def _check_graph_forward(widx, ast, oc, subject, objects, res):
+def _check_graph_forward(widx, ast, oc, subject, objects, res, ids=None):
     sp, st, sn = subject
     for nid in res.node_ids:                                    # G2 soundness sweep
         node = widx._node_by_id(nid)
@@ -325,7 +333,7 @@ def _check_graph_forward(widx, ast, oc, subject, objects, res):
     for (t, n, p) in res.implicit_keys:                         # G2, the key channel (TK144)
         assert not _is_leaf_pred(p) and n != '*', (
             f'graph.lookup{subject}: implicit key {t}:{n}#{p} is a leaf family or a star')
-        assert _gnode_id(widx, p, t, n) is None, (
+        assert _gnode_id(widx, p, t, n, ids) is None, (
             f'graph.lookup{subject}: implicit key {t}:{n}#{p} HAS a node (ids carry those)')
         assert oc(sp, st, sn, p, t, n), (
             f'graph.lookup{subject} leaked implicit {t}:{n}#{p} (oracle says no access)')
@@ -338,7 +346,7 @@ def _check_graph_forward(widx, ast, oc, subject, objects, res):
         if on == '*':
             got = marker
         else:
-            nid = _gnode_id(widx, rel, ot, on)
+            nid = _gnode_id(widx, rel, ot, on, ids)
             got = ((nid is not None and nid in res.node_ids)
                    or (ot, on, rel) in res.implicit_keys or marker)
         assert got == expected, (
@@ -346,7 +354,7 @@ def _check_graph_forward(widx, ast, oc, subject, objects, res):
             f'graph={got} oracle={expected}')
 
 
-def _check_graph_reverse(widx, oc, subjects, obj, res):
+def _check_graph_reverse(widx, oc, subjects, obj, res, ids=None):
     rel, ot, on = obj
     markers_any = {(t, p) for (t, p, v) in res.markers if v == 'any'}
     for nid in res.node_ids:                                    # G4 soundness sweep
@@ -370,12 +378,12 @@ def _check_graph_reverse(widx, oc, subjects, obj, res):
     for (t, n, p) in res.implicit_keys:                         # G4, key channel (TK144)
         assert not _is_leaf_pred(p) and n != '*' and p != '...', (
             f'graph.lookup_reverse{obj}: implicit key {t}:{n}#{p} is not a concrete userset')
-        assert _gnode_id(widx, p, t, n) is None, (
+        assert _gnode_id(widx, p, t, n, ids) is None, (
             f'graph.lookup_reverse{obj}: implicit key {t}:{n}#{p} HAS a node')
         assert oc(p, t, n, rel, ot, on), (
             f'graph.lookup_reverse{obj} leaked implicit subject {t}:{n}#{p}')
     for (t, n, p) in res.implicit_excluded_keys:
-        assert (t, p) in markers_any and _gnode_id(widx, p, t, n) is None, (
+        assert (t, p) in markers_any and _gnode_id(widx, p, t, n, ids) is None, (
             f'graph.lookup_reverse{obj}: implicit exclusion {t}:{n}#{p} is marker-'
             f'uncovered or has a node')
         assert not oc(p, t, n, rel, ot, on), (
@@ -385,7 +393,7 @@ def _check_graph_reverse(widx, oc, subjects, obj, res):
         if sn == '*':
             got = (stype, sp) in markers_any
         else:
-            nid = _gnode_id(widx, sp, stype, sn)
+            nid = _gnode_id(widx, sp, stype, sn, ids)
             got = ((nid is not None and nid in res.node_ids)
                    or (stype, sn, sp) in res.implicit_keys) or (
                 (stype, sp) in markers_any
@@ -716,15 +724,16 @@ class _Gate:
                 memo[q] = oracle.check(*q)
             return memo[q]
 
+        ids: dict = {}      # node ids of this state only (``_gnode_id``)
         try:
             for subject in self.subjects if self.graph else ():
                 _check_graph_forward(self.graph.widx, self.ast, oc, subject, self.objects,
-                                     self.graph.widx.lookup(*subject))
+                                     self.graph.widx.lookup(*subject), ids)
             for obj in self.objects if self.graph else ():
                 res = self.graph.widx.lookup_reverse(*obj)
                 if res.excluded_node_ids:
                     self.graph_reverse_excl += 1
-                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res)
+                _check_graph_reverse(self.graph.widx, oc, self.subjects, obj, res, ids)
             refusals: dict = {}
             for side in self.sets:
                 se = side.se
@@ -1425,6 +1434,18 @@ def _boolean_reverse_fixture():
     subjects = [('...', 'user', 'alice'), ('...', 'user', 'bob'),
                 ('...', 'user', GHOST_NAME), ('...', 'user', '*')]
     return session, widx, oracle.check, subjects
+
+
+def test_gate_node_ids_do_not_outlive_a_state(load_fga_schema):
+    """TK-331: the battery asked on the empty store, then after a write that creates nodes.
+    An id memo kept from the first state says "no such node" for the new ones, and goes red."""
+    gate = _Gate(load_fga_schema('boolean_wildcards.fga'), frozenset(), _boolean_pool())
+    try:
+        gate.assert_surfaces(context='empty')
+        assert gate.apply('add', ('...', 'user', 'u1', 'editor', 'doc', 'd1'))
+        gate.assert_surfaces(context='after the write')
+    finally:
+        gate.close()
 
 
 def test_tamper_graph_reverse_is_caught():

@@ -1344,6 +1344,12 @@ class ReachabilityIndex:
         # Provenance (moved out of the docstring, TK123 item 14): N15.
         return {key: persisted_id(node) for key, node in self._resolve_nodes(keys).items()}
 
+    # Built once, so a ``check`` does not construct it again (TK-331).
+    _RESOLVE_NODES = (select(Node)
+                      .where(Node.store_id == bindparam('sid'))
+                      .where(tuple_(col(Node.predicate), col(Node.type), col(Node.name),
+                                    col(Node.wildcard)).in_(bindparam('keys', expanding=True))))
+
     def _resolve_nodes(self, keys) -> dict[tuple[str, str, str, str], Node]:
         """``resolve_node_ids``, with the node rows themselves."""
         m = opened(self.session, self.store_id)
@@ -1359,11 +1365,8 @@ class ReachabilityIndex:
                 out[key] = node
         size = IDS_PER_STATEMENT // 4                   # four parameters a key
         for start in range(0, len(misses), size):
-            for n in self.session.exec(
-                    select(Node)
-                    .where(Node.store_id == self.store_id)
-                    .where(tuple_(col(Node.predicate), col(Node.type), col(Node.name),
-                                  col(Node.wildcard)).in_(misses[start:start + size]))):
+            for n in self.session.exec(self._RESOLVE_NODES, params={
+                    'sid': self.store_id, 'keys': misses[start:start + size]}):
                 out[n.predicate, n.type, n.name, n.wildcard] = n
         if kept is not None:
             for key in misses:

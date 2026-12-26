@@ -27,8 +27,9 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 import zanzibar.graphindex.core as core
 from zanzibar.store import Store
-from zanzibar.graphindex import Edge, InvariantViolation, ReachabilityIndex
+from zanzibar.graphindex import InvariantViolation, ReachabilityIndex
 from zanzibar.graphindex.models import DeltaOutbox, Node, IndexStore
+from zanzibar.graphindex.pairstore import iter_pairs
 from tests import oracle as O
 from tests.test_tk111_stall_aware_freshness import DIAMOND, _diamond_writes
 from zanzibar.schema import (AdmissionRejected, IndexResourceLimit,
@@ -128,8 +129,9 @@ def _raw_store():
 
 
 def _counts(session):
-    return tuple(session.exec(select(func.count()).select_from(m)).one()
-                 for m in (Edge, Node, DeltaOutbox))
+    return (sum(1 for _ in iter_pairs(session, 's')),
+            *(session.exec(select(func.count()).select_from(m)).one()
+              for m in (Node, DeltaOutbox)))
 
 
 def test_direct_edge_row_alone_is_checked(monkeypatch):

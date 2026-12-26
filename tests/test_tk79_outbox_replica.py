@@ -99,10 +99,10 @@ from __future__ import annotations
 import sys
 
 import pytest
-from sqlmodel import select
 
-from zanzibar.graphindex.models import Edge, Node
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
 from tests.oracle import Oracle, OracleTuple
@@ -134,8 +134,7 @@ class _Replica:
 
 
 def _primary_pairs(session, store_id) -> set[tuple[int, int]]:
-    return {(e.subject_id, e.object_id) for e in session.exec(
-        select(Edge).where(Edge.store_id == store_id)).all()}
+    return {(e.subject_id, e.object_id) for e in iter_pairs(session, store_id)}
 
 
 def _instrument_gc(proc, session, store_id) -> list[tuple[object, int, int]]:

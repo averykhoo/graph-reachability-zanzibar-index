@@ -1484,7 +1484,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   (object-wildcard gating) and step (3) (cycle rejection) →
   `::SetEngine._would_cycle` → `::SetEngine._flow_reaches` over the bridge-aware
   flow graph built by `::SetEngine._ensure_flow_graph` / `::SetEngine._flow_add_edge` /
-  `::SetEngine._flow_remove_edge` / `::SetEngine._flow_pair` / `::SetEngine._shape_node_ref`. Only step (2)
+  `::SetEngine._flow_remove_edge` / `::SetEngine._flow_pair` / `::SetEngine._shape_node_ref`. Since
+  `TK-359` (2026-12-26) that graph holds, and the question walks, only edges that can lie on a
+  loop (`src/zanzibar/setengine/engine.py::_loop_shapes`, `::SetEngine._loop_edges`, and
+  `::SetEngine._stored_edges` for the edges of a stored tuple): the
+  shapes `(type, predicate)` of the two ends lie on a cycle of the shape graph the declared
+  restrictions and rewrite rules give, and wildcard bridges stay within one shape. Admission is
+  meant to be unchanged; it is netted by `tests/test_tk359_loop_flow_graph.py` against the
+  whole graph and the graph index, not proved. Only step (2)
   has any Lean counterpart, and even that is a **premise**
   (`Spec/Confine.lean::StoreDeclared`), not an algorithm twin. **This is
   load-bearing for the gates themselves:** it decides which writes the

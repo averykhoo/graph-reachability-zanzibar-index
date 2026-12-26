@@ -10,7 +10,7 @@ a second reconcile of every live key must change nothing.
 import pytest
 from sqlmodel import select
 
-from zanzibar.graphindex import Edge
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.models import Residue
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -72,7 +72,7 @@ def test_symbolic_flip_reconciles_concretes_exclusion():
     write('add', ('...', 'user', '*', 'blocked', 'doc', 'd1'))     # symbolic, no bob delta
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', 'bob')) is False
     # and the edge itself is gone, not just masked
-    assert not [e for e in session.exec(select(Edge)).all() if e.derived]
+    assert not [e for e in iter_pairs(session, 'test') if e.derived]
 
     # removal flips him back
     write('remove', ('...', 'user', '*', 'blocked', 'doc', 'd1'))
@@ -153,7 +153,7 @@ def test_user_but_not_user_star_is_empty():
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', 'ghost')) is False
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', '*')) is False
     assert session.exec(select(Residue)).all() == []          # empty residue
-    assert not [e for e in session.exec(select(Edge)).all() if e.derived]
+    assert not [e for e in iter_pairs(session, 'test') if e.derived]
 
     proc.audit_fixpoint()
     session.close()
@@ -225,7 +225,7 @@ def test_removing_last_positive_leaf_revokes_downstream():
     write('remove', ('...', 'user', 'alice', 'admin', 'doc', 'd1'))
     assert proc.derived_check('doc', 'approver', 'd1', ('...', 'user', 'alice')) is False
     assert proc.derived_check('doc', 'auditor', 'd1', ('...', 'user', 'alice')) is False
-    assert not [e for e in session.exec(select(Edge)).all() if e.derived]
+    assert not [e for e in iter_pairs(session, 'test') if e.derived]
 
     proc.audit_fixpoint()
     session.close()

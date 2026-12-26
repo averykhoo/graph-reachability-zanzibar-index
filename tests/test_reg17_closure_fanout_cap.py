@@ -32,7 +32,8 @@ from zanzibar.graphindex import ReachabilityIndex, IndexStore
 from zanzibar.graphindex.core import (DEFAULT_MAX_CLOSURE_FANOUT, MAX_CLOSURE_FANOUT_ENV,
                            resolve_max_closure_fanout)
 from zanzibar.graphindex.invariants import check_invariants, snapshot_rows
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
+from zanzibar.graphindex.models import DeltaOutbox, Node
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.store import Store
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.schema import AdmissionRejected, ClosureFanoutExceeded
@@ -71,7 +72,7 @@ def _hub(idx, n_anc: int, n_desc: int):
 
 
 def _counts(session):
-    return (session.exec(select(func.count()).select_from(Edge)).one(),
+    return (sum(1 for _ in iter_pairs(session, 's')),
             session.exec(select(func.count()).select_from(Node)).one(),
             session.exec(select(func.count()).select_from(DeltaOutbox)).one())
 

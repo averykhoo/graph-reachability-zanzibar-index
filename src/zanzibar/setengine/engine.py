@@ -48,7 +48,8 @@ from zanzibar.schema import (
     Intersection,
     Exclusion,
 )
-from zanzibar.schema.syntax import (DeclaredRelations, declared_relations, explain_difference,
+from zanzibar.schema.syntax import (DeclaredRelations, _iter_directs, declared_relations,
+                                    explain_difference,
                                     first_schema_difference,
                                     no_restriction_message, tuple_text)
 from zanzibar.schema.parser import _parse_schema_ast_checked
@@ -72,6 +73,9 @@ NodeKey = tuple[str, str, str]      # (type, name, predicate) flow-graph node
 # A position-tagged flow key: a concrete NodeKey, or a star's 4-tuple
 # ``(type, '*', pred, 'any'|'all')`` (see ``SetEngine._fk_subject``).
 FlowKey = tuple[str, str, str] | tuple[str, str, str, str]
+Shape = tuple[str, str]             # (type, predicate)
+# (object type, relation, subject type, subject predicate, star subject) of a stored tuple
+Family = tuple[str, str, str, str, bool]
 
 #: What ``SetEngine._reset_state`` sets, all of it derived from the rows.
 _STATE_ATTRS = ('interner', 'node_sets', 'member_of', '_flow_adj', '_edge_count',
@@ -671,6 +675,48 @@ class NodeSets:
     usersets: Any         # subject ids with predicate != '...' (concrete usersets + userset-star sentinels)
 
 
+def _loop_shapes(ast, ruleset: RuleSet) -> tuple[frozenset[tuple[Shape, Shape]],
+                                                 dict[Shape, frozenset[Family]]]:
+    """Which derived edges the schema lets lie on a loop, and which stored tuples give one.
+
+    An edge ``u -> v`` can lie on a loop only if shape ``(type, predicate)`` of ``v`` reaches
+    that of ``u`` over the edges the declared restrictions can give; wildcard bridges stay
+    within one shape, so they add none. Judged from the schema alone, never the data (TK-359).
+    Returns the loop-capable shape pairs and, per object shape ``(type, relation)``, the
+    families with such an edge."""
+    step: dict[Shape, set[Shape]] = defaultdict(set)
+    edges_of: dict[Family, set[tuple[Shape, Shape]]] = {}
+    for (o_type, relation), expr in ast.items():
+        for direct in _iter_directs(expr):
+            for r in direct.restrictions:
+                # the rules never read an entity's name, so placeholders stand for all
+                triple = RelationalTriple(
+                    subject=Entity(r.type, '*' if r.wildcard else 'x'), relation=relation,
+                    object=Entity(o_type, 'y'), subject_predicate=_denorm_pred(r.predicate))
+                edges = {((d.subject.type, _norm_pred(d.subject_predicate)),
+                          (d.object.type, d.relation))
+                         for d in ruleset.apply(triple)}
+                edges_of[(o_type, relation, r.type, r.predicate, bool(r.wildcard))] = edges
+                for u, v in edges:
+                    step[u].add(v)
+    reach: dict[Shape, set[Shape]] = {}
+    for start in list(step):
+        seen: set[Shape] = set()
+        stack = list(step[start])
+        while stack:
+            shape = stack.pop()
+            if shape not in seen:
+                seen.add(shape)
+                stack.extend(step.get(shape, ()))
+        reach[start] = seen
+    loops = frozenset((u, v) for u, vs in step.items() for v in vs if u in reach.get(v, ()))
+    families: dict[Shape, set[Family]] = defaultdict(set)
+    for family, edges in edges_of.items():
+        if edges & loops:
+            families[family[:2]].add(family)
+    return loops, {shape: frozenset(fams) for shape, fams in families.items()}
+
+
 class SetEngine:
     """Raw-tuple, bitmap-backed reachability engine (storage, writes and reads).
 
@@ -832,6 +878,10 @@ class SetEngine:
             acc.add(r0)
             acc.update(self._object_deps.get((T, r0), ()))
         self._owc_bridge_reach = {t: tuple(sorted(rs)) for t, rs in _reach_acc.items()}
+        # TK-359: the flow graph holds only edges that can lie on a loop; see _loop_shapes.
+        self._loop_steps, self._loop_families = (
+            _loop_shapes(self.ast, self._ruleset) if self._ruleset is not None
+            else (frozenset(), {}))
         # Bridge-aware flow graph (see _flow_reaches): the shape->concrete index that
         # feeds w_all OUT-bridges is only needed when the schema declares object
         # wildcards (bridged_out_shapes). The common case (subject wildcards only, or
@@ -1219,11 +1269,9 @@ class SetEngine:
         # incrementally (``pairs`` is passed in by ``add_tuple``, already computed
         # for ``_validate``'s cycle check).
         if self._flow_built:
-            if pairs is None:
-                pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
-            for u, v in pairs:
-                if u != v:
-                    self._flow_add_edge(*self._flow_pair(u, v))
+            for edge in self._stored_edges(s_pred, s_type, s_name, relation, o_type, o_name,
+                                           pairs=pairs):
+                self._flow_add_edge(*edge)
         self._changing = replaying
 
     def _apply_remove(self, s_pred, s_type, s_name, relation, o_type, o_name) -> None:
@@ -1248,9 +1296,8 @@ class SetEngine:
         # first on a never-read (unbuilt) graph must not decrement it (the eventual
         # lazy build reads the post-remove state -- node_sets is pruned above).
         if self._flow_built:
-            for u, v in self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name):
-                if u != v:
-                    self._flow_remove_edge(*self._flow_pair(u, v))
+            for edge in self._stored_edges(s_pred, s_type, s_name, relation, o_type, o_name):
+                self._flow_remove_edge(*edge)
         # Release the reverse-dependency candidate references (mirrors _apply_add).
         for dep in self._object_deps.get((o_type, relation), ()):
             did = self.interner.get(o_type, o_name, dep)
@@ -1275,7 +1322,7 @@ class SetEngine:
         self._changing = False
 
     # ------------------------------------------------------------------ #
-    # Flow-graph index (write-time cycle detection; union schemas only)
+    # Flow-graph index (write-time cycle detection; loop-capable edges only)
     # ------------------------------------------------------------------ #
 
     def _derived_pairs(self, s_pred, s_type, s_name, relation, o_type, o_name) -> list[tuple[NodeKey, NodeKey]]:
@@ -1292,6 +1339,26 @@ class SetEngine:
                  (d.object.type, d.object.name, d.relation))
                 for d in self._ruleset.apply(triple)]
 
+    def _loop_edges(self, pairs) -> list[tuple[FlowKey, FlowKey]]:
+        """The position-tagged edges of ``pairs`` that the flow graph keeps and walks: not a
+        self-edge, and between shapes the schema can close a loop through. The one filter for
+        the build, the add, the remove and the cycle question, so their counts agree."""
+        steps = self._loop_steps
+        return [self._flow_pair(u, v) for u, v in pairs
+                if u != v and ((u[0], u[2]), (v[0], v[2])) in steps]
+
+    def _stored_edges(self, s_pred, s_type, s_name, relation, o_type, o_name, *,
+                      pairs=None) -> list[tuple[FlowKey, FlowKey]]:
+        """The flow edges one stored tuple is counted under, the same list for the build, the
+        add and the remove. A family with no loop edge gives none and is not asked of the
+        RuleSet, which refuses a tuple the current schema does not admit (TK-359)."""
+        family = (o_type, relation, s_type, s_pred, s_name == '*')
+        if family not in self._loop_families.get((o_type, relation), ()):
+            return []
+        if pairs is None:
+            pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
+        return self._loop_edges(pairs)
+
     def _ensure_flow_graph(self) -> None:
         """N10: build the write-time cycle-detection flow graph lazily, exactly once,
         on the first flow-graph touch (a ``_would_cycle`` / ``_flow_reaches`` read, or
@@ -1299,11 +1366,15 @@ class SetEngine:
         constructor's replay skip all ``_derived_pairs`` work, so a read-only reopen
         never pays for state reads never consult.
 
+        Only tuples of loop-capable families are read (``_loop_shapes``), found through the
+        objects of those shapes, so the cost follows the hierarchy and nesting tuples rather
+        than the store (TK-359).
+
         Reconstructed from the engine's own in-memory raw-tuple state -- ``node_sets``
         holds EXACTLY the stored septuples (it is populated only by real ``_apply_add``s,
         never by the §6.4 reverse-dependency candidate interning; the same completeness
         ``_tuple_present`` relies on to answer without a SELECT), so no DB read is
-        needed. Iterating it and re-running ``_derived_pairs`` over every membership
+        needed. Iterating it and re-running ``_stored_edges`` over those memberships
         reproduces the identical edge multiset the old per-row replay built (
         ``_flow_add_edge`` is count-based and order-independent). ``_flow_built`` is set
         BEFORE populating so the ``_flow_add_edge`` calls below re-enter as no-ops.
@@ -1315,14 +1386,23 @@ class SetEngine:
             return
         changing, self._changing = self._changing, True
         self._flow_built = True
-        for object_id, ns in self.node_sets.items():
-            o_type, o_name, relation = self.interner.key(object_id)
-            for subject_id in chain(ns.entities, ns.usersets):
-                s_type, s_name, s_pred = self.interner.key(subject_id)
-                for u, v in self._derived_pairs(s_pred, s_type, s_name, relation,
-                                                o_type, o_name):
-                    if u != v:
-                        self._flow_add_edge(*self._flow_pair(u, v))
+        for shape, families in self._loop_families.items():
+            o_type, relation = shape
+            bare = any(f[3] == '...' for f in families)
+            userset = any(f[3] != '...' for f in families)
+            star = self.interner.get(o_type, '*', relation)     # not in the shape mask
+            for object_id in chain(self.interner.ids_of_shape.get(shape, ()),
+                                   () if star is None else (star,)):
+                ns = self.node_sets.get(object_id)
+                if ns is None:
+                    continue
+                o_name = self.interner.key(object_id)[1]
+                for subject_id in chain(ns.entities if bare else (),
+                                        ns.usersets if userset else ()):
+                    s_type, s_name, s_pred = self.interner.key(subject_id)
+                    for edge in self._stored_edges(s_pred, s_type, s_name, relation,
+                                                   o_type, o_name):
+                        self._flow_add_edge(*edge)
         self._changing = changing
 
     # -- star-position tagging (mirrors src/zanzibar/graphindex/wildcard.py's distinct w_any/w_all) --
@@ -1596,7 +1676,9 @@ class SetEngine:
         # materialized wildcard bridge -- invisible to a bare RuleSet-edge walk -- is now
         # caught here. The tentative edges must carry the SAME star-position tagging as
         # the stored graph, so tag them via ``_flow_pair`` before feeding ``_flow_reaches``.
-        edges = [self._flow_pair(u, v) for u, v in pairs if u != v]
+        # An edge that is not loop-capable is on no path back, so it asks nothing, and a
+        # write with none of them never builds the flow graph.
+        edges = self._loop_edges(pairs)
         for u, v in edges:
             if self._flow_reaches(v, u, edges):
                 return True
