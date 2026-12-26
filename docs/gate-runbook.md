@@ -15,15 +15,15 @@ cold Lean build.
 - `pytest -q` (whole repo) ≈ 700 s+ — over the edge; it *has* been killed at ~64%.
 - `verify.sh all` (one shot) = Lean build (warm ≈ 90 s / 1082 jobs, cold ≈ 20-40 min)
   + `tests/` + conformance ≈ 20+ min — blows the cap. Run it **phased**
-  instead (§2): `verify.sh lean | conf-tile:1/5 … conf-tile:5/5 | tests-tile:1/4 …
-  tests-tile:4/4`, each of which fits the cap with room to spare (worst conf tile
+  instead (§2): `verify.sh lean | conf-tile:1/5 … conf-tile:5/5 | tests-tile:1/8 …
+  tests-tile:8/8`, each of which fits the cap with room to spare (worst conf tile
   ≈ 235 s, worst tests tile ≈ 120 s, of the 600 s cap).
 - `HYPOTHESIS_PROFILE=deep` (max_examples=120, stateful_step_count=25) is ~30× the
   `ci` profile — a single deep test file blows the cap.
 
 ## The recipe (run sequentially — never two heavy jobs at once)
 
-> **Since 2026-12-11 (TK-319) the gate is eleven phases, and two of them may overlap.**
+> **Since 2026-12-11 (TK-319) the gate is fifteen phases (eight tests tiles since TK-331), and two of them may overlap.**
 > `lean` keeps the proof steps (1-3, 4a-4d3, 4h) and is keyed on the PROOF scope `t2p:`
 > (everything minus `docs/ledger/`, `context.toml` and every `*.md` but
 > `formal/CORRESPONDENCE.md`). The new **`records`** phase (`bash formal/verify.sh records`,
@@ -34,7 +34,8 @@ cold Lean build.
 > write-back or a doc freeze after a green gate costs `records` alone. `gate_status.py`'s
 > COVERED needs `lean`, `records` and both tile sets.
 > **Locks are per class** (`formal/verify.sh`, `GATE_LOCK_CLASSES`): `lake` (lean and every
-> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles and `pg`), `records`. So
+> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles, `pg`, `pg-tile` and
+> `pg-merge`), `records`. So
 > ONE tests tile may run beside `lean` or a conf tile, in its own command; same-class phases
 > still refuse each other. The rule below about CPU contention still holds for measurements.
 > Why, the census, the sabotage and the measured saving:
@@ -118,22 +119,19 @@ preflight now **FAILS** on that (it asserts `RoaringSets is not None`, `len(ALL_
 >= 2` and `DEFAULT_SETOPS.name == 'roaring'`) — but `pytest` on its own still will
 not, so `pip install pyroaring hypothesis` into the env first.
 
-### 1. Backend + differential suite — `verify.sh tests-tile:I/K` (4 × ~2 min)
+### 1. Backend + differential suite — `verify.sh tests-tile:I/K` (8 tiles)
 `pytest tests/ -q` in one shot is **over the cap** (~10:30 on 2026-07-14/15 at 531
 tests; it is several hundred more now — re-measure, never quote). Since 2026-07-27
 `tests/` is a **phase of `verify.sh`** rather than a hand-typed `pytest` command:
 
 ```bash
-bash formal/verify.sh tests-tile:1/4; echo "EXIT=$?"
-bash formal/verify.sh tests-tile:2/4; echo "EXIT=$?"
-bash formal/verify.sh tests-tile:3/4; echo "EXIT=$?"
-bash formal/verify.sh tests-tile:4/4; echo "EXIT=$?"
+bash formal/verify.sh tests-tile:1/8; echo "EXIT=$?"      # ... through 8/8
 ```
 
 **95–165 s per tile at K=4**, measured warm on the dev box 2026-07-27 (190–191 of
 762 node ids each, including a fresh `--collect-only` of the whole directory; the
-full four-tile pass was 96 + 145 + 100 + 164 s) — well under a third of the cap, so
-K=4 has real headroom; raise K on a throttled box. With a PostgreSQL DSN exported the
+full four-tile pass was 96 + 145 + 100 + 164 s) — well under a third of the cap.
+The recommended K, here and in `gate.yml`, is 8 (TK-331); raise it on a throttled box. With a PostgreSQL DSN exported the
 collection grows and the tiles resize themselves — the tiling is derived from the
 live collection, so nothing here needs editing when the count moves.
 
@@ -166,13 +164,16 @@ shrinks what had to pass.
 
 ### 1b. The PostgreSQL leg: `verify.sh pg` (CI on every push; optional locally)
 
-**In CI (TK-343, 2026-12-23).** `gate.yml`'s `postgres` job runs `verify.sh pg` against a
-`postgres:16` service container on every push, so nothing has to be run by hand. Locally:
+**In CI (TK-343).** On every push `gate.yml`'s `postgres-tile` jobs each run
+`verify.sh pg-tile:I/K` against a `postgres:16` service container of their own, and the
+`postgres` job runs `verify.sh pg-merge:K` over their evidence. Test failures are in the tile
+jobs' logs; `postgres` is the verdict, and it runs (red) even when a tile did not pass. Nothing
+has to be run by hand. Locally, `pg` runs the whole set in one process:
 
 ```bash
 bash scripts/pg_local.sh start                 # prints ZANZIBAR_PG_DSN=...
 export ZANZIBAR_TEST_DSN=postgresql+psycopg2://postgres@127.0.0.1:55432/zanzibar_test
-bash formal/verify.sh pg; echo "EXIT=$?"       # ~1.5 min; WIPES that database
+bash formal/verify.sh pg; echo "EXIT=$?"       # ~55 min; WIPES that database
 unset ZANZIBAR_TEST_DSN; bash scripts/pg_local.sh stop    # or `destroy` to remove the cluster
 ```
 
@@ -185,9 +186,16 @@ unset ZANZIBAR_TEST_DSN; bash scripts/pg_local.sh stop    # or `destroy` to remo
   **a run that did not use the server**: the same modules pass on SQLite, so the phase counts the
   tests that held a PostgreSQL connection and wants at least one per module and
   `MIN_PG_ON_SERVER` in all.
-* **One database, one run.** Each test drops every table, so the modules run one after another
-  in one process, and `pg` shares the tests tiles' lock. The lock is per checkout: two checkouts
-  must not share a DSN.
+* **One database, one run.** Each test drops every table, so one process runs its tests one after
+  another, and the `pg*` phases share the tests tiles' lock. The lock is per checkout: two
+  checkouts must not share a DSN.
+* **Tiles.** `pg-tile:I/K` runs every K-th collected test (the tests tiles' partition) and, only
+  when green, writes `.gate-runs/pg-tile-IofK.json`. A tile sees part of a module, whose tests
+  there may all be rightly serverless, so it only refuses a wholesale SQLite fallback (half the
+  floor's share). `pg-merge:K` needs no server and makes the whole-leg check on the sum: each
+  tile 1..K once, of this commit and tree; a partition of at least `MIN_PG_ALL` tests; every
+  module on the server; `MIN_PG_ON_SERVER`; the skip budget over all tiles. When the slowest tile
+  nears 20 minutes, raise K in `gate.yml` (matrix and both phase names; a test holds them equal).
 * **It is optional in `gate_status.py`.** COVERED does not need it; the line under the verdict
   says whether it ran on this tree. The DSN also changes the tests tiles (they collect
   `test_postgres_ha.py` and use the server), so unset it afterwards.
@@ -267,7 +275,7 @@ bash formal/verify.sh conf-tile:5/5  # step 5, tile 5 of 5
 Run `lean` **first** — it builds the `zcli` binary the conf phases preflight on (a
 conf phase run without it FAILs loudly rather than skipping vacuously). The tiles
 are order-independent. Every phase must print `PASSED`. Together, `lean` + the five
-`conf-tile` phases + the four `tests-tile` phases (§1) == a full `verify.sh all`.
+`conf-tile` phases + the eight `tests-tile` phases (§1) == a full `verify.sh all`.
 
 - **Coverage is complete, by construction — and now also asserted.** A
   `conf-tile:I/K` phase collects `formal/conformance/` fresh, asserts the collected
@@ -336,7 +344,7 @@ so **adding** theorems/tests never fails the gate (the one `-le` is called out):
 | `MIN_TESTS_ALL` | tests collected from `tests/` |
 | `MAX_TESTS_XFAILED` | (**`-le`**) declared xfail budget for `tests/` only — see below |
 | `MAX_TESTS_SKIPPED_ON_RDBMS` | (**`-le`**) dialect-only skips, and ONLY when `ZANZIBAR_TEST_DSN` is set; the default SQLite gate keeps a hard zero |
-| `MIN_PG_ALL` / `MIN_PG_ON_SERVER` | the `pg` phase: tests its modules collect with a DSN, and tests that held a PostgreSQL connection. Raised by hand |
+| `MIN_PG_ALL` / `MIN_PG_ON_SERVER` | the `pg` and `pg-merge` phases: tests the modules collect with a DSN, and tests that held a PostgreSQL connection. Raised by hand |
 | `MIN_SCANNED_LEAN_FILES` | project `.lean` files the hole scan must cover |
 | `MIN_FIXTURES` (`tests/test_compile_snapshot.py`) | `.fga` fixtures the byte-identity snapshot gate runs on |
 | `MIN_PY_ANCHORS` / `MIN_LEAN_ANCHORS` | `CORRESPONDENCE.md` anchors found (in `anchor_check.py`) |
@@ -830,8 +838,8 @@ the laptop cannot run the tests fast enough).** The rule:
 4. **Fuzz** (`fuzz.yml`, step 3) runs on `master` pushes; dispatch it on the branch when wanted,
    which for an algorithm change is worth it.
 
-The full local gate stays possible and is not owed: the eleven phases (`lean`, `records`,
-`conf-tile:1/5` to `5/5`, `tests-tile:1/4` to `4/4`), read back with
+The full local gate stays possible and is not owed: the fifteen phases (`lean`, `records`,
+`conf-tile:1/5` to `5/5`, `tests-tile:1/8` to `8/8`), read back with
 `python scripts/gate_status.py`, which knows only runs made in this checkout, never CI's. CI
 installs the newest dependency versions and the local env the pinned ones, so a red can appear in
 one and not in the other. Everything below in this section is about a local gate, and replaces
@@ -895,7 +903,7 @@ and the throttle comes and goes mid-gate). What breaks and what to do:
   Σ(tile passed) == the collect-only total) is obsolete since 2026-07-27:
   `verify.sh tests-tile:I/K` takes any `K`, partitions by collection index, and does
   the Σ-check for you as partition arithmetic. On a 2-3× slower box run
-  `tests-tile:1/8 … 8/8`. (Historical calibration: 2026-07-23 ran 10 hand-made tiles,
+  `tests-tile:1/16 … 16/16`. (Historical calibration: 2026-07-23 ran 10 hand-made tiles,
   606/606, worst tile 546 s throttled.)
 - **Capture exit codes without pipes.** `out=$(pytest ... 2>&1); code=$?` — both
   `tee` and `tail` mask the pytest exit code (same trap as the tee gotcha below).

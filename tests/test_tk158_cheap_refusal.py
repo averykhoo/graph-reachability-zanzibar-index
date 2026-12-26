@@ -88,6 +88,7 @@ from tests.dbengine import shared_engine
 from zanzibar.graphindex import ReachabilityIndex, IndexStore
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
+from zanzibar.graphindex.pairstore import iter_pairs
 import zanzibar.graphindex.core as core
 from zanzibar.schema import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.setengine.engine import SetEngine
@@ -230,11 +231,7 @@ def _assert_equals_fresh_rebuild(cs: Store, label: str = 'evaluator'):
 
 
 def _db_rows(session):
-    edges = frozenset(session.exec(select(Edge.subject_id, Edge.object_id,
-                                          Edge.direct_edge_count,
-                                          Edge.indirect_edge_count,
-                                          Edge.derived)
-                                   .where(Edge.store_id == 's')).all())
+    edges = frozenset(iter_pairs(session, 's'))
     outbox = session.exec(select(func.count()).select_from(DeltaOutbox)).one()
     log = frozenset(session.exec(select(TupleLog.id, TupleLog.op, TupleLog.subject_name,
                                         TupleLog.relation, TupleLog.object_name)).all())

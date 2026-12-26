@@ -1,0 +1,31 @@
+---
+type: Task
+id: TK-360
+title: 'Roaring engine: a lookup reads its parent rows as one union'
+brief: Row R1 of docs/tk334-breakdown-2026-12-26.md
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-26a
+created: 2026-12-26
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+A roaring lookup reads its parent rows as one union (2 to 4 times faster in a trial, RUN, small).
+
+Row R1 of docs/tk334-breakdown-2026-12-26.md (size S).
+
+## Files
+`bitmapengine/storage.py::BitmapView.subj_rows` (a NEW read beside it), `bitmapengine/evaluator.py::Evaluation._image`, `::Evaluation._fetch`
+
+## Acceptance
+roaring tests on both databases. Break: keep only the last piece of the union, under a `but not`; drop the star. Stale ALLOW: a row lost on the subtracted side
+
+## Traps
+- See section 3 of the breakdown for what must not run beside it. Built by one agent, checked by another.
+
+## Read first
+- docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
+
+## Log

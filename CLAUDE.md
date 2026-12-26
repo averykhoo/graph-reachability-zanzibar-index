@@ -183,7 +183,7 @@ the format its header gives; owner words go in verbatim, with their date. The en
   `python -m formal.conformance.doc_counts --generate`). Re-measure with
   `pytest <dir> -q --collect-only` before quoting one anywhere.
 - **The gate = `bash formal/verify.sh <phase>`**, because the one-shot blows the harness's
-  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/4`…`4/4`; a
+  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/8`…`8/8`; a
   tests tile may run beside `lean` or a conf tile (lock classes in `verify.sh`).
   The tiles are a structural partition (collected fresh, index mod K), so a new test file
   needs no list update. Every phase asserts a count floor, a nonzero pass count, the pytest
@@ -203,12 +203,12 @@ the format its header gives; owner words go in verbatim, with their date. The en
   the environment `pypi` are registered on PyPI as the trusted publisher, so renaming either
   breaks the upload at its last step. A tag is a RELEASE: push one only on the user's
   explicit word. Every push gets a CI-babysitter subagent (`~/.claude/CLAUDE.md` § Git).
-- **The PostgreSQL leg is `verify.sh pg`: CI's `postgres` job on every push, optional locally.**
+- **The PostgreSQL leg is `verify.sh pg`; CI tiles it (`postgres` job judges), optional locally.**
   It runs every module that reaches `tests/dbengine.py` (derived, `scripts/pg_leg.py`) and is
   red unless they really used the server. Locally: `bash scripts/pg_local.sh start` prints a
-  DSN; export it as `ZANZIBAR_TEST_DSN` (that database is WIPED). ⚠ The tiles run without a DSN,
+  DSN; export it as `ZANZIBAR_TEST_DSN` (that database is WIPED). ⚠ The `tests-tile`s run without a DSN,
   on SQLite, and `gate_status.py` says COVERED without `pg`: for locking, watermarks,
-  isolation or multi-instance state, read the `postgres` job.
+  isolation or multi-instance state, read `postgres` (failures: the `postgres-tile` logs).
 - Deps: `sqlmodel`, `pytest`, `pyroaring` (set-engine default bitmap backend), `hypothesis`
   (property/stateful fuzzing); `psycopg2-binary` for the server leg only. A missing
   `pyroaring` would halve the validation matrix, so collection refuses to start

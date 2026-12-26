@@ -1,5 +1,7 @@
 # TK-357: an exception part way through a cascade is never committed (2026-12-26)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-357 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN** (2026-12-26), live until `TK-357` closes, then FROZEN. Home row: `TK-357`.
 > Corrections are appended, dated, directly below this line; the body is provenance.
 

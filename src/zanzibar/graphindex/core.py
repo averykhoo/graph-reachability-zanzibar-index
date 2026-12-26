@@ -4,13 +4,15 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from types import EllipsisType
 from typing import Any, NoReturn, Protocol, cast
-from sqlalchemy import (ARRAY, ColumnElement, CursorResult, Engine, FromClause, Row, Table, any_,
+from sqlalchemy import (ARRAY, ColumnElement, Connection, CursorResult, Engine, FromClause, Row, Table, any_,
                         bindparam, cast as cast_to, column, delete, event, func, insert,
                         literal_column, select as sa_select, true, tuple_, update)
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
@@ -194,6 +196,124 @@ def delete_rows(session: Session, table: Table, ids: Sequence[int]) -> None:
         return
     session.connection().execute(delete(table).where(
         table.c.id == any_(cast_to(list(ids), ARRAY(table.c.id.type)))))
+
+
+#: The SQL of the three keyed-row helpers below, built once for each driver, table and columns.
+#: Building a statement anew for every call was about half a small write's client CPU (TK-364).
+_KEYED_SQL: dict[tuple, Any] = {}
+
+
+def _keyed_sql(conn: Connection, what: tuple, build: Callable[[], Any]) -> Any:
+    """``build()`` as ``(SQL text, the order of its binds or None for binds by name, the
+    binds it fixes itself)``, compiled once for ``what`` on this driver."""
+    key = (conn.dialect.name, conn.dialect.driver, *what)
+    found = _KEYED_SQL.get(key)
+    if found is None:
+        made = build().compile(dialect=conn.dialect)
+        found = _KEYED_SQL[key] = (made.string,
+                                   tuple(made.positiontup or ()) if made.positional else None,
+                                   {n: v for n, v in made.params.items() if v is not None})
+    return found
+
+
+def _run_sql(conn: Connection, sql: tuple, binds: dict | list[dict]) -> Any:
+    """Run what ``_keyed_sql`` gave with ``binds``; a list runs it once for each."""
+    text, order, fixed = sql
+
+    def one(b: dict) -> Any:
+        b = {**fixed, **b}
+        return b if order is None else tuple(b[n] for n in order)
+    return conn.exec_driver_sql(text, [one(b) for b in binds] if isinstance(binds, list)
+                                else one(binds))
+
+
+def _bound_arrays(columns: Sequence[ColumnElement]):
+    """``_arrays`` with the values left open: one bind ``a0``, ``a1``, ... for each column."""
+    names = [f'c{i}' for i in range(len(columns))]
+    return func.unnest(*(cast_to(bindparam(f'a{i}', type_=ARRAY(c.type)), ARRAY(c.type))
+                         for i, c in enumerate(columns))).table_valued(
+        *(column(n, c.type) for n, c in zip(names, columns, strict=True)),
+        with_ordinality='place', name='given', joins_implicitly=True).render_derived()
+
+
+def _array_binds(width: int, rows: Sequence[Sequence[Any]]) -> dict:
+    return {f'a{i}': list(values) for i, values in zip(range(width), zip(*rows, strict=True),
+                                                       strict=True)}
+
+
+def rows_by_key(session: Session, columns: Sequence[Any], key: Sequence[ColumnElement],
+                keys: Sequence[tuple]) -> list[Row]:
+    """``columns`` of every row whose ``key`` columns, all of one table, hold one of
+    ``keys``. ``keys`` are distinct, so a row comes out once; each is found by its whole key.
+    Values come as the driver gives them (a binary column may be a ``memoryview``)."""
+    if not keys:
+        return []
+    conn = session.connection()
+    table = columns[0].table.name
+    names, key_names = tuple(c.name for c in columns), tuple(c.name for c in key)
+    if not is_sqlite(session):
+        def build():                    # one index probe for each key, as in ``rows_by_id``
+            given = _bound_arrays(key)
+            one = sa_select(*columns).where(
+                *(c == given.c[f'c{i}'] for i, c in enumerate(key))).offset(0).lateral('found')
+            return sa_select(one).select_from(given.join(one, true()))
+        sql = _keyed_sql(conn, ('rows', table, names, key_names), build)
+        return list(_run_sql(conn, sql, _array_binds(len(key), keys)))
+    # One single-key select for each key, not a row-value ``IN``: with statistics SQLite
+    # searches that by a prefix of the key and reads every row under it (TK-350).
+    probe = (f"select {', '.join(names)} from {table} "
+             f"where {' and '.join(n + ' = ?' for n in key_names)}")
+    out: list[Row] = []
+    size = IDS_PER_STATEMENT // len(key)                # also under the 500 of a compound
+    for i in range(0, len(keys), size):
+        part = keys[i:i + size]
+        out += conn.exec_driver_sql(' union all '.join([probe] * len(part)),
+                                    tuple(v for k in part for v in k))
+    return out
+
+
+def upsert_rows(session: Session, table: Table, names: Sequence[str], key: Sequence[str],
+                rows: Sequence[tuple]) -> None:
+    """Insert ``rows``, the values of the columns ``names``; a row whose ``key`` columns are
+    there already takes the other values instead. No two of ``rows`` share a key."""
+    if not rows:
+        return
+    conn, sqlite = session.connection(), is_sqlite(session)
+
+    def build():
+        stmt: Any = (sqlite_insert if sqlite else postgresql_insert)(table)
+        if sqlite:
+            stmt = stmt.values({n: bindparam(n) for n in names})
+        else:
+            given = _bound_arrays([table.c[n] for n in names])
+            stmt = stmt.from_select(
+                list(names), sa_select(*(given.c[f'c{i}'] for i in range(len(names)))))
+        return stmt.on_conflict_do_update(
+            index_elements=list(key),
+            set_={n: stmt.excluded[n] for n in names if n not in key})
+
+    sql = _keyed_sql(conn, ('upsert', table.name, tuple(names), tuple(key)), build)
+    _run_sql(conn, sql, [dict(zip(names, r, strict=True)) for r in rows] if sqlite
+             else _array_binds(len(names), rows))
+
+
+def delete_by_key(session: Session, table: Table, key: Sequence[str],
+                  keys: Sequence[tuple]) -> None:
+    """Delete the rows whose ``key`` columns hold one of ``keys``."""
+    if not keys:
+        return
+    conn, sqlite = session.connection(), is_sqlite(session)
+
+    def build():
+        if sqlite:
+            return delete(table).where(*(table.c[c] == bindparam(f'k{i}')
+                                         for i, c in enumerate(key)))
+        given = _bound_arrays([table.c[c] for c in key])
+        return delete(table).where(*(table.c[c] == given.c[f'c{i}'] for i, c in enumerate(key)))
+
+    sql = _keyed_sql(conn, ('delete', table.name, tuple(key)), build)
+    _run_sql(conn, sql, [{f'k{i}': v for i, v in enumerate(k)} for k in keys] if sqlite
+             else _array_binds(len(key), keys))
 
 
 def reached_names(session: Session, store_id: str, sources: Sequence[int], object_type: str,
@@ -1224,6 +1344,12 @@ class ReachabilityIndex:
         # Provenance (moved out of the docstring, TK123 item 14): N15.
         return {key: persisted_id(node) for key, node in self._resolve_nodes(keys).items()}
 
+    # Built once, so a ``check`` does not construct it again (TK-331).
+    _RESOLVE_NODES = (select(Node)
+                      .where(Node.store_id == bindparam('sid'))
+                      .where(tuple_(col(Node.predicate), col(Node.type), col(Node.name),
+                                    col(Node.wildcard)).in_(bindparam('keys', expanding=True))))
+
     def _resolve_nodes(self, keys) -> dict[tuple[str, str, str, str], Node]:
         """``resolve_node_ids``, with the node rows themselves."""
         m = opened(self.session, self.store_id)
@@ -1239,11 +1365,8 @@ class ReachabilityIndex:
                 out[key] = node
         size = IDS_PER_STATEMENT // 4                   # four parameters a key
         for start in range(0, len(misses), size):
-            for n in self.session.exec(
-                    select(Node)
-                    .where(Node.store_id == self.store_id)
-                    .where(tuple_(col(Node.predicate), col(Node.type), col(Node.name),
-                                  col(Node.wildcard)).in_(misses[start:start + size]))):
+            for n in self.session.exec(self._RESOLVE_NODES, params={
+                    'sid': self.store_id, 'keys': misses[start:start + size]}):
                 out[n.predicate, n.type, n.name, n.wildcard] = n
         if kept is not None:
             for key in misses:

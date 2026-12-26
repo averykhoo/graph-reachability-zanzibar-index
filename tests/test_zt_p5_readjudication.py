@@ -545,11 +545,12 @@ def test_zt_p5_from_chain_target_shape_IS_reachable(by):
 
             # the mid-cascade intern really minted the in-bridge, and the closure
             # really carries the bridge-fed truth
-            from zanzibar.graphindex.models import Node, Edge
+            from zanzibar.graphindex.models import Node
+            from zanzibar.graphindex.pairstore import iter_pairs
             nodes = {n.id: (n.type, n.name, n.predicate, n.wildcard)
                      for n in g.session.exec(select(Node)).all()}
             edges = {(nodes[e.subject_id], nodes[e.object_id])
-                     for e in g.session.exec(select(Edge)).all()}
+                     for e in iter_pairs(g.session, 'g')}
             assert (('folder', 'f1', 'member', ''),
                     ('folder', '*', 'member', 'any')) in edges, \
                 'the from-chain intern must mint the concrete -> w_any in-bridge'
@@ -615,14 +616,14 @@ type folder
 
 def _state_projections(session, store_id):
     """The canonical natural-key projections of tests/test_bulk_build.py."""
-    from zanzibar.graphindex.models import Edge, Node, Residue
+    from zanzibar.graphindex.models import Node, Residue
+    from zanzibar.graphindex.pairstore import iter_pairs
     nodes = list(session.exec(select(Node).where(Node.store_id == store_id)).all())
     idmap = {n.id: (n.predicate, n.type, n.name, n.wildcard) for n in nodes}
     proj_nodes = {idmap[n.id]: (n.implicit, n.reference_count) for n in nodes}
     proj_edges = {(idmap[e.subject_id], idmap[e.object_id]):
                   (e.direct_edge_count, e.indirect_edge_count, e.derived)
-                  for e in session.exec(
-                      select(Edge).where(Edge.store_id == store_id)).all()}
+                  for e in iter_pairs(session, store_id)}
     proj_res = {}
     for r in session.exec(select(Residue).where(Residue.store_id == store_id)).all():
         proj_res[idmap[r.object_node_id]] = (

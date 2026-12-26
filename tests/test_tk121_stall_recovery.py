@@ -36,6 +36,7 @@ from zanzibar.store import (Store, IndexStalled, TupleSource, build_index,
                             rebuild_index, save_schema)
 from zanzibar.store.models import IndexCursor
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node, ResidueRef, Residue
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine.models import RelationTuple
 from tests import oracle as O
 from tests.test_bulk_build import (_BOOLEAN, _boolean_tuples, _edges_proj, _id_to_key,
@@ -62,9 +63,10 @@ def session():
 
 
 def _counts(session, store_id='st'):
-    return tuple(session.exec(select(func.count()).select_from(m)
-                              .where(m.store_id == store_id)).one()
-                 for m in (Node, Edge, Residue, ResidueRef, DeltaOutbox))
+    return (sum(1 for _ in iter_pairs(session, store_id)),
+            *(session.exec(select(func.count()).select_from(m)
+                           .where(m.store_id == store_id)).one()
+              for m in (Node, Residue, ResidueRef, DeltaOutbox)))
 
 
 def _live(session, store_id='st'):

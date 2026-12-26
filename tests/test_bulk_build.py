@@ -28,7 +28,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from zanzibar.schema import AdmissionRejected
 from zanzibar.store import TupleSource, build_index, save_schema
 from zanzibar.graphindex.invariants import check_invariants, snapshot_rows
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node, Residue
+from zanzibar.graphindex.models import DeltaOutbox, Node, Residue
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine.models import RelationTuple
 from tests.oracle import Oracle, OracleTuple
 from tests.test_wildcard_property import OBJECT_WC, _query_grid
@@ -477,9 +478,9 @@ def _nodes_proj(session: Session, store_id: str) -> dict:
 
 def _edges_proj(session: Session, store_id: str) -> dict:
     idmap, _ = _id_to_key(session, store_id)
-    edges = session.exec(select(Edge).where(Edge.store_id == store_id)).all()
     return {(idmap[e.subject_id], idmap[e.object_id]):
-            (e.direct_edge_count, e.indirect_edge_count, e.derived) for e in edges}
+            (e.direct_edge_count, e.indirect_edge_count, e.derived)
+            for e in iter_pairs(session, store_id)}
 
 
 def _residues_proj(session: Session, store_id: str) -> dict:
@@ -505,8 +506,8 @@ def _added_per_pair(session: Session, store_id: str) -> Counter:
     """What an add-only load emits for this closure: one ADDED row per ``Edge`` pair."""
     ident = {n.id: (n.type, n.name, n.predicate) for n in session.exec(
         select(Node).where(Node.store_id == store_id)).all()}
-    return Counter((ident[e.subject_id], ident[e.object_id], 'ADDED') for e in session.exec(
-        select(Edge).where(Edge.store_id == store_id)).all())
+    return Counter((ident[e.subject_id], ident[e.object_id], 'ADDED')
+                   for e in iter_pairs(session, store_id))
 
 
 def _assert_projection_equal(inc, bulk, kind: str, corpus: str) -> None:

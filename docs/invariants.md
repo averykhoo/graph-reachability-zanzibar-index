@@ -145,3 +145,24 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** an audit hook sees only in-process open/listdir events
 - **control:** reduce: guard docstring NOT SEEN list, TK-330, review of new test files
 - **from:** TK-319, session 2026-12-11a
+
+## RISK-21: a caller of the lower layer who commits after a cycle refusal keeps the edges already written
+
+- **affects:** direct callers of the graph index
+- **why not eliminated:** the index cannot tell two edges of one tuple from two tuples
+- **control:** individual: test_the_limit_a_cycle_refusal_is_the_callers_to_undo pins it and userdocs say to roll back; Store and TupleSource refuse the tuple at admission
+- **from:** TK-357, session 2026-12-26a
+
+## RISK-22: A single flipped bit inside a stored set can still decode as a valid set (20 of 312 tried)
+
+- **affects:** graph index pair tables once wired in
+- **why not eliminated:** only a checksum would catch it, and the database guards its own pages
+- **control:** individual: the decoder refuses every cut or lengthened body tried
+- **from:** TK-364, session 2026-12-26a
+
+## RISK-23: The guard that keeps audits on the one reader does not see getattr(models, "Edge")
+
+- **affects:** audits of the graph index
+- **why not eliminated:** nobody writes it by accident and the plainer forms are caught
+- **control:** individual: test_tk365_pairstore guard test, sabotaged form by form
+- **from:** TK-365, session 2026-12-26a
