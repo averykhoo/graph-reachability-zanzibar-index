@@ -612,13 +612,20 @@ class Overlay:
     @contextmanager
     def one_change(self) -> Iterator[None]:
         """Changes that only make sense together. Cut off inside, they are never sent, and what
-        a ``send`` has written of them must be rolled back."""
-        self.partial = True
+        a ``send`` has written of them must be rolled back: ``partial`` then stays for the rest of
+        the call, also for a caller that catches the failure and writes on."""
+        was, self.partial = self.partial, True
         yield
-        self.partial = False                             # not after an exception
+        self.partial = was                               # not after an exception
 
-    def _done(self) -> None:
-        self.torn = False
+    def _tearing(self) -> bool:
+        """Start a change of memory. What to hand ``_done``: whether an earlier change was cut
+        off, which no later one repairs."""
+        was, self.torn = self.torn, True
+        return was
+
+    def _done(self, was: bool) -> None:
+        self.torn = was
         self.most_waiting = max(self.most_waiting, len(self.changed))
         self.most_held = max(self.most_held, self.held)
 
@@ -626,21 +633,21 @@ class Overlay:
         """``count`` more direct edges, each one path, on one pair."""
         self.room(1)
         self.read_block((s,), (o,))
-        self.torn = True
+        was = self._tearing()
         p = self._get(s, o)
         d, n = p.d + count, p.n + count
         if not (n >= d >= 0):
             raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
         # The flag follows the direct edge: a pair that only keeps a path is not a derived grant.
         self._set(p, d, n, d > 0 and (p.v or (derived and count > 0)))
-        self._done()
+        self._done(was)
 
     def change_block(self, subjects: list[tuple[int, int]], objects: list[tuple[int, int]],
                      sign: int) -> None:
         """``paths(subject) * paths(object) * sign`` more paths on every pair of a block of
         ``(id, paths)``. No direct edge is touched. The caller has made ``room``."""
         self.read_block([s for s, _ in subjects], [o for o, _ in objects])
-        self.torn = True
+        was = self._tearing()
         for s, by in subjects:
             for o, to in objects:
                 p = self._get(s, o)
@@ -650,18 +657,18 @@ class Overlay:
                         f'I1 violated: closure row node {s} -> node {o} would have {p.d} direct '
                         f'edges and {n} paths')
                 self._set(p, p.d, n, p.v and p.d > 0)
-        self._done()
+        self._done(was)
 
     def clear_block(self, subjects: list[int], objects: list[int]) -> None:
         """No path and no edge any more between the nodes of a block."""
         self.read_block(subjects, objects)
-        self.torn = True
+        was = self._tearing()
         for s in subjects:
             for o in objects:
                 p = self.by_s.get(s, {}).get(o)
                 if p is not None and p.n > 0:
                     self._set(p, 0, 0, False)
-        self._done()
+        self._done(was)
 
     def largest_stored(self, subjects: list[int], objects: list[int]) -> int:
         """The largest path count in a block, asked of the database. Nothing may wait."""
