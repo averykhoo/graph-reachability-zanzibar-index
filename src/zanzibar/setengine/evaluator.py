@@ -32,6 +32,12 @@ component at a time; a recursive component is iterated from empty to its least f
 Recursion through ``but not`` is refused at parse, so every component is monotone, and an
 image only reads the rows of members that are new in a round.
 
+Where the rows come from
+------------------------
+A ``SubjectView``: the database view of the bitmap engine (``BitmapView``), or the set
+engine's in-memory ``objectview.ObjectView``. This module lives beside ``memberset`` so that
+both engines can use it; it imports no SQL.
+
 Limits: every read evaluates from scratch (no cache across reads). ``check`` here costs a
 subject-bound evaluation of its relation, so ``BitmapEngine`` answers from ``objects.py`` and
 keeps this one as a cross-check. A read is many statements. Beside a concurrent writer it answers from ONE state only
@@ -40,18 +46,22 @@ if they share a snapshot: give ``BitmapView`` the session that
 allow what was allowed in neither.
 """
 # Provenance: TK-332, design stage 2, design section 5.1. The pointwise rule each leaf
-# transposes is tests/oracle.py::Oracle.check.
+# transposes is tests/oracle.py::Oracle.check. Moved here from bitmapengine for TK-358.
 
 from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping
-from typing import Any, NamedTuple, TypeVar
+from typing import Any, NamedTuple, Protocol, TypeVar
 
 from zanzibar.schema import (TTU, Computed, Direct, Exclusion, Intersection, Union)
-from zanzibar.setengine import memberset as ms
-from zanzibar.setengine.memberset import MemberSet
-from .models import STAR, VIRTUAL
-from .storage import BitmapView, Row
+from . import memberset as ms
+from .memberset import MemberSet
+from .setops import SetOps
+
+STAR = -1       # ordinal sentinel in a key: the entity is the wildcard ``T:*``
+# Ordinals are uint32. The top value is never allocated: it stands, inside one read, for the
+# subject's own object when no tuple ever mentioned it.
+VIRTUAL = 0xFFFFFFFF
 
 RelKey = tuple[str, str]                    # (type, relation)
 K = TypeVar('K', bound=Hashable)
@@ -62,6 +72,33 @@ Family = tuple[str, str, str, str]          # (obj_type, relation, subj_type, su
 # Both are guesses, not measured.
 _SCAN_MIN = 64
 _SCAN_FRACTION = 0.25
+
+
+
+class Row(NamedTuple):
+    """One logical bitmap row as the evaluator sees it. ``bitmap`` is a FRESH mutable set
+    of the engine's ``SetOps`` kind (the caller may mutate it); ``star`` is the star flag.
+    A key with no stored row reads as an empty bitmap and ``star=False``."""
+    bitmap: Any
+    star: bool
+
+
+class SubjectView(Protocol):
+    """What the evaluator reads: rows by subject, and the entities behind the ordinals."""
+    #: True when a row costs no read, so it need not be kept for a second reader
+    in_memory: bool
+
+    @property
+    def ops(self) -> SetOps: ...
+    def ordinal(self, entity_type: str, name: str) -> int | None: ...
+    def mentions(self, entity_type: str, name: str) -> int: ...
+    def population(self, entity_type: str) -> Any: ...
+    def next_ordinal(self, entity_type: str) -> int: ...
+    def subj_rows(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                  subj_ords: Iterable[int] | None = None) -> dict[int, Row]: ...
+    def subj_union(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                   subj_ords: Iterable[int]) -> Row: ...
+
 
 _NO_ROW = Row(frozenset(), False)           # sentinel: asked for, not stored
 
@@ -278,7 +315,7 @@ class _Image:
 class Evaluation:
     """One subject, one read. ``run(targets)`` fills ``F`` for them and what they read."""
 
-    def __init__(self, store: BitmapView, plan: Plan, s_pred: str, s_type: str,
+    def __init__(self, store: SubjectView, plan: Plan, s_pred: str, s_type: str,
                  s_name: str) -> None:
         self.store = store
         self.plan = plan
@@ -366,7 +403,10 @@ class Evaluation:
     def _unions(self, fam: Family, wanted: int) -> bool:
         """Whether the image of ``fam`` may read ``wanted`` rows as one union. It may not when
         another reader wants the rows one by one (a second member set, or the subject's own
-        bare grant in ``_direct``) or when they are scanned: those keep ``_fetch``'s rows."""
+        bare grant in ``_direct``) or when they are scanned: those keep ``_fetch``'s rows. A
+        view in memory is always read as a union: a second reader costs it nothing."""
+        if self.store.in_memory:
+            return True
         return (fam in self.plan.one_source and fam not in self._scanned
                 and not (fam[3] == '...' and (fam[2], fam[3]) == (self.s_type, self.s_pred))
                 and not self._scans(fam, wanted))
@@ -507,10 +547,10 @@ class LookupAnswer(NamedTuple):
 
 
 class Evaluator:
-    """The reads of one ``BitmapEngine``. Arguments are validated by the engine;
-    ``s_pred`` is ``'...'`` for a bare subject. Reads the ``zanzibar_bm_*`` tables only."""
+    """The subject-bound reads of one engine. Arguments are validated by the engine;
+    ``s_pred`` is ``'...'`` for a bare subject. Reads its ``SubjectView`` only."""
 
-    def __init__(self, store: BitmapView, plan: Plan) -> None:
+    def __init__(self, store: SubjectView, plan: Plan) -> None:
         self.store = store
         self.plan = plan
 

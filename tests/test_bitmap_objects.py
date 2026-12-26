@@ -86,11 +86,11 @@ from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import (_UNDECLARED_FROM_CHAIN_SCHEMA, OWC_STAR_TTU_SHAPES,
                                       _names_by_type, _owc_star_ttu_pool, _subject_candidates)
 from tests.test_wildcard_property import CROSSABLE_WC, _crossable_raw_tuples
-from zanzibar.bitmapengine import (BitmapView, BmObj, ObjectEvaluator,
-                                   evaluator as evaluator_mod)
+from zanzibar.bitmapengine import BitmapView, BmObj, ObjectEvaluator
 from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency, UnsupportedByGraphIndex,
                              parse_schema_ast, unparse_schema_ast)
 from zanzibar.setengine import ALL_SETOPS, SetEngine
+from zanzibar.setengine import evaluator as evaluator_mod
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.store.source import snapshot_read
 

@@ -1281,7 +1281,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
 * **The bitmap engine (added 2026-12-25, `TK-332`).** `src/zanzibar/bitmapengine/` and
   `BitmapStore` (`src/zanzibar/store/bitmap.py`) are a third evaluator over the same tuples, with their
   state in the `zanzibar_bm_*` tables. **Nothing in Lean describes them, and no theorem covers
-  them**: not lookup (`src/zanzibar/bitmapengine/evaluator.py`), not `check` and "who
+  them**: not lookup (`src/zanzibar/setengine/evaluator.py`), not `check` and "who
   can" (`src/zanzibar/bitmapengine/objects.py`), not the upkeep of the rows
   (`src/zanzibar/bitmapengine/storage.py`). The equivalence theorems are about the set
   engine and the graph index only. What stands in for a proof, all Python to Python:
@@ -2014,6 +2014,22 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   **PostgreSQL-only** hazard; CI runs SQLite, so every mechanism it relies on is
   reasoned about, not CI-tested, and Phase 7 (TLA+ for concurrency) is not
   started.
+* **TK-361 (2026-12-26): the set engine's view by object is unmodelled, derived state.**
+  `src/zanzibar/setengine/objectview.py::ObjectView` holds the stored tuples a second time,
+  as rows of objects per subject, for lookups. `src/zanzibar/setengine/engine.py::SetEngine._apply_add` /
+  `::SetEngine._apply_remove` change it in step with the rest once it is built
+  (`::SetEngine._object_view`), so the statement above about `apply_logged` still holds.
+  It holds no verdict and no modelled definition reads it. Pinned by
+  `tests/test_tk361_object_view.py`: equal to the rows after every write, rollback,
+  savepoint, rebuild and catch-up.
+* **TK-358 (2026-12-26): `SetEngine.lookup` and `.lookup_bitmap` no longer walk and check.**
+  `src/zanzibar/setengine/engine.py::SetEngine.lookup` asks
+  `src/zanzibar/setengine/evaluator.py::Evaluator.lookup` over the view, the evaluator the
+  bitmap engine's lookup already used. Neither is modelled, and no Lean definition described
+  lookup's candidate generation before (the P1 and N17 entries below). The walk they replace,
+  `src/zanzibar/setengine/engine.py::SetEngine._lookup`, stays as the tests' referee with
+  `::SetEngine._lookup_check`; where those entries say "`lookup`", read `_lookup`. Pinned by `tests/test_tk361_object_view.py` (oracle, walk and `check`, both `SetOps`) and
+  `tests/test_lookup_oracle.py`.
 
 ### 7.5 The implicit userset self-relation (TK144, added 2026-10-17)
 

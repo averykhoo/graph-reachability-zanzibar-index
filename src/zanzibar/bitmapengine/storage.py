@@ -49,6 +49,7 @@ from zanzibar._interrupt import run_marked
 from zanzibar.graphindex.core import (analyze_table, blob_byte, is_sqlite, take_row_write_lock,
                                       try_row_write_lock)
 from zanzibar.graphindex.invariants import InvariantViolation
+from zanzibar.setengine.evaluator import Row
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import DEFAULT_SETOPS, SetOps
 from .models import MAX_ORDINAL, STAR, WHOLE, BmEntity, BmObj, BmStore, BmSubj
@@ -112,14 +113,6 @@ def tuple_digest(s_pred: str, s_type: str, s_name: str, relation: str, o_type: s
 
 def _hex(value: int) -> str:
     return f'{value % _FINGERPRINT_MOD:064x}'
-
-
-class Row(NamedTuple):
-    """One logical bitmap row as the evaluator sees it. ``bitmap`` is a FRESH mutable set
-    of the engine's ``SetOps`` kind (the caller may mutate it); ``star`` is the star flag.
-    A key with no stored row reads as an empty bitmap and ``star=False``."""
-    bitmap: Any
-    star: bool
 
 
 class Order(NamedTuple):
@@ -309,6 +302,8 @@ class BitmapView:
     """The L0 view of one store. ``session`` is the caller's, ``ops`` the ``SetOps`` used
     for every bitmap; ``segment_threshold`` is the whole-versus-segments cut in bytes
     (a test hook: the default is the design's)."""
+
+    in_memory = False                   # every row is a statement (``evaluator.SubjectView``)
 
     def __init__(self, session: Session, store_id: str, ops: SetOps = DEFAULT_SETOPS, *,
                  segment_threshold: int = SEGMENT_THRESHOLD):

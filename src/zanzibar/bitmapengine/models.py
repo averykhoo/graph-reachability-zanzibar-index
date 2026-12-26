@@ -18,12 +18,11 @@ lowest ``seg``) and is 0 on the rest.
 from sqlalchemy import BigInteger, Column, Integer, LargeBinary
 from sqlmodel import Field, SQLModel, UniqueConstraint
 
-STAR = -1       # ordinal sentinel in a key: the entity is the wildcard ``T:*``
+# STAR: the key's entity is the wildcard ``T:*``; VIRTUAL: never allocated (the evaluator's)
+from zanzibar.setengine.evaluator import STAR as STAR, VIRTUAL as VIRTUAL
+
 WHOLE = -1      # ``seg`` sentinel: the whole bitmap is in this one row
 
-# Roaring is uint32. The top value is never allocated: it stands, inside one read, for the
-# subject's own object when no tuple ever mentioned it (``evaluator.py``).
-VIRTUAL = 0xFFFFFFFF
 MAX_ORDINAL = VIRTUAL - 1
 
 

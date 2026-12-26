@@ -578,8 +578,8 @@ src/zanzibar/setengine/engine.py::Interner.get	py:function	5c6efdf263892cd9
 src/zanzibar/setengine/engine.py::Interner.key	py:function	e0017d4f0d68202d
 src/zanzibar/setengine/engine.py::Interner.release	py:function	e0d72ae72759675c
 src/zanzibar/setengine/engine.py::NodeSets	py:class-shell	36e298bfff439bc7
-src/zanzibar/setengine/engine.py::SetEngine._apply_add	py:function	3e12c88bf83e11c2
-src/zanzibar/setengine/engine.py::SetEngine._apply_remove	py:function	7a0a5813fef7190a
+src/zanzibar/setengine/engine.py::SetEngine._apply_add	py:function	de11d7d80251e1a0
+src/zanzibar/setengine/engine.py::SetEngine._apply_remove	py:function	1ba1d20e562dd3a9
 src/zanzibar/setengine/engine.py::SetEngine._check_eval	py:function	c7543bbe7fdea8a3
 src/zanzibar/setengine/engine.py::SetEngine._check_eval.direct_leaf	py:function	db5ce7dc3e6f0bf6
 src/zanzibar/setengine/engine.py::SetEngine._check_eval.member_via_usersets	py:function	702c86cc06263636
@@ -596,6 +596,7 @@ src/zanzibar/setengine/engine.py::SetEngine._lookup	py:function	a0773afea96cd2ab
 src/zanzibar/setengine/engine.py::SetEngine._lookup_check	py:function	842fe9672d8414ed
 src/zanzibar/setengine/engine.py::SetEngine._lookup_sweep	py:function	7fca6996c0014bcd
 src/zanzibar/setengine/engine.py::SetEngine._loop_edges	py:function	f20a674fe557859e
+src/zanzibar/setengine/engine.py::SetEngine._object_view	py:function	40b31aae8c003b4d
 src/zanzibar/setengine/engine.py::SetEngine._reverse_neighbors	py:function	84d82681de89dce3
 src/zanzibar/setengine/engine.py::SetEngine._reverse_neighbors_key	py:function	68150a8971daee4d
 src/zanzibar/setengine/engine.py::SetEngine._self_relation_corrected	py:function	2edf502c894b4b8d
@@ -610,11 +611,12 @@ src/zanzibar/setengine/engine.py::SetEngine.expand.direct_expand	py:function	9e0
 src/zanzibar/setengine/engine.py::SetEngine.expand.do	py:function	7dbb229a54007f6c
 src/zanzibar/setengine/engine.py::SetEngine.expand.do_expr	py:function	917ceff208b8f31d
 src/zanzibar/setengine/engine.py::SetEngine.expand.ttu_expand	py:function	70740a3ccd92c91b
-src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	16e3933692d0dfa9
+src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	527608b44c4d2717
 src/zanzibar/setengine/engine.py::SetEngine.lookup_reverse	py:function	b9182a4158f8d60f
 src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	71af800e5e1348d0
 src/zanzibar/setengine/engine.py::_long_form_only	py:function	0116cf46bd094dee
 src/zanzibar/setengine/engine.py::_loop_shapes	py:function	e4d12f7ba6dcba0f
+src/zanzibar/setengine/evaluator.py::Evaluator.lookup	py:function	70c14fdbcb8d81e6
 src/zanzibar/setengine/memberset.py::MemberSet	py:class-shell	461a848659545efa
 src/zanzibar/setengine/memberset.py::MemberSet.contains_key	py:function	3c8328d20c2f1cc9
 src/zanzibar/setengine/memberset.py::_ext	py:function	6c416ee58c063c80
@@ -623,6 +625,7 @@ src/zanzibar/setengine/memberset.py::_starpop	py:function	daaceff738ab7e5e
 src/zanzibar/setengine/memberset.py::intersect	py:function	943520d08202febc
 src/zanzibar/setengine/memberset.py::subtract	py:function	bb907fcf538b4bba
 src/zanzibar/setengine/memberset.py::union	py:function	6e110909c86098fc
+src/zanzibar/setengine/objectview.py::ObjectView	py:class-shell	8e700098f0e70849
 src/zanzibar/setengine/write_journal.py::undo	py:function	01422a2d09fe4fc2
 src/zanzibar/store/_store.py::Store._record_stall	py:function	ca4d8814d1bf5740
 src/zanzibar/store/_store.py::Store._recover	py:function	aeba91b691a54127

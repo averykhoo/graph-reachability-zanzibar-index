@@ -1,6 +1,10 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Changed 2026-12-26, after `TK-358`:** the set engine's "what can X see" is evaluated set by set, so it is no longer treated as slow above f=0.1 (at 0.2: 34 ms to
+> 2.2 s, was 16 to 38 s; RUN, `docs/tk358-set-lookup-2026-12-26.md`). The person-by-person check against `check` now runs at every size and however slow the lookup: it
+> judges the timed answers, on 50 objects drawn from all and 50 from those allowed. It matters more now: the set and roaring engines share one evaluator, so their
+> agreeing is no independent evidence. Minutes for the set cells in section 2 are corrected below (REASONED).
 > **Changed again 2026-12-26** after an independent check of the memory stage (it failed it) and the owner's rule that a slow action is run once or twice:
 > one load and a fork per memory call; one seeded database per site and database; the hours of section 2, which were too low before.
 > **Changed 2026-12-26, before the final run** (third independent check: merge, with four fixes; owner, 2026-12-26: "it's okay to run the full benchmark on SQLite only if that
@@ -41,14 +45,14 @@ TEMPLATE` on PostgreSQL): the generator is seeded and gives the same bytes (test
 | server CPU (PostgreSQL) | `/proc/<pid>/schedstat` of the children of the postmaster that serves our connection. Serving: our backends and their parallel workers, also those that ended meanwhile. Autovacuum, WAL writer, checkpointer and background writer stand apart; the benchmark's own connection and other servers are not counted. A small process of its own (about 1.5% of a core, RUN) looks every 50 ms to know who ended; what came and went between two looks belongs to nobody and is printed as "up to ... ended unseen" once it is more than 5% of the figure |
 | throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. Checks and people are asked in an order shuffled by `--seed`, the same for every engine: a slow one does not get through all of them, and must not be left with the first few kinds. The report says how many different people and how many different checks were asked. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
 | memory | settled and peak per process and stage; `shared_buffers` in the record. A client count that does not fit in memory is recorded as not run |
-| slow actions | once a call takes over `--slow-s` (2 s), a **lookup** (expand, who can see Y, what can X see) is not asked again (`n=1`, or `n=2` when the call before it was under the limit) and a check or a write is asked **twice** at most, with no p95 and `n=` beside the figure. When only a repeat turns slow, the repeats stop and the first pass is published. Lookups ask the heavy person, then the typical one, and one object of each kind, first. A cut call counts as slow. Each caller judges the form it calls (the clients the plain one, the referees and the memory of one call the one in the app's numbers). The process's very first call does not make its action slow. The unmeasured cross-checks of a slow lookup are not run, nor are the lookup and mix throughput windows (recorded as not run). Answers are compared on the questions that both engines were asked |
+| slow actions | once a call takes over `--slow-s` (2 s), a **lookup** (expand, who can see Y, what can X see) is not asked again (`n=1`, or `n=2` when the call before it was under the limit) and a check or a write is asked **twice** at most, with no p95 and `n=` beside the figure. When only a repeat turns slow, the repeats stop and the first pass is published. Lookups ask the heavy person, then the typical one, and one object of each kind, first. A cut call counts as slow. Each caller judges the form it calls (the clients the plain one, the referees and the memory of one call the one in the app's numbers). The process's very first call does not make its action slow. The repeat cross-check of a slow lookup is not run (its answers are still held against `check`), nor are the lookup and mix throughput windows (recorded as not run). Answers are compared on the questions that both engines were asked |
 | memory of one call | what the client process held before one call and how far its peak (VmHWM, reset through `/proc/self/clear_refs`) went above it. After everything timed, the store is loaded ONCE and a fork of that process makes each call and ends: check, expand, "who can see Y", "what can X see" (a slow lookup not: next row), and the insert and the delete of every kind of write. No connection or transaction is carried into a fork. The fork maps the file pages its parent had before it measures; before each call `gc` and `malloc_trim`. The same calls for every engine, chosen from the questions and not from any engine's times. Each call's answer is held against the reads stage's. One write warms the loading process before the write forks. A call cut, refused or killed keeps the peak it reached ("at least"). PostgreSQL: private memory (RssAnon) of our backend and parallel workers, SAMPLED every 5 ms; at each look those alive are added up and the largest sum kept; shared buffers apart (every 50 ms during a timed call: at 5 ms the sampler slowed roaring lookups by 13 to 19%, RUN by the checker, 1%) |
 | memory of a slow lookup | taken in the reads stage from the timed call itself: `gc` and `malloc_trim` and the peak reset just before, outside the time; on PostgreSQL the server is sampled during it. The memory stage does not call it again |
 | first write after opening | the first write of the writes stage, a newly loaded process and no fork: its time and its memory are of one call |
 | memory over many reads | the peak of the reads stage, which collects no garbage between calls, except before the calls whose memory it takes. It is printed with the reads and lookups made. **The set engine's figure keeps growing with the number of lookups** until Python's collector keeps up (375 to 409 MB over 90 lookups at f=0.02 where the stage showed 237, RUN by the checker), so it is a figure of that many lookups, not of a long-running process |
 | summary | on top of the report, a table per site and database: check, what can X see, who can see Y (both lookups in the app's own numbers), add and remove ONE tuple, cheap (a person joins a small group) and expensive (a big group gets a project or space), each with p50, p95 and memory per engine; the first write after opening; the peak over many reads. A page restriction and a new issue or page are several tuples, and their rows say how many |
 | disk | tables and indexes apart: before the writes, after them, after vacuum. The list comes from the models of the engine's package, so the graph index's second stored form is counted once it has models there; a `zanzibar_*` table nobody lists is counted and named |
-| answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG, and `report-full` **exits 1**, as it does for a cell that failed a check of its own. It lists the checks that were not made (a slow lookup has no referee and no copy) |
+| answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG, and `report-full` **exits 1**, as it does for a cell that failed a check of its own. It lists the checks that were not made (a slow lookup has no copy; a person whose timed call was cut has no referee) |
 | a rerun | a cell whose last run with the same code (benchmark, library, interpreter) and options finished is not run again: exit 0, or exit 3 with only time limits after the tuples were in. `--again` runs it |
 | leftovers | each start prints, with sizes, the `full-*` directories under `--dbdir`, the seed files and `tk334_*` databases that no meta of `--seed-cache` names. **Nothing is deleted** |
 | what is not built | a cell that is stopped (time, memory, disk, killed) keeps its column: what stopped it, where, memory and size. A cell never run says NO RECORD |
@@ -111,17 +115,17 @@ roaring cells at f=0.1 of 538 s (Jira) and 473 s (Confluence) on a loaded machin
 |---|---|
 | seed (the set cell is the first of its site, so it pays) | 2 to 4 |
 | 4 loads of the store (reads, writes, memory, one client; four clients do not fit) | 8 to 10 |
-| "what can X see", ONE call, which also gives its memory | 5 to 9.5 |
+| "what can X see", ONE call, which also gives its memory and includes building the view by object (REASONED) | under 0.5 |
 | reads and writes, the copies of the memory stage, disk and vacuum, the check window | 7 to 12 |
-| **total** | **22 to 36** |
+| **total** | **17 to 27** |
 
 | cells | hours |
 |---|---|
-| set engine, 4 cells | 1.5 to 2.4 |
+| set engine, 4 cells | 1.1 to 1.8 |
 | roaring engine, 4 cells (its "what can X see" in the app's numbers is 0.1 s at 2%, so about 5 s at full size: asked once) | 0.8 to 1.5 |
 | graph index with today's rows, 1 cell, its build stopped at 600 s: **not built** | about 0.2 |
 | idle waits on a quiet machine | up to 0.2 |
-| **all 12** | **2.5 to 4.3** |
+| **all 12** | **2.1 to 3.7** |
 | optional, 8 cells at f=0.1 on both databases, 3 to 10 min each | 0.4 to 1.3 |
 
 **Graph cells once they really build: UNKNOWN until the new builder is measured.** They are not in the table. Give them `--build-cap` above the measured build time;
@@ -129,7 +133,8 @@ a wide write over 100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FAN
 
 **What the hours choices mean for the figures.**
 - A slow lookup asked once: its p50 is one call of one person (the heavy one) or one object. It says nothing of spread, and includes what the process builds at its
-  first such call. For the set engine the cost hardly depends on the person (READ, same results doc, section 3.2); for other actions that is not known.
+  first such call. For the set engine that is the view by object, built at its first lookup (about 10 s at full size, REASONED): where the set cell's "what can X see" is
+  marked slow, its one figure is mostly or partly that build, and so is one call's memory in a fork of the memory stage (which has not looked up before). Read it so.
 - Its memory from the timed call: the process has already opened, checked and expanded, so what those built is in `base`; the server's connection is not new.
 - The graph build cap: "not built" means not built in 600 s, and is tried once per size and database. It says nothing about what the build would cost.
 

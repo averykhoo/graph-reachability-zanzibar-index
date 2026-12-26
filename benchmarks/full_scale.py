@@ -964,39 +964,43 @@ class Stage:
                      a.lookup_reps, a.call_cap, name=thing, memory=memory('who can see Y', 'who can see Y'))
             keep()
             who = lambda q: q[1]  # noqa: E731
-            asked = self.ask('what can X see', people, lambda q: e.can_see(q[1], self.obj), answer_of if self.side is SetSide else bare, size_of,
+            kept: dict = {}                     # the timed answers in the app's numbers, for the referees
+
+            def see(q, numbers=None):
+                got = e.can_see(q[1], self.obj, numbers)
+                if numbers is not None or self.side is SetSide:
+                    kept[q[1]] = got
+                return got
+            asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'))
             keep()
             if self.side is not SetSide:        # it knows no other numbers than the app's: this is what was just measured
                 self.ask('who can see Y, own ids', objects, lambda q: e.who_can(*q[1], ids=ids), answer_of, size_of, 1, a.call_cap, name=thing,
                          memory=memory('who can see Y', 'who can see Y, own ids'))
-                self.ask('what can X see, own ids', people, lambda q: e.can_see(q[1], self.obj, ids), answer_of, size_of, 1, a.call_cap, name=who,
+                self.ask('what can X see, own ids', people, lambda q: see(q, ids), answer_of, size_of, 1, a.call_cap, name=who,
                          memory=memory('what can X see', 'what can X see, own ids'))
                 keep()                          # the memory stage reads which forms are slow, and what they answered
                 for op in ('who can see Y', 'what can X see'):      # only the second form is compared with the other engines
                     one, other = self.sizes.get(op, {}), self.sizes.get(f'{op}, own ids', {})
                     self.expect(all(one[k] == other[k] for k in one.keys() & other.keys()), 'the two forms of a lookup differ in size', op=op)
             # Two referees outside every time: check, which walks from the object, and a person who is nobody.
+            # ``check`` judges the timed answers themselves, so a slow lookup is judged too, at no further call (TK-358).
             rnd = random.Random(a.seed + 3)
-            # They ask again, in the app's numbers: not when that form is slow, nor at a size where it surely is.
-            slow = measured_form(self.side, 'what can X see') in self.slow
-            refereed = 0                        # lookups made again here
-            surely = self.side is SetSide and a.scale > 0.1
-            if slow or surely:
-                self.emit('not_checked', what=f"check against \"what can X see\"{'' if slow else ', person by person'}",
-                          why='that lookup is slow' if slow else 'the set engine above f=0.1, where that lookup is known to be slow')
-            for user in [] if slow or surely else asked:
+            for user in asked:
                 self.at(f'referee {user}')
-                refereed += 1
-                got = e.can_see(user, self.obj, ids).bitmap()
-                some = rnd.sample(range(qs['objects']), min(50, qs['objects']))
+                if user not in kept:            # its timed call was cut
+                    self.emit('not_checked', what=f'check against "what can X see" of {user}', why='its timed call gave no answer')
+                    continue
+                got = kept[user].bitmap()
+                allowed = [x - OWN for x in got if x < 2**31]
+                some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
                 self.expect([OWN + i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
-            if not slow:
-                refereed += 1
-                nobody = e.can_see('ghost0', self.obj, ids).bitmap()
-                self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i - OWN}') for i in [x for x in nobody if x < 2**31][:50]),
-                            'a person who is nobody sees something that check refuses')
+            self.at('referee ghost0')
+            nobody = e.can_see('ghost0', self.obj, ids).bitmap()
+            refereed = 1                        # lookups made again here: the nobody
+            self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i - OWN}') for i in [x for x in nobody if x < 2**31][:50]),
+                        'a person who is nobody sees something that check refuses')
             made = dict(self.lookups)
             made['what can X see'] = made.get('what can X see', 0) + refereed
             many = max(self.high, base.proc_mb('VmHWM'))           # before garbage is collected by us

@@ -53,7 +53,7 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_hypothesis import _op_pool, _rec_schema, _sweep_schema_asts
 from tests.test_lookup_oracle import _names_by_type, _subject_candidates
 from zanzibar import UndeclaredTypeOrRelation
-from zanzibar.bitmapengine import evaluator as evaluator_mod
+from zanzibar.setengine import evaluator as evaluator_mod
 from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency,
                              UnsupportedByGraphIndex, parse_schema_ast, unparse_schema_ast)
 from zanzibar.setengine import ALL_SETOPS, SetEngine
