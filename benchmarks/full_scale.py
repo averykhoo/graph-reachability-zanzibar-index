@@ -7,7 +7,9 @@ What is measured, how, and the commands of the final run: docs/tk334-full-scale-
 A cell is (site, scale, engine, database). A supervisor runs its stages one after another, each in a
 process of its own, so that memory is one stage's, and a stage that is killed still leaves a record:
 
-    seed -> build -> disk -> open (3 processes) -> reads -> writes -> disk -> vacuum, disk -> throughput
+    seed -> build -> disk -> open (3 processes) -> reads -> writes -> disk -> vacuum, disk -> throughput -> memory
+
+The memory stage is one process per action, after everything that is timed (``Stage.memory``).
 
 Every engine is used through its public front door: ``TupleSource`` (the set engine), ``BitmapStore`` and
 ``Store`` (the graph index; its open loads a set engine too, which is part of its price).
@@ -44,6 +46,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from benchmarks import atlassian_scale_bench as base
 from benchmarks import atlassian_scale_gen as gen
 from benchmarks import server_cpu
+from benchmarks import server_mem
 from benchmarks.server_cpu import BACKGROUND, TICK, attribute_cpu, serving, stat_of
 
 ENGINES = ('set', 'bitmap', 'graph')
@@ -53,6 +56,8 @@ SITES = ('jira', 'confluence')
 STORE = base.STORE
 #: Cores that others may use while a figure is taken, and the figure still be called clean.
 OTHERS_MAX = 0.5
+#: The reads whose memory is taken, each in a process of its own.
+READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see')
 LOCK = Path(tempfile.gettempdir()) / 'zanzibar-full-scale-bench.lock'
 
 
@@ -197,6 +202,102 @@ class Meter:
         others = max(0.0, (c['machine'] - a['machine'] - ours) / (c['t'] - a['t']))
         return dict(seconds=round(b['t'] - a['t'], 4), client_cpu_s=round(b['client'] - a['client'], 6), server_cpu_s=self.share(a['server'], b['server']),
                     load=max(a['load'] or 0.0, b['load'] or 0.0), others_cores=round(others, 2), clean=bool(self.idle and others <= OTHERS_MAX))
+
+
+def status_mb(pid, field: str) -> float | None:
+    try:
+        for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+            if line.startswith(field + ':'):
+                return round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    return None
+
+
+def hand_back() -> None:
+    """Gives the allocator's free memory back to the system, so that what the next call needs shows as growth."""
+    gc.collect()
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL(None).malloc_trim(0)
+
+
+def reset_peak(path: Path = Path('/proc/self/clear_refs')) -> str | None:
+    """Sets this process's VmHWM back to what it holds now. Returns why not, or None."""
+    try:
+        path.write_text('5')
+    except OSError as exc:
+        return f'the peak cannot be reset: {path}: {exc.strerror}'
+    return None
+
+
+def peak_unmeasurable(mb: int = 64) -> str | None:
+    """Why the peak of one call cannot be measured here, or None. Tried on a block of our own, not believed."""
+    block = bytearray(mb * 2**20)
+    block[::4096] = b'x' * len(range(0, len(block), 4096))
+    del block
+    if why := reset_peak():
+        return why
+    held, peak = status_mb('self', 'VmRSS'), status_mb('self', 'VmHWM')
+    if held is None or peak is None or peak - held > mb / 4:
+        return f'the kernel does not reset VmHWM (still {peak} MB over {held} MB held)'
+    return None
+
+
+class ServerPeak:
+    """The private memory of our server processes during one call, sampled by a process of its own (``server_mem``).
+    ``why``: what stops it; a backend is ours only when it is a postgres process of this machine born after ``since``."""
+
+    def __init__(self, mine: set, since: float):
+        self.child, self.why = None, None
+        postmaster = None
+        for pid in mine:                        # one that has ended does not count against the others
+            try:
+                f = stat_of(pid)
+                if 'postgres' in Path(f'/proc/{pid}/comm').read_text() and int(f[19]) / TICK >= since - 0.05:
+                    server_mem.memory_of(pid)
+                    postmaster = f[1]
+            except (OSError, KeyError):
+                continue
+        if postmaster is None:
+            self.why = "the server's processes are not on this machine" if mine else 'no backend of ours is known'
+            return
+        self.child = subprocess.Popen([sys.executable, '-I', server_mem.__file__, postmaster], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.child.stdout.readline()
+
+    def say(self, word: str) -> str:
+        self.child.stdin.write(word + '\n')
+        self.child.stdin.flush()
+        return self.child.stdout.readline()
+
+    def go(self) -> None:
+        if self.child:
+            self.say('go')
+
+    def stop(self, mine: set) -> dict:
+        return server_mem.total(json.loads(self.say('stop')), mine) if self.child else dict(why_not=self.why)
+
+    def close(self) -> None:
+        if self.child:
+            self.child.stdin.close()
+            self.child.wait()
+            self.child.stdout.close()
+
+
+def picks(seen: list, by_time: bool) -> list:
+    """``[(label, name)]`` out of ``[(name, ns, size)]``: the heaviest question and a typical one (the median), by
+    time for a check, by the size of the answer (then time) for the rest."""
+    order = sorted(seen, key=(lambda x: x[1]) if by_time else (lambda x: (x[2], x[1])), reverse=True)
+    at = {'heaviest': 0, 'typical': len(order) // 2} if len(order) > 1 else {'heaviest': 0} if order else {}
+    return [(label, order[i][0]) for label, i in at.items()]
+
+
+def question_lists(qs: dict) -> tuple:
+    """``(checks, objects, people)``: the questions of the reads, in the order they are asked."""
+    checks = list({' '.join(q[1]): q for q in qs['checks']}.values())
+    objects = [*{q[1][2]: q for q in qs['reverses']}.values()]
+    people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('groupless', 'typical', 'heavy', 'nested').index(x[0]))
+    people = [*{x[0]: x for x in reversed(people)}.values()][::-1] + people     # one of each kind first
+    return checks, objects, [*{x[1]: x for x in people}.values()]
 
 
 def server_disks(target: base.Target) -> list:
@@ -499,6 +600,7 @@ class Stage:
         self.obj, self.prefix = base.SUBJECT[self.a.world]
         self.meter = Meter(self.target, spec['idle'], least=self.a.least)
         self.wrong, self.sizes = 0, {}
+        self.costs: dict = {}           # op -> [(name, ns, size)] of the first pass, for the memory stage
 
     def emit(self, phase: str, **kw) -> None:
         emit(self.spec, phase, **kw)
@@ -642,6 +744,7 @@ class Stage:
             self.emit('op', op=op, count=0, asked=len(questions), stopped=stopped, answers={}, **more)
             return []
         known = self.sizes[op] = {r[4]: r[3] for r in first}
+        self.costs[op] = [(r[4], r[0], r[3]) for r in first]
         parts = {'': [q for q in questions if name(q) in known]}
         if split:
             parts = {}
@@ -682,7 +785,8 @@ class Stage:
             def seen(got) -> tuple:
                 return bool(got), int(got)
             named = lambda q: ' '.join(q[1])  # noqa: E731
-            checks = list({named(q): q for q in qs['checks']}.values())
+            checks, objects, people = question_lists(qs)
+            keep = lambda: Path(self.spec['heavy']).write_text(json.dumps(self.costs))  # noqa: E731
             for op, fresh in (('check', False), *([('check, caught up first', True)] if self.side is SetSide else [])):
                 def check(q, fresh=fresh):
                     if fresh:
@@ -690,10 +794,10 @@ class Stage:
                     return e.check(*q[1])
                 self.ask(op, checks, check, seen, int, a.check_rounds, split=lambda ok: ', allowed' if ok else ', refused', name=named,
                          freshness=self.side.freshness)
+                keep()
             bits = [e.check(*q[1]) for q in checks]
             Path(self.spec['known']).write_text(json.dumps([[*q[1], ok] for q, ok in zip(checks, bits, strict=True)]))
             thing = lambda q: q[1][2]  # noqa: E731
-            objects = [*{thing(q): q for q in qs['reverses']}.values()]
             self.ask('expand', objects, lambda q: e.expand(*q[1]), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=thing)
             ids = own_ids()
 
@@ -701,12 +805,11 @@ class Stage:
                 return size_of(got), size_of(got)
             self.ask('who can see Y', objects, lambda q: e.who_can(*q[1]), answer_of if self.side is SetSide else bare, size_of,
                      a.lookup_reps, a.call_cap, name=thing)
-            people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('groupless', 'typical', 'heavy', 'nested').index(x[0]))
-            people = [*{x[0]: x for x in reversed(people)}.values()][::-1] + people     # one of each kind first
-            people = [*{x[1]: x for x in people}.values()]
+            keep()
             who = lambda q: q[1]  # noqa: E731
             asked = self.ask('what can X see', people, lambda q: e.can_see(q[1], self.obj), answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who)
+            keep()
             if self.side is not SetSide:        # it knows no other numbers than the app's: this is what was just measured
                 self.ask('who can see Y, own ids', objects, lambda q: e.who_can(*q[1], ids=ids), answer_of, size_of, 1, a.call_cap, name=thing)
                 self.ask('what can X see, own ids', people, lambda q: e.can_see(q[1], self.obj, ids), answer_of, size_of, 1, a.call_cap, name=who)
@@ -822,6 +925,129 @@ class Stage:
         if logged != len(ops) or tokens != sorted(set(tokens)) or tokens[0] <= before:
             bad.append(f'{logged} log rows for {len(ops)} tuples')
         return bad + [x for x in [e.behind(tokens[-1])] if x]
+
+    # -- the memory of one call ------------------------------------------------ #
+
+    def memory(self) -> None:
+        """A process of its own for one action (a read, or the insert or the delete of one kind of write): the peak
+        of each call over what was held just before it. Nothing here is a figure of the timed stages."""
+        born = time.clock_gettime(time.CLOCK_BOOTTIME)
+        eng = self.connect()
+        action = self.spec['action']
+        why = peak_unmeasurable()
+        with Session(eng) as s:
+            self.at('memory: opening')
+            self.session, e = s, self.side(s)
+            s.rollback()
+            server = None
+            if self.target.kind == 'pg':
+                with eng.connect() as c:        # makes sure one backend of ours is known
+                    c.execute(text('select 1'))
+                server = ServerPeak(self.meter.mine, born)
+            try:
+                if action in READ_ACTIONS:
+                    self.memory_read(e, action, why, server)
+                else:
+                    self.memory_write(e, self.questions()['writes'][self.spec['plan']], action, why, server)
+            finally:
+                if server:
+                    server.close()
+
+    def peak(self, info: dict, call, why: str | None, server, cap: float | None = None, size=None, refusable: bool = False) -> bool:
+        """One call measured alone. False when it was cut or refused; the peak it reached is recorded then too.
+        What is about to run is left in ``pending``, for the supervisor when it has to kill the stage."""
+        self.at(f"memory: {info['op']}, {info['call']}")
+        mark = self.meter.now()
+        hand_back()
+        why = why or reset_peak()
+        before = None if why else status_mb('self', 'VmRSS')
+        if server:
+            server.go()
+        pending = Path(self.spec['pending'])
+        pending.write_text(json.dumps(dict(info, base_mb=before, why_not=why)))
+        cut, got = None, None
+        t0 = time.perf_counter_ns()
+        try:
+            with limit(cap):
+                got = call()
+        except Cut:
+            cut = f'cut at {cap:g} s'
+        except Exception as exc:
+            if not refusable:
+                raise
+            cut = f'refused: {type(exc).__name__}: {str(exc)[:120]}'
+        t1 = time.perf_counter_ns()
+        top = None if why else status_mb('self', 'VmHWM')
+        served = server.stop(self.meter.mine) if server else None
+        if cut:
+            self.session.rollback()
+        spent = self.meter.since(mark)
+        pending.unlink()
+        self.emit('mem', **info, base_mb=before, peak_mb=top, extra_mb=None if why else round(max(0.0, top - before), 1), why_not=why, cut=cut,
+                  ms=round((t1 - t0) / 1e6, 3), size=None if size is None or cut else size(got), server=served, clean=spent['clean'])
+        return not cut
+
+    def memory_read(self, e: Engine, action: str, why: str | None, server) -> None:
+        checks, objects, people = question_lists(self.questions())
+        heavy = Path(self.spec['heavy'])
+        seen = json.loads(heavy.read_text()) if heavy.exists() else {}
+        asked = {'check': (checks, lambda q: ' '.join(q[1])), 'what can X see': (people, lambda q: q[1])}
+        qs, name = asked.get(action, (objects, lambda q: q[1][2]))
+        by_name = {name(q): q for q in qs}
+        ids = own_ids()
+        call, size = {'check': (lambda q: e.check(*q[1]), int),
+                      'expand': (lambda q: e.expand(*q[1]), lambda got: len(got.keys)),
+                      'who can see Y': (lambda q: e.who_can(*q[1], ids=ids), size_of),
+                      'what can X see': (lambda q: e.can_see(q[1], self.obj, ids), size_of)}[action]
+        had = [x for x in seen.get(action, []) if x[0] in by_name]
+        if action == 'check':                   # the heaviest and a typical one of the allowed, and of the refused
+            chosen = [p for yes in (1, 0) for p in picks([x for x in had if x[2] == yes], True)]
+        else:
+            chosen = picks(had, False)
+        chosen = chosen or [(f'{n} asked, the reads left no times', name(q)) for n, q in zip(('first', 'second'), qs, strict=False)]
+        for label, key in chosen:
+            if not self.peak(dict(op=action, call=f'{label}: {key}', first=False), lambda key=key: call(by_name[key]), why, server,
+                             self.a.call_cap, size):
+                self.eng.dispose()
+
+    def memory_write(self, e: Engine, plan: dict, half: str, why: str | None, server) -> None:
+        """The first repetition of one kind of write: the insert (or delete) as the first write after opening, taken
+        back, and once more. The insert's process leaves it in for the delete's, which leaves it out."""
+        ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
+        back = [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)]
+        todo, undo = (ops, back) if half == 'insert' else (back, ops)
+        info = dict(op=f"{half}: {plan['kind']}", kind=plan['kind'], tuples=len(ops), wide=plan['wide'])
+
+        def apply(these: list) -> list:
+            return [e.write(op, raw) for op, raw in these]
+
+        def take_back() -> None:
+            for op, raw in back:
+                if self.stored(raw) != (op == 'add'):
+                    e.write(op, raw)
+        first = True
+        if half == 'delete' and not all(self.stored(raw) == (op == 'add') for op, raw in ops):
+            try:
+                apply(ops)
+            except Exception as exc:
+                e.session.rollback()
+                take_back()
+                self.emit('mem', **info, call='nothing to delete', first=False, why_not=f'the insert was refused: {type(exc).__name__}', cut=None,
+                          base_mb=None, peak_mb=None, extra_mb=None, ms=None, size=None, server=None, clean=False)
+                return
+            first = False
+        for call in ('first after opening', 'later'):
+            if call == 'later':
+                apply(undo)
+            before = e.store.watermark()
+            e.session.rollback()
+            tokens: list = []
+            if not self.peak(dict(info, call=call if first else 'after another write', first=first and call != 'later'),
+                             lambda tokens=tokens: tokens.extend(apply(todo)), why, server, self.a.call_cap, refusable=True):
+                take_back()
+                return
+            late = self.missing(e, todo, tokens, before)
+            self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=half, missing=late)
 
     # -- one client of the throughput ----------------------------------------- #
 
@@ -990,11 +1216,7 @@ def emit(spec: dict, phase: str, **kw) -> None:
 
 
 def tree_rss_mb(pids: list) -> float:
-    total = 0.0
-    for p in pids:
-        with contextlib.suppress(OSError):
-            total += sum(int(x.split()[1]) for x in Path(f'/proc/{p}/status').read_text().splitlines() if x.startswith('VmRSS:')) / 1024
-    return total
+    return sum(status_mb(p, 'VmRSS') or 0.0 for p in pids)
 
 
 class Cell:
@@ -1015,7 +1237,7 @@ class Cell:
         self.key = dict(site=a.world, profile=a.profile, scale=a.scale, share=a.restricted_share if a.world == 'confluence' else None, users=a.users,
                         seed=a.seed, engine=a.backend, db=a.db, run=f'{time.time_ns()}')
         self.spec = dict(args={k: v for k, v in vars(a).items() if k != 'dsn'}, key=self.key, out=str(base.resolve_out(a.out)), dir=str(self.dir), idle=False,
-                         dsn=self.target.dsn, schema=None, path=None, **{n: str(self.dir / f'{n}.json') for n in ('questions', 'known', 'progress')})
+                         dsn=self.target.dsn, schema=None, path=None, **{n: str(self.dir / f'{n}.json') for n in ('questions', 'known', 'progress', 'heavy', 'pending')})
         self.app = f"tk334-{self.key['run']}"
 
     def emit(self, phase: str, **kw) -> None:
@@ -1068,14 +1290,22 @@ class Cell:
         Path(self.spec['progress']).write_text('starting')
         t0 = time.monotonic()
         child = self.spawn(stage, **more)
-        why, peak = None, 0.0
+        why, peak, hwm = None, 0.0, None
         while child.poll() is None:
             time.sleep(0.2)
             peak = max(peak, tree_rss_mb([child.pid]))
             why = why or self.breach([child.pid], t0 + cap)
+            hwm = status_mb(child.pid, 'VmHWM') or hwm          # the last look before a kill
             if why and child.poll() is None:
                 child.kill()
-        return self.verdict(name or stage, child, why, time.monotonic() - t0, peak, cap)
+        done = self.verdict(name or stage, child, why, time.monotonic() - t0, peak, cap)
+        if (pending := Path(self.spec['pending'])).exists():     # a call of the memory stage that never ended
+            r = json.loads(pending.read_text())
+            pending.unlink()
+            top = None if r['why_not'] else hwm
+            self.emit('mem', **r, peak_mb=top, extra_mb=None if top is None else round(max(0.0, top - r['base_mb']), 1),
+                      cut=f'the stage did not end it ({why or "it died"})', ms=None, size=None, server=None, clean=False)
+        return done
 
     def verdict(self, name: str, child, why: str | None, seconds: float, peak: float, cap: float) -> bool:
         if child.returncode == 0 and not why:
@@ -1102,7 +1332,8 @@ class Cell:
         self.boot = self.target.engine()
         stages = [('build', lambda: self.timed('build', a.build_cap)), ('disk before', lambda: self.disk('before')), ('open', self.opens),
                   ('reads', lambda: self.timed('reads', a.stage_cap)), ('writes', lambda: self.timed('writes', a.stage_cap)),
-                  ('disk after', lambda: self.disk('after')), ('disk vacuumed', lambda: self.disk('vacuumed')), ('throughput', self.throughputs)]
+                  ('disk after', lambda: self.disk('after')), ('disk vacuumed', lambda: self.disk('vacuumed')), ('throughput', self.throughputs),
+                  ('memory', self.memories)]
         try:
             self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
                       options=self.spec['args'], **self.target.info, tables=SIDES[a.backend].tables())
@@ -1132,9 +1363,17 @@ class Cell:
             self.emit('stopped', stage='seed', why=str(exc), seconds=0, where='before the first stage', rss_peak_mb=0, db_mb=0)
             return False
 
-    def timed(self, stage: str, cap: float) -> bool:
+    def timed(self, stage: str, cap: float, name: str | None = None, **more) -> bool:
         self.idle()
-        return self.run_stage(stage, cap)
+        return self.run_stage(stage, cap, name, **more)
+
+    def memories(self) -> bool:
+        """The memory stage, one process per action, after all that is timed."""
+        cap = self.a.stage_cap
+        ok = all([self.timed('memory', cap, f'memory, {x}', action=x) for x in READ_ACTIONS])
+        for i, plan in enumerate(json.loads(Path(self.spec['questions']).read_text())['writes']):
+            ok &= all([self.timed('memory', cap, f"memory, {half}: {plan['kind']}", action=half, plan=i) for half in ('insert', 'delete')])
+        return ok
 
     def disk(self, when: str) -> bool:
         return self.run_stage('disk', self.a.stage_cap, f'disk {when}', when=when)
@@ -1372,11 +1611,19 @@ def one_table(cells: dict) -> list:
                 put(name, col, f"no figure: {r['stopped']}")
                 continue
             size = '' if r.get('size_p50') is None or name.startswith('check') else f"; {'pairs' if r.get('size_is') else 'size'} {num(r['size_p50'])} (max {num(r['size_max'])})"
-            put(name, col, mark(r, f"{times(r)}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
+            many = f"; {r['tuples']} tuple{'s' * (r['tuples'] > 1)} a time" if r.get('tuples') else ''
+            put(name, col, mark(r, f"{times(r)}{many}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
                                 + ended(r.get('ended_cpu_ms'), r['client_cpu_ms'] + (r['server_cpu_ms'] or 0)) + size
                                 + (f"; WAL {num(r['wal_bytes'] / 1024)} KB" if r.get('wal_bytes') is not None else '')
                                 + (f"; stopped {r['stopped']}" if r['stopped'] else '')
                                 + (f"; repeats stopped {r['repeats_stopped']}" if r.get('repeats_stopped') else '')))
+        calls: dict = {}
+        for r in of('mem'):
+            calls.setdefault(r['op'], []).append(r)
+        for name, got in calls.items():
+            key = name.replace('delete: ', 'insert: ')
+            row = f'memory of one call: {name}'
+            put(row, col, bad[col][key] if key in bad.get(col, {}) else '; '.join(memory_text(r) for r in sorted(got, key=lambda r: -(r['extra_mb'] or 0))))
         for r in of('memory'):
             put('one process after the reads: memory settled / peak MB', col, f"{num(r['rss_settled_mb'])} / {num(r['rss_peak_mb'])}"
                 + (f"; its server processes {num(r['server_mb'])}" if r['server_mb'] else ''))
@@ -1430,6 +1677,117 @@ def one_table(cells: dict) -> list:
     return out
 
 
+def mb_text(r: dict) -> str:
+    """``base + extra`` MB of one call of the client; "at least" for a call that did not end."""
+    if r['why_not']:
+        return f"not measured: {r['why_not']}"
+    if r['extra_mb'] is None:
+        return f"not measured: {r['cut']}"
+    return f"{num(r['base_mb'])} + {'at least ' if r['cut'] else ''}{num(r['extra_mb'])}"
+
+
+def server_text(s: dict | None) -> str:
+    """The server's private memory, always sampled, so always a lower bound."""
+    if s is None:
+        return ''
+    if s.get('why_not'):
+        return f"; server not measured: {s['why_not']}"
+    return f"; server {num(s['base_mb'])} + {num(s['extra_mb'])} sampled (shared buffers touched +{num(s['shared_extra_mb'])})"
+
+
+def memory_text(r: dict) -> str:
+    said = [r['call']]
+    if r.get('tuples'):
+        said.append(f"{r['tuples']} tuple{'s' * (r['tuples'] > 1)}")
+    if r['size'] is not None:
+        said.append(('allowed' if r['size'] else 'refused') if r['op'] == 'check' else f"size {num(r['size'])}")
+    if r['ms'] is not None:
+        said.append(f"{'' if r['clean'] else '~'}{num(r['ms'])} ms")
+    if r['cut'] and not r['why_not']:
+        said.append(r['cut'])
+    return f"{mb_text(r)} MB ({', '.join(said)}){server_text(r['server'])}"
+
+
+#: The write kinds of one tuple: the cheap one and the expensive one (``write_plan``).
+ONE_TUPLE = {False: 'one person joins a small group', True: 'a big group gets a '}
+
+
+def summary_table(cells: dict, db: str) -> list:
+    """One site, size and database: what a person asks and the writes of one tuple; p50, p95 and the peak memory
+    of one call for each engine. Reads in the app's own numbers, which all engines give."""
+    bad, _ = compare(cells)
+    mine = {e: cells[e, db] for e in ENGINES if (e, db) in cells}
+    kinds = {r['op'].removeprefix('insert: '): r['tuples'] for recs in cells.values() for r in recs if r['phase'] == 'op' and r['op'].startswith('insert: ')}
+    kinds.update({r['kind']: r['tuples'] for recs in cells.values() for r in recs if r['phase'] == 'mem' and r.get('kind')})
+    one = {wide: next((k for k in kinds if k.startswith(start)), None) for wide, start in ONE_TUPLE.items()}
+    new = next((k for k in kinds if k.startswith('one new ')), None)
+
+    def ops_of(e: str, op: str) -> str:
+        """The record that holds the comparable form of a read."""
+        return f'{op}, own ids' if e != 'set' and op in ('who can see Y', 'what can X see') else op
+
+    def timed(e: str, op: str) -> tuple:
+        r = next((r for r in mine[e] if r['phase'] == 'op' and r['op'] == ops_of(e, op)), None)
+        if r is None:
+            return 'no figure', 'no figure'
+        if not r['count']:
+            return (f"no figure: {r['stopped']}",) * 2
+        flags = ['FIRST PASS ONLY'] * (r['which'] == 'first pass' and bool(r.get('first_max_ms'))) + ['repeats cut'] * bool(r.get('repeats_stopped')) \
+            + ['stopped early'] * (op.startswith(('insert', 'delete')) and bool(r['stopped']))
+        tail = f" ({', '.join(flags)})" if flags else ''
+        tilde = '' if r.get('clean') else '~'
+        p95 = f"{tilde}{num(r['p95_ms'])}" if r['p95_ms'] is not None else f"- ({tilde}max {num(r['max_ms'])}, n={r['count']})"
+        return f"{tilde}{num(r['p50_ms'])}{tail}", p95 + tail
+
+    def held(e: str, op: str, allowed=None, first: bool = False) -> str:
+        got = [r for r in mine[e] if r['phase'] == 'mem' and r['op'] == op and (allowed is None or r['size'] == allowed) and (r['first'] or not first)]
+        if not got:
+            stop = next((r for r in mine[e] if r['phase'] == 'stopped' and r['stage'] == f'memory, {op}'), None)
+            return f"not measured: {stop['why']}" if stop else 'no record'
+        r = max(got, key=lambda r: (r['extra_mb'] is not None, r['extra_mb'] or 0))
+        cut = next((x['cut'] for x in got if x['cut']), None)
+        return mb_text(r) + (f' ({cut})' if cut and not r['why_not'] else '') + server_text(r['server'])
+
+    def first_call(e: str, op: str) -> tuple:
+        r = next((r for r in mine[e] if r['phase'] == 'mem' and r['op'] == op and r['first']), None)
+        if r is None or r['ms'] is None:
+            return 'no figure', '- (n=1)', held(e, op, first=True)
+        said = f"{'' if r['clean'] else '~'}{num(r['ms'])}" + (f" ({r['cut']})" if r['cut'] else '')
+        return said, '- (n=1)', held(e, op, first=True)
+
+    rows: list = [(f'check ({word})', f'check, {word}', lambda e, op, yes=yes: (*timed(e, op), held(e, 'check', yes)))
+                  for word, yes in (('allowed', 1), ('refused', 0))]
+    rows += [(f'{op} ({what})', op, lambda e, op: (*timed(e, op), held(e, op))) for op, what in (('what can X see', 'a person'), ('who can see Y', 'a page or task'))]
+    for word, half in (('add', 'insert'), ('remove', 'delete')):
+        for wide, cost in ((False, 'cheap'), (True, 'expensive')):
+            if k := one[wide]:
+                rows.append((f'{word} ONE tuple, {cost}: {k}', f'{half}: {k}', lambda e, op: (*timed(e, op), held(e, op))))
+            else:
+                rows.append((f'{word} ONE tuple, {cost}', None, None))
+    for wide, cost in ((False, 'cheap'), (True, 'expensive')):
+        if k := one[wide]:
+            rows.append((f'first write after opening: add ONE tuple, {cost}', f'insert: {k}', first_call))
+    if new:
+        rows.append((f'first write after opening: {new} ({kinds[new]} tuples)', f'insert: {new}', first_call))
+
+    head = ['operation'] + [f'{LABEL[e]}: {x}' for e in ENGINES for x in ('p50 ms', 'p95 ms', 'peak MB, base + extra')]
+    out = ['| ' + ' | '.join(head) + ' |', '|---' * len(head) + '|']
+    for label, op, cell in rows:
+        got = [label]
+        for e in ENGINES:
+            wrong = op and bad.get((e, db), {}).get(op.replace(', allowed', '').replace(', refused', '').replace('delete: ', 'insert: '))
+            if op is None:
+                got += ['not in this world'] * 3
+            elif e not in mine:
+                got += ['not run'] * 3
+            elif wrong:
+                got += [wrong] * 3
+            else:
+                got += cell(e, op)
+        out.append('| ' + ' | '.join(x.replace('|', '/') for x in got) + ' |')
+    return out
+
+
 LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" where there were too few calls for that percentile. '
           '**The figures of reads are WARM: the same questions again, in the same process**, and the throughput clients too go round and round one list. `first pass`: p50 and '
           'maximum of asking each question for the first time in that process. That is the nearest thing here to a cold read, and not really one: the disk cache is not emptied. '
@@ -1439,6 +1797,14 @@ LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" w
           'different ones of the list were asked. `repeats stopped`: the time box cut the repeats short, so the figure is of the `n` calls before that, and not every question has the '
           'same weight in it. **`~` marks a figure that is NOT CLEAN**: the machine '
           f'was not idle before it, or others used more than {OTHERS_MAX} cores meanwhile.')
+MEMORY_LEGEND = ('**Peak memory** is of ONE call, in MB, as `base + extra`: what the client process held just before the call, and how far above that its '
+                 'peak (VmHWM, reset before the call) went. It is taken in processes of their own after everything timed, one per action, so no action hides '
+                 'behind a bigger one; before each call the allocator hands its free memory back. Memory that Python keeps in part-used blocks is in `base` and '
+                 'is used again without showing, so `extra` can be low, never high. 0 means less than the kernel counts (about 0.1 MB). A call is the first of its '
+                 'question in that process (what the engine builds at first use is in `extra`); the heaviest question is asked first. `server`: private memory '
+                 '(RssAnon) of our PostgreSQL backends and their parallel workers, SAMPLED every 5 ms, so a lower bound; the shared buffers they touched stand '
+                 'apart. A time beside a memory figure is of one call. Summary: p50 and p95 are of the timed stages (the warm repeats of reads; every repetition '
+                 'of a write), the reads in the app\'s own numbers. The set engine\'s check does not see other processes\' writes until it catches up.')
 
 
 def report(path: Path) -> str:
@@ -1450,13 +1816,18 @@ def report(path: Path) -> str:
     for recs in runs.values():
         k = recs[0]
         tables.setdefault((SITES.index(k['site']), k['profile'], k['scale'], k['share'] or 0, k['users'], k['seed']), {})[k['engine'], k['db']] = recs
-    lines = [LEGEND]
+    lines = [LEGEND, '', MEMORY_LEGEND, '', '## Summary']
+    detail: list = ['', '## Detail']
     for (site, profile, scale, share, users, _seed), cells in sorted(tables.items()):
         n = next((r['counts'] for recs in cells.values() for r in recs if r['phase'] == 'seed'), {})
         what = f"{n.get('issues', n.get('pages', 0)):,} {'issues' if site == 0 else 'pages'}"
-        lines += ['', f"### {SITES[site].capitalize()} ({profile}), f={scale:g}: {what}, {users:,} people" + (f', {share:.0%} of pages restricted' if share else '')
-                  + ('' if scale == 1.0 else ' -- NOT FULL SIZE'), '', *one_table(cells)]
-    return '\n'.join(lines) + '\n'
+        title = (f"{SITES[site].capitalize()} ({profile}), f={scale:g}: {what}, {users:,} people" + (f', {share:.0%} of pages restricted' if share else '')
+                 + ('' if scale == 1.0 else ' -- NOT FULL SIZE'))
+        for db in DATABASES:
+            if any(d == db for _e, d in cells):
+                lines += ['', f"### {title}, {'SQLite' if db == 'sqlite' else 'PostgreSQL'}", '', *summary_table(cells, db)]
+        detail += ['', f'### {title}', '', *one_table(cells)]
+    return '\n'.join(lines + detail) + '\n'
 
 
 def main() -> int:
