@@ -498,7 +498,7 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
     # An engine that answers fast and wrong gets no figure: one lookup, one probe of a write.
     recs = runs['bitmap', recs[0]['db']]
     for op in ('what can X see, own ids', 'insert: one new issue'):
-        r = next(r for r in recs if r.get('op') == op)
+        r = next(r for r in recs if r['phase'] == 'op' and r['op'] == op)
         first = next(iter(r['answers']))
         r['answers'][first] = 'other'
     bad, _ = fs.compare(runs)
