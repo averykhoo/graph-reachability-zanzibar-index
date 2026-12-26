@@ -53,7 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests import cascade_world as cw
-from tests.cascade_world import World, bare, object_by_object
+from tests.cascade_world import World, bare
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
@@ -392,14 +392,31 @@ def _declaring(change):
 
 
 def _one_object_at_a_time(mp):
-    """The declarations weakened here are those of one object; the blocks of a cascade read
-    for themselves (``test_tk349_blocks.py``)."""
-    real = processor.DeltaProcessor.__init__
+    """The declarations weakened here are those of ``reconcile``; the blocks of a cascade read
+    for themselves (``test_tk349_blocks.py``). The keys of a stratum are declared together, as
+    many as fit the bound, and then evaluated one at a time."""
+    def one_at_a_time(self, scopes):
+        m, keys, at, size = self._overlay(), list(scopes), 0, len(scopes)
+        while at < len(keys):
+            m.breathe()
+            while not self._declare({k: scopes[k] for k in keys[at:at + size]},
+                                    whole=size == 1):
+                size = max(1, size // 2)
+            for key in keys[at:at + size]:
+                if scopes[key] is None:
+                    self.reconcile(*key)
+                else:
+                    self.reconcile_subjects(*key, scopes[key])
+            at += size
+    mp.setattr(processor.DeltaProcessor, '_evaluate_stratum', one_at_a_time)
 
-    def init(self, *args, **kw):
-        real(self, *args, **kw)
-        object_by_object(self)
-    mp.setattr(processor.DeltaProcessor, '__init__', init)
+
+def _by_object(patch):
+    """``patch`` breaks a rule of ``reconcile``: run it with the cascade going by objects."""
+    def both(mp):
+        patch(mp)
+        _one_object_at_a_time(mp)
+    return both
 
 
 def _own_node_only(mp):
@@ -493,7 +510,7 @@ def _everyone_is_anyone(mp):
 #: rule -> (how it is broken, the world that needs it, route, bound, how that world fails)
 SABOTAGES = {
     'the operands not declared': (
-        _own_node_only, 'an operand on the same object', 'public', 50_000, 'UndeclaredRead'),
+        _by_object(_own_node_only), 'an operand on the same object', 'public', 50_000, 'UndeclaredRead'),
     'no residue declared': (
         _declaring(lambda mp: mp.setattr(processor._Reads, 'records', {})),
         'two people leave a tree', 'public', 50_000, 'UndeclaredRead'),
@@ -505,7 +522,7 @@ SABOTAGES = {
             Overlay, 'read_into', lambda self, o, at_most=None: True)),
         'two people leave a tree', 'public', 50_000, 'UndeclaredRead'),
     'declared for everyone is declared for any name': (
-        _everyone_is_anyone, 'a page becomes its own parent', 'public', 5, 'UndeclaredRead'),
+        _by_object(_everyone_is_anyone), 'a page becomes its own parent', 'public', 5, 'UndeclaredRead'),
     'only the first parent': (
         _first_parent, 'a page with two parents', 'public', 50_000, 'wrong deny'),
     'only one of several people handed on': (
@@ -519,8 +536,8 @@ SABOTAGES = {
                               lambda self, key: False),
         'a person leaves a two page cycle', 'public', 50_000, 'stale ALLOW'),
     'the dead-node barrier removed': (
-        lambda mp: mp.setattr(processor.DeltaProcessor, '_residue_records_dead_id',
-                              lambda *a: False),
+        _by_object(lambda mp: mp.setattr(processor.DeltaProcessor, '_residue_records_dead_id',
+                                         lambda *a: False)),
         'a person dies in one key and is recorded in the next', 'public', 50_000,
         'InvariantViolation'),
     'flips sent before the cascade not heard': (
