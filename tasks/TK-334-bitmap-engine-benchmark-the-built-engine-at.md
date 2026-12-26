@@ -1,14 +1,14 @@
 ---
 type: Task
 id: TK-334
-title: 'Bitmap engine: benchmark the built engine at tenant scale vs DEC-42 and both backends'
-brief: Benchmarks run alone; date every number; quote result size with every time
-pri: LATER
+title: 'Full-scale test: all three engines working and benchmarked on full Jira and full Confluence'
+brief: 'Per action: time and peak memory of check, lookup, reverse lookup, add, remove; run on an idle machine'
+pri: NOW
 state: open
-deps: [TK-332]
+deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325, TK-359, TK-360, TK-361, TK-362, TK-363, TK-364, TK-365, TK-366, TK-367, TK-368, TK-369, TK-370, TK-371, TK-372, TK-373, TK-374, TK-375, TK-376]
 source: session 2026-12-13a
 created: 2026-12-13
-moved: 2026-12-13a
+moved: 2026-12-26a
 updated: 2026-12-26a
 ---
 
@@ -22,6 +22,49 @@ Owner (DEC-43 amendment 2026-12-13): "building and benchmarking that should be o
 ## Read first
 - docs/tk332-bitmap-engine-design-2026-12-12.md; docs/tk314-scale-results-2026-12-06.md; benchmarks/atlassian_scale_bench.py
 
+## Goal
+
+The set engine, the roaring engine and the graph index each hold ALL of the synthetic Jira site (1,000,000 issues) and ALL of the Confluence site (600,800 pages), and ALL of a realistic Jira tenant built from teams (240,397 issues), on SQLite and on PostgreSQL, give the same answers, and are measured by one tool on one idle machine.
+
+Done when:
+1. All 18 combinations (3 engines, 3 sites, 2 databases) build and run at full size inside 4 cores, 15 GB of RAM and about 53 GB of disk, the cloud machine. None is recorded as "not built".
+2. Every answer asked is the same on the three engines, and samples agree with `tests/oracle.py`. A wrong answer voids the figure.
+3. One table per site and database gives, for each engine: check, what can X see, who can see Y, add one tuple, remove one tuple, each with its time and its own peak memory. Beside it: CPU, throughput, disk, build time and open time.
+4. A lookup is compared with the target of 0.5 s (DEC-42). Missing it does not hold the task open: after a fair attempt the measured figure stands (owner, 2026-12-26). The other actions have no bar but the machine.
+
+Not in the goal: tuning past what makes full size work, the release (TK-344), a wider Lean proof.
+
+## Depends on
+
+The plan, with files, checks and what may run side by side: docs/tk334-breakdown-2026-12-26.md. State lives on each row.
+
+| row | task | what |
+|---|---|---|
+| F1 | TK-357 | rollback fix |
+| F2 | TK-349 | glue in blocks |
+| S1 | TK-359 | Set engine: the first write stops building a graph of the whole store |
+| R1 | TK-360 | Roaring engine: a lookup reads its parent rows as one union |
+| S2 | TK-361 | Set engine: an in-memory view by object, kept up to date by every write |
+| S3 | TK-358 | set engine: "what can X see" |
+| H1 | TK-362 | The oracle checks full-size benchmark records |
+| H2 | TK-363 | Full-scale benchmark: the team site, better samples, a runner that resumes |
+| G1 | TK-364 | Compressed graph index: new tables, packing, reads and apply, not wired in |
+| G2 | TK-365 | Graph index: one function that reads all stored pairs |
+| G3 | TK-366 | Graph index: every pair statement of a write goes through one module |
+| G4 | TK-367 | Compressed graph index: the builder writes the new tables |
+| G6 | TK-368 | Compressed graph index: what a write reads, with counts |
+| G5 | TK-369 | Compressed graph index: checks and lookups read the new tables |
+| G7 | TK-370 | Compressed graph index: a write sends its changes to the new tables |
+| G8 | TK-371 | Compressed graph index: the self-checks see the new tables |
+| G9 | TK-372 | Compressed graph index: cut over, the old pair table goes |
+| G10 | TK-373 | Compressed graph index: old databases refused, the rebuild run for real, docs |
+| M1 | TK-374 | Full-scale rehearsal: set and roaring engines |
+| M2 | TK-375 | Full-scale rehearsal: graph index with wide writes |
+| M3 | TK-376 | Full-scale final run: all cells at one commit |
+| F3 | this row | peak memory per action, a line for one tuple |
+
+Parents: TK-350 holds G1 to G10. TK-325 (team site) is delivered through H1 and H2. TK-332 (roaring engine) owes nothing before the run but R1. TK-356 (group subjects) is needed only if a group may be the X in "what can X see": asked of the owner 2026-12-26.
+
 ## Log
 
 - 2026-12-23a (claude-code/cloud): READ 2026-12-24 (independent check of the redesign note): in the generated Confluence world 59% of pages (70% at f=1.0, 420,534 of 600,800) are visible to nobody, because restriction lists along a path do not intersect; the 50% restricted share is a guess. So the predicted 0.16 to 0.24 s for a typical person may be too low for a real site. Run the full-size Confluence benchmark ALSO with a low restricted share (5% and 20%) where most pages are visible, and say which profile each number belongs to. Also required: statements and time of one check.
@@ -32,3 +75,7 @@ Owner (DEC-43 amendment 2026-12-13): "building and benchmarking that should be o
 - 2026-12-23a (claude-code/cloud): Next action: run benchmarks/full_scale.py on an idle machine once blocks and the compressed tables are in: three engines, Jira and Confluence at full size, SQLite and PostgreSQL. The set engine lookups (5 to 9 minutes at full size) have to be repaired first.
 - 2026-12-26a (claude-code/cloud): 5847319: TK-334: a full-scale benchmark that compares all three engines alike
 - 2026-12-26a (claude-code/cloud): 0b9943f: TK-334: the full-scale benchmark says which checks were asked, that repeats were cut, and stops when it cannot watch the WAL's disk
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "Btw aside from what can this person see I also want the numbers for who can see this page/task / And time to add and remove a tuple, and max mem needed for each action (check lookup reverse lookup add remove) / Is there a task for getting all this working and benchmarked? Add this to that". SCOPE from it: this row is the umbrella for the three engines working and measured at full size. REQUIRED in the final table, per engine, site and database: check, what can X see, who can see Y, add one tuple, remove one tuple; each with its time AND its own peak memory. State of benchmarks/full_scale.py (READ 2026-12-26): it times check, what can X see, who can see Y, and inserts and deletes by kind (one new issue is several tuples; one person joining a small group is one tuple). MISSING: peak memory per action (today one peak for all reads together and one for all writes), and a line that says add one tuple / remove one tuple. Being built.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I guess 334 is some kind of epic that lists a bunch of other tasks they need to be done? Make it explicitly list all the things it depends on , and put 334 at now / And lmk what the goal of 334 is so I can check we are pointed at the right thing and it is broken down enough to ultracode" (two contractions written out). Done: NOW (TK-344 to NEXT), sections Goal and Depends on. The goal wording is the agent reading, PROVISIONAL until the owner has checked it.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I'm not sure what realistic limits are for something like this but I guess it should be able to run in this cloud env or on my laptop? [...] Set engine lookups from 5 mins to 0.5s might be a little too ambitious so give it a fair shot but if we can't then we can't and we'll take whatever numbers come out of it. / Okay to add the realistic jira or confluence, but isn't this dataset a real one?" READING (agent, PROVISIONAL): the limit is the machine, 4 cores, 15 GB RAM and about 53 GB of free disk (cloud, RUN 2026-12-26). Every cell has to finish inside it. 0.5 s per lookup stays the target, not a condition of done. Third site added: the team-shaped Jira tenant (TK-325: 240,397 issues, 1,000 people). Realistic Confluence is the share of restricted pages, 5% beside 50%, already planned. All sites are generated (benchmarks/atlassian_scale_gen.py), none is an export. benchmarks/full_scale.py knows no team site yet: owed.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim, answering the four questions of docs/tk334-breakdown-2026-12-26.md section 6: "1 sure okay but ideally change the table name so we don't nuke the old tuple store by accident and can still roll back, primarily so we don't rule out backtesting for now so we know the new db schema works the same / 2 wait why's it different? I guess the roaring engine doesn't support this out of the box? But graph and set do right? / 3 you're in a Claude cloud env so I don't think anyone should be bothering you in here / 4 yes push at any time and as often as you want to your branch". READING (agent, PROVISIONAL): (1) a breaking version is allowed; the compressed form gets new names for EVERY index table it rebuilds, nodes, residues, outbox and cursor included, and no code drops or writes an old one. (2) all three engines take a group as the subject; it is the graph index that fails about 100 parents deep and is slow, so TK-356 STAYS on the list, because the engines must answer alike. (3) the final run is here. (4) standing leave to push claude/festive-lovelace-90qtk0.

@@ -5,7 +5,7 @@ title: 'Graph index: a smaller closure, by slimmer rows or our own columnar bloc
 brief: 'Size of the closure: slim rows and own compressed blocks, prototyped and measured, then a decision'
 pri: NEXT
 state: open
-deps: []
+deps: [TK-364, TK-365, TK-366, TK-367, TK-369, TK-368, TK-370, TK-371, TK-372, TK-373]
 source: session 2026-12-23a
 created: 2026-12-24
 moved: 2026-12-23a

@@ -1,0 +1,35 @@
+---
+type: Task
+id: TK-376
+title: 'Full-scale final run: all cells at one commit'
+brief: Row M3 of docs/tk334-breakdown-2026-12-26.md
+pri: LATER
+state: open
+deps: [TK-374, TK-375, TK-373, TK-357, TK-349, TK-356]
+source: session 2026-12-26a
+created: 2026-12-26
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+The final run, all cells at one commit; the tables; the verdict; this doc frozen.
+
+Row M3 of docs/tk334-breakdown-2026-12-26.md (size M, about 30 machine hours (REASONED)).
+
+## Files
+`benchmarks/results/`, `docs/tk334-full-scale-benchmark-2026-12-25.md`
+
+## Acceptance
+every cell has a column, none "not built", no WRONG, the oracle agrees, no figure marked as taken on a busy machine
+
+## Traps
+- See section 3 of the breakdown for what must not run beside it. Built by one agent, checked by another.
+
+## Read first
+- docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): Owner asked 2026-12-26: "Do you really need 30 hours". Answer: no. REASONED from S/breakdown/run.md: a set-engine or graph cell opens the in-memory set engine in about 20 separate processes at about 2.5 min each, about 50 min per cell of pure reloading; over 12 such cells that is about 10 of the 30 hours. To do before the final run: share one load between the actions (a fork after the load, or several actions per process) where the figures stay true, and cut idle waits and measuring windows to what the spread needs. The independent check of the memory stage was asked whether a shared load spoils the peak figures. Aim, not measured: 10 to 15 hours for all cells.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I think we don't need tiny error bars on a few minutes per task, running it once or twice is enough to confirm it's slower than a second or two / Once the data is loaded into one engine you can probably just read the tuples from there? But yes data loading shouldn't be a large part of it, and anyway if it's generated isn't that fast and deterministic maybe given a seed". (The slash marks a paragraph break.)
+  Rule from it: an action that takes over about 2 seconds is run once or twice, and the report prints how many runs; repeats and percentiles are for fast actions only. The store is generated and loaded once per site and database, and one in-memory load serves all actions of a cell.
