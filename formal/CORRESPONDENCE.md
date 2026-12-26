@@ -1486,7 +1486,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   flow graph built by `::SetEngine._ensure_flow_graph` / `::SetEngine._flow_add_edge` /
   `::SetEngine._flow_remove_edge` / `::SetEngine._flow_pair` / `::SetEngine._shape_node_ref`. Since
   `TK-359` (2026-12-26) that graph holds, and the question walks, only edges that can lie on a
-  loop (`src/zanzibar/setengine/engine.py::_loop_shapes`, `::SetEngine._loop_edges`): the
+  loop (`src/zanzibar/setengine/engine.py::_loop_shapes`, `::SetEngine._loop_edges`, and
+  `::SetEngine._stored_edges` for the edges of a stored tuple): the
   shapes `(type, predicate)` of the two ends lie on a cycle of the shape graph the declared
   restrictions and rewrite rules give, and wildcard bridges stay within one shape. Admission is
   meant to be unchanged; it is netted by `tests/test_tk359_loop_flow_graph.py` against the

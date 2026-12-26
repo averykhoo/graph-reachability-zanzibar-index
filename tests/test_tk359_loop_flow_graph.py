@@ -21,6 +21,14 @@ shape index that the ``w_all`` bridges walk.
 #   cut on add and not on remove: red, "the cut graph is not the whole graph filtered"
 #   bare subjects skipped by the lazy build: red, the same words
 #   no cut in ``_loop_edges``: red, test_the_first_write_reads_the_loop_capable_tuples_only
+# The undeclared-tuple tests, each alone (``-k undeclared``, control ``4 passed``):
+#   no family filter in ``_stored_edges``: ``3 failed, 1 passed``, "AdmissionRejected: tuple
+#     folder:f#viewer member group:g matches no declared type restriction for group#member"
+#   the lazy build asking the RuleSet of every family it reads: ``2 failed, 2 passed``, the
+#     same words
+#   ``_apply_add`` (the undo) past ``_stored_edges``: ``2 failed, 2 passed``,
+#     "SetEngineStateLost: the set engine of store 'narrowed2' has no usable in-memory state"
+#   ``_apply_remove`` past ``_stored_edges``: ``2 failed, 2 passed``, the first words
 from __future__ import annotations
 
 import itertools
@@ -51,6 +59,9 @@ class WholeGraph(SetEngine):
 
     def _loop_edges(self, pairs):
         return [self._flow_pair(u, v) for u, v in pairs if u != v]
+
+    def _stored_edges(self, *raw, pairs=None):
+        return self._loop_edges(self._derived_pairs(*raw) if pairs is None else pairs)
 
     def _ensure_flow_graph(self):
         if self._flow_built:
@@ -332,6 +343,59 @@ def test_a_loop_the_cut_must_still_see(db, owc, writes, graph):
         db.commit()
         pair.rebuild()                              # the lazy build reads the stored tuples
         assert _is_cycle(pair.write('add', writes[-1]))
+    db.rollback()
+
+
+# TREE with one restriction dropped from group#member; the tuple is one only TREE admits
+NARROWED = [
+    ('[user, group#member, folder#viewer]', '[user, group#member]',
+     ('viewer', 'folder', 'f', 'member', 'group', 'g')),
+    ('[user, group#member, folder#viewer]', '[group#member, folder#viewer]',
+     ('...', 'user', 'u', 'member', 'group', 'g')),
+]
+NEST = ('member', 'group', 'a', 'member', 'group', 'b')
+NEST_BACK = ('member', 'group', 'b', 'member', 'group', 'a')
+
+
+def _reopened(db, kept, narrowed, undeclared) -> SetEngine:
+    """A store written under ``TREE`` holding ``undeclared``, opened under the narrowed text."""
+    store = f'narrowed{next(_numbers)}'
+    assert SetEngine(db, store, TREE).add_tuple(*undeclared) is True
+    db.commit()
+    return SetEngine(db, store, TREE.replace(kept, narrowed))
+
+
+@pytest.mark.parametrize('kept, narrowed, undeclared', NARROWED, ids=['userset', 'bare'])
+def test_an_undeclared_stored_tuple_stops_no_write(db, kept, narrowed, undeclared):
+    """Its object shape is loop-capable, so the lazy build walks past it: it must not ask the
+    RuleSet, which refuses the tuple."""
+    se = _reopened(db, kept, narrowed, undeclared)
+    assert se.add_tuple('...', 'folder', 'x', 'parent', 'folder', 'y') is True
+    assert se.add_tuple(*NEST) is True
+    assert se._flow_built
+    with pytest.raises(AdmissionRejected, match='would create a cycle'):
+        se.add_tuple(*NEST_BACK)
+    db.rollback()
+
+
+@pytest.mark.parametrize('kept, narrowed, undeclared', NARROWED, ids=['userset', 'bare'])
+def test_removing_an_undeclared_tuple_once_the_graph_is_built(db, kept, narrowed, undeclared):
+    se = _reopened(db, kept, narrowed, undeclared)
+    assert se.add_tuple(*NEST) is True
+    db.commit()
+    assert se._flow_built
+    before = _built(se)
+
+    assert se.remove_tuple(*undeclared) is None
+    assert not se._tuple_present(*undeclared) and _built(se) == before
+    db.rollback()                                   # the undo adds it back
+    assert se._tuple_present(*undeclared) and _built(se) == before
+
+    assert se.remove_tuple(*undeclared) is None
+    db.commit()
+    assert not se._tuple_present(*undeclared) and _built(se) == before
+    with pytest.raises(AdmissionRejected, match='would create a cycle'):
+        se.add_tuple(*NEST_BACK)
     db.rollback()
 
 

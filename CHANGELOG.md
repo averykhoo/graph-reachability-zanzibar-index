@@ -14,8 +14,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
   own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
   One difference: a stored tuple that the current schema does not admit (possible only when a
-  standalone `SetEngine` is opened under a changed schema) is no longer reported by the first
-  write of an unrelated tuple.
+  store is reopened under a changed schema, by a standalone `SetEngine` or by a `TupleSource`
+  opened by hand) is no longer reported by any write. The cycle check ignores it, and
+  `remove_tuple` removes it.
 
 ## [0.1.4] - 2026-12-23
 

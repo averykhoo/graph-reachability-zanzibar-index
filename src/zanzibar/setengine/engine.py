@@ -1269,9 +1269,8 @@ class SetEngine:
         # incrementally (``pairs`` is passed in by ``add_tuple``, already computed
         # for ``_validate``'s cycle check).
         if self._flow_built:
-            if pairs is None:
-                pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
-            for edge in self._loop_edges(pairs):
+            for edge in self._stored_edges(s_pred, s_type, s_name, relation, o_type, o_name,
+                                           pairs=pairs):
                 self._flow_add_edge(*edge)
         self._changing = replaying
 
@@ -1297,8 +1296,7 @@ class SetEngine:
         # first on a never-read (unbuilt) graph must not decrement it (the eventual
         # lazy build reads the post-remove state -- node_sets is pruned above).
         if self._flow_built:
-            for edge in self._loop_edges(self._derived_pairs(
-                    s_pred, s_type, s_name, relation, o_type, o_name)):
+            for edge in self._stored_edges(s_pred, s_type, s_name, relation, o_type, o_name):
                 self._flow_remove_edge(*edge)
         # Release the reverse-dependency candidate references (mirrors _apply_add).
         for dep in self._object_deps.get((o_type, relation), ()):
@@ -1349,6 +1347,18 @@ class SetEngine:
         return [self._flow_pair(u, v) for u, v in pairs
                 if u != v and ((u[0], u[2]), (v[0], v[2])) in steps]
 
+    def _stored_edges(self, s_pred, s_type, s_name, relation, o_type, o_name, *,
+                      pairs=None) -> list[tuple[FlowKey, FlowKey]]:
+        """The flow edges one stored tuple is counted under, the same list for the build, the
+        add and the remove. A family with no loop edge gives none and is not asked of the
+        RuleSet, which refuses a tuple the current schema does not admit (TK-359)."""
+        family = (o_type, relation, s_type, s_pred, s_name == '*')
+        if family not in self._loop_families.get((o_type, relation), ()):
+            return []
+        if pairs is None:
+            pairs = self._derived_pairs(s_pred, s_type, s_name, relation, o_type, o_name)
+        return self._loop_edges(pairs)
+
     def _ensure_flow_graph(self) -> None:
         """N10: build the write-time cycle-detection flow graph lazily, exactly once,
         on the first flow-graph touch (a ``_would_cycle`` / ``_flow_reaches`` read, or
@@ -1364,7 +1374,7 @@ class SetEngine:
         holds EXACTLY the stored septuples (it is populated only by real ``_apply_add``s,
         never by the §6.4 reverse-dependency candidate interning; the same completeness
         ``_tuple_present`` relies on to answer without a SELECT), so no DB read is
-        needed. Iterating it and re-running ``_derived_pairs`` over those memberships
+        needed. Iterating it and re-running ``_stored_edges`` over those memberships
         reproduces the identical edge multiset the old per-row replay built (
         ``_flow_add_edge`` is count-based and order-independent). ``_flow_built`` is set
         BEFORE populating so the ``_flow_add_edge`` calls below re-enter as no-ops.
@@ -1390,10 +1400,8 @@ class SetEngine:
                 for subject_id in chain(ns.entities if bare else (),
                                         ns.usersets if userset else ()):
                     s_type, s_name, s_pred = self.interner.key(subject_id)
-                    if (o_type, relation, s_type, s_pred, s_name == '*') not in families:
-                        continue
-                    for edge in self._loop_edges(self._derived_pairs(
-                            s_pred, s_type, s_name, relation, o_type, o_name)):
+                    for edge in self._stored_edges(s_pred, s_type, s_name, relation,
+                                                   o_type, o_name):
                         self._flow_add_edge(*edge)
         self._changing = changing
 
