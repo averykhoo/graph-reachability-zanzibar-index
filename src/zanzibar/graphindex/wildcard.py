@@ -15,6 +15,7 @@ restores consistency.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -31,10 +32,11 @@ from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from .overlay import Overlay, opened
 from zanzibar._autoflush import own_autoflush
+from zanzibar._interrupt import poison_unless_owned
 from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, require_id_source,
                                     resolve_lookup)
 from zanzibar.schema.tuplestr import shape_filter
-from zanzibar.schema import (AdmissionRejected, SchemaInfo,
+from zanzibar.schema import (AdmissionRejected, IndexResourceLimit, SchemaInfo,
                                norm_pred as _norm_pred,
                                validate_node_identifiers,
                                validate_write_identifiers)
@@ -96,6 +98,20 @@ class _Kept(dict):
         if len(self) >= ROWS_KEPT:
             self.clear()
         super().__setitem__(key, value)
+
+
+def _refused_on_size(write):
+    """One tuple can be several of these calls (``RuleSet.apply``). When one is refused on
+    size, the edges of the earlier ones are staged, so the commit refuses until a rollback
+    (TK-357)."""
+    @functools.wraps(write)
+    def wrapper(self, *args):
+        try:
+            return write(self, *args)
+        except IndexResourceLimit:
+            poison_unless_owned(self.idx.session, 'WildcardIndex.add_tuple')
+            raise
+    return wrapper
 
 
 class WildcardIndex:
@@ -637,6 +653,7 @@ class WildcardIndex:
         validate_write_identifiers(subject_predicate, s_type, s_name, relation, o_type, o_name)
         self._add_tuple_trusted(subject_predicate, s_type, s_name, relation, o_type, o_name)
 
+    @_refused_on_size
     def _add_tuple_trusted(self, subject_predicate: str | EllipsisType, s_type: str,
                            s_name: str, relation: str, o_type: str, o_name: str) -> None:
         """``add_tuple`` minus the ``validate_write_identifiers`` charset check (perf N9).

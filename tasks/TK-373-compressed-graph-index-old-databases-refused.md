@@ -29,3 +29,5 @@ a database made by published 0.1.4, rebuilt, equals a fresh one, both databases.
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26: new table names, the old tables stay untouched, so that one can roll back and compare old and new on the same tuples (full words on TK-334). For this row: no statement drops or empties an old table, and the docs say how to remove them by hand once satisfied. An old database without the new tables built is refused, never answered from empty ones.
