@@ -722,6 +722,7 @@ UNDECORATED = {
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply clear'},
+    'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '

@@ -16,8 +16,9 @@ from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import install_paranoia, snapshot_rows
-from zanzibar.graphindex.models import Edge, Node, Residue
+from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 
@@ -89,8 +90,7 @@ class World:
         edges = Counter(
             (name[e.subject_id], name[e.object_id], e.direct_edge_count,
              e.indirect_edge_count, e.derived)
-            for e in self.session.exec(
-                select(Edge).where(Edge.store_id == self.store_id)).all())
+            for e in iter_pairs(self.session, self.store_id))
         residues = {
             name[r.object_node_id]: (r.stars, frozenset(name.get(i) for i in json.loads(r.neg)),
                                      frozenset(name.get(i) for i in json.loads(r.upos)))
