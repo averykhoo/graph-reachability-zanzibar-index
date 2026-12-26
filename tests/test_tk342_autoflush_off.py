@@ -679,7 +679,8 @@ LOAD = 'plain SQL under bulk_build, which is decorated and has sent what was pen
 OWN = 'opens a session of its own, with autoflush on'
 #: Every method of it runs inside a write call: ``write_call`` flushes what is pending first, and
 #: the rows it changes are never pending on the session (they are Core statements).
-INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay'}
+INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay',          # and what it alone holds and calls
+                       'graphindex.pairstore.RowPairs'}
 #: Its own rows are Core statements, so never pending. It does not flush the
 #: caller's pending NODES either (``Session.connection`` never does), and ``apply`` can raise half
 #: way. The task that first calls it (TK-368 on) calls it under a decorated method, after a flush.
@@ -725,6 +726,10 @@ UNDECORATED = {
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '
                  'clear_orphans',
         'rebuild_index, which is decorated and refuses a session with pending rows': 'clear'},
+    'graphindex.pairfacts.SetPairs': {
+        MEMORY: '__init__',
+        UNWIRED: 'into out_of direct_into block paths_into paths_out_of direct_touching sizes '
+                 'direct_sums_out direct_counts_into largest_paths reached'},
     'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',

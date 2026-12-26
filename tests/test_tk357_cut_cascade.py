@@ -518,7 +518,7 @@ CUT_CALLS['run_cascade after a reconcile'] = CUT_CALLS['run_cascade']
 
 #: where the cuts land. Rows are changed through ``blocks.py`` and ``overlay.py`` too
 CUT_FILES = {'processor': PROCESSOR, 'blocks': ('/graphindex/blocks.py',),
-             'overlay': ('/graphindex/overlay.py',)}
+             'overlay': ('/graphindex/overlay.py', '/graphindex/pairstore.py')}
 #: (the call that is cut, the files it is cut in, a new processor runs the next cascade)
 CUTS = [(call, 'processor', False) for call in CUT_CALLS] + [
     ('run_cascade', files, new) for files in CUT_FILES for new in (False, True)
