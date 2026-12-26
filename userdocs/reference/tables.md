@@ -1,7 +1,7 @@
 # Database tables
 
-The library stores everything in sixteen tables, all named `zanzibar_*`, with every explicit
-index named `ix_zanzibar_*`. Twelve of them belong to every {py:class}`~zanzibar.Store`. The other
+The library stores everything in twenty tables, all named `zanzibar_*`, with every explicit
+index named `ix_zanzibar_*`. Sixteen of them belong to every {py:class}`~zanzibar.Store`. The other
 four exist only if you import the [bitmap store](../how-to/bitmap-store.md). Many stores share one set of tables: each row carries its store
 id.
 
@@ -14,7 +14,7 @@ are imported. `import zanzibar` on its own imports no models; touching
 another subpackage registers only some: after `import zanzibar.setengine` alone,
 `SQLModel.metadata` holds only `zanzibar_relation_tuple`, so `create_all` would create one
 table and the first {py:class}`~zanzibar.Store` would raise
-{py:exc}`zanzibar.TablesNotCreated` naming the other eleven.
+{py:exc}`zanzibar.TablesNotCreated` naming the other fifteen.
 
 ```python
 from pathlib import Path
@@ -25,7 +25,7 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_reach_family', 'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_where', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
 ```
 
 The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
@@ -40,6 +40,12 @@ print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")
 **Version 0.1.4 added six tables**: `zanzibar_index_entity`, `zanzibar_index_generation` and these
 four. A database from an older version needs `create_all` once after you upgrade. It creates only
 the missing tables and leaves the others as they are.
+
+The four `zanzibar_reach_*` tables are newer. They will hold the graph index's reachability in a
+compressed form, and nothing reads or writes them yet: they stay empty, and a database without
+them works as before. `create_all` adds them. The partial index `ix_zanzibar_residue_star`
+belongs to the same work and is not used yet either; `create_all` makes it only together with
+`zanzibar_residue`, so a database that already has that table does not get it.
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the
@@ -59,6 +65,10 @@ migrations.
 | `zanzibar_store` | one row per graph index store id | per store |
 | `zanzibar_node` | the graph index's nodes: an entity, a userset or a relation on an object | with the index |
 | `zanzibar_edge` | the graph index's precomputed reachability, with reference counts | with the index |
+| `zanzibar_reach_out` | not used yet: for a subject and a run of 4,096 node ids, the set of nodes it reaches | empty |
+| `zanzibar_reach_in` | not used yet: for an object and a run of 65,536 node ids, the set of nodes that reach it, with reference counts | empty |
+| `zanzibar_reach_family` | not used yet: which node ids of a run belong to one type and relation | empty |
+| `zanzibar_reach_where` | not used yet: in which runs a subject reaches a node of one type and relation | empty |
 | `zanzibar_residue` | the graph index's wildcard and exclusion state for relations that use `and` / `but not` | with the index |
 | `zanzibar_residue_ref` | a reverse lookup for `zanzibar_residue` | with the index |
 | `zanzibar_index_entity` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
@@ -88,7 +98,8 @@ exported for reading; the library's write path is {py:class}`zanzibar.Store`.
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
 close every `Store` and `BitmapStore` instance on that store id, then delete its rows from all the
-tables you have in one transaction. Most tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
+tables you have in one transaction. (The `zanzibar_reach_*` tables are not listed below: they hold
+nothing yet.) Most tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
 and `zanzibar_index_cursor` in `index_store_id`. Delete the graph index's rows before
 `zanzibar_store`, which they reference. The SQL is yours to write and run; for example:
 

@@ -1,8 +1,8 @@
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index
+from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index, LargeBinary, text
 from sqlalchemy.orm import RelationshipProperty
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
@@ -139,7 +139,8 @@ class Residue(SQLModel, table=True):
     ``object_node_id`` is the derived relation's public object node, whose identity
     already encodes the relation; ``relation`` is denormalized (unindexed) purely for
     debuggability/inspection -- no query filters on it (residue scans go by
-    ``store_id`` or ``object_node_id``). ``stars``/``neg`` are JSON (list of [type, predicate]
+    ``store_id`` or ``object_node_id``); only the partial index on starred residues
+    holds it. ``stars``/``neg`` are JSON (list of [type, predicate]
     shapes / list of concrete subject node ids) -- layout adaptable;
     cursor-free, one row per object. Empty residues are deleted, never stored.
     """
@@ -148,12 +149,16 @@ class Residue(SQLModel, table=True):
     __tablename__ = "zanzibar_residue"
     __table_args__ = (
         UniqueConstraint('store_id', 'object_node_id', name='zanzibar_residue_unique'),
+        # The residues with a star, for lookups on the pair sets (TK-364). ``create_all`` adds
+        # it only together with the table: it never alters a table that is there.
+        Index('ix_zanzibar_residue_star', 'store_id', 'relation', 'object_node_id',
+              sqlite_where=text("stars <> '[]'"), postgresql_where=text("stars <> '[]'")),
     )
 
     id: int | None = Field(default=None, primary_key=True)
     store_id: str = Field(index=True)
     object_node_id: int = Field(foreign_key="zanzibar_node.id", index=True)
-    relation: str  # unindexed: denormalized for inspection only (N5 audit 2026-07-14)
+    relation: str  # denormalized; indexed only for residues with a star (TK-364)
     stars: str = Field(default='[]')     # JSON: [[type, predicate], ...]
     neg: str = Field(default='[]')       # JSON: [subject_node_id, ...]
     # userset-shaped subjects whose membership is TRUE (blind-audit P4): a derived
@@ -246,6 +251,66 @@ class IndexGeneration(SQLModel, table=True):
 
     store_id: str = Field(primary_key=True)
     generation: int = Field(sa_column=Column(BigInteger, nullable=False))
+
+
+# The graph index's pairs as compressed sets (TK-364, docs/tk350-full-size-plan-2026-12-25.md
+# sections 3 and 4). Only ``pairsets.py`` reads or writes these four tables, and nothing wires
+# it into the index yet. No foreign keys; a row that would hold nothing is deleted.
+# Their names are new (no released version has them), so the tables of an older form are left
+# as they are beside them: it can be rolled back to and compared on the same tuples.
+
+#: The start of every pair-set table name.
+PAIR_TABLE_PREFIX = "zanzibar_reach_"
+
+def _wide_key() -> Any:
+    return Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+
+
+class ReachOut(SQLModel, table=True):
+    """``zanzibar_reach_out``: the objects one subject reaches among one chunk of object ids."""
+    __tablename__ = PAIR_TABLE_PREFIX + "out"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    subject_id: int = _wide_key()
+    chunk: int = _wide_key()
+    body: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+class ReachIn(SQLModel, table=True):
+    """``zanzibar_reach_in``: the subjects of one chunk of subject ids that reach one object,
+    with their direct and path counts. The only home of the counts."""
+    __tablename__ = PAIR_TABLE_PREFIX + "in"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    object_id: int = _wide_key()
+    chunk: int = _wide_key()
+    body: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+class ReachFamily(SQLModel, table=True):
+    """``zanzibar_reach_family``: which ids of a chunk are concrete nodes of one
+    ``(type, predicate)``."""
+    __tablename__ = PAIR_TABLE_PREFIX + "family"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    store_id: str = Field(primary_key=True)
+    chunk: int = _wide_key()
+    type: str = Field(primary_key=True)
+    predicate: str = Field(primary_key=True)
+    body: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+class ReachWhere(SQLModel, table=True):
+    """``zanzibar_reach_where``: one bit for each chunk of a block in which the subject reaches
+    a concrete node of ``(type, predicate)``."""
+    __tablename__ = PAIR_TABLE_PREFIX + "where"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    subject_id: int = _wide_key()
+    type: str = Field(primary_key=True)
+    predicate: str = Field(primary_key=True)
+    block: int = _wide_key()
+    chunks: int = Field(sa_column=Column(BigInteger, nullable=False))
 
 
 #: ``DeltaOutbox.action`` of the one row that stands for a whole build of the closure. It

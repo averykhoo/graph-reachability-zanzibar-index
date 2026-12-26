@@ -11,6 +11,8 @@ from typing import Any, NoReturn, Protocol, cast
 from sqlalchemy import (ARRAY, ColumnElement, CursorResult, Engine, FromClause, Row, Table, any_,
                         bindparam, cast as cast_to, column, delete, event, func, insert,
                         literal_column, select as sa_select, true, tuple_, update)
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
@@ -193,6 +195,70 @@ def delete_rows(session: Session, table: Table, ids: Sequence[int]) -> None:
         return
     session.connection().execute(delete(table).where(
         table.c.id == any_(cast_to(list(ids), ARRAY(table.c.id.type)))))
+
+
+def rows_by_key(session: Session, columns: Sequence[Any], key: Sequence[ColumnElement],
+                keys: Sequence[tuple]) -> list[Row]:
+    """``columns`` of every row whose ``key`` columns, all of one table, hold one of
+    ``keys``. ``keys`` are distinct, so a row comes out once; each is found by its whole key."""
+    if not keys:
+        return []
+    conn = session.connection()
+    if not is_sqlite(session):
+        query = sa_select(*columns)
+        # One index probe for each key, as in ``rows_by_id``.
+        given = _arrays(key, keys)
+        one = query.where(*(c == given.c[f'c{i}'] for i, c in enumerate(key))).offset(0).lateral(
+            'found')
+        return list(conn.execute(sa_select(one).select_from(given.join(one, true()))))
+    # One single-key select for each key, not a row-value ``IN``: with statistics SQLite
+    # searches that by a prefix of the key and reads every row under it (TK-350).
+    probe = (f"select {', '.join(c.name for c in columns)} from {columns[0].table.name} "
+             f"where {' and '.join(c.name + ' = ?' for c in key)}")
+    out: list[Row] = []
+    size = IDS_PER_STATEMENT // len(key)                # also under the 500 of a compound
+    for i in range(0, len(keys), size):
+        part = keys[i:i + size]
+        out += conn.exec_driver_sql(' union all '.join([probe] * len(part)),
+                                    tuple(v for k in part for v in k))
+    return out
+
+
+def upsert_rows(session: Session, table: Table, names: Sequence[str], key: Sequence[str],
+                rows: Sequence[tuple]) -> None:
+    """Insert ``rows``, the values of the columns ``names``; a row whose ``key`` columns are
+    there already takes the other values instead. No two of ``rows`` share a key."""
+    if not rows:
+        return
+    sqlite = is_sqlite(session)
+    stmt: Any = (sqlite_insert if sqlite else postgresql_insert)(table)
+    if not sqlite:
+        given = _arrays([table.c[n] for n in names], rows)
+        stmt = stmt.from_select(list(names),
+                                sa_select(*(given.c[f'c{i}'] for i in range(len(names)))))
+    stmt = stmt.on_conflict_do_update(
+        index_elements=list(key), set_={n: stmt.excluded[n] for n in names if n not in key})
+    if sqlite:
+        session.connection().execute(stmt, [dict(zip(names, r, strict=True)) for r in rows])
+    else:
+        session.connection().execute(stmt)
+
+
+def delete_by_key(session: Session, table: Table, key: Sequence[str],
+                  keys: Sequence[tuple]) -> None:
+    """Delete the rows whose ``key`` columns hold one of ``keys``."""
+    if not keys:
+        return
+    if is_sqlite(session):
+        names = [f'k{i}' for i in range(len(key))]
+        session.connection().execute(
+            delete(table).where(*(table.c[c] == bindparam(n)
+                                  for c, n in zip(key, names, strict=True))),
+            [dict(zip(names, k, strict=True)) for k in keys])
+        return
+    given = _arrays([table.c[c] for c in key], keys)
+    session.connection().execute(delete(table).where(
+        *(table.c[c] == given.c[f'c{i}'] for i, c in enumerate(key))))
 
 
 def reached_names(session: Session, store_id: str, sources: Sequence[int], object_type: str,
