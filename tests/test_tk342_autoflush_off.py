@@ -680,6 +680,10 @@ OWN = 'opens a session of its own, with autoflush on'
 #: Every method of it runs inside a write call: ``write_call`` flushes what is pending first, and
 #: the rows it changes are never pending on the session (they are Core statements).
 INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay'}
+#: Its own rows are Core statements, so never pending. It does not flush the
+#: caller's pending NODES either (``Session.connection`` never does), and ``apply`` can raise half
+#: way. The task that first calls it (TK-368 on) calls it under a decorated method, after a flush.
+UNWIRED = 'nothing in the library calls it yet; its rows are Core statements, never pending'
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
     '_interrupt': {
@@ -694,7 +698,7 @@ UNDECORATED = {
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
         LOAD: 'reserve_node_ids load_rows',
         STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
-                   'delete_rows',
+                   'delete_rows rows_by_key upsert_rows delete_by_key',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
@@ -715,6 +719,10 @@ UNDECORATED = {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
+    'graphindex.pairsets.PairSets': {
+        MEMORY: '__init__',
+        UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply clear'},
+    'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '

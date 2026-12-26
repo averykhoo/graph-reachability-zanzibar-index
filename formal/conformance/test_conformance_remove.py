@@ -655,12 +655,12 @@ def _derived_edge_flags(session, store_id):
     2026-09-20 to redden under the bulk-backfill control in the test docstring
     below (12 of 130 cells) while staying green on the clean tree (0 of 130).
     """
-    from zanzibar.graphindex.models import Edge, Node
+    from zanzibar.graphindex.models import Node
+    from zanzibar.graphindex.pairstore import iter_pairs
     nodes = session.exec(select(Node).where(Node.store_id == store_id)).all()
     by_id = {n.id: (n.predicate, n.type, n.name, n.wildcard) for n in nodes}
-    edges = session.exec(select(Edge).where(Edge.store_id == store_id)).all()
     return Counter((by_id[e.subject_id], by_id[e.object_id], e.derived)
-                   for e in edges)
+                   for e in iter_pairs(session, store_id))
 
 
 def _flag_diff(driven: Counter, bulk: Counter) -> str:

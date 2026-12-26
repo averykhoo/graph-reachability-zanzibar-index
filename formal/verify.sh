@@ -5,10 +5,10 @@
 #   bash formal/verify.sh                 # all gates, one shot (uncapped / CI)
 #   bash formal/verify.sh lean            # steps 1-4 only  (Lean build + audit)
 #   bash formal/verify.sh conf-tile:1/5   # step 5, tile 1 of 5 of the conformance dir
-#   bash formal/verify.sh tests-tile:1/4  # step 5, tile 1 of 4 of tests/
+#   bash formal/verify.sh tests-tile:1/8  # step 5, tile 1 of 8 of tests/
 #   bash formal/verify.sh pg              # the server-backed tests, on ZANZIBAR_TEST_DSN (TK-343)
-#   bash formal/verify.sh pg-tile:1/4     # tile 1 of 4 of them, on a database of its own (CI)
-#   bash formal/verify.sh pg-merge:4      # the whole-leg check over the 4 tiles' evidence (no DSN)
+#   bash formal/verify.sh pg-tile:1/5     # tile 1 of 5 of them, on a database of its own (CI)
+#   bash formal/verify.sh pg-merge:5      # the whole-leg check over the 5 tiles' evidence (no DSN)
 #   bash formal/verify.sh conf-heavy      # step 5, the one heavy file      (legacy split)
 #   bash formal/verify.sh conf-rest       # step 5, the dir minus that file (legacy split)
 #
@@ -17,7 +17,7 @@
 # work -- same anti-vacuous guards, no coverage gaps -- into cap-fitting pieces an
 # unattended runner can execute in sequence. RECOMMENDED SEQUENCE (2026-07-26):
 #
-#     lean → conf-tile:1/5 … conf-tile:5/5 → tests-tile:1/4 … tests-tile:4/4
+#     lean → conf-tile:1/5 … conf-tile:5/5 → tests-tile:1/8 … tests-tile:8/8
 #
 # The `tests-tile:I/K` phases are new on 2026-07-27 and are the reason the whole
 # gate is now mechanical. `tests/` (728 tests: the 4-way validation matrix, the
@@ -107,7 +107,7 @@ USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|pg-til
        conf-tile:I/K   1 <= I <= K; the K tiles partition formal/conformance/
                        (recommended: conf-tile:1/5 .. conf-tile:5/5; K is free --
                         raise it when a tile approaches the ~600 s command cap)
-       tests-tile:I/K  the same tiling over tests/ (recommended K=4). Until
+       tests-tile:I/K  the same tiling over tests/ (recommended K=8). Until
                        2026-07-27 tests/ was outside the mechanical gate entirely:
                        an agent typed 'pytest tests/' and read the tail, with no
                        count floor, no skipped/xfailed check, and no proof that a
@@ -777,7 +777,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=7278
+MIN_TESTS_ALL=7375
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -831,11 +831,11 @@ MAX_TESTS_XFAILED=0
 # DSN tiles split the four between them, so no tile need ever have gone over it.
 MAX_TESTS_SKIPPED_ON_RDBMS=4
 
-# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 49 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353, TK-357, TK-364):
-#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1819, with the lookup, builder and overlay tests). MIN_TESTS_ALL
+# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 50 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353, TK-357, TK-364, TK-365):
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (1846, with the lookup, builder and overlay tests). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (1513). The rest are SQLite-only skips, sqlite3-driver tests and
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (1517). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
 # RAISED 2026-12-25 (TK-28) by the new tests/test_tk28_streaming_build.py: 158 collected (1492 in
@@ -850,8 +850,10 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   PostgreSQL connection (that file alone, PostgreSQL 16.16).
 # RAISED 2026-12-26 (TK-364) by tests/test_tk364_pairsets.py: 48 collected, 38 of them held a
 #   PostgreSQL connection (that file alone, PostgreSQL 16.16).
-MIN_PG_ALL=1819
-MIN_PG_ON_SERVER=1513
+# RAISED 2026-12-26 (TK-365) by tests/test_tk365_pairstore.py: 27 collected, 4 of them held a
+#   PostgreSQL connection (that file alone, PostgreSQL 16.16).
+MIN_PG_ALL=1846
+MIN_PG_ON_SERVER=1517
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

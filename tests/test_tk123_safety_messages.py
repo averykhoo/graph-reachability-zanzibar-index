@@ -36,7 +36,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 import zanzibar
 from zanzibar.schema import AdmissionRejected, parse_openfga_schema
-from zanzibar.schema.syntax import first_schema_difference
+from zanzibar.schema.syntax import (DeclaredRelations, first_schema_difference,
+                                     no_restriction_reason)
 from zanzibar.schema import parse_schema_ast
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.models import RelationTuple
@@ -382,3 +383,13 @@ def test_missing_create_all_is_named(tmp_path):
             assert not s.in_transaction()
     finally:
         eng.dispose()
+
+
+def test_did_you_mean_comes_from_the_asking_schema():
+    """TK-331: the suggestion is remembered, so one schema's must never answer another's."""
+    def declaring(*names):
+        return DeclaredRelations(frozenset({'doc'}), {'doc': names}, {})
+    for _ in range(2):
+        for name in ('viewer', 'viewed'):
+            assert no_restriction_reason(declaring(name), 'doc', 'viewr') == (
+                f": type 'doc' declares no relation 'viewr'; did you mean {name!r}?")

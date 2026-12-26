@@ -203,7 +203,8 @@ def test_leaf_rows_reach_the_compare_arm():
 
     from formal.conformance.backends import graphindex_drive
     from formal.conformance.extractor import _edge_projection
-    from zanzibar.graphindex.models import Edge, Node
+    from zanzibar.graphindex.models import Node
+    from zanzibar.graphindex.pairstore import iter_pairs
 
     dotted = compared = 0
     filtered: list[str] = []
@@ -217,8 +218,7 @@ def test_leaf_rows_reach_the_compare_arm():
                 for n in session.exec(
                     select(Node).where(Node.store_id == store_id)).all()
             }
-            for e in session.exec(
-                    select(Edge).where(Edge.store_id == store_id)).all():
+            for e in iter_pairs(session, store_id):
                 obj = nodes[e.object_id]
                 if "." not in obj[2] or obj[2] == "...":
                     continue                            # not a leaf-family row
@@ -351,7 +351,8 @@ def test_leaf_rows_are_structurally_untainted():
     from sqlmodel import select
 
     from formal.conformance.backends import graphindex_drive
-    from zanzibar.graphindex.models import Edge, Node
+    from zanzibar.graphindex.models import Node
+    from zanzibar.graphindex.pairstore import iter_pairs
 
     inspected = 0
     flagged_derived: list[str] = []
@@ -367,8 +368,7 @@ def test_leaf_rows_are_structurally_untainted():
                 for n in session.exec(
                     select(Node).where(Node.store_id == store_id)).all()
             }
-            for e in session.exec(
-                    select(Edge).where(Edge.store_id == store_id)).all():
+            for e in iter_pairs(session, store_id):
                 obj = nodes[e.object_id]
                 if "." not in obj[2] or obj[2] == "...":
                     continue                            # not a leaf-family row
@@ -748,7 +748,8 @@ def test_python_nodes_are_all_justified(name):
     2026-07-27 across every corpus then in the fragment: 0 orphans."""
     from sqlmodel import select
     import json as _json
-    from zanzibar.graphindex.models import Edge, Node, Residue
+    from zanzibar.graphindex.models import Node, Residue
+    from zanzibar.graphindex.pairstore import iter_pairs
     from formal.conformance.backends import graphindex_drive
 
     schema_text, tuples, obj_wild = SCHEMAS[name]
@@ -758,8 +759,7 @@ def test_python_nodes_are_all_justified(name):
                  for n in session.exec(
                      select(Node).where(Node.store_id == store_id)).all()}
         justified = set()
-        for e in session.exec(
-                select(Edge).where(Edge.store_id == store_id)).all():
+        for e in iter_pairs(session, store_id):
             justified.add(e.subject_id)
             justified.add(e.object_id)
         for r in session.exec(

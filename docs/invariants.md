@@ -159,3 +159,17 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** only a checksum would catch it, and the database guards its own pages
 - **control:** individual: the decoder refuses every cut or lengthened body tried
 - **from:** TK-364, session 2026-12-26a
+
+## RISK-23: The guard that keeps audits on the one reader does not see getattr(models, "Edge")
+
+- **affects:** audits of the graph index
+- **why not eliminated:** nobody writes it by accident and the plainer forms are caught
+- **control:** individual: test_tk365_pairstore guard test, sabotaged form by form
+- **from:** TK-365, session 2026-12-26a
+
+## RISK-24: A stored tuple the schema no longer admits is left out of the cycle check, so a loop that closes only through it is accepted
+
+- **affects:** SetEngine opened under a changed schema
+- **why not eliminated:** possible only when a store is reopened by hand under a narrower schema; schemas are static in the supported path
+- **control:** individual: CHANGELOG entry and tests/test_tk359_loop_flow_graph.py undeclared cases
+- **from:** TK-359, session 2026-12-26a

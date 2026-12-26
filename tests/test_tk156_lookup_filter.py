@@ -212,12 +212,12 @@ def _set_within(se, flt, res, where):
             assert _match(flt, t, p), f'{where}: {field} {(t, n, p)} outside filter {flt}'
 
 
-def _graph_fwd_covers(widx, res, obj):
+def _graph_fwd_covers(widx, res, obj, ids=None):
     rel, ot, on = obj
     marker = (ot, rel, 'all') in res.markers
     if on == '*':
         return marker
-    nid = _gnode_id(widx, rel, ot, on)
+    nid = _gnode_id(widx, rel, ot, on, ids)
     return (nid is not None and nid in res.node_ids) or (ot, on, rel) in res.implicit_keys \
         or marker
 
@@ -232,12 +232,12 @@ def _set_fwd_covers(se, res, obj):
                 and (ot, on, rel) not in res.implicit_excluded_keys))
 
 
-def _graph_rev_covers(widx, res, subj):
+def _graph_rev_covers(widx, res, subj, ids=None):
     sp, st, sn = subj
     any_ = (st, sp, 'any') in res.markers
     if sn == '*':
         return any_
-    nid = _gnode_id(widx, sp, st, sn)
+    nid = _gnode_id(widx, sp, st, sn, ids)
     return ((nid is not None and nid in res.node_ids) or (st, sn, sp) in res.implicit_keys
             or (any_ and not (nid is not None and nid in res.excluded_node_ids)
                 and (st, sn, sp) not in res.implicit_excluded_keys))
@@ -311,6 +311,7 @@ class _FilterGate(_Gate):
             return memo[q]
 
         self.k += 1
+        ids: dict = {}      # node ids of this state only (``_gnode_id``)
         try:
             if self.graph:
                 w = self.graph.widx
@@ -325,10 +326,10 @@ class _FilterGate(_Gate):
                         self.graph_fwd_marker += bool(res.markers)
                         _graph_within(w, flt, res, where)
                         keep = [o for o in self.objects if _match(flt, o[1], o[0])]
-                        _check_graph_forward(w, self.ast, oc, subject, keep, res)
+                        _check_graph_forward(w, self.ast, oc, subject, keep, res, ids)
                         for o in self.objects:
                             if o not in keep:
-                                assert not _graph_fwd_covers(w, res, o), (
+                                assert not _graph_fwd_covers(w, res, o, ids), (
                                     f'{where}: covers {o}, outside the filter')
                 for obj in self.objects:
                     whole = w.lookup_reverse(*obj)
@@ -340,10 +341,10 @@ class _FilterGate(_Gate):
                         self.graph_rev_excl += bool(res.excluded_node_ids)
                         _graph_within(w, flt, res, where)
                         keep = [s for s in self.subjects if _match(flt, s[1], s[0])]
-                        _check_graph_reverse(w, oc, keep, obj, res)
+                        _check_graph_reverse(w, oc, keep, obj, res, ids)
                         for s in self.subjects:
                             if s not in keep:
-                                assert not _graph_rev_covers(w, res, s), (
+                                assert not _graph_rev_covers(w, res, s, ids), (
                                     f'{where}: covers {s}, outside the filter')
             refusals: dict = {}
             for side in self.sets:
@@ -482,6 +483,21 @@ def test_checker_catches_an_unfiltered_result(load_fga_schema):
         kept = g.filter_result(rev, 'user', '...')
         assert kept.excluded_node_ids == rev.excluded_node_ids != set()
         assert g.filter_result(rev, 'group', None).excluded_node_ids == set()
+    finally:
+        gate.close()
+
+
+def test_filter_gate_node_ids_do_not_outlive_a_state(load_fga_schema):
+    """TK-331: as ``test_gate_node_ids_do_not_outlive_a_state``, for the filtered battery,
+    which keeps its own memo."""
+    gate = _FilterGate(load_fga_schema('boolean_wildcards.fga'), frozenset(), _boolean_pool())
+    try:
+        states = range(1 + max(len(gate.fwd_filters), len(gate.rev_filters)) // _PER_STATE)  # all
+        for _ in states:
+            gate.assert_surfaces(context='empty')
+        assert gate.apply('add', ('...', 'user', 'u1', 'editor', 'doc', 'd1'))
+        for _ in states:
+            gate.assert_surfaces(context='after the write')
     finally:
         gate.close()
 

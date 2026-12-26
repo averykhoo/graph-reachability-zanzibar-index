@@ -167,8 +167,8 @@ bash formal/verify.sh                                   # THE gate (from repo ro
 ```
 
 ⚠ The one-shot `verify.sh` **blows the agent harness's ~10-min command cap** —
-agents run it PHASED: `verify.sh lean` → `conf-tile:1/5 … 5/5` → `tests-tile:1/4 …
-4/4` (each cap-fitting, same anti-vacuous guards; the green phases ≡ a green
+agents run it PHASED: `verify.sh lean` → `conf-tile:1/5 … 5/5` → `tests-tile:1/8 …
+8/8` (each cap-fitting, same anti-vacuous guards; the green phases ≡ a green
 one-shot). `conf-heavy`/`conf-rest` still work but `conf-rest` measured 579 s
 against the 600 s cap. Full recipe + floors table + fuzz gate:
 [`docs/gate-runbook.md`](../docs/gate-runbook.md).

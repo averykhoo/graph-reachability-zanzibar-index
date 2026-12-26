@@ -105,6 +105,7 @@ from sqlalchemy import event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
+from . import pairstore
 from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node, ResidueRef, Residue
 from .outbox import outbox_watermark, rows_since_snapshot
 
@@ -225,10 +226,9 @@ def resolve_paranoia_level(explicit: 'bool | int | str | None' = None, *,
     return normalize_paranoia_level(default)
 
 
-def _load(session: Session, store_id: str) -> tuple[list[Node], list[Edge]]:
+def _load(session: Session, store_id: str) -> tuple[list[Node], list[pairstore.StoredPair]]:
     nodes = list(session.exec(select(Node).where(Node.store_id == store_id)).all())
-    edges = list(session.exec(select(Edge).where(Edge.store_id == store_id)).all())
-    return nodes, edges
+    return nodes, list(pairstore.iter_pairs(session, store_id))
 
 
 def _fail(msg: str) -> NoReturn:
@@ -514,19 +514,8 @@ def check_i14_delta(session: Session, store_id: str, schema_info: 'SchemaInfo',
     # Only the bridge pairs the clause asks about: (middle -> w_any), (w_all -> middle).
     wildcard_ids = [n.id for n in wildcards]
     mid_ids = sorted({n.id for n in concrete if (n.type, n.predicate) in crossable})
-    direct_edge_set: set[tuple[int, int]] = set()
-    if wildcard_ids:
-        for i in range(0, len(mid_ids), 400):
-            id_chunk = mid_ids[i:i + 400]
-            for s, o in session.exec(
-                    select(Edge.subject_id, Edge.object_id)
-                    .where(Edge.store_id == store_id)
-                    .where(Edge.direct_edge_count > 0)
-                    .where(((col(Edge.subject_id).in_(id_chunk))
-                            & (col(Edge.object_id).in_(wildcard_ids)))
-                           | ((col(Edge.object_id).in_(id_chunk))
-                              & (col(Edge.subject_id).in_(wildcard_ids))))).all():
-                direct_edge_set.add((s, o))
+    direct_edge_set = pairstore.direct_pairs_between(session, store_id, mid_ids,
+                                                     wildcard_ids)
     _check_i14(crossable, concrete, wildcards, direct_edge_set)
 
 
@@ -882,10 +871,9 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
     for r in rows:
         final[(r.subject_node_id, r.object_node_id)] = r.action
 
-    edges = session.exec(select(Edge).where(Edge.store_id == store_id)).all()
     adj: dict[int, list[int]] = {}
     closure: dict[tuple[int, int], int] = {}
-    for e in edges:
+    for e in pairstore.iter_pairs(session, store_id):
         if e.direct_edge_count > 0:
             adj.setdefault(e.subject_id, []).append(e.object_id)
         closure[(e.subject_id, e.object_id)] = e.indirect_edge_count
