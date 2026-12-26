@@ -48,7 +48,8 @@ Temporary disk is the waiting file of `bulk_build.py::_Waiting` (the same for bo
 
 ## Owed at the merge
 
-- Anchor pins: `bulk_build.py::bulk_build` and `store/build.py` anchors changed (`tests/test_claim_rot_gate.py` is red until repinned).
+- Anchor pins (RUN): `bulk_build.py::PairSetRows` anchored and not pinned; `bulk_build.py::bulk_build` and `store/build.py::rebuild_index` bodies changed. `tests/test_claim_rot_gate.py` fails 8 tests until they are repinned.
+- `tests/test_tk342_autoflush_off.py` was red at `1bdc4e0` itself (TK-364's names); the hunk of `c023514` is applied here with the new names, so expect a small overlap at the merge.
 - Count floors and the counts block.
 
 ## Sabotage (RUN, 2026-12-26)
