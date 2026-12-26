@@ -68,6 +68,7 @@ _REMEDY = ('Rebuild it; nothing is lost, the view is derived from the stored tup
            'zanzibar.store.bitmap.build_bitmap_view(session, store_id)')
 
 _IN_CHUNK = 500                     # bound parameters per IN list (SQLite's old limit is 999)
+_UNION_BATCH = 500                  # rows ``subj_union`` takes from the cursor at a time
 _PARAMS = 900                       # ... and per statement that has several lists
 _ARM_RELATIONS = 200                # ... of which relations of one object, at most
 _FEW_NAMES = 50                     # names and types asked for in one statement at most
@@ -250,6 +251,16 @@ def _scan_statement(label: str, fixed: tuple[str, ...], in_col: str | None) -> A
     if in_col is not None:
         q = q.where(t.c[in_col].in_(bindparam('wanted', expanding=True)))
     return q.order_by(*order, t.c.seg)
+
+
+@functools.lru_cache(maxsize=1)
+def _union_statement() -> Any:
+    """``BitmapView.subj_union``: no key column and no order, since only the union is wanted."""
+    t = SUBJ.table
+    return select(t.c.star, t.c.blob).where(
+        t.c.store_id == bindparam('store'),
+        *[t.c[c] == bindparam(f'is_{c}') for c in SUBJ.key_cols[:-1]],
+        t.c.subj_ord.in_(bindparam('wanted', expanding=True)))
 
 
 @functools.lru_cache(maxsize=64)
@@ -614,6 +625,25 @@ class BitmapView:
                  'subj_pred': subj_pred}
         got = self._scan(SUBJ, fixed, None if subj_ords is None else 'subj_ord', subj_ords)
         return {k[0]: row for k, row in got.items()}
+
+    def subj_union(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
+                   subj_ords: Iterable[int]) -> Row:
+        """The union of ``subj_rows`` over ``subj_ords``: every object any of those subjects
+        holds, and ``star`` if any row has it. At most ``_IN_CHUNK`` subjects per statement and
+        ``_UNION_BATCH`` rows held at a time. Which subject holds which object is lost."""
+        params = {'store': self.store_id, 'is_obj_type': obj_type, 'is_relation': relation,
+                  'is_subj_type': subj_type, 'is_subj_pred': subj_pred}
+        wanted = sorted(set(subj_ords))
+        acc, star = self.ops.new(), False
+        for i in range(0, len(wanted), _IN_CHUNK):
+            got = self.session.execute(_union_statement(),
+                                       {**params, 'wanted': wanted[i:i + _IN_CHUNK]})
+            for batch in got.partitions(_UNION_BATCH):
+                for flag, blob in batch:
+                    self.ops.update(acc, self.ops.deserialize(blob))
+                    if flag:
+                        star = True
+        return Row(acc, star)
 
     def obj_rows(self, obj_type: str, relation: str, subj_type: str, subj_pred: str,
                  obj_ords: Iterable[int] | None = None) -> dict[int, Row]:

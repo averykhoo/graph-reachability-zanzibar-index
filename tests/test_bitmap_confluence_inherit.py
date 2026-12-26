@@ -314,14 +314,17 @@ def test_the_tree_order_still_pays(tmp_path, monkeypatch):
     raws = [on(t[5], 'space', f'space:{space[t[5]]}')[0]
             if t[3] == 'parent' and t[5] in loose else t for t in raws]
     users = [u for _, u in _pick_users(world.index, random.Random(1))]
-    real, runs = BitmapView.subj_rows, []
+    runs = []
 
-    def subj_rows(self, *key):
-        if key[1] == 'parent' and len(key) > 4:
-            asked = sorted(key[4])
-            runs.append(sum(1 for i, o in enumerate(asked) if i == 0 or asked[i - 1] != o - 1))
-        return real(self, *key)
-    monkeypatch.setattr(BitmapView, 'subj_rows', subj_rows)
+    def counted(real):
+        def read(self, *key):
+            if key[1] == 'parent' and len(key) > 4:
+                asked = sorted(key[4])
+                runs.append(sum(1 for i, o in enumerate(asked) if i == 0 or asked[i - 1] != o - 1))
+            return real(self, *key)
+        return read
+    for name in ('subj_rows', 'subj_union'):            # the two reads of parent rows
+        monkeypatch.setattr(BitmapView, name, counted(getattr(BitmapView, name)))
     db = shared_engine(tmp_path, 'runs.db')
     fill(db, SCHEMA, raws)
 

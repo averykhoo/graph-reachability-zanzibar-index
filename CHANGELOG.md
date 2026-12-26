@@ -10,6 +10,10 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Changed
 
+- A `BitmapStore` lookup that goes through many parents reads their rows as one union instead of one
+  by one. Answers are unchanged. On the benchmark's Confluence site at a small size, lookups took
+  about 1.5 to 1.8 times less time on SQLite and up to 1.3 times less on PostgreSQL; on the Jira
+  site, which has few parents with large rows, there is no difference.
 - The set engine's first write after opening no longer builds its cycle-check graph from the whole
   store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
   own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
