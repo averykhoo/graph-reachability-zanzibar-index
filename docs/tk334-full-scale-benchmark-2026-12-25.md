@@ -1,6 +1,21 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Changed again 2026-12-26** after an independent check of the memory stage (it failed it) and the owner's rule that a slow action is run once or twice:
+> one load and a fork per memory call; one seeded database per site and database; the hours of section 2, which were too low before.
+> **Changed 2026-12-26, before the final run** (third independent check: merge, with four fixes; owner, 2026-12-26: "it's okay to run the full benchmark on SQLite only if that
+> helps, we prove pg correct separately"): the plan of section 2 is 12 SQLite cells plus optional PostgreSQL cells at f=0.1; 2.5 to 4.3 h. A differing answer makes
+> `report-full` exit 1; a repeat that turns slow publishes the first pass; the server is sampled every 50 ms during a timed call; a rerun skips finished cells and
+> prints leftovers; the graph index's "not built" is recorded once. Sections 1 and 2; the hours in the notes below are the older plan's.
+> **Corrected 2026-12-26, after `TK-359` was merged in:** the set engine's first write no longer builds a graph of the whole store (at f=0.1: 19.0 s before, 0.9 ms
+> after on Jira; 13.1 s before, 5 ms after on Confluence; READ, `TK-359`; full size not run). The two slow first writes a set cell was charged (7.5 min) are gone
+> from the hours of section 2: all 24 cells 6.3 to 10.1 h in the place of 7.4 to 11.1.
+> **Changed 2026-12-26, later (second check of the memory stage, and the run's hours):** the memory stage compares lookup answers again (it compared none of the
+> roaring engine's or the graph index's); "slow" is judged on the form of the lookup each caller makes; the row of many reads prints its lookups; a killed copy's
+> server backend is ended; a slow lookup is asked once and its memory comes from that call; the graph build stops at 600 s by default; the app's own numbers start
+> at 10^9 (at a small size they equalled the library's, so a wrong form passed). Sections 1, 2 and 6.
+> **Extended 2026-12-26** (owner: the peak memory of each action; one tuple added and removed): the memory stage, `benchmarks/server_mem.py` and the summary
+> tables on top of the report (sections 1 and 2; section 5 is a smoke run of it).
 > **Corrected 2026-12-25 after an independent check** (seven faults, all real): autovacuum was charged to the calls; a server whose CPU cannot be read did not
 > stop the cell; the mix asked for 3 of 30 people; the rest is in the commit that added `benchmarks/server_cpu.py`.
 > **Corrected 2026-12-25 after a second check** (three small faults): the throughput clients took the checks kind by kind; repeats cut by the time box were not said to be cut;
@@ -14,7 +29,9 @@
 ## 1. What is measured
 
 One cell is (site, size, engine, database). A supervisor runs its stages one after another, each in a process of its own:
-seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuum and disk, throughput. All engines leave the same records.
+seed, first bulk build, disk, open (a new process), reads, writes, disk, vacuum and disk, throughput, memory. All engines leave the same records. With `--seed-cache`
+the tuples and questions are generated and loaded once per site, size and database, and each cell works on a copy of its own (a file on SQLite, `CREATE DATABASE ...
+TEMPLATE` on PostgreSQL): the generator is seeded and gives the same bytes (tested), and no cell's writes reach another's.
 
 | what | how |
 |---|---|
@@ -24,8 +41,16 @@ seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuu
 | server CPU (PostgreSQL) | `/proc/<pid>/schedstat` of the children of the postmaster that serves our connection. Serving: our backends and their parallel workers, also those that ended meanwhile. Autovacuum, WAL writer, checkpointer and background writer stand apart; the benchmark's own connection and other servers are not counted. A small process of its own (about 1.5% of a core, RUN) looks every 50 ms to know who ended; what came and went between two looks belongs to nobody and is printed as "up to ... ended unseen" once it is more than 5% of the figure |
 | throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. Checks and people are asked in an order shuffled by `--seed`, the same for every engine: a slow one does not get through all of them, and must not be left with the first few kinds. The report says how many different people and how many different checks were asked. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
 | memory | settled and peak per process and stage; `shared_buffers` in the record. A client count that does not fit in memory is recorded as not run |
+| slow actions | once a call takes over `--slow-s` (2 s), a **lookup** (expand, who can see Y, what can X see) is not asked again (`n=1`, or `n=2` when the call before it was under the limit) and a check or a write is asked **twice** at most, with no p95 and `n=` beside the figure. When only a repeat turns slow, the repeats stop and the first pass is published. Lookups ask the heavy person, then the typical one, and one object of each kind, first. A cut call counts as slow. Each caller judges the form it calls (the clients the plain one, the referees and the memory of one call the one in the app's numbers). The process's very first call does not make its action slow. The unmeasured cross-checks of a slow lookup are not run, nor are the lookup and mix throughput windows (recorded as not run). Answers are compared on the questions that both engines were asked |
+| memory of one call | what the client process held before one call and how far its peak (VmHWM, reset through `/proc/self/clear_refs`) went above it. After everything timed, the store is loaded ONCE and a fork of that process makes each call and ends: check, expand, "who can see Y", "what can X see" (a slow lookup not: next row), and the insert and the delete of every kind of write. No connection or transaction is carried into a fork. The fork maps the file pages its parent had before it measures; before each call `gc` and `malloc_trim`. The same calls for every engine, chosen from the questions and not from any engine's times. Each call's answer is held against the reads stage's. One write warms the loading process before the write forks. A call cut, refused or killed keeps the peak it reached ("at least"). PostgreSQL: private memory (RssAnon) of our backend and parallel workers, SAMPLED every 5 ms; at each look those alive are added up and the largest sum kept; shared buffers apart (every 50 ms during a timed call: at 5 ms the sampler slowed roaring lookups by 13 to 19%, RUN by the checker, 1%) |
+| memory of a slow lookup | taken in the reads stage from the timed call itself: `gc` and `malloc_trim` and the peak reset just before, outside the time; on PostgreSQL the server is sampled during it. The memory stage does not call it again |
+| first write after opening | the first write of the writes stage, a newly loaded process and no fork: its time and its memory are of one call |
+| memory over many reads | the peak of the reads stage, which collects no garbage between calls, except before the calls whose memory it takes. It is printed with the reads and lookups made. **The set engine's figure keeps growing with the number of lookups** until Python's collector keeps up (375 to 409 MB over 90 lookups at f=0.02 where the stage showed 237, RUN by the checker), so it is a figure of that many lookups, not of a long-running process |
+| summary | on top of the report, a table per site and database: check, what can X see, who can see Y (both lookups in the app's own numbers), add and remove ONE tuple, cheap (a person joins a small group) and expensive (a big group gets a project or space), each with p50, p95 and memory per engine; the first write after opening; the peak over many reads. A page restriction and a new issue or page are several tuples, and their rows say how many |
 | disk | tables and indexes apart: before the writes, after them, after vacuum. The list comes from the models of the engine's package, so the graph index's second stored form is counted once it has models there; a `zanzibar_*` table nobody lists is counted and named |
-| answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG |
+| answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG, and `report-full` **exits 1**, as it does for a cell that failed a check of its own. It lists the checks that were not made (a slow lookup has no referee and no copy) |
+| a rerun | a cell whose last run with the same code (benchmark, library, interpreter) and options finished is not run again: exit 0, or exit 3 with only time limits after the tuples were in. `--again` runs it |
+| leftovers | each start prints, with sizes, the `full-*` directories under `--dbdir`, the seed files and `tk334_*` databases that no meta of `--seed-cache` names. **Nothing is deleted** |
 | what is not built | a cell that is stopped (time, memory, disk, killed) keeps its column: what stopped it, where, memory and size. A cell never run says NO RECORD |
 
 What the engines do not have in common, so read these before comparing:
@@ -38,15 +63,36 @@ What the engines do not have in common, so read these before comparing:
 
 One cell at a time, on a machine with nothing else on it. A lock file refuses a second cell on the same machine; two containers on one machine it cannot see.
 
+**The plan: 12 SQLite cells** (owner, 2026-12-26; PostgreSQL's correctness is shown by its own tests, not here).
+
 ```bash
-export PYTHONPATH=$PWD:$PWD/src DSN=postgresql+psycopg2://postgres@127.0.0.1:5432/postgres OUT=tk334_full_final.jsonl
-cell() { python -m benchmarks.atlassian_scale_bench --mode full --scale 1.0 --out $OUT --dsn $DSN --dbdir /big/disk --idle-wait 900 \
-  --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
-for db in sqlite pg; do for e in set bitmap graph; do
-  cell --world jira --db $db --backend $e --build-cap 7200
-  for s in 0.5 0.2 0.05; do cell --world confluence --restricted-share $s --db $db --backend $e --build-cap 7200; done
+export PYTHONPATH=$PWD:$PWD/src OUT=tk334_full_final.jsonl
+# --seed-cache: each site is generated and loaded once per database and copied for each cell. The tool overwrites and drops only what its own run made.
+# Run the same list again after a restart: finished cells are skipped, what was left behind is printed.
+cell() { python -m benchmarks.atlassian_scale_bench --mode full --out $OUT --dbdir /big/disk --seed-cache /big/disk/seeds \
+  --idle-wait 900 --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
+for e in set bitmap graph; do
+  o='--build-cap 7200 --opens 1'
+  [ $e = set ] && o='--build-cap 7200 --opens 0'      # its open is recorded by every other stage
+  [ $e = graph ] && o='--opens 1'                     # its build stops at 600 s; give --build-cap once it is rebuilt to fit
+  cell --scale 1.0 --world jira --backend $e $o
+  for s in 0.5 0.2 0.05; do cell --scale 1.0 --world confluence --restricted-share $s --backend $e $o; done
+done
+python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT; echo "report rc=$?"      # 1: a wrong answer or a failed check
+```
+
+While the graph index is on its present storage, its first cell (Jira) records "not built"; the other three print `[not run]` by themselves and the report says so
+in their columns. A longer `--build-cap` is another try. A change of the code (the new storage) makes all of them run.
+
+**Optional: PostgreSQL beside SQLite at f=0.1, for a comparison of speed** (8 cells; the report prints them as their own size, "NOT FULL SIZE"):
+
+```bash
+export DSN=postgresql+psycopg2://postgres@127.0.0.1:5432/postgres      # CREATEDB is needed; seeds stay as databases tk334_seed_<key>_<run>, to be dropped by hand
+for db in sqlite pg; do for e in set bitmap; do
+  o='--opens 1'; [ $e = set ] && o='--opens 0'; x=; [ $db = pg ] && x="--dsn $DSN"
+  cell --scale 0.1 --db $db --world jira --backend $e $o $x
+  cell --scale 0.1 --db $db --world confluence --restricted-share 0.5 --backend $e $o $x
 done; done
-python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 ```
 
 - Exit 0: complete. 1: a check of the benchmark failed. 3: something was stopped or not run, and is in the record. The report takes the LAST run of a cell.
@@ -57,15 +103,41 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 - `--disk-floor-mb` watches the disk of `--dbdir` and, on PostgreSQL, those of the data directory and of the WAL. Tables in another tablespace are not watched.
 - `--scale 1.0` is 1,000,000 issues or 600,800 pages.
 
-| cell | expected, hours (all REASONED; the inputs in brackets) |
-|---|---|
-| set engine, either site | 1 to 1.5: it loads for 2 to 2.5 minutes in every process (READ, `docs/tk314-scale-results-2026-12-06.md`), 7 of them, and one lookup takes 317 to 565 s (READ, same), so the time box holds 3 to 6. Lookup throughput will read 0 with one cut: no lookup ends inside 30 s. Four clients need about 40 GB: recorded as not run on this machine |
-| roaring engine, either site | 0.5 to 1.5: no record of its build time at this size was found |
-| graph index, Jira, rows as today | **not built.** It needs about 610 GB (READ, `docs/tk350-full-size-plan-2026-12-25.md` on `wt/scale`). Stops at the memory, disk or 2-hour limit |
-| graph index, Confluence, rows as today | **not built**: the builder takes its one-tuple-at-a-time path here, 137 to 301 s for 260 pages (RUN, busy machine). Stops at 2 hours; `--build-cap 1800` says the same sooner |
-| graph index, the three new tables | 2 to 3 once they exist: a build of 5 to 10 CPU minutes plus the load (READ, same plan). A wide write over 100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FANOUT`) and recorded as refused |
+**Hours of the 12 SQLite cells (REASONED; a full-size cell has not been run).** Inputs: one load of the set store 2 to 2.5 min, one of its
+"what can X see" 317 to 565 s (READ, `docs/tk314-scale-results-2026-12-06.md`); its first write now milliseconds (`TK-359`; at full size REASONED); the 2% cells of section 6;
+roaring cells at f=0.1 of 538 s (Jira) and 473 s (Confluence) on a loaded machine (RUN by the checker).
 
-All 24 cells: about 1.5 days one after another, nearly half of it graph cells that will not build (REASONED).
+| set engine, one cell | minutes |
+|---|---|
+| seed (the set cell is the first of its site, so it pays) | 2 to 4 |
+| 4 loads of the store (reads, writes, memory, one client; four clients do not fit) | 8 to 10 |
+| "what can X see", ONE call, which also gives its memory | 5 to 9.5 |
+| reads and writes, the copies of the memory stage, disk and vacuum, the check window | 7 to 12 |
+| **total** | **22 to 36** |
+
+| cells | hours |
+|---|---|
+| set engine, 4 cells | 1.5 to 2.4 |
+| roaring engine, 4 cells (its "what can X see" in the app's numbers is 0.1 s at 2%, so about 5 s at full size: asked once) | 0.8 to 1.5 |
+| graph index with today's rows, 1 cell, its build stopped at 600 s: **not built** | about 0.2 |
+| idle waits on a quiet machine | up to 0.2 |
+| **all 12** | **2.5 to 4.3** |
+| optional, 8 cells at f=0.1 on both databases, 3 to 10 min each | 0.4 to 1.3 |
+
+**Graph cells once they really build: UNKNOWN until the new builder is measured.** They are not in the table. Give them `--build-cap` above the measured build time;
+a wide write over 100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FANOUT`) and recorded as refused.
+
+**What the hours choices mean for the figures.**
+- A slow lookup asked once: its p50 is one call of one person (the heavy one) or one object. It says nothing of spread, and includes what the process builds at its
+  first such call. For the set engine the cost hardly depends on the person (READ, same results doc, section 3.2); for other actions that is not known.
+- Its memory from the timed call: the process has already opened, checked and expanded, so what those built is in `base`; the server's connection is not new.
+- The graph build cap: "not built" means not built in 600 s, and is tried once per size and database. It says nothing about what the build would cost.
+
+**Limits of the memory figures.** `extra` can be low: memory Python holds in part-used blocks is in `base` and is used again without growth. A few tenths of a
+MB of code pages first used by the call are in it. Pages a fork writes to are copied, which takes physical memory (most of the store, for a large one) and is not
+growth of its resident size: not counted, and `--rss-cap-mb` is held against the larger of the two processes, not their sum. The set engine's one-call figure
+leaves out the garbage a running process holds; read the row of many reads beside it. The server's figure can miss a short peak; the fork's connection is new, so
+what the server builds at first use is in it. The write forks come after a warm write, so they are not first writes; the delete's fork catches up on the insert.
 
 ## 3. What a shared machine makes untrustworthy
 
@@ -117,3 +189,37 @@ report and the records are in `docs/evidence/tk334-full-scale-smoke-2026-12-25/`
 | insert: a page is restricted | ~9.93 / - / - (max 11.3, n=3); st 18; mean 9.07, cpu 6.4 + - | ~56.5 / - / - (max 57.9, n=3); st 88; mean 45.9, cpu 25.3 + - | ~49,042 / - / - (max 49,042, n=1); st 143,593; mean 49,042, cpu 31,427 + -; pairs 1,710 (max 1,710); stopped after 1 of 3: time box | ~18.2 / - / - (max 38.2, n=3); st 18; mean 22.2, cpu 8.52 + 2.54; WAL 8.27 KB | ~83.7 / - / - (max 110, n=3); st 88; mean 83.2, cpu 33 + 10.6; WAL 4.73 KB | ~51,861 / - / - (max 51,861, n=1); st 143,341; mean 51,861, cpu 31,231 + 10,284; pairs 1,710 (max 1,710); WAL 1,675 KB; stopped after 1 of 3: time box |
 | delete: a page is restricted | ~10.3 / - / - (max 10.5, n=3); st 18; mean 10.2, cpu 6.1 + - | ~44.9 / - / - (max 52.2, n=3); st 86; mean 47, cpu 25.8 + - | ~40,698 / - / - (max 40,698, n=1); st 158,729; mean 40,698, cpu 26,549 + -; pairs 1,710 (max 1,710); stopped after 1 of 3: time box | ~18 / - / - (max 21.8, n=3); st 18; mean 18.6, cpu 7.74 + 2.25; WAL 2.09 KB | ~67.2 / - / - (max 99.7, n=3); st 86; mean 77.2, cpu 31.2 + 10; WAL 4.75 KB | ~76,550 / - / - (max 76,550, n=1); st 158,477; mean 76,550, cpu 40,476 + 14,230; pairs 1,710 (max 1,710); WAL 1,829 KB; stopped after 1 of 3: time box |
 | mix, 2 clients and a writer: per second | ~check 88.5, lookup 10, write 11; cores 0.64 + -; 20 people | ~check 124, lookup 14, write 4; cores 0.65 + -; 26 people | ~check 288, lookup 31.5, write 0; cores 0.77 + -; 27 people | ~check 124, lookup 13.5, write 5.5; cores 0.66 + 0.08; 23 people | ~check 56.5, lookup 6, write 1.5; cores 0.55 + 0.29; 16 people | ~check 102, lookup 11.5, write 0; cores 0.6 + 0.23; 22 people |
+
+## 5. Smoke run of the memory stage and the summary: NOT A RESULT
+
+RUN 2026-12-26 on commit `f3f65ba`, with `--seed-cache`: all three engines, both sites, SQLite and PostgreSQL 16, Jira f=0.001 (60 people) and Confluence f=0.0003
+(40 people), shared 4-core machine. All 12 cells ended with exit 0 and 4 seeds served them; 216 memory records, none cut and none "not measured"; the only slow
+action was the graph index's wide write on PostgreSQL (Jira), run twice. **It shows that the figures are taken and printed. It says nothing about speed, and at
+this size little about memory: most of a client's `base` is Python and its imports.** Report: `docs/evidence/tk334-memory-smoke-2026-12-26/report.txt` (the
+records are not kept). No full-size run.
+
+## 6. 2% of Jira, set and roaring engine: NOT A RESULT
+
+RUN 2026-12-26, before `TK-359` was merged in, with the options of section 2 (`--idle-wait 0`, smaller caps), Jira f=0.02 (65,123 tuples, 1,000 people), shared 4-core machine, load 4 to 8. All four
+cells ended with exit 0, no check failed and nothing was stopped.
+
+| cell | wall s | "what can X see" | how its memory was taken: `extra` MB, heavy / typical person | peak over many reads, MB |
+|---|---|---|---|---|
+| set, SQLite | 152 | slow: n=2 (heavy 1.9 s, then typical 2.5 s) | timed call: 33.9 / 35.8 | 180.7 + 39 (36,654 reads, 596 lookups) |
+| set, PostgreSQL | 281 | slow: n=1 (4.2 s) | timed call: 32.8 / not asked; server +0.0 | 184.6 + 36 (36,653 reads, 595 lookups) |
+| roaring, SQLite | 295 | 7 ms; in the app's numbers 109 ms | forked copies: 6.7 / 5.5 | 71.8 + 16 (19,358 reads, 1,063 lookups) |
+| roaring, PostgreSQL | 335 | 11 ms; in the app's numbers 182 ms | forked copies: 5.2 / 3.5 | 76.9 + 14 (19,358 reads, 1,063 lookups) |
+
+**Does taking memory in the timed call change the time or the peak?** RUN 2026-12-26, f=0.02 SQLite, "what can X see" of the heavy and the typical person after the
+checks, expansions and "who can see Y" of the reads stage; armed = as the reads stage does it (`gc`, `malloc_trim`, reset), plain = reset only; each process twice.
+
+| | set engine | roaring engine |
+|---|---|---|
+| time, first calls, armed / plain, ms | 2,746 to 4,144 / 2,405 to 3,589 | 119 to 185 / 81 to 277 |
+| time, median of 8 more, armed / plain, ms | 3,271, 4,015 / 3,098, 3,138 | 174, 173 / 181, 127 |
+| `extra` MB armed (first calls) | 28.3 to 28.5 | 5.1 and 3.6 |
+| `extra` MB in a fork of a fresh load, as the memory stage takes it | 31.4 and 30.7 | 6.4 and 5.1 |
+| `extra` MB plain | 28 to 34 (first), 4.5 to 37 (later) | 2.6 and 0.0 (first), 0.0 to 0.4 (later) |
+
+The time: no difference can be told from the noise, which was about 30% here; a small one is not ruled out. The peak: without the collection and the trim it is wrong
+(freed memory is used again and does not show); with them it is 1.3 to 3 MB under the fresh fork's.

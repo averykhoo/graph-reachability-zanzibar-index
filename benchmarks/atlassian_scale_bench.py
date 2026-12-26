@@ -2228,8 +2228,8 @@ def _main() -> int:
                    help='watchdog: one lookup call may run this long, then the cell is killed and recorded')
     p.add_argument('--rss-cap-mb', type=float, default=9000.0, dest='rss_cap_mb')
     p.add_argument('--db-cap-mb', type=float, default=9000.0, dest='db_cap_mb')
-    p.add_argument('--build-cap', type=float, default=900.0, dest='build_cap',
-                   help='watchdog: graph bulk build wall-clock cap in seconds (plan section 3: 15 minutes)')
+    p.add_argument('--build-cap', type=float, default=None, dest='build_cap',
+                   help='watchdog: graph bulk build wall-clock cap in seconds (900; --mode full: 600 for the graph index, see full_scale.build_cap)')
     p.add_argument('--db', choices=['sqlite', 'pg'], default='sqlite',
                    help='TK-325: where the store lives; pg needs --dsn or ZANZIBAR_TEST_DSN and the live dialect is asserted')
     p.add_argument('--dsn', default=None, help='PostgreSQL DSN for --db pg (default: ZANZIBAR_TEST_DSN)')
@@ -2255,6 +2255,10 @@ def _main() -> int:
     p.add_argument('--disk-floor-mb', type=float, default=5000.0, dest='disk_floor_mb', help='bitmap: stop when the disk of --dbdir has less left')
     p.add_argument('--keep-db', action='store_true', dest='keep_db', help='bitmap: leave the SQLite file (default: deleted at the end)')
     f = p.add_argument_group('--mode full (benchmarks/full_scale.py)')
+    f.add_argument('--slow-s', type=float, default=2.0, dest='slow_s', help='a lookup is not asked again after a call that takes longer, a check or write is asked twice at most; no p95')
+    f.add_argument('--again', action='store_true', help='run the cell even when --out says it already finished with this code and these options')
+    f.add_argument('--seed-cache', default=None, dest='seed_cache',
+                   help='keep the seeded database here (PostgreSQL: a database tk334_seed_<key>_<run> on the server) and copy it for each cell')
     f.add_argument('--clients', type=int, default=4, help='processes of the many-client throughput runs')
     f.add_argument('--window', type=float, default=30.0, help='seconds counted per throughput run')
     f.add_argument('--warm-up', type=float, default=5.0, dest='warm_up', help='seconds all clients already work before it')
@@ -2266,6 +2270,8 @@ def _main() -> int:
     f.add_argument('--op-box', type=float, default=600.0, dest='op_box', help='seconds per operation and pass; what did not fit is recorded as not asked')
     f.add_argument('--stage-cap', type=float, default=7200.0, dest='stage_cap', help='seconds per stage, then it is killed and recorded')
     a = p.parse_args()
+    if a.mode != 'full':                        # --mode full chooses by engine and stage
+        a.build_cap = a.build_cap or 900.0
     if a.mode == 'busy-writer':
         return busy_writer(a)
     if a.mode == 'report-bitmap':
@@ -2277,8 +2283,9 @@ def _main() -> int:
         from benchmarks import full_scale
         a.out = a.out or f'tk334_full_{datetime.date.today().isoformat()}.jsonl'
         if a.mode == 'report-full':
-            print(full_scale.report(resolve_out(a.out)))
-            return 0
+            page, failed = full_scale.report_and_verdict(resolve_out(a.out))
+            print(page)
+            return int(failed)
         if not (a.world and a.scale and a.backend in full_scale.ENGINES) or a.profile == 'team':
             p.error('--mode full needs --world, --scale and --backend set, bitmap or graph, and not the team profile')
         return full_scale.run_cell(a)

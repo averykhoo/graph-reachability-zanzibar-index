@@ -1,5 +1,12 @@
 > **ACTIVE-PLAN**, 2026-12-26, row TK-367. Freeze when it closes.
 
+**2026-12-26, the full-size build (RUN, SQLite, at `9138df4`; other agents were working on the machine, so the times are upper
+bounds).** Open Jira, 1,000,000 issues, 3,077,807 tuples, 21,055,304 nodes, 4,527,357,990 pairs. Build 2,355 s (closure 859,
+nodes 294, residues 126, pairs 923; CPU 2,175 s), peak memory of the process 1,168 MB, waiting file 1,071 MB, database
+5,256 MB in all, of which the four pair tables 1,904 MB (`reach_in` 1,051, `reach_out` 791, `reach_where` 45, `reach_family` 17). The `check`
+step took 1,481 s: 3,039 questions on 100 sampled tickets against `tests/oracle.py`, 1,995 ALLOW, 1,044 DENY, 0 wrong. PostgreSQL was
+not run at full size: the owner decided the same day that full-size runs may be on SQLite only.
+
 # The builder writes the compressed pair tables (TK-367, row G4 of docs/tk334-breakdown-2026-12-26.md)
 
 Labels: **READ** (first-hand in the code or a named record), **RUN** (executed, literal numbers), **REASONED** (argued, not run).
