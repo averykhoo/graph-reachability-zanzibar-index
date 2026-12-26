@@ -2,7 +2,7 @@ import time
 from typing import Any, NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index, LargeBinary, text
+from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index, LargeBinary
 from sqlalchemy.orm import RelationshipProperty
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
@@ -139,8 +139,7 @@ class Residue(SQLModel, table=True):
     ``object_node_id`` is the derived relation's public object node, whose identity
     already encodes the relation; ``relation`` is denormalized (unindexed) purely for
     debuggability/inspection -- no query filters on it (residue scans go by
-    ``store_id`` or ``object_node_id``); only the partial index on starred residues
-    holds it. ``stars``/``neg`` are JSON (list of [type, predicate]
+    ``store_id`` or ``object_node_id``). ``stars``/``neg`` are JSON (list of [type, predicate]
     shapes / list of concrete subject node ids) -- layout adaptable;
     cursor-free, one row per object. Empty residues are deleted, never stored.
     """
@@ -149,16 +148,12 @@ class Residue(SQLModel, table=True):
     __tablename__ = "zanzibar_residue"
     __table_args__ = (
         UniqueConstraint('store_id', 'object_node_id', name='zanzibar_residue_unique'),
-        # The residues with a star, for lookups on the pair sets (TK-364). ``create_all`` adds
-        # it only together with the table: it never alters a table that is there.
-        Index('ix_zanzibar_residue_star', 'store_id', 'relation', 'object_node_id',
-              sqlite_where=text("stars <> '[]'"), postgresql_where=text("stars <> '[]'")),
     )
 
     id: int | None = Field(default=None, primary_key=True)
     store_id: str = Field(index=True)
     object_node_id: int = Field(foreign_key="zanzibar_node.id", index=True)
-    relation: str  # denormalized; indexed only for residues with a star (TK-364)
+    relation: str  # unindexed: denormalized for inspection only (N5 audit 2026-07-14)
     stars: str = Field(default='[]')     # JSON: [[type, predicate], ...]
     neg: str = Field(default='[]')       # JSON: [subject_node_id, ...]
     # userset-shaped subjects whose membership is TRUE (blind-audit P4): a derived

@@ -39,7 +39,7 @@ import threading
 from collections import defaultdict
 
 import pytest
-from sqlalchemy import event, inspect, select
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -47,7 +47,7 @@ from zanzibar.graphindex import pairsets
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.core import MAX_PATH_COUNT
 from zanzibar.graphindex.models import (PAIR_TABLE_PREFIX, IndexStore, Node, ReachFamily,
-                                        ReachIn, ReachOut, ReachWhere, Residue)
+                                        ReachIn, ReachOut, ReachWhere)
 from zanzibar.graphindex.pairsets import (LAYOUT, InRow, Layout, PairSets,
                                           decode_bits, decode_in, encode_bits, encode_in)
 
@@ -584,21 +584,6 @@ def test_two_writers_without_the_lock_are_seen(engine, monkeypatch, first):
     monkeypatch.setattr(PairSets, 'lock', lambda self: None)
     with pytest.raises((AssertionError, OperationalError)):
         two_writers(engine, first)
-
-
-def test_the_star_residue_index_comes_with_a_new_table_only(engine):
-    """``create_all`` makes the index with ``zanzibar_residue`` and never adds it to a table
-    that is there."""
-    def names():
-        return {ix['name'] for ix in inspect(engine).get_indexes('zanzibar_residue')}
-
-    assert 'ix_zanzibar_residue_star' in names()
-    star = next(ix for ix in Residue.__table__.indexes           # type: ignore[attr-defined]
-                if ix.name == 'ix_zanzibar_residue_star')
-    with engine.begin() as conn:
-        star.drop(conn)
-    Residue.metadata.create_all(engine)
-    assert 'ix_zanzibar_residue_star' not in names()
 
 
 @pytest.mark.parametrize('layout', [SMALL, LAYOUT, Layout(out_bits=16)])

@@ -43,9 +43,7 @@ the missing tables and leaves the others as they are.
 
 The four `zanzibar_reach_*` tables are newer. They will hold the graph index's reachability in a
 compressed form, and nothing reads or writes them yet: they stay empty, and a database without
-them works as before. `create_all` adds them. The partial index `ix_zanzibar_residue_star`
-belongs to the same work and is not used yet either; `create_all` makes it only together with
-`zanzibar_residue`, so a database that already has that table does not get it.
+them works as before. `create_all` adds them.
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the

@@ -9,6 +9,8 @@ No row holds nothing. Only ``PairSets.apply`` and ``PairSets.clear`` change the 
 """
 # TK-364. The form, its sizes and why it was chosen:
 # docs/tk350-full-size-plan-2026-12-25.md, sections 3, 4 and 13.
+# Owed by the cut-over (G9 of the TK-334 breakdown): the new residue table declares the partial
+# index ``(store_id, relation, object_node_id) WHERE stars <> '[]'`` the lookups need.
 from __future__ import annotations
 
 import itertools
