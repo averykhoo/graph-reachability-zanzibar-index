@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased]
+
+### Changed
+
+- The set engine's first write after opening no longer builds its cycle-check graph from the whole
+  store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
+  own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
+  One difference: a stored tuple that the current schema does not admit (possible only when a
+  store is reopened under a changed schema, by a standalone `SetEngine` or by a `TupleSource`
+  opened by hand) is no longer reported by any write. The cycle check ignores it, and
+  `remove_tuple` removes it.
+
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
@@ -249,7 +261,8 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   if writes commit during all three, the answer can mix their moments and list someone who never had access. In earlier versions
   writes during the one attempt were enough. See "When writes land during a lookup" in `userdocs/how-to/query-access.md`.
 - **A write to the graph index is worked out in memory and sent to the database once, at the end of the call**, in a few
-  statements instead of some for each tuple and each index row. Same answers, same rows, same order in `zanzibar_delta_outbox`. What you may notice:
+  statements instead of some for each tuple and each index row. Same answers and same rows; within one step of a cascade
+  the rows of `zanzibar_delta_outbox` can come in another order. What you may notice:
   - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
     `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
     rows; one on the raw `Connection` may not.

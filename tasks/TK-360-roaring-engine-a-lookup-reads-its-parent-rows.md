@@ -29,3 +29,5 @@ roaring tests on both databases. Break: keep only the last piece of the union, u
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Being built on wt/unionread from dec54fe.

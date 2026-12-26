@@ -7,9 +7,10 @@ for each object the set of people it admits, by union, intersection and differen
 compiled plan. Keys that must be decided for everyone are taken object by object, over the same
 rows.
 
-The answers, the rows and the refusals are those of ``DeltaProcessor.reconcile_subjects`` and
-``reconcile``, which stay the judge: the settle pass, the ``fixpoint`` paranoia tier, the
-recursive components, ``backfill`` and ``audit_fixpoint`` use them.
+The answers and the rows are those of ``DeltaProcessor.reconcile_subjects`` and ``reconcile``,
+which stay the judge: the settle pass, the ``fixpoint`` paranoia tier, the recursive
+components, ``backfill`` and ``audit_fixpoint`` use them. Two things can differ: the order of the
+outbox rows within a stratum, and at the bound on path counts, which writes are refused.
 
 For each piece of a stratum that fits the overlay's bound: state what will be read, read it all
 together, close the overlay (``Overlay.closed``: a read of something new raises

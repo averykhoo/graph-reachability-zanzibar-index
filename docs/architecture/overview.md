@@ -75,6 +75,7 @@ src/zanzibar/graphindex/
   wildcard.py            WildcardIndex facade: bridges, ≤4-probe check (one SQL stmt),
                          derived read path (edge + residue), lookups
   processor.py           DeltaProcessor: stratified IVM cascade for boolean relations
+  blocks.py              one stratum of a cascade evaluated as blocks: the same people on many objects at once
   id_map.py              the numbers of the index's names (zanzibar_index_entity), one
                          generation per build; lookup_bitmap answers in them
   cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it

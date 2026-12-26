@@ -33,6 +33,8 @@ from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import ResidueRef, Residue
+from zanzibar.graphindex.pairsets import PairSets
+from zanzibar.graphindex.models import PAIR_TABLE_PREFIX
 from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.setengine.models import RelationTuple
@@ -41,7 +43,8 @@ from zanzibar.schema.errors import ZanzibarError
 
 from .apply import ensure_cursor, _norm
 from .models import IndexCursor
-from .schema_io import _persisted_schema_parse, ensure_schema, load_schema, open_graph_index
+from .schema_io import (TablesNotCreated, _persisted_schema_parse, ensure_schema, load_schema,
+                        missing_tables, open_graph_index)
 from .source import _require_clean_session, lock_source, log_watermark, refuse_autocommit
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_bool, require_session
@@ -244,7 +247,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
     log). A snapshot that still overflows is refused by the build exactly as
     ``build_index`` refuses it.
 
-    One transaction, under the graph store lock: delete this index store's
+    One transaction, under the graph store lock: delete this index store's pair sets,
     ``Edge`` / ``ResidueRef`` / ``Residue`` / ``Node`` rows, run the same build as
     ``build_index``, then move the EXISTING cursor row to the watermark and clear its stall
     marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
@@ -297,6 +300,9 @@ def rebuild_index(session: Session, source_store_id: str, *,
         session.refresh(cursor)
         watermark = log_watermark(session, source_store_id)
 
+        # The pair sets first: they know a store only by its node rows (and family rows). A
+        # rebuild that left them would keep a revoked pair for whoever reads them.
+        _clear_pair_sets(session, index_store_id)
         # FK order: edges and residues reference node rows. A residue left behind
         # would name a node id the rebuild may hand to a DIFFERENT node -- the ZT-P0-1
         # escalation class -- which is why this is not a hand procedure.
@@ -319,6 +325,17 @@ def rebuild_index(session: Session, source_store_id: str, *,
     except Exception:
         session.rollback()
         raise
+
+
+def _clear_pair_sets(session: Session, index_store_id: str) -> None:
+    """``PairSets.clear``, or nothing on a database that has none of its four tables: no table
+    holds no pair, and ``rebuild_index`` is the recovery tool there too. Some but not all of
+    them is refused (``TablesNotCreated``): a half-made set could hide pairs that are kept."""
+    missing = [t for t in missing_tables(session) if t.startswith(PAIR_TABLE_PREFIX)]
+    if not missing:
+        PairSets(session, index_store_id).clear()
+    elif len(missing) != 4:
+        raise TablesNotCreated(missing)
 
 
 def _materialise(session: Session, source_store_id: str, index_store_id: str,

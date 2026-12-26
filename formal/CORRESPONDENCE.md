@@ -1506,7 +1506,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   (object-wildcard gating) and step (3) (cycle rejection) →
   `::SetEngine._would_cycle` → `::SetEngine._flow_reaches` over the bridge-aware
   flow graph built by `::SetEngine._ensure_flow_graph` / `::SetEngine._flow_add_edge` /
-  `::SetEngine._flow_remove_edge` / `::SetEngine._flow_pair` / `::SetEngine._shape_node_ref`. Only step (2)
+  `::SetEngine._flow_remove_edge` / `::SetEngine._flow_pair` / `::SetEngine._shape_node_ref`. Since
+  `TK-359` (2026-12-26) that graph holds, and the question walks, only edges that can lie on a
+  loop (`src/zanzibar/setengine/engine.py::_loop_shapes`, `::SetEngine._loop_edges`, and
+  `::SetEngine._stored_edges` for the edges of a stored tuple): the
+  shapes `(type, predicate)` of the two ends lie on a cycle of the shape graph the declared
+  restrictions and rewrite rules give, and wildcard bridges stay within one shape. Admission is
+  meant to be unchanged; it is netted by `tests/test_tk359_loop_flow_graph.py` against the
+  whole graph and the graph index, not proved. Only step (2)
   has any Lean counterpart, and even that is a **premise**
   (`Spec/Confine.lean::StoreDeclared`), not an algorithm twin. **This is
   load-bearing for the gates themselves:** it decides which writes the
@@ -2434,6 +2441,9 @@ no-Lean-impact change, not perf only.)*
   of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
   after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
   cascade) still run for every online write. How it relates to what is modeled:
+  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)` writes the
+    builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
+    edge rows. Nothing reads them yet; `tests/test_tk367_pair_builder.py` pins them to the edge rows.
   - *Path counts.* `P(a,b) = m(a,b) + Σ_v m(a,v)·P(v,b)`, T4's closed form, evaluated one object at a
     time over whole sets, the counts in binary (`src/zanzibar/graphindex/closure_stream.py::add_planes`,
     `::times`). READ against the formula, not proved.

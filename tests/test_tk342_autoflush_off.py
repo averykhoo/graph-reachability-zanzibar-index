@@ -692,7 +692,8 @@ UNDECORATED = {
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear keep_bumps kept_bumps owed_stores'},
-    'graphindex.bulk_build.PairRows': {MEMORY: '__init__', LOAD: 'write'},
+    'graphindex.bulk_build.PairRows': {MEMORY: '__init__ finish', LOAD: 'write'},
+    'graphindex.bulk_build.PairSetRows': {MEMORY: '__init__', LOAD: 'write finish'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
@@ -721,7 +722,9 @@ UNDECORATED = {
             'write_snapshot_marker'},
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',
-        UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply clear'},
+        UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '
+                 'clear_orphans',
+        'rebuild_index, which is decorated and refuses a session with pending rows': 'clear'},
     'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
