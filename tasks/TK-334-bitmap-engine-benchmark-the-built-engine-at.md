@@ -5,7 +5,7 @@ title: 'Full-scale test: all three engines working and benchmarked on full Jira 
 brief: 'Per action: time and peak memory of check, lookup, reverse lookup, add, remove; run on an idle machine'
 pri: NOW
 state: open
-deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325]
+deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325, TK-359, TK-360, TK-361, TK-362, TK-363, TK-364, TK-365, TK-366, TK-367, TK-368, TK-369, TK-370, TK-371, TK-372, TK-373, TK-374, TK-375, TK-376]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-26a
@@ -36,19 +36,34 @@ Not in the goal: tuning past what makes full size work, the release (TK-344), a 
 
 ## Depends on
 
-| task | what it must deliver | state 2026-12-26 |
-|---|---|---|
-| TK-357 | a failed cascade that is run again cannot commit a stale ALLOW | built; failed its check on a second route; being repaired |
-| TK-349 | the glue between sub-graphs: one write worked out in memory, in whole blocks | in-memory write merged; blocks built, being checked; more tuning is optional for this row |
-| TK-350 | the graph index small enough: compressed tables with their reads and the builder, then writes, then the rebuild from tuples run for real | checked prototype only; NOTHING in src; the largest piece |
-| TK-356 | a check or lookup whose subject is a group: no recursion limit, no exponential time, not one check per object | not started |
-| TK-358 | set engine: "what can X see" much faster than 5 to 9 minutes; target 0.5 s, one fair attempt | not started |
-| TK-332 | the roaring engine | built and merged; what it still owes before a full-size run is being listed |
-| TK-325 | the realistic Jira site of teams | generator and checks merged; not in `benchmarks/full_scale.py` yet |
-| (this row) | peak memory per action, and a line for one tuple added and removed, in `benchmarks/full_scale.py` | being built |
-| (this row) | the run itself, on an idle machine | last |
+The plan, with files, checks and what may run side by side: docs/tk334-breakdown-2026-12-26.md. State lives on each row.
 
-Order: TK-357, TK-349, then TK-350 (storage and reads before writes). TK-356 (set engine part) and TK-358 wait for nothing. The finer split goes to docs/tk334-breakdown-2026-12-26.md.
+| row | task | what |
+|---|---|---|
+| F1 | TK-357 | rollback fix |
+| F2 | TK-349 | glue in blocks |
+| S1 | TK-359 | Set engine: the first write stops building a graph of the whole store |
+| R1 | TK-360 | Roaring engine: a lookup reads its parent rows as one union |
+| S2 | TK-361 | Set engine: an in-memory view by object, kept up to date by every write |
+| S3 | TK-358 | set engine: "what can X see" |
+| H1 | TK-362 | The oracle checks full-size benchmark records |
+| H2 | TK-363 | Full-scale benchmark: the team site, better samples, a runner that resumes |
+| G1 | TK-364 | Compressed graph index: new tables, packing, reads and apply, not wired in |
+| G2 | TK-365 | Graph index: one function that reads all stored pairs |
+| G3 | TK-366 | Graph index: every pair statement of a write goes through one module |
+| G4 | TK-367 | Compressed graph index: the builder writes the new tables |
+| G6 | TK-368 | Compressed graph index: what a write reads, with counts |
+| G5 | TK-369 | Compressed graph index: checks and lookups read the new tables |
+| G7 | TK-370 | Compressed graph index: a write sends its changes to the new tables |
+| G8 | TK-371 | Compressed graph index: the self-checks see the new tables |
+| G9 | TK-372 | Compressed graph index: cut over, the old pair table goes |
+| G10 | TK-373 | Compressed graph index: old databases refused, the rebuild run for real, docs |
+| M1 | TK-374 | Full-scale rehearsal: set and roaring engines |
+| M2 | TK-375 | Full-scale rehearsal: graph index with wide writes |
+| M3 | TK-376 | Full-scale final run: all cells at one commit |
+| F3 | this row | peak memory per action, a line for one tuple |
+
+Parents: TK-350 holds G1 to G10. TK-325 (team site) is delivered through H1 and H2. TK-332 (roaring engine) owes nothing before the run but R1. TK-356 (group subjects) is needed only if a group may be the X in "what can X see": asked of the owner 2026-12-26.
 
 ## Log
 

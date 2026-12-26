@@ -5,7 +5,7 @@ title: 'Set engine: "what can X see" takes 5 to 9 minutes at full size'
 brief: Item 4 of the 2026-12-26 handoff order; the full-scale test (TK-334) waits for it
 pri: LATER
 state: open
-deps: []
+deps: [TK-361]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
