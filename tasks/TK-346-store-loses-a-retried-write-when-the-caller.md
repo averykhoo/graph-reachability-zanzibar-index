@@ -8,7 +8,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-23
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 A `Store` on a `Session` bound to a `Connection` loses a retried write when the caller rolls back the connection's OUTER transaction: the retry is dropped as a duplicate, never stored, and a lost block ALLOWs after a reopen.
@@ -24,3 +24,5 @@ Found 2026-12-23 by the TK-344 author (RUN on 0.1.3 and 0.1.4, evidence in docs/
 - The 0.1.4 CHANGELOG discloses it.
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): 8ea6669: TK-346: filed, retry lost after an outer rollback

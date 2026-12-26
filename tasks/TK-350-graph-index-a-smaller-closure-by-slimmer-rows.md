@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-24
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Owner, 2026-12-24: "Do help implement the smarter glue between subgraphs in the graph index and also let's look into using a columnar store to make it smaller". The aim is SIZE; the slow team changes are TK-349's.
@@ -40,3 +40,4 @@ docs/graph-columnar-2026-12-24.md (FROZEN) found no columnar product that fits t
 - 2026-12-23a (claude-code/cloud): Owner, 2026-12-25, verbatim: "Hmm if by upgrade you mean migration, we can ignore that for now and require a rebuild from tuples, since that's probably the more efficient way to do it anyway". So: no migration of an existing index. Stop all processes, drop the graph index tables (never the tuples, the log or the schema record), create_all, build from the tuples. This also removes the missing-index finding of the recheck, because new tables come with their indexes. Plan section 7 on wt/scale says so; the procedure is not run yet and is a test of build row 3. Also from the owner the same day: the glue writes once at the end of each write ("Oh okay then sure write at the end."), splitting only past the memory bound.
 - 2026-12-23a (claude-code/cloud): The full-size plan (docs/tk350-full-size-plan-2026-12-25.md, with the owner rule: rebuild from tuples, no migration) and the compressed-store prototype are on the work branch; the five scripts sit in docs/evidence/tk350-full-size-prototype-2026-12-25/code/. The two older studies stay on side branches claude/zealous-cray-qr926i-columnar-db (DuckDB, ClickHouse) and claude/zealous-cray-qr926i-smaller-closure (their tests need extra software; not merged).
 - 2026-12-23a (claude-code/cloud): Next action: build rows 3 and 4 of docs/tk350-full-size-plan-2026-12-25.md on top of the in-memory write (now merged), and run the rebuild procedure of its section 7 for the first time.
+- 2026-12-26a (claude-code/cloud): 33c7ecc: TK-350: owner words on storage, partial wildcards and hub cuts

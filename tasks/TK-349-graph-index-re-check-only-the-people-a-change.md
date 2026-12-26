@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-24
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 A wide team change re-derives every person on every affected object, though only one person changed. Tell dependents WHO changed.
@@ -52,3 +52,22 @@ Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement
 - 2026-12-23a (claude-code/cloud): Blocks prototype (each change evaluated once along its long side): repaired after a failed first check, recheck PASS (10.4 M facts, 0 wrong). Verdict GO, safe claim 1.6 to 2 times as fast as the one-write prototype; NOT reliably under 150 ms unscaled for the widest join at 1,000 issues. Plan section 13 holds the build order in src. What step 3 owes: advance_index sends one call (a new issue is 53 statements that way, 191 when edges and cascade are separate calls), refuse a commit after a refusal in mid-edge, the limits.py cases as tests. Plan and prototype are now on the work branch.
 - 2026-12-23a (claude-code/cloud): Plan step 3 (one write worked out in memory, sent once) merged in 90bdbad. Independent check: found one fault (a pair removed and re-added in one batch counted twice past the cap: a legal write refused, loud), repaired in 5ab4c1a, then PASS (about 5,300 steps on both databases against 706bcea and the oracle, no stale ALLOW, no lost or leaked row). Widest join at 1,000 issues 37,070 to 78 statements, 9.0 to 0.57 CPU s on SQLite. LEFT: a test for the mutant "waiting ignores partial" (notes branch, chkseam/brk2.py, BOUND=3, seed 25627); the SQLAlchemy cartesian warning of core.py::reached_names on PostgreSQL. NEXT ACTION: blocks (B) in src, glue plan section 13. Order of everything after that: docs/handoff-cloud-session-2026-12-26.md.
 - 2026-12-23a (claude-code/cloud): The postgres job on 90bdbad was red though all 1,684 tests passed: tests/test_tk349_small_bound.py counts as server-backed and never opened a PostgreSQL connection. Its directed test now runs on the server when there is one (2 passed there, evidence written; 2 passed on SQLite).
+- 2026-12-26a (claude-code/cloud): cad9569: TK-349: where the changed subject is dropped, and the shape of the fix
+- 2026-12-26a (claude-code/cloud): f88316e: TK-349: one lookup reads each row once
+- 2026-12-26a (claude-code/cloud): aea02b6: TK-349: tests of the write kept in memory, and the old ones carried over (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): ebb439d: TK-349: tests carried over to the overlay, the model map, multiset.py deleted (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): da144f4: TK-349: more tests carried over; new nodes come from one statement, not a flush (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): 28b7218: TK-349: the anchor pin after re-reading the rows, notes on what a user sees (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): 0000249: TK-349: overlay tests for the lock order, a send that failed, and what each broken rule shows (WIP)
+- 2026-12-26a (claude-code/cloud): 4db0c9f: TK-349: floors at the live counts, benchmarks and old notes name what is there now (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): b3650df: TK-349: tests for what one edge may read and hold (WIP, suite not green yet)
+- 2026-12-26a (claude-code/cloud): 1553839: TK-349: fastest-glue prototype: spilt flips are read back when edges and cascade are separate calls
+- 2026-12-26a (claude-code/cloud): fba63cb: TK-349: an outbox row keeps the name of a person who died in the same send; user docs of the new error (WIP)
+- 2026-12-26a (claude-code/cloud): 5eb8b2c: TK-349: the note on the seam in src, with the measurements (WIP, last suites running)
+- 2026-12-26a (claude-code/cloud): 61eac30: TK-349: three tests that count statements follow the new numbers (WIP, last suites running)
+- 2026-12-26a (claude-code/cloud): f2a305a: TK-349: two tests fit a server: few connections, ids as one array (WIP, last suites running)
+- 2026-12-26a (claude-code/cloud): c254576: TK-349: one more test fits a server (WIP, last suites running)
+- 2026-12-26a (claude-code/cloud): 32ca6ac: TK-349: a key read for everyone still looks up the names asked for later (WIP, last suites running)
+- 2026-12-26a (claude-code/cloud): f6187c8: TK-349: a store that loses a group larger than memory, and the final figures (WIP, records phase running)
+- 2026-12-26a (claude-code/cloud): 24906fd: TK-349: one evidence script was committed under two names
+- 2026-12-26a (claude-code/cloud): bfd7f6b: TK-349: merge the write kept in memory with the one-read lookups and the streaming builder
