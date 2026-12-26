@@ -39,6 +39,7 @@ from zanzibar.schema import (AdmissionRejected, CyclicDerivedDependency,
 from zanzibar.setengine import ALL_SETOPS, SetEngine
 from zanzibar.setengine.engine import SetEngineStateLost, _LookupShared
 from zanzibar.setengine.models import RelationTuple
+from zanzibar.setengine.objectview import ObjectView
 from zanzibar.store import TupleSource
 
 OPS = pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
@@ -501,3 +502,88 @@ def test_a_write_cut_short_in_the_view_stops_every_lookup(tmp_path, cut_by):
         se.rebuild()
         assert se.lookup('...', 'user', 'u1').node_ids
     engine.dispose()
+
+
+@contextmanager
+def _added_to(tmp_path, schema: str, ops=ALL_SETOPS[0], owc=frozenset()):
+    """A ``SetEngine`` written to directly, on a store of its own."""
+    db = shared_engine(tmp_path, 'bare.db')
+    with Session(db) as session, warnings.catch_warnings():
+        warnings.simplefilter('ignore')             # UnprovenExtensionWarning
+        yield SetEngine(session, 'x', schema, ops=ops, object_wildcard_shapes=owc)
+    db.dispose()
+
+
+_STARRED = '''
+type user
+type doc
+  relations
+    define a: [user, doc:*#c]
+    define c: [user]
+type folder
+  relations
+    define p: [doc:*]
+    define v: a from p
+'''
+
+
+@pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
+def test_a_lookup_cannot_change_the_views_population(tmp_path, ops):
+    """The evaluator adds to the population it is handed, so it must be a copy.
+
+    SABOTAGE (2026-12-26): ``ObjectView.population`` returns ``got.live``: both ``SetOps`` fail with
+    ``a lookup widened by an earlier one: {('folder', 'f', 'v')}``."""
+    with _added_to(tmp_path, _STARRED, ops, frozenset({('doc', 'a')})) as engine:
+        engine.add_tuple('...', 'user', 'u', 'a', 'doc', '*')
+        engine.add_tuple('...', 'doc', '*', 'p', 'folder', 'f')
+
+        def seen() -> set:
+            return engine.result_keys(engine.lookup('...', 'user', 'u'))
+        before = seen()
+        engine.add_tuple('...', 'user', 'u', 'c', 'doc', 'd1')
+        engine.remove_tuple('...', 'user', 'u', 'c', 'doc', 'd1')
+        engine.add_tuple('c', 'doc', '*', 'a', 'doc', '*')
+        engine.lookup('c', 'doc', 'yy')         # a subject whose own object is numbered by no tuple
+        assert seen() == before, f'a lookup widened by an earlier one: {seen() - before}'
+        assert not engine.check('...', 'user', 'u', 'v', 'folder', 'f')
+
+
+def test_an_interrupted_build_leaves_no_half_view(tmp_path, monkeypatch):
+    """A half view answers like a whole one and lacks tuples.
+
+    SABOTAGE (2026-12-26): ``_object_view`` assigns ``self._view`` before filling it:
+    ``assert 2 == 5``."""
+    with _added_to(tmp_path, 'type user\ntype doc\n  relations\n    define v: [user]\n') as engine:
+        for i in range(5):
+            engine.add_tuple('...', 'user', 'u', 'v', 'doc', f'd{i}')
+        add, calls = ObjectView.add, []
+
+        def cut(self, *tuple_):
+            calls.append(1)
+            if len(calls) == 3:
+                raise KeyboardInterrupt
+            add(self, *tuple_)
+        monkeypatch.setattr(ObjectView, 'add', cut)
+        with pytest.raises(KeyboardInterrupt):
+            engine.lookup('...', 'user', 'u')
+        monkeypatch.undo()
+        assert len(engine.lookup('...', 'user', 'u').node_ids) == 5
+
+
+@pytest.mark.parametrize('ops', ALL_SETOPS, ids=lambda o: o.name)
+def test_a_star_found_early_in_a_recursion_is_kept(tmp_path, ops):
+    """Only the first round of the fixpoint meets the grant on ``a:*``; later rounds add plain
+    rows and must not drop the marker.
+
+    SABOTAGE (2026-12-26): ``Evaluation._image`` sets ``image.star = got.star``:
+    ``assert ('a', 'member') in set()``."""
+    schema = ('type user\ntype a\n  relations\n    define member: [user, b#member]\n'
+              'type b\n  relations\n    define member: [user, a#member]\n')
+    with _added_to(tmp_path, schema, ops, frozenset({('a', 'member')})) as engine:
+        engine.add_tuple('...', 'user', 'u', 'member', 'b', 'b0')
+        engine.add_tuple('member', 'b', 'b0', 'member', 'a', '*')
+        engine.add_tuple('member', 'b', 'b0', 'member', 'a', 'a5')
+        engine.add_tuple('member', 'a', 'a5', 'member', 'b', 'b1')
+        engine.add_tuple('member', 'b', 'b1', 'member', 'a', 'a2')
+        assert ('a', 'member') in engine.lookup('...', 'user', 'u').markers
+        assert engine.check('...', 'user', 'u', 'member', 'a', 'a-nobody-names')

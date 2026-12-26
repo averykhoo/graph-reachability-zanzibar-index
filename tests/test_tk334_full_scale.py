@@ -1240,7 +1240,7 @@ def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, 
 
 @pytest.mark.parametrize('engine', ['set', 'bitmap'])
 def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(engine, cell, tmp_path):
-    """Every call is over a limit of a microsecond: one call of each lookup, two of each check and write, no referee, no
+    """Every call is over a limit of a microsecond: one call of each lookup, two of each check and write, no
     window of lookups, and no copy for a lookup in the memory stage: its memory is that of the timed call.
 
     SABOTAGES: the writes go on: ``assert False`` (every write is slow, count 2); the unmeasured lookups are made all the same:
@@ -1249,7 +1249,7 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     rc, recs = cell(engine, '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5', *(('--opens', '0') if engine == 'set' else ()))
     assert [r['of'] for r in recs if r['phase'] == 'open'] == ([] if engine == 'set' else ['open']) + ['reads', 'writes', 'memory']
     said = {r['what'].split(':')[0] for r in recs if r['phase'] == 'not_checked'}
-    assert {'check against "what can X see"', *fs.LOOKUPS, 'what can X see'} <= said, said
+    assert {*fs.LOOKUPS, 'what can X see'} <= said and 'check against "what can X see"' not in said, said
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     ops = {r['op']: r for r in recs if r['phase'] == 'op'}
     reads = {o: r for o, r in ops.items() if not o.startswith(('insert', 'delete', 'check, caught'))}
@@ -1257,7 +1257,7 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     assert all(r['count'] <= 3 if o.startswith('check') else r['count'] == 1 for o, r in reads.items()), {o: r['count'] for o, r in reads.items()}
     writes = {o: r for o, r in ops.items() if o.startswith(('insert', 'delete'))}
     assert all(r['slow'] and r['count'] == 2 and r['stopped'].startswith('after 2 of 5') for r in writes.values()), writes
-    assert next(r for r in recs if r['phase'] == 'memory')['referee_lookups'] == 0
+    assert next(r for r in recs if r['phase'] == 'memory')['referee_lookups'] == 1       # the nobody
     mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
     timed = [r for r in mem if r.get('in_reads')]
     assert [r['op'] for r in timed] == list(fs.LOOKUPS) == [r['op'] for r in mem if r['op'] in fs.LOOKUPS], mem    # one each, and no copy beside them
@@ -1303,7 +1303,7 @@ def test_the_referees_see_a_person_who_is_given_too_much(tmp_path):
         def bitmap(self):
             return {fs.OWN}
     stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(can_see=lambda user, obj, ids=None: _Got() if user == 'ghost0' else Sees()))
-    stage.ask = lambda op, questions, *a, name=str, **kw: [name(q) for q in questions]
+    stage.ask = lambda op, questions, call, *a, name=str, **kw: [(call(q), name(q))[1] for q in questions]
     fs.Stage.reads(stage)
     assert {r['where'] for r in recs if r['phase'] == 'assertion_failed'} == {'check and "what can X see" disagree'}, recs
 
@@ -1571,26 +1571,54 @@ fs.Stage.reads(stage)
     assert 140 < r['reads_peak_mb'] - r['rss_opened_mb'] < 200, r
 
 
-@pytest.mark.parametrize('side, slow, asked', [(fs.BitmapSide, ['what can X see, own ids'], False), (fs.BitmapSide, ['what can X see'], True),
-                                               (fs.SetSide, ['what can X see'], False), (fs.BitmapSide, [], True)])
-def test_the_referees_judge_the_form_of_the_lookup_they_call(side, slow, asked, tmp_path):
-    """They call it in the app's numbers, which on the set engine is its only form.
+@pytest.mark.parametrize('side, slow', [(fs.SetSide, []), (fs.SetSide, ['what can X see']), (fs.BitmapSide, []),
+                                        (fs.BitmapSide, ['what can X see, own ids', 'what can X see'])])
+def test_the_referees_judge_the_timed_answers_in_the_app_numbers_at_full_size(side, slow, tmp_path):
+    """Every person asked, at any size and however slow the lookup: the answer that was timed is held against ``check``,
+    and only the nobody is looked up again. The roaring engine's answer in the library's numbers is not judged.
 
-    SABOTAGE (2026-12-26): slow is judged on the plain form: ``assert (6 == 0)`` for the roaring engine with a slow own-ids form."""
-    recs, calls = [], []
+    SABOTAGES (2026-12-26): the set engine is left out above f=0.1, or a slow lookup is left out: ``ValueError: 'referee u1'
+    is not in list``; the library's form is kept: ``assert ['u1', 'u1', ...1', 'u2', ...] == ['u1', 'u1', ...2', 'u2', ...]``."""
+    recs, calls, checked = [], [], []
+
+    class Library(_Got):
+        def bitmap(self):
+            return {fs.OWN}
 
     def can_see(user, obj, ids=None):
         calls.append(user)
-        return _Got()
-    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(can_see=can_see), side=side)
-    stage.ask = lambda op, questions, *a, name=str, **kw: [name(q) for q in questions]
+        return _Got() if ids is not None or side is fs.SetSide else Library()
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)),
+                         _engine(can_see=can_see, check=lambda *q: bool(checked.append(q[2]))), side=side)
+    stage.a.scale = 1.0
+    stage.at = lambda what: checked.append(what)
+    stage.ask = lambda op, questions, call, *a, name=str, **kw: [(call(q), name(q))[1] for q in questions]
     stage.slow = set(slow)
     fs.Stage.reads(stage)
     r, = [r for r in recs if r['phase'] == 'memory']
-    people = len(fs.question_lists(_questions())[2])
-    assert (r['referee_lookups'], len(calls), r['reads_see']) == ((people + 1,) * 3 if asked else (0,) * 3), r
-    assert (r['reads_who'], r['reads_lookups']) == (0, r['reads_see'])
-    assert [x['what'] for x in recs if x['phase'] == 'not_checked'] == ([] if asked else ['check against "what can X see"']), recs
+    people = [u for _, u, *_ in fs.question_lists(_questions())[2]]
+    timed = len(people) * (1 if side is fs.SetSide else 2)
+    refereeing = checked[checked.index(f'referee {people[0]}'):]
+    assert [u for u in refereeing if u in people] == [u for person in people for u in [person] * 4], r      # 4 objects in all
+    assert (r['referee_lookups'], len(calls), r['reads_see']) == (1, timed + 1, 1), r
+    assert not [x for x in recs if x['phase'] in ('not_checked', 'assertion_failed')], recs
+
+
+def test_the_referees_draw_from_what_was_allowed_too(tmp_path):
+    """One wrongly allowed object among a million others: a draw over all of them would miss it.
+
+    SABOTAGE (2026-12-26): only the draw over all objects: ``assert set() == {'check and "what can X see" disagree'}``."""
+    recs: list = []
+
+    class One(_Got):
+        def bitmap(self):
+            return {fs.OWN + 7}
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(can_see=lambda user, obj, ids=None: _Got() if user == 'ghost0' else One()))
+    qs = dict(stage.questions(), objects=10**6)
+    stage.questions = lambda: qs
+    stage.ask = lambda op, questions, call, *a, name=str, **kw: [(call(q), name(q))[1] for q in questions]
+    fs.Stage.reads(stage)
+    assert {r['where'] for r in recs if r['phase'] == 'assertion_failed'} == {'check and "what can X see" disagree'}, recs
 
 
 @pytest.mark.parametrize('slow, held_back', [('what can X see, own ids', False), ('what can X see', True)])

@@ -15,6 +15,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   large stores, for groups as subjects too. They answer from an index of the stored tuples by
   object, built at the first lookup after opening (or after `rebuild()`): that lookup takes
   longer and the engine holds more memory from then on; engines that never look up pay nothing.
+  When the answer covers every object (`covers_all`), `ids` and `unmapped` can list fewer of the
+  objects it already covers. Very deep chains are slower (10,000 levels: seconds, not tenths of
+  one).
 - A `BitmapStore` lookup that goes through many parents reads their rows as one union instead of one
   by one. Answers are unchanged. On the benchmark's Confluence site (about 190,000 to 740,000
   tuples), lookups were 1.4 to 2 times as fast on SQLite and 1.0 to 1.3 times as fast on
