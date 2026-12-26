@@ -30,3 +30,5 @@ nothing changes; same test counts. Break: it drops one pair; it returns none. St
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Being built (session 2026-12-26a), wt/pairstore.

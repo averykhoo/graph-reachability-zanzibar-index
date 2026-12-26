@@ -29,3 +29,5 @@ random histories against a plain dictionary, all tables compared after each step
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Built (8b2228f, b39242d on wt/pairsets), checked by another agent: PASS, no wrong pair in 300 random histories on both databases, and a database made by 6d5cf37 stays untouched. Eight findings are being closed before the merge: a wrong born/died order loses answers silently, `leaf` is better derived than passed, `reached` needs snapshot_read, tests missing for the misfit check that guards a stale ALLOW.
