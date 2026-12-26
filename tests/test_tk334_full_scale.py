@@ -41,9 +41,9 @@ SABOTAGES (2026-12-25, one break at a time in ``benchmarks/full_scale.py`` or ``
 
 The memory stage, on whole cells (2026-12-26; the other new tests say their own):
 
-* the memory stage runs before the throughput: ``assert 27 > 63``; the reads leave no times: ``'first asked, the reads left no times: ...'``
-* the insert's process takes its tuple back: ``assert (('after another write', False) in (('first after opening', True), ('later', False)))``
-* only the insert's process of a write kind is run: ``14 == ((4 + 3) + 10)`` (the idle count)
+* the memory stage runs before the throughput: ``ValueError: 'open' is not in list``; the writes stage does not mark its first write:
+  ``not enough values to unpack (expected 1, got 0)``; it loads the store before that write: ``['open', 'reads', 'memory'] == ['open',
+  'reads', 'writes', 'memory']``; the peak is not reset before the reads: ``assert ('no' is None)``
 
 The server elsewhere (``tests/server_elsewhere.py``), on a PostgreSQL in a PID namespace of its own, the tests run by a user who cannot read its data:
 
@@ -710,7 +710,7 @@ def test_a_call_after_a_bigger_one_still_shows_what_it_needs(tmp_path):
     """The peak is reset before each call, and the allocator hands its free memory back: a freed block of small objects
     that something later in the heap holds down would be used again without any growth.
 
-    SABOTAGES: @BIGGER@"""
+    SABOTAGES: no ``malloc_trim``: ``[299.8, 0.0, 0.0]``; no reset before each call: ``[299.9, 299.9, 299.9]``."""
     big, one, two = _peaks("""
 def many(n):
     x = [bytes(1000) for _ in range(n)]
@@ -729,7 +729,7 @@ for _ in range(2):
 
 
 def test_garbage_left_before_a_call_is_not_in_its_base(tmp_path):
-    """SABOTAGES: @GARBAGE@"""
+    """SABOTAGES: ``hand_back`` does not collect: ``assert 173.4 < (60.6 + 20)``."""
     r, after = _peaks("""
 def cycles():
     for i in range(100_000):
@@ -745,7 +745,8 @@ emit('held', mb=held)
 
 
 def test_a_call_that_is_cut_or_refused_says_the_peak_it_reached(tmp_path):
-    """SABOTAGES: @CUT@"""
+    """SABOTAGES: a cut call keeps no peak: ``assert peak('cut', lambda: work(80), cap=1.5) is False`` fails in the child; its figure
+    loses its "at least": ``assert 'at least 80.1' in '60.6 + 80.1'``."""
     cut, refused = _peaks("""
 def work(n):
     x = bytearray(b'x') * (n * 2**20)
@@ -761,7 +762,8 @@ assert peak('refused', no, refusable=True) is False
 
 
 def test_the_time_of_a_call_is_held_against_a_clock_around_it(tmp_path):
-    """SABOTAGES: @CLOCK@"""
+    """SABOTAGES: the call is timed in microseconds: ``KeyError: 'ms'`` (the check refuses the record); nothing is held against the
+    clock around: ``assert ['said', 'said', 'said'] == ['said', 'sai...rtion_failed']``."""
     recs = _peaks("""
 peak('x', lambda: time.sleep(0.3))
 for ms in (300.5, 300_000.0, 0.3):
@@ -773,14 +775,16 @@ for ms in (300.5, 300_000.0, 0.3):
 
 
 def test_memory_is_read_in_mebibytes(tmp_path):
-    """SABOTAGE: @UNITS@"""
+    """SABOTAGE: MB of 1000 kB: ``assert (2048.0, 1.0, None, None) == (2000.0, 1.0, None, None)``."""
     (tmp_path / '7').mkdir()
     (tmp_path / '7' / 'status').write_text('Name:\tx\nVmHWM:\t 2048000 kB\nVmRSS:\t    1024 kB\n')
     assert (fs.status_mb(7, 'VmHWM', tmp_path), fs.status_mb(7, 'VmRSS', tmp_path), fs.status_mb(7, 'VmSwap', tmp_path), fs.status_mb(8, 'VmRSS', tmp_path)) == (2000.0, 1.0, None, None)
 
 
 def test_a_fork_that_dies_or_overruns_is_recorded_and_the_others_go_on(tmp_path):
-    """SABOTAGES: @FORK@"""
+    """SABOTAGES: the job runs in the loading process: ``assert (36 > 34 and 1 == 16)``; a connection is carried into the fork:
+    ``assert (3, [...]) == (0, [])``; a fork's failure is not recorded: ``assert ([] == ['memory, die...mory, sleeps']``; no cap on a fork:
+    ``assert (['memory, dies'] == ['memory, die...mory, sleeps']``."""
     recs = _peaks("""
 def die():
     peak('dies', lambda: (bytearray(b'x') * (60 * 2**20), time.sleep(0.4), os.kill(os.getpid(), signal.SIGKILL)))
@@ -796,17 +800,22 @@ emit('state', stopped=stage.stopped, wrong=stage.wrong)
     assert recs[-1] == dict(phase='state', stopped=True, wrong=0) and not (tmp_path / 'pending').exists()
 
 
-def test_a_fork_that_does_nothing_shows_no_growth(tmp_path):
-    """The code and file pages of the loading process are mapped in the copy before the call, or a call that needs nothing
-    reads megabytes: they are dropped by the fork and faulted in again.
+def test_a_fork_shows_no_growth_for_pages_its_parent_had(tmp_path):
+    """The code and file pages of the loading process are mapped in the copy before the call, or a call that reads them
+    shows megabytes it did not take: a fork drops them, to be faulted in again. 40 MB of a mapped file stand for them.
 
-    SABOTAGE: @MAPS@"""
+    SABOTAGE: the copy does not map its parent's pages: ``assert 40.3 < 1.5``."""
     _peaks("""
-import sqlalchemy, sqlmodel, decimal, fractions, asyncio, email.message, http.client, xml.dom.minidom
-from zanzibar import Store
+import mmap
+where = stage.spec['out'] + '.pages'
+with open(where, 'wb') as f:
+    f.write(os.urandom(2**20) * 40)
+with open(where, 'rb') as f:
+    pages = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ)
+read = lambda: sum(pages[i] for i in range(0, len(pages), 4096)) and None
+read()                                          # resident in the parent
 def work():
-    json.dumps(sqlalchemy.select(sqlalchemy.column('x')).compile().params)
-    peak('nothing', lambda: str(sqlalchemy.select(sqlalchemy.column('x'))))
+    peak('nothing', read)
 stage.forked(work, 'memory, nothing')
 """, tmp_path)
     r, = json.loads((tmp_path / 'recs').read_text())        # what the fork wrote
@@ -814,7 +823,7 @@ stage.forked(work, 'memory, nothing')
 
 
 def test_a_memory_stage_that_had_to_be_killed_goes_on_with_the_next_call(tmp_path):
-    """SABOTAGES: @AGAIN@"""
+    """SABOTAGES: the stage is not started again after a kill: ``assert (False is True)``."""
     starts, waits = [], []
 
     def run_stage(stage, cap, **more):
@@ -840,11 +849,12 @@ def test_every_engine_is_asked_the_same_calls_whatever_it_got_through(tmp_path):
     """Chosen from the questions and their answers: no time of an engine is in it, and a box that cut the reads after
     the first few of each kind changes nothing for the lookups.
 
-    SABOTAGES: @PICKS@"""
+    SABOTAGES: a person who was not asked yet is preferred: ``assert [('heavy', 'u...pical', 'u2')] == [('heavy', 'u4')]``; the warm-up
+    check is asked: ``assert [('warm', 'u0...andom', 'u7')] == [('reporter',...andom', 'u7')]``."""
     qs = _questions()
     yes = {f'... user u{n} can_view ticket T{n}': [int(n < 5), n < 5] for n in range(8)}
     got = lambda action, found: [(label, name) for label, name, _ in fs.read_calls(action, qs, found)]       # noqa: E731
-    assert got('what can X see', {}) == got('what can X see', {'what can X see': {'u9': [1, 'x']}}) == [('heavy', 'u1'), ('typical', 'u2')]
+    assert got('what can X see', {}) == got('what can X see', {'what can X see': {'u1': [1, 'x'], 'u2': [1, 'x']}}) == [('heavy', 'u1'), ('typical', 'u2')]
     assert got('who can see Y', {}) == got('expand', {}) == [('plain', 'T0'), ('level', 'T2')]
     assert [(label, name.split()[2]) for label, name in got('check', {'check': yes})] == [('reporter', 'u1'), ('level', 'u3'), ('ghost', 'u5'), ('random', 'u7')]
     assert [name.split()[2] for _, name in got('check', {})] == ['u1', 'u2']
@@ -854,7 +864,8 @@ def test_every_engine_is_asked_the_same_calls_whatever_it_got_through(tmp_path):
 def test_the_memory_stage_asks_the_chosen_question_in_the_app_numbers(side, form, tmp_path, monkeypatch):
     """And holds the answer against the reads': another size, another answer, or the library's own form does not pass.
 
-    SABOTAGES: @ASKS@"""
+    SABOTAGES: every job asks the first question: ``assert (['T0', 'T0'] == ['T0', 'T2']``; the lookup is asked in the library's own
+    form: ``KeyError: 'size'``; the answer is held against nothing: ``assert ['mem'] == ['mem', 'assertion_failed']``."""
     qs, asked, recs = _questions(), [], []
     answers = {'T0': [2, 'two'], 'T2': [3, 'three']}
     (tmp_path / 'found').write_text(json.dumps({form: answers}))
@@ -887,7 +898,7 @@ def test_the_memory_stage_asks_the_chosen_question_in_the_app_numbers(side, form
 def test_a_write_refused_half_way_is_taken_back(half):
     """A page restriction is four tuples: the third is refused and the two that are in come out again.
 
-    SABOTAGES: @BACK@"""
+    SABOTAGES: what got in stays in: ``assert (set() == {('a',), ('b',)}``."""
     plan = dict(kind='a page is restricted', wide=True, reps=[dict(ops=[['remove', ['a']], ['remove', ['b']], ['add', ['c']], ['add', ['d']]])])
     inside = {('a',), ('b',)} if half == 'insert' else {('c',), ('d',)}
     start, done, bad, recs = set(inside), [], [], []
@@ -916,7 +927,7 @@ def test_a_peak_that_cannot_be_reset_is_not_measured(broken, tmp_path, monkeypat
     """Without the reset VmHWM is the peak of the whole life of the process, and would pass for the call's.
 
     SABOTAGES (2026-12-26): ``peak_unmeasurable`` returns None without looking: ``assert (None)``; ``reset_peak`` swallows
-    the error: ``assert (None)``."""
+    the error: ``assert (None)``; a reset that fails later is not heeded: ``assert (60.5, 1.0, None) == (None, None, 'gone meanwhile')``."""
     if broken == 'no permission':
         why = fs.reset_peak(tmp_path / 'nothing' / 'clear_refs')
         assert why and why.startswith('the peak cannot be reset: ') and 'No such file' in why
@@ -939,7 +950,8 @@ def test_a_call_the_supervisor_has_to_kill_leaves_its_peak(cell, monkeypatch):
     the block was freed again, so only the peak (VmHWM) still shows it.
 
     SABOTAGES (2026-12-26): the supervisor does not read ``pending``: ``assert (False is False and not True)`` (the file is
-    still there); it looks at VmRSS in the place of VmHWM: the record's extra is that of the freed block, red on the last line."""
+    still there); it looks at VmRSS in the place of VmHWM: ``assert ('what can X see' == 'what can X see'`` on the last line, the
+    record's extra being that of the freed block."""
     child = ("import json, sys, time; from benchmarks import full_scale as fs; fs.reset_peak(); base = fs.status_mb('self', 'VmRSS'); "
              "open(sys.argv[1], 'w').write(json.dumps(dict(op='what can X see', call='heaviest: u1', first=False, base_mb=base, why_not=None))); "
              "x = bytearray(b'x') * (120 * 2**20); del x; time.sleep(60)")
@@ -981,7 +993,8 @@ def test_the_memory_of_the_server_is_private_and_of_our_processes_only(tmp_path)
     """Ours: the backend and its parallel worker, born during the call. The shared buffers it touches stand apart. The peak
     is between the first look and the last.
 
-    SABOTAGES: @SERVER@"""
+    SABOTAGES: shared pages counted as private: ``assert {'base_mb': 1...b': 20.0, ...} == {'base_mb': 1...b': 20.0, ...}``; the last look
+    in the place of the largest, and every process counted as ours, the same, red."""
     proc = tmp_path
     (proc / '1' / 'task' / '1').mkdir(parents=True)
     _status(proc, 101, 1, 'postgres: app db idle', 10 * 1024, 1024)
@@ -1002,7 +1015,7 @@ def test_the_memory_of_the_server_is_private_and_of_our_processes_only(tmp_path)
 def test_workers_that_never_lived_together_are_not_added_up(tmp_path):
     """Three parallel workers of one query, one after another, then two at once.
 
-    SABOTAGE: @WORKERS@"""
+    SABOTAGE: each process's own peak is added up: ``assert 120.0 == 40.0``."""
     proc = tmp_path
     (proc / '1' / 'task' / '1').mkdir(parents=True)
     _status(proc, 101, 1, 'postgres: app db idle', 10 * 1024, 0)
@@ -1022,7 +1035,7 @@ def test_workers_that_never_lived_together_are_not_added_up(tmp_path):
 def test_the_sampler_looks_often_enough(tmp_path):
     """The program itself, for a second: a look every 5 ms is about 200; a busy machine still gives 20.
 
-    SABOTAGE: @LOOK@"""
+    SABOTAGE: a look every 0.5 s: ``assert 3 >= 20``."""
     (tmp_path / '1' / 'task' / '1').mkdir(parents=True)
     _status(tmp_path, 101, 1, 'postgres: app db idle', 1024, 0)
     child = subprocess.Popen([sys.executable, '-I', fs.server_mem.__file__, '1', str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -1077,7 +1090,12 @@ def test_a_server_backend_that_works_is_seen_to_grow():
 def test_the_summary_says_every_caveat(tmp_path):
     """One table per site and database, on top: p50, p95 and the memory of one call for each engine, marked as the rows are.
 
-    SABOTAGES: @SUMMARY@"""
+    SABOTAGES: no ``~``: ``['1', '2', ...] == ['~1', '~2', ...]`` (and on the write's and the first write's time the same); a wrong
+    answer's figure shown: ``['~220,000', '- (n=1)', '20 + 5']``; the smallest of the calls shown, or what was lost left out:
+    ``'20 + at least 30 (heavy: u1, cut at 5 s)' != ...``; a fork's time shown: ``KeyError: 'clean'``; the first write's memory taken
+    from the fork: ``['~220,000', '- (n=1)', '20 + 8 (insert)']``; the row of many reads from the peak of the load: ``'20 + 79
+    (1,234 reads)' != '20 + 43 (1,234 reads)'``; a lookup in the library's own form: ``assert ['1 (repeats ...repeats cut)'] ==
+    ['99', '2']``; no tuple count on a row: red on ``'; 3 tuples a time;'``."""
     def op(name, **kw):
         return dict(phase='op', op=name, count=30, p50_ms=1.0, p95_ms=2.0, p99_ms=None, max_ms=4.0, mean_ms=1.0, statements_p50=1, client_cpu_ms=1.0, server_cpu_ms=None, which='repeat',
                     first_p50_ms=5.0, first_max_ms=6.0, size_p50=1, size_max=1, stopped=None, answers={'q': 'a'}, clean=True, **kw)
@@ -1129,11 +1147,10 @@ def test_the_summary_says_every_caveat(tmp_path):
 
 
 def test_a_write_the_library_refuses_is_a_result_of_the_memory_stage_too(cell, monkeypatch):
-    """The fan-out cap refuses the wide writes of the graph index. The insert's process records the peak it reached and why;
+    """The fan-out cap refuses the wide writes of the graph index. The insert's fork records the peak it reached and why;
     the delete's has nothing to delete and says so, and the cell goes on.
 
-    SABOTAGES (2026-12-26): ``memory`` does not give the stage its session (so it was as first written), or the delete's
-    process does not catch the refusal of the insert: ``assert (3, [{'phase'...'open', ...}]) == (0, [])``, both."""
+    SABOTAGE (2026-12-26): a fork does not catch the refusal: ``assert (3, [{'phase'...'open', ...}]) == (0, [])``."""
     monkeypatch.setenv('ZANZIBAR_MAX_CLOSURE_FANOUT', '25')
     rc, recs = cell('graph')
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
@@ -1149,7 +1166,7 @@ def test_a_write_the_library_refuses_is_a_result_of_the_memory_stage_too(cell, m
 def test_a_throughput_client_is_loaded_once_and_serves_every_window(clients, loaded, cell, monkeypatch):
     """The clients and the writer: without this every window loaded its own, nine processes for two clients.
 
-    SABOTAGE: @KIDS@"""
+    SABOTAGE: the clients are loaded again for each window: ``assert (0 == 0 and 3 == 3 and 4 == 2)``."""
     real, spawned = fs.Cell.spawn, []
 
     def spawn(self, stage, n=0, **more):
@@ -1170,11 +1187,14 @@ def test_a_throughput_client_is_loaded_once_and_serves_every_window(clients, loa
     ([3, 1, 1, 1], 0, 4, None, None),
     ([1, 1, 3, 1], 3, 3, 'after 3 of 4', None),
     ([1, 1, 1, 1, 3], 3, 5, None, 'after 1 of 12'),           # slow only when asked again
+    ([1] * 45 + [3], 12, 46, None, 'after 42 of 48'),         # slow late: enough calls for a p95, which is not printed
 ])
 def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, calls, stopped, cut, monkeypatch):
     """``--slow-s``: once a call takes longer, two measured calls in all, and no p95.
 
-    SABOTAGES: @SLOW@"""
+    SABOTAGES: nothing is slow: ``assert (16, None, None) == (2, 'after 2 of 4', None)``; the process's first call counts:
+    ``assert (2, 'after 2 of 4', None) == (16, None, None)``; three calls: ``assert (3, 'after 3 of 4', None) == (2, ...)``; the
+    repeats go on: ``assert (16, None, None) == (5, None, 'after 1 of 12')``; the p95 stays: ``assert (not True or (1000.0 is None))``."""
     clock, made, recs = [0], [], []
     monkeypatch.setattr(fs, 'time', types.SimpleNamespace(perf_counter=lambda: clock[0], perf_counter_ns=lambda: clock[0] * 10**9, process_time_ns=lambda: 0))
 
@@ -1198,7 +1218,9 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(cel
     """Every call is over a limit of a microsecond: two calls of each read and of each write, one person of each of two
     kinds (the two the memory stage asks too), no referee, no window of lookups.
 
-    SABOTAGES: @ALLSLOW@"""
+    SABOTAGES: the writes go on: ``assert False`` (every write is slow, count 2); the unmeasured lookups are made all the same:
+    ``assert 1 == 0``; the lookup windows run: ``assert ([] == ['lookup, 1 c...and a writer']``; the summary does not say it:
+    ``assert ('slow: n=2' in ...``."""
     rc, recs = cell('set', '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5')
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     ops = {r['op']: r for r in recs if r['phase'] == 'op'}
@@ -1207,7 +1229,7 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(cel
     assert reads['what can X see']['count'] == 2 and reads['expand']['count'] == 2
     writes = {o: r for o, r in ops.items() if o.startswith(('insert', 'delete'))}
     assert all(r['slow'] and r['count'] == 2 and r['stopped'].startswith('after 2 of 5') for r in writes.values()), writes
-    assert next(r for r in recs if r['phase'] == 'memory')['referees_skipped'] is True
+    assert next(r for r in recs if r['phase'] == 'memory')['referee_lookups'] == 0
     mem = [r['op'] for r in recs if r['phase'] == 'mem' and not r['first']]
     assert [mem.count(x) for x in fs.READ_ACTIONS][1:] == [2, 2, 2] and mem.count('check') in (1, 2), mem    # checks: one of each answer the reads got to
     flow = {r['what']: r for r in recs if r['phase'] == 'throughput'}
@@ -1217,7 +1239,8 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(cel
 
 
 def test_the_two_people_asked_of_a_slow_lookup_are_a_typical_and_a_heavy_one():
-    """SABOTAGE: @PEOPLE@"""
+    """SABOTAGE: the groupless person first: ``assert ['u9', 'u2'] == ['u2', 'u1']``; two checks of each answer all the same:
+    ``('level', 'u3') != ('ghost', 'u5')``."""
     qs = _questions()
     assert [u for _, u in fs.question_lists(qs)[2][:2]] == ['u2', 'u1']
     assert [name for _, name, _ in fs.read_calls('what can X see', qs, {})] == ['u1', 'u2']
@@ -1230,7 +1253,7 @@ def test_the_two_people_asked_of_a_slow_lookup_are_a_typical_and_a_heavy_one():
 def test_the_generator_gives_the_same_bytes_for_the_same_seed():
     """In two processes whose string hashes differ: nothing comes out of the order of a set.
 
-    SABOTAGE: @SEEDED@"""
+    SABOTAGE: the users go through a set: the two processes give different digests, red."""
     code = """
 import hashlib, json
 from benchmarks import atlassian_scale_gen as gen, full_scale as fs
@@ -1248,7 +1271,7 @@ print(json.dumps(out))
 
 
 def test_the_key_of_a_saved_seed_holds_what_it_was_made_from():
-    """SABOTAGE: @KEY@"""
+    """SABOTAGE: the wide repetitions left out of the key: ``assert 10 == 11``."""
     a = dict(world='confluence', scale=0.1, profile='open', group_depth=0, users=100, seed=1, checks=10, reverses=5, write_reps=3, wide_reps=2, restricted_share=0.5,
              overlap=0.6, backend='set', db='sqlite', op_box=1.0)
     key = lambda **kw: fs.seed_key(types.SimpleNamespace(**{**a, **kw}))       # noqa: E731
@@ -1260,7 +1283,9 @@ def test_the_key_of_a_saved_seed_holds_what_it_was_made_from():
 def test_one_seed_serves_the_engines_and_no_write_reaches_it(cell, tmp_path, monkeypatch):
     """Two engines, one generated and loaded database: each gets a copy, and what they write stays in the copy.
 
-    SABOTAGES: @COPY@"""
+    SABOTAGES: the cell works in the saved database: ``assert 156 == 0`` (its tuple log has rows), SQLite and PostgreSQL; every cell
+    seeds anew: ``KeyError: 'reused'``; a cut seed is kept: ``StopIteration``; the copy is not dropped on PostgreSQL:
+    ``['tk334_seed_...', 'tk334_cell_...', 'tk334_cell_...'] == ['tk334_seed_...']``."""
     from sqlalchemy import create_engine, text
     from sqlalchemy.pool import NullPool
     real, spawned = fs.Cell.spawn, []

@@ -894,20 +894,23 @@ class Stage:
             rnd = random.Random(a.seed + 3)
             # They ask again: not when a lookup is slow (two calls at most), nor at a size where it surely is.
             slow = 'what can X see' in self.slow
+            refereed = 0                        # lookups made again here
             for user in [] if slow or (self.side is SetSide and a.scale > 0.1) else asked:
                 self.at(f'referee {user}')
+                refereed += 1
                 got = e.can_see(user, self.obj, ids).bitmap()
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects']))
                 self.expect([i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
             if not slow:
+                refereed += 1
                 nobody = e.can_see('ghost0', self.obj, ids).bitmap()
                 self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
                             'a person who is nobody sees something that check refuses')
             many = base.proc_mb('VmHWM')                            # before garbage is collected by us
             gc.collect()
             self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(loaded, many),
-                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, referees_skipped=slow, server_mb=backends_mb(self.meter.mine))
+                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, referee_lookups=refereed, server_mb=backends_mb(self.meter.mine))
 
     # -- writes --------------------------------------------------------------- #
 

@@ -1,6 +1,8 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Changed again 2026-12-26** after an independent check of the memory stage (it failed it) and the owner's rule that a slow action is run once or twice:
+> one load and a fork per memory call; one seeded database per site and database; the hours of section 2, which were too low before.
 > **Extended 2026-12-26** (owner: the peak memory of each action; one tuple added and removed): the memory stage, `benchmarks/server_mem.py` and the summary
 > tables on top of the report (sections 1 and 2; section 5 is a smoke run of it).
 > **Corrected 2026-12-25 after an independent check** (seven faults, all real): autovacuum was charged to the calls; a server whose CPU cannot be read did not
@@ -16,7 +18,9 @@
 ## 1. What is measured
 
 One cell is (site, size, engine, database). A supervisor runs its stages one after another, each in a process of its own:
-seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuum and disk, throughput, memory (a process per action). All engines leave the same records.
+seed, first bulk build, disk, open (a new process), reads, writes, disk, vacuum and disk, throughput, memory. All engines leave the same records. With `--seed-cache`
+the tuples and questions are generated and loaded once per site, size and database, and each cell works on a copy of its own (a file on SQLite, `CREATE DATABASE ...
+TEMPLATE` on PostgreSQL): the generator is seeded and gives the same bytes (tested), and no cell's writes reach another's.
 
 | what | how |
 |---|---|
@@ -26,8 +30,11 @@ seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuu
 | server CPU (PostgreSQL) | `/proc/<pid>/schedstat` of the children of the postmaster that serves our connection. Serving: our backends and their parallel workers, also those that ended meanwhile. Autovacuum, WAL writer, checkpointer and background writer stand apart; the benchmark's own connection and other servers are not counted. A small process of its own (about 1.5% of a core, RUN) looks every 50 ms to know who ended; what came and went between two looks belongs to nobody and is printed as "up to ... ended unseen" once it is more than 5% of the figure |
 | throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. Checks and people are asked in an order shuffled by `--seed`, the same for every engine: a slow one does not get through all of them, and must not be left with the first few kinds. The report says how many different people and how many different checks were asked. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
 | memory | settled and peak per process and stage; `shared_buffers` in the record. A client count that does not fit in memory is recorded as not run |
-| memory of one action (2026-12-26) | what the client process held before one call and how far its peak (VmHWM, reset through `/proc/self/clear_refs` before the call) went above it, for check, expand, "who can see Y", "what can X see" and the insert and delete of every kind of write. A process per action, after everything timed, so no timed figure is touched; before each call `gc` and `malloc_trim`, or a freed block is used again without showing (RUN). Reads: the heaviest question and a typical one, picked from the first pass (checks: of the allowed and of the refused). Writes: the first repetition of each kind, as the first write after opening (time and memory) and once more; insert and delete in processes of their own. A call cut by `--call-cap`, refused, or in a stage the supervisor killed keeps the peak it reached ("at least"). PostgreSQL: the private memory (RssAnon) of our backends and parallel workers, SAMPLED every 5 ms (a lower bound), shared buffers apart. Where the peak cannot be reset, or the server is not on the machine, the report says `not measured` |
-| summary (2026-12-26) | on top of the report, a table per site and database: check, what can X see, who can see Y (both lookups in the app's own numbers), add and remove ONE tuple, cheap (a person joins a small group) and expensive (a big group gets a project or space), each with p50, p95 and memory per engine; and the first write after opening. A page restriction and a new issue or page are several tuples, and their rows say how many |
+| slow actions | once a call takes over `--slow-s` (2 s), that action gets **two measured calls at most** in a stage, no p95 and `n=` beside the figure. Lookups ask a typical and a heavy person first, the same two the memory stage asks. The process's very first call does not make its action slow. The unmeasured cross-checks of a slow lookup are not run, nor are the lookup and mix throughput windows (recorded as not run). Answers are compared on the questions that both engines were asked |
+| memory of one call | what the client process held before one call and how far its peak (VmHWM, reset through `/proc/self/clear_refs`) went above it. After everything timed, the store is loaded ONCE and a fork of that process makes each call and ends: check, expand, "who can see Y", "what can X see", and the insert and the delete of every kind of write. No connection or transaction is carried into a fork. The fork maps the file pages its parent had before it measures; before each call `gc` and `malloc_trim`. The same calls for every engine, chosen from the questions and not from any engine's times. Each call's answer is held against the reads stage's. One write warms the loading process before the write forks. A call cut, refused or killed keeps the peak it reached ("at least"). PostgreSQL: private memory (RssAnon) of our backend and parallel workers, SAMPLED every 5 ms; at each look those alive are added up and the largest sum kept; shared buffers apart |
+| first write after opening | the first write of the writes stage, a newly loaded process and no fork: its time and its memory are of one call |
+| memory over many reads | the peak of the reads stage, which collects no garbage between calls. The set engine's lookups leave cyclic garbage, so this is well above one call's figure (about 2 times at f=0.02, RUN by the checker) |
+| summary | on top of the report, a table per site and database: check, what can X see, who can see Y (both lookups in the app's own numbers), add and remove ONE tuple, cheap (a person joins a small group) and expensive (a big group gets a project or space), each with p50, p95 and memory per engine; the first write after opening; the peak over many reads. A page restriction and a new issue or page are several tuples, and their rows say how many |
 | disk | tables and indexes apart: before the writes, after them, after vacuum. The list comes from the models of the engine's package, so the graph index's second stored form is counted once it has models there; a `zanzibar_*` table nobody lists is counted and named |
 | answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG |
 | what is not built | a cell that is stopped (time, memory, disk, killed) keeps its column: what stopped it, where, memory and size. A cell never run says NO RECORD |
@@ -44,12 +51,14 @@ One cell at a time, on a machine with nothing else on it. A lock file refuses a 
 
 ```bash
 export PYTHONPATH=$PWD:$PWD/src DSN=postgresql+psycopg2://postgres@127.0.0.1:5432/postgres OUT=tk334_full_final.jsonl
-# Each cell ends with the memory stage, one process per action: --call-cap bounds each of its calls, --stage-cap each of its processes.
-cell() { python -m benchmarks.atlassian_scale_bench --mode full --scale 1.0 --out $OUT --dsn $DSN --dbdir /big/disk --idle-wait 900 \
-  --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
+# --seed-cache: each site is generated and loaded once per database (on PostgreSQL as databases tk334_seed_<key>, to be dropped afterwards; CREATEDB is needed).
+# A call over --slow-s (2 s) limits its action to two calls; --call-cap bounds one call; --stage-cap one stage and each forked call.
+cell() { python -m benchmarks.atlassian_scale_bench --mode full --scale 1.0 --out $OUT --dsn $DSN --dbdir /big/disk --seed-cache /big/disk/seeds --opens 1 \
+  --idle-wait 900 --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
 for db in sqlite pg; do for e in set bitmap graph; do
-  cell --world jira --db $db --backend $e --build-cap 7200
-  for s in 0.5 0.2 0.05; do cell --world confluence --restricted-share $s --db $db --backend $e --build-cap 7200; done
+  cap=7200; [ $e = graph ] && cap=1800      # the graph index cannot be built at this size (below): half an hour says it
+  cell --world jira --db $db --backend $e --build-cap $cap
+  for s in 0.5 0.2 0.05; do cell --world confluence --restricted-share $s --db $db --backend $e --build-cap $cap; done
 done; done
 python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 ```
@@ -62,24 +71,38 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 - `--disk-floor-mb` watches the disk of `--dbdir` and, on PostgreSQL, those of the data directory and of the WAL. Tables in another tablespace are not watched.
 - `--scale 1.0` is 1,000,000 issues or 600,800 pages.
 
-- **The memory stage adds 4 processes for the reads and 2 per kind of write**, each loading the store: at full size the set engine
-  loads for 2 to 2.5 minutes each time, so 10 processes (Jira) or 12 (Confluence) add 20 to 30 minutes of loading plus the calls: two "what can X see" of up to
-  `--call-cap` each, about 0.5 h in all per set-engine cell (REASONED). The hours below do not include it.
+**What a cell loads, asks and waits for**, set engine at full size on this 16 GB machine (REASONED; inputs: one load 2 to 2.5 min and one lookup 317 to 565 s,
+READ in `docs/tk314-scale-results-2026-12-06.md`; the first new issue 220 s, READ there):
 
-| cell | expected, hours (all REASONED; the inputs in brackets) |
-|---|---|
-| set engine, either site | 1 to 1.5: it loads for 2 to 2.5 minutes in every process (READ, `docs/tk314-scale-results-2026-12-06.md`), 7 of them, and one lookup takes 317 to 565 s (READ, same), so the time box holds 3 to 6. Lookup throughput will read 0 with one cut: no lookup ends inside 30 s. Four clients need about 40 GB: recorded as not run on this machine |
-| roaring engine, either site | 0.5 to 1.5: no record of its build time at this size was found |
-| graph index, Jira, rows as today | **not built.** It needs about 610 GB (READ, `docs/tk350-full-size-plan-2026-12-25.md` on `wt/scale`). Stops at the memory, disk or 2-hour limit |
-| graph index, Confluence, rows as today | **not built**: the builder takes its one-tuple-at-a-time path here, 137 to 301 s for 260 pages (RUN, busy machine). Stops at 2 hours; `--build-cap 1800` says the same sooner |
-| graph index, the three new tables | 2 to 3 once they exist: a build of 5 to 10 CPU minutes plus the load (READ, same plan). A wide write over 100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FANOUT`) and recorded as refused |
+| item | before (2026-12-26 morning) | after |
+|---|---|---|
+| loads of the store | open 3, reads 1, writes 1, memory 10 (Jira) or 12, throughput clients 2: 17 to 19 loads, 38 to 47 min | 5 (open, reads, writes, memory, one client), 11 min. The open time is now the median of 4: each stage records its own |
+| reads, slow lookups | first pass and repeats each up to `--op-box`, plus one unmeasured "nobody" lookup: about 65 min | 2 lookups: 11 to 19 min |
+| writes | the first write 220 s, the rest about 1 min | the same |
+| memory calls | 2 lookups, and the first write again in each of 6 to 8 write processes: 37 to 48 min | 2 lookups and one warm write: 15 to 23 min |
+| throughput | check and lookup windows of 35 s, a lookup cut 60 s after | the check window, 35 s. Lookup and mix windows not run (slow). Four clients do not fit in memory either way |
+| seed, disk, vacuum | 3 to 6 min in every cell | seeded once for the three engines: about 2 to 4 min a cell |
+| idle waits (`--idle-wait 900`: only while the load is over 1.5) | up to 18, mostly instant on a quiet machine | up to 10 |
 
-All 24 cells: about 1.5 days one after another, nearly half of it graph cells that will not build (REASONED).
+Throughput clients are now loaded once and serve every window: 5 processes in the place of 15 where they all fit. A warm client is no less true here, the reads
+being warm figures already. Timed stages keep loads of their own; only the memory stage forks.
 
-**Limits of the memory figures** (REASONED). `extra` can be low, never high: memory Python holds in part-used blocks is in `base` and is used again without
-growth, and a typical question is asked after the heaviest one in the same process. The kernel's counters are good to about 0.1 MB, so 0 means "less". The call
-is the first of its question in that process, so what an engine builds at first use and keeps is in `extra`. `Store` (graph index) holds a set engine too, which
-is in its `base`. The server's figure can miss a short peak.
+| cell | before, hours | after, hours (all REASONED) |
+|---|---|---|
+| set engine, either site (8 cells) | 2.5 to 3 (this doc said 1 to 1.5, which left out most loads and the memory stage) | 0.8 to 1.1 |
+| roaring engine, either site (8 cells) | 0.5 to 1.5: no record of its build or lookup time at this size was found | 0.5 to 1.5: its loads are cheap, so little changes unless its lookups are slow |
+| graph index, rows as today (8 cells) | up to 2 each: **not built.** Jira needs about 610 GB (READ, `docs/tk350-full-size-plan-2026-12-25.md` on `wt/scale`); Confluence takes the one-tuple-at-a-time path, 137 to 301 s for 260 pages (RUN, busy machine) | 0.6 each with `--build-cap 1800`: the same "not built" |
+| **all 24 cells, one after another** | **40 to 52** | **15 to 25**, of which set engine 6 to 9, roaring 4 to 12, graph 5 |
+
+A graph index on three new tables would be 2 to 3 hours a cell once it exists (a build of 5 to 10 CPU minutes plus the load; READ, same plan); a wide write over
+100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FANOUT`) and recorded as refused. The largest unknown is the roaring engine; its first full-size cell
+settles it.
+
+**Limits of the memory figures.** `extra` can be low: memory Python holds in part-used blocks is in `base` and is used again without growth. A few tenths of a
+MB of code pages first used by the call are in it. Pages a fork writes to are copied, which takes physical memory (most of the store, for a large one) and is not
+growth of its resident size: not counted, and `--rss-cap-mb` is held against the larger of the two processes, not their sum. The set engine's one-call figure
+leaves out the garbage a running process holds; read the row of many reads beside it. The server's figure can miss a short peak; the fork's connection is new, so
+what the server builds at first use is in it. The write forks come after a warm write, so they are not first writes; the delete's fork catches up on the insert.
 
 ## 3. What a shared machine makes untrustworthy
 
