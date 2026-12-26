@@ -174,9 +174,21 @@ study or measure it. Do not write to it directly from an application; use a `Sto
   after that write raises {py:exc}`zanzibar.CascadeNotRun`; the transaction stays open:
   roll back, or run the cascade and commit again.
 - The check proves a cascade ran, not that it ran with the right watermark: pass the
-  `outbox_watermark` read before the first write. A refused write (for example
-  {py:exc}`zanzibar.ClosureFanoutExceeded`) still leaves the transaction owing a cascade or
-  a rollback.
+  `outbox_watermark` read before the first write.
+- **A cascade that raised is not run again.** When `run_cascade`, `reconcile`,
+  `reconcile_subject`, `reconcile_subjects` or `backfill` raises after it has changed something,
+  or `advance_index` does, `session.commit()` and every further write raise
+  {py:exc}`zanzibar.InterruptedWrite` until you roll back. Then make the whole write again. A
+  rollback to a savepoint taken before the call is enough. Running the cascade again could not
+  finish the work and would store a revoked permission as still granted.
+- A `reconcile` or `audit_fixpoint` of your own, outside a cascade, can leave other relations
+  to check. The next `run_cascade` in the same transaction checks them, so run one before you
+  commit: after the commit they are forgotten.
+- **One tuple can be several index writes** (one for each edge that `RuleSet.apply` returns). If
+  one of them is refused, the edges before it are in your transaction, so roll back the whole
+  tuple: take a savepoint before its first edge. A refusal for size
+  ({py:exc}`zanzibar.IndexResourceLimit`) enforces that: the commit raises `InterruptedWrite`
+  until you do. A refusal for a cycle ({py:exc}`zanzibar.AdmissionRejected`) does not.
 - A `Store` does all of this for you, in the write (`sync=True`) or in
   {py:meth}`zanzibar.Store.catch_up` (`sync=False`).
 

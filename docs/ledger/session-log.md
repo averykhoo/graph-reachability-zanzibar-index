@@ -4,6 +4,14 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
+## 2026-12-26a · kind: open
+
+- **opened:** 2026-12-26T02:59:04+00:00 by claude-code/cloud
+- **start head:** 85e5688d74273090b525ce24acbc6b741c209e64
+- **tasks:** TK-349, TK-343
+
+---
+
 ## 2026-12-23a · kind: pause
 
 - **tasks:** TK-330, TK-337, TK-338, TK-339, TK-341, TK-325, TK-332, TK-333, TK-342, TK-343, TK-344,

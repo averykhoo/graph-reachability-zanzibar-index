@@ -8,9 +8,9 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from types import EllipsisType
 from typing import Any, NoReturn, Protocol, cast
-from sqlalchemy import (ARRAY, ColumnElement, CursorResult, Engine, Row, Table, any_, bindparam,
-                        cast as cast_to, column, delete, event, func, insert, literal_column,
-                        select as sa_select, true, tuple_, update)
+from sqlalchemy import (ARRAY, ColumnElement, CursorResult, Engine, FromClause, Row, Table, any_,
+                        bindparam, cast as cast_to, column, delete, event, func, insert,
+                        literal_column, select as sa_select, true, tuple_, update)
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
@@ -106,12 +106,16 @@ def _arrays(columns: Sequence[ColumnElement], rows: Sequence[Sequence[Any]]):
 
 def rows_by_id(session: Session, columns: Sequence[Any], key: ColumnElement,
                ids: Sequence[int], *where: Any, limit: int | None = None,
-               group: bool = False) -> list[Row]:
+               group: bool = False, joined: FromClause | None = None) -> list[Row]:
     """``columns`` of every row whose ``key`` is one of ``ids`` and that meets ``where``, at
-    most ``limit`` of them; ``group``: one row for each value of ``key``, for aggregates."""
+    most ``limit`` of them; ``group``: one row for each value of ``key``, for aggregates.
+    ``joined``: the ``a.join(b, ...)`` to read from. A join of two tables is named here, not in
+    ``where``, where SQLAlchemy's cartesian-product check misses it on PostgreSQL (TK-349)."""
     if not ids:
         return []
     conn, query = session.connection(), sa_select(*columns).where(*where)
+    if joined is not None:
+        query = query.select_from(joined)
     if group:
         query = query.group_by(key)
     if not is_sqlite(session):
@@ -198,8 +202,8 @@ def reached_names(session: Session, store_id: str, sources: Sequence[int], objec
     e, n = Edge.__table__, Node.__table__                # type: ignore[attr-defined]
     return rows_by_id(session, (e.c.subject_id, n.c.id, n.c.name), e.c.subject_id, sources,
                       e.c.store_id == store_id, e.c.indirect_edge_count > 0,
-                      n.c.id == e.c.object_id, n.c.type == object_type,
-                      n.c.predicate == predicate)
+                      n.c.type == object_type, n.c.predicate == predicate,
+                      joined=e.join(n, n.c.id == e.c.object_id))
 
 
 def recorders(session: Session, store_id: str, ids: Sequence[int],

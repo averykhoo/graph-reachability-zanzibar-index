@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-24
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Store each distinct set of viewers once and point the objects at it, with a few exceptions per object ("a wildcard, but partial", owner 2026-12-24). Jira open, 3,000 issues: 2,927,804 pairs are 78 sets, 11,238 memberships (RUN, checked).
@@ -26,3 +26,4 @@ Build it only if the roaring engine proves too slow: over about 10 ms per check 
 ## Log
 
 - 2026-12-23a (claude-code/cloud): Decision (PROVISIONAL, agent, 2026-12-25): not built. Its trigger was a check over 10 ms on PostgreSQL or a typical Confluence lookup over 0.5 s; the medians are now 2.1 to 7.8 ms with the store kept open (TK-334), and the typical lookup was 0.40 s, the heaviest people 0.67 s. Reopen if the final benchmark puts the typical lookup over 0.5 s, and count real data first.
+- 2026-12-26a (claude-code/cloud): e6b180f: TK-351, TK-352: leaf rows and shared viewer sets, filed from the checked review

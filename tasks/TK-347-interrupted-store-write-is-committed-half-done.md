@@ -8,7 +8,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-23
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 A `Store` write or `catch_up()` cut off by an exception that is not an `Exception` (Ctrl-C, SystemExit, a timeout signal) stays half done in the session; the next call commits it, and a blocked user is ALLOWED, after a reopen too.
@@ -26,3 +26,5 @@ Blocks TK-344 (0.1.4).
 ## Log
 
 - 2026-12-23a (claude-code/cloud): Fixed on wt/tk347 (27b0358), merged: the session is marked before the first staged row and commits are refused while the mark stands. Author RUN: 19,060 interrupted SQLite runs over 13,663 boundaries, 0 inconsistent; every boundary on PostgreSQL; 28 mutants red. Coordinator RUN after the merge: norollback, sigint (150 signals, 0 wrong), nr2 and nr3_stored agree. Not covered: raw Connection commits, outer transactions (TK-346), a SetEngine interrupted inside the caller own commit (documented), BitmapEngine has no mark (roaring plan). Independent check and gate running.
+- 2026-12-26a (claude-code/cloud): 5884cdb: TK-347: interrupted Store write committed half done, filed with repros; holds TK-344
+- 2026-12-26a (claude-code/cloud): b829472: TK-347: evidence and state after the merge

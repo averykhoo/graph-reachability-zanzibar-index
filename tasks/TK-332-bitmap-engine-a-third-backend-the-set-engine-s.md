@@ -9,7 +9,7 @@ deps: [TK-333]
 source: session 2026-12-12c
 created: 2026-12-12
 moved: 2026-12-12c
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Bitmap engine: a third backend, the set engine's semantics materialized as roaring bitmaps on disk
@@ -43,3 +43,6 @@ Step 1 (in flight 2026-12-12c): a fable design pass, docs/tk332-bitmap-engine-de
 - 2026-12-23a (claude-code/cloud): Design finished for the engine and the index, attacked by two other agents (24 findings, 10 of them on stale or wrong answers or on tests that would prove nothing), all reconciled. Order, ownership and measurements: docs/roaring-build-plan-2026-12-23.md. Nothing built. Builds start after 0.1.4 is pushed (TK-347). Next: S1 and C1, the TK-333 probe at f=1.0 on the idle machine, then S2.
 - 2026-12-23a (claude-code/cloud): Stages S1, S2 and E1 are built, each passed by another agent, merged and pushed on the work branch (ba838c8). E2 (object side) and E3 (admission) are being built now. Order and results: docs/roaring-build-plan-2026-12-23.md, dated updates at the top. Next: merge E2 and E3, then E4 (front door).
 - 2026-12-23a (claude-code/cloud): E4 (BitmapStore, store/bitmap.py) built, PASS from two checkers after one fix round, merged. Next: M-P probe at f=1.0 (TK-333) on the idle machine, then E5 to E9. What E6 and D1 owe: docs/roaring-build-plan-2026-12-23.md, top update.
+- 2026-12-26a (claude-code/cloud): b216f3d: TK-332: prototype merged, progress recorded
+- 2026-12-26a (claude-code/cloud): bd76037: TK-332: no internal ids or repo paths in the public docstrings (branch gate, tests tile 3)
+- 2026-12-26a (claude-code/cloud): 4bc1260: TK-345, TK-332: id ranges and rebuild-as-defrag noted
