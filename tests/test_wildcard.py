@@ -8,7 +8,8 @@ and the structural invariant checker after every op. P4 adds the read-path tests
 import pytest
 from sqlmodel import select
 
-from zanzibar.graphindex import Node, Edge
+from zanzibar.graphindex import Node
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import (
     Entity, RelationalTriple, parse_openfga_schema,
 )
@@ -57,8 +58,7 @@ def _info(schema, object_wildcard_shapes=frozenset()):
 
 def _direct_edges(widx):
     session, store_id = widx.idx.session, widx.idx.store_id
-    return [e for e in session.exec(select(Edge).where(Edge.store_id == store_id)).all()
-            if e.direct_edge_count > 0]
+    return [e for e in iter_pairs(session, store_id) if e.direct_edge_count > 0]
 
 
 def _nodes(widx):

@@ -10,12 +10,13 @@ P3 tests (boolean spec §4, §8.3): the delta outbox replaces in-memory delta li
 """
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, create_engine
 
 from zanzibar.graphindex import Edge, ReachabilityIndex, IndexStore
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from tests.wildcard_helpers import make_wildcard_index
 
@@ -113,7 +114,7 @@ def test_derived_flag_set_only_by_processor_writes():
     # running the cascade here would mint the derived edge the next step writes by hand.
     widx.add_tuple('...', 'user', 'alice', 'viewer.0', 'doc', 'd1')
     session.flush()
-    assert all(not e.derived for e in session.exec(select(Edge)).all())
+    assert all(not e.derived for e in iter_pairs(session, 'test'))
     session.rollback()
 
     # processor write into the derived-public family: direct edge flagged
@@ -121,7 +122,7 @@ def test_derived_flag_set_only_by_processor_writes():
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False
     session.commit()
-    flagged = [e for e in session.exec(select(Edge)).all() if e.derived]
+    flagged = [e for e in iter_pairs(session, 'test') if e.derived]
     assert len(flagged) == 1 and flagged[0].direct_edge_count == 1
 
     # processor removal clears it (row deleted entirely here)
@@ -129,7 +130,7 @@ def test_derived_flag_set_only_by_processor_writes():
     widx.remove_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False
     session.commit()
-    assert all(not e.derived for e in session.exec(select(Edge)).all())
+    assert all(not e.derived for e in iter_pairs(session, 'test'))
     session.close()
 
 
@@ -209,7 +210,7 @@ def test_self_pair_is_reachable_only_through_a_cycle(env):
     wm = outbox_watermark(session, 's')
     g1 = idx.node('member', 'group', 'g1', create_if_missing=False)
     alice = idx.node(..., 'user', 'alice', create_if_missing=False)
-    assert session.exec(select(Edge)).all()          # the store is not empty
+    assert list(iter_pairs(session, 's'))             # the store is not empty
 
     def plant(node):
         session.add(Edge(store_id='s', subject_id=node.id, object_id=node.id,

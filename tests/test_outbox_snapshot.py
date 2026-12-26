@@ -55,6 +55,7 @@ from zanzibar.graphindex.invariants import (check_invariants, install_paranoia,
                                             verify_outbox_deltas)
 from zanzibar.graphindex.models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import build_index, rebuild_index
 from tests.dbengine import shared_engine
@@ -132,8 +133,7 @@ def _built_in_place(engine):
 
 
 def _pairs(session, store_id='x'):
-    return set(session.exec(select(Edge.subject_id, Edge.object_id)
-                            .where(Edge.store_id == store_id)).all())
+    return {(e.subject_id, e.object_id) for e in iter_pairs(session, store_id)}
 
 
 def _actions(session, store_id='x'):

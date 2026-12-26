@@ -326,7 +326,7 @@ formal/conformance/extractor.py::_classify_edges	py:function	e9962f2b370ab52c
 formal/conformance/extractor.py::_edge_projection	py:function	597e4bfc9219ea4c
 formal/conformance/extractor.py::derived_relations	py:function	602cde6b99372ea7
 formal/conformance/extractor.py::diff_states	py:function	6e186c7de2c3773f
-formal/conformance/extractor.py::extract_sql_state	py:function	b362ae3effe7d7bc
+formal/conformance/extractor.py::extract_sql_state	py:function	2eb775153f9237e9
 formal/conformance/extractor.py::graph_fragment_ledger	py:function	887da0052e3e6a4b
 formal/conformance/extractor.py::lean_graph_state	py:function	844ebaf63f1c7589
 formal/conformance/extractor.py::python_graph_state	py:function	4b08ad349fbe3261
@@ -346,7 +346,7 @@ formal/conformance/test_conformance_remove.py::_assert_poisoned	py:function	57d7
 formal/conformance/test_conformance_state.py::test_derived_arm_multiplicity_ledger	py:function	c652b4aadb27d9df
 formal/conformance/test_conformance_state.py::test_edge_counts_channel_is_not_clamped	py:function	5ccf57aef85e2fc5
 formal/conformance/test_conformance_state.py::test_no_corpus_nests_a_pure_union_inside_an_impure_one	py:function	ee3551e1ce35bf80
-formal/conformance/test_conformance_state.py::test_python_nodes_are_all_justified	py:function	f19206eccc119a14
+formal/conformance/test_conformance_state.py::test_python_nodes_are_all_justified	py:function	916155b3d67888d3
 formal/conformance/test_conformance_state.py::test_residue_rich_corpus_is_really_rich	py:function	1a96be8582f2c54d
 formal/conformance/test_conformance_tk132_leaf_rows.py::test_leaf_rows_equal	py:function	2a03d40676fe4f46
 formal/conformance/test_conformance_tk132_leaf_rows.py::test_public_rows_and_residues_equal	py:function	bbd195a92bb2fb1e

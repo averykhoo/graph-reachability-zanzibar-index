@@ -257,7 +257,8 @@ def projection_ledger(session, store_id: str) -> dict[str, int]:
     `doc_counts.py` — `ZT-P3-5`'s "a quoted count is not just stale, it is
     unenforced" applied to the one number that measures the gate's own blindness.
     """
-    from zanzibar.graphindex.models import Edge, Node, Residue
+    from zanzibar.graphindex.models import Node, Residue
+    from zanzibar.graphindex.pairstore import iter_pairs
 
     nodes: dict[int, NodeKey] = {
         n.id: (n.type, n.name, n.predicate, n.wildcard)
@@ -266,8 +267,7 @@ def projection_ledger(session, store_id: str) -> dict[str, int]:
     }
     out = {"raw": 0, "P1": 0, "P2": 0, "compared": 0,
            "nodes": len(nodes), "residues": 0}
-    for e in session.exec(
-            select(Edge).where(Edge.store_id == store_id)).all():
+    for e in iter_pairs(session, store_id):
         out["raw"] += 1
         reason = _edge_projection(nodes, e)
         out[reason if reason is not None else "compared"] += 1
@@ -323,7 +323,8 @@ def extract_sql_state(session, store_id: str) -> dict:
     keys as `edges`; `derived_flag` records `Edge.derived` per key so the
     schema-driven P3 exemption can be cross-checked against it.
     """
-    from zanzibar.graphindex.models import Edge, Node, Residue
+    from zanzibar.graphindex.models import Node, Residue
+    from zanzibar.graphindex.pairstore import iter_pairs
 
     nodes: dict[int, NodeKey] = {
         n.id: (n.type, n.name, n.predicate, n.wildcard)
@@ -334,8 +335,7 @@ def extract_sql_state(session, store_id: str) -> dict:
     edges = set()
     edge_counts: dict[tuple, int] = {}
     derived_flag: dict[tuple, bool] = {}
-    for e in session.exec(
-            select(Edge).where(Edge.store_id == store_id)).all():
+    for e in iter_pairs(session, store_id):
         # P1 (closure-only) / P2 (bridge). The cascade
         # lives in `_edge_projection` so `projection_ledger` counts exactly the
         # rows this drops — see that function's docstring.

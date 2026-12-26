@@ -125,7 +125,8 @@ from collections import deque
 import pytest
 from sqlmodel import select
 
-from zanzibar.graphindex.models import Edge, Node
+from zanzibar.graphindex.models import Node
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine.setops import ALL_SETOPS
 from tests.test_matrix import GraphBackend, SetBackend
 
@@ -168,11 +169,9 @@ def _latent_star_cycle(graph) -> list[tuple[str, str]]:
     if not crossable:
         return []
     adj: dict[int, list[int]] = {}
-    for s, o in idx.session.exec(
-            select(Edge.subject_id, Edge.object_id)
-            .where(Edge.store_id == idx.store_id)
-            .where(Edge.direct_edge_count > 0)).all():   # type: ignore[arg-type]
-        adj.setdefault(s, []).append(o)
+    for e in iter_pairs(idx.session, idx.store_id):
+        if e.direct_edge_count > 0:
+            adj.setdefault(e.subject_id, []).append(e.object_id)
     w_nodes = {(n.type, n.predicate, n.wildcard): n.id for n in idx.session.exec(
         select(Node).where(Node.store_id == idx.store_id)
         .where(Node.name == '*')).all() if n.wildcard in ('any', 'all')}

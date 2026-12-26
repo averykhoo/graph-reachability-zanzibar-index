@@ -74,6 +74,7 @@ from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
 from zanzibar.graphindex.overlay import Overlay, _before_statement
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark, prune_outbox
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import TupleSource, build_index, save_schema
 from tests.wildcard_helpers import make_wildcard_index
@@ -145,7 +146,7 @@ def _no_emission(monkeypatch) -> None:
 
 
 def _n_edges(session) -> int:
-    return len(session.exec(select(Edge)).all())
+    return sum(1 for _ in iter_pairs(session, 'test'))
 
 
 def _in_range(session, wm: int) -> int:
@@ -411,7 +412,7 @@ def test_a_dead_transaction_leaves_no_flip_behind(tmp_path, ending):
         _commit(s2)
         prune_outbox(s2, 'test', outbox_watermark(s2, 'test'))
         s2.commit()
-        live = {(e.subject_id, e.object_id) for e in s2.exec(select(Edge)).all()}
+        live = {(e.subject_id, e.object_id) for e in iter_pairs(s2, 'test')}
         assert set(dead) <= live and not set(dead) & _pairs(outbox_rows(s2, 'test', 0))
         s2.commit()
         _commit(s1)                                    # must not raise
@@ -597,7 +598,7 @@ def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
 
     def corrupt(sess, src_id, idx_id, widx, ruleset, *, bulk, replaces):
         out = real(sess, src_id, idx_id, widx, ruleset, bulk=bulk, replaces=replaces)
-        seen['edges'] = len(sess.exec(select(Edge).where(Edge.store_id == idx_id)).all())
+        seen['edges'] = sum(1 for _ in iter_pairs(sess, idx_id))
         seen['rows_before'] = len(sess.exec(select(DeltaOutbox)
                                             .where(DeltaOutbox.store_id == idx_id)).all())
         conn = sess.connection()
