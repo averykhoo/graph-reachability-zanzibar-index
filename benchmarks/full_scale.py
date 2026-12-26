@@ -61,6 +61,10 @@ STORE = base.STORE
 OTHERS_MAX = 0.5
 #: The reads whose memory is taken, each in a process of its own.
 READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see')
+#: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
+LOOKUPS = READ_ACTIONS[1:]
+#: ``--build-cap`` when it is not given: the graph index's build, and everything else.
+GRAPH_BUILD_CAP, BUILD_CAP = 600.0, 900.0
 LOCK = Path(tempfile.gettempdir()) / 'zanzibar-full-scale-bench.lock'
 
 
@@ -316,10 +320,22 @@ def question_lists(qs: dict) -> tuple:
     """``(checks, objects, people)``: the questions of the reads, in the order they are asked."""
     checks = list({' '.join(q[1]): q for q in qs['checks']}.values())
     objects = [*{q[1][2]: q for q in qs['reverses']}.values()]
-    # The typical and the heavy person first: of a slow lookup only the first two are asked.
-    people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('typical', 'heavy', 'groupless', 'nested').index(x[0]))
+    # The heavy person and one object of each kind first: a slow lookup is asked once, so of the first of each list.
+    people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('heavy', 'typical', 'groupless', 'nested').index(x[0]))
+    firsts = [q for i, q in enumerate(objects) if q[0] not in {x[0] for x in objects[:i]}]
+    objects = firsts + [q for q in objects if q not in firsts]
     people = [*{x[0]: x for x in reversed(people)}.values()][::-1] + people     # one of each kind first
     return checks, objects, [*{x[1]: x for x in people}.values()]
+
+
+def measured_form(side, action: str) -> str:
+    """The name of the record of a read in the app's own numbers: the form that the referees and the memory of one call use."""
+    return f'{action}, own ids' if side is not SetSide and action in ('who can see Y', 'what can X see') else action
+
+
+def build_cap(a, stage: str) -> float:
+    """``--build-cap`` of the seed, the build or an open. Only the graph index's build has a default of its own."""
+    return a.build_cap or (GRAPH_BUILD_CAP if stage == 'build' and a.backend == 'graph' else BUILD_CAP)
 
 
 def read_calls(action: str, qs: dict, found: dict) -> list:
@@ -646,6 +662,8 @@ class Stage:
         self.slow: set = set()          # actions a call of which took over ``--slow-s``
         self.first_write = False        # the next write is this process's first
         self.stopped = False            # a forked call of the memory stage did not end
+        # The memory of a lookup's own timed call (``arm``): the reads' peak before a reset, why a peak cannot be taken, the server's sampler.
+        self.high, self.unmeasurable, self.sampler, self.born, self.lookups = 0.0, None, None, 0.0, 0
 
     def emit(self, phase: str, **kw) -> None:
         emit(self.spec, phase, **kw)
@@ -702,7 +720,7 @@ class Stage:
         settle = base.settle_db(eng)
         with eng.connect() as c:
             rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t, whose in self.side.tables().items() if whose == 'engine'}
-        self.emit('build', how=how, statements=self.stmts.n, rows=rows, wal_mb=None if wal is None else round(wal / 2**20, 1), settle_s=settle,
+        self.emit('build', how=how, cap_s=build_cap(self.a, 'build'), statements=self.stmts.n, rows=rows, wal_mb=None if wal is None else round(wal / 2**20, 1), settle_s=settle,
                   rss_before_mb=before, rss_peak_mb=base.proc_mb('VmHWM'), **spent)
 
     def disk(self) -> None:
@@ -757,30 +775,74 @@ class Stage:
 
     # -- reads --------------------------------------------------------------- #
 
-    def ask(self, op: str, questions: list, call, answer, size, rounds: int, cap: float | None = None, split=None, name=str, **more) -> list:
+    def arm(self) -> tuple:
+        """Before a timed call whose memory is wanted, and outside its time: garbage collected, the allocator's free
+        memory handed back, the peak reset. What the peak was until now is kept for the figure of many reads."""
+        hand_back()
+        self.high = max(self.high, status_mb('self', 'VmHWM') or 0.0)
+        why = self.unmeasurable or reset_peak()
+        before = None if why else status_mb('self', 'VmRSS')
+        if self.target.kind == 'pg' and self.sampler is None:
+            self.sampler = ServerPeak(self.meter.mine, self.born)
+        if self.sampler:
+            self.sampler.go()
+        return why, before, time.monotonic()
+
+    def armed(self, held: tuple, t0: int, t1: int, cut: str | None) -> dict:
+        """The figures of the call since ``held = arm()``."""
+        why, before, outer = held
+        top = None if why else status_mb('self', 'VmHWM')
+        ms = round((t1 - t0) / 1e6, 3)
+        self.outside_clock(ms, time.monotonic() - outer)
+        return dict(base_mb=before, peak_mb=top, extra_mb=None if why else round(max(0.0, top - before), 1), why_not=why, cut=cut, ms=ms,
+                    server=self.sampler.stop(self.meter.mine) if self.sampler else None)
+
+    def ask(self, op: str, questions: list, call, answer, size, rounds: int, cap: float | None = None, split=None, name=str, memory: dict | None = None, **more) -> list:
         """Times ``call(q)`` for every question: a first pass, then ``rounds`` more, whose times are the
         figures (the first pass's when nothing else was in the time box). ``answer`` turns a result into
-        what the engines are compared by, outside the time. ``split``: a record per class of answer."""
+        what the engines are compared by, outside the time. ``split``: a record per class of answer. ``memory``:
+        ``{name: label}`` of the questions whose first call also gives its peak memory, kept when the action is slow."""
         box, answers, first, stopped = self.a.op_box, {}, [], None
         used_up = f'the time box of {box:g} s was used up'
-        # A call over ``--slow-s`` makes the action slow: it gets two measured calls in all. Not the process's very
-        # first call, which builds what later calls use.
+        # A call over ``--slow-s`` makes the action slow: a lookup is then asked once, a check twice. Not the
+        # process's very first call, which builds what later calls use.
         measured, slow, over = 0, False, self.a.slow_s
-        enough = f'a call took over {over:g} s, so two are made at most'
+        most = 1 if op.startswith(LOOKUPS) else 2
+        enough = f"a call took over {over:g} s, so {'one is' if most == 1 else 'two are'} made at most"
+        peaks: list = []                        # (name, size, figures) of the calls of ``memory``
 
-        def one(q) -> tuple:
+        def one(q, arm: bool = False) -> tuple:
+            nonlocal measured, slow
             self.at(f'{op} {name(q)}')
             self.calls = getattr(self, 'calls', 0) + 1
+            if op.startswith(('who can see Y', 'what can X see')):
+                self.lookups = getattr(self, 'lookups', 0) + 1
+            held = self.arm() if arm else None
             n0, t0, c0 = self.stmts.n, time.perf_counter_ns(), time.process_time_ns()
-            with limit(cap):
-                got = call(q)
+            try:
+                with limit(cap):
+                    got = call(q)
+            except Cut:
+                if cap > over:                  # a call that was cut is a slow one
+                    slow = True
+                    self.slow.add(op)
+                if held:
+                    peaks.append((name(q), None, self.armed(held, t0, time.perf_counter_ns(), f'cut at {cap:g} s')))
+                raise
             c1, t1 = time.process_time_ns(), time.perf_counter_ns()
-            nonlocal measured, slow
+            if held:
+                peaks.append((name(q), size(got), self.armed(held, t0, t1, None)))
             measured += 1
             if t1 - t0 > over * 1e9 and self.calls > 1:
                 slow = True
                 self.slow.add(op)
             return t1 - t0, c1 - c0, self.stmts.n - n0, got
+
+        def remember(clean: bool) -> None:
+            """A slow action has no copy in the memory stage: what its timed calls held is its memory of one call."""
+            for key, n, figures in peaks if slow else []:
+                self.emit('mem', op=op.removesuffix(', own ids'), call=f'{memory[key]}: {key}, in its timed call', first=False, in_reads=True, timed=True,
+                          answer=None, size=n, clean=clean, pid=os.getpid(), **figures)
 
         def record(part: str, runs: list, spent: dict, which: str, cut: str | None) -> None:
             n, server = len(runs), spent['server_cpu_s']
@@ -801,11 +863,11 @@ class Stage:
 
         mark, began = self.meter.now(), time.perf_counter()
         for q in questions:
-            if (slow and measured >= 2) or time.perf_counter() - began > box:
-                stopped = f'after {len(first)} of {len(questions)}: {enough if slow and measured >= 2 else used_up}'
+            if (slow and measured >= most) or time.perf_counter() - began > box:
+                stopped = f'after {len(first)} of {len(questions)}: {enough if slow and measured >= most else used_up}'
                 break
             try:
-                ns, cpu, sent, got = one(q)
+                ns, cpu, sent, got = one(q, arm=name(q) in (memory or ()))
             except Cut:
                 self.eng.dispose()
                 stopped = f'after {len(first)} of {len(questions)}: one call was cut at {cap:g} s'
@@ -814,6 +876,7 @@ class Stage:
             first.append((ns, cpu, sent, n, name(q)))
         spent = self.meter.since(mark)
         if not first:
+            remember(spent.get('clean', False))
             self.emit('op', op=op, count=0, asked=len(questions), stopped=stopped, answers={}, **more)
             return []
         known = self.sizes[op] = {r[4]: r[3] for r in first}
@@ -830,8 +893,8 @@ class Stage:
             again, cut = [] if stopped else qs * rounds, None       # after a cut first pass there are none
             try:
                 for q in again:
-                    if (slow and measured >= 2) or time.perf_counter() - began > box:
-                        cut = f'after {len(runs)} of {len(again)}: {enough if slow and measured >= 2 else used_up}'
+                    if (slow and measured >= most) or time.perf_counter() - began > box:
+                        cut = f'after {len(runs)} of {len(again)}: {enough if slow and measured >= most else used_up}'
                         break
                     ns, cpu, sent, got = one(q)
                     n = size(got)
@@ -844,10 +907,12 @@ class Stage:
             self.expect(not changed, 'the same question twice, two answers', op=op, changed=changed[:5])
             keep = {name(q) for q in qs}
             record(part, runs or [r for r in first if r[4] in keep], own, 'repeat' if runs else 'first pass', cut)
+        remember(spent.get('clean', False))
         return list(answers)
 
     def reads(self) -> None:
         a, qs = self.a, self.questions()
+        self.born, self.unmeasurable = time.clock_gettime(time.CLOCK_BOOTTIME), peak_unmeasurable()
         eng = self.connect()
         with Session(eng) as s:
             self.at('opening')
@@ -872,28 +937,35 @@ class Stage:
             bits = [e.check(*q[1]) for q in checks]
             Path(self.spec['known']).write_text(json.dumps([[*q[1], ok] for q, ok in zip(checks, bits, strict=True)]))
             thing = lambda q: q[1][2]  # noqa: E731
-            self.ask('expand', objects, lambda q: e.expand(*q[1]), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=thing)
+            def memory(action: str, form: str) -> dict | None:
+                """The calls whose memory the memory stage would take of ``action``, if ``form`` is what it would call."""
+                return {key: label for label, key, _ in read_calls(action, qs, {})} if form == measured_form(self.side, action) else None
+            self.ask('expand', objects, lambda q: e.expand(*q[1]), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=thing,
+                     memory=memory('expand', 'expand'))
             ids = own_ids()
 
             def bare(got) -> tuple:             # the library's numbers mean nothing to another engine
                 return size_of(got), size_of(got)
             self.ask('who can see Y', objects, lambda q: e.who_can(*q[1]), answer_of if self.side is SetSide else bare, size_of,
-                     a.lookup_reps, a.call_cap, name=thing)
+                     a.lookup_reps, a.call_cap, name=thing, memory=memory('who can see Y', 'who can see Y'))
             keep()
             who = lambda q: q[1]  # noqa: E731
             asked = self.ask('what can X see', people, lambda q: e.can_see(q[1], self.obj), answer_of if self.side is SetSide else bare, size_of,
-                             a.lookup_reps, a.call_cap, name=who)
+                             a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'))
             keep()
             if self.side is not SetSide:        # it knows no other numbers than the app's: this is what was just measured
-                self.ask('who can see Y, own ids', objects, lambda q: e.who_can(*q[1], ids=ids), answer_of, size_of, 1, a.call_cap, name=thing)
-                self.ask('what can X see, own ids', people, lambda q: e.can_see(q[1], self.obj, ids), answer_of, size_of, 1, a.call_cap, name=who)
+                self.ask('who can see Y, own ids', objects, lambda q: e.who_can(*q[1], ids=ids), answer_of, size_of, 1, a.call_cap, name=thing,
+                         memory=memory('who can see Y', 'who can see Y, own ids'))
+                self.ask('what can X see, own ids', people, lambda q: e.can_see(q[1], self.obj, ids), answer_of, size_of, 1, a.call_cap, name=who,
+                         memory=memory('what can X see', 'what can X see, own ids'))
+                keep()                          # the memory stage reads which forms are slow, and what they answered
                 for op in ('who can see Y', 'what can X see'):      # only the second form is compared with the other engines
                     one, other = self.sizes.get(op, {}), self.sizes.get(f'{op}, own ids', {})
                     self.expect(all(one[k] == other[k] for k in one.keys() & other.keys()), 'the two forms of a lookup differ in size', op=op)
             # Two referees outside every time: check, which walks from the object, and a person who is nobody.
             rnd = random.Random(a.seed + 3)
-            # They ask again: not when a lookup is slow (two calls at most), nor at a size where it surely is.
-            slow = 'what can X see' in self.slow
+            # They ask again, in the app's numbers: not when that form is slow, nor at a size where it surely is.
+            slow = measured_form(self.side, 'what can X see') in self.slow
             refereed = 0                        # lookups made again here
             for user in [] if slow or (self.side is SetSide and a.scale > 0.1) else asked:
                 self.at(f'referee {user}')
@@ -907,10 +979,12 @@ class Stage:
                 nobody = e.can_see('ghost0', self.obj, ids).bitmap()
                 self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
                             'a person who is nobody sees something that check refuses')
-            many = base.proc_mb('VmHWM')                            # before garbage is collected by us
+            many = max(self.high, base.proc_mb('VmHWM'))           # before garbage is collected by us
+            if self.sampler:
+                self.sampler.close()
             gc.collect()
             self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(loaded, many),
-                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, referee_lookups=refereed, server_mb=backends_mb(self.meter.mine))
+                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, reads_lookups=self.lookups + refereed, referee_lookups=refereed, server_mb=backends_mb(self.meter.mine))
 
     # -- writes --------------------------------------------------------------- #
 
@@ -1052,7 +1126,10 @@ class Stage:
         eng = self.connect()
         why = peak_unmeasurable()
         plans = self.questions()['writes']
-        jobs = [(action, i) for action in READ_ACTIONS for i in range(len(read_calls(action, self.questions(), self.answered())))]
+        found = self.answered()
+        # A slow lookup is not called again: the reads took its memory from its timed call.
+        jobs = [(action, i) for action in READ_ACTIONS if action not in LOOKUPS or measured_form(self.side, action) not in found.get('slow', [])
+                for i in range(len(read_calls(action, self.questions(), found)))]
         jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete')]
         with Session(eng) as s:
             self.at('memory: opening')
@@ -1120,6 +1197,8 @@ class Stage:
                 why = f'time (limit {self.a.stage_cap:g} s)'
                 os.kill(pid, signal.SIGKILL)
         code = os.waitstatus_to_exitcode(ended[1])
+        if code not in (0, 1):
+            self.end_backends()
         left_behind(self.spec, why, hwm)
         if code == 1:
             self.wrong += 1
@@ -1127,6 +1206,18 @@ class Stage:
             self.stopped = True
             self.emit('stopped', stage=name, why=why or (f'killed by signal {-code}' if code < 0 else 'an error (see the log of the stage)'),
                       seconds=round(time.monotonic() - t0, 1), where=Path(self.spec['progress']).read_text(), rss_peak_mb=hwm or 0, db_mb=0)
+
+    def end_backends(self) -> None:
+        """A copy that was killed leaves its statement, and its locks, in the server: ends every backend of this cell's
+        name but the asking one. The loading process holds no connection while a copy runs."""
+        target = getattr(self, 'target', None)
+        if target is None or target.kind != 'pg':
+            return
+        eng = create_engine(target.dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool)
+        with eng.connect() as c:
+            c.execute(text('select pg_terminate_backend(pid, 5000) from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()'),
+                      dict(n=os.environ.get('PGAPPNAME')))
+        eng.dispose()
 
     def job(self, e: Engine, action: str, i: int, why: str | None, plans: list) -> None:
         """One call, in a forked copy, on connections of its own."""
@@ -1199,9 +1290,8 @@ class Stage:
                         'expand': (lambda: e.expand(*q[1]), lambda got: (len(got.keys), expand_answer(got)[0])),
                         'who can see Y': (lambda: e.who_can(*q[1], ids=ids), lambda got: (size_of(got), answer_of(got)[0])),
                         'what can X see': (lambda: e.can_see(q[1], self.obj, ids), lambda got: (size_of(got), answer_of(got)[0]))}[action]
-        own = action in ('who can see Y', 'what can X see') and self.side is not SetSide
-        known = found.get(f'{action}, own ids' if own else action, {}).get(key)
-        info = dict(op=action, call=f'{label}: {key}', first=False, answer=None if known is None or action != 'check' else known[0])
+        known = found.get(measured_form(self.side, action), {}).get(key)
+        info = dict(op=action, call=f'{label}: {key}', first=False, compared=known is not None, answer=None if known is None or action != 'check' else known[0])
         whole, got, rec = self.peak(info, call, why, server, self.a.call_cap)
         if whole:
             size, said = answer(got)
@@ -1597,7 +1687,7 @@ class Cell:
         self.boot.dispose()
         self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None, dsn=self.target.dsn)
         self.boot = self.target.engine()
-        ok = self.run_stage('seed', a.build_cap)
+        ok = self.run_stage('seed', build_cap(a, 'seed'))
         self.boot.dispose()
         if ok:
             record = next(r for r in reversed(read_records(Path(self.spec['out']))) if r['phase'] == 'seed' and r['run'] == self.key['run'])
@@ -1657,14 +1747,14 @@ class Cell:
             self.target.begin(f'{a.world}-{a.scale}-{a.backend}')
         self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None)
         self.boot = self.target.engine()
-        stages = [('build', lambda: self.timed('build', a.build_cap)), ('disk before', lambda: self.disk('before')), ('open', self.opens),
+        stages = [('build', lambda: self.timed('build', build_cap(a, 'build'))), ('disk before', lambda: self.disk('before')), ('open', self.opens),
                   ('reads', lambda: self.timed('reads', a.stage_cap)), ('writes', lambda: self.timed('writes', a.stage_cap)),
                   ('disk after', lambda: self.disk('after')), ('disk vacuumed', lambda: self.disk('vacuumed')), ('throughput', self.throughputs),
                   ('memory', self.memories)]
         try:
             self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
-                      options=self.spec['args'], **self.target.info, tables=SIDES[a.backend].tables())
-            ok = self.readable() and (self.seeded() if a.seed_cache else self.run_stage('seed', a.build_cap))
+                      options=self.spec['args'], build_cap_s=build_cap(a, 'build'), **self.target.info, tables=SIDES[a.backend].tables())
+            ok = self.readable() and (self.seeded() if a.seed_cache else self.run_stage('seed', build_cap(a, 'seed')))
             for i, (name, stage) in enumerate(stages):
                 if not ok:
                     self.emit('not_run', stages=[n for n, _ in stages[i:]], why='the tuples are not in' if i == 0 else 'the store is not built')
@@ -1712,7 +1802,7 @@ class Cell:
 
     def opens(self) -> bool:
         self.idle()
-        return all([self.run_stage('open', self.a.build_cap) for _ in range(self.a.opens)])
+        return all([self.run_stage('open', build_cap(self.a, 'open')) for _ in range(self.a.opens)])
 
     # -- throughput ----------------------------------------------------------- #
 
@@ -1723,14 +1813,15 @@ class Cell:
             return False
         ok = True
         n = a.clients
-        slow = any(r['phase'] == 'op' and r.get('slow') and r['op'].startswith('what can X see') and r['run'] == self.key['run']
+        # The clients call the plain form (the set engine's is the app's numbers either way): only its slowness counts.
+        slow = any(r['phase'] == 'op' and r.get('slow') and r['op'] == 'what can X see' and r['run'] == self.key['run']
                    for r in read_records(Path(self.spec['out'])))
         self.kids: dict = {}                    # number -> a loaded client, which serves every window that needs it
         try:
             windows = [(f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))]
             for what, roles in [*windows, (f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write'])]:
                 if slow and roles[0] != 'check':        # they would make more calls of the slow lookup
-                    self.emit('throughput', what=what, clients=len(roles), not_run=f'a lookup takes over {a.slow_s:g} s, and two calls of it are made at most')
+                    self.emit('throughput', what=what, clients=len(roles), not_run=f'a lookup takes over {a.slow_s:g} s, and one call of it is made')
                     continue
                 ok &= self.window(what, roles)
             return ok
@@ -1971,7 +2062,7 @@ def one_table(cells: dict) -> list:
             put('first bulk build', col, 'none: it loads at every open' if built['how'].startswith('nothing') else mark(
                 built, f"{num(built['seconds'])} s, cpu {num(built['client_cpu_s'])} + {num(serving(built['server_cpu_s']))} s"
                 + (ended(built['server_cpu_s']['ended'], built['client_cpu_s'] + serving(built['server_cpu_s'])) if built['server_cpu_s'] else '')
-                + (f", {built['how'].split(', ')[1]}" if ', ' in built['how'] else '')))
+                + (f", {built['how'].split(', ')[1]}" if ', ' in built['how'] else '') + (f" (cap {num(built['cap_s'])} s)" if built.get('cap_s') else '')))
             put('build: memory, peak MB', col, num(built['rss_peak_mb']))
         if opens := of('open'):                     # the open stage's, and each other stage's own load
             r = sorted(opens, key=lambda r: r['open_s'])[len(opens) // 2]
@@ -2112,7 +2203,8 @@ def summary_table(cells: dict, db: str) -> list:
     def timed(e: str, op: str) -> tuple:
         r = next((r for r in mine[e] if r['phase'] == 'op' and r['op'] == ops_of(e, op)), None)
         if r is None:
-            return 'no figure', 'no figure'
+            lost = next((x for x in mine[e] if x['phase'] == 'stopped' and x['stage'] in ('seed', 'build')), None)
+            return (f"not built: {lost['stage']} stopped by {lost['why']}" if lost else 'no figure',) * 2
         if not r['count']:
             return (f"no figure: {r['stopped']}",) * 2
         flags = [f"slow: n={r['count']}"] * bool(r.get('slow')) + ['FIRST PASS ONLY'] * (r['which'] == 'first pass' and bool(r.get('first_max_ms'))) + ['repeats cut'] * bool(r.get('repeats_stopped')) \
@@ -2147,7 +2239,8 @@ def summary_table(cells: dict, db: str) -> list:
             return '-', '-', 'no record'
         if r.get('reads_why_not') or r.get('reads_peak_mb') is None:
             return '-', '-', f"not measured: {r.get('reads_why_not')}"
-        return '-', '-', f"{num(r['rss_opened_mb'])} + {num(max(0.0, round(r['reads_peak_mb'] - r['rss_opened_mb'], 1)))} ({num(r['reads_calls'])} reads)"
+        asked = f", {num(r['reads_lookups'])} of them lookups" if 'reads_lookups' in r else ''
+        return '-', '-', f"{num(r['rss_opened_mb'])} + {num(max(0.0, round(r['reads_peak_mb'] - r['rss_opened_mb'], 1)))} ({num(r['reads_calls'])} reads{asked})"
 
     rows: list = [(f'check ({word})', f'check, {word}', lambda e, op, yes=yes: (*timed(e, op), held(e, 'check', yes)))
                   for word, yes in (('allowed', 1), ('refused', 0))]
@@ -2193,7 +2286,9 @@ MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client pr
                  'reset before). **Of one call**: after everything timed, the store is loaded once and a fork of that process makes each call and ends. '
                  'Garbage is collected and the free memory of the allocator handed back before the call. The set engine\'s lookups leave cyclic garbage '
                  'that a running process keeps until Python collects it, so a process that serves many reads holds more than one call shows: the summary row '
-                 '"peak of the process over many reads" is that, of the reads stage with no collection of ours between the calls. Memory that Python keeps '
+                 '"peak of the process over many reads" is that, of the reads stage, with no collection of ours between the calls but before the calls '
+                 'whose memory it takes (below). **The set engine\'s figure of that row keeps growing with the number of lookups** (printed beside it) until '
+                 'Python\'s own collector keeps up: a process that serves more lookups than the stage made holds more. Memory that Python keeps '
                  'in part-used blocks is in `base` and is used again without showing, so `extra` can be low. The fork first maps the code and file pages '
                  'the loading process had; what a call maps beyond them is in its `extra` (a few tenths of a MB). Pages the fork writes to are '
                  'copied, which takes physical memory and is not growth of its resident size: it is not counted. Reads: each call is the first of its question '
@@ -2205,7 +2300,14 @@ MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client pr
                  'the largest sum is kept, so a peak between two looks is missed. The fork\'s connection is new, so what the server builds at first use is '
                  'in it. Shared buffers touched: by the one process that touched most. Summary: p50 and p95 are of the timed stages (the warm repeats of '
                  'reads; every repetition of a write), the reads in the app\'s own numbers. The set engine\'s check does not see other processes\' writes '
-                 'until it catches up.')
+                 'until it catches up. **A slow action** (a call over `--slow-s`): a lookup is asked ONCE, of the heavy person or the first object, so its '
+                 'p50 is that one call\'s time (`n=1`), says nothing of spread or of other people, and includes whatever the process builds at its first '
+                 'such call; a check, and a write, are asked twice at most, and their p50 is the lower of the two. **Memory of a slow lookup** is taken '
+                 'from that timed call itself (`in its timed call`; garbage collected and the peak reset just before, outside the time), and the memory stage '
+                 'does not call it again. It is a process that has already opened, checked and expanded: what those built is in `base`, not in `extra`, '
+                 'so `extra` can be lower than a fresh fork\'s, and the server\'s connection is not new. No other engine is measured on it: the memory stage '
+                 'measures the fast ones, in forks. **The graph index\'s build is stopped after `--build-cap` seconds (600 unless given)**: "not built" then '
+                 'means not built within that time, and nothing about what it would have cost.')
 
 
 def report(path: Path) -> str:

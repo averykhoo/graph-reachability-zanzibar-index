@@ -435,13 +435,27 @@ def cell(monkeypatch, tmp_path):
     return run
 
 
-def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_path):
+def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_path, monkeypatch):
+    """SABOTAGES (2026-12-26): found.json is not written again after the own-ids reads: ``assert {'what can X see', 'who can see Y'} <= {...}``
+    fails; the memory stage asks a lookup in the library's own form: red on ``assertion_failed`` (another answer than the reads)."""
     shapes, runs, calls = {}, {}, {}
+    given: list = []                                # what each cell left for its memory stage
+    cleaned = fs.Cell.clean_up
+
+    def clean_up(self):
+        given.append(json.loads(Path(self.spec['found']).read_text()))
+        cleaned(self)
+    monkeypatch.setattr(fs.Cell, 'clean_up', clean_up)
     for engine in fs.ENGINES:
         rc, recs = cell(engine, *(('--clients', '2') if engine == 'graph' else ()))
         assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
         runs[engine, recs[0]['db']] = recs
         ops = {r['op']: r for r in recs if r['phase'] == 'op'}
+        forms = {op if engine == 'set' else f'{op}, own ids' for op in ('who can see Y', 'what can X see')}
+        assert forms <= set(given[-1]), (engine, sorted(given[-1]))
+        assert all(r['compared'] for r in recs if r['phase'] == 'mem' and r['op'] in fs.READ_ACTIONS), 'a read copy compared its answer with nothing'
+        assert recs[0]['build_cap_s'] == (600 if engine == 'graph' else 900)
+        assert not any(r.get('in_reads') for r in recs)
         shapes[engine] = {o.removesuffix(', own ids') for o in ops if 'caught up' not in o}
         for r in ops.values():
             assert r['count'] > 0 and r['p50_ms'] > 0 and r['client_cpu_ms'] > 0 and r['answers'] and r['others_cores'] >= 0
@@ -470,6 +484,7 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
         assert all(r['open_s'] > 0 and r['rss_peak_mb'] > 0 for r in recs if r['phase'] == 'open')
         read = next(r for r in recs if r['phase'] == 'memory')
         assert read['reads_why_not'] is None and read['rss_peak_mb'] >= read['reads_peak_mb'] >= read['rss_opened_mb'] > 0 and read['reads_calls'] > 20
+        assert read['referee_lookups'] < read['reads_lookups'] <= read['reads_calls'] + read['referee_lookups']
         kinds = [o.removeprefix('insert: ') for o in ops if o.startswith('insert: ')]
         # The first write of the writes stage: the new issue, time and memory of one call.
         first, = [r for r in recs if r['phase'] == 'mem' and r['first']]
@@ -692,7 +707,7 @@ stage = types.SimpleNamespace(at=lambda what: Path({str(tmp_path / 'progress')!r
                               spec=dict(pending={str(tmp_path / 'pending')!r}, progress={str(tmp_path / 'progress')!r}, out={str(tmp_path / 'out')!r}, key={{}}),
                               meter=types.SimpleNamespace(mine=set()), a=types.SimpleNamespace(stage_cap=2.0), wrong=0, stopped=False, emit=emit,
                               expect=lambda ok, what, **_: ok or emit('assertion_failed', where=what))
-for name in ('outside_clock', 'forked'):
+for name in ('outside_clock', 'forked', 'end_backends'):
     setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
 def peak(name, call, why=None, cap=None, **kw):
     whole, got, rec = fs.Stage.peak(stage, dict(op=name, call='one', first=False), call, why, None, cap, **kw)
@@ -1117,7 +1132,7 @@ def test_the_summary_says_every_caveat(tmp_path):
                 mem(f'insert: {small}', 4.0, kind=small, tuples=1, server=dict(base_mb=5.0, extra_mb=6.0, shared_extra_mb=7.0, looks=2)),
                 mem(f'insert: {new}', 5.0, kind=new, tuples=3, call='first write after opening', first=True, timed=True, ms=220000.0, clean=False),
                 mem(f'insert: {new}', 8.0, kind=new, tuples=3, call='insert'),
-                dict(phase='memory', rss_opened_mb=20.0, rss_settled_mb=21.0, rss_peak_mb=99.0, reads_peak_mb=63.0, reads_why_not=None, reads_calls=1234, server_mb=None)]
+                dict(phase='memory', rss_opened_mb=20.0, rss_settled_mb=21.0, rss_peak_mb=99.0, reads_peak_mb=63.0, reads_why_not=None, reads_calls=1234, reads_lookups=56, server_mb=None)]
         recs += [dict(engine=e, db='sqlite', **r) for r in rows]
     path = tmp_path / 'r'
     page = _written(path, *recs)
@@ -1136,7 +1151,7 @@ def test_the_summary_says_every_caveat(tmp_path):
     first = f'first write after opening: {new} (3 tuples)'
     assert st(first) == ['~220,000', '- (n=1)', '20 + 5'], st(first)     # both of the one call of the writes stage, not the fork's 8
     assert all('WRONG' in c for c in ro(first)), ro(first)
-    assert st('peak of the process over many reads') == ['-', '-', '20 + 43 (1,234 reads)']
+    assert st('peak of the process over many reads') == ['-', '-', '20 + 43 (1,234 reads, 56 of them lookups)']
     detail = page.split('## Detail')[1]
     row = next(x for x in detail.splitlines() if x.startswith(f'| insert: {new} |'))
     assert '; 3 tuples a time;' in row and 'WRONG' in row
@@ -1206,46 +1221,304 @@ def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, 
                                   expect=lambda ok, what, **_: ok, meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
                                   eng=types.SimpleNamespace(dispose=lambda: None), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
     questions = list('abcd')
-    fs.Stage.ask(stage, 'what can X see', questions, call, lambda got: (got, got), int, rounds)
+    fs.Stage.ask(stage, 'check', questions, call, lambda got: (got, got), int, rounds)
     r, = recs
     said = lambda x: x and x.split(':')[0]                  # noqa: E731
     assert (len(made), said(r['stopped']), said(r['repeats_stopped'])) == (calls, stopped, cut), (made, r)
-    assert r['slow'] == (stopped is not None or cut is not None) == ('what can X see' in stage.slow)
+    assert r['slow'] == (stopped is not None or cut is not None) == ('check' in stage.slow)
     assert not r['slow'] or (r['p95_ms'] is None is r['p99_ms'] and r['count'] <= calls)
 
 
-def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(cell, tmp_path):
-    """Every call is over a limit of a microsecond: two calls of each read and of each write, one person of each of two
-    kinds (the two the memory stage asks too), no referee, no window of lookups.
+@pytest.mark.parametrize('engine', ['set', 'bitmap'])
+def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(engine, cell, tmp_path):
+    """Every call is over a limit of a microsecond: one call of each lookup, two of each check and write, no referee, no
+    window of lookups, and no copy for a lookup in the memory stage: its memory is that of the timed call.
 
     SABOTAGES: the writes go on: ``assert False`` (every write is slow, count 2); the unmeasured lookups are made all the same:
     ``assert 1 == 0``; the lookup windows run: ``assert ([] == ['lookup, 1 c...and a writer']``; the summary does not say it:
-    ``assert ('slow: n=2' in ...``."""
-    rc, recs = cell('set', '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5')
+    ``assert ('slow: n=1' in ...``."""
+    rc, recs = cell(engine, '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5')
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     ops = {r['op']: r for r in recs if r['phase'] == 'op'}
     reads = {o: r for o, r in ops.items() if not o.startswith(('insert', 'delete', 'check, caught'))}
-    assert all(r['slow'] and r['count'] <= (3 if o.startswith('check') else 2) and r['p95_ms'] is None for o, r in reads.items()), {o: r['count'] for o, r in reads.items()}
-    assert reads['what can X see']['count'] == 2 and reads['expand']['count'] == 2
+    assert all(r['slow'] and r['p95_ms'] is None for r in reads.values()), reads
+    assert all(r['count'] <= 3 if o.startswith('check') else r['count'] == 1 for o, r in reads.items()), {o: r['count'] for o, r in reads.items()}
     writes = {o: r for o, r in ops.items() if o.startswith(('insert', 'delete'))}
     assert all(r['slow'] and r['count'] == 2 and r['stopped'].startswith('after 2 of 5') for r in writes.values()), writes
     assert next(r for r in recs if r['phase'] == 'memory')['referee_lookups'] == 0
-    mem = [r['op'] for r in recs if r['phase'] == 'mem' and not r['first']]
-    assert [mem.count(x) for x in fs.READ_ACTIONS][1:] == [2, 2, 2] and mem.count('check') in (1, 2), mem    # checks: one of each answer the reads got to
+    mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
+    timed = [r for r in mem if r.get('in_reads')]
+    assert [r['op'] for r in timed] == list(fs.LOOKUPS) == [r['op'] for r in mem if r['op'] in fs.LOOKUPS], mem    # one each, and no copy beside them
+    assert all(r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 and r['call'].endswith(', in its timed call') for r in timed), timed
+    assert {r['pid'] for r in timed}.isdisjoint(r['pid'] for r in mem if not r.get('in_reads'))
+    assert [r['op'] for r in mem].count('check') in (1, 2)      # checks: one of each answer the reads got to
     flow = {r['what']: r for r in recs if r['phase'] == 'throughput'}
     assert [w for w, r in flow.items() if r.get('not_run')] == ['lookup, 1 client', 'mix, 1 client and a writer'] and not flow['check, 1 client'].get('not_run'), flow
     page = fs.report(tmp_path / 'out.jsonl')
-    assert 'slow: n=2' in page.split('## Detail')[0] and 'two are made at most' in page
+    assert 'slow: n=1' in page.split('## Detail')[0] and 'one is made at most' in page and 'two are made at most' in page and 'in its timed call' in page
 
 
-def test_the_two_people_asked_of_a_slow_lookup_are_a_typical_and_a_heavy_one():
-    """SABOTAGE: the groupless person first: ``assert ['u9', 'u2'] == ['u2', 'u1']``; two checks of each answer all the same:
+def test_of_a_slow_lookup_the_heavy_person_is_asked_and_the_first_object_of_each_kind_comes_first():
+    """SABOTAGE: the groupless person first: ``assert ['u9', ...] == ['u1', 'u2']``; two checks of each answer all the same:
     ``('level', 'u3') != ('ghost', 'u5')``."""
     qs = _questions()
-    assert [u for _, u in fs.question_lists(qs)[2][:2]] == ['u2', 'u1']
+    assert [u for _, u in fs.question_lists(qs)[2][:2]] == ['u1', 'u2']
+    assert [q[1][2] for q in fs.question_lists(qs)[1]] == ['T0', 'T2', 'T1', 'T3']
     assert [name for _, name, _ in fs.read_calls('what can X see', qs, {})] == ['u1', 'u2']
     yes = {f'... user u{n} can_view ticket T{n}': [int(n < 5), n < 5] for n in range(8)}
     assert [(kind, name.split()[2]) for kind, name, _ in fs.read_calls('check', qs, {'check': yes, 'slow': ['check']})] == [('reporter', 'u1'), ('ghost', 'u5')]
+
+
+# -- a slow lookup, and the memory of its timed call ----------------------------------- #
+
+class _Got:
+    """An empty answer of any read."""
+    covers_all = unmapped = False
+    markers = keys = excluded_keys = ()
+
+    def bitmap(self):
+        return set()
+    excluded_bitmap = bitmap
+
+
+def _engine(**more):
+    empty = lambda *_, **__: _Got()     # noqa: E731
+    return types.SimpleNamespace(**{**dict(check=lambda *_: False, expand=empty, who_can=empty, can_see=empty, catch_up=lambda: None), **more})
+
+
+def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
+    """A ``Stage`` over a stand-in engine, with its own ``ask``, ``arm`` and ``armed``."""
+    qs = dict(_questions(), objects=4)
+    stage = types.SimpleNamespace(
+        a=types.SimpleNamespace(check_rounds=1, lookup_reps=1, call_cap=None, scale=0.01, seed=1, op_box=100.0, slow_s=100.0), side=side, obj='ticket', prefix='T',
+        questions=lambda: qs, connect=lambda: None, at=lambda what: None, opened=opened or (lambda session: engine), sizes={}, found={}, slow=set(), calls=0, lookups=0,
+        spec=dict(found=str(tmp_path / 'found'), known=str(tmp_path / 'known')), stmts=types.SimpleNamespace(n=0), eng=types.SimpleNamespace(dispose=lambda: None),
+        target=types.SimpleNamespace(kind='sqlite'), high=0.0, sampler=None, unmeasurable=None, born=0.0, emit=emit,
+        meter=types.SimpleNamespace(mine=set(), now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
+        expect=lambda ok, what, **_: ok or emit('assertion_failed', where=what))
+    for name in ('ask', 'arm', 'armed', 'outside_clock'):
+        setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
+    return stage
+
+
+@pytest.mark.parametrize('costs, calls', [([3, 3, 3, 3], 1), ([1, 3, 1, 1], 2)])
+def test_a_slow_lookup_is_asked_once(costs, calls, monkeypatch):
+    """Where a check is asked twice. A lookup found slow at its second question has two calls behind it, and no third.
+
+    SABOTAGE (2026-12-26): a lookup is asked twice like the rest: ``assert (2 == 1``."""
+    clock, made, recs = [0], [], []
+    monkeypatch.setattr(fs, 'time', types.SimpleNamespace(perf_counter=lambda: clock[0], perf_counter_ns=lambda: clock[0] * 10**9, process_time_ns=lambda: 0))
+
+    def call(q):
+        made.append(q)
+        clock[0] += costs[min(len(made), len(costs)) - 1]
+        return 7
+    stage = _reads_stage(Path('.'), lambda phase, **kw: recs.append(kw), None)
+    stage.a.slow_s, stage.a.op_box, stage.calls = 2.0, 1000, 1
+    stage.ask('what can X see', list('abcd'), call, lambda got: (got, got), int, 3)
+    r, = recs
+    assert len(made) == calls == r['count'] and r['stopped'].startswith(f'after {calls} of 4') and 'one is made at most' in r['stopped'], (made, r)
+
+
+def test_the_memory_of_a_slow_lookup_is_that_of_its_timed_call(tmp_path):
+    """The peak is reset just before the call, and the collection stands outside its time. A cut call keeps its peak and
+    makes its action slow, so that no copy repeats it; a call of an action that is not slow leaves no record.
+
+    SABOTAGES (2026-12-26): no reset before the call: ``assert 80 < 299.9 < 130``; the collection is inside the time: ``assert 500.6 < 300``;
+    a cut call does not mark the action: ``assert 'who can see Y' in set()``; recorded whether slow or not: ``assert 3 == 2``."""
+    recs = _peaks(f"""
+import time
+from tests import test_tk334_full_scale as t
+def alloc(mb):
+    x = bytearray(b'x') * (mb * 2**20)
+def cycles():
+    for i in range(100_000):
+        a = [bytes(1000)]
+        a.append(a)
+real = fs.hand_back
+fs.hand_back = lambda: (time.sleep(0.5), real())
+stage = t._reads_stage(Path({str(tmp_path)!r}), emit, None)
+gc.disable()
+alloc(300)                                          # the peak of the process's life
+cycles()
+stage.calls, stage.a.slow_s = 1, 1e-9
+kw = dict(answer=lambda got: (0, 0), size=lambda got: 0, rounds=0, name=lambda q: q[1])
+stage.ask('what can X see', [('heavy', 'u1')], lambda q: alloc(100), memory={{'u1': 'heavy'}}, **kw)
+stage.a.slow_s = 0.5
+stage.ask('who can see Y', [('x', 'T0')], lambda q: (alloc(60), time.sleep(30)), memory={{'T0': 'x'}}, cap=1.0, **kw)
+emit('slow', ops=sorted(stage.slow))
+stage.a.slow_s = 100.0
+stage.ask('expand', [('x', 'T0')], lambda q: None, memory={{'T0': 'x'}}, **kw)
+""", tmp_path)
+    mem = [r for r in recs if r['phase'] == 'mem']
+    assert 'who can see Y' in next(r for r in recs if r['phase'] == 'slow')['ops']
+    assert len(mem) == 2, mem
+    one, cut = mem
+    assert (one['op'], one['call'], one['cut']) == ('what can X see', 'heavy: u1, in its timed call', None) and 80 < one['extra_mb'] < 130, one
+    assert one['ms'] < 300 and one['timed'] and one['in_reads'], one
+    assert cut['cut'] == 'cut at 1 s' and 40 < cut['extra_mb'] < 90 and cut['size'] is None, cut
+
+
+@pytest.mark.parametrize('where', ['check', 'ghost'])
+def test_the_peak_over_many_reads_is_the_reads_own_and_taken_before_garbage_is_collected(where, tmp_path):
+    """Not the load's, which is bigger here. A peak before the lookups' resets is kept, and one in the very last call shows.
+
+    SABOTAGES (2026-12-26): not reset after the load: ``assert 140 < 300.0 < 200`` (both cases); taken after the collection, as what is
+    then resident: ``assert 140 < 0.0 < 200`` (the last call); the resets of the lookups lose what was before: ``assert 140 < 0.0 < 200``."""
+    recs = _peaks(f"""
+from tests import test_tk334_full_scale as t
+def alloc(mb):
+    x = bytearray(b'x') * (mb * 2**20)
+once = []
+def big():
+    if not once:
+        once.append(alloc(150))
+def check(*q):
+    if {where!r} == 'check':
+        big()
+    return False
+def can_see(user, obj, ids=None):
+    if user == 'ghost0' and {where!r} == 'ghost':
+        big()
+    return t._Got()
+engine = t._engine(check=check, can_see=can_see)
+stage = t._reads_stage(Path({str(tmp_path)!r}), emit, engine, opened=lambda s: (alloc(300), engine)[1])
+fs.Stage.reads(stage)
+""", tmp_path)
+    r, = [r for r in recs if r['phase'] == 'memory']
+    assert not [x for x in recs if x['phase'] == 'assertion_failed']
+    assert 140 < r['reads_peak_mb'] - r['rss_opened_mb'] < 200, r
+
+
+@pytest.mark.parametrize('side, slow, asked', [(fs.BitmapSide, ['what can X see, own ids'], False), (fs.BitmapSide, ['what can X see'], True),
+                                               (fs.SetSide, ['what can X see'], False), (fs.BitmapSide, [], True)])
+def test_the_referees_judge_the_form_of_the_lookup_they_call(side, slow, asked, tmp_path):
+    """They call it in the app's numbers, which on the set engine is its only form.
+
+    SABOTAGE (2026-12-26): slow is judged on the plain form: ``assert (6 == 0)`` for the roaring engine with a slow own-ids form."""
+    recs, calls = [], []
+
+    def can_see(user, obj, ids=None):
+        calls.append(user)
+        return _Got()
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(can_see=can_see), side=side)
+    stage.ask = lambda op, questions, *a, name=str, **kw: [name(q) for q in questions]
+    stage.slow = set(slow)
+    fs.Stage.reads(stage)
+    r, = [r for r in recs if r['phase'] == 'memory']
+    people = len(fs.question_lists(_questions())[2])
+    assert (r['referee_lookups'], len(calls), r['reads_lookups']) == ((people + 1,) * 3 if asked else (0,) * 3), r
+
+
+@pytest.mark.parametrize('slow, held_back', [('what can X see, own ids', False), ('what can X see', True)])
+def test_the_lookup_windows_judge_the_form_the_clients_call(slow, held_back, tmp_path):
+    """SABOTAGE (2026-12-26): every form whose name begins so counts: ``assert ['lookup, 1 client', ...] == []`` in the first case."""
+    (tmp_path / 'known').write_text('[]')
+    (tmp_path / 'out').write_text(json.dumps(dict(phase='op', op=slow, slow=True, run='r')) + '\n')
+    ran, said = [], []
+    cell = types.SimpleNamespace(a=types.SimpleNamespace(clients=1, slow_s=2.0), spec=dict(known=str(tmp_path / 'known'), out=str(tmp_path / 'out')), key=dict(run='r'),
+                                 window=lambda what, roles: ran.append(what) or True, emit=lambda phase, **kw: said.append(kw['what']), drop=lambda numbers: None)
+    assert fs.Cell.throughputs(cell) is True
+    lookups = ['lookup, 1 client', 'mix, 1 client and a writer']
+    assert (ran, said) == ((['check, 1 client'], lookups) if held_back else (['check, 1 client', *lookups], []))
+
+
+@pytest.mark.parametrize('side, slow', [(fs.SetSide, 'what can X see'), (fs.BitmapSide, 'what can X see, own ids'), (fs.BitmapSide, 'what can X see')])
+def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow, tmp_path, monkeypatch):
+    """The read copies come first, from the store as loaded; then one write, put in and taken back; then the write copies.
+    No copy for a lookup whose own-numbers form is slow.
+
+    SABOTAGES (2026-12-26): no warm write: ``assert [...] == [..., 'add', 'remove', ...]`` fails; a slow lookup is copied all the same:
+    the same, with its two calls."""
+    order: list = []
+    qs = dict(_questions(), writes=[dict(kind='one', reps=[dict(ops=[['add', ['a']]])])])
+    session = types.SimpleNamespace(rollback=lambda: None)
+    monkeypatch.setattr(fs, 'Session', lambda eng: contextlib.nullcontext(session))
+    monkeypatch.setattr(fs, 'peak_unmeasurable', lambda: None)
+    monkeypatch.setattr(fs.gc, 'freeze', lambda: None)
+    engine = types.SimpleNamespace(write=lambda op, raw: order.append(op))
+    stage = types.SimpleNamespace(connect=lambda: types.SimpleNamespace(dispose=lambda: None), questions=lambda: qs, answered=lambda: dict(slow=[slow]), side=side, spec=dict(job=str(tmp_path / 'job')),
+                                  at=lambda what: None, opened=lambda s: engine, meter=types.SimpleNamespace(close=lambda: None), stored=lambda raw: True,
+                                  forked=lambda work, name: order.append(name))
+    stage.warm = types.MethodType(fs.Stage.warm, stage)
+    fs.Stage.memory(stage)
+    skipped = not (side is fs.BitmapSide and slow == 'what can X see')
+    reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2)]
+    assert order == [*reads, 'add', 'remove', 'memory, insert: one', 'memory, delete: one']
+
+
+def test_the_peak_of_the_first_write_is_reset_just_before_it(tmp_path):
+    """Or it is the peak of the whole life of the process, the load of the store among it.
+
+    SABOTAGE (2026-12-26): not reset: ``assert 40 < 299.9 < 80``."""
+    recs = _peaks("""
+def alloc(mb):
+    x = bytearray(b'x') * (mb * 2**20)
+alloc(300)
+inside, tokens = set(), []
+def write(op, raw):
+    (inside.add if op == 'add' else inside.discard)(raw)
+    alloc(50)
+    tokens.append(1)
+    return len(tokens)
+e = types.SimpleNamespace(write=write, check=lambda *q: bool(inside), pairs=lambda mark=None: None, session=types.SimpleNamespace(rollback=lambda: None))
+nothing = lambda *a: None
+stage.a = types.SimpleNamespace(slow_s=100.0, op_box=100.0)
+stage.unmeasurable, stage.first_write, stage.side, stage.stmts = None, True, fs.SetSide, types.SimpleNamespace(n=0)
+stage.missing = lambda *a: []
+stage.meter = types.SimpleNamespace(wal=nothing, snapshot=nothing, share=lambda a, b: None, now=nothing, since=lambda a: dict(clean=True, load=0, others_cores=0))
+for name in ('write', 'written'):
+    setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
+stage.write(e, dict(kind='one', wide=False, target='t', reps=[dict(ops=[['add', ['a']]], probes=[[1]])]), 0)
+""", tmp_path)
+    r, = [r for r in recs if r['phase'] == 'mem']
+    assert not [x for x in recs if x['phase'] == 'assertion_failed'] and r['first'] and 40 < r['extra_mb'] < 80, recs
+
+
+def test_a_killed_copy_takes_its_server_backend_with_it(tmp_path):
+    """A statement of a killed client goes on in the server, with its locks, and the next copy would wait for them. On
+    SQLite only that the parent asks for it; with a server, that the lock is free and no backend is left.
+
+    SABOTAGES (2026-12-26): not asked: ``assert [] == ['ended']``; asked also after a copy that ended whole: ``assert ['ended', 'ended'] == ['ended']``;
+    the backends are not ended (PostgreSQL): ``assert (1, False) == (0, True)``."""
+    dsn = rdbms_dsn()
+    name = f'tk334-fork-{os.getpid()}-{time.time_ns()}'
+    recs = _peaks(f"""
+import time
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
+dsn = {dsn!r}
+os.environ['PGAPPNAME'] = {name!r}
+eng = create_engine(dsn, poolclass=NullPool) if dsn else None
+def work():
+    if eng is None:
+        time.sleep(30)
+    with eng.connect() as c:
+        c.execute(text('select pg_advisory_xact_lock(3340334)'))
+        c.execute(text('select pg_sleep(30)'))
+stage.target = types.SimpleNamespace(kind='pg' if dsn else 'sqlite', dsn=dsn)
+real = stage.end_backends
+stage.end_backends = lambda: (emit('ended'), real())
+Path(stage.spec['progress']).write_text('x')
+stage.forked(lambda: None, 'memory, whole')
+stage.forked(work, 'memory, stuck')
+if eng is not None:
+    os.environ['PGAPPNAME'] = 'look'
+    with eng.connect() as c:
+        left = c.execute(text('select count(*) from pg_stat_activity where application_name = :n'), dict(n={name!r})).scalar_one()
+        free = c.execute(text('select pg_try_advisory_xact_lock(3340334)')).scalar_one()
+    emit('left', left=left, free=free)
+""", tmp_path)
+    assert [r['phase'] for r in recs] == ['ended', 'stopped'] + ['left'] * bool(dsn), recs
+    assert not dsn or (recs[-1]['left'], recs[-1]['free']) == (0, True), recs
+
+
+def test_the_graph_build_has_a_cap_of_its_own_unless_one_is_given():
+    """SABOTAGES (2026-12-26): the graph index has the others' cap: ``assert [900, 900, 900] == [900, 600, 900]``; its cap also cuts the
+    seed: ``assert [600, 600, 600] == [900, 600, 900]``."""
+    of = lambda backend, cap: [fs.build_cap(types.SimpleNamespace(backend=backend, build_cap=cap), stage) for stage in ('seed', 'build', 'open')]  # noqa: E731
+    assert of('graph', None) == [900, 600, 900] and of('set', None) == of('bitmap', None) == [900, 900, 900]
+    assert of('graph', 7200.0) == of('set', 7200.0) == [7200.0] * 3
 
 
 # -- one seeded database for the three engines ------------------------------------------ #
