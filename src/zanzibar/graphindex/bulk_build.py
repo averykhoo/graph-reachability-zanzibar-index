@@ -461,10 +461,10 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
     ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows. Nothing reads
-    such a build yet, and the self-checks of a commit are not told of it. **No store built
-    this way may be opened before G5 and G7** of docs/tk334-breakdown-2026-12-26.md: its
-    checks would read no edge row, and with paranoia off or ``residue`` it takes writes and
-    can then answer a false ALLOW, with no error."""
+    such a build yet, and the self-checks of a commit are not told of it. **Do not open a
+    store built this way**: its checks would read no edge row, and with paranoia off or
+    ``residue`` it takes writes and can then answer a false ALLOW, with no error."""
+    # Until rows G5 and G7 of docs/tk334-breakdown-2026-12-26.md land.
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
