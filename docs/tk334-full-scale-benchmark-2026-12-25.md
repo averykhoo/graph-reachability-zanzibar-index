@@ -1,6 +1,8 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Extended 2026-12-26** (owner: the peak memory of each action; one tuple added and removed): the memory stage, `benchmarks/server_mem.py` and the summary
+> tables on top of the report (sections 1 and 2; section 5 is a smoke run of it).
 > **Corrected 2026-12-25 after an independent check** (seven faults, all real): autovacuum was charged to the calls; a server whose CPU cannot be read did not
 > stop the cell; the mix asked for 3 of 30 people; the rest is in the commit that added `benchmarks/server_cpu.py`.
 > **Corrected 2026-12-25 after a second check** (three small faults): the throughput clients took the checks kind by kind; repeats cut by the time box were not said to be cut;
@@ -14,7 +16,7 @@
 ## 1. What is measured
 
 One cell is (site, size, engine, database). A supervisor runs its stages one after another, each in a process of its own:
-seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuum and disk, throughput. All engines leave the same records.
+seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuum and disk, throughput, memory (a process per action). All engines leave the same records.
 
 | what | how |
 |---|---|
@@ -24,6 +26,8 @@ seed, first bulk build, disk, open (3 new processes), reads, writes, disk, vacuu
 | server CPU (PostgreSQL) | `/proc/<pid>/schedstat` of the children of the postmaster that serves our connection. Serving: our backends and their parallel workers, also those that ended meanwhile. Autovacuum, WAL writer, checkpointer and background writer stand apart; the benchmark's own connection and other servers are not counted. A small process of its own (about 1.5% of a core, RUN) looks every 50 ms to know who ended; what came and went between two looks belongs to nobody and is printed as "up to ... ended unseen" once it is more than 5% of the figure |
 | throughput | separate processes that start together, `--warm-up`, then a fixed `--window`; an operation counts when it ENDED inside. One and N clients for checks and for lookups, then N clients (9 checks to 1 lookup) and one writer. Checks and people are asked in an order shuffled by `--seed`, the same for every engine: a slow one does not get through all of them, and must not be left with the first few kinds. The report says how many different people and how many different checks were asked. A "write" there is one new issue put in AND taken out. Errors, retries and operations cut at the end are printed, never dropped |
 | memory | settled and peak per process and stage; `shared_buffers` in the record. A client count that does not fit in memory is recorded as not run |
+| memory of one action (2026-12-26) | what the client process held before one call and how far its peak (VmHWM, reset through `/proc/self/clear_refs` before the call) went above it, for check, expand, "who can see Y", "what can X see" and the insert and delete of every kind of write. A process per action, after everything timed, so no timed figure is touched; before each call `gc` and `malloc_trim`, or a freed block is used again without showing (RUN). Reads: the heaviest question and a typical one, picked from the first pass (checks: of the allowed and of the refused). Writes: the first repetition of each kind, as the first write after opening (time and memory) and once more; insert and delete in processes of their own. A call cut by `--call-cap`, refused, or in a stage the supervisor killed keeps the peak it reached ("at least"). PostgreSQL: the private memory (RssAnon) of our backends and parallel workers, SAMPLED every 5 ms (a lower bound), shared buffers apart. Where the peak cannot be reset, or the server is not on the machine, the report says `not measured` |
+| summary (2026-12-26) | on top of the report, a table per site and database: check, what can X see, who can see Y (both lookups in the app's own numbers), add and remove ONE tuple, cheap (a person joins a small group) and expensive (a big group gets a project or space), each with p50, p95 and memory per engine; and the first write after opening. A page restriction and a new issue or page are several tuples, and their rows say how many |
 | disk | tables and indexes apart: before the writes, after them, after vacuum. The list comes from the models of the engine's package, so the graph index's second stored form is counted once it has models there; a `zanzibar_*` table nobody lists is counted and named |
 | answers | the set engine is the reference: every check, lookup, expansion and probe after a write is compared across the cells. A differing answer replaces the figure by WRONG |
 | what is not built | a cell that is stopped (time, memory, disk, killed) keeps its column: what stopped it, where, memory and size. A cell never run says NO RECORD |
@@ -40,6 +44,7 @@ One cell at a time, on a machine with nothing else on it. A lock file refuses a 
 
 ```bash
 export PYTHONPATH=$PWD:$PWD/src DSN=postgresql+psycopg2://postgres@127.0.0.1:5432/postgres OUT=tk334_full_final.jsonl
+# Each cell ends with the memory stage, one process per action: --call-cap bounds each of its calls, --stage-cap each of its processes.
 cell() { python -m benchmarks.atlassian_scale_bench --mode full --scale 1.0 --out $OUT --dsn $DSN --dbdir /big/disk --idle-wait 900 \
   --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
 for db in sqlite pg; do for e in set bitmap graph; do
@@ -57,6 +62,10 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 - `--disk-floor-mb` watches the disk of `--dbdir` and, on PostgreSQL, those of the data directory and of the WAL. Tables in another tablespace are not watched.
 - `--scale 1.0` is 1,000,000 issues or 600,800 pages.
 
+- **The memory stage adds 4 processes for the reads and 2 per kind of write**, each loading the store: at full size the set engine
+  loads for 2 to 2.5 minutes each time, so 10 processes (Jira) or 12 (Confluence) add 20 to 30 minutes of loading plus the calls: two "what can X see" of up to
+  `--call-cap` each, about 0.5 h in all per set-engine cell (REASONED). The hours below do not include it.
+
 | cell | expected, hours (all REASONED; the inputs in brackets) |
 |---|---|
 | set engine, either site | 1 to 1.5: it loads for 2 to 2.5 minutes in every process (READ, `docs/tk314-scale-results-2026-12-06.md`), 7 of them, and one lookup takes 317 to 565 s (READ, same), so the time box holds 3 to 6. Lookup throughput will read 0 with one cut: no lookup ends inside 30 s. Four clients need about 40 GB: recorded as not run on this machine |
@@ -66,6 +75,11 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 | graph index, the three new tables | 2 to 3 once they exist: a build of 5 to 10 CPU minutes plus the load (READ, same plan). A wide write over 100,000 pairs is refused by default (`ZANZIBAR_MAX_CLOSURE_FANOUT`) and recorded as refused |
 
 All 24 cells: about 1.5 days one after another, nearly half of it graph cells that will not build (REASONED).
+
+**Limits of the memory figures** (REASONED). `extra` can be low, never high: memory Python holds in part-used blocks is in `base` and is used again without
+growth, and a typical question is asked after the heaviest one in the same process. The kernel's counters are good to about 0.1 MB, so 0 means "less". The call
+is the first of its question in that process, so what an engine builds at first use and keeps is in `extra`. `Store` (graph index) holds a set engine too, which
+is in its `base`. The server's figure can miss a short peak.
 
 ## 3. What a shared machine makes untrustworthy
 
@@ -117,3 +131,11 @@ report and the records are in `docs/evidence/tk334-full-scale-smoke-2026-12-25/`
 | insert: a page is restricted | ~9.93 / - / - (max 11.3, n=3); st 18; mean 9.07, cpu 6.4 + - | ~56.5 / - / - (max 57.9, n=3); st 88; mean 45.9, cpu 25.3 + - | ~49,042 / - / - (max 49,042, n=1); st 143,593; mean 49,042, cpu 31,427 + -; pairs 1,710 (max 1,710); stopped after 1 of 3: time box | ~18.2 / - / - (max 38.2, n=3); st 18; mean 22.2, cpu 8.52 + 2.54; WAL 8.27 KB | ~83.7 / - / - (max 110, n=3); st 88; mean 83.2, cpu 33 + 10.6; WAL 4.73 KB | ~51,861 / - / - (max 51,861, n=1); st 143,341; mean 51,861, cpu 31,231 + 10,284; pairs 1,710 (max 1,710); WAL 1,675 KB; stopped after 1 of 3: time box |
 | delete: a page is restricted | ~10.3 / - / - (max 10.5, n=3); st 18; mean 10.2, cpu 6.1 + - | ~44.9 / - / - (max 52.2, n=3); st 86; mean 47, cpu 25.8 + - | ~40,698 / - / - (max 40,698, n=1); st 158,729; mean 40,698, cpu 26,549 + -; pairs 1,710 (max 1,710); stopped after 1 of 3: time box | ~18 / - / - (max 21.8, n=3); st 18; mean 18.6, cpu 7.74 + 2.25; WAL 2.09 KB | ~67.2 / - / - (max 99.7, n=3); st 86; mean 77.2, cpu 31.2 + 10; WAL 4.75 KB | ~76,550 / - / - (max 76,550, n=1); st 158,477; mean 76,550, cpu 40,476 + 14,230; pairs 1,710 (max 1,710); WAL 1,829 KB; stopped after 1 of 3: time box |
 | mix, 2 clients and a writer: per second | ~check 88.5, lookup 10, write 11; cores 0.64 + -; 20 people | ~check 124, lookup 14, write 4; cores 0.65 + -; 26 people | ~check 288, lookup 31.5, write 0; cores 0.77 + -; 27 people | ~check 124, lookup 13.5, write 5.5; cores 0.66 + 0.08; 23 people | ~check 56.5, lookup 6, write 1.5; cores 0.55 + 0.29; 16 people | ~check 102, lookup 11.5, write 0; cores 0.6 + 0.23; 22 people |
+
+## 5. Smoke run of the memory stage and the summary: NOT A RESULT
+
+RUN 2026-12-26 on commit `5e976ab`: all three engines, both sites, SQLite and PostgreSQL 16, Jira f=0.001 (60 people) and Confluence f=0.0003 (40 people), shared
+4-core machine at load 4 to 7. All 12 cells ended with exit 0; 288 memory records, none cut and none "not measured". **It shows that the figures are taken and
+printed. It says nothing about speed, and at this size little about memory: most of a client's `base` is Python and its imports.** Report:
+`docs/evidence/tk334-memory-smoke-2026-12-26/report.txt` (the records are not kept). No full-size run.
+

@@ -1804,7 +1804,8 @@ MEMORY_LEGEND = ('**Peak memory** is of ONE call, in MB, as `base + extra`: what
                  'question in that process (what the engine builds at first use is in `extra`); the heaviest question is asked first. `server`: private memory '
                  '(RssAnon) of our PostgreSQL backends and their parallel workers, SAMPLED every 5 ms, so a lower bound; the shared buffers they touched stand '
                  'apart. A time beside a memory figure is of one call. Summary: p50 and p95 are of the timed stages (the warm repeats of reads; every repetition '
-                 'of a write), the reads in the app\'s own numbers. The set engine\'s check does not see other processes\' writes until it catches up.')
+                 'of a write), the reads in the app\'s own numbers. The `first write after opening` rows are one call each, taken in the '
+                 'memory stage just after that hand-back. The set engine\'s check does not see other processes\' writes until it catches up.')
 
 
 def report(path: Path) -> str:
