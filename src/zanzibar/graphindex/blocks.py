@@ -609,7 +609,9 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
             proc._store_residue(t, rel, name, c.stars, c.neg, c.upos)
             gone = (before[1] | before[2]) - (c.neg | c.upos)
             dropped.append((c, gone if c.whole else gone & c.userset_ids))
-        if changed or c.add or c.remove or c.add_gone:
+        # A key that GAINS an edge has a node that stays and stays explicit (it has an incoming
+        # direct edge on a derived relation): collecting and demoting it would find nothing.
+        if not c.add and (changed or c.remove or c.add_gone):
             public.append(c.key)
 
     for add in (True, False):

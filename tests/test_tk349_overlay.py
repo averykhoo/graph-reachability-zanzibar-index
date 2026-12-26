@@ -1238,10 +1238,12 @@ def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
 
 #: Statements of the write and of its undo as one call, the commit not counted. The same on
 #: SQLite and PostgreSQL. A larger number is a read that was not declared or a second send.
+#: Two adds went down on 2026-12-26 (from 22 and 27): a key that gains an edge is no longer
+#: asked whether its node can be collected (``blocks.py::_write``).
 STATEMENTS = {
     'one person, many documents': [19, 22],
     'one document of a group with many': [23, 29],
-    'many people on one document': [22, 26],
-    'a folder that leads to many documents': [27, 30],
+    'many people on one document': [20, 26],
+    'a folder that leads to many documents': [26, 30],
     'many pages below one': [31, 31],
 }
