@@ -34,8 +34,9 @@ from zanzibar.graphindex import pairsets
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge, Node, ReachOut
+from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import ALL_SETOPS
-from zanzibar.store import build_index
+from zanzibar.store import TupleSource, build_index, rebuild_index
 from zanzibar.store import build as store_build
 
 #: Schemas with wildcards warn; the warning is not what is tested here.
@@ -233,6 +234,70 @@ def test_beside_other_stores_and_their_ids(engine, monkeypatch):
         assert differences(s, 'rows', 'second', SMALL) == []
 
 
+def _revoke(s: Session, share: int) -> None:
+    """Take every ``share``-th tuple of ``src`` away, through the source."""
+    rows = list(s.exec(select(RelationTuple).where(RelationTuple.store_id == 'src')
+                       .order_by(RelationTuple.id)))
+    source = TupleSource(s, 'src')
+    for r in rows[::share]:
+        source.remove(r.subject_predicate, r.subject_type, r.subject_name, r.relation,
+                      r.object_type, r.object_name)
+    s.commit()
+
+
+def _named_pairs(s: Session, index: str) -> set:
+    nodes = nodes_of(s, index)
+    return {(key_of(nodes[x]), key_of(nodes[o]))
+            for x, o, _d, _p in pairsets.PairSets(s, index).iter_pairs()}
+
+
+def _rebuild_over_data(engine, patch, family='groups', seed=1) -> None:
+    """Build, revoke, rebuild: the tables are those of a build from what is left, beside another
+    store that is not touched; then a rebuild into rows leaves none of the store's."""
+    patch.setattr(pairsets, 'LAYOUT', SMALL)
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world(family, seed))
+        build(s, 'sets', sets=True)
+        build(s, 'other', sets=True)
+        was, kept = _named_pairs(s, 'sets'), tables_of(s, 'other', SMALL)
+        _revoke(s, 3)
+        build(s, 'sets', sets=True, how=rebuild_index)
+        build(s, 'rows', sets=False)
+        assert differences(s, 'rows', 'sets', SMALL) == []
+        assert was - _named_pairs(s, 'sets'), 'nothing was revoked: the test says nothing'
+        assert tables_of(s, 'other', SMALL) == kept
+        theirs = set(nodes_of(s, 'other'))
+        _revoke(s, 4)
+        build(s, 'sets', sets=False, how=rebuild_index)         # today's default writer
+        in_rows, out_rows, family_rows, where = stored_tables(s, SMALL)
+        left = {'reach_in': {k for k in in_rows if k[0] not in theirs},
+                'reach_out': {k for k in out_rows if k[0] not in theirs},
+                'reach_family': {k for k in family_rows if k[0] != 'other'},
+                'reach_where': {k for k in where if k[0] not in theirs}}
+        assert {k: len(v) for k, v in left.items() if v} == {}
+        assert tables_of(s, 'other', SMALL) == kept
+
+
+def test_rebuild_over_existing_data(engine, monkeypatch):
+    _rebuild_over_data(engine, monkeypatch)
+
+
+def test_a_failed_rebuild_keeps_the_old_pairs(engine, monkeypatch):
+    with Session(engine) as s:
+        _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'sets', sets=True)
+        kept = tables_of(s, 'sets', pairsets.LAYOUT)
+
+        def fail(self):
+            raise RuntimeError('cut')
+        monkeypatch.setattr(bulk_module.PairSetRows, 'finish', fail)
+        with pytest.raises(RuntimeError, match='cut'):
+            build(s, 'sets', sets=True, how=rebuild_index)
+        assert kept[0] and tables_of(s, 'sets', pairsets.LAYOUT) == kept
+
+
 def test_an_id_out_of_order_is_refused(engine, monkeypatch):
     """``reach_out`` is written a chunk at a time: an object after its chunk must not pass."""
     monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
@@ -336,3 +401,28 @@ def test_sabotage_ids_from_one(engine, monkeypatch):
     monkeypatch.setattr(bulk_module, 'reserve_node_ids', lambda session, count: [(1, count)])
     with pytest.raises((AssertionError, IntegrityError)):
         test_beside_other_stores_and_their_ids(engine, monkeypatch)
+
+
+@pytest.mark.parametrize('table', ['reach_out', 'reach_in', 'reach_where', 'reach_family'])
+def test_sabotage_a_rebuild_leaves_a_table(engine, monkeypatch, table):
+    real_clear = pairsets.PairSets.clear
+
+    def clear(self):
+        if table == 'reach_family':
+            before = list(self.session.exec(select(pairsets.ReachFamily)))
+            kept = [r.model_dump() for r in before]
+            real_clear(self)
+            if kept:
+                self.session.connection().execute(pairsets._FAMILY.insert(), kept)
+            self.session.expire_all()
+        else:
+            name = 'zanzibar_' + table
+            monkeypatch.setattr(pairsets, '_BY_NODE', tuple(
+                (t, c) for t, c in ((pairsets._OUT, pairsets._OUT.c.subject_id),
+                                    (pairsets._IN, pairsets._IN.c.object_id),
+                                    (pairsets._WHERE, pairsets._WHERE.c.subject_id))
+                if t.name != name))
+            real_clear(self)
+    monkeypatch.setattr(pairsets.PairSets, 'clear', clear)
+    with pytest.raises((AssertionError, IntegrityError)):
+        _rebuild_over_data(engine, monkeypatch)
