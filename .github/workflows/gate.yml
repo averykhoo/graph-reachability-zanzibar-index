@@ -10,7 +10,7 @@
 #                 says so; the engine-lint job below runs it.
 #   conf-tile:i/5 formal/conformance/ (Lean `sem` x oracle x set engine x graph index).
 #   tests-tile:i/8 tests/ (no Lean).
-#   postgres-tile (i/4) verify.sh pg-tile: the tests/ modules that need a server, each tile on its
+#   postgres-tile (i/5) verify.sh pg-tile: the tests/ modules that need a server, each tile on its
 #                 own postgres:16 service container (TK-343; scripts/pg_leg.py derives the list).
 #   postgres      verify.sh pg-merge: the whole-leg check over the tiles' evidence. Runs even
 #                 when a tile did not pass, and is red then.
@@ -230,7 +230,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tile: [1, 2, 3, 4]
+        tile: [1, 2, 3, 4, 5]
     services:
       postgres:
         image: postgres:16
@@ -260,10 +260,10 @@ jobs:
           pip install -r requirements.txt
           echo "ZANZIBAR_PY=$(command -v python)" >> "$GITHUB_ENV"
 
-      - name: verify.sh pg-tile:${{ matrix.tile }}/4
+      - name: verify.sh pg-tile:${{ matrix.tile }}/5
         env:
           ZANZIBAR_TEST_DSN: postgresql+psycopg2://postgres:throwaway@127.0.0.1:5432/zanzibar_test
-        run: bash formal/verify.sh pg-tile:${{ matrix.tile }}/4
+        run: bash formal/verify.sh pg-tile:${{ matrix.tile }}/5
 
       # Only after a green tile. `.gate-runs` is hidden, which upload-artifact skips unless told.
       - name: Upload the tile's evidence
@@ -323,5 +323,5 @@ jobs:
           path: .gate-runs
           merge-multiple: true
 
-      - name: verify.sh pg-merge:4
-        run: bash formal/verify.sh pg-merge:4
+      - name: verify.sh pg-merge:5
+        run: bash formal/verify.sh pg-merge:5

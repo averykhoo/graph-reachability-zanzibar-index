@@ -7,8 +7,8 @@
 #   bash formal/verify.sh conf-tile:1/5   # step 5, tile 1 of 5 of the conformance dir
 #   bash formal/verify.sh tests-tile:1/8  # step 5, tile 1 of 8 of tests/
 #   bash formal/verify.sh pg              # the server-backed tests, on ZANZIBAR_TEST_DSN (TK-343)
-#   bash formal/verify.sh pg-tile:1/4     # tile 1 of 4 of them, on a database of its own (CI)
-#   bash formal/verify.sh pg-merge:4      # the whole-leg check over the 4 tiles' evidence (no DSN)
+#   bash formal/verify.sh pg-tile:1/5     # tile 1 of 5 of them, on a database of its own (CI)
+#   bash formal/verify.sh pg-merge:5      # the whole-leg check over the 5 tiles' evidence (no DSN)
 #   bash formal/verify.sh conf-heavy      # step 5, the one heavy file      (legacy split)
 #   bash formal/verify.sh conf-rest       # step 5, the dir minus that file (legacy split)
 #
