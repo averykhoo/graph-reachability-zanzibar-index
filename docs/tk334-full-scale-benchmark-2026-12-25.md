@@ -157,8 +157,8 @@ report and the records are in `docs/evidence/tk334-full-scale-smoke-2026-12-25/`
 
 ## 5. Smoke run of the memory stage and the summary: NOT A RESULT
 
-RUN 2026-12-26 on commit `5e976ab`: all three engines, both sites, SQLite and PostgreSQL 16, Jira f=0.001 (60 people) and Confluence f=0.0003 (40 people), shared
-4-core machine at load 4 to 7. All 12 cells ended with exit 0; 288 memory records, none cut and none "not measured". **It shows that the figures are taken and
-printed. It says nothing about speed, and at this size little about memory: most of a client's `base` is Python and its imports.** Report:
-`docs/evidence/tk334-memory-smoke-2026-12-26/report.txt` (the records are not kept). No full-size run.
-
+RUN 2026-12-26 on commit `f3f65ba`, with `--seed-cache`: all three engines, both sites, SQLite and PostgreSQL 16, Jira f=0.001 (60 people) and Confluence f=0.0003
+(40 people), shared 4-core machine. All 12 cells ended with exit 0 and 4 seeds served them; 216 memory records, none cut and none "not measured"; the only slow
+action was the graph index's wide write on PostgreSQL (Jira), run twice. **It shows that the figures are taken and printed. It says nothing about speed, and at
+this size little about memory: most of a client's `base` is Python and its imports.** Report: `docs/evidence/tk334-memory-smoke-2026-12-26/report.txt` (the
+records are not kept). No full-size run.
