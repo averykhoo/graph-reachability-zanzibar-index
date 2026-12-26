@@ -130,6 +130,10 @@ RECOMMENDED = ["lean", "records"] + [f"conf-tile:{i}/5" for i in range(1, 6)] + 
 # report instead says, right under the verdict, what `pg` did on this tree (`pg_note`), so
 # COVERED is never read as "PostgreSQL was tested too". CI runs the phase on every push.
 PG_PHASE = "pg"
+# CI runs the same tests as `pg-tile:I/K` and judges them in `pg-merge:K`, whose PASSED counts as
+# `pg`'s; a tile alone does not.
+_PG_PART_RE = re.compile(r"^pg-(tile:\d+/\d+|merge:\d+)$")
+_PG_VERDICT_RE = re.compile(r"^(pg|pg-merge:\d+)$")
 
 TILE_RE = re.compile(r"^(conf|tests)-tile:(\d+)/(\d+)$")
 COLUMNS = ("started", "dur_s", "phase", "status", "tree", "facts", "log")
@@ -218,7 +222,8 @@ def phase_scope(phase: str) -> str:
     the verification above redone for it. `records` is ALL on purpose (it reads every
     record); `lean` is PROOF (TK-319).
     """
-    if _TILE_PHASE_RE.match(phase or "") or phase == PG_PHASE:
+    if (_TILE_PHASE_RE.match(phase or "") or phase == PG_PHASE
+            or _PG_PART_RE.match(phase or "")):
         # `pg` runs modules of tests/ (none of them a records reader) with the same read-scope
         # guard armed, so the tiles' verification above covers it.
         return SCOPE_CODE
@@ -603,12 +608,12 @@ def pg_note(rows: list[dict], here) -> str:
     ids = here if isinstance(here, dict) else {s: here for s in SCOPE_TAGS}
     last = None
     for r in rows:
-        if (r["phase"] == PG_PHASE and r["tree"] not in OPAQUE_TREES
+        if (_PG_VERDICT_RE.match(r["phase"]) and r["tree"] not in OPAQUE_TREES
                 and r["tree"] == ids.get(phase_scope(PG_PHASE))):
             last = r
     if last is None:
         return ("pg (optional): did NOT run on this tree, so nothing here says the PostgreSQL "
-                "tests pass (CI's postgres job runs them on every push)")
+                "tests pass (CI's postgres jobs run them on every push)")
     if last["status"] == "PASSED":
         return "pg (optional): PASSED on this tree"
     return (f"pg (optional): {last['status']} on this tree ({last['facts']}); "

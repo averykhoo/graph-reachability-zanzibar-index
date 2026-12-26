@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """The PostgreSQL leg of the gate: which modules it runs, and proof that they used the server.
 
-`formal/verify.sh pg` (TK-343, 2026-12-23) calls this file; the floors live there, not here.
+`formal/verify.sh pg`, `pg-tile:I/K` and `pg-merge:K` (TK-343) call this file; the floors live
+there, not here.
 
     python scripts/pg_leg.py --modules                # the server-backed test modules
     python scripts/pg_leg.py --probe                  # ZANZIBAR_TEST_DSN answers, as PostgreSQL
     python scripts/pg_leg.py --check-evidence F --min-tests N
+    python scripts/pg_leg.py --write-tile OUT ...     # one green tile's record (verify.sh)
+    python scripts/pg_leg.py --merge DIR ...          # the whole-leg check over all K records
     pytest -p scripts.pg_leg ...                      # the plugin that writes F
 
 WHICH MODULES (`server_modules`). Derived, never listed: a `tests/**/test_*.py` module is
@@ -23,6 +26,8 @@ it sees no DSN, and those modules pass on SQLite, so "N passed" says nothing abo
 The plugin listens to every SQLAlchemy connection-pool checkout and records, per module, how
 many tests held a connection made by a PostgreSQL driver. `--check-evidence` is red when the
 file is missing, when a derived module has no such test, or when fewer than N tests had one.
+In tiles, a module's share may rightly be all serverless, so both rules run in `merge_tiles`
+on the sum of the K tiles.
 Pinned, with the sabotage outputs, by tests/test_tk343_pg_phase.py.
 """
 
@@ -189,11 +194,22 @@ def pytest_configure(config) -> None:
         config.pluginmanager.register(recorder, "zanzibar-pg-evidence")
 
 
-def check_evidence(path: Path, modules: list[str], min_tests: int) -> str:
+def _read_json(path: Path) -> dict:
     try:
-        seen = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise PgLegError(f"no evidence that any test reached the server ({exc})") from None
+
+
+def _node_ids(path: Path) -> list[str]:
+    return [ln for ln in path.read_text(encoding="utf-8").splitlines() if "::" in ln]
+
+
+def check_evidence(path: Path, modules: list[str], min_tests: int) -> str:
+    return _check_seen(_read_json(path), modules, min_tests)
+
+
+def _check_seen(seen: dict[str, int], modules: list[str], min_tests: int) -> str:
     silent = [m for m in modules if not seen.get(m)]
     if silent:
         raise PgLegError(
@@ -206,21 +222,108 @@ def check_evidence(path: Path, modules: list[str], min_tests: int) -> str:
     return f"{total} test(s) in {len(modules)} module(s) held a PostgreSQL connection"
 
 
+# --------------------------------------------------------------------------- #
+# tiles: what one saw, and the whole-leg check over all of them
+# --------------------------------------------------------------------------- #
+def write_tile(out: Path, *, tile: int, tiles: int, commit: str, tree: str, collected: Path,
+               selected: Path, evidence: Path, min_tests: int, skipped: int, xfailed: int) -> str:
+    """One green tile's record, refused when fewer than `min_tests` of it used the server."""
+    seen = _read_json(evidence)
+    total = sum(seen.values())
+    if total < min_tests:
+        raise PgLegError(f"only {total} test(s) of tile {tile}/{tiles} held a PostgreSQL "
+                         f"connection, below its early floor of {min_tests}: it fell back "
+                         f"to SQLite")
+    out.write_text(json.dumps({
+        "tile": tile, "tiles": tiles, "commit": commit, "tree": tree,
+        "collected": _node_ids(collected), "selected": _node_ids(selected),
+        "on_server": seen, "skipped": skipped, "xfailed": xfailed}), encoding="utf-8")
+    return f"{total} test(s) of this tile held a PostgreSQL connection"
+
+
+def merge_tiles(root: Path, modules: list[str], *, tiles: int, commit: str, tree: str,
+                min_all: int, min_tests: int, max_skipped: int, max_xfailed: int) -> str:
+    """The `pg` phase's whole-leg check, over the records of all `tiles` tiles under `root`.
+
+    Keeps: each tile 1..K exactly once, all of this commit and tree; their selections are a
+    partition of one collection of at least `min_all` ids from exactly the derived modules;
+    and the per-module rule, the floor and the budgets hold on the SUM."""
+    if tree == "unknown":
+        raise PgLegError("this tree has no id, so no tile can be shown to belong to it")
+    found: dict[int, dict] = {}
+    for path in sorted(root.rglob(f"pg-tile-*of{tiles}.json")):
+        rec = _read_json(path)
+        i = rec.get("tile")
+        if rec.get("tiles") != tiles or i not in range(1, tiles + 1):
+            raise PgLegError(f"{path.name} is not a tile of {tiles}")
+        if i in found:
+            raise PgLegError(f"tile {i}/{tiles} is there twice")
+        if (rec.get("commit"), rec.get("tree")) != (commit, tree):
+            raise PgLegError(f"tile {i}/{tiles} is stale: it ran commit {rec.get('commit')} "
+                             f"tree {rec.get('tree')}, this is commit {commit} tree {tree}")
+        found[i] = rec
+    missing = [i for i in range(1, tiles + 1) if i not in found]
+    if missing:
+        raise PgLegError(f"no evidence from tile(s) {missing} of {tiles}: the tile did not "
+                         f"pass, or its file did not arrive")
+    recs = [found[i] for i in sorted(found)]
+    collected = recs[0]["collected"]
+    if any(r["collected"] != collected for r in recs):
+        raise PgLegError("the tiles did not collect the same tests, so they are no partition")
+    if len(collected) < min_all:
+        raise PgLegError(f"the tiles collected only {len(collected)} test(s), below the "
+                         f"floor of {min_all}")
+    ran = sorted(n for r in recs for n in r["selected"])
+    if ran != sorted(collected):
+        raise PgLegError(f"the tiles are no partition: {len(ran)} test(s) selected, "
+                         f"{len(set(collected) - set(ran))} of {len(collected)} in no tile")
+    if {n.split("::", 1)[0] for n in collected} != set(modules):
+        raise PgLegError("the tiles' modules are not the server-backed modules of this tree")
+    for word, limit in (("skipped", max_skipped), ("xfailed", max_xfailed)):
+        n = sum(r[word] for r in recs)
+        if n > limit:
+            raise PgLegError(f"the tiles {word} {n} test(s) in all (budget {limit})")
+    seen: dict[str, int] = {}
+    for r in recs:
+        for module, n in r["on_server"].items():
+            seen[module] = seen.get(module, 0) + n
+    return _check_seen(seen, modules, min_tests)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--modules", action="store_true", help="print the server-backed modules")
     what.add_argument("--probe", action="store_true", help="print the server's version")
     what.add_argument("--check-evidence", type=Path, metavar="FILE")
-    ap.add_argument("--min-tests", type=int, default=1)
+    what.add_argument("--write-tile", type=Path, metavar="OUT")
+    what.add_argument("--merge", type=Path, metavar="DIR")
+    for name in ("--min-tests", "--min-all", "--max-skipped", "--max-xfailed", "--skipped",
+                 "--xfailed", "--tile", "--tiles"):
+        ap.add_argument(name, type=int, default=1 if name == "--min-tests" else None)
+    for name in ("--collected", "--selected", "--evidence"):
+        ap.add_argument(name, type=Path)
+    ap.add_argument("--commit")
+    ap.add_argument("--tree")
     args = ap.parse_args(argv)
     try:
         if args.modules:
             print("\n".join(server_modules()))
         elif args.probe:
             print(probe(os.environ.get(DSN_ENV_VAR)))
-        else:
+        elif args.check_evidence:
             print(check_evidence(args.check_evidence, server_modules(), args.min_tests))
+        elif args.write_tile:
+            print(write_tile(args.write_tile, tile=args.tile, tiles=args.tiles,
+                             commit=args.commit, tree=args.tree, collected=args.collected,
+                             selected=args.selected, evidence=args.evidence,
+                             min_tests=args.min_tests, skipped=args.skipped,
+                             xfailed=args.xfailed))
+        else:
+            print(merge_tiles(args.merge, server_modules(), tiles=args.tiles,
+                              commit=args.commit, tree=args.tree, min_all=args.min_all,
+                              min_tests=args.min_tests, max_skipped=args.max_skipped,
+                              max_xfailed=args.max_xfailed))
     except PgLegError as exc:
         print(f"pg_leg: {exc}", file=sys.stderr)
         return 1

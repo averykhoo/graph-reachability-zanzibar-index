@@ -203,12 +203,12 @@ the format its header gives; owner words go in verbatim, with their date. The en
   the environment `pypi` are registered on PyPI as the trusted publisher, so renaming either
   breaks the upload at its last step. A tag is a RELEASE: push one only on the user's
   explicit word. Every push gets a CI-babysitter subagent (`~/.claude/CLAUDE.md` § Git).
-- **The PostgreSQL leg is `verify.sh pg`: CI's `postgres` job on every push, optional locally.**
+- **The PostgreSQL leg is `verify.sh pg`; CI tiles it (`postgres` job judges), optional locally.**
   It runs every module that reaches `tests/dbengine.py` (derived, `scripts/pg_leg.py`) and is
   red unless they really used the server. Locally: `bash scripts/pg_local.sh start` prints a
-  DSN; export it as `ZANZIBAR_TEST_DSN` (that database is WIPED). ⚠ The tiles run without a DSN,
+  DSN; export it as `ZANZIBAR_TEST_DSN` (that database is WIPED). ⚠ The `tests-tile`s run without a DSN,
   on SQLite, and `gate_status.py` says COVERED without `pg`: for locking, watermarks,
-  isolation or multi-instance state, read the `postgres` job.
+  isolation or multi-instance state, read `postgres` (failures: the `postgres-tile` logs).
 - Deps: `sqlmodel`, `pytest`, `pyroaring` (set-engine default bitmap backend), `hypothesis`
   (property/stateful fuzzing); `psycopg2-binary` for the server leg only. A missing
   `pyroaring` would halve the validation matrix, so collection refuses to start

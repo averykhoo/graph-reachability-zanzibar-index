@@ -235,7 +235,7 @@ as harmless colour (a wrong InnoDB claim was half the justification for acceptin
   SERIALIZABLE included; the check is a no-op on SQLite, which has no server-side
   level to pin.
 * **The PostgreSQL leg of the gate** is `verify.sh pg` (every test module that reaches
-  `tests/dbengine.py`): CI's `postgres` job on every push, optional locally
+  `tests/dbengine.py`): tiled in CI (`postgres-tile` jobs, judged by `postgres`), optional locally
   (`docs/gate-runbook.md` § 1b). Without a DSN `tests/test_postgres_ha.py`
   is dropped at COLLECTION (`tests/conftest.py`), not skipped at run time — `verify.sh`
   tolerates zero `skipped`, and a tolerated skip is how coverage leaks out of a gate
