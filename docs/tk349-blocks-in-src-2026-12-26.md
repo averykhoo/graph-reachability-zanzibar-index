@@ -1,5 +1,7 @@
 # Whole blocks in `src/`: the cascade evaluates each (relation, change) once (TK-349, part B)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-349 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, session 2026-12-26a. Freeze when the change is merged. The specification is section 13 of
 > `docs/tk349-fastest-glue-plan-2026-12-25.md` with its Correction; the checked prototype is
 > `docs/evidence/tk349-fastest-glue-2026-12-25/`. Corrections go on top, dated.

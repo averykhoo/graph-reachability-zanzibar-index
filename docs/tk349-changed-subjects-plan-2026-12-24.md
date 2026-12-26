@@ -1,5 +1,7 @@
 # Pass the changed people, not "everyone", across every boolean joint (TK-349 design, 2026-12-24)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-349, TK-26 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN.** Row: `TK-349`. Related: `docs/graph-columnar-2026-12-24.md` (the counts to beat), `TK-26` (lead A10, same-object
 > part only). Design only: no source changed. Labels: **RUN** (executed, literal output), **READ** (in the code, 2026-12-24),
 > **REASONED** (argued, not executed). The prototype was private monkeypatching of the shipped processor on branch `wt/glue` at `6594593`,

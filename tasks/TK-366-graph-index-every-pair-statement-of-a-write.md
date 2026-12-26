@@ -29,3 +29,5 @@ same rows, outbox and statement counts. Break: a read that skips changes still i
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Started on wt/pairpath.

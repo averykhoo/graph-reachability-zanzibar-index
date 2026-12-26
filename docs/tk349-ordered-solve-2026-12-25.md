@@ -1,5 +1,7 @@
 # A recursive component is solved inputs first (TK-349, step 2 of the fastest-glue plan)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-349 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, session 2026-12-23a, freeze at the merge. Plan: `docs/tk349-fastest-glue-plan-2026-12-25.md` on branch
 > `wt/fastglue`, sections 4 and 5. Labels: **RUN** (executed for this note, 2026-12-25), **READ**, **REASONED**. Corrections go
 > on top, dated. Script and raw figures: `docs/evidence/tk349-ordered-solve-2026-12-25/`.

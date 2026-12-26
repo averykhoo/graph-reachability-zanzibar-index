@@ -1,5 +1,7 @@
 # The fastest glue with the least compute: one plan after 3a + 3b (TK-349, 2026-12-25)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-349 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, session 2026-12-23a. Row: `TK-349`. Four more rows are meant below. Their records are on the main branch and not on this one, so their ids are written as bare numbers here
 > (the id form would fail `scripts/handoff_lint.py` on this branch; restore it at the merge): **row 353**, the foreign keys of the edge table on PostgreSQL (step 1); **row 351**, leaf sinks (superseded by step 5 if this
 > plan is taken); **row 350**, the storage form, planned elsewhere; **row 352**, each distinct audience stored once.

@@ -1,3 +1,5 @@
+FROZEN 2026-12-26 (session 2026-12-26a): TK-367 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-26, row TK-367. Freeze when it closes.
 
 **2026-12-26, the full-size build (RUN, SQLite, at `9138df4`; other agents were working on the machine, so the times are upper

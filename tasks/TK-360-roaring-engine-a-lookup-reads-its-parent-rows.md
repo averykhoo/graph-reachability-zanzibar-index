@@ -31,3 +31,4 @@ roaring tests on both databases. Break: keep only the last piece of the union, u
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Being built on wt/unionread from dec54fe.
+- 2026-12-26a (claude-code/cloud): Built, f95e3c6 on wt/unionread; independent check running. Confluence lookups 1.4 to 1.8 times faster on SQLite, 1.0 to 1.3 on PostgreSQL, Jira unchanged. Kept: Confluence is where this engine is slow. The S2 view must offer subj_union too.

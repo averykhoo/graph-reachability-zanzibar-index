@@ -29,3 +29,5 @@ built stores: every question equal to oracle and set engine, both databases; one
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Started on wt/pairreads. The full-size Jira database for it is /var/tmp/tk367full/jira.sets (copy before writing).

@@ -1,5 +1,7 @@
 # One lookup reads each row once (TK-349, 2026-12-25)
 
+FROZEN 2026-12-26 (session 2026-12-26a): TK-349 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN.** Row: `TK-349`. Built on branch `wt/lookup`, from `80021ac`. Origin: section 11, item 3 of
 > `docs/tk349-fastest-glue-plan-2026-12-25.md` (branch `wt/fastglue`), which measured the first half as a private prototype.
 > Labels: **RUN** (executed), **READ** (in the code), **REASONED** (argued, not executed).
