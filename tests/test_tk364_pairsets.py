@@ -825,7 +825,7 @@ def _bodies():
 
 def test_a_cut_or_lengthened_body_raises():
     kinds = set()
-    for name, body, decode in _bodies():
+    for _name, body, decode in _bodies():
         decode(body)
         if decode is decode_bits:
             kinds.add(body[:1])
