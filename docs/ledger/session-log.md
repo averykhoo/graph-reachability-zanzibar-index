@@ -4,13 +4,16 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-23a · kind: open
+## 2026-12-23a · kind: pause
 
-- **opened:** 2026-12-23T01:26:05+00:00 by claude-code/cloud
-- **start head:** 6f98ca9d04aaf9c20c2061da5c8d0285ffd8dc46
 - **tasks:** TK-330, TK-337, TK-338, TK-339, TK-341, TK-325, TK-332, TK-333, TK-342, TK-343, TK-344,
   TK-347
-- **granted:** ASK-18, ASK-19
+- **rows:** TK-349 step 3, lookups and savepoint repair merged; TK-28, TK-237, TK-273 closed;
+  TK-353, TK-318 built, not closed; TK-350 planned and prototyped; TK-334 tool built; TK-344 waits
+  for the owner; TK-354, TK-355, TK-356 filed
+- **deferred:** the clean close; the review of PROVISIONAL calls; the order of work in
+  docs/handoff-cloud-session-2026-12-26.md
+- **start head:** 6f98ca9d04aaf9c20c2061da5c8d0285ffd8dc46
 
 ---
 
