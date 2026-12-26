@@ -2022,6 +2022,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   It holds no verdict and no modelled definition reads it. Pinned by
   `tests/test_tk361_object_view.py`: equal to the rows after every write, rollback,
   savepoint, rebuild and catch-up.
+* **TK-358 (2026-12-26): `SetEngine.lookup` and `.lookup_bitmap` no longer walk and check.**
+  `src/zanzibar/setengine/engine.py::SetEngine.lookup` asks
+  `src/zanzibar/setengine/evaluator.py::Evaluator.lookup` over the view, the evaluator the
+  bitmap engine's lookup already used. Neither is modelled, and no Lean definition described
+  lookup's candidate generation before (the P1 and N17 entries below). The walk they replace,
+  `src/zanzibar/setengine/engine.py::SetEngine._lookup`, stays as the tests' referee with
+  `::SetEngine._lookup_check`; where those entries say "`lookup`", read `_lookup`. Pinned by `tests/test_tk361_object_view.py` (oracle, walk and `check`, both `SetOps`) and
+  `tests/test_lookup_oracle.py`.
 
 ### 7.5 The implicit userset self-relation (TK144, added 2026-10-17)
 

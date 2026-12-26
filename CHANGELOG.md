@@ -10,6 +10,11 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Changed
 
+- `SetEngine.lookup` and `SetEngine.lookup_bitmap` ("what can this subject see") compute their
+  answer set by set instead of checking candidate objects one by one, and are much faster on
+  large stores, for groups as subjects too. They answer from an index of the stored tuples by
+  object, built at the first lookup after opening (or after `rebuild()`): that lookup takes
+  longer and the engine holds more memory from then on; engines that never look up pay nothing.
 - A `BitmapStore` lookup that goes through many parents reads their rows as one union instead of one
   by one. Answers are unchanged. On the benchmark's Confluence site (about 190,000 to 740,000
   tuples), lookups were 1.4 to 2 times as fast on SQLite and 1.0 to 1.3 times as fast on

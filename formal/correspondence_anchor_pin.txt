@@ -611,11 +611,12 @@ src/zanzibar/setengine/engine.py::SetEngine.expand.direct_expand	py:function	9e0
 src/zanzibar/setengine/engine.py::SetEngine.expand.do	py:function	7dbb229a54007f6c
 src/zanzibar/setengine/engine.py::SetEngine.expand.do_expr	py:function	917ceff208b8f31d
 src/zanzibar/setengine/engine.py::SetEngine.expand.ttu_expand	py:function	70740a3ccd92c91b
-src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	16e3933692d0dfa9
+src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	527608b44c4d2717
 src/zanzibar/setengine/engine.py::SetEngine.lookup_reverse	py:function	b9182a4158f8d60f
 src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	71af800e5e1348d0
 src/zanzibar/setengine/engine.py::_long_form_only	py:function	0116cf46bd094dee
 src/zanzibar/setengine/engine.py::_loop_shapes	py:function	e4d12f7ba6dcba0f
+src/zanzibar/setengine/evaluator.py::Evaluator.lookup	py:function	70c14fdbcb8d81e6
 src/zanzibar/setengine/memberset.py::MemberSet	py:class-shell	461a848659545efa
 src/zanzibar/setengine/memberset.py::MemberSet.contains_key	py:function	3c8328d20c2f1cc9
 src/zanzibar/setengine/memberset.py::_ext	py:function	6c416ee58c063c80

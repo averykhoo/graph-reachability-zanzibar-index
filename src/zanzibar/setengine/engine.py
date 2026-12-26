@@ -17,7 +17,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 import functools
 import inspect
-from itertools import chain
+from itertools import chain, repeat
 from types import EllipsisType
 from typing import Any, ParamSpec, TypeVar, cast
 
@@ -67,6 +67,7 @@ from zanzibar.schema.argcheck import (require_instance, require_optional_str, re
 from .models import RelationTuple
 from . import memberset as ms
 from .memberset import MemberSet
+from .evaluator import Evaluator, Plan
 from .objectview import ObjectView
 from .write_journal import JournalEntry, missed_the_end, record_write
 
@@ -819,8 +820,9 @@ class SetEngine:
         # id(direct); safe because self.ast pins every node for the engine's life
         # (rebuild() only resets tuple state, never reparses the AST).
         self._restr_cache: dict[int, frozenset[tuple[str, str, bool]]] = {}
+        self._plan: Plan | None = None              # the lookups' evaluator, see _evaluator
         # Reverse-dependency tables for write-time candidate interning (§6.4) and
-        # the read-time lookup reverse walk (TTU from-chain hop).
+        # the reverse walk (TTU from-chain hop).
         self._object_deps, self._chain_targets = _candidate_reverse_deps(self.ast)
         self._ttu_map = _ttu_reverse_map(self.ast)
         # A caller that hands in its compiled RuleSet (``Store`` opens both backends) has
@@ -2259,9 +2261,15 @@ class SetEngine:
         row out. Computed anew on every call."""
         require_id_source('lookup_bitmap', ids, optional=False)
         refuse_undeclared_object(self._declared, 'lookup_bitmap', object_type, relation)
-        res = self.filter_result(self.lookup(subject_predicate, subject_type, subject_name),
-                                 object_type, relation)
-        return self._as_bitmap(res, ids)
+        s_pred = self._lookup_subject(subject_predicate, subject_type, subject_name)
+        view = self._object_view()
+        key = (object_type, relation)               # only what this one relation reads
+        got = self._evaluator(view).lookup(s_pred, subject_type, subject_name, [key]).sets[key]
+        # names first: the caller's resolver may write, which changes the view
+        names = view.names_of(object_type, got.pos, subject_name)
+        excluded = view.names_of(object_type, got.neg, subject_name)
+        return resolve_lookup(names, ids, self.ops, covers_all=bool(got.stars),
+                              excluded=excluded)
 
     @_long_form_only("lookup_reverse_bitmap('viewer', 'doc', '1', subject_type='user', "
                      "ids=ids)", _OBJECT_SIDE)
@@ -2472,15 +2480,67 @@ class SetEngine:
 
     @_long_form_only("lookup('...', 'user', 'alice')", _SUBJECT_SIDE)
     def lookup(self, subject_predicate, subject_type: str, subject_name: str) -> SetLookupResult:
-        """Everything the subject can reach, found by a reverse walk from the subject.
+        """Everything the subject can reach.
 
         Returns a ``SetLookupResult``: the concrete objects the subject has a relation
         to, plus intensional ``(type, relation)`` markers meaning "every object of that
-        type", each with the objects it excludes (under ``but not`` / ``and``). The
-        cost is proportional to what the subject can reach, not to the store size;
-        every result is confirmed by ``check``, so the answer is exact."""
+        type", each with the objects it excludes (under ``but not`` / ``and``). The answer is
+        exact, and computed set by set over the stored tuples: no object is checked one by
+        one.
+
+        The first lookup after opening or ``rebuild()`` also builds the engine's index of
+        the tuples by object, which takes time and memory in proportion to the store;
+        writes keep it up to date after that."""
+        s_pred = self._lookup_subject(subject_predicate, subject_type, subject_name)
+        result = SetLookupResult(id_stamp=self._id_stamp())
+        view = self._object_view()
+        got = self._evaluator(view).lookup(s_pred, subject_type, subject_name)
+        id_of = self.interner.id_of
+        for (t, rel), members in got.sets.items():
+            if members.stars:
+                result.markers.add((t, rel))
+            for ordinals, ids, unnumbered in (
+                    (members.pos, result.node_ids, result.implicit_keys),
+                    (members.neg, result.excluded_node_ids, result.implicit_excluded_keys)):
+                if not ordinals:
+                    continue
+                keys = list(zip(repeat(t), view.names_of(t, ordinals, subject_name), repeat(rel)))
+                found = set(map(id_of.get, keys))
+                if None in found:
+                    # a key no tuple interned: the userset subject's own object (TK144)
+                    found.discard(None)
+                    unnumbered.update(k for k in keys if k not in id_of)
+                ids.update(cast('set[int]', found))
+            if members.stars:
+                # the objects the marker covers are listed too, where they have an id
+                covered = set(self.interner.ids_of_shape.get((t, rel), ()))
+                result.node_ids |= covered - result.excluded_node_ids
+                own = (t, subject_name, rel)
+                if (s_pred != '...' and subject_name != '*' and t == subject_type
+                        and own not in id_of and own not in result.implicit_excluded_keys):
+                    result.implicit_keys.add(own)
+        return result
+
+    def _lookup_subject(self, subject_predicate, subject_type: str, subject_name: str) -> str:
+        """What both lookups refuse of a subject; returns the normalised predicate."""
         require_parts('lookup', _LOOKUP_LONG, (subject_predicate, subject_type, subject_name))  # TK179: a wrong type is a TypeError
         self._check_whole()
+        reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
+        refuse_undeclared_subject(self._declared, 'lookup', subject_predicate,  # TK185
+                                  subject_type, subject_name)
+        return _norm_pred(subject_predicate)
+
+    def _evaluator(self, view: ObjectView) -> Evaluator:
+        """The roaring engine's subject-bound evaluator over ``view`` (TK-358)."""
+        if self._plan is None:
+            self._plan = Plan(self.ast)             # schema only: kept across rebuilds
+        return Evaluator(view, self._plan)
+
+    def _lookup(self, subject_predicate, subject_type: str, subject_name: str,
+                shared: '_LookupShared') -> SetLookupResult:
+        """The reverse walk ``lookup`` answered with until TK-358, kept as the referee of
+        its tests: every candidate is confirmed by ``check``. The arguments are not
+        validated here."""
         # Implementation notes (moved out of the docstring, TK123 item 14 / A40):
         # The dual of ``expand``: a reverse BFS over membership edges from the subject
         # (seeded by its direct memberships, propagated by ``_reverse_neighbors``'s
@@ -2550,15 +2610,6 @@ class SetEngine:
         #    entering ``node_ids`` or propagating, and ``n == '*'`` nodes never enter
         #    ``node_ids`` (markers carry them).
         # Provenance (moved out of the docstring, TK123 item 14): §6.4.
-        s_type, s_name = subject_type, subject_name  # TK123 item 7  # noqa: F841
-        reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
-        refuse_undeclared_subject(self._declared, 'lookup', subject_predicate,  # TK185
-                                  subject_type, subject_name)
-        # TK-228: one memo for this lookup's checks (clean frames only, ``_LookupShared``).
-        return self._lookup(subject_predicate, subject_type, subject_name, _LookupShared())
-
-    def _lookup(self, subject_predicate, subject_type: str, subject_name: str,
-                shared: '_LookupShared') -> SetLookupResult:
         s_type, s_name = subject_type, subject_name
         s_pred = _norm_pred(subject_predicate)
         result = SetLookupResult(id_stamp=self._id_stamp())
