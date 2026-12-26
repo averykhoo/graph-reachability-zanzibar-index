@@ -56,7 +56,8 @@ One cell at a time, on a machine with nothing else on it. A lock file refuses a 
 
 ```bash
 export PYTHONPATH=$PWD:$PWD/src DSN=postgresql+psycopg2://postgres@127.0.0.1:5432/postgres OUT=tk334_full_final.jsonl
-# --seed-cache: each site is generated and loaded once per database (on PostgreSQL as databases tk334_seed_<key>, to be dropped afterwards; CREATEDB is needed).
+# --seed-cache: each site is generated and loaded once per database (on PostgreSQL as databases tk334_seed_<key>_<run>, to be dropped by hand afterwards; CREATEDB is needed).
+# The tool overwrites and drops only what its own run made.
 # A call over --slow-s (2 s) limits its action (lookup: one call); --call-cap bounds one call; --stage-cap one stage and each forked call.
 cell() { python -m benchmarks.atlassian_scale_bench --mode full --scale 1.0 --out $OUT --dsn $DSN --dbdir /big/disk --seed-cache /big/disk/seeds --opens 1 \
   --idle-wait 900 --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }

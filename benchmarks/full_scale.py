@@ -1656,37 +1656,32 @@ class Cell:
         cache = Path(a.seed_cache)
         cache.mkdir(parents=True, exist_ok=True)
         meta = cache / f'{key}-{a.db}.json'
-        if a.db == 'sqlite':
-            saved = cache / f'{key}.sqlite'
+        admin = None if a.db == 'sqlite' else self.admin()
+        # The meta names the database (or file) it stands for. Every name carries the run that made it: nothing of
+        # another run is ever overwritten or dropped.
+        saved = json.loads(meta.read_text()).get('database') if meta.exists() else None
+        if saved and ((cache / saved).exists() if a.db == 'sqlite' else database_exists(admin, saved)):
+            self.emit('seed', **json.loads(meta.read_text())['record'], reused=True)
         else:
-            saved, admin = f'tk334_seed_{key}', self.admin()
-        have = meta.exists() and (saved.exists() if a.db == 'sqlite' else database_exists(admin, saved))
-        if not have:
+            saved = f"{key}-{self.key['run']}.sqlite" if a.db == 'sqlite' else f"tk334_seed_{key}_{self.key['run']}"
             if not self.seed_anew(saved, meta):
                 return False
-        else:
-            self.emit('seed', **json.loads(meta.read_text())['record'], reused=True)
-        kept = json.loads(meta.read_text())
-        Path(self.spec['questions']).write_text(kept['questions'])
+        Path(self.spec['questions']).write_text(json.loads(meta.read_text())['questions'])
         if a.db == 'sqlite':
-            shutil.copyfile(saved, self.target.path)
+            shutil.copyfile(cache / saved, self.target.path)
         else:
             self.use(admin, f"tk334_cell_{self.key['run']}", template=saved)
         return True
 
-    def seed_anew(self, saved, meta: Path) -> bool:
-        """The seed stage into a database of its own, which gets its name only when the stage has ended whole."""
+    def seed_anew(self, saved: str, meta: Path) -> bool:
+        """The seed stage into a database of its own, which gets the name ``saved`` only when the stage has ended
+        whole; else what it made is removed again."""
         a = self.a
         if a.db == 'sqlite':
-            own = self.target.path
-            self.target.path = Path(f'{saved}.partial')
-            for left in ('', '-wal', '-shm'):
-                Path(f'{saved}.partial{left}').unlink(missing_ok=True)
+            own, target = self.target.path, meta.parent / saved
+            self.target.path = Path(f'{target}.partial')
         else:
             admin, building = self.admin(), f'{saved}_partial'
-            with admin.connect() as c:
-                for name in (building, saved):
-                    c.execute(text(f'drop database if exists {name} with (force)'))
             self.use(admin, building)
         self.boot.dispose()
         self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None, dsn=self.target.dsn)
@@ -1695,19 +1690,25 @@ class Cell:
         self.boot.dispose()
         if ok:
             record = next(r for r in reversed(read_records(Path(self.spec['out']))) if r['phase'] == 'seed' and r['run'] == self.key['run'])
-            meta.write_text(json.dumps(dict(questions=Path(self.spec['questions']).read_text(),
+            meta.write_text(json.dumps(dict(database=saved, questions=Path(self.spec['questions']).read_text(),
                                             record={k: v for k, v in record.items() if k not in (*self.key, 'phase', 'at')})))
         if a.db == 'sqlite':
             if ok:
                 with contextlib.closing(sqlite3.connect(self.target.path)) as c:
                     c.execute('pragma wal_checkpoint(truncate)')
-                os.replace(self.target.path, saved)
+                os.replace(self.target.path, target)
+            else:
+                for left in ('', '-wal', '-shm'):
+                    Path(f'{target}.partial{left}').unlink(missing_ok=True)
             self.target.path = own
         else:
             if ok:
                 with self.admin().connect() as c:       # a stage's backends may outlive it by a moment
                     c.execute(text('select pg_terminate_backend(pid, 5000) from pg_stat_activity where datname = :n'), dict(n=f'{saved}_partial'))
                     c.execute(text(f'alter database {saved}_partial rename to {saved}'))
+            else:
+                with self.admin().connect() as c:
+                    c.execute(text(f'drop database if exists {building} with (force)'))
             self.target.dsn, self.template = self.first_dsn, None
         self.spec.update(path=str(self.target.path) if self.target.path else None, dsn=self.target.dsn)
         self.boot = self.target.engine()

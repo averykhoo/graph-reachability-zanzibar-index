@@ -1554,12 +1554,18 @@ def test_the_key_of_a_saved_seed_holds_what_it_was_made_from():
 
 
 def test_one_seed_serves_the_engines_and_no_write_reaches_it(cell, tmp_path, monkeypatch):
-    """Two engines, one generated and loaded database: each gets a copy, and what they write stays in the copy.
+    """Two engines, one generated and loaded database: each gets a copy, and what they write stays in the copy. A cell
+    overwrites and drops only what its own run made: a seed its cache no longer names stays.
+
+    On a server this test looks at, and drops, only databases whose name carries one of its own runs.
 
     SABOTAGES: the cell works in the saved database: ``assert 156 == 0`` (its tuple log has rows), SQLite and PostgreSQL; every cell
     seeds anew: ``KeyError: 'reused'``; a cut seed is kept: ``StopIteration``; the copy is not dropped on PostgreSQL:
-    ``['tk334_seed_...', 'tk334_cell_...', 'tk334_cell_...'] == ['tk334_seed_...']``."""
+    ``['tk334_seed_...', 'tk334_cell_...', 'tk334_cell_...'] == ['tk334_seed_...']``. (2026-12-26) the seed's name carries no run:
+    ``assert 1 == 2`` (the second seed took the first's place), SQLite and PostgreSQL; a cut seed's partial is left: red on
+    ``not made()`` / ``not list(cache.glob('*.sqlite*'))``."""
     from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
     from sqlalchemy.pool import NullPool
     real, spawned = fs.Cell.spawn, []
 
@@ -1567,39 +1573,57 @@ def test_one_seed_serves_the_engines_and_no_write_reaches_it(cell, tmp_path, mon
         spawned.append(stage)
         return real(self, stage, n, **more)
     monkeypatch.setattr(fs.Cell, 'spawn', spawn)
-    cache = tmp_path / 'seeds'
-    rc, recs = cell('bitmap', '--seed-cache', str(cache), '--build-cap', '0.01')       # a seed that was cut leaves nothing
-    assert rc == 3 and not list(cache.glob('*.json')) and not list(cache.glob('*.sqlite'))
-    runs = {}
-    for engine in ('bitmap', 'set'):
-        spawned.clear()
-        rc, recs = cell(engine, '--seed-cache', str(cache))
-        assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
-        seed, = [r for r in recs if r['phase'] == 'seed']
-        runs[engine] = (seed, spawned.count('seed'), recs)
-    (first, made, one), (again, not_again, two) = runs['bitmap'], runs['set']
-    assert (made, not_again, bool(first.get('reused')), again['reused']) == (1, 0, False, True)
-    assert (first['questions_sha'], first['tuples']) == (again['questions_sha'], again['tuples'])
-    assert not fs.compare({(r[0]['engine'], r[0]['db']): r for r in (one, two)})[0]
-    meta, = cache.glob('*.json')
-    if meta.name.endswith('-sqlite.json'):
-        saved, = cache.glob('*.sqlite')
-        eng, schema = create_engine(f'sqlite:///{saved}', poolclass=NullPool), ''
-    else:
-        from sqlalchemy.engine import make_url
-        url = make_url(rdbms_dsn())
-        saved = f"tk334_seed_{meta.name.removesuffix('-pg.json')}"
-        eng, schema = create_engine(url.set(database=saved), poolclass=NullPool), 'tk334.'
+    dsn, cache = rdbms_dsn(), tmp_path / 'seeds'
+    runs_made: set = set()
+    admin = create_engine(dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool) if dsn else None
+
+    def made() -> list:
+        """The databases of this test's own cells, by the run in their name."""
+        if admin is None:
+            return []
+        with admin.connect() as c:
+            names = [n for n, in c.execute(text('select datname from pg_database'))]
+        return sorted(n for n in names if any(run in n for run in runs_made))
+
+    def ran(engine: str, *more) -> tuple:
+        rc, recs = cell(engine, '--seed-cache', str(cache), *more)
+        runs_made.update(r['run'] for r in recs)
+        return rc, recs
     try:
-        with eng.connect() as c:
-            assert c.execute(text(f'select count(*) from {schema}zanzibar_tuple_log')).scalar_one() == 0
-            assert c.execute(text(f'select count(*) from {schema}zanzibar_relation_tuple')).scalar_one() == first['tuples']
+        rc, recs = ran('bitmap', '--build-cap', '0.01')                     # a seed that was cut leaves nothing
+        assert rc == 3 and not list(cache.glob('*.json')) and not list(cache.glob('*.sqlite*')) and not made(), made()
+        runs = {}
+        for engine in ('bitmap', 'set'):
+            spawned.clear()
+            rc, recs = ran(engine)
+            assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
+            seed, = [r for r in recs if r['phase'] == 'seed']
+            runs[engine] = (seed, spawned.count('seed'), recs)
+        (first, made_first, one), (again, not_again, two) = runs['bitmap'], runs['set']
+        assert (made_first, not_again, bool(first.get('reused')), again['reused']) == (1, 0, False, True)
+        assert (first['questions_sha'], first['tuples']) == (again['questions_sha'], again['tuples'])
+        assert not fs.compare({(r[0]['engine'], r[0]['db']): r for r in (one, two)})[0]
+        meta, = cache.glob('*.json')
+        saved = json.loads(meta.read_text())['database']
+        if dsn:
+            assert made() == [saved], made()
+            eng, schema = create_engine(make_url(dsn).set(database=saved), poolclass=NullPool), 'tk334.'
+        else:
+            eng, schema = create_engine(f'sqlite:///{cache / saved}', poolclass=NullPool), ''
+        try:
+            with eng.connect() as c:
+                assert c.execute(text(f'select count(*) from {schema}zanzibar_tuple_log')).scalar_one() == 0
+                assert c.execute(text(f'select count(*) from {schema}zanzibar_relation_tuple')).scalar_one() == first['tuples']
+        finally:
+            eng.dispose()
+
+        meta.unlink()                                   # the cache no longer names it: it is not this next run's to remove
+        rc, _ = ran('set')
+        other = json.loads(meta.read_text())['database']
+        assert rc == 0 and other != saved
+        kept = made() if dsn else sorted(p.name for p in cache.glob('*.sqlite*'))
+        assert len(kept) == 2 and set(kept) == {saved, other}, kept
     finally:
-        eng.dispose()
-        if schema:
-            admin = create_engine(rdbms_dsn(), isolation_level='AUTOCOMMIT', poolclass=NullPool)
+        for name in made():
             with admin.connect() as c:
-                left = [n for n, in c.execute(text("select datname from pg_database where datname like 'tk334_%'"))]
-                for n in left:
-                    c.execute(text(f'drop database {n} with (force)'))
-            assert left == [saved], left
+                c.execute(text(f'drop database {name} with (force)'))
