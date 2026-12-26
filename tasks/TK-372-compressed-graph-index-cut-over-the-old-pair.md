@@ -29,3 +29,5 @@ whole gate with the PostgreSQL job, and `fuzz.yml` on the branch. The breaks of 
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26: new table names, the old tables stay untouched, so that one can roll back and compare old and new on the same tuples (full words on TK-334). For this row: every index table whose content is rebuilt gets a new name at the cut-over (node, edge, residue, residue_ref, index_entity, index_generation, delta_outbox, index_cursor: check each). Acceptance adds: a released 0.1.x and the new code open the SAME database, both follow the log, and answer the same grid before and after writes made through either; then the new tables are dropped and the old version still works.

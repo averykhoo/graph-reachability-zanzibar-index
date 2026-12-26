@@ -5,7 +5,7 @@ title: 'Full-scale final run: all cells at one commit'
 brief: Row M3 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
 state: open
-deps: [TK-374, TK-375, TK-373, TK-357, TK-349]
+deps: [TK-374, TK-375, TK-373, TK-357, TK-349, TK-356]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a

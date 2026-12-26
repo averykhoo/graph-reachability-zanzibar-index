@@ -29,3 +29,5 @@ kill the runner in cell 2 of 3 and restart: three whole columns. Break: count a 
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Also asks questions whose subject is a group: check and what can X see (owner answer 2026-12-26 on TK-334).
