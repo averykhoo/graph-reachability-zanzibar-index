@@ -3,6 +3,9 @@
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
 > **Changed again 2026-12-26** after an independent check of the memory stage (it failed it) and the owner's rule that a slow action is run once or twice:
 > one load and a fork per memory call; one seeded database per site and database; the hours of section 2, which were too low before.
+> **Corrected 2026-12-26, after `TK-359` was merged in:** the set engine's first write no longer builds a graph of the whole store (at f=0.1: 19.0 s before, 0.9 ms
+> after on Jira; 13.1 s before, 5 ms after on Confluence; READ, `TK-359`; full size not run). The two slow first writes a set cell was charged (7.5 min) are gone
+> from the hours of section 2: all 24 cells 6.3 to 10.1 h in the place of 7.4 to 11.1.
 > **Changed 2026-12-26, later (second check of the memory stage, and the run's hours):** the memory stage compares lookup answers again (it compared none of the
 > roaring engine's or the graph index's); "slow" is judged on the form of the lookup each caller makes; the row of many reads prints its lookups; a killed copy's
 > server backend is ended; a slow lookup is asked once and its memory comes from that call; the graph build stops at 600 s by default; the app's own numbers start
@@ -78,7 +81,7 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 - `--scale 1.0` is 1,000,000 issues or 600,800 pages.
 
 **Hours, all 24 cells one after another (REASONED; a full-size cell has not been run).** Inputs: one load of the set store 2 to 2.5 min, one of its
-"what can X see" 317 to 565 s, its first new issue 220 s (READ, `docs/tk314-scale-results-2026-12-06.md`); the 2% cells of section 6; roaring cells at f=0.1 of 538 s
+"what can X see" 317 to 565 s (READ, `docs/tk314-scale-results-2026-12-06.md`); its first write now milliseconds (above; at full size REASONED); the 2% cells of section 6; roaring cells at f=0.1 of 538 s
 (Jira) and 473 s (Confluence) on a loaded machine before these changes (RUN by the checker).
 
 | set engine, one cell | minutes |
@@ -86,19 +89,18 @@ python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT
 | seed (the set cell is the first of its site and database, so it pays) | 2 to 4 |
 | 5 loads of the store (open, reads, writes, memory, one client; four clients do not fit) | 10 to 12.5 |
 | "what can X see", ONE call, which also gives its memory | 5 to 9.5 |
-| the first write of a new process, twice (writes stage; the warm write before the write copies) | 7.5 |
 | other reads and writes, the copies of the memory stage, disk and vacuum, the check window | 7 to 12 |
-| **total** | **32 to 46** |
+| **total** (the first writes of a new process are in the last line: milliseconds each, REASONED for full size) | **24 to 38** |
 
 | cells | hours |
 |---|---|
-| set engine, 8 cells | 4.3 to 6.1 |
+| set engine, 8 cells | 3.2 to 5.1 |
 | roaring engine, 8 cells (its "what can X see" in the app's numbers is 0.1 to 0.2 s at 2%, so about 5 to 10 s at full size: asked once) | 1.5 to 3 |
 | graph index with today's rows, 8 cells, each a copy of the seed and a build stopped at 600 s: **not built** | about 1.6 |
 | idle waits on a quiet machine | up to 0.4 |
-| **all 24** | **7.4 to 11.1; the middle is about 9** |
+| **all 24** | **6.3 to 10.1; the middle is about 8** |
 
-The upper end is over 10 h. The largest single cut left, not made: run the graph index's "not built" for Jira and one Confluence share per database only (4 cells
+The upper end is still at 10 h, not well under it. The largest single cut left, not made: run the graph index's "not built" for Jira and one Confluence share per database only (4 cells
 in the place of 8, about 0.8 h).
 
 **Graph cells once they really build: UNKNOWN until the new builder is measured.** They are not in the table. Give them `--build-cap` above the measured build time;
@@ -177,7 +179,7 @@ records are not kept). No full-size run.
 
 ## 6. 2% of Jira, set and roaring engine: NOT A RESULT
 
-RUN 2026-12-26 with the options of section 2 (`--idle-wait 0`, smaller caps), Jira f=0.02 (65,123 tuples, 1,000 people), shared 4-core machine, load 4 to 8. All four
+RUN 2026-12-26, before `TK-359` was merged in, with the options of section 2 (`--idle-wait 0`, smaller caps), Jira f=0.02 (65,123 tuples, 1,000 people), shared 4-core machine, load 4 to 8. All four
 cells ended with exit 0, no check failed and nothing was stopped.
 
 | cell | wall s | "what can X see" | how its memory was taken: `extra` MB, heavy / typical person | peak over many reads, MB |
