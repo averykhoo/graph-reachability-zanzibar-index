@@ -508,7 +508,7 @@ def test_the_merge_is_given_the_real_floors(tmp_path):
     def merge(total: int, drop: int = 0):
         first = {m: 1 for m in mods}
         first[mods[0]] += total - 2 * len(mods)
-        for n, (f, rec) in enumerate(zip(files, recs)):
+        for n, (f, rec) in enumerate(zip(files, recs, strict=True)):
             gone = set(rec["collected"][len(rec["collected"]) - drop:])
             f.write_text(json.dumps({**rec, "on_server": first if n == 0 else {m: 1 for m in mods},
                                      "collected": [c for c in rec["collected"] if c not in gone],
