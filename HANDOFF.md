@@ -10,17 +10,15 @@ conventions in [`docs/README.md`](docs/README.md). The pre-engine note, with its
 **A user-assigned task overrides the ranking.** Do not re-rank at session start: work the task,
 then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
-## Banner (2026-12-02a)
+## Banner (2026-12-23a)
 
-- The record engine is context-engine @ 8e253bb (framework 0.6 since 2026-11-16a; re-pinned from 39edf65
-  on 2026-12-02a, OKF v0.3), rebuilt in `.context-engine/env` from CLAUDE.md's install line; it has been live on
-  `master` since the 2026-11-04a cutover.
-- Since 2026-11-27a the context-engine plugin (local scope) prints orient at session start and serves the
-  MCP tools (`plugin:context-engine:engine`); this clone's own orient hook is gone, and no local
-  `context-engine` MCP server is registered.
-- Sessions here follow the contract's coordinator rule: the top session delegates every task (DEC-13).
-- 0.1.3 is the newest release (tagged 2026-11-25a at 6560444, install trial green); a tag is a release,
-  so tag only on the user's word.
+- **Resume from the branch `claude/zealous-cray-qr926i`, not `master`.** Read
+  [`docs/handoff-cloud-session-2026-12-26.md`](docs/handoff-cloud-session-2026-12-26.md): what is merged, the
+  order of the work left, the side branches, the traps, and the agent's calls the owner has not reviewed.
+- 0.1.3 is the newest release (`6560444`). 0.1.4 is prepared, not tagged; it takes everything on the branch.
+  A tag is a release: only on the owner's word, pushed by the owner. `master` moves only with permission.
+- The gate is GitHub's run on the branch (DEC-44); it takes about 50 minutes.
+- The record engine is context-engine @ 8e253bb (framework 0.6). The top session delegates (DEC-13).
 
 ## Facts
 
