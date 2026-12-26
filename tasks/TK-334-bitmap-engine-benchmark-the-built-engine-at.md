@@ -1,11 +1,11 @@
 ---
 type: Task
 id: TK-334
-title: 'Bitmap engine: benchmark the built engine at tenant scale vs DEC-42 and both backends'
-brief: Benchmarks run alone; date every number; quote result size with every time
+title: 'Full-scale test: all three engines working and benchmarked on full Jira and full Confluence'
+brief: 'Per action: time and peak memory of check, lookup, reverse lookup, add, remove; run on an idle machine'
 pri: LATER
 state: open
-deps: [TK-332]
+deps: [TK-332, TK-349, TK-350, TK-356, TK-358]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-13a
@@ -32,3 +32,4 @@ Owner (DEC-43 amendment 2026-12-13): "building and benchmarking that should be o
 - 2026-12-23a (claude-code/cloud): Next action: run benchmarks/full_scale.py on an idle machine once blocks and the compressed tables are in: three engines, Jira and Confluence at full size, SQLite and PostgreSQL. The set engine lookups (5 to 9 minutes at full size) have to be repaired first.
 - 2026-12-26a (claude-code/cloud): 5847319: TK-334: a full-scale benchmark that compares all three engines alike
 - 2026-12-26a (claude-code/cloud): 0b9943f: TK-334: the full-scale benchmark says which checks were asked, that repeats were cut, and stops when it cannot watch the WAL's disk
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "Btw aside from what can this person see I also want the numbers for who can see this page/task / And time to add and remove a tuple, and max mem needed for each action (check lookup reverse lookup add remove) / Is there a task for getting all this working and benchmarked? Add this to that". SCOPE from it: this row is the umbrella for the three engines working and measured at full size. REQUIRED in the final table, per engine, site and database: check, what can X see, who can see Y, add one tuple, remove one tuple; each with its time AND its own peak memory. State of benchmarks/full_scale.py (READ 2026-12-26): it times check, what can X see, who can see Y, and inserts and deletes by kind (one new issue is several tuples; one person joining a small group is one tuple). MISSING: peak memory per action (today one peak for all reads together and one for all writes), and a line that says add one tuple / remove one tuple. Being built.
