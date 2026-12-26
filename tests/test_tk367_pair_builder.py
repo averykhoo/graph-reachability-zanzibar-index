@@ -22,6 +22,12 @@ Sabotage (2026-12-26), each edit applied to the source alone and the file restor
     first id not at a row of reach_in       assert 58 % 16 == 115 % 16
     COPY without the bytes form (PG)        DataError: invalid byte sequence
     the writer's own faults                 ``test_sabotage``, kept
+    waiting rows ignore the byte cap        assert 1 >= 5
+    open audiences never folded early       AssertionError: 23
+    the guard told always / never           assert ['x'] == [] / [] == ['x']
+    no second reservation over a gap        RuntimeError: generator raised StopIteration
+    rebuild clears without asking           no such table / relation does not exist
+    some tables missing is skipped          DID NOT RAISE TablesNotCreated
 """
 from __future__ import annotations
 
@@ -48,6 +54,7 @@ from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import ALL_SETOPS
 from zanzibar.store import TupleSource, build_index, rebuild_index
 from zanzibar.store import build as store_build
+from zanzibar.store.schema_io import TablesNotCreated
 
 #: Schemas with wildcards warn; the warning is not what is tested here.
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -294,6 +301,40 @@ def test_rebuild_over_existing_data(engine, monkeypatch):
     _rebuild_over_data(engine, monkeypatch)
 
 
+def _drop(engine, *names) -> None:
+    with engine.begin() as conn:
+        for name in names:
+            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}')
+
+
+def test_rebuild_without_the_pair_tables(engine):
+    """A database that was never given ``create_all`` for them: the rebuild still recovers."""
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'x', sets=False)
+        _revoke(s, 3)
+        _drop(engine, 'out', 'in', 'family', 'where')
+        build(s, 'x', sets=False, how=rebuild_index)
+        build(s, 'fresh', sets=False)
+        assert row_pairs(s, 'x') == row_pairs(s, 'fresh') != {}
+
+
+def test_rebuild_with_some_of_the_pair_tables_is_refused(engine):
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'x', sets=False)
+        was = row_pairs(s, 'x')
+        s.commit()
+        _drop(engine, 'where')
+        with pytest.raises(TablesNotCreated, match='zanzibar_reach_where'):
+            build(s, 'x', sets=False, how=rebuild_index)
+        assert row_pairs(s, 'x') == was
+
+
 def test_a_failed_rebuild_keeps_the_old_pairs(engine, monkeypatch):
     with Session(engine) as s:
         _seed_source(s, 'src', *world('groups', 1))
@@ -306,6 +347,88 @@ def test_a_failed_rebuild_keeps_the_old_pairs(engine, monkeypatch):
         with pytest.raises(RuntimeError, match='cut'):
             build(s, 'sets', sets=True, how=rebuild_index)
         assert kept[0] and tables_of(s, 'sets', pairsets.LAYOUT) == kept
+
+
+def test_a_gap_over_the_aligned_id(engine, monkeypatch):
+    """Another session draws while the ids are reserved, the aligned one among them: more are
+    reserved, and the build is right."""
+    monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+    monkeypatch.setattr(bulk_module, '_ALIGN_FROM', 1)
+    drawn: list = []
+    real = bulk_module.reserve_node_ids
+
+    def cut(session, count):
+        runs = real(session, count)
+        if drawn and engine.dialect.name == 'sqlite':       # nothing inserted: the same ids again
+            runs = [(drawn[-1] + 100, drawn[-1] + 99 + count)]
+        drawn.append(runs[-1][1])
+        if len(drawn) > 1:
+            return runs
+        first, last = runs[0][0], runs[-1][1]
+        aligned = first + -first % (1 << SMALL.in_bits)
+        return [(first, aligned - 1), (aligned + 2, last)]  # the aligned id and the next are gone
+    monkeypatch.setattr(bulk_module, 'reserve_node_ids', cut)
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'sets', sets=True)
+        assert len(drawn) == 2 and min(nodes_of(s, 'sets')) % (1 << SMALL.in_bits) == 0
+        monkeypatch.undo()
+        monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+        build(s, 'rows', sets=False)
+        assert differences(s, 'rows', 'sets', SMALL) == []
+
+
+@pytest.mark.parametrize('sets', [False, True])
+def test_who_tells_the_self_checks(engine, monkeypatch, sets):
+    """A build into edge rows tells the guard that reads them; a build into pair sets does not,
+    since nothing checks those yet (G8 of docs/tk334-breakdown-2026-12-26.md)."""
+    told: list = []
+    monkeypatch.setattr(bulk_module, 'note_bulk_load', lambda session, index: told.append(index))
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'x', sets=sets)
+    assert told == ([] if sets else ['x'])
+
+
+def test_waiting_rows_are_sent_at_the_byte_cap(engine, monkeypatch):
+    """Rows of a table are sent once their bodies reach ``_SET_BYTES``, however few they are."""
+    monkeypatch.setattr(bulk_module, '_SET_BYTES', 40)
+    real, sent = bulk_module.load_rows, defaultdict(list)
+
+    def load(session, table, columns, rows):
+        rows = list(rows)
+        if table.name in ('zanzibar_reach_in', 'zanzibar_reach_out') and rows:
+            sent[table.name].append([len(r[-1]) for r in rows])
+        return real(session, table, columns, rows)
+    monkeypatch.setattr(bulk_module, 'load_rows', load)
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            _seed_source(s, 'src', *world('groups', 1))
+        build(s, 'x', sets=True)
+    for table in ('zanzibar_reach_in', 'zanzibar_reach_out'):
+        assert len(sent[table]) >= 5, table     # 5 sends of reach_out, measured 2026-12-26
+        assert all(sum(bodies[:-1]) < 40 for bodies in sent[table]), table
+
+
+@pytest.mark.parametrize('cap', [1, 32 << 20])
+def test_open_audiences_are_folded_at_the_byte_cap(engine, monkeypatch, cap):
+    """The open chunk keeps audiences up to ``_AUDIENCE_BYTES``; past it they are folded into
+    one set of objects for each subject. The control: with the real cap many stay open."""
+    monkeypatch.setattr(bulk_module, '_AUDIENCE_BYTES', cap)
+    real, held = bulk_module.PairSetRows._add_out, [0]
+
+    def add_out(self, *args):
+        real(self, *args)
+        held.append(len(self.open))
+    monkeypatch.setattr(bulk_module.PairSetRows, '_add_out', add_out)
+    with Session(engine) as s:
+        assert compare(s, *world('groups', 1), pairsets.LAYOUT) == []
+    assert max(held) == 1 if cap == 1 else max(held) > 5, max(held)
 
 
 def test_an_id_out_of_order_is_refused(engine, monkeypatch):

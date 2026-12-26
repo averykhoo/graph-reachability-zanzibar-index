@@ -400,6 +400,9 @@ def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder,
     count, layout = len(builder.exists), pairsets.LAYOUT
     align = 1 << layout.in_bits if told is not None and count >= _ALIGN_FROM else 1
     runs = reserve_node_ids(session, count + align - 1)
+    # Another session that draws meanwhile can leave a gap over the aligned id (PostgreSQL).
+    while align > 1 and (short := count - _from_aligned(runs, align)) > 0:
+        runs += reserve_node_ids(session, short + align - 1)
     reserved = (i for first, last in runs for i in range(first, last + 1))
     fresh = itertools.dropwhile(lambda i: i % align, reserved)
     # As narrow as the ids allow: this is one entry per node.
@@ -421,6 +424,13 @@ def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder,
               ('id', 'store_id', 'predicate', 'type', 'name', 'wildcard', 'implicit',
                'reference_count'), rows())
     return ids
+
+
+def _from_aligned(runs: list[tuple[int, int]], align: int) -> int:
+    """How many ids of ``runs`` there are from the first multiple of ``align`` among them."""
+    start = next((s for first, last in runs if (s := first + -first % align) <= last), None)
+    return 0 if start is None else sum(max(0, last - max(first, start) + 1)
+                                       for first, last in runs)
 
 
 def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiting) -> None:
@@ -450,8 +460,11 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
-    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows; nothing reads
-    such a build yet, and the self-checks of a commit are not told of it."""
+    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows. Nothing reads
+    such a build yet, and the self-checks of a commit are not told of it. **No store built
+    this way may be opened before G5 and G7** of docs/tk334-breakdown-2026-12-26.md: its
+    checks would read no edge row, and with paranoia off or ``residue`` it takes writes and
+    can then answer a false ALLOW, with no error."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)

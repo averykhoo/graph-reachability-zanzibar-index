@@ -31,20 +31,28 @@ One object's nodes are numbered together where the builder tells them together (
 | ids, the order of told nodes | 4 bytes a node each |
 | family bits | one int of at most 4,096 bits per (chunk, type, relation) that has a node |
 | audiences remembered | 4,096 entries or 32 MB, then forgotten |
-| the open chunk | distinct audiences up to 32 MB, then folded to one int of at most 4,096 bits per subject that reaches the chunk |
-| the open `reach_where` block | one int per (subject, type, relation) of 60 chunks |
+| the open chunk | distinct audiences up to 32 MB, then folded to one int of at most 4,096 bits per subject that reaches the chunk, NOT capped |
+| the open `reach_where` block | one int per (subject, type, relation) of 60 chunks, NOT capped |
 | rows waiting to be written | 20,000 rows or 8 MB per table |
 
-The worst case of the open chunk is (subjects that reach any of 4,096 objects) x about 600 bytes: REASONED, 600 MB for a million subjects. It is never all pairs or all families at once, except the family ints, which go with the nodes.
+Measured hostile shapes (RUN by the independent check, `PairSetRows` alone, 4,096 objects in one chunk):
+
+| shape | growth of the process |
+|---|---|
+| 50,000 subjects, random halves as audiences | 104 MB, about 1.4 to 2 KB per subject |
+| 100,000 subjects who all reach 50 families | 989 MB, about 200 B per (subject, family) held in the open `reach_where` block |
+
+**The worst case is 1,000,000 subjects by 50 families: about 10 GB (REASONED from the second row).** Neither the open chunk nor the open block has a cap; the other rows of the table above do. The sites measured here are far from it (1,000 people, peak 117 to 251 MB). It is never all pairs at once, but the open block is all of 60 chunks' `reach_where` rows.
 
 Temporary disk is the waiting file of `bulk_build.py::_Waiting` (the same for both writers) and what the database itself needs for one transaction.
 
 ## Where the plan was wrong or silent
 
 - Orphan deletion: `clear` no longer removes rows of ids that are no node. A node deleted by a write before G7 would leave its pairs; `clear` finds concrete ones through the family rows. A deleted WILDCARD node's rows stay until `clear_orphans` (never an answer: the id is not given again).
-- The self-checks count a node's references over edge rows, so a build with `pair_sets=True` does not tell them (`note_bulk_load`). G8 owes the checks of the new form. A store built this way has no edge rows: opening it as a `Store` answers "no" to everything and a write would fail the checks. It is for G5 to read.
+- The self-checks count a node's references over edge rows, so a build with `pair_sets=True` does not tell them (`note_bulk_load`). G8 owes the checks of the new form. **No store built this way may be opened before G5 and G7.** It has no edge rows, and nothing stops a write to it: with paranoia off or `residue` the write is ACCEPTED and can then answer a false ALLOW with no error (RUN by the independent check: an added `ok` on a banned page made `check(see)` true, where the row form says false). Only `paranoia='full'` would refuse it. The same warning stands in `bulk_build`'s docstring. No caller in `src/` passes `pair_sets`.
 - The `derived` flag is not stored in the new form. The tests assert it is a property of the object in the row form.
-- `rebuild_index` now needs the four `zanzibar_reach_*` tables to exist. A database made by 0.1.4 and not given `create_all` fails there with "no such table". G10 (upgrade refusal and notes) should name it; `CHANGELOG.md` was not touched.
+- `rebuild_index` is the recovery tool, so it works on a database that has none of the four `zanzibar_reach_*` tables (one made by 0.1.4 and not given `create_all`): it asks the inspector (`store/schema_io.py::missing_tables`) and skips the clear. Some but not all of them raises `TablesNotCreated`. `CHANGELOG.md` was not touched (G10).
+- Another PostgreSQL session that drew ids during the reservation could leave a build short of aligned ids (`StopIteration`); `_write_nodes` now reserves the shortfall (`tests/test_tk367_pair_builder.py::test_a_gap_over_the_aligned_id`).
 
 ## Owed at the merge
 
