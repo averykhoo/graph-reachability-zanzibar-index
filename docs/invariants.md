@@ -208,3 +208,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** psycopg2 default cursor
 - **control:** individual: same as the path it replaces, at most 500 rows a statement
 - **from:** TK-360, session 2026-12-26a
+
+## RISK-30: A change of the set engine that skips its view leaves a lookup wrong until the next rebuild, while check stays right
+
+- **affects:** set engine lookups
+- **why not eliminated:** both change paths go through the two functions that keep the view, and an exception half way discards the state
+- **control:** reduce: tests/test_tk361_object_view.py compares lookup with the old walk, check and the oracle after every kind of change
+- **from:** TK-361, session 2026-12-26a
