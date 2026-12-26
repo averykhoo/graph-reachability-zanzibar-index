@@ -12,6 +12,16 @@ few hundred nodes cross every border. Runs on SQLite, and on PostgreSQL with
 ``ZANZIBAR_TEST_DSN``. ``test_sabotage`` keeps planted faults.
 
 Row: TK-367.
+
+Sabotage (2026-12-26), each edit applied to the source alone and the file restored, all red:
+
+    rebuild_index does not clear            reach_family holds ('sets', 0, 'folder', '...')
+    clear skips reach_out / in / where      rows of the store left: 106 / 114 / 64
+    clear skips the family                  reach_family left
+    ids reserved from 1                     IntegrityError: UNIQUE constraint failed
+    first id not at a row of reach_in       assert 58 % 16 == 115 % 16
+    COPY without the bytes form (PG)        DataError: invalid byte sequence
+    the writer's own faults                 ``test_sabotage``, kept
 """
 from __future__ import annotations
 
