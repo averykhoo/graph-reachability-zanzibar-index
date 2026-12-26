@@ -523,10 +523,12 @@ class ClosureBuilder:
             {self.types[t]: {p: self.base[t, p] for p in sorted(ps)}
              for t, ps in kept.items() if t in self.types} for kept in (reach, members))
 
-    def nodes(self) -> Iterator[tuple[int, str, str, str, str, bool, int]]:
+    def nodes(self, order: Iterable[int] | None = None
+              ) -> Iterator[tuple[int, str, str, str, str, bool, int]]:
         """Every node of the index: (number, predicate, type, name, wildcard, implicit, number
-        of direct edges at it). After ``run``."""
-        for node in sorted(self.exists):
+        of direct edges at it). After ``run``. ``order``: every number of ``exists`` once, in
+        the order wanted (default: ascending)."""
+        for node in sorted(self.exists) if order is None else order:
             yield (node, *self._name(node), node not in self.explicit, self.references[node])
 
     def _name(self, node: int) -> tuple[str, str, str, str]:

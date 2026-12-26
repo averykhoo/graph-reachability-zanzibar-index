@@ -5,7 +5,8 @@ reaches; ``zanzibar_reach_in`` (object, chunk of subject ids) is the set of subj
 reach the object, with the direct and path counts. A pair is in both or in neither.
 ``zanzibar_reach_family`` says which ids of an object chunk are concrete nodes of one
 ``(type, predicate)``, and ``zanzibar_reach_where`` in which chunks a subject reaches one.
-No row holds nothing. Only ``PairSets.apply`` and ``PairSets.clear`` change the tables.
+No row holds nothing. ``PairSets`` changes the tables (``apply``, ``clear``,
+``clear_orphans``), and the bulk build fills them (``bulk_build.py::PairSetRows``).
 
 Each read of ``PairSets`` is one statement, so it sees one state of the database. A read that
 takes several calls, or (on SQLite) one call over more keys than a statement holds, needs
@@ -29,7 +30,7 @@ from pyroaring import BitMap
 from sqlalchemy import delete, select as sa_select, text
 from sqlmodel import Session
 
-from .core import (MAX_PATH_COUNT, delete_by_key, rows_by_id, rows_by_key,
+from .core import (MAX_PATH_COUNT, delete_by_key, is_sqlite, rows_by_id, rows_by_key,
                    store_lock_statements, take_row_write_lock, upsert_rows)
 from .invariants import InvariantViolation
 from .models import IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere
@@ -43,6 +44,8 @@ _STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
 
 #: Rows of one table that ``apply`` reads, changes and writes back at a time.
 ROWS_PER_BATCH = 500
+#: Node ids whose rows ``clear`` deletes with one statement (under SQLite's 999 parameters).
+IDS_PER_DELETE = 500
 
 
 @dataclass(frozen=True)
@@ -584,10 +587,62 @@ class PairSets:
     def clear(self) -> None:
         """Delete every row of the store (before a rebuild). Call it while the store's rows of
         ``zanzibar_node`` are still there: three of the tables know a store only by its nodes.
-        Rows of ids that are no node at all (``orphans``) go with them, whoever wrote them."""
+
+        It touches no row of another store: the ids it deletes for are the store's nodes and the
+        ids its family rows name. Rows of other ids are ``clear_orphans``'s."""
         self.lock()
-        mine = sa_select(_NODE.c.id).where(_NODE.c.store_id == self.store_id)
-        conn = self.session.connection()
+        for ids in self._own_ids():
+            for table, column in _BY_NODE:
+                self._delete_of(table, column, ids)
+        self.session.connection().execute(
+            delete(_FAMILY).where(_FAMILY.c.store_id == self.store_id))
+
+    def clear_orphans(self) -> None:
+        """Delete the rows of ids that are no node at all (``orphans``), WHOEVER wrote them:
+        such a row no longer says whose it was. Reads whole tables. Nothing calls it by
+        itself; the caller makes sure that no store has pairs before their node rows."""
+        self.lock()
         for table, column in _BY_NODE:
-            conn.execute(delete(table).where(column.in_(mine) | _no_node(column)))
-        conn.execute(delete(_FAMILY).where(_FAMILY.c.store_id == self.store_id))
+            self.session.connection().execute(delete(table).where(_no_node(column)))
+
+    def _own_ids(self) -> Iterator[list[int]]:
+        """The ids that can hold rows of this store, in batches: its nodes, then the concrete
+        ids its family rows name (a node deleted without its pairs is still named there)."""
+        conn = self.session.connection()
+        after = None
+        while True:
+            query = sa_select(_NODE.c.id).where(_NODE.c.store_id == self.store_id)
+            if after is not None:
+                query = query.where(_NODE.c.id > after)
+            ids = [i for i, in conn.execute(query.order_by(_NODE.c.id).limit(IDS_PER_DELETE))]
+            if not ids:
+                break
+            yield ids
+            after = ids[-1]
+        t = _FAMILY.c
+        chunks = [c for c, in conn.execute(
+            sa_select(t.chunk).where(t.store_id == self.store_id).distinct().order_by(t.chunk))]
+        for chunk in chunks:
+            named = 0
+            for mask in self._family_rows([chunk]).values():
+                named |= mask
+            base = chunk << self.layout.out_bits
+            ids = [base + x for x in bits_of(named)]
+            ids = sorted(set(ids) - {i for i, in rows_by_id(
+                self.session, (_NODE.c.id,), _NODE.c.id, ids)})
+            yield from (list(part) for part in
+                        itertools.batched(ids, IDS_PER_DELETE, strict=False))
+
+    def _delete_of(self, table: Any, column: Any, ids: Sequence[int]) -> None:
+        """Delete the rows of ``table`` whose ``column`` is one of ``ids``, by its key."""
+        conn = self.session.connection()
+        if is_sqlite(self.session):
+            conn.execute(delete(table).where(column.in_(ids)))
+            return
+        # One index probe for each id (``offset 0`` keeps the planner from turning the list
+        # into a read of the whole table), then the delete by row address.
+        conn.exec_driver_sql(
+            f'delete from {table.name} where ctid = any(array('
+            f'select f.at from unnest(%(ids)s::bigint[]) as g(id), lateral '
+            f'(select ctid as at from {table.name} where {column.name} = g.id offset 0) as f))',
+            {'ids': list(ids)})

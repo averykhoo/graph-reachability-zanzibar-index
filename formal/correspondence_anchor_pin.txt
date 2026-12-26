@@ -360,7 +360,8 @@ src/zanzibar/_interrupt.py::refusing_after_a_change	py:function	55e4a5f55aab988a
 src/zanzibar/_interrupt.py::run_marked	py:function	37fcbf78c1b6613a
 src/zanzibar/_interrupt.py::run_owned	py:function	6b364f08c77d1418
 src/zanzibar/bitmap_lookup.py::IdMapTable	py:class-shell	a2b347a417582f50
-src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	1b922b4c3c73f57b
+src/zanzibar/graphindex/bulk_build.py::PairSetRows	py:class-shell	7fc3754aa174dfb2
+src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	f46d9e666f372413
 src/zanzibar/graphindex/cascade_mark.py::CascadeNotRun	py:class-shell	0069c1c3e6ed0b14
 src/zanzibar/graphindex/cascade_mark.py::_cascade_check_waived	py:function	1ee0095e6db991ff
 src/zanzibar/graphindex/cascade_mark.py::clear	py:function	8705c132e7b84525
@@ -628,7 +629,7 @@ src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	f3eaf2ef017252ce
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
 src/zanzibar/store/build.py::_materialise	py:function	d55d437746e0ee42
-src/zanzibar/store/build.py::rebuild_index	py:function	e56c23460355bdd1
+src/zanzibar/store/build.py::rebuild_index	py:function	002a250b43b9e68b
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50

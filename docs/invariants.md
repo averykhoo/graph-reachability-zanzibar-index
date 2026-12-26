@@ -173,3 +173,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** possible only when a store is reopened by hand under a narrower schema; schemas are static in the supported path
 - **control:** individual: CHANGELOG entry and tests/test_tk359_loop_flow_graph.py undeclared cases
 - **from:** TK-359, session 2026-12-26a
+
+## RISK-25: The gate slows again as tests are added, and a busy GitHub queue adds up to 9 minutes
+
+- **affects:** iteration speed only
+- **why not eliminated:** tile counts are fixed numbers and the queue is not ours
+- **control:** individual: the watcher reports the wall time of every push; raise the tile count when a tile passes 15 minutes
+- **from:** TK-331, session 2026-12-26a

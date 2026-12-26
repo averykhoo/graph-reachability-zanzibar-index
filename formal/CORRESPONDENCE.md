@@ -2419,6 +2419,9 @@ no-Lean-impact change, not perf only.)*
   of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
   after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
   cascade) still run for every online write. How it relates to what is modeled:
+  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)` writes the
+    builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
+    edge rows. Nothing reads them yet; `tests/test_tk367_pair_builder.py` pins them to the edge rows.
   - *Path counts.* `P(a,b) = m(a,b) + Σ_v m(a,v)·P(v,b)`, T4's closed form, evaluated one object at a
     time over whole sets, the counts in binary (`src/zanzibar/graphindex/closure_stream.py::add_planes`,
     `::times`). READ against the formula, not proved.
