@@ -187,3 +187,17 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** additions of a block are written before its removals
 - **control:** individual: loud PathCountExceeded, no wrong answer; test_a_move_at_the_path_bound_is_refused_when_one_piece_holds_both and docs/spec-deviations.md 2026-12-26b
 - **from:** TK-349, session 2026-12-26a
+
+## RISK-27: A store where a million subjects each reach 50 families could need about 10 GB of memory to build
+
+- **affects:** bulk_build(pair_sets=True) on such stores
+- **why not eliminated:** two open blocks of the writer are not capped
+- **control:** individual: named in docs/tk367-pair-builder-2026-12-26.md; Jira and Confluence shapes have thousands of people and stay near 1.2 GB
+- **from:** TK-367, session 2026-12-26a
+
+## RISK-28: A store built with pair_sets=True and then opened and written can answer a false ALLOW without an error
+
+- **affects:** nobody until the flag gets a public path; must be gone before that
+- **why not eliminated:** reads and writes of the new tables are TK-369 and TK-370, not built yet
+- **control:** individual: the flag is reachable only by calling bulk_build directly, and its docstring says do not open such a store
+- **from:** TK-367, session 2026-12-26a
