@@ -3,12 +3,13 @@ after five. With the shipped bound (50,000) no world of these tests ever sends e
 happens between two sends of one write, and after what was read has been forgotten, would go
 untested. The tests are the ones of ``test_matrix`` and ``test_hypothesis``, unchanged.
 
-``test_the_small_bound_is_in_force`` fails when the constant is no longer what decides.
+``test_the_small_bound_is_in_force`` fails when the constant is no longer what decides. It is the one
+test here that runs on the PostgreSQL server when there is one; the matrix and the campaign keep SQLite.
 """
 
 import pytest
 
-from tests.cascade_world import World, _memory_engine, bare
+from tests.cascade_world import World, bare, engine_for
 from tests.test_hypothesis import (  # noqa: F401
     test_add_then_remove_restores_row_multiset, test_cascade_replay_from_zero,
     test_permutation_invariance, test_recursive_cascade_replay_from_zero_and_backfill,
@@ -26,14 +27,14 @@ def small_bound(request):
         yield request.param
 
 
-def test_the_small_bound_is_in_force(small_bound, monkeypatch):
+def test_the_small_bound_is_in_force(small_bound, monkeypatch, tmp_path):
     seen, real = [], overlay.Overlay.__init__
 
     def init(self, *a):
         real(self, *a)
         seen.append(self)
     monkeypatch.setattr(overlay.Overlay, '__init__', init)
-    w = World(_memory_engine(None), """model
+    w = World(engine_for(tmp_path), """model
   schema 1.1
 type user
 type group
