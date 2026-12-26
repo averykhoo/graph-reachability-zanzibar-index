@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-12a
 created: 2026-12-12
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Gate iteration speed: tiers of gates and how often each runs
@@ -29,3 +29,4 @@ The full gate took 7247 s on 2026-12-11a (two-lane, after TK-319). Scope: (1) me
 
 - 2026-12-22a (claude-code/claude-opus-5-6): Plan landed 2026-12-23: docs/tk331-gate-tiers-plan-2026-12-23.md (ACTIVE-PLAN, nothing built). Tests tiles set the length; the suite slowed after 2026-12-07 (which tests: UNVERIFIED). Recommended: a fast tier for code commits, full gate unchanged before a push, false reds fixed first (TK-337). Next action: land TK-337/338, then record per-test durations in every gate run so the integration gate is also the profile.
 - 2026-12-22a (claude-code/claude-opus-5-6): Paused; only the plan exists (docs/tk331-gate-tiers-plan-2026-12-23.md). The timing build (steps 2 and 6) was not started. TK-337/338, which it had to wait for, are on local master now.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I don't think we need a full 60 minute benchmark to tell whether postgres is fast enough, is this a correctness test? Are there really that many different things to test?" and "Any way you can speed up the gate? Get a subagent or ultracode to poke at that, iteration speed is a little slow". Measuring and design started the same day; the PostgreSQL job is being split into 4 parts (branch wt/pgsplit).

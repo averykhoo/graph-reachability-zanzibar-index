@@ -33,3 +33,5 @@ Found 2026-12-26 by the checker of the TK-349 debts (random harness, seed 90002)
 - docs/tk347-interrupted-write-2026-12-23.md; `src/zanzibar/_interrupt.py`
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "357 - doesn't a cancelled transaction rollback fully? Shouldn't this mean that nothing is lost, then a retry will correctly remove it? I have probably zero users so just put it in the changelog". So: no separate notice for 0.1.x users, the changelog entry of 0.1.4 is enough. A rollback and retry is indeed right; the fault needs a caller that catches the error and does NOT roll back.
