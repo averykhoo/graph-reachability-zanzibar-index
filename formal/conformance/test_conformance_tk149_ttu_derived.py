@@ -48,7 +48,7 @@ parent's target node; 2026-12-10) is in `docs/tk149-lean-ttu-in-derived-2026-12-
 The five `TK132` fixtures are compared in `test_conformance_tk132_leaf_rows.py`.
 
 SABOTAGE, permanent (`test_python_from_chain_sabotage_reddens_exactly_the_derived_targets`):
-with Python's `DeltaProcessor._from_chain_keys` returning nothing, the states must differ on
+with Python's from-chain subjects (`blocks.py::_wanted`) left out, the states must differ on
 EXACTLY the fixtures whose TTU target is derived, and stay equal on the rest. It shows the
 equality is a measurement that can fail, and on which rows.
 
@@ -67,6 +67,7 @@ from formal.conformance.encode import build_request
 from formal.conformance.extractor import (extract_sql_state, lean_graph_state,
                                           python_graph_state)
 from tests.oracle import t
+from zanzibar.graphindex import blocks
 from zanzibar.graphindex.processor import DeltaProcessor
 
 _HEAD = 'model\n  schema 1.1\n'
@@ -255,7 +256,7 @@ OP_STREAMS: dict[str, tuple[str, list]] = {
 }
 
 #: The fixtures whose TTU target is DERIVED on the parent type (schemas `_TAINTED`,
-#: `_TAINTED_US`, `_THREE`): the ones Python's `_from_chain_keys` contributes to.
+#: `_TAINTED_US`, `_THREE`): the ones Python's from-chain subjects contribute to.
 _DERIVED_TARGET = frozenset({
     "tainted_target", "tainted_order2", "parent_upos", "parent_upos_order2", "parent_neg",
     "parent_neg_order2", "three_strata", "tainted_remove", "parent_upos_remove",
@@ -364,19 +365,25 @@ def test_star_parent_residual_is_exactly_one_bridge_edge():
 
 
 def test_python_from_chain_sabotage_reddens_exactly_the_derived_targets(monkeypatch):
-    """Permanent sabotage of the INSTRUMENT: with Python's `_from_chain_keys` returning
-    nothing, the two states differ on EXACTLY `_DERIVED_TARGET` and stay equal elsewhere.
+    """Permanent sabotage of the INSTRUMENT: with Python's from-chain
+    subjects left out, the two states differ on EXACTLY `_DERIVED_TARGET` and stay equal elsewhere.
 
     Observed 2026-12-10 (against the scratch T-driver, before the fix landed), RED set:
     tainted_target, tainted_order2, tainted_remove, parent_upos, parent_upos_order2,
     parent_neg, parent_neg_order2, three_strata, parent_upos_remove, parent_neg_remove.
     Re-observed 2026-12-11 against the real zcli: this test passes, so the red set is
-    exactly that one."""
+    exactly that one.
+    2026-12-26: `TK-349` moved the cascade to `blocks.py`, which names these subjects in
+    `_wanted`; patching `DeltaProcessor._from_chain_keys` alone then reddened nothing
+    (`assert set() == {'one_reader_..._order2', ...}`, gate run 51984669394). Both are patched."""
     _require_zcli()
     lean = {n: _lean(n) for n in ALL}
     assert [n for n in ALL if _diff(lean[n], _python(n))] == []        # baseline
     with monkeypatch.context() as m:
         m.setattr(DeltaProcessor, "_from_chain_keys", lambda self, *a, **k: [])
+        m.setattr(blocks, "_wanted", lambda o: {
+            (rel, t, name) for leaf, ops in o.leaves.items()
+            if leaf[0] == "derived-userset" for t, rel, name in ops.keys})
         red = {n for n in ALL if _diff(lean[n], _python(n)) is not None}
     assert red == set(_DERIVED_TARGET), sorted(red ^ set(_DERIVED_TARGET))
     assert [n for n in ALL if _diff(lean[n], _python(n))] == []        # patch undone

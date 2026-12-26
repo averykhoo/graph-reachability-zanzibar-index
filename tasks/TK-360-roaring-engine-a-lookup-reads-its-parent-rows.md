@@ -4,12 +4,14 @@ id: TK-360
 title: 'Roaring engine: a lookup reads its parent rows as one union'
 brief: Row R1 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 A roaring lookup reads its parent rows as one union (2 to 4 times faster in a trial, RUN, small).
@@ -32,3 +34,5 @@ roaring tests on both databases. Break: keep only the last piece of the union, u
 
 - 2026-12-26a (claude-code/cloud): Being built on wt/unionread from dec54fe.
 - 2026-12-26a (claude-code/cloud): Built, f95e3c6 on wt/unionread; independent check running. Confluence lookups 1.4 to 1.8 times faster on SQLite, 1.0 to 1.3 on PostgreSQL, Jira unchanged. Kept: Confluence is where this engine is slow. The S2 view must offer subj_union too.
+- 2026-12-26a (claude-code/cloud): closed: TK-360: closed, merged as 3e81e50
+  residual risk: RISK-29

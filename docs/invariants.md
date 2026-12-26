@@ -201,3 +201,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** reads and writes of the new tables are TK-369 and TK-370, not built yet
 - **control:** individual: the flag is reachable only by calling bulk_build directly, and its docstring says do not open such a store
 - **from:** TK-367, session 2026-12-26a
+
+## RISK-29: On PostgreSQL the driver holds the whole result of one statement, up to 500 parent rows, before the union takes them
+
+- **affects:** memory of one roaring lookup on PostgreSQL
+- **why not eliminated:** psycopg2 default cursor
+- **control:** individual: same as the path it replaces, at most 500 rows a statement
+- **from:** TK-360, session 2026-12-26a

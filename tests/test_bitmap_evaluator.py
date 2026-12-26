@@ -412,14 +412,15 @@ def test_a_recursive_relation_reads_each_row_once():
         if i:
             eng.add('...', 'page', f'p{i - 1}', 'parent', 'page', f'p{i}')
     asked = []
-    real = eng.store.subj_rows
+    def counted(real):
+        def read(*args):
+            if args[1] == 'parent':
+                asked.extend(args[4] if len(args) > 4 else ['scan'])
+            return real(*args)
+        return read
 
-    def spy(*args):
-        if args[1] == 'parent':
-            asked.extend(args[4] if len(args) > 4 else ['scan'])
-        return real(*args)
-
-    eng.store.subj_rows = spy
+    for name in ('subj_rows', 'subj_union'):            # the two reads of parent rows
+        setattr(eng.store, name, counted(getattr(eng.store, name)))
     assert len(eng.lookup_ordinals('...', 'user', 'u', 'page', 'view')) == n
     assert len(asked) == n and len(set(asked)) == n, asked
     session.close()

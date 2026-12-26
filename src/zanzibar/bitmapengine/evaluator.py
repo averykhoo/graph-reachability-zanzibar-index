@@ -127,6 +127,8 @@ class Plan:
         self._allowed: dict[int, frozenset[tuple[str, str, bool]]] = {}
         for key, expr in ast.items():
             self._read_leaves(key, expr)
+        #: the row families whose rows are unioned over ONE member set only
+        self.one_source = self._one_source()
         #: each relation with those it takes in by name (``Computed``) on the same object
         self.same_object: dict[RelKey, tuple[str, ...]] = {
             key: self._same_object(key) for key in ast}
@@ -140,6 +142,23 @@ class Plan:
             if again:
                 self.climbs[key] = (tuple(sorted({ts for ts, _ in again})),
                                     tuple(sorted({target for _, target in again})))
+
+    def _one_source(self) -> frozenset[Family]:
+        """A family that two member sets read (two targets ``from`` one tupleset) is left out:
+        its rows are kept one by one, so that each is read once."""
+        sources: dict[Family, set[RelKey]] = {}
+        for (t, relation), leaves in self.leaves.items():
+            for n in leaves:
+                if isinstance(n, TTU):
+                    for p in self.parent_types(t, n.tupleset_rel):
+                        sources.setdefault((t, n.tupleset_rel, p, '...'), set()).add(
+                            (p, n.target_rel))
+                elif isinstance(n, Direct):
+                    for r in n.restrictions:
+                        if r.predicate != '...' and not r.wildcard:
+                            sources.setdefault((t, relation, r.type, r.predicate), set()).add(
+                                (r.type, r.predicate))
+        return frozenset(f for f, read_by in sources.items() if len(read_by) == 1)
 
     def _same_object(self, key: RelKey) -> tuple[str, ...]:
         seen: dict[str, None] = {}
@@ -332,8 +351,7 @@ class Evaluation:
         missing = [i for i in wanted if i not in have]
         if not missing:
             return have
-        if (len(missing) >= _SCAN_MIN
-                and len(missing) >= _SCAN_FRACTION * self._next_ordinal(fam[2])):
+        if self._scans(fam, len(missing)):
             have.update(self.store.subj_rows(*fam))
             self._scanned.add(fam)
         else:
@@ -341,6 +359,17 @@ class Evaluation:
             for i in missing:           # remember an absent row, so it is not asked again
                 have.setdefault(i, _NO_ROW)
         return have
+
+    def _scans(self, fam: Family, wanted: int) -> bool:
+        return wanted >= _SCAN_MIN and wanted >= _SCAN_FRACTION * self._next_ordinal(fam[2])
+
+    def _unions(self, fam: Family, wanted: int) -> bool:
+        """Whether the image of ``fam`` may read ``wanted`` rows as one union. It may not when
+        another reader wants the rows one by one (a second member set, or the subject's own
+        bare grant in ``_direct``) or when they are scanned: those keep ``_fetch``'s rows."""
+        return (fam in self.plan.one_source and fam not in self._scanned
+                and not (fam[3] == '...' and (fam[2], fam[3]) == (self.s_type, self.s_pred))
+                and not self._scans(fam, wanted))
 
     def _row(self, fam: Family, ordinal: int) -> MemberSet:
         row = self._fetch(fam, (ordinal,)).get(ordinal, _NO_ROW)
@@ -362,12 +391,17 @@ class Evaluation:
                                f'schema recursion is not monotone')
         fresh = now - image.done
         if fresh:
-            rows = self._fetch(fam, fresh)
-            for i in fresh:
-                row = rows.get(i, _NO_ROW)
-                if row is not _NO_ROW:
-                    image.objects |= row.bitmap
-                    image.star = image.star or row.star
+            if self._unions(fam, len(fresh)):
+                got = self.store.subj_union(*fam, fresh)
+                image.objects |= got.bitmap
+                image.star = image.star or got.star
+            else:
+                rows = self._fetch(fam, fresh)
+                for i in fresh:
+                    row = rows.get(i, _NO_ROW)
+                    if row is not _NO_ROW:
+                        image.objects |= row.bitmap
+                        image.star = image.star or row.star
             image.done |= fresh
         return self._as_set(fam[0], image.objects, image.star)
 

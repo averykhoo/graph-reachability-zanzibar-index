@@ -2128,7 +2128,7 @@ what it covers and silent on the rest.
   T job is still VALID (`GraphIndex/TtuDriver.lean::w3cJobValid_enumJob2DT`, `GraphIndex/TtuDriver.lean::enumJob2DT_negCands_subset`, unconditional).
 * **What is only tested.** Off the fragment the T-driver's state is compared with Python's on 33 shapes (2026-12-25):
   `formal/conformance/test_conformance_tk149_ttu_derived.py` (18 add-only fixtures, 10 op streams, four of them `TK-349`'s scope cases, a
-  Python-side `_from_chain_keys` sabotage) and the five `TK132` fixtures
+  Python-side from-chain sabotage) and the five `TK132` fixtures
   (`formal/conformance/test_conformance_tk132_leaf_rows.py::test_public_rows_and_residues_equal`). Edge
   SETS and residues, not multiplicities (§7.2 item 6, inherited: one copy per re-evaluation of the subject). DW-1 (no rc for out of the
   fragment) stays open.
