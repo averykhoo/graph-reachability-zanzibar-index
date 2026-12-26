@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased]
+
+### Changed
+
+- The set engine's first write after opening no longer builds its cycle-check graph from the whole
+  store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
+  own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
+  One difference: a stored tuple that the current schema does not admit (possible only when a
+  standalone `SetEngine` is opened under a changed schema) is no longer reported by the first
+  write of an unrelated tuple.
+
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
