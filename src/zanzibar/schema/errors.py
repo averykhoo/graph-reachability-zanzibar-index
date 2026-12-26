@@ -49,19 +49,24 @@ class ZanzibarError(Exception):
 
 class InterruptedWrite(ZanzibarError, RuntimeError):
     """A commit, or a further call, was refused because an earlier write on the same session
-    was cut off part way by ``KeyboardInterrupt``, ``SystemExit`` or another exception that is
-    not an ``Exception``, and its transaction is still open.
+    did not finish and its transaction is still open. It was cut off part way by
+    ``KeyboardInterrupt``, ``SystemExit`` or another exception that is not an ``Exception``; or
+    it raised part way where running it again would not finish the work: a ``DeltaProcessor``
+    call, ``advance_index``, or a graph index write refused for size (one tuple can be several
+    of those).
 
     Committing would store half of that write: a tuple without its log entry, or a graph index
     that allows someone who is blocked. Nothing of it is stored yet. RECOVERABLE: call
-    ``session.rollback()`` and make the write again. A ``Store`` rolls its own interrupted
-    writes back by itself. ``write`` names the call that was cut off."""
-    # Provenance: TK-347.
+    ``session.rollback()`` and make the whole write again; a rollback to a savepoint taken
+    before it is enough. A ``Store`` rolls its own unfinished writes back by itself. ``write``
+    names the call that did not finish."""
+    # Provenance: TK-347, TK-357.
 
     def __init__(self, write: str, why: str = 'committing now would store half of it'):
         self.write = write
         super().__init__(
-            f'{write} was interrupted part way and its transaction is still open; {why}. '
+            f'{write} did not finish (it was interrupted, or it raised part way) and its '
+            f'transaction is still open; {why}. '
             f'Call session.rollback(), then make the write again')
 
 

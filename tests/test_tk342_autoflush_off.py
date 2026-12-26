@@ -684,7 +684,7 @@ INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay'}
 UNDECORATED = {
     '_interrupt': {
         'rolls back or commits, never leaves a row pending': 'abandon abandon_quietly settle commit_owned',
-        MEMORY: 'standing poison',
+        MEMORY: 'standing poison poison_unless_owned refusing_after_a_change',
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},

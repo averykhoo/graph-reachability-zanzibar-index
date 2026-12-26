@@ -69,7 +69,8 @@ class CascadeNotRun(ZanzibarError, RuntimeError):
     Committing would leave the derived relations stale, so the graph index would disagree
     with the set engine. The transaction is still open when this is raised: roll it back,
     or call ``run_cascade(wm)`` (with ``wm`` the ``outbox_watermark`` read before the
-    first write) and commit again. ``zanzibar.Store`` does both for you."""
+    first write) and commit again. After a cascade that raised part way only the rollback is
+    left (``InterruptedWrite``). ``zanzibar.Store`` does both for you."""
 
     def __init__(self, message: str, *, store_ids: tuple[str, ...] = ()):
         super().__init__(message)
@@ -221,7 +222,8 @@ def _before_commit(session: Session) -> None:
         f'relations stale and the graph index would disagree with the set engine. The '
         f'transaction is still open. Either roll it back, or call proc.run_cascade(wm) '
         f'in this transaction (wm = outbox_watermark(session, store_id), read BEFORE the '
-        f'first write) and commit again; or write through zanzibar.Store, which does both.',
+        f'first write) and commit again (if a cascade already raised in this transaction, only '
+        f'the rollback is left); or write through zanzibar.Store, which does both.',
         store_ids=stores)
 
 

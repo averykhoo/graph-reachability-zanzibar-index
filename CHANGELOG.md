@@ -9,7 +9,8 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
-first: for some stores, installing 0.1.4 is not enough.
+first: for some stores, installing 0.1.4 is not enough. It also fixes a fourth such bug that only
+code driving the graph index by hand can meet (the first item under "Fixed").
 
 This release also adds a second kind of store, `BitmapStore`, which keeps compressed bitmaps in the
 database instead of a graph index (under "Added"). **An existing database needs new tables**: run
@@ -162,6 +163,24 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
 `userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
 
 ### Fixed
+- **Security, for code that drives the graph index itself: after a failed cascade, "run it again and
+  commit" could leave a revoked user allowed.** `DeltaProcessor.run_cascade` that raised part way
+  (`ClosureFanoutExceeded`, for one), then `run_cascade` again, or `backfill`, then
+  `session.commit()`: the second run could not know what the first had not finished, and committed it.
+  The same for `advance_index` called again (a refused removal raised there; a refused addition was
+  counted twice, so removing the tuple later left its access), and for a `WildcardIndex` write refused
+  for size on the second or a later edge of one tuple, then committed. Run with the first of these on
+  0.1.0 and 0.1.3; we have not run the others on a release. `zanzibar.Store` was not affected: it
+  rolls a failed write back.
+  - Now, once such a call has changed something and then raises, `session.commit()` and every further
+    write raise `InterruptedWrite` until `session.rollback()`; then make the whole write again. A
+    rollback to a savepoint taken before the call is enough. This holds for `run_cascade`,
+    `reconcile`, `reconcile_subject`, `reconcile_subjects`, `backfill`, `advance_index`, and a
+    `WildcardIndex.add_tuple` that raises `IndexResourceLimit`. Code that caught such a refusal and
+    went on to commit other writes needs a savepoint around each tuple.
+  - Not covered: a tuple refused for another reason (`AdmissionRejected`, a cycle) on a later edge.
+    Roll back before you commit.
+  - If you committed after such an error: rebuild the index (`rebuild_index`).
 - **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
   SQLite, below. An interrupt still reaches
   you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,

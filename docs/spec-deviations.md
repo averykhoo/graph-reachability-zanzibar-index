@@ -29,6 +29,15 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-26 — `TK-357`: a cascade or apply step that raised part way refuses the commit
+
+**What changed.** The boolean spec §5 runs the cascade in the write's transaction and says nothing about one that raises.
+We told callers to roll back, or to run it again and commit; the second could commit a revoked permission as still granted,
+because the dependents of a residue-only change are known from `processor.py::DeltaProcessor._bumped`, in memory only.
+`run_cascade`, `reconcile`, `reconcile_subject`, `reconcile_subjects`, `backfill`, `store/apply.py::advance_index` and a
+size refusal out of `WildcardIndex` now poison the session (`_interrupt.py`): the commit and further writes raise
+`InterruptedWrite` until a rollback. Refuse, not repair. Routes and evidence: `docs/tk357-cut-cascade-2026-12-26.md`.
+
 ## 2026-12-25 — `TK-349` step 3: a write call is worked out in memory and sent once
 
 **What changed.** The wildcard spec and the boolean spec describe a write as row changes in the database, one after the other,

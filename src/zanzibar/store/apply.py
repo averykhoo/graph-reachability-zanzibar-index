@@ -25,6 +25,7 @@ from typing import cast
 from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
+from zanzibar._interrupt import refusing_after_a_change
 from zanzibar.graphindex import WildcardIndex
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -229,60 +230,65 @@ def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
         rows = log_rows(session, cursor.source_store_id, cursor.applied_log_id, limit=batch)
     if not rows:
         return 0
-    # One write call for the whole batch AND its cascade: what they read and change stays in
-    # memory, and goes to the database together when it ends (``graphindex/overlay.py``). It is
-    # over before the CALLER commits (advance_index never commits; exactly-once is the
-    # caller's, §2.6).
-    with widx.idx._write_call() as m:
-        # The cascade replays the flips these applies make, so the watermark must be captured
-        # BEFORE the apply loop. Only the delta processor consumes it -- pure-union stores
-        # (proc is None) never cascade, so skip the SELECT entirely for them.
-        wm = m.watermark() if proc is not None else None
-        routed = []
-        for row in rows:
-            try:
-                routed.append(_routed(row, ruleset))
-            except Exception as e:
-                _attach_failing_row(e, row)
-                raise
-        widx._prepare_tuples(m, [(row.op == 'ADD', s, o) for row, ends in zip(
-            rows, routed, strict=True) for s, o in ends])
-        for row, ends in zip(rows, routed, strict=True):
-            try:
-                _apply_row(row, ends, widx)
-            except Exception as e:
-                _attach_failing_row(e, row)    # TK123 item 13
-                raise
-        if proc is not None:
-            proc.run_cascade(cast(int, wm))     # wm is set whenever proc is
-    # ZT-P1-5: advance to the CONTIGUOUS head, never blindly to ``rows[-1].id``. The
-    # rows above are a contiguous prefix of what this session could SEE, which is not
-    # the same as a contiguous prefix of the LOG. On a real MVCC server the two come
-    # apart even at READ COMMITTED, the only level ``assert_read_isolation`` admits:
-    # PostgreSQL assigns the log id at INSERT time but publishes visibility at COMMIT
-    # time, so a LOWER id can land after a higher one and a read taken in between has a
-    # genuine hole in it (measured -- test_postgres_ha.py::
-    # test_log_gap_finds_a_row_committed_out_of_id_order). Advance blindly and that row
-    # is jumped over and never applied again, while ``_fresh_enough(token)`` happily
-    # certifies the resulting stale ALLOW. ``log_gap`` re-reads the interval and costs
-    # nothing at all in the contiguous case, including the sync one-row fast path.
-    # (It does NOT rescue a snapshot-PINNED session: under REPEATABLE READ/SERIALIZABLE
-    # the re-read is served from the same blind snapshot -- which is why those levels
-    # are refused at construction rather than compensated for here.)
-    head = cast(int, rows[-1].id)        # a persisted row always carries its id
-    gap = log_gap(session, cursor.source_store_id, cursor.applied_log_id, head,
-                  [r.id for r in rows])
-    if gap is not None:
-        raise WatermarkGap(
-            f'index cursor {cursor.applied_log_id} -> {head} would skip committed log '
-            f'row {gap} of source store {cursor.source_store_id!r}: this session\'s '
-            f'read snapshot predates it, so the apply step could not see it. Roll back '
-            f'to start a fresh snapshot and retry the batch (nothing was committed).')
-    cursor.applied_log_id = head
-    # TK111: a successful advance ends any recorded stall. Redundant with the
-    # ``stalled_after == applied_log_id`` liveness rule, kept so the row reads honestly.
-    cursor.stalled_after = None
-    cursor.stall_error = None
-    session.add(cursor)
-    session.flush()
+    # A batch given up part way is not applied again: its rows are in the transaction and the
+    # cursor has not moved, so the commit refuses until a rollback (TK-357).
+    begun = False
+    with refusing_after_a_change(session, 'advance_index', lambda: begun):
+        # One write call for the whole batch AND its cascade: what they read and change stays in
+        # memory, and goes to the database together when it ends (``graphindex/overlay.py``). It is
+        # over before the CALLER commits (advance_index never commits; exactly-once is the
+        # caller's, §2.6).
+        with widx.idx._write_call() as m:
+            # The cascade replays the flips these applies make, so the watermark must be captured
+            # BEFORE the apply loop. Only the delta processor consumes it -- pure-union stores
+            # (proc is None) never cascade, so skip the SELECT entirely for them.
+            wm = m.watermark() if proc is not None else None
+            routed = []
+            for row in rows:
+                try:
+                    routed.append(_routed(row, ruleset))
+                except Exception as e:
+                    _attach_failing_row(e, row)
+                    raise
+            begun = True                            # nodes are made from here on
+            widx._prepare_tuples(m, [(row.op == 'ADD', s, o) for row, ends in zip(
+                rows, routed, strict=True) for s, o in ends])
+            for row, ends in zip(rows, routed, strict=True):
+                try:
+                    _apply_row(row, ends, widx)
+                except Exception as e:
+                    _attach_failing_row(e, row)    # TK123 item 13
+                    raise
+            if proc is not None:
+                proc.run_cascade(cast(int, wm))     # wm is set whenever proc is
+        # ZT-P1-5: advance to the CONTIGUOUS head, never blindly to ``rows[-1].id``. The
+        # rows above are a contiguous prefix of what this session could SEE, which is not
+        # the same as a contiguous prefix of the LOG. On a real MVCC server the two come
+        # apart even at READ COMMITTED, the only level ``assert_read_isolation`` admits:
+        # PostgreSQL assigns the log id at INSERT time but publishes visibility at COMMIT
+        # time, so a LOWER id can land after a higher one and a read taken in between has a
+        # genuine hole in it (measured -- test_postgres_ha.py::
+        # test_log_gap_finds_a_row_committed_out_of_id_order). Advance blindly and that row
+        # is jumped over and never applied again, while ``_fresh_enough(token)`` happily
+        # certifies the resulting stale ALLOW. ``log_gap`` re-reads the interval and costs
+        # nothing at all in the contiguous case, including the sync one-row fast path.
+        # (It does NOT rescue a snapshot-PINNED session: under REPEATABLE READ/SERIALIZABLE
+        # the re-read is served from the same blind snapshot -- which is why those levels
+        # are refused at construction rather than compensated for here.)
+        head = cast(int, rows[-1].id)        # a persisted row always carries its id
+        gap = log_gap(session, cursor.source_store_id, cursor.applied_log_id, head,
+                      [r.id for r in rows])
+        if gap is not None:
+            raise WatermarkGap(
+                f'index cursor {cursor.applied_log_id} -> {head} would skip committed log '
+                f'row {gap} of source store {cursor.source_store_id!r}: this session\'s '
+                f'read snapshot predates it, so the apply step could not see it. Roll back '
+                f'to start a fresh snapshot and retry the batch (nothing was committed).')
+        cursor.applied_log_id = head
+        # TK111: a successful advance ends any recorded stall. Redundant with the
+        # ``stalled_after == applied_log_id`` liveness rule, kept so the row reads honestly.
+        cursor.stalled_after = None
+        cursor.stall_error = None
+        session.add(cursor)
+        session.flush()
     return len(rows)
