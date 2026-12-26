@@ -145,3 +145,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** an audit hook sees only in-process open/listdir events
 - **control:** reduce: guard docstring NOT SEEN list, TK-330, review of new test files
 - **from:** TK-319, session 2026-12-11a
+
+## RISK-21: a caller of the lower layer who commits after a cycle refusal keeps the edges already written
+
+- **affects:** direct callers of the graph index
+- **why not eliminated:** the index cannot tell two edges of one tuple from two tuples
+- **control:** individual: test_the_limit_a_cycle_refusal_is_the_callers_to_undo pins it and userdocs say to roll back; Store and TupleSource refuse the tuple at admission
+- **from:** TK-357, session 2026-12-26a

@@ -4,12 +4,14 @@ id: TK-357
 title: Cascade that failed part way and is run again commits a stale ALLOW (lower-layer API)
 brief: 'Blocks TK-344: in every published 0.1.x; a caller must roll back'
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 A `DeltaProcessor.run_cascade` that fails part way with an ordinary exception (the fan-out cap, for example), is caught, run again and committed, leaves a stale ALLOW. A public, documented route of the lower layer; `Store` is not affected.
@@ -36,3 +38,5 @@ Found 2026-12-26 by the checker of the TK-349 debts (random harness, seed 90002)
 
 - 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "357 - doesn't a cancelled transaction rollback fully? Shouldn't this mean that nothing is lost, then a retry will correctly remove it? I have probably zero users so just put it in the changelog". So: no separate notice for 0.1.x users, the changelog entry of 0.1.4 is enough. A rollback and retry is indeed right; the fault needs a caller that catches the error and does NOT roll back.
 - 2026-12-26a (claude-code/cloud): Repair 72dd6c0 checked by a third agent: PASS. No wrong answer in about 8,000 random histories on both databases with fresh seeds; with the fix switched off the same fuzz finds stale ALLOWs. Six test gaps found; their tests go in with the joined branch wt/glue (TK-349). Merged into the work branch now.
+- 2026-12-26a (claude-code/cloud): closed: Refusal built and merged (5b56767), checked twice, gate green on GitHub (run 51946516365, 16 of 16 jobs)
+  residual risk: RISK-21
