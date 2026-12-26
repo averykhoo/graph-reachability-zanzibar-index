@@ -1322,7 +1322,7 @@ def first_mention_order():
 
 @contextlib.contextmanager
 def scan_fraction(value: float):
-    from zanzibar.bitmapengine import evaluator
+    from zanzibar.setengine import evaluator
     shipped = evaluator._SCAN_FRACTION
     evaluator._SCAN_FRACTION = value
     try:

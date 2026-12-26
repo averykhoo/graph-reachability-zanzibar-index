@@ -4,7 +4,7 @@ bitmapengine -- a roaring-bitmap backend that keeps its state in the database.
 Internal: an application uses ``zanzibar.store.bitmap.BitmapStore``, which owns the transactions,
 the locks, the tuple log and the snapshots. This package is what it is made of: the view and its
 upkeep (``storage.py``), which writes are accepted (``admission.py``), "what can this subject
-reach" (``lookup``, in ``evaluator.py``), "who can" and ``check`` (``objects.py``), and
+reach" (``lookup``, in ``setengine/evaluator.py``), "who can" and ``check`` (``objects.py``), and
 ``BitmapEngine``, which puts the reads behind one door (``engine.py``). Each module says how, and
 its limits.
 

@@ -67,6 +67,7 @@ from zanzibar.schema.argcheck import (require_instance, require_optional_str, re
 from .models import RelationTuple
 from . import memberset as ms
 from .memberset import MemberSet
+from .objectview import ObjectView
 from .write_journal import JournalEntry, missed_the_end, record_write
 
 NodeKey = tuple[str, str, str]      # (type, name, predicate) flow-graph node
@@ -79,7 +80,7 @@ Family = tuple[str, str, str, str, bool]
 
 #: What ``SetEngine._reset_state`` sets, all of it derived from the rows.
 _STATE_ATTRS = ('interner', 'node_sets', 'member_of', '_flow_adj', '_edge_count',
-                '_flow_built', '_shape_nodes', '_flow_node_refs')
+                '_flow_built', '_shape_nodes', '_flow_node_refs', '_view')
 
 _P = ParamSpec('_P')
 _R = TypeVar('_R')
@@ -969,6 +970,25 @@ class SetEngine:
         # when ``_maintain_shape_index`` (object wildcards declared).
         self._shape_nodes: dict[tuple[str, str], set[NodeKey]] = {}
         self._flow_node_refs: dict[FlowKey, int] = {}
+        # TK-361: the tuples by object, built at the first lookup (``_object_view``) and
+        # kept by ``_apply_add`` / ``_apply_remove`` from then on. None until then.
+        self._view: ObjectView | None = None
+
+    def _object_view(self) -> ObjectView:
+        """The view of the stored tuples that lookups read, built once from ``member_of``
+        (which holds exactly the stored tuples, as ``node_sets`` does). Built aside and
+        assigned whole, so an interrupted build leaves no half view."""
+        view = self._view
+        if view is None:
+            view = ObjectView(self.ops)
+            key_of = self.interner.key_of
+            for subject_id, objects in self.member_of.items():
+                s_type, s_name, s_pred = key_of[subject_id]
+                for object_id in objects:
+                    o_type, o_name, relation = key_of[object_id]
+                    view.add(s_pred, s_type, s_name, relation, o_type, o_name)
+            self._view = view
+        return view
 
     @own_autoflush(lambda self: self.session, settle=False, stages=False)
     def rebuild(self) -> None:
@@ -1246,6 +1266,8 @@ class SetEngine:
             mo = self.ops.new()
             self.member_of[subject_id] = mo
         mo.add(object_id)
+        if self._view is not None:
+            self._view.add(s_pred, s_type, s_name, relation, o_type, o_name)
 
         # Reverse-dependency candidate interning (spec §6.4 reverse propagation,
         # adapted): a stored tuple of relation r anchors -- on this very object --
@@ -1280,6 +1302,8 @@ class SetEngine:
         if subject_id is None or object_id is None:
             return
         self._changing = True
+        if self._view is not None:
+            self._view.remove(s_pred, s_type, s_name, relation, o_type, o_name)
         # Prune the membership entry, dropping now-empty node/member maps so nothing
         # accumulates for removed entities.
         ns = self.node_sets.get(object_id)

@@ -35,7 +35,7 @@ from zanzibar.schema.tuplestr import (_LOOKUP_LONG, _REVERSE_LONG, _TUPLE_LONG, 
                                       shape_filter)
 from zanzibar.setengine.engine import SetLookupResult, StaleLookupIds
 from .admission import Admission
-from .evaluator import Evaluator, Plan, components
+from zanzibar.setengine.evaluator import Evaluator, Plan, components
 from .models import VIRTUAL
 from .objects import ObjectEvaluator
 from .storage import BitmapView, Header, Order

@@ -74,7 +74,7 @@ from zanzibar.bitmap_lookup import IdMapTable, LibraryIds, resolve_lookup
 from zanzibar.bitmap_sql import join_allowed
 from zanzibar.bitmapengine import (MAX_ORDINAL, VIRTUAL, BitmapView, BmEntity, BmObj, BmStore,
                                    BmSubj)
-from zanzibar.bitmapengine.evaluator import Evaluator
+from zanzibar.setengine.evaluator import Evaluator
 from zanzibar.setengine import RoaringSets
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.setengine.models import RelationTuple

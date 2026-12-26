@@ -559,7 +559,7 @@ def test_rows_read_by_hand_and_the_sql_filter(tmp_path):
 
 def test_the_two_forced_ways_of_reading_do_read_that_way(tmp_path):
     """alice views 70 of 300 projects, a ticket in each: 70 rows by name, or the family's 300. Shipped: under a quarter, by name."""
-    from zanzibar.bitmapengine import evaluator
+    from zanzibar.setengine import evaluator
     from zanzibar.setengine.models import RelationTuple
     from zanzibar.store import save_schema
     from zanzibar.store.bitmap import BitmapStore, build_bitmap_view

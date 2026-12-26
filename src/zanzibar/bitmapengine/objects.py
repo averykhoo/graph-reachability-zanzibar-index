@@ -48,8 +48,8 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 from zanzibar.schema import TTU, Computed, Direct, Exclusion, Intersection, Union
-from . import evaluator as ev_mod
-from .evaluator import Evaluation, Plan, RelKey, components
+from zanzibar.setengine import evaluator as ev_mod
+from zanzibar.setengine.evaluator import Evaluation, Plan, RelKey, components
 from .models import STAR, VIRTUAL
 from .storage import OBJ, Arm, BitmapView, Row, Shapes
 

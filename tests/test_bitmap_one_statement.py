@@ -55,7 +55,8 @@ from tests import test_bitmap_read_isolation as isolation
 from tests.bitmap_local import LocalBitmap
 from tests.dbengine import another_engine, rdbms_dsn, shared_engine
 from tests.oracle import Oracle, OracleTuple
-from zanzibar.bitmapengine import MAX_ORDINAL, BitmapView, BmEntity, BmObj, evaluator, objects, storage
+from zanzibar.bitmapengine import MAX_ORDINAL, BitmapView, BmEntity, BmObj, objects, storage
+from zanzibar.setengine import evaluator
 from zanzibar.setengine import ALL_SETOPS
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import save_schema
