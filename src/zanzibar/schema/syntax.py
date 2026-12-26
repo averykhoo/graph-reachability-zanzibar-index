@@ -5,6 +5,7 @@ Part of `zanzibar.schema`.
 # Provenance (moved out of the docstring, TK123 item 14): split out of the single-file module
 # by TK120 (2026-10-06).
 from dataclasses import dataclass
+from functools import lru_cache
 
 
 # ---- leaves ----
@@ -137,25 +138,33 @@ def declared_relations(ast: SchemaAST,
                              restrictions)
 
 
+# Remembered because a refused write is common in tests and difflib is slow (TK-331). The
+# candidates are part of the key, so one schema never gets another's suggestion.
+@lru_cache(maxsize=1024)
+def _closest(word: str, names: tuple[str, ...]) -> str | None:
+    import difflib
+    near = difflib.get_close_matches(word, names, n=1)
+    return near[0] if near else None
+
+
 def no_restriction_reason(declared: 'DeclaredRelations | None', object_type: str,
                           relation: str) -> str:
     """Why no declared type restriction admits a tuple on ``object_type#relation``:
     an undeclared type, an undeclared relation (with a did-you-mean), a relation that is
     computed only, or a subject outside the declared restrictions. One wording for both
     backends, so their refusals stay identical."""
-    import difflib
     if declared is None:
         return ''
     if object_type not in declared.types:
-        near = difflib.get_close_matches(object_type, sorted(declared.types), n=1)
-        hint = f"; did you mean {near[0]!r}?" if near else ''
+        near = _closest(object_type, tuple(sorted(declared.types)))
+        hint = f"; did you mean {near!r}?" if near else ''
         return f": type {object_type!r} is not declared in the schema{hint}"
     rels = declared.relations.get(object_type, ())
     if relation not in rels:
         if not rels:
             return f": type {object_type!r} declares no relations"
-        near = difflib.get_close_matches(relation, rels, n=1)
-        hint = f"did you mean {near[0]!r}?" if near else f"it declares {', '.join(rels)}"
+        near = _closest(relation, tuple(rels))
+        hint = f"did you mean {near!r}?" if near else f"it declares {', '.join(rels)}"
         return f": type {object_type!r} declares no relation {relation!r}; {hint}"
     allowed = declared.restrictions.get((object_type, relation), ())
     if not allowed:
