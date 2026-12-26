@@ -1,0 +1,35 @@
+---
+type: Task
+id: TK-357
+title: Cascade that failed part way and is run again commits a stale ALLOW (lower-layer API)
+brief: 'Blocks TK-344: in every published 0.1.x; a caller must roll back'
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-26a
+created: 2026-12-26
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+A `DeltaProcessor.run_cascade` that fails part way with an ordinary exception (the fan-out cap, for example), is caught, run again and committed, leaves a stale ALLOW. A public, documented route of the lower layer; `Store` is not affected.
+
+Found 2026-12-26 by the checker of the TK-349 debts (random harness, seed 90002), adjudicated by a second agent (RUN, SQLite): also in aa487bf, 706bcea and the published 0.1.0 and 0.1.3.
+
+## What
+- Cause: a change to a residue only writes no outbox row. Its dependents are known only from `DeltaProcessor._bumped`, which `_fan_out_bumped` empties before they are reconciled. An exception there loses them; the second cascade finds the lower key unchanged and never schedules them.
+- `advance_index` called again without a rollback does it too, when the failing log row is an add.
+- `userdocs/how-to/backends-direct.md`, `userdocs/reference/exceptions.md` and the `CascadeNotRun` message tell the caller to run the cascade again; `_interrupt.py` says roll back.
+
+## Decision (agent's call, PROVISIONAL)
+- Refuse, do not repair: a cascade that raised marks the session, and commits and further writes raise `InterruptedWrite` until the rollback (a savepoint rollback counts). Restoring `_bumped` was rejected: it misses a new processor, a new process and parked recursive groups.
+- `InterruptedWrite` is reused, with wider wording: no new public name.
+- The direct entry points `reconcile`, `reconcile_subjects` and `backfill` get the same mark if they can lose dependents the same way.
+
+## Traps
+- A legal refusal inside `Store` must stay retryable: it rolls back itself.
+
+## Read first
+- docs/tk347-interrupted-write-2026-12-23.md; `src/zanzibar/_interrupt.py`
+
+## Log

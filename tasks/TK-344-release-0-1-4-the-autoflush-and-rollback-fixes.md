@@ -8,7 +8,7 @@ deps: []
 source: session 2026-12-23a
 created: 2026-12-23
 moved: 2026-12-23a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Prepare and publish 0.1.4, so users get the fixes for wrong ALLOWs in 0.1.1 to 0.1.3 (TK-342, TK-341).
@@ -34,3 +34,7 @@ Owner, 2026-12-23 (verbatim): "okay sure", to making this the current task and p
 - 2026-12-23a (claude-code/cloud): Independent PASS for release at bfe502e (notes and code). One more disclosed SQLite case added to the notes on the verifier advice (text only, TK-348). Fast-checked: the 17 test modules that read CHANGELOG or userdocs, 978 passed. This commit is the release candidate: gate and dry run, then master and the tag under ASK-19.
 - 2026-12-23a (claude-code/cloud): Owner, 2026-12-24, verbatim: "Okay then I think you don't need the note in Claude md to use my GitHub token and I'll handle it from my laptop later. Meanwhile everything we build will just ride along on 0.1.4 for free, let's just keep going". So 0.1.4 is NOT tagged on a44417f: it waits for the roaring work and goes on a later commit, to be gated, fuzzed, dry-run and independently checked again. A cloud session cannot push tags (its proxy answers 403 to git push and to the API), so the owner pushes the tag from the laptop. The local tag v0.1.4 on a44417f was never on GitHub and is deleted. Next: finish docs/roaring-build-plan-2026-12-23.md, then redo the release checks.
 - 2026-12-23a (claude-code/cloud): State 2026-12-26: 0.1.4 takes everything built since a44417f, so it will be tagged on a later commit. Not started: the fresh dry run and the independent release check on the final commit. Then ask the owner to move master, and give new tag commands (the owner pushes the tag from a laptop; a cloud session gets 403).
+- 2026-12-26a (claude-code/cloud): 54783f5: TK-344: prepared, progress recorded
+- 2026-12-26a (claude-code/cloud): 3959de6: TK-344: independent check recorded, note to be corrected
+- 2026-12-26a (claude-code/cloud): 02489e0: TK-344: re-read the map row for rebuild_index, regenerate its pin
+- 2026-12-26a (claude-code/cloud): Held by TK-357: a cascade that failed part way, run again and committed, leaves a stale ALLOW through the lower-layer API. In every published 0.1.x, so its fix goes into 0.1.4.

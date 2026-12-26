@@ -9,7 +9,7 @@ deps: [TK-332]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-13a
-updated: 2026-12-23a
+updated: 2026-12-26a
 ---
 
 Bitmap engine: benchmark the built engine at tenant scale against DEC-42 and both existing backends
@@ -30,3 +30,5 @@ Owner (DEC-43 amendment 2026-12-13): "building and benchmarking that should be o
 - 2026-12-23a (claude-code/cloud): Benchmark tool built on branch wt/bench (87633e8 code and tests, 9fab993 doc and smoke evidence): latency, throughput, client and server CPU, memory and disk for checks, lookups, inserts and deletes on all three engines, both sites, both databases. Independent recheck: PASS after a first FAIL (7 findings, all fixed). Three minor findings are being fixed on the same branch (order of the checks in the throughput mix, about 10 percent bias; silent cut of repeats; WAL disk unwatched for an ordinary user). Only smoke sizes were run, on a busy machine: NO result yet. Next action: merge the tool, then the full-size cells on an idle machine once the engines are ready.
 - 2026-12-23a (claude-code/cloud): The postgres job of gate run on 63167e6 was red: 4 tests of tests/test_tk334_full_scale.py need to see the server processes, and on GitHub the server is in a container. Fixed in 2a9ab72 (tests/server_elsewhere.py: the refusal is asserted, then only the CPU reader and the data directory are stood in for; no skip). Checked by the author in another PID namespace: 4 failed before, 43 passed after. The gate run on the merge decides.
 - 2026-12-23a (claude-code/cloud): Next action: run benchmarks/full_scale.py on an idle machine once blocks and the compressed tables are in: three engines, Jira and Confluence at full size, SQLite and PostgreSQL. The set engine lookups (5 to 9 minutes at full size) have to be repaired first.
+- 2026-12-26a (claude-code/cloud): 5847319: TK-334: a full-scale benchmark that compares all three engines alike
+- 2026-12-26a (claude-code/cloud): 0b9943f: TK-334: the full-scale benchmark says which checks were asked, that repeats were cut, and stops when it cannot watch the WAL's disk
