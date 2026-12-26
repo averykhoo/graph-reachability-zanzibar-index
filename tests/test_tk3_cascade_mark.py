@@ -640,6 +640,8 @@ def test_waiver_needs_a_reason(g, reason):
 _WAIVER_SITES = {
     'tests/test_reg_tk91_live_keys_repair.py',   # builds a grant that outlived its leaf
     'tests/test_tk3_cascade_mark.py',            # this file: the waiver's own pins
+    'tests/test_tk357_cut_cascade.py',           # commits a revocation with no cascade, to
+                                                 # reconcile when nothing is owed
 }
 
 

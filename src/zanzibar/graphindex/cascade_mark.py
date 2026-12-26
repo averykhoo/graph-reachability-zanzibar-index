@@ -36,8 +36,9 @@ watermark that is too high (so it skips rows) clears the mark, as does a cascade
 through any processor on the same session and store id. It never reads the outbox. It
 cannot see writes made through a bare ``ReachabilityIndex`` (which is schema-blind), a
 ``Session`` shared across threads (against the one-Session-per-thread rule, the threads
-then share one mark), or a commit issued on the raw ``Connection`` rather than the
-``Session``.
+then share one mark), or a commit or a savepoint issued on the raw ``Connection`` rather
+than the ``Session`` (a cascade inside ``session.connection().begin_nested()`` that is rolled
+back does not re-arm the debt).
 """
 from __future__ import annotations
 

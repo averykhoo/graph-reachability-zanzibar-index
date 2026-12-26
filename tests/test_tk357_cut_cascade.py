@@ -50,6 +50,16 @@ The overlay's count and the savepoint inside an open call (56 tests):
   F1  ``core.py`` does not call ``refuse_open`` -> ``1 failed``: ``DID NOT RAISE
       InterruptedWrite``.
 
+Six more routes (a second check of TK-357), each mutant run on this tree, ``1 failed`` each:
+
+  N2  a later bump of a key replaces the first -> ``assert [True, False] == [False, False]``.
+  N3  kept rechecks merged only into an empty processor -> ``assert (not False and not True)``.
+  N5  only named scopes kept -> ``assert {'lower': Tru...se, 'z': True} == {'lower': Tru...e,
+      'z': False}``.
+  N7  ``keep_bumps`` installs no listeners -> ``assert 'zanzibar_bumped_by_hand' not in {...}``.
+  N11 refused only outside a savepoint -> ``DID NOT RAISE InterruptedWrite``.
+  N14 a size refusal refuses only a boolean schema -> the same line.
+
 The line numbers count the distinct lines the cut call reaches, and move with the file cut.
 """
 import ast
@@ -70,7 +80,7 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
                       InterruptedWrite, PathCountExceeded)
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay
-from zanzibar.graphindex.cascade_mark import BUMPED_KEY, kept_bumps
+from zanzibar.graphindex.cascade_mark import BUMPED_KEY, _cascade_check_waived, kept_bumps
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -910,6 +920,91 @@ def test_sabotage_without_the_refusal_half_a_tuple_is_stored(world, monkeypatch)
     world.pr.run_cascade(wm)
     world.s.commit()
     assert world.answers() == HALF                              # an editor, and still ``can``
+
+
+# --------------------------------------------------------------------------- #
+# more routes: several subjects, keys and processors, savepoints, a schema with no boolean
+# --------------------------------------------------------------------------- #
+
+BOB = 'user:bob'
+
+
+def _ask(world, user, relation, name='1'):
+    with Session(world.engine) as s:
+        wx = WildcardIndex(ReachabilityIndex(s, store_id=world.store_id), world.rules.schema_info)
+        return wx.check('...', 'user', user.split(':')[1], relation, 'doc', name)
+
+
+def test_the_rechecks_of_two_subjects_of_one_key_are_both_kept(world):
+    world.open(tuples=[*BASE, (BOB, 'direct', DOC), (BOB, 'exempt', DOC)])
+    wm = outbox_watermark(world.s, world.store_id)
+    for user in (ALICE, BOB):
+        world.apply('remove', (user, 'exempt', DOC))
+        world.pr.reconcile_subject(*LOWER, ('...', 'user', user.split(':')[1]))
+    _other(world).run_cascade(wm)
+    world.s.commit()
+    assert [_ask(world, user, 'z') for user in (ALICE, BOB)] == [False, False]
+
+
+def test_kept_rechecks_reach_a_processor_that_has_its_own(world):
+    world.open(tuples=[*BASE, ('user:*', 'lower', 'doc:2'), (BOB, 'direct', 'doc:2'),
+                       (BOB, 'exempt', 'doc:2')])
+    wm = outbox_watermark(world.s, world.store_id)
+    world.apply('remove', EXEMPT)
+    world.apply('remove', (BOB, 'exempt', 'doc:2'))
+    world.pr.reconcile(*LOWER)
+    _other(world).reconcile('doc', 'lower', '2')
+    world.pr.run_cascade(wm)
+    world.s.commit()
+    assert not _ask(world, ALICE, 'z') and not _ask(world, BOB, 'z', '2')
+
+
+def test_a_recheck_for_everyone_is_kept(world):
+    base = [(ALICE, 'direct', DOC)]
+    world.open(tuples=base)
+    wm = outbox_watermark(world.s, world.store_id)
+    world.apply('add', ('user:*', 'lower', DOC))                    # the stars change
+    world.pr.reconcile(*LOWER)
+    _other(world).run_cascade(wm)
+    world.s.commit()
+    assert world.answers() == _oracle(DSL, [*base, ('user:*', 'lower', DOC)])
+
+
+def test_rechecks_kept_with_nothing_owed_end_with_the_transaction(world):
+    world.open()
+    with _cascade_check_waived(world.wx, reason='no cascade may be owed here'):
+        world.apply('remove', EXEMPT)
+    world.s.commit()
+    world.s = world.session()
+    world.fresh()
+    world.pr.reconcile(*LOWER)
+    assert kept_bumps(world.s, world.store_id)
+    world.s.rollback()
+    assert BUMPED_KEY not in world.s.info
+
+
+def test_a_refusal_inside_a_savepoint_that_is_released_stands(world):
+    world.open()
+    wm = _revoke(world, cap=2)
+    sp = world.s.begin_nested()
+    with pytest.raises(ClosureFanoutExceeded):
+        world.pr.run_cascade(wm)
+    sp.commit()
+    _raise_cap(world)
+    with pytest.raises(InterruptedWrite):
+        world.pr.run_cascade(wm)
+        world.s.commit()
+
+
+def test_a_tuple_of_two_edges_refused_on_a_union_schema(world):
+    dsl = FANNED.replace('    define can: [user] but not viewer\n', '')
+    held = [(f'{DOC}#viewer', 'member', f'group:{g}') for g in 'abc']
+    world.open(dsl, held, ('editor', 'viewer'))
+    world.wx.idx.max_closure_fanout = 2
+    with pytest.raises(ClosureFanoutExceeded):
+        world.apply('add', (ALICE, 'editor', DOC))
+    with pytest.raises(InterruptedWrite):
+        world.s.commit()
 
 
 # --------------------------------------------------------------------------- #
