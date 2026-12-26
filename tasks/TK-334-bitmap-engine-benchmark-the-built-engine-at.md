@@ -5,7 +5,7 @@ title: 'Full-scale test: all three engines working and benchmarked on full Jira 
 brief: 'Per action: time and peak memory of check, lookup, reverse lookup, add, remove; run on an idle machine'
 pri: NOW
 state: open
-deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357]
+deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-26a
@@ -24,15 +24,15 @@ Owner (DEC-43 amendment 2026-12-13): "building and benchmarking that should be o
 
 ## Goal
 
-The set engine, the roaring engine and the graph index each hold ALL of the synthetic Jira site (1,000,000 issues) and ALL of the Confluence site (600,800 pages), on SQLite and on PostgreSQL, give the same answers, and are measured by one tool on one idle machine.
+The set engine, the roaring engine and the graph index each hold ALL of the synthetic Jira site (1,000,000 issues) and ALL of the Confluence site (600,800 pages), and ALL of a realistic Jira tenant built from teams (240,397 issues), on SQLite and on PostgreSQL, give the same answers, and are measured by one tool on one idle machine.
 
 Done when:
-1. All 12 combinations (3 engines, 2 sites, 2 databases) build and run at full size. None is recorded as "not built".
+1. All 18 combinations (3 engines, 3 sites, 2 databases) build and run at full size inside 4 cores, 15 GB of RAM and about 53 GB of disk, the cloud machine. None is recorded as "not built".
 2. Every answer asked is the same on the three engines, and samples agree with `tests/oracle.py`. A wrong answer voids the figure.
 3. One table per site and database gives, for each engine: check, what can X see, who can see Y, add one tuple, remove one tuple, each with its time and its own peak memory. Beside it: CPU, throughput, disk, build time and open time.
-4. Each figure is compared with its bar where the owner gave one: a lookup under 0.5 s (DEC-42). No bar is set yet for check, who can see Y, add, remove, or memory.
+4. A lookup is compared with the target of 0.5 s (DEC-42). Missing it does not hold the task open: after a fair attempt the measured figure stands (owner, 2026-12-26). The other actions have no bar but the machine.
 
-Not in the goal: tuning past what makes full size work, the release (TK-344), a wider Lean proof, the team-scoped Jira tenant (TK-325).
+Not in the goal: tuning past what makes full size work, the release (TK-344), a wider Lean proof.
 
 ## Depends on
 
@@ -42,8 +42,9 @@ Not in the goal: tuning past what makes full size work, the release (TK-344), a 
 | TK-349 | the glue between sub-graphs: one write worked out in memory, in whole blocks | in-memory write merged; blocks built, being checked; more tuning is optional for this row |
 | TK-350 | the graph index small enough: compressed tables with their reads and the builder, then writes, then the rebuild from tuples run for real | checked prototype only; NOTHING in src; the largest piece |
 | TK-356 | a check or lookup whose subject is a group: no recursion limit, no exponential time, not one check per object | not started |
-| TK-358 | set engine: "what can X see" in under 0.5 s instead of 5 to 9 minutes | not started |
+| TK-358 | set engine: "what can X see" much faster than 5 to 9 minutes; target 0.5 s, one fair attempt | not started |
 | TK-332 | the roaring engine | built and merged; what it still owes before a full-size run is being listed |
+| TK-325 | the realistic Jira site of teams | generator and checks merged; not in `benchmarks/full_scale.py` yet |
 | (this row) | peak memory per action, and a line for one tuple added and removed, in `benchmarks/full_scale.py` | being built |
 | (this row) | the run itself, on an idle machine | last |
 
@@ -61,3 +62,4 @@ Order: TK-357, TK-349, then TK-350 (storage and reads before writes). TK-356 (se
 - 2026-12-26a (claude-code/cloud): 0b9943f: TK-334: the full-scale benchmark says which checks were asked, that repeats were cut, and stops when it cannot watch the WAL's disk
 - 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "Btw aside from what can this person see I also want the numbers for who can see this page/task / And time to add and remove a tuple, and max mem needed for each action (check lookup reverse lookup add remove) / Is there a task for getting all this working and benchmarked? Add this to that". SCOPE from it: this row is the umbrella for the three engines working and measured at full size. REQUIRED in the final table, per engine, site and database: check, what can X see, who can see Y, add one tuple, remove one tuple; each with its time AND its own peak memory. State of benchmarks/full_scale.py (READ 2026-12-26): it times check, what can X see, who can see Y, and inserts and deletes by kind (one new issue is several tuples; one person joining a small group is one tuple). MISSING: peak memory per action (today one peak for all reads together and one for all writes), and a line that says add one tuple / remove one tuple. Being built.
 - 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I guess 334 is some kind of epic that lists a bunch of other tasks they need to be done? Make it explicitly list all the things it depends on , and put 334 at now / And lmk what the goal of 334 is so I can check we are pointed at the right thing and it is broken down enough to ultracode" (two contractions written out). Done: NOW (TK-344 to NEXT), sections Goal and Depends on. The goal wording is the agent reading, PROVISIONAL until the owner has checked it.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I'm not sure what realistic limits are for something like this but I guess it should be able to run in this cloud env or on my laptop? [...] Set engine lookups from 5 mins to 0.5s might be a little too ambitious so give it a fair shot but if we can't then we can't and we'll take whatever numbers come out of it. / Okay to add the realistic jira or confluence, but isn't this dataset a real one?" READING (agent, PROVISIONAL): the limit is the machine, 4 cores, 15 GB RAM and about 53 GB of free disk (cloud, RUN 2026-12-26). Every cell has to finish inside it. 0.5 s per lookup stays the target, not a condition of done. Third site added: the team-shaped Jira tenant (TK-325: 240,397 issues, 1,000 people). Realistic Confluence is the share of restricted pages, 5% beside 50%, already planned. All sites are generated (benchmarks/atlassian_scale_gen.py), none is an export. benchmarks/full_scale.py knows no team site yet: owed.

@@ -24,3 +24,5 @@ To do: work over in-memory bitmaps instead (plan row 6 of docs/tk350-full-size-p
 - docs/tk350-full-size-plan-2026-12-25.md (row 6); docs/tk332-bitmap-engine-design-2026-12-12.md (F4); src/zanzibar/setengine/engine.py
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "Set engine lookups from 5 mins to 0.5s might be a little too ambitious so give it a fair shot but if we can't then we can't and we'll take whatever numbers come out of it." So: 0.5 s is the target; one honest attempt, then the measured figure stands and TK-334 goes on.
