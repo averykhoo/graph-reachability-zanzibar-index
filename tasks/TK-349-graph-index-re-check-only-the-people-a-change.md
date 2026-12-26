@@ -71,3 +71,4 @@ Reopens lead A10 (TK-26, closed only for lack of a measurement). The measurement
 - 2026-12-26a (claude-code/cloud): f6187c8: TK-349: a store that loses a group larger than memory, and the final figures (WIP, records phase running)
 - 2026-12-26a (claude-code/cloud): 24906fd: TK-349: one evidence script was committed under two names
 - 2026-12-26a (claude-code/cloud): bfd7f6b: TK-349: merge the write kept in memory with the one-read lookups and the streaming builder
+- 2026-12-26a (claude-code/cloud): Small debts closed and merged: tests/test_tk349_cut_after_send.py (35 cases) for a half-sent edge, and the cause of the cartesian-product warning (core.py::reached_names). The older checker mutant of seed 25627 was TWO edits (waiting without partial, and the guard of write_call); it reproduces on 5ab4c1a and the new tests catch it. Independent check: PASS. PAIRS_IN_MEMORY tuning moved to the blocks step (branch wt/blocks, building).

@@ -37,3 +37,4 @@ Owner, 2026-12-23 (verbatim): "okay sure", to making this the current task and p
 - 2026-12-26a (claude-code/cloud): 54783f5: TK-344: prepared, progress recorded
 - 2026-12-26a (claude-code/cloud): 3959de6: TK-344: independent check recorded, note to be corrected
 - 2026-12-26a (claude-code/cloud): 02489e0: TK-344: re-read the map row for rebuild_index, regenerate its pin
+- 2026-12-26a (claude-code/cloud): Held by TK-357: a cascade that failed part way, run again and committed, leaves a stale ALLOW through the lower-layer API. In every published 0.1.x, so its fix goes into 0.1.4.
