@@ -470,6 +470,11 @@ _MATRIX = [
     # below (`gate-lake.lock (phase pg)` acquired beside the tile, refused beside lean).
     ("tests", "tests-tile:2/4", "pg", True),
     ("lake", "lean", "pg", False),
+    # A pg tile and the merge of their files share it too (TK-343).
+    ("tests", "tests-tile:2/4", "pg-tile:1/4", True),
+    ("lake", "lean", "pg-tile:1/4", False),
+    ("tests", "tests-tile:2/4", "pg-merge:4", True),
+    ("lake", "lean", "pg-merge:4", False),
     # `all` takes every class (TK-319 verifier A1, 2026-12-11): it must be refused by each.
     ("lake", "lean", "all", True),
     ("records", "records", "all", True),

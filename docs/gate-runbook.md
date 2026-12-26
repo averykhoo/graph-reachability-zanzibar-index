@@ -34,7 +34,8 @@ cold Lean build.
 > write-back or a doc freeze after a green gate costs `records` alone. `gate_status.py`'s
 > COVERED needs `lean`, `records` and both tile sets.
 > **Locks are per class** (`formal/verify.sh`, `GATE_LOCK_CLASSES`): `lake` (lean and every
-> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles and `pg`), `records`. So
+> conf phase: lean rebuilds zcli, conf spawns it), `tests` (the tests tiles, `pg`, `pg-tile` and
+> `pg-merge`), `records`. So
 > ONE tests tile may run beside `lean` or a conf tile, in its own command; same-class phases
 > still refuse each other. The rule below about CPU contention still holds for measurements.
 > Why, the census, the sabotage and the measured saving:
@@ -166,13 +167,16 @@ shrinks what had to pass.
 
 ### 1b. The PostgreSQL leg: `verify.sh pg` (CI on every push; optional locally)
 
-**In CI (TK-343, 2026-12-23).** `gate.yml`'s `postgres` job runs `verify.sh pg` against a
-`postgres:16` service container on every push, so nothing has to be run by hand. Locally:
+**In CI (TK-343).** On every push `gate.yml`'s `postgres-tile` jobs each run
+`verify.sh pg-tile:I/K` against a `postgres:16` service container of their own, and the
+`postgres` job runs `verify.sh pg-merge:K` over their evidence. Test failures are in the tile
+jobs' logs; `postgres` is the verdict, and it runs (red) even when a tile did not pass. Nothing
+has to be run by hand. Locally, `pg` runs the whole set in one process:
 
 ```bash
 bash scripts/pg_local.sh start                 # prints ZANZIBAR_PG_DSN=...
 export ZANZIBAR_TEST_DSN=postgresql+psycopg2://postgres@127.0.0.1:55432/zanzibar_test
-bash formal/verify.sh pg; echo "EXIT=$?"       # ~1.5 min; WIPES that database
+bash formal/verify.sh pg; echo "EXIT=$?"       # ~55 min; WIPES that database
 unset ZANZIBAR_TEST_DSN; bash scripts/pg_local.sh stop    # or `destroy` to remove the cluster
 ```
 
@@ -185,9 +189,16 @@ unset ZANZIBAR_TEST_DSN; bash scripts/pg_local.sh stop    # or `destroy` to remo
   **a run that did not use the server**: the same modules pass on SQLite, so the phase counts the
   tests that held a PostgreSQL connection and wants at least one per module and
   `MIN_PG_ON_SERVER` in all.
-* **One database, one run.** Each test drops every table, so the modules run one after another
-  in one process, and `pg` shares the tests tiles' lock. The lock is per checkout: two checkouts
-  must not share a DSN.
+* **One database, one run.** Each test drops every table, so one process runs its tests one after
+  another, and the `pg*` phases share the tests tiles' lock. The lock is per checkout: two
+  checkouts must not share a DSN.
+* **Tiles.** `pg-tile:I/K` runs every K-th collected test (the tests tiles' partition) and, only
+  when green, writes `.gate-runs/pg-tile-IofK.json`. A tile sees part of a module, whose tests
+  there may all be rightly serverless, so it only refuses a wholesale SQLite fallback (half the
+  floor's share). `pg-merge:K` needs no server and makes the whole-leg check on the sum: each
+  tile 1..K once, of this commit and tree; a partition of at least `MIN_PG_ALL` tests; every
+  module on the server; `MIN_PG_ON_SERVER`; the skip budget over all tiles. When the slowest tile
+  nears 20 minutes, raise K in `gate.yml` (matrix and both phase names; a test holds them equal).
 * **It is optional in `gate_status.py`.** COVERED does not need it; the line under the verdict
   says whether it ran on this tree. The DSN also changes the tests tiles (they collect
   `test_postgres_ha.py` and use the server), so unset it afterwards.
@@ -336,7 +347,7 @@ so **adding** theorems/tests never fails the gate (the one `-le` is called out):
 | `MIN_TESTS_ALL` | tests collected from `tests/` |
 | `MAX_TESTS_XFAILED` | (**`-le`**) declared xfail budget for `tests/` only — see below |
 | `MAX_TESTS_SKIPPED_ON_RDBMS` | (**`-le`**) dialect-only skips, and ONLY when `ZANZIBAR_TEST_DSN` is set; the default SQLite gate keeps a hard zero |
-| `MIN_PG_ALL` / `MIN_PG_ON_SERVER` | the `pg` phase: tests its modules collect with a DSN, and tests that held a PostgreSQL connection. Raised by hand |
+| `MIN_PG_ALL` / `MIN_PG_ON_SERVER` | the `pg` and `pg-merge` phases: tests the modules collect with a DSN, and tests that held a PostgreSQL connection. Raised by hand |
 | `MIN_SCANNED_LEAN_FILES` | project `.lean` files the hole scan must cover |
 | `MIN_FIXTURES` (`tests/test_compile_snapshot.py`) | `.fga` fixtures the byte-identity snapshot gate runs on |
 | `MIN_PY_ANCHORS` / `MIN_LEAN_ANCHORS` | `CORRESPONDENCE.md` anchors found (in `anchor_check.py`) |

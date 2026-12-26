@@ -7,6 +7,8 @@
 #   bash formal/verify.sh conf-tile:1/5   # step 5, tile 1 of 5 of the conformance dir
 #   bash formal/verify.sh tests-tile:1/4  # step 5, tile 1 of 4 of tests/
 #   bash formal/verify.sh pg              # the server-backed tests, on ZANZIBAR_TEST_DSN (TK-343)
+#   bash formal/verify.sh pg-tile:1/4     # tile 1 of 4 of them, on a database of its own (CI)
+#   bash formal/verify.sh pg-merge:4      # the whole-leg check over the 4 tiles' evidence (no DSN)
 #   bash formal/verify.sh conf-heavy      # step 5, the one heavy file      (legacy split)
 #   bash formal/verify.sh conf-rest       # step 5, the dir minus that file (legacy split)
 #
@@ -97,7 +99,7 @@
 
 set -uo pipefail
 
-USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|conf-heavy|conf-rest]
+USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|pg-tile:I/K|pg-merge:K|conf-heavy|conf-rest]
        records         the record readers (TK-319): doc_counts --check (4e), handoff_lint
                        (4f), the reader tests gate_status.py --records-readers names, and
                        context-engine lint where the engine env exists. ~1-2 min; keyed on
@@ -112,20 +114,29 @@ USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|conf-h
                        tile collected anything (ZT gate audit C1/M9).
        pg              the tests/ modules that run against a server (scripts/pg_leg.py
                        derives them), on the PostgreSQL database ZANZIBAR_TEST_DSN names,
-                       which they WIPE. Fails without a DSN. Not part of 'all'; ~2 min."
+                       which they WIPE. Fails without a DSN. Not part of 'all'; ~55 min.
+       pg-tile:I/K     1 <= I <= K; the K tiles partition what 'pg' runs. Each needs a database
+                       of its own, and writes .gate-runs/pg-tile-IofK.json on success.
+       pg-merge:K      reads those K files and makes the whole-leg check of 'pg': every module
+                       used the server, the floor, the skip budget, no tile missing or stale."
 
 PHASE="${1:-all}"
-TILE_I=""; TILE_K=""; SUITE_KIND="conf"
+TILE_I=""; TILE_K=""; SUITE_KIND="conf"; PG_K=""
 case "$PHASE" in
   all|lean|records|pg|conf-heavy|conf-rest) ;;
-  conf-tile:*/*|tests-tile:*/*)
-    case "$PHASE" in tests-tile:*) SUITE_KIND="tests" ;; esac
+  conf-tile:*/*|tests-tile:*/*|pg-tile:*/*)
+    case "$PHASE" in tests-tile:*) SUITE_KIND="tests" ;; pg-tile:*) SUITE_KIND="pg" ;; esac
     _spec="${PHASE#*-tile:}"
     TILE_I="${_spec%%/*}"; TILE_K="${_spec##*/}"
     case "$TILE_I" in ''|*[!0-9]*) echo "$USAGE"; exit 2;; esac
     case "$TILE_K" in ''|*[!0-9]*) echo "$USAGE"; exit 2;; esac
     { [ "$TILE_K" -ge 1 ] && [ "$TILE_I" -ge 1 ] && [ "$TILE_I" -le "$TILE_K" ]; } \
       || { echo "$USAGE"; exit 2; }
+    ;;
+  pg-merge:*)
+    PG_K="${PHASE#pg-merge:}"
+    case "$PG_K" in ''|*[!0-9]*) echo "$USAGE"; exit 2;; esac
+    [ "$PG_K" -ge 1 ] || { echo "$USAGE"; exit 2; }
     ;;
   *) echo "$USAGE"; exit 2 ;;
 esac
@@ -272,7 +283,7 @@ fi
 # with `-p no:cacheprovider`, so the gate writes no cache at all), the run log and tile
 # argument files (named per phase).
 case "$PHASE" in
-  tests-tile:*|pg) GATE_LOCK_CLASSES="tests" ;;
+  tests-tile:*|pg|pg-tile:*|pg-merge:*) GATE_LOCK_CLASSES="tests" ;;
   records)      GATE_LOCK_CLASSES="records" ;;
   all)          GATE_LOCK_CLASSES="lake tests records" ;;
   *)            GATE_LOCK_CLASSES="lake" ;;    # lean, conf-tile:*, conf-heavy, conf-rest
@@ -766,7 +777,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=7111
+MIN_TESTS_ALL=7140
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -1454,16 +1465,17 @@ run_records() {
 # ---------------------------------------------------------------------------- #
 # The PostgreSQL phase (TK-343, 2026-12-23): the tests/ modules whose mechanisms (FOR UPDATE,
 # READ COMMITTED, out-of-order log ids) SQLite cannot exercise, on a real server. The module
-# list is DERIVED by scripts/pg_leg.py. One pytest process runs them one after another,
-# because each test wipes the one database. CI runs it as gate.yml's `postgres` job.
+# list is DERIVED by scripts/pg_leg.py. One pytest process runs its tests one after another,
+# because each test wipes the one database. CI runs it in tiles, one server each, and
+# gate.yml's `postgres` job merges them.
 # ---------------------------------------------------------------------------- #
-run_pg() {
-  local MODS_OUT MODS=() PG_N PG_VERSION PG_PROOF
-  local EVIDENCE="$GATE_RUNS_DIR/pg-evidence.json"
+# The server, the module list and the floor on what they collect. Sets MODS, PG_NODES, PG_N.
+pg_prepare() {
+  local MODS_OUT PG_VERSION COL_OUT
   [ -n "${ZANZIBAR_TEST_DSN:-}" ] \
     || { echo "FAIL: the pg phase needs ZANZIBAR_TEST_DSN: a PostgreSQL database it may WIPE."; \
-         echo "      bash scripts/pg_local.sh start   prints one, or read the 'postgres' job of"; \
-         echo "      the branch's GitHub gate, which runs this phase on every push."; \
+         echo "      bash scripts/pg_local.sh start   prints one, or read the 'postgres-tile' jobs of"; \
+         echo "      the branch's GitHub gate, which run these tests on every push."; \
          gate_fact "pg=no-dsn"; exit 1; }
   export ZANZIBAR_PG_REQUIRED=1     # tests/dbengine.py: a lost DSN is an error, not SQLite
   PG_VERSION=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --probe 2>&1 ) \
@@ -1473,7 +1485,10 @@ run_pg() {
   MODS_OUT=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --modules 2>&1 ) \
     || { echo "$MODS_OUT"; echo "FAIL: cannot derive the server-backed modules"; exit 1; }
   mapfile -t MODS < <(printf '%s\n' "$MODS_OUT" | tr -d '\r')
-  PG_N=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "${MODS[@]}" -q --collect-only 2>&1 | grep -cE '^[^[:space:]]+\.py::' || true )
+  COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "${MODS[@]}" -q --collect-only 2>&1 ) \
+    || { printf '%s\n' "$COL_OUT" | tail -20; echo "FAIL: pytest --collect-only failed on the server-backed modules"; exit 1; }
+  PG_NODES=$(printf '%s\n' "$COL_OUT" | tr -d '\r' | grep -E '^[^[:space:]]+\.py::')
+  PG_N=$(printf '%s\n' "$PG_NODES" | grep -c '::' || true)
   echo "--- [pg] ${#MODS[@]} server-backed module(s), $PG_N node id(s) (floor $MIN_PG_ALL) ---"
   printf '  %s\n' "${MODS[@]}"
   gate_fact "pg_modules=${#MODS[@]}"; gate_fact "collected=$PG_N"
@@ -1482,6 +1497,12 @@ run_pg() {
          echo "      If the drop is intended, lower MIN_PG_ALL in formal/verify.sh and say why."; \
          exit 1; }
   mkdir -p "$GATE_RUNS_DIR"
+}
+
+run_pg() {
+  local MODS=() PG_NODES PG_N PG_PROOF
+  local EVIDENCE="$GATE_RUNS_DIR/pg-evidence.json"
+  pg_prepare
   rm -f "$EVIDENCE"                 # an earlier run's proof must never stand in for this one's
   export ZANZIBAR_PG_EVIDENCE="$EVIDENCE"
   SUITE_KIND=pg run_conf "$PG_N" "server-backed modules ($PG_N node ids)" -p scripts.pg_leg "${MODS[@]}"
@@ -1490,6 +1511,47 @@ run_pg() {
     || { echo "$PG_PROOF"; echo "FAIL: the pg tests passed, but not on the server"; exit 1; }
   gate_fact "pg_on_server=${PG_PROOF%% *}"
   echo "=== pg phase PASSED ($PG_PROOF; floor $MIN_PG_ON_SERVER) ==="
+}
+
+# Tile I of K of the pg tests (TK-343). A tile sees only part of a module, so it cannot make the
+# whole-leg check: it writes what it saw to pg-tile-IofK.json for `pg-merge:K`, only when green.
+run_pg_tile() {
+  local i="$1" k="$2" MODS=() PG_NODES PG_N PG_PROOF COMMIT NEED
+  local NODES=() tilen ARGREL
+  local STEM="$GATE_RUNS_DIR/pg-tile-${i}of${k}"
+  rm -f "$STEM.json" "$STEM.evidence" "$STEM.collected"
+  pg_prepare
+  COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD) || { echo "FAIL: cannot read HEAD"; exit 1; }
+  select_tile "$i" "$k" "$PG_NODES" "$PG_N" "the server-backed modules"
+  printf '%s\n' "$PG_NODES" > "$STEM.collected"
+  export ZANZIBAR_PG_EVIDENCE="$STEM.evidence"
+  SUITE_KIND=pg run_conf "$tilen" "pg-tile:$i/$k ($tilen of $PG_N node ids)" -p scripts.pg_leg "@$ARGREL"
+  # An early red for a tile that fell back to SQLite wholesale: half the floor's share of the
+  # tile. The floor itself, and the per-module rule, are pg-merge's.
+  NEED=$(( tilen * MIN_PG_ON_SERVER / MIN_PG_ALL / 2 ))
+  [ "$NEED" -ge 1 ] || NEED=1
+  PG_PROOF=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --write-tile "$STEM.json" \
+                --tile "$i" --tiles "$k" --commit "$COMMIT" --tree "$GATE_TREE" \
+                --collected "$STEM.collected" --selected "$REPO_ROOT/$ARGREL" \
+                --evidence "$STEM.evidence" --min-tests "$NEED" \
+                --skipped "$RUN_SKIPPED" --xfailed "$RUN_XFAILED" 2>&1 ) \
+    || { echo "$PG_PROOF"; echo "FAIL: the pg tests passed, but not on the server"; exit 1; }
+  gate_fact "pg_on_server=${PG_PROOF%% *}"
+  echo "=== pg-tile $i/$k PASSED ($PG_PROOF; early floor $NEED; the leg is judged by pg-merge:$k) ==="
+}
+
+# The whole-leg check over the K tiles' files: the same floors and budgets as `pg`, and no tile
+# missing, doubled, or from another commit or tree (TK-343).
+run_pg_merge() {
+  local k="$1" COMMIT PG_PROOF
+  COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD) || { echo "FAIL: cannot read HEAD"; exit 1; }
+  PG_PROOF=$( cd "$REPO_ROOT" && "$PY" "$REPO_ROOT/scripts/pg_leg.py" --merge "$GATE_RUNS_DIR" \
+                --tiles "$k" --commit "$COMMIT" --tree "$GATE_TREE" \
+                --min-all "$MIN_PG_ALL" --min-tests "$MIN_PG_ON_SERVER" \
+                --max-skipped "$MAX_TESTS_SKIPPED_ON_RDBMS" --max-xfailed "$MAX_TESTS_XFAILED" 2>&1 ) \
+    || { echo "$PG_PROOF"; echo "FAIL: the $k pg tiles do not add up to a green pg leg"; exit 1; }
+  gate_fact "pg_on_server=${PG_PROOF%% *}"
+  echo "=== pg-merge:$k PASSED ($PG_PROOF; floor $MIN_PG_ON_SERVER) ==="
 }
 
 # ---------------------------------------------------------------------------- #
@@ -1579,6 +1641,7 @@ run_conf() {
     if [ "$word" = "xfailed" ]; then XFAILED_N="$n"; fi
     if [ "$word" = "skipped" ]; then SKIPPED_N="$n"; fi
   done
+  RUN_XFAILED="$XFAILED_N"; RUN_SKIPPED="$SKIPPED_N"     # for run_pg_tile
   CONF_PASSED=$(printf '%s\n' "$CONF_SUMMARY" | grep -oE '[0-9]+ passed' | grep -oE '^[0-9]+' || true)
   CONF_PASSED=${CONF_PASSED:-0}
   # Suite-prefixed, because `verify.sh all` runs run_conf twice (tests/ then
@@ -1615,6 +1678,38 @@ run_conf() {
   echo "=== ${SUITE_KIND:-conf} phase PASSED ($CONF_SUMMARY; floor $min_passed) ==="
 }
 
+# Picks tile I of K (collection index mod K) out of `nodes`, `total` ids from `what`; sets the
+# caller's NODES, tilen and ARGREL (the pytest argument file).
+select_tile() {
+  local i="$1" k="$2" nodes="$3" total="$4" dir="$5" expected
+  # Partition arithmetic: tile i (1-based) takes collection indices i-1, i-1+k, ...
+  # so its size is floor((total - i) / k) + 1. Assert the awk selection agrees --
+  # a mismatch would mean the tiling is not a partition and coverage has a hole.
+  expected=$(( (total - i) / k + 1 ))
+  mapfile -t NODES < <(printf '%s\n' "$nodes" | awk -v i="$((i - 1))" -v k="$k" '(NR - 1) % k == i')
+  tilen=${#NODES[@]}
+  echo "  tile $i/$k: $tilen node id(s) (partition arithmetic expects $expected)"
+  gate_fact "selected=$tilen"
+  [ "$tilen" = "$expected" ] \
+    || { echo "FAIL: tile $i/$k selected $tilen node(s) but the partition arithmetic says"; \
+         echo "      $expected -- the K tiles would NOT partition $dir (coverage hole)."; \
+         exit 1; }
+  [ "$tilen" -gt 0 ] || { echo "FAIL: tile $i/$k is empty (K larger than the test count?)"; exit 1; }
+  # Every selected node must PASS: the tile's own floor is its exact size.
+  # The tile's node ids go to pytest through an ARGUMENT FILE (`@path`, argparse
+  # fromfile_prefix_chars, honoured by pytest >= 8.2), not argv. 2026-10-03b: with
+  # 1575 tests/ ids each K=4 tile's argv reached ~34k chars and Windows refused to
+  # launch the interpreter ("Argument list too long", the 32767-char CreateProcess
+  # limit) -- the suite had been within ~1k chars of that for a while. The file lives
+  # under the gitignored .gate-runs/ (NOT /tmp: Git Bash's /tmp is not the Windows
+  # interpreter's), one fixed name per phase; concurrent runs are refused by the lock.
+  ARGREL=".gate-runs/tile-args-${SUITE_KIND:-conf}-${i}of${k}.txt"
+  mkdir -p "$REPO_ROOT/.gate-runs"
+  printf '%s\n' "${NODES[@]}" > "$REPO_ROOT/$ARGREL"
+  [ "$(grep -c '::' "$REPO_ROOT/$ARGREL")" = "$tilen" ] \
+    || { echo "FAIL: tile argument file $ARGREL does not hold the $tilen selected ids"; exit 1; }
+}
+
 # Tile I of K over the WHOLE conformance directory (1-based I).
 #
 # Union coverage is structural: the node ids are collected from $CONF_DIR at run time
@@ -1624,7 +1719,7 @@ run_conf() {
 run_conf_tile() {
   local i="$1" k="$2"
   local dir="${3:-$CONF_DIR}" floor="${4:-$MIN_CONF_ALL}"
-  local COL_OUT COL_RC nodes total expected tilen
+  local COL_OUT COL_RC nodes total
   echo "=== [5/5] ${SUITE_KIND:-conf} tile $i/$k of $dir ==="
   COL_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "$dir" -q --collect-only 2>&1 )
   COL_RC=$?
@@ -1644,33 +1739,8 @@ run_conf_tile() {
          echo "      (for conformance, keep MIN_CONF_HEAVY + MIN_CONF_REST == MIN_CONF_ALL)"; \
          echo "      and record why. Adding tests never trips this (the check is -ge)."; \
          exit 1; }
-  # Partition arithmetic: tile i (1-based) takes collection indices i-1, i-1+k, ...
-  # so its size is floor((total - i) / k) + 1. Assert the awk selection agrees --
-  # a mismatch would mean the tiling is not a partition and coverage has a hole.
-  expected=$(( (total - i) / k + 1 ))
-  local NODES=()
-  mapfile -t NODES < <(printf '%s\n' "$nodes" | awk -v i="$((i - 1))" -v k="$k" '(NR - 1) % k == i')
-  tilen=${#NODES[@]}
-  echo "  tile $i/$k: $tilen node id(s) (partition arithmetic expects $expected)"
-  gate_fact "selected=$tilen"
-  [ "$tilen" = "$expected" ] \
-    || { echo "FAIL: tile $i/$k selected $tilen node(s) but the partition arithmetic says"; \
-         echo "      $expected -- the K tiles would NOT partition $dir (coverage hole)."; \
-         exit 1; }
-  [ "$tilen" -gt 0 ] || { echo "FAIL: tile $i/$k is empty (K larger than the test count?)"; exit 1; }
-  # Every selected node must PASS: the tile's own floor is its exact size.
-  # The tile's node ids go to pytest through an ARGUMENT FILE (`@path`, argparse
-  # fromfile_prefix_chars, honoured by pytest >= 8.2), not argv. 2026-10-03b: with
-  # 1575 tests/ ids each K=4 tile's argv reached ~34k chars and Windows refused to
-  # launch the interpreter ("Argument list too long", the 32767-char CreateProcess
-  # limit) -- the suite had been within ~1k chars of that for a while. The file lives
-  # under the gitignored .gate-runs/ (NOT /tmp: Git Bash's /tmp is not the Windows
-  # interpreter's), one fixed name per phase; concurrent runs are refused by the lock.
-  local ARGREL=".gate-runs/tile-args-${SUITE_KIND:-conf}-${i}of${k}.txt"
-  mkdir -p "$REPO_ROOT/.gate-runs"
-  printf '%s\n' "${NODES[@]}" > "$REPO_ROOT/$ARGREL"
-  [ "$(grep -c '::' "$REPO_ROOT/$ARGREL")" = "$tilen" ] \
-    || { echo "FAIL: tile argument file $ARGREL does not hold the $tilen selected ids"; exit 1; }
+  local NODES=() tilen ARGREL
+  select_tile "$i" "$k" "$nodes" "$total" "$dir"
   run_conf "$tilen" "${SUITE_KIND:-conf}-tile:$i/$k ($tilen of $total node ids)" "@$ARGREL"
 }
 
@@ -1679,6 +1749,8 @@ case "$PHASE" in
   lean)       run_lean ;;
   records)    run_records ;;
   pg)         run_pg ;;
+  pg-tile:*)  run_pg_tile "$TILE_I" "$TILE_K" ;;
+  pg-merge:*) run_pg_merge "$PG_K" ;;
   conf-heavy) run_conf "$MIN_CONF_HEAVY" "$HEAVY_CONF" "$HEAVY_CONF" ;;
   conf-rest)  run_conf "$MIN_CONF_REST" "$CONF_DIR minus $HEAVY_CONF" \
                 "$CONF_DIR" --ignore="$HEAVY_CONF" ;;
