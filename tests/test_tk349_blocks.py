@@ -180,13 +180,13 @@ def _schema(r):
         for i in range(r.randint(3, 5)):
             name = f'v{i}'
 
-            def direct():
+            def direct(t=t):
                 k = [x for x in 'u*g' if r.random() < {'u': .7, '*': .4, 'g': .6}[x]] or ['u']
                 if t == 'doc' and r.random() < .2:
                     k.append('v')
                 return ('d', k)
 
-            def leaf():
+            def leaf(t=t, i=i, direct=direct):
                 x = r.random()
                 if i and x < .38:
                     return ('r', f'v{r.randrange(i)}')
@@ -194,14 +194,14 @@ def _schema(r):
                     return ('f', f'v{r.randrange(3 if t == "doc" else i + 1)}')
                 return direct()
 
-            def clean(e):                      # no recursion under a negation
+            def clean(e, t=t, name=name):      # no recursion under a negation
                 if e[0] == 'f' and t == 'folder' and e[1] == name:
                     return ('d', ['u'])
                 if e[0] in ('or', 'and', 'not'):
-                    return (e[0], clean(e[1]), clean(e[2]))
+                    return (e[0], clean(e[1], t, name), clean(e[2], t, name))
                 return e
 
-            def tree(d):
+            def tree(d, leaf=leaf, clean=clean):
                 if d == 0:
                     return leaf()
                 op = r.choice(['or', 'and', 'not', 'not'])
@@ -265,12 +265,12 @@ def _history(r, group_excludes, sch, big, steps):
     for step in range(steps):
         now, ops = set(held), []
 
-        def put(x):
+        def put(x, now=now, ops=ops):
             if x not in now:
                 now.add(x)
                 ops.append(('add', x))
 
-        def drop(x):
+        def drop(x, now=now, ops=ops):
             now.discard(x)
             ops.append(('remove', x))
         mode = r.choice(['mix', 'mix', 'leave', 'swap', 'wide']) if step else 'seed'

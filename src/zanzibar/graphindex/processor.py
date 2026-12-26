@@ -24,7 +24,7 @@ of derived writes, so a hit means a corrupted store.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import contextmanager
 from functools import cached_property
 from itertools import groupby
@@ -142,44 +142,47 @@ def _check_change_tables(compiled: CompiledBooleans, declared: Collection[tuple[
     """Every relation a plan reads must be one whose changes the cascade hands on to that plan;
     otherwise the plan's answers go stale unseen. ``UndeclaredRead``, when a processor is built,
     for a table of the compiler that misses an entry. ``declared``: every ``(type, relation)``."""
-    for (t, rel), plan in compiled.plans.items():
-        def told(table: Mapping, at: tuple[str, str], via: str, **more: str) -> bool:
-            return any(e.dependent == (t, rel) and e.via == via
-                       and all(getattr(e, k) == v for k, v in more.items())
-                       for e in table.get(at, ()))
+    def told(owner: tuple[str, str], table: Mapping, at: tuple[str, str], via: str,
+             **more: str) -> bool:
+        return any(e.dependent == owner and e.via == via
+                   and all(getattr(e, k) == v for k, v in more.items())
+                   for e in table.get(at, ()))
 
-        def need(ok: bool, what: str) -> None:
-            if not ok:
-                raise UndeclaredRead(f'{t}#{rel} reads {what}, and no table hands a change of it '
-                                     f'on to {t}#{rel}')
+    def need(owner: tuple[str, str], ok: bool, what: str) -> None:
+        if not ok:
+            name = '#'.join(owner)
+            raise UndeclaredRead(f'{name} reads {what}, and no table hands a change of it on to '
+                                 f'{name}')
 
-        def stored(leaf: str) -> bool:
-            family = compiled.namespace.get((t, leaf))
-            return isinstance(family, LeafFamily) and family.owner_relation == rel
+    def stored(owner: tuple[str, str], leaf: str) -> bool:
+        family = compiled.namespace.get((owner[0], leaf))
+        return isinstance(family, LeafFamily) and family.owner_relation == owner[1]
 
+    for key, plan in compiled.plans.items():
+        t = key[0]
         for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
             if spec.kind == 'closure':
-                need(stored(node.predicate), f'{t}#{node.predicate}')
+                need(key, stored(key, node.predicate), f'{t}#{node.predicate}')
             elif spec.kind == 'derived-computed':
-                need(told(compiled.dependents, (t, node.relation), 'computed'),
+                need(key, told(key, compiled.dependents, (t, node.relation), 'computed'),
                      f'{t}#{node.relation}')
             elif spec.kind == 'derived-userset':
                 at = (node.subject_type, node.subject_predicate)
-                need(stored(node.predicate)
-                     and told(compiled.dependents, at, 'userset', leaf=node.predicate),
+                need(key, stored(key, node.predicate)
+                     and told(key, compiled.dependents, at, 'userset', leaf=node.predicate),
                      f'{at[0]}#{at[1]}')
             else:
                 ts = node.tupleset_rel
-                need(told(compiled.tupleset_feeders, (t, ts), 'ttu', tupleset_rel=ts),
+                need(key, told(key, compiled.tupleset_feeders, (t, ts), 'ttu', tupleset_rel=ts),
                      f'{t}#{ts}')
                 for parent in node.parent_types:
                     at = (parent, node.target_rel)
                     # a parent type without that relation has nobody in it
                     if at in compiled.tainted:
-                        need(told(compiled.dependents, at, 'ttu', tupleset_rel=ts),
+                        need(key, told(key, compiled.dependents, at, 'ttu', tupleset_rel=ts),
                              f'{at[0]}#{at[1]}')
                     elif at in declared:
-                        need(told(compiled.target_feeders, at, 'ttu', tupleset_rel=ts),
+                        need(key, told(key, compiled.target_feeders, at, 'ttu', tupleset_rel=ts),
                              f'{at[0]}#{at[1]}')
 
 

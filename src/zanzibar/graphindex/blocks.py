@@ -183,12 +183,12 @@ def _read(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope], *,
     recorded_ids: list[int] = []
     for o in objects.values():
         for leaf, ops in o.leaves.items():
-            ids = o.ids[leaf] = []
+            of_leaf = o.ids[leaf] = []
             for k in ops.keys:
                 n = found.get(node_key(k))
                 if n is not None:
                     i = persisted_id(n)
-                    ids.append(i)
+                    of_leaf.append(i)
                     (o.derived if (k[0], k[1]) in tainted else o.plain).add(i)
         n = found.get(node_key(o.key))
         if n is not None:
@@ -344,7 +344,8 @@ class _Context:
         return False
 
     def _stars(self, leaf: tuple) -> frozenset:
-        m, out = self.m, set()
+        m = self.m
+        out: set[tuple[str, str]] = set()
         for i in self.o.ids[leaf]:
             if i in self.o.derived:
                 out |= m.record(i).stars
@@ -394,7 +395,8 @@ class _Piece:
         return sorted(out, key=lambda c: c.key)
 
     def _decide(self, g: _Group) -> list[_Change]:
-        m, changes = self.m, {}
+        m = self.m
+        changes: dict[Key, _Change] = {}
 
         def change(o: _Object) -> _Change:
             c = changes.get(o.key)
@@ -608,7 +610,7 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
         if changed:
             proc._store_residue(t, rel, name, c.stars, c.neg, c.upos)
             gone = (before[1] | before[2]) - (c.neg | c.upos)
-            dropped.append((c, gone if c.whole else gone & c.userset_ids))
+            dropped.append((c, set(gone if c.whole else gone & c.userset_ids)))
         # A key that GAINS an edge has a node that stays and stays explicit (it has an incoming
         # direct edge on a derived relation): collecting and demoting it would find nothing.
         if not c.add and (changed or c.remove or c.add_gone):
@@ -625,8 +627,8 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
                                 key=lambda n: (n.predicate, n.type, n.name))
                 proc._write_derived_people(people, c.key, add)
 
-    for _c, ids in dropped:
-        for i in sorted(ids):
+    for _c, gone_ids in dropped:
+        for i in sorted(gone_ids):
             proc._gc_subject_node(i)
     for key in public:
         proc._gc_public_node(*key)
