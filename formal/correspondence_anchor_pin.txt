@@ -377,7 +377,7 @@ src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._solve_cycle	py:functi
 src/zanzibar/graphindex/closure_stream.py::ClosureBuilder._split	py:function	5bb22fbe7521b6a3
 src/zanzibar/graphindex/closure_stream.py::add_planes	py:function	99d1e276838ecfa8
 src/zanzibar/graphindex/closure_stream.py::times	py:function	0b3d7f28f926aa07
-src/zanzibar/graphindex/core.py::ReachabilityIndex	py:class-shell	0423972313cbaf4e
+src/zanzibar/graphindex/core.py::ReachabilityIndex	py:class-shell	1831d992ff86b8a9
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe	py:function	0566f0c81e61b7ad
 src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	9ddad8cdebc69c9d
 src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached	py:function	66be2d345418ecf3

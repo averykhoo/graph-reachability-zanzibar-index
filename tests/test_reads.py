@@ -22,6 +22,8 @@ from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 
 from zanzibar import UndeclaredTypeOrRelation
+from zanzibar.graphindex import ReachabilityIndex
+from zanzibar.graphindex.models import IndexStore
 from zanzibar.schema import AdmissionRejected
 from zanzibar.setengine import SetEngine, ALL_SETOPS
 from zanzibar.schema import parse_openfga_schema
@@ -225,6 +227,27 @@ def test_untainted_check_resolves_its_node_ids_in_one_statement():
             f'{q}: expected exactly ONE batched node-resolution statement, got '
             f'{len(nodes)}:\n' + '\n'.join(nodes))
     session.close()
+
+
+def test_node_resolution_stays_inside_its_store():
+    """TK-331: the node select is built once, so the store id reaches it as a parameter.
+    Two stores in one database hold the same key; each must get its own id, and a key only
+    the other store holds must not resolve."""
+    engine = create_engine('sqlite:///:memory:')
+    SQLModel.metadata.create_all(engine)
+    shared, only_b = ('...', 'user', 'alice', ''), ('...', 'user', 'bob', '')
+    with Session(engine) as session:
+        session.add(IndexStore(id='a'))
+        session.add(IndexStore(id='b'))
+        session.commit()
+        a, b = (ReachabilityIndex(session, store_id=sid) for sid in 'ab')
+        node_b = b.node('...', 'user', 'alice', implicit=False, create_if_missing=True)
+        other = b.node('...', 'user', 'bob', implicit=False, create_if_missing=True)
+        node_a = a.node('...', 'user', 'alice', implicit=False, create_if_missing=True)
+        session.commit()
+        assert a.resolve_node_ids([shared, only_b]) == {shared: node_a.id}
+        assert b.resolve_node_ids([shared, only_b]) == {shared: node_b.id, only_b: other.id}
+    engine.dispose()
 
 
 #: (label, grant, query) -- one row per probe. The QUERY is what isolates the probe,
