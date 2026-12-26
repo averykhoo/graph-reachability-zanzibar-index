@@ -152,3 +152,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the index cannot tell two edges of one tuple from two tuples
 - **control:** individual: test_the_limit_a_cycle_refusal_is_the_callers_to_undo pins it and userdocs say to roll back; Store and TupleSource refuse the tuple at admission
 - **from:** TK-357, session 2026-12-26a
+
+## RISK-22: A single flipped bit inside a stored set can still decode as a valid set (20 of 312 tried)
+
+- **affects:** graph index pair tables once wired in
+- **why not eliminated:** only a checksum would catch it, and the database guards its own pages
+- **control:** individual: the decoder refuses every cut or lengthened body tried
+- **from:** TK-364, session 2026-12-26a
