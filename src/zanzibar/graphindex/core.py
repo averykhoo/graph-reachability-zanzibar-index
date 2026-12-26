@@ -731,9 +731,10 @@ _COPY_ESCAPES = str.maketrans({'\\': r'\\', '\t': r'\t', '\n': r'\n', '\r': r'\r
 
 
 def _copy_line(row: tuple) -> str:
-    """One row in ``COPY``'s text format."""
+    """One row in ``COPY``'s text format. Bytes go as ``bytea``'s hex form."""
     return '\t'.join([
         value.translate(_COPY_ESCAPES) if type(value) is str
+        else r'\\x' + value.hex() if type(value) is bytes
         else ('t' if value else 'f') if type(value) is bool
         else r'\N' if value is None else str(value) for value in row]) + '\n'
 
