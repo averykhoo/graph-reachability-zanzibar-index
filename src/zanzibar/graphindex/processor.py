@@ -39,6 +39,8 @@ from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 from zanzibar.schema.boolean import _tarjan_sccs
 
 from .cascade_mark import clear as _clear_cascade_owed
+from .cascade_mark import keep_bumps as _keep_bumps
+from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
@@ -510,7 +512,10 @@ class DeltaProcessor:
         # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
         # answer changed there, unioned over the round's bumps of that key.
         self._bumped: dict[Key, Scope] = {}
-        self._changes = 0       # goes up before each write, and when bumps are taken
+        self._changes = 0       # goes up before each write
+        # The write call of the cascade or backfill under way, which checks the dependents
+        # of its own bumps. Bumps made outside it are kept for the transaction.
+        self._covered: Overlay | None = None
         # Last cascade's settle pass, or None if it drained without one (TK73). This is
         # the ONLY way to observe that the fixpoint assertion actually ran and what it
         # concluded: ``reconcile`` is a REPAIRING mutator, so a test that calls it after
@@ -1422,11 +1427,12 @@ class DeltaProcessor:
             return                                      # nobody reads this relation
         changed = (neg ^ old.neg) | (upos ^ old.upos)
         names: Scope = None
-        if stars == old.stars:
-            m = self._overlay()
-            if not m.gone(changed):
-                names = {m.names[i][:3] for i in changed}       # type: ignore[index]
+        m = self._overlay()
+        if stars == old.stars and not m.gone(changed):
+            names = {m.names[i][:3] for i in changed}           # type: ignore[index]
         self._schedule(self._bumped, key, names)
+        if m is not self._covered:
+            self._schedule(_keep_bumps(self.session, self.store_id), key, names)
 
     # ------------------------------------------------------------------ #
     # Delta → key mapping (§5.2) + cascade loop (§5.1)
@@ -1663,9 +1669,13 @@ class DeltaProcessor:
             paranoia_level(self.session, self.store_id), PARANOIA_FIXPOINT) else None
         with self.idx._write_call() as m, self._stored_cache_scope():
             m.listen(txn_start_watermark)
+            for key, scope in _kept_bumps(self.session, self.store_id).items():
+                self._schedule(self._bumped, key, scope)
             try:
+                self._covered = m
                 self._run_cascade(m)
             finally:
+                self._covered = None
                 m.deaf()
         self._check_cascade_fixpoint()
         # TK3: the debt is paid only on a NORMAL return -- a cascade (or fixpoint tier)
@@ -1674,8 +1684,6 @@ class DeltaProcessor:
 
     def _fan_out_bumped(self, keys: dict[Key, Scope]) -> None:
         """Merge the dependents of the pending residue bumps into ``keys``, and clear them."""
-        if self._bumped:
-            self._changes += 1                          # lost if we raise from here on
         bumped, self._bumped = self._bumped, {}
         self._reach_dependents(self._overlay(), {(t, r, n): None for t, r, n in bumped})
         for (b_type, b_rel, b_name), scope in bumped.items():
@@ -2143,7 +2151,11 @@ class DeltaProcessor:
         # least fixpoint over every live key of its members. The stratum's plain
         # relations and its SCCs never depend on each other (one stratum, no edge).
         with self.idx._write_call() as m:
-            self._backfill(m, chunk_size)
+            try:
+                self._covered = m       # it reconciles every dependent itself
+                self._backfill(m, chunk_size)
+            finally:
+                self._covered = None
         self._bumped = {}
         _clear_cascade_owed(self.session, self.store_id)   # TK3: on a normal return only
 

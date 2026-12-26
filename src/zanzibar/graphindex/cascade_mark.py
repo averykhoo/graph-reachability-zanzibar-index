@@ -17,6 +17,11 @@ writes are undone with it. The end of the root transaction (commit, rollback or 
 discards everything. The cost is a few dict and list operations per write and one dict
 test per commit; no SQL, ever.
 
+Kept rechecks. A ``reconcile`` or ``audit_fixpoint`` called outside a cascade can leave
+dependents that only memory knows of. They are kept here too, per store, until the root
+transaction ends, and every ``run_cascade`` checks them: whichever processor runs it, and
+again after a savepoint rollback has undone a cascade that had. Too many is harmless.
+
 Who is exempt. Only the processor's own output: a write made with the
 ``processor_writes`` window open AND aimed at a derived-public family
 (``WildcardIndex._derived_write_ctx``). A leaf write made with the window open owes a
@@ -58,6 +63,9 @@ OWED_KEY = 'zanzibar_cascade_owed'
 PAID_KEY = 'zanzibar_cascade_paid'
 #: ``session.info`` key: ``{store_id: depth}`` -- open ``_cascade_check_waived`` blocks.
 WAIVED_KEY = 'zanzibar_cascade_waived'
+#: ``session.info`` key: ``{store_id: {key: scope}}`` -- derived keys changed outside a
+#: cascade in the current root transaction, whose dependents each cascade must check.
+BUMPED_KEY = 'zanzibar_bumped_by_hand'
 #: ``session.info`` key: set once the listeners are on this session.
 _INSTALLED_KEY = 'zanzibar_cascade_guard'
 
@@ -146,6 +154,17 @@ def clear(session: Session, store_id: str) -> None:
         paid.extend([pay_txn, e] for e in entries)
 
 
+def keep_bumps(session: Session, store_id: str) -> dict:
+    """The store's kept rechecks, to add to."""
+    _ensure_guard(session)                  # which drops them with the root transaction
+    return session.info.setdefault(BUMPED_KEY, {}).setdefault(store_id, {})
+
+
+def kept_bumps(session: Session, store_id: str) -> dict:
+    """The store's kept rechecks, to read."""
+    return session.info.get(BUMPED_KEY, {}).get(store_id, {})
+
+
 def owed_stores(session: Session) -> list[str]:
     """The store ids that still owe a cascade on ``session`` (for tests and messages)."""
     owed = session.info.get(OWED_KEY) or {}
@@ -199,6 +218,7 @@ def _after_transaction_end(session: Session, transaction) -> None:
     if transaction.parent is None:          # the root: commit, rollback or close
         session.info.pop(OWED_KEY, None)
         session.info.pop(PAID_KEY, None)
+        session.info.pop(BUMPED_KEY, None)
 
 
 def _before_commit(session: Session) -> None:

@@ -36,7 +36,9 @@ We told callers to roll back, or to run it again and commit; the second could co
 because the dependents of a residue-only change are known from `processor.py::DeltaProcessor._bumped`, in memory only.
 `run_cascade`, `reconcile`, `reconcile_subject`, `reconcile_subjects`, `backfill`, `store/apply.py::advance_index` and a
 size refusal out of `WildcardIndex` now poison the session (`_interrupt.py`): the commit and further writes raise
-`InterruptedWrite` until a rollback. Refuse, not repair. Routes and evidence: `docs/tk357-cut-cascade-2026-12-26.md`.
+`InterruptedWrite` until a rollback. Refuse, not repair. One repair, where nothing raises: the dependents a `reconcile`
+outside a cascade leaves are kept on the session until the transaction ends
+(`graphindex/cascade_mark.py::keep_bumps`), and every `run_cascade` checks them. Routes and evidence: `docs/tk357-cut-cascade-2026-12-26.md`.
 
 ## 2026-12-25 — `TK-349` step 3: a write call is worked out in memory and sent once
 

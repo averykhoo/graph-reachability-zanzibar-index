@@ -58,8 +58,9 @@ class InterruptedWrite(ZanzibarError, RuntimeError):
     Committing would store half of that write: a tuple without its log entry, or a graph index
     that allows someone who is blocked. Nothing of it is stored yet. RECOVERABLE: call
     ``session.rollback()`` and make the whole write again; a rollback to a savepoint taken
-    before it is enough. A ``Store`` rolls its own unfinished writes back by itself. ``write``
-    names the call that did not finish."""
+    before it is enough (for ``add_tuple``, before the first edge of the tuple). A ``Store``
+    rolls its own unfinished writes back by itself. ``write`` names the call that did not
+    finish."""
     # Provenance: TK-347, TK-357.
 
     def __init__(self, write: str, why: str = 'committing now would store half of it'):

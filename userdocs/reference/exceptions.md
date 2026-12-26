@@ -489,9 +489,10 @@ print(missing_id)  # -> 'no-such-store'
    again would not finish the work (a ``DeltaProcessor`` call, ``advance_index``, or a graph
    index write refused for size). Committing it would store half a write,
    so ``session.commit()`` and every further write through a ``TupleSource``, a set engine
-   or the graph index classes are refused. Call ``session.rollback()`` and make the write
-   again. A ``Store`` rolls its own interrupted writes back; it raises this only where doing
-   so would drop pending rows of yours, or for a write that was not its own.
+   or the graph index classes are refused. Call ``session.rollback()`` and make the whole write
+   again; a rollback to a savepoint taken before it is enough (for ``add_tuple``, before the
+   first edge of the tuple). A ``Store`` rolls its own interrupted writes back; it raises this
+   only where doing so would drop pending rows of yours, or for a write that was not its own.
 
    .. py:attribute:: write
       :type: str

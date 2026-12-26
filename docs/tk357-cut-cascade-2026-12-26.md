@@ -3,6 +3,38 @@
 > **ACTIVE-PLAN** (2026-12-26), live until `TK-357` closes, then FROZEN. Home row: `TK-357`.
 > Corrections are appended, dated, directly below this line; the body is provenance.
 
+> **2026-12-26, after the independent check** (RUN unless marked). The check found the claims below short in five places.
+>
+> 1. **The "Not covered" entry on a direct `reconcile` was a live stale ALLOW through public calls**, not a corner: a
+>    `reconcile`, `reconcile_subject`, `reconcile_subjects` or raising `audit_fixpoint`, then `run_cascade` on another
+>    processor; or a `reconcile`, then a cascade inside a savepoint that is rolled back (also a cascade refused with
+>    `ClosureFanoutExceeded`, the way out this doc recommends, or a `backfill`). Fixed, not refused:
+>    `graphindex/cascade_mark.py::keep_bumps` keeps the bumps made outside a cascade or `backfill`, per store, in
+>    `session.info` until the root transaction ends; every `run_cascade` merges them. A savepoint rollback drops none (too
+>    many is harmless). `DeltaProcessor._covered` tells the two apart by the write call (`_bump`). SQLite and PostgreSQL.
+>    Still not covered: a `reconcile` committed with no cascade, on a store that owed none, forgets them at the commit.
+> 2. **A savepoint around each EDGE commits half a tuple.** For `add_tuple` the savepoint goes before the tuple's FIRST
+>    edge. The changelog and `InterruptedWrite` now say so.
+> 3. **`backfill` after a refused cascade was never wrong** (the changelog said it was).
+> 4. **A refused edge of a raw index write leaves its new node rows** (`_interrupt.py` said "staged nothing").
+> 5. **"Taken bumps count as a change" is gone** (the mutant S2 of the first round). It only mattered for bumps made
+>    outside a cascade, which are now kept.
+>
+> **The cycle refusal stays a documented limit, and it is a wrong ALLOW for a caller who commits it** (pinned by
+> `test_the_limit_a_cycle_refusal_is_the_callers_to_undo`). Reproduction: `member: [user, doc#viewer]`,
+> `editor: [group#member]`, `viewer: [group#member] or editor`; store `alice member group:g` and
+> `doc:1#viewer member group:g`; `WildcardIndex.add_tuple` the edges of `group:g#member editor doc:1`: `editor` is
+> written, `viewer` is refused for the cycle; commit: alice is an `editor`, though the tuple was refused. The idea of
+> refusing the commit only when an earlier raw write exists in the same innermost transaction was not built: it cannot
+> tell the edges of one tuple from two tuples, so it would refuse a caller who writes tuple A, has tuple B refused for a
+> cycle, skips B and commits, which is legal today (REASONED). `Store` and `TupleSource` are not exposed.
+>
+> Evidence of this round (RUN): the seven by-hand routes failed before the fix (`z` still allowed) and pass after. The
+> module has 46 tests (17 more); 22 mutants red, first lines in its docstring. PostgreSQL 16: the TK-357, TK-347 and
+> TK-342 modules passed. The checker's `directed.py`: 450 of 450 right; its `fuzz.py` with by-hand reconciles and
+> savepoints allowed: 1,810 histories, no wrong stored answer (4 histories refused with "inside an open write call",
+> from its cut in the middle of `overlay.py`).
+
 Labels: **RUN** = first-hand run; **READ** = first-hand reading of the code; **REASONED** = an argument not checked by a
 run. Paths are under `src/zanzibar/`.
 

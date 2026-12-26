@@ -6,24 +6,43 @@ docs/tk357-cut-cascade-2026-12-26.md. The guard is ``src/zanzibar/_interrupt.py`
 ``ZANZIBAR_TEST_DSN`` set the module runs on that server.
 
 Sabotage (``docs/sabotage-procedure.md``), 2026-12-26, SQLite: each mutant applied to a copy of
-the tree (anchor asserted to match exactly once), this module run; unmutated, all 29 pass. First
+the tree (anchor asserted to match exactly once), this module run; unmutated, all 46 pass. First
 failing line:
 
-  S0  ``src/`` without the fix -> ``20 failed``: ``committed a wrong index, cut at line 296``,
-      ``assert {'lower': True, 'e': False, 'z': True} == {'lower': True, 'e': True, 'z': False}``.
-  S1  the processor never refuses -> ``12 failed``: ``DID NOT RAISE any of (InterruptedWrite,
+  S0  the first version's run, ``src/`` without any refusal -> ``committed a wrong index, cut at
+      line 296``, ``assert {'lower': True, 'e': False, 'z': True} == {'lower': True, 'e': True,
+      'z': False}``.
+  S1  the processor never refuses -> ``17 failed``: ``DID NOT RAISE any of (InterruptedWrite,
       CascadeNotRun)``.
-  S2  taken bumps not counted as a change -> ``1 failed``: ``committed a wrong index, cut at
-      line 81``.
-  S3  written answers not counted -> ``3 failed``: ``committed a wrong index, cut at line 197``.
-  S4  emptied keys not counted -> ``1 failed``: ``DID NOT RAISE InterruptedWrite``.
-  S5  ``run_cascade`` unguarded -> ``3 failed``: ``RuntimeError: stale`` (the second call ran).
-  S6 / S7 / S8  ``reconcile`` / ``reconcile_subjects`` / ``backfill`` unguarded -> ``1 failed``
-      each: ``committed a wrong index``, cut at line 193 / 181 / 273.
-  S9  ``advance_index`` never refuses -> ``2 failed``: ``Node missing: predicate='exempt'``.
-  S10 a refused edge refuses nothing -> ``1 failed``: ``DID NOT RAISE InterruptedWrite``.
+  S3  written answers not counted -> ``14 failed``: ``DID NOT RAISE any of (InterruptedWrite,
+      CascadeNotRun)``.
+  S4  emptied keys not counted -> ``3 failed``: ``DID NOT RAISE InterruptedWrite``.
+  S5  ``run_cascade`` unguarded -> ``2 failed``: ``RuntimeError: stale`` (the second call ran).
+  S6 / S7  ``reconcile`` / ``reconcile_subjects`` unguarded -> ``2 failed`` each: ``DID NOT RAISE
+      InterruptedWrite``, and the sweep commits a wrong index.
+  S8  ``backfill`` unguarded -> ``1 failed``: ``committed a wrong index, cut at line 273``.
+  S9  ``advance_index`` never refuses -> ``3 failed``: ``Node missing: predicate='exempt'``.
+  S10 a refused edge refuses nothing -> ``2 failed``: ``DID NOT RAISE InterruptedWrite``.
   S11 refused although nothing changed -> ``6 failed``: ``InterruptedWrite:
       DeltaProcessor.reconcile did not finish``.
+  S12 ``reconcile_subject`` unguarded -> ``1 failed``: ``DID NOT RAISE InterruptedWrite``.
+  S13 ``_solve_scc`` unguarded -> ``2 failed``: the same line, both audit cuts.
+  S14 an emptied key counted after the emptying ends -> ``1 failed``: the same line, ``while
+      emptying``.
+  S15 only ``ClosureFanoutExceeded`` refused, not ``PathCountExceeded`` -> ``1 failed``: the
+      same line.
+  S16 ``advance_index`` counted as begun after the nodes are made -> ``1 failed``: the same line.
+
+(S2 guarded a line that the kept rechecks made redundant; the line is gone.) The kept rechecks:
+
+  R1  by-hand bumps not kept -> ``11 failed``: ``committed a wrong index, cut at line 81``.
+  R2  a cascade does not merge them -> ``8 failed``: the same line.
+  R3  the merge consumes them -> ``4 failed``: ``committed a wrong index, cut at line 85``.
+  K1  not dropped with the root transaction -> ``3 failed``: ``assert 'zanzibar_bumped_by_hand'
+      not in {...}``.
+  K2  one list for all stores -> ``11 failed``: ``committed a wrong index, cut at line 81``.
+  K3 / K4  a cascade's own bumps kept / a backfill's kept -> ``4`` / ``3 failed``: ``assert not
+      {('doc', 'lower', '1'): {('...', 'user', 'alice')}}``.
 
 The line numbers count the distinct lines the cut call reaches, and move with ``processor.py``.
 """
@@ -41,8 +60,10 @@ import zanzibar.graphindex.wildcard
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
-                      InterruptedWrite)
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
+                      InterruptedWrite, PathCountExceeded)
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core
+from zanzibar.graphindex.cascade_mark import BUMPED_KEY, kept_bumps
+from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
@@ -309,6 +330,31 @@ def test_a_refusal_by_the_fixpoint_tier_is_kept(world, monkeypatch):
         world.pr.run_cascade(wm)
 
 
+DIRECT = {
+    'reconcile': lambda pr: pr.reconcile(*LOWER),
+    'reconcile_subject': lambda pr: pr.reconcile_subject(*LOWER, ('...', 'user', 'alice')),
+    'reconcile_subjects': lambda pr: pr.reconcile_subjects(*LOWER, [('...', 'user', 'alice')]),
+}
+
+
+@pytest.mark.parametrize('call', DIRECT)
+def test_a_direct_call_that_raised_after_it_wrote_refuses_the_commit(world, call, monkeypatch):
+    """Sabotage: see S6, S7 and S12 in the module docstring."""
+    world.open()
+    wm = _revoke(world, cap=0)
+    record = world.pr._record_answers
+
+    def busy(*args):
+        record(*args)
+        raise RuntimeError('busy')
+    monkeypatch.setattr(world.pr, '_record_answers', busy)
+    with pytest.raises(RuntimeError, match='busy'):
+        DIRECT[call](world.pr)
+    monkeypatch.undo()
+    with pytest.raises(InterruptedWrite):
+        world.pr.run_cascade(wm)
+
+
 # A tainted relation that reads itself: the cascade empties its keys before it solves them.
 RECURSIVE = '''model
   schema 1.1
@@ -342,6 +388,32 @@ def test_a_refusal_after_a_recursive_relation_was_emptied_is_kept(world, monkeyp
     monkeypatch.undo()
     with pytest.raises(InterruptedWrite):
         world.pr.run_cascade(wm)
+
+
+@pytest.mark.parametrize('cut', ['_write_derived_people', '_record_answers'],
+                         ids=['while emptying', 'while solving'])
+def test_an_audit_cut_inside_a_recursive_solve_refuses_the_commit(world, cut, monkeypatch):
+    """No cascade is around it, so only the solve's own guard can refuse. Committed, the
+    emptied keys would deny a user who is allowed. Sabotage: see S13 and S14."""
+    world.open(RECURSIVE, [(ALICE, 'viewer', 'doc:0'), ('doc:0', 'parent', DOC),
+                           (DOC, 'parent', 'doc:0')], ('viewer',))
+    world.s.rollback()
+    emptied, clear = [], world.pr._clear_derived_key
+    wrapped = getattr(world.pr, cut)
+
+    def busy(*args, **kwargs):
+        if not emptied:
+            return wrapped(*args, **kwargs)
+        if cut == '_write_derived_people':
+            wrapped(*args, **kwargs)                        # the edges go, then we stop
+        raise RuntimeError('busy')
+    monkeypatch.setattr(world.pr, '_clear_derived_key',
+                        lambda key: emptied.append(key) or clear(key))
+    monkeypatch.setattr(world.pr, cut, busy)
+    with pytest.raises(RuntimeError, match='busy'):
+        world.pr.audit_fixpoint()
+    with pytest.raises(InterruptedWrite):
+        world.s.commit()
 
 
 def test_what_changed_nothing_is_not_refused(world, monkeypatch):
@@ -436,7 +508,7 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call):
         at += step
         wm = _revoke(world, cap=0)
         BEFORE_THE_CUT.get(call, lambda world: None)(world)
-        if not _by_line(lambda: CUT_CALLS[call](world, wm), at, PROCESSOR):
+        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, PROCESSOR):
             world.s.rollback()
             break
         if not call.startswith('run_cascade'):
@@ -456,6 +528,104 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call):
     # both happen: before the first write a cut costs nothing, after it a rollback
     assert ended['refused'] > 40 // step and ended['right'] > 4 // step, ended
     world.audit()                                       # after all those rounds
+
+
+# --------------------------------------------------------------------------- #
+# rechecks a direct call leaves for the next cascade
+# --------------------------------------------------------------------------- #
+
+def _other(world):
+    return DeltaProcessor(world.wx, world.rules.compiled)
+
+
+def _by_reconcile(world, wm):
+    world.pr.reconcile(*LOWER)
+    _other(world).run_cascade(wm)
+
+
+def _by_reconcile_subject(world, wm):
+    world.pr.reconcile_subject(*LOWER, ('...', 'user', 'alice'))
+    _other(world).run_cascade(wm)
+
+
+def _by_reconcile_subjects(world, wm):
+    world.pr.reconcile_subjects(*LOWER, [('...', 'user', 'alice')])
+    _other(world).run_cascade(wm)
+
+
+def _by_audit(world, wm):
+    with pytest.raises(InvariantViolation, match='I9'):
+        world.pr.audit_fixpoint()                       # repairs ``lower``, then raises
+    _other(world).run_cascade(wm)
+
+
+def _rolled_back_cascade(world, wm, inside=lambda world, wm: world.pr.run_cascade(wm)):
+    world.pr.reconcile(*LOWER)
+    savepoint = world.s.begin_nested()
+    inside(world, wm)
+    savepoint.rollback()
+    world.pr.run_cascade(wm)
+
+
+def _refused(world, wm):
+    world.wx.idx.max_closure_fanout = 2
+    with pytest.raises(ClosureFanoutExceeded):
+        world.pr.run_cascade(wm)
+
+
+def _rolled_back_refusal(world, wm):
+    """The way out that the docs give, after a ``reconcile``."""
+    def refused(world, wm):
+        _refused(world, wm)
+
+    world.pr.reconcile(*LOWER)
+    savepoint = world.s.begin_nested()
+    refused(world, wm)
+    savepoint.rollback()
+    _raise_cap(world)
+    world.pr.run_cascade(wm)
+
+
+def _rolled_back_backfill(world, wm):
+    _rolled_back_cascade(world, wm, lambda world, wm: world.pr.backfill())
+
+
+@pytest.mark.parametrize('route', [
+    _by_reconcile, _by_reconcile_subject, _by_reconcile_subjects, _by_audit,
+    _rolled_back_cascade, _rolled_back_refusal, _rolled_back_backfill])
+def test_the_dependents_of_a_direct_call_are_not_forgotten(world, route):
+    """Nothing is refused here: the next cascade has to know whom to check.
+
+    Sabotage: see R1 to R3 in the module docstring."""
+    world.open()
+    wm = _revoke(world, cap=0)
+    route(world, wm)
+    world.s.commit()
+    assert world.answers() == AFTER
+    world.audit()
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback', 'close'])
+def test_the_kept_rechecks_end_with_the_transaction(world, end):
+    """Sabotage: see K1 to K4 in the module docstring."""
+    world.open()
+    assert not world.s.info.get(BUMPED_KEY)              # a cascade's own bumps are not kept
+    wm = _revoke(world, cap=0)
+    world.pr.backfill()                                  # nor a backfill's
+    assert not kept_bumps(world.s, world.store_id)
+    world.s.rollback()
+    wm = _revoke(world, cap=0)
+    world.pr.reconcile(*LOWER)
+    assert set(kept_bumps(world.s, world.store_id)) == {('doc', 'lower', '1')}
+    assert not kept_bumps(world.s, 'another store')
+    assert not kept_bumps(world.session(), world.store_id)       # nor another session
+    if end == 'commit':
+        world.pr.run_cascade(wm)
+        assert kept_bumps(world.s, world.store_id)               # a savepoint may undo it
+        world.s.commit()
+    else:
+        getattr(world.s, end)()
+    assert BUMPED_KEY not in world.s.info
 
 
 # --------------------------------------------------------------------------- #
@@ -537,11 +707,10 @@ def test_a_union_schema_owes_no_cascade_and_is_still_refused(world):
 @pytest.mark.parametrize('dsl', [DSL, UNION], ids=['boolean', 'union'])
 def test_cut_advance_index_at_every_line_then_again(world, dsl):
     if dsl == DSL:
-        index, change, relations = Applied(world, DSL, BASE), EXEMPT, RELATIONS
+        index, change = Applied(world, DSL, BASE), EXEMPT
         before, after, op, undo = BEFORE, AFTER, 'remove', 'add'
     else:
-        index, change, relations = Applied(world, UNION, UNION_BASE, ('direct',)), UNION_NEW[0], (
-            'direct',)
+        index, change = Applied(world, UNION, UNION_BASE, ('direct',)), UNION_NEW[0]
         before, after, op, undo = {'direct': False}, {'direct': True}, 'add', 'remove'
     ended: Counter = Counter()
     at = 0
@@ -604,6 +773,33 @@ def test_a_tuple_refused_on_a_later_edge_is_not_committed_half(world):
         world.s.commit()
 
 
+def test_a_path_count_refusal_on_a_later_edge_is_refused_too(world, monkeypatch):
+    """The other size limit. Alice is already a ``viewer``, so the tuple's second edge would
+    count a second path. Sabotage: see S15."""
+    world.open(FANNED, [*HELD, (ALICE, 'viewer', DOC)], ('editor', 'viewer', 'can'))
+    wm = outbox_watermark(world.s, world.store_id)
+    monkeypatch.setattr(core, 'MAX_PATH_COUNT', 1)
+    with pytest.raises(PathCountExceeded):
+        world.apply('add', (ALICE, 'editor', DOC))
+    monkeypatch.undo()
+    with pytest.raises(InterruptedWrite):
+        world.pr.run_cascade(wm)
+
+
+def test_advance_index_cut_while_it_makes_nodes_refuses_the_commit(world, monkeypatch):
+    """The nodes are in the transaction by then. Sabotage: see S16."""
+    index = Applied(world, UNION, UNION_BASE, ('direct',))
+    index.log('add', *UNION_NEW)
+
+    def busy(*args):
+        raise RuntimeError('busy')
+    monkeypatch.setattr(ReachabilityIndex, '_prepare', busy)        # after the new nodes
+    with pytest.raises(RuntimeError, match='busy'):
+        index.advance()
+    with pytest.raises(InterruptedWrite):
+        world.s.commit()
+
+
 def test_a_savepoint_per_tuple_is_the_way_on(world):
     wm = _fanned(world)
     world.apply('add', ('user:bob', 'can', DOC))
@@ -620,8 +816,10 @@ def test_a_savepoint_per_tuple_is_the_way_on(world):
 def test_the_limit_a_cycle_refusal_is_the_callers_to_undo(world):
     """NOT refused: an ``AdmissionRejected`` is an ordinary answer callers handle and go on
     after. When it comes from a later edge of a tuple, the earlier ones stay staged and the
-    caller has to roll back (userdocs/how-to/backends-direct.md)."""
-    world.open(LOOPED, [(f'{DOC}#viewer', 'member', 'group:g')], ('editor', 'viewer'))
+    caller has to roll back (userdocs/how-to/backends-direct.md). Committed without one, the
+    index allows what the refused tuple would have granted in part."""
+    base = [(ALICE, 'member', 'group:g'), (f'{DOC}#viewer', 'member', 'group:g')]
+    world.open(LOOPED, base, ('editor', 'viewer'))
     edges = list(world.edges((GROUP, 'editor', DOC)))
     assert [e[3] for e in edges] == ['editor', 'viewer']
     wm = outbox_watermark(world.s, world.store_id)
@@ -631,6 +829,8 @@ def test_the_limit_a_cycle_refusal_is_the_callers_to_undo(world):
     if world.pr:
         world.pr.run_cascade(wm)
     world.s.commit()
+    assert _oracle(LOOPED, base, ('editor',)) == {'editor': False}
+    assert world.answers()['editor'] is True                # half of a refused tuple
 
 
 # --------------------------------------------------------------------------- #

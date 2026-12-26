@@ -165,7 +165,7 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
 ### Fixed
 - **Security, for code that drives the graph index itself: after a failed cascade, "run it again and
   commit" could leave a revoked user allowed.** `DeltaProcessor.run_cascade` that raised part way
-  (`ClosureFanoutExceeded`, for one), then `run_cascade` again, or `backfill`, then
+  (`ClosureFanoutExceeded`, for one), then `run_cascade` again, then
   `session.commit()`: the second run could not know what the first had not finished, and committed it.
   The same for `advance_index` called again (a refused removal raised there; a refused addition was
   counted twice, so removing the tuple later left its access), and for a `WildcardIndex` write refused
@@ -174,13 +174,19 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   rolls a failed write back.
   - Now, once such a call has changed something and then raises, `session.commit()` and every further
     write raise `InterruptedWrite` until `session.rollback()`; then make the whole write again. A
-    rollback to a savepoint taken before the call is enough. This holds for `run_cascade`,
-    `reconcile`, `reconcile_subject`, `reconcile_subjects`, `backfill`, `advance_index`, and a
+    rollback to a savepoint taken before the call is enough; for `add_tuple` the savepoint must be
+    taken before the first edge of the tuple, or half of the tuple is committed. This holds for
+    `run_cascade`, `reconcile`, `reconcile_subject`, `reconcile_subjects`, `backfill`, `advance_index`, and a
     `WildcardIndex.add_tuple` that raises `IndexResourceLimit`. Code that caught such a refusal and
     went on to commit other writes needs a savepoint around each tuple.
+  - Also fixed, with no error needed: `reconcile`, `reconcile_subject`, `reconcile_subjects` or
+    `audit_fixpoint` followed by `run_cascade` on another `DeltaProcessor`, or by a savepoint
+    rollback of a cascade that had run since, forgot which other relations to check and could
+    commit a revoked permission. The session now keeps that list until its transaction ends.
+    We have not run this on a release.
   - Not covered: a tuple refused for another reason (`AdmissionRejected`, a cycle) on a later edge.
     Roll back before you commit.
-  - If you committed after such an error: rebuild the index (`rebuild_index`).
+  - If you committed after such an error, or by the route just above: rebuild the index (`rebuild_index`).
 - **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
   SQLite, below. An interrupt still reaches
   you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,

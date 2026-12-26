@@ -687,7 +687,7 @@ UNDECORATED = {
         MEMORY: 'standing poison poison_unless_owned refusing_after_a_change',
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
-    'graphindex.cascade_mark': {MEMORY: 'clear owed_stores'},
+    'graphindex.cascade_mark': {MEMORY: 'clear keep_bumps kept_bumps owed_stores'},
     'graphindex.bulk_build.PairRows': {MEMORY: '__init__', LOAD: 'write'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '

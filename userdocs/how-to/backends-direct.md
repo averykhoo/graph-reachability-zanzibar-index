@@ -181,6 +181,9 @@ study or measure it. Do not write to it directly from an application; use a `Sto
   {py:exc}`zanzibar.InterruptedWrite` until you roll back. Then make the whole write again. A
   rollback to a savepoint taken before the call is enough. Running the cascade again could not
   finish the work and would store a revoked permission as still granted.
+- A `reconcile` or `audit_fixpoint` of your own, outside a cascade, can leave other relations
+  to check. The next `run_cascade` in the same transaction checks them, so run one before you
+  commit: after the commit they are forgotten.
 - **One tuple can be several index writes** (one for each edge that `RuleSet.apply` returns). If
   one of them is refused, the edges before it are in your transaction, so roll back the whole
   tuple: take a savepoint before its first edge. A refusal for size

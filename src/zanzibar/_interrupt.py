@@ -13,7 +13,9 @@ A mark dies with its transaction (rollback or close), and one made inside a save
 savepoint's rollback. The cost is a few dict operations per call. No SQL, ever.
 
 An ordinary ``Exception`` is the other case. Out of most caller-owned calls it leaves no mark:
-a refusal staged nothing, and after any other error the caller must roll back, as always. Two
+a caller may go on after a refusal, and must roll back after any other error, as always. A
+refused edge of a raw graph index write stores no edge, but can leave the node rows it made
+for it. Two
 calls can raise one with work half done that running them again does not finish:
 ``DeltaProcessor`` (the residue bumps live only in memory) and ``advance_index`` (rows applied,
 cursor not moved). Both run under ``refusing_after_a_change``: once something was changed, the
