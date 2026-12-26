@@ -1,0 +1,32 @@
+---
+type: Task
+id: TK-380
+title: 'Graph index: a check that spans a rebuild can wrongly allow'
+brief: Older than the compressed tables; needs a rebuild running at the same moment
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-26a
+created: 2026-12-26
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+Graph index: a check that spans a rebuild can wrongly allow.
+
+`src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived` reads the id of the subject, then the residue, in separate statements. If a rebuild of the index commits in between, the old id is not in the new exclusions, so a banned user passes a `user:*` grant. Wrong DENYs happen the same way.
+
+RUN by the TK-369 verifier on PostgreSQL, 4 readers against continuous rebuilds: on 411f686 (before TK-369) 3, 3 and 0 wrong ALLOWs in about 3,000 checks each; the same rate with TK-369. Script: docs/evidence/rebuild-race-2026-12-26/race.py. It is transient: the next check is right.
+
+## Acceptance
+- the race script finds no wrong answer on either form; a test pins it by committing a rebuild between two statements, for check and every lookup
+- the number of statements of an ordinary check does not grow
+
+## Traps
+- READ COMMITTED: each statement has its own snapshot.
+- Lookups read ids and names in several statements too.
+
+## Read first
+- docs/tk369-pair-reads-2026-12-26.md (arrives with TK-369): the guard on the store row, which a build number could join
+
+## Log
