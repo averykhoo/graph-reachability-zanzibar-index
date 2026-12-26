@@ -36,9 +36,12 @@ from __future__ import annotations
 
 import random
 import threading
+import warnings
 from collections import defaultdict
+from pathlib import Path
 
 import pytest
+from pyroaring import BitMap
 from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
@@ -48,6 +51,7 @@ from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.core import MAX_PATH_COUNT
 from zanzibar.graphindex.models import (PAIR_TABLE_PREFIX, IndexStore, Node, ReachFamily,
                                         ReachIn, ReachOut, ReachWhere)
+from zanzibar.schema import parse_openfga_schema
 from zanzibar.graphindex.pairsets import (LAYOUT, InRow, Layout, PairSets,
                                           decode_bits, decode_in, encode_bits, encode_in)
 
@@ -113,11 +117,11 @@ class Model:
         return dict(in_rows), dict(out_rows), dict(family), dict(where)
 
 
-def stored_tables(session):
+def stored_tables(session, layout=SMALL):
     """The four tables as plain values, rows of both stores. An empty row fails here."""
     in_rows, out_rows, family, where = {}, {}, {}, {}
     for o, c, body in session.execute(select(ReachIn.object_id, ReachIn.chunk, ReachIn.body)):
-        row = decode_in(body)
+        row = decode_in(body, layout)
         assert row.members, f'empty reach_in row {o},{c}'
         assert row.direct <= row.members
         assert all(p <= row.members for p in row.paths)
@@ -125,12 +129,12 @@ def stored_tables(session):
         in_rows[(o, c)] = {x: row.get(x) for x in row.members}
     for s, c, body in session.execute(
             select(ReachOut.subject_id, ReachOut.chunk, ReachOut.body)):
-        out_rows[(s, c)] = decode_bits(body)
+        out_rows[(s, c)] = decode_bits(body, layout)
         assert out_rows[(s, c)], f'empty reach_out row {s},{c}'
     for store, c, t, p, body in session.execute(select(
             ReachFamily.store_id, ReachFamily.chunk, ReachFamily.type, ReachFamily.predicate,
             ReachFamily.body)):
-        family[(store, c, t, p)] = decode_bits(body)
+        family[(store, c, t, p)] = decode_bits(body, layout)
         assert family[(store, c, t, p)], f'empty reach_family row {c},{t},{p}'
     for s, t, p, block, mask in session.execute(select(
             ReachWhere.subject_id, ReachWhere.type, ReachWhere.predicate, ReachWhere.block,
@@ -142,7 +146,7 @@ def stored_tables(session):
 
 def assert_tables(session, model, layout, store_id='a'):
     for name, got, want in zip(('reach_in', 'reach_out', 'reach_family', 'reach_where'),
-                               stored_tables(session), model.tables(store_id, layout),
+                               stored_tables(session, layout), model.tables(store_id, layout),
                                strict=True):
         assert got == want, name
 
@@ -242,7 +246,7 @@ def history(engine, seed, steps):
     rng = random.Random(seed)
     model = Model()
     with Session(engine) as session:
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         new_id = id_source(rng, session)
         for n in range(steps):
             before = model.copy()
@@ -270,7 +274,7 @@ def test_default_layout_across_its_borders(engine):
     with Session(engine) as session:
         many = list(range(10_000, 12_000))
         add_nodes(session, 'a', ids + many)
-        sets = PairSets(session, 'a', LEAF)
+        sets = PairSets(session, 'a')
         for i in ids:
             model.kinds[i] = ('doc', 'view')
         for i in many:
@@ -297,20 +301,20 @@ def test_ids_wider_than_32_bits(engine):
     """The new tables' keys hold ids that ``zanzibar_node`` cannot yet."""
     s, o = (1 << 62) + 5, (1 << 61) + 70_000
     with Session(engine) as session:
-        sets = PairSets(session, 'a', LEAF)
+        sets = PairSets(session, 'a')
         sets.apply({(s, o): (1, 3), (o, s): (0, 1)}, born=[(o, 'doc', 'view')])
         assert sets.has([(s, o)]) and not sets.has([(s, o + 1)])
         assert sets.counts([(s, o)]) == {(s, o): (1, 3)}
         assert sets.objects_of(s) == [o] and sets.subjects_of(o) == {s: (1, 3)}
         assert sets.reached(s, 'doc', 'view') == [o]
         sets.apply({(s, o): (-1, -3), (o, s): (0, -1)}, died=[(o, 'doc', 'view')])
-        assert stored_tables(session) == ({}, {}, {}, {})
+        assert stored_tables(session, LAYOUT) == ({}, {}, {}, {})
 
 
 def test_a_removal_reaches_both_directions(engine):
     with Session(engine) as session:
         add_nodes(session, 'a', [1, 2, 3])
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         sets.apply({(1, 2): (1, 1), (1, 3): (0, 1)}, [(2, 'doc', 'view'), (3, 'doc', 'view')])
         assert sets.apply({(1, 2): (-1, -1)}) == {(1, 2): -1}
         assert not sets.has([(1, 2)]) and sets.has([(1, 3)])
@@ -320,9 +324,9 @@ def test_a_removal_reaches_both_directions(engine):
 
 def test_changes_that_do_not_fit_are_refused(engine):
     with Session(engine) as session:
-        add_nodes(session, 'a', [1, 2])
-        sets = PairSets(session, 'a', LEAF, SMALL)
-        born = [(2, 'doc', 'view')]
+        add_nodes(session, 'a', [1, 2, 3])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        born = [(2, 'doc', 'view'), (3, 'doc', 'view')]
         sets.apply({(1, 2): (1, 2)}, born)
         session.commit()
         for changes, born_again, died in (
@@ -331,8 +335,8 @@ def test_changes_that_do_not_fit_are_refused(engine):
                 ({(1, 2): (2, 0)}, (), ()),                    # more direct than paths
                 ({(1, 2): (-2, -1)}, (), ()),                  # direct count below zero
                 ({(1, 2): (0, MAX_PATH_COUNT - 1)}, (), ()),   # past the path count bound
-                ({}, born, ()),                                # born twice
-                ({}, (), [(1, 'doc', 'view')])):               # died, never born
+                ({}, born[1:], ()),                            # born twice (no pair on it)
+                ({}, (), [(4, 'doc', 'view')])):               # died, never born
             with pytest.raises(InvariantViolation):
                 sets.apply(changes, born_again, died)
             session.rollback()
@@ -342,14 +346,15 @@ def test_changes_that_do_not_fit_are_refused(engine):
         # A net change of nothing writes nothing, and makes no row for an absent pair.
         assert sets.apply({(1, 2): (0, 0), (2, 1): (0, 0)}) == {}
         model = Model()
-        model.pairs, model.kinds = {(1, 2): (1, 2)}, {2: ('doc', 'view')}
+        model.pairs = {(1, 2): (1, 2)}
+        model.kinds = {2: ('doc', 'view'), 3: ('doc', 'view')}
         assert_tables(session, model, SMALL)
 
 
 def test_a_node_born_and_dead_in_one_call(engine):
     with Session(engine) as session:
         add_nodes(session, 'a', [1, 2])
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         sets.apply({}, born=[(2, 'doc', 'view')], died=[(2, 'doc', 'view')])
         assert stored_tables(session) == ({}, {}, {}, {})
 
@@ -358,7 +363,7 @@ def test_savepoint_rollback_restores_every_table(engine):
     rng = random.Random(11)
     model = Model()
     with Session(engine) as session:
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         new_id = id_source(rng, session)
         for n in range(30):
             changes, born, died = step(rng, model, new_id)
@@ -386,13 +391,13 @@ def test_clear_takes_one_store_only(engine):
         add_nodes(session, 'a', [1, 2])
         add_nodes(session, 'b', [3, 4])
         for store, s, o in (('a', 1, 2), ('b', 3, 4)):
-            PairSets(session, store, LEAF, SMALL).apply({(s, o): (1, 1)}, [(o, 'doc', 'view')])
-        PairSets(session, 'a', LEAF, SMALL).clear()
+            PairSets(session, store, _test_layout=SMALL).apply({(s, o): (1, 1)}, [(o, 'doc', 'view')])
+        PairSets(session, 'a', _test_layout=SMALL).clear()
         other = Model()
         other.pairs, other.kinds = {(3, 4): (1, 1)}, {4: ('doc', 'view')}
         assert_tables(session, other, SMALL, 'b')
-        assert list(PairSets(session, 'a', LEAF, SMALL).iter_pairs()) == []
-        assert list(PairSets(session, 'b', LEAF, SMALL).iter_pairs()) == [(3, 4, 1, 1)]
+        assert list(PairSets(session, 'a', _test_layout=SMALL).iter_pairs()) == []
+        assert list(PairSets(session, 'b', _test_layout=SMALL).iter_pairs()) == [(3, 4, 1, 1)]
 
 
 def test_only_the_pair_tables_are_written(engine):
@@ -411,7 +416,7 @@ def test_only_the_pair_tables_are_written(engine):
         session.commit()
         event.listen(engine, 'before_cursor_execute', watch)
         try:
-            sets = PairSets(session, 'a', LEAF, SMALL)
+            sets = PairSets(session, 'a', _test_layout=SMALL)
             sets.apply({(1, 2): (1, 1)}, born=[(2, 'doc', 'view')])
             sets.apply({(1, 2): (-1, -1)}, died=[(2, 'doc', 'view')])
             sets.clear()
@@ -436,7 +441,8 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
 
     with Session(engine) as session:
         session.add(IndexStore(id='a'))
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        add_nodes(session, 'a', [*range(1, 3002), 5000])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         ids = list(range(1, 3001))
         sets.apply({(s, s + 1): (1, 1) for s in ids} | {(5000, o): (1, 1) for o in ids},
                    born=[(o, 'doc', 'view') for o in range(1, 3002)])
@@ -445,9 +451,18 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
         try:
             sets.has([(5000, 9), (5000, 99)])
             sets.counts([(5000, 9), (7, 8)])
+            assert sets.reached(5000, 'doc', 'view')[:2] == [1, 2]
+            assert len(list(sets.iter_pairs())) == 6000
             sets.apply({(5000, 9): (-1, -1), (7, 9): (1, 1)})
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
+        # ``iter_pairs`` streams: the walk of the nodes gives its order, nothing is sorted.
+        streamed = [(t, p) for t, p in asked if 'JOIN zanzibar_node' in t]
+        assert len(streamed) == 1, asked
+        plan = [row[-1] for row in session.connection().exec_driver_sql(
+            'EXPLAIN QUERY PLAN ' + streamed[0][0], streamed[0][1])]
+        assert not any('TEMP B-TREE' in row for row in plan), plan
+        asked.remove(streamed[0])
         steps = [row[-1] for statement, parameters in asked for row in
                  session.connection().exec_driver_sql('EXPLAIN QUERY PLAN ' + statement,
                                                       parameters)]
@@ -455,7 +470,8 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
         for s in searches:
             assert s.startswith('SEARCH'), s
             last = {'zanzibar_reach_out': 'chunk=?', 'zanzibar_reach_in': 'chunk=?',
-                    'zanzibar_reach_where': 'block=?', 'zanzibar_reach_family': 'chunk=?'}
+                    'zanzibar_reach_where': 'block=?', 'zanzibar_reach_family': 'chunk=?',
+                    'w': 'predicate=?'}                 # ``reached``: the whole relation
             assert last[s.split()[1]] in s, s
         assert len(searches) >= 6, steps
     engine.dispose()
@@ -467,7 +483,7 @@ def test_apply_never_reads_a_whole_side(engine, monkeypatch):
     with Session(engine) as session:
         ids = list(range(1, 401))
         add_nodes(session, 'a', ids)
-        sets = PairSets(session, 'a', LEAF, SMALL)
+        sets = PairSets(session, 'a', _test_layout=SMALL)
         sets.apply({(1, o): (1, 1) for o in ids[1:]} | {(s, 400): (1, 1) for s in ids[1:-1]},
                    [(i, 'doc', 'view') for i in ids])
         keys_asked, rows_back, selects = [], [], []
@@ -512,7 +528,7 @@ def two_writers(engine, first):
     with Session(engine) as session:
         add_nodes(session, 'a', [1, 2, 3, 4])
         born = [(i, 'doc', 'view') for i in (3, 4)]
-        PairSets(session, 'a', LEAF, SMALL).apply({(1, 3): (1, 1)}, born)
+        PairSets(session, 'a', _test_layout=SMALL).apply({(1, 3): (1, 1)}, born)
         session.commit()
     removal, addition = {(1, 3): (-1, -1)}, {(1, 4): (1, 1), (2, 3): (1, 1)}
     one, two = (removal, addition) if first == 'removes' else (addition, removal)
@@ -522,14 +538,14 @@ def two_writers(engine, first):
     def second():
         try:
             with Session(other) as session:
-                PairSets(session, 'a', LEAF, SMALL).apply(two)
+                PairSets(session, 'a', _test_layout=SMALL).apply(two)
                 session.commit()
         except BaseException as exc:      # reported by the main thread
             failures.append(exc)
 
     try:
         with Session(engine) as session:
-            PairSets(session, 'a', LEAF, SMALL).apply(one)
+            PairSets(session, 'a', _test_layout=SMALL).apply(one)
             thread = threading.Thread(target=second)
             thread.start()
             thread.join(1.0)
@@ -556,7 +572,8 @@ def _no_removals_from_reach_out(monkeypatch):
 def _counts_lost_on_repack(monkeypatch):
     real = pairsets.decode_in
     monkeypatch.setattr(pairsets, 'decode_in',
-                        lambda body: InRow(real(body).members, real(body).direct))
+                        lambda body, layout: InRow(real(body, layout).members,
+                                                   real(body, layout).direct))
 
 
 def _empty_rows_kept(monkeypatch):
@@ -596,7 +613,7 @@ def test_sets_of_every_shape_come_back(layout):
         masks.append(sum(1 << i for i in picked))
         masks.append((1 << min(n, size)) - 1)
     for mask in masks:
-        assert decode_bits(encode_bits(mask, layout)) == mask
+        assert decode_bits(encode_bits(mask, layout), layout) == mask
 
 
 def test_rows_of_every_shape_come_back():
@@ -620,6 +637,8 @@ def test_rows_of_every_shape_come_back():
         for x in list(want)[::2]:
             back.put(x, 0, 0)
             del want[x]
+        if not want:                               # an empty row is deleted, never stored
+            continue
         again = decode_in(encode_in(back))
         assert {x: again.get(x) for x in again.members} == want
         assert again.get(next(i for i in range(70000) if i not in want)) == (0, 0)
@@ -629,3 +648,247 @@ def test_an_unusable_layout_is_refused():
     for bad in (dict(out_bits=17), dict(in_bits=0), dict(where_chunks=64)):
         with pytest.raises(ValueError):
             Layout(**bad)
+
+
+# ---- misuse and damage ------------------------------------------------------------------
+
+def test_births_and_deaths_out_of_order_are_refused(engine):
+    """A birth after a pair into the node would leave ``reach_where`` without its bit, a death
+    before the last pair would leave pairs of a dead node: both raise."""
+    born = [(2, 'doc', 'view')]
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2, 3])
+        session.commit()
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(1, 2): (1, 1)})
+        with pytest.raises(InvariantViolation, match='born after'):
+            sets.apply({}, born)
+        session.rollback()
+        for pair in ((1, 2), (2, 3)):                      # a pair into it, a pair from it
+            sets.apply({pair: (1, 1)}, born)
+            with pytest.raises(InvariantViolation, match='pair left'):
+                sets.apply({}, died=born)
+            session.rollback()
+        # In one call: born with its first pair, dead with its last.
+        sets.apply({(1, 2): (1, 1), (2, 3): (1, 1)}, born)
+        sets.apply({(1, 2): (-1, -1), (2, 3): (-1, -1)}, died=born)
+        assert stored_tables(session) == ({}, {}, {}, {})
+
+
+@pytest.mark.parametrize('damage, changes', [
+    ('delete from zanzibar_reach_out', {(1, 2): (-1, -1)}),      # a removal finds no bit
+    ('delete from zanzibar_reach_in', {(1, 2): (1, 1)}),         # an addition finds its bit
+    ('delete from zanzibar_reach_where', {(1, 2): (-1, -1), (1, 3): (-1, -1)}),
+    ('delete from zanzibar_reach_in', {(1, 2): (-1, -1)}),
+], ids=['out-lost', 'in-lost', 'where-lost', 'in-lost-removal'])
+def test_a_change_on_disagreeing_tables_raises(engine, damage, changes):
+    """One table damaged behind ``apply``'s back: the next change there refuses, rather than
+    leave a bit that ``has`` would answer from."""
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2, 3])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(1, 2): (1, 1), (1, 3): (1, 1)}, [(2, 'doc', 'view'), (3, 'doc', 'view')])
+        session.connection().exec_driver_sql(damage)
+        with pytest.raises(InvariantViolation):
+            sets.apply(changes)
+
+
+def test_reached_refuses_a_chunk_that_holds_nothing(engine):
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        session.connection().exec_driver_sql('delete from zanzibar_reach_family')
+        with pytest.raises(InvariantViolation, match='holds nothing'):
+            sets.reached(1, 'doc', 'view')
+
+
+def test_another_store_in_the_same_chunk_changes_nothing(engine):
+    """The families of two stores share a chunk and a relation: each keeps its own bits."""
+    with Session(engine) as session:
+        add_nodes(session, 'a', [2])
+        add_nodes(session, 'b', [3])
+        add_nodes(session, 'a', [4])
+        add_nodes(session, 'b', [5])
+        a = PairSets(session, 'a', _test_layout=SMALL)
+        b = PairSets(session, 'b', _test_layout=SMALL)
+        a.apply({}, [(2, 'doc', 'view')])
+        b.apply({}, [(3, 'doc', 'view')])
+        a.apply({(4, 2): (1, 1)}, [(4, 'user', '...')])
+        b.apply({(5, 3): (1, 1)}, [(5, 'user', '...')])
+        assert a.reached(4, 'doc', 'view') == [2]
+        assert b.reached(5, 'doc', 'view') == [3]
+
+
+def test_clear_locks_before_it_deletes(engine):
+    """``clear`` waits for a writer that holds the store's lock, and its first statement takes
+    that lock (on SQLite any write would wait, so the order is what tells there)."""
+    statements: list[str] = []
+    other = another_engine(engine)
+    event.listen(other, 'before_cursor_execute',
+                 lambda conn, cursor, statement, *rest: statements.append(statement))
+    failures: list[BaseException] = []
+
+    def second():
+        try:
+            with Session(other) as session:
+                PairSets(session, 'a', _test_layout=SMALL).clear()
+                session.commit()
+        except BaseException as exc:
+            failures.append(exc)
+
+    try:
+        with Session(engine) as session:
+            PairSets(session, 'a', _test_layout=SMALL).lock()
+            thread = threading.Thread(target=second)
+            thread.start()
+            thread.join(1.0)
+            waited = thread.is_alive()
+            session.commit()
+        thread.join(60)
+        assert not thread.is_alive() and not failures, failures
+        assert waited, 'clear did not wait for the writer'
+        first = next(s for s in statements
+                     if s.split()[0].upper() in ('SELECT', 'UPDATE', 'DELETE')
+                     and 'zanzibar_' in s)
+        assert 'zanzibar_store' in first, first
+    finally:
+        other.dispose()
+
+
+@pytest.mark.parametrize('n', [449, 451, 901, 1500])
+def test_reads_of_more_keys_than_a_statement_holds(engine, n):
+    with Session(engine) as session:
+        ids = list(range(1, n + 1))
+        add_nodes(session, 'a', [*ids, 5000])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(5000, o): (1, 1) for o in ids})
+        probes = [(5000, o) for o in ids]
+        assert sets.counts(probes) == {p: (1, 1) for p in probes}
+        assert all(sets.has([p]) for p in probes[-3:])
+        # ``apply`` in one batch of all of them: the keyed read, update and delete.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pairsets, 'ROWS_PER_BATCH', 10_000)
+            sets.apply({p: (0, 1) for p in probes})
+            assert sets.counts(probes) == {p: (1, 2) for p in probes}
+            sets.apply({p: (-1, -2) for p in probes})
+        assert stored_tables(session) == ({}, {}, {}, {})
+
+
+def test_a_store_without_its_row_is_refused(engine):
+    """There is nothing to lock, so two writers would not wait for each other."""
+    with Session(engine) as session:
+        sets = PairSets(session, 'nobody')
+        for call in (sets.lock, sets.clear, lambda: sets.apply({(1, 2): (1, 1)})):
+            with pytest.raises(InvariantViolation, match='no store'):
+                call()
+            session.rollback()
+
+
+def test_rows_of_no_node_are_listed_and_cleared(engine):
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2])
+        add_nodes(session, 'b', [3, 4])
+        a = PairSets(session, 'a', _test_layout=SMALL)
+        a.apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        PairSets(session, 'b', _test_layout=SMALL).apply({(3, 4): (1, 1)},
+                                                         [(4, 'doc', 'view')])
+        assert a.orphans() == {}
+        # Ids that are no node: what a node deleted without its pairs would leave.
+        a.apply({(50, 60): (1, 1)}, [(60, 'doc', 'view')])
+        assert list(a.iter_pairs()) == [(1, 2, 1, 1)]
+        assert a.orphans() == {'zanzibar_reach_out': [50], 'zanzibar_reach_in': [60],
+                               'zanzibar_reach_where': [50]}
+        a.clear()
+        assert a.orphans() == {}
+        other = Model()
+        other.pairs, other.kinds = {(3, 4): (1, 1)}, {4: ('doc', 'view')}
+        assert_tables(session, other, SMALL, 'b')
+
+
+def _bodies():
+    """Bodies of every kind and shape, with the decoder that reads them."""
+    rng = random.Random(8)
+    for n in (1, 3, 6, 40, 300, 2000, 4095):
+        mask = sum(1 << i for i in rng.sample(range(4096), n))
+        yield f'bits-{n}', encode_bits(mask), decode_bits
+    yield 'bits-full', encode_bits((1 << 4096) - 1), decode_bits
+    for n in (1, 4, 9, 300, 3000):
+        row = InRow()
+        for x in rng.sample(range(65536), n):
+            paths = rng.choice((1, 1, 2, 5))
+            row.put(x, rng.choice((0, 1, paths)), paths)
+        yield f'row-{n}', encode_in(row), decode_in
+    run = InRow(BitMap(range(100, 900)))
+    yield 'row-run', encode_in(run), decode_in
+
+
+def test_a_cut_or_lengthened_body_raises():
+    kinds = set()
+    for name, body, decode in _bodies():
+        decode(body)
+        if decode is decode_bits:
+            kinds.add(body[:1])
+        cuts = range(len(body)) if len(body) < 200 else [
+            *range(8), *range(8, len(body), len(body) // 60), len(body) - 2, len(body) - 1]
+        for n in cuts:
+            with pytest.raises(InvariantViolation):
+                decode(body[:n])
+        for tail in (b'\x00', b'\x00\x00', b'\x09\x00'):
+            with pytest.raises(InvariantViolation):
+                decode(body + tail)
+    assert kinds == {b'L', b'Z', b'B'}
+
+
+def test_a_body_that_does_not_fit_its_layout_or_itself_raises():
+    wrong = [
+        (decode_bits, encode_bits(1 << 4096 - 1), SMALL),          # past the chunk
+        (decode_bits, b'L\x02\x05\x00\x05\x00', LAYOUT),           # a member twice
+        (decode_bits, b'Qx', LAYOUT),
+        (decode_in, encode_in(InRow(BitMap([1, 40]))), SMALL),     # past the chunk
+        (decode_in, encode_in(InRow(BitMap([1]), BitMap([1, 2]))), LAYOUT),
+        (decode_in, encode_in(InRow(BitMap([1]), BitMap(), [BitMap([9])])), LAYOUT),
+        (decode_in, encode_in(InRow(BitMap([1, 2]), BitMap([1]), [], [BitMap([2])])), LAYOUT),
+        (decode_in, encode_in(InRow()), LAYOUT),                   # holds nobody
+    ]
+    for decode, body, layout in wrong:
+        with pytest.raises(InvariantViolation):
+            decode(body, layout)
+
+
+def test_reached_is_one_statement(engine):
+    """Two statements could name a state that never was (READ COMMITTED)."""
+    seen: list[str] = []
+    with Session(engine) as session:
+        add_nodes(session, 'a', [1, 2])
+        sets = PairSets(session, 'a', _test_layout=SMALL)
+        sets.apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
+        event.listen(engine, 'before_cursor_execute',
+                     lambda conn, cursor, statement, *rest: seen.append(statement))
+        assert sets.reached(1, 'doc', 'view') == [2]
+        assert len(seen) == 1, seen
+
+
+def test_every_leaf_relation_of_a_compiled_schema_reads_as_a_leaf():
+    """``reach_where`` leaves leaves out by their name alone."""
+    leaves = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        for path in sorted((Path(__file__).parent / 'fga_schemas').glob('*.fga')):
+            try:
+                info = parse_openfga_schema(path.read_text()).schema_info
+            except ValueError:
+                continue
+            for _, predicate in info.leaf_families:
+                assert pairsets._is_leaf(predicate), (path.name, predicate)
+                leaves += 1
+    assert leaves > 5, leaves
+    assert not pairsets._is_leaf('...') and not pairsets._is_leaf('view')
+
+
+def test_no_code_of_the_library_gives_a_test_layout():
+    """A store written under one layout and read under another names objects never linked."""
+    src = Path(pairsets.__file__).parents[1]
+    users = [p.relative_to(src).as_posix() for p in src.rglob('*.py')
+             if '_test_layout=' in p.read_text(encoding='utf-8')]
+    assert users == ['graphindex/pairsets.py'], users

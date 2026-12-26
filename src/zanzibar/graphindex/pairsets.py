@@ -6,6 +6,10 @@ reach the object, with the direct and path counts. A pair is in both or in neith
 ``zanzibar_reach_family`` says which ids of an object chunk are concrete nodes of one
 ``(type, predicate)``, and ``zanzibar_reach_where`` in which chunks a subject reaches one.
 No row holds nothing. Only ``PairSets.apply`` and ``PairSets.clear`` change the tables.
+
+Each read of ``PairSets`` is one statement, so it sees one state of the database. A read that
+takes several calls, or (on SQLite) one call over more keys than a statement holds, needs
+``zanzibar.store.source.snapshot_read`` or the store's lock.
 """
 # TK-364. The form, its sizes and why it was chosen:
 # docs/tk350-full-size-plan-2026-12-25.md, sections 3, 4 and 13.
@@ -22,19 +26,20 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pyroaring import BitMap
-from sqlalchemy import delete, select as sa_select
+from sqlalchemy import delete, select as sa_select, text
 from sqlmodel import Session
 
-from .core import (MAX_PATH_COUNT, delete_by_key, rows_by_key, store_lock_statements,
-                   take_row_write_lock, upsert_rows)
+from .core import (MAX_PATH_COUNT, delete_by_key, rows_by_id, rows_by_key,
+                   store_lock_statements, take_row_write_lock, upsert_rows)
 from .invariants import InvariantViolation
-from .models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere
+from .models import IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere
 
 _IN: Any = ReachIn.__table__              # type: ignore[attr-defined]
 _OUT: Any = ReachOut.__table__            # type: ignore[attr-defined]
 _FAMILY: Any = ReachFamily.__table__      # type: ignore[attr-defined]
 _WHERE: Any = ReachWhere.__table__        # type: ignore[attr-defined]
 _NODE: Any = Node.__table__               # type: ignore[attr-defined]
+_STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
 
 #: Rows of one table that ``apply`` reads, changes and writes back at a time.
 ROWS_PER_BATCH = 500
@@ -42,8 +47,9 @@ ROWS_PER_BATCH = 500
 
 @dataclass(frozen=True)
 class Layout:
-    """How ids are cut into rows. One value for the life of a database: a row does not say
-    which layout wrote it. Only tests use another, so that small stores cross rows."""
+    """How ids are cut into rows. ``LAYOUT`` is the one production uses, for the life of a
+    database: a row does not say which layout wrote it, and another one reads wrong ids. Only
+    tests make another, so that small stores cross rows (``PairSets(_test_layout=...)``)."""
     out_bits: int = 12          # object ids in one row of reach_out and reach_family: 2**out_bits
     in_bits: int = 16           # subject ids in one row of reach_in: 2**in_bits
     where_chunks: int = 60      # object chunks in one row of reach_where, one bit each
@@ -77,36 +83,54 @@ def _u16(values: Sequence[int]) -> bytes:
     return struct.pack(f'<{len(values)}H', *values)
 
 
-def _from_u16(b: bytes) -> tuple[int, ...]:
-    return struct.unpack(f'<{len(b) // 2}H', b)
+def _from_u16(b: bytes, bits: int) -> tuple[int, ...]:
+    """Offsets below ``2**bits``, strictly ascending."""
+    if len(b) % 2:
+        raise InvariantViolation('damaged body: half a member')
+    values = struct.unpack(f'<{len(b) // 2}H', b)
+    if values and (values[-1] >> bits or any(x >= y for x, y in itertools.pairwise(values))):
+        raise InvariantViolation('damaged body: members out of order or past the chunk')
+    return values
 
 
 def encode_bits(mask: int, layout: Layout = LAYOUT) -> bytes:
-    """A set of offsets as the shortest of: ``L`` a list, ``Z`` the deflated bit string, ``B``
-    the bit string."""
+    """A set of offsets as the shortest of: ``L`` a count and a list, ``Z`` the deflated bit
+    string, ``B`` the bit string."""
     n = mask.bit_count()
     if n <= 6:
-        return b'L' + _u16(bits_of(mask))
+        return b'L' + bytes((n,)) + _u16(bits_of(mask))
     size = ((1 << layout.out_bits) + 7) // 8
     plain = mask.to_bytes(size, 'little')
     packer = zlib.compressobj(6, zlib.DEFLATED, -15)
     packed = packer.compress(plain) + packer.flush()
     if n <= 200 and 2 * n <= min(len(packed), size):
-        return b'L' + _u16(bits_of(mask))
+        return b'L' + bytes((n,)) + _u16(bits_of(mask))
     return b'Z' + packed if len(packed) < size else b'B' + plain
 
 
-def decode_bits(body: bytes) -> int:
+def decode_bits(body: bytes, layout: Layout = LAYOUT) -> int:
+    """The set of ``encode_bits``. A body that is cut, too long, or holds an offset past the
+    chunk raises ``InvariantViolation``."""
     body = bytes(body)
-    kind = body[:1]
+    kind, rest = body[:1], body[1:]
+    size = ((1 << layout.out_bits) + 7) // 8
     if kind == b'Z':
-        return int.from_bytes(zlib.decompress(body[1:], -15), 'little')
-    if kind == b'B':
-        return int.from_bytes(body[1:], 'little')
-    if kind != b'L':
-        raise InvariantViolation(f'unknown body kind {kind!r}')
+        unpacker = zlib.decompressobj(-15)
+        try:
+            rest = unpacker.decompress(rest, size + 1)
+        except zlib.error as exc:
+            raise InvariantViolation(f'damaged body: {exc}') from exc
+        if not unpacker.eof or unpacker.unused_data or unpacker.unconsumed_tail:
+            raise InvariantViolation('damaged body: a cut or lengthened deflate stream')
+    if kind in (b'Z', b'B'):
+        mask = int.from_bytes(rest, 'little')
+        if len(rest) != size or mask >> (1 << layout.out_bits):
+            raise InvariantViolation('damaged body: a bit string of the wrong length')
+        return mask
+    if kind != b'L' or not rest or len(rest) != 1 + 2 * rest[0]:
+        raise InvariantViolation(f'damaged body: kind {kind!r} of {len(body)} bytes')
     mask = 0
-    for x in _from_u16(body[1:]):
+    for x in _from_u16(rest[1:], layout.out_bits):
         mask |= 1 << x
     return mask
 
@@ -123,8 +147,21 @@ def _encode_set(members: BitMap) -> bytes:
     return bytes((n,)) + _u16(list(members))
 
 
-def _decode_set(b: bytes) -> BitMap:
-    return BitMap.deserialize(b[1:]) if b[0] == 255 else BitMap(_from_u16(b[1:]))
+def _decode_set(b: bytes, bits: int) -> BitMap:
+    if not b:
+        raise InvariantViolation('damaged body: a set is missing')
+    if b[0] != 255:
+        if len(b) != 1 + 2 * b[0]:
+            raise InvariantViolation('damaged body: a list that does not match its count')
+        return BitMap(_from_u16(b[1:], bits))
+    try:
+        members = BitMap.deserialize(b[1:])
+    except (ValueError, IndexError) as exc:
+        raise InvariantViolation(f'damaged body: {exc}') from exc
+    # The bytes of a set are as long as the set says: a cut or a tail changes that.
+    if len(members.serialize()) != len(b) - 1 or (members and members.max() >> bits):
+        raise InvariantViolation('damaged body: a bitmap of the wrong length or past the chunk')
+    return members
 
 
 @dataclass
@@ -188,41 +225,69 @@ def encode_in(row: InRow) -> bytes:
     return head + b''.join(struct.pack('<H', len(x)) + x for x in sets) + _encode_set(row.members)
 
 
-def decode_in(body: bytes) -> InRow:
+def decode_in(body: bytes, layout: Layout = LAYOUT) -> InRow:
+    """The row of ``encode_in``. A body that is cut, too long, or whose sets do not fit each
+    other raises ``InvariantViolation``."""
     body = bytes(body)
+    if not body or body[0] & 128 and len(body) < 2:
+        raise InvariantViolation('damaged body: no head')
     head, at, n_direct = body[0], 1, 0
     if head & 128:
         n_direct, at = body[1], 2
     mode, n_paths = head & 3, head >> 2 & 31
     sets = []
     for _ in range((mode == 2) + n_paths + n_direct):
-        length, = struct.unpack_from('<H', body, at)
-        sets.append(_decode_set(body[at + 2:at + 2 + length]))
+        length = int.from_bytes(body[at:at + 2], 'little')
+        if at + 2 + length > len(body):
+            raise InvariantViolation('damaged body: cut inside a set')
+        sets.append(_decode_set(body[at + 2:at + 2 + length], layout.in_bits))
         at += 2 + length
-    members = _decode_set(body[at:])
-    direct = sets.pop(0) if mode == 2 else members.copy() if mode else BitMap()
-    return InRow(members, direct, sets[:n_paths], sets[n_paths:])
+    members = _decode_set(body[at:], layout.in_bits)
+    direct = sets.pop(0) if mode == 2 else members.copy() if mode == 1 else BitMap()
+    paths, directs = sets[:n_paths], sets[n_paths:]
+    if (mode == 3 or not members or not direct <= members
+            or not all(p <= members for p in paths) or not all(q <= direct for q in directs)):
+        raise InvariantViolation('damaged body: sets that do not fit each other')
+    return InRow(members, direct, paths, directs)
 
 
 # --------------------------------------------------------------------------- #
 # The tables
 # --------------------------------------------------------------------------- #
 
+def _is_leaf(predicate: str) -> bool:
+    """A leaf relation of a boolean rule, ``<relation>.<index>``: ``.`` is refused in a
+    declared name, and ``...`` is the bare subject's predicate (invariant I4)."""
+    return '.' in predicate and predicate != '...'
+
+
+#: The tables that hold rows for a node id, with the column of that id.
+_BY_NODE: tuple[tuple[Any, Any], ...] = ((_OUT, _OUT.c.subject_id), (_IN, _IN.c.object_id),
+                                         (_WHERE, _WHERE.c.subject_id))
+
+
+def _no_node(column: Any) -> Any:
+    return ~sa_select(_NODE.c.id).where(_NODE.c.id == column).exists()
+
 class PairSets:
     """Every read and write of one store's pairs, in the caller's session and transaction.
 
-    ``leaf`` is the schema's ``(type, predicate)`` leaf relations, which ``reach_where`` leaves
-    out (no lookup answers them); every writer of a store must give the same."""
+    ``reach_where`` leaves out the leaf relations of boolean rules (``_is_leaf``): no lookup
+    answers them. ``_test_layout`` is for tests; no code of the library passes it."""
 
-    def __init__(self, session: Session, store_id: str, leaf: Collection[tuple[str, str]],
-                 layout: Layout = LAYOUT) -> None:
-        self.session, self.store_id, self.layout = session, store_id, layout
-        self.leaf = frozenset(leaf)
+    def __init__(self, session: Session, store_id: str, *,
+                 _test_layout: Layout | None = None) -> None:
+        self.session, self.store_id = session, store_id
+        self.layout = LAYOUT if _test_layout is None else _test_layout
 
     def lock(self) -> None:
         """The store's write lock, until the transaction ends (the one every graph write takes).
-        A read that a later write rests on must come after it."""
+        A read that a later write rests on must come after it. A store with no row in
+        ``zanzibar_store`` has nothing to lock and is refused."""
         take_row_write_lock(self.session, *store_lock_statements(self.store_id))
+        if self.session.connection().execute(
+                sa_select(_STORE.c.id).where(_STORE.c.id == self.store_id)).first() is None:
+            raise InvariantViolation(f'no store {self.store_id!r}: its lock holds nothing')
 
     # ---- reads -------------------------------------------------------------
 
@@ -233,9 +298,9 @@ class PairSets:
         return subject_id >> self.layout.in_bits, subject_id & (1 << self.layout.in_bits) - 1
 
     def has(self, pairs: Collection[tuple[int, int]]) -> bool:
-        """Whether any of these ``(subject, object)`` pairs is stored: one read of ``reach_out``."""
+        """Whether any of these ``(subject, object)`` pairs is stored: a read of ``reach_out``."""
         keys = sorted({(s, self._split_out(o)[0]) for s, o in pairs})
-        got = {(s, c): decode_bits(body) for s, c, body in rows_by_key(
+        got = {(s, c): decode_bits(body, self.layout) for s, c, body in rows_by_key(
             self.session, (_OUT.c.subject_id, _OUT.c.chunk, _OUT.c.body),
             (_OUT.c.subject_id, _OUT.c.chunk), keys)}
         for s, o in pairs:
@@ -247,7 +312,7 @@ class PairSets:
     def counts(self, pairs: Collection[tuple[int, int]]) -> dict[tuple[int, int], tuple[int, int]]:
         """``{(subject, object): (direct count, path count)}`` of those pairs that are stored."""
         keys = sorted({(o, self._split_in(s)[0]) for s, o in pairs})
-        rows = {(o, c): decode_in(body) for o, c, body in rows_by_key(
+        rows = {(o, c): decode_in(body, self.layout) for o, c, body in rows_by_key(
             self.session, (_IN.c.object_id, _IN.c.chunk, _IN.c.body),
             (_IN.c.object_id, _IN.c.chunk), keys)}
         out = {}
@@ -264,7 +329,7 @@ class PairSets:
                  .where(_OUT.c.subject_id == subject_id).order_by(_OUT.c.chunk))
         return [(chunk << self.layout.out_bits) + x
                 for chunk, body in self.session.connection().execute(query)
-                for x in bits_of(decode_bits(body))]
+                for x in bits_of(decode_bits(body, self.layout))]
 
     def subjects_of(self, object_id: int) -> dict[int, tuple[int, int]]:
         """``{subject: (direct count, path count)}`` of everything that reaches the object, in
@@ -273,7 +338,7 @@ class PairSets:
                  .where(_IN.c.object_id == object_id).order_by(_IN.c.chunk))
         out = {}
         for chunk, body in self.session.connection().execute(query):
-            row = decode_in(body)
+            row = decode_in(body, self.layout)
             base = chunk << self.layout.in_bits
             for x in row.members:
                 out[base + x] = row.get(x)
@@ -281,40 +346,59 @@ class PairSets:
 
     def reached(self, subject_id: int, type: str, predicate: str) -> list[int]:
         """The concrete ``(type, predicate)`` nodes the subject reaches, ascending, reading only
-        chunks that ``reach_where`` names. Empty for a leaf relation."""
+        chunks that ``reach_where`` names. Empty for a leaf relation. One statement."""
         width = self.layout.where_chunks
-        query = sa_select(_WHERE.c.block, _WHERE.c.chunks).where(
-            _WHERE.c.subject_id == subject_id, _WHERE.c.type == type,
-            _WHERE.c.predicate == predicate)
-        chunks = sorted(block * width + i
-                        for block, mask in self.session.connection().execute(query)
-                        for i in bits_of(mask))
-        bodies = dict(tuple(row) for row in rows_by_key(
-            self.session, (_OUT.c.chunk, _OUT.c.body), (_OUT.c.subject_id, _OUT.c.chunk),
-            [(subject_id, c) for c in chunks]))
-        t = _FAMILY.c
-        families = dict(tuple(row) for row in rows_by_key(
-            self.session, (t.chunk, t.body), (t.store_id, t.chunk, t.type, t.predicate),
-            [(self.store_id, c, type, predicate) for c in chunks]))
-        # A chunk that lost its row between the two statements holds no answer any more.
-        return [(c << self.layout.out_bits) + x
-                for c in chunks if c in bodies and c in families
-                for x in bits_of(decode_bits(bodies[c]) & decode_bits(families[c]))]
+        # The bits of a block as rows; each chunk named is then fetched by its whole key.
+        bits = ','.join(f'({i})' for i in range(width))
+        rows = self.session.connection().execute(text(
+            'select c.chunk,'
+            f' (select body from {_OUT.name} where subject_id = :s and chunk = c.chunk),'
+            f' (select body from {_FAMILY.name} where store_id = :store and chunk = c.chunk'
+            ' and type = :t and predicate = :p)'
+            f' from (select w.block * {width} + i.column1 as chunk'
+            f' from {_WHERE.name} as w cross join (values {bits}) as i'
+            ' where w.subject_id = :s and w.type = :t and w.predicate = :p'
+            ' and (w.chunks >> i.column1) & 1 = 1) as c order by c.chunk'),
+            {'s': subject_id, 'store': self.store_id, 't': type, 'p': predicate})
+        out: list[int] = []
+        for chunk, body, family in rows:
+            if body is None or family is None:
+                raise InvariantViolation(
+                    f'reach_where names chunk {chunk} of {subject_id}, which holds nothing')
+            out += [(chunk << self.layout.out_bits) + x for x in bits_of(
+                decode_bits(body, self.layout) & decode_bits(family, self.layout))]
+        return out
 
     def iter_pairs(self) -> Iterator[tuple[int, int, int, int]]:
-        """``(subject, object, direct count, path count)`` of every pair of the store, streamed
-        from ``reach_in`` (by object, then subject). For audits: it reads the whole store."""
+        """``(subject, object, direct count, path count)`` of the store's pairs, streamed from
+        ``reach_in`` by object id, then subject. For audits: it reads the whole store.
+
+        A row whose object has no row in ``zanzibar_node`` belongs to no store and is NOT
+        listed: an audit asks ``orphans`` too."""
         query = (sa_select(_IN.c.object_id, _IN.c.chunk, _IN.c.body)
                  .select_from(_IN.join(_NODE, _NODE.c.id == _IN.c.object_id))
                  .where(_NODE.c.store_id == self.store_id)
-                 .order_by(_IN.c.object_id, _IN.c.chunk))
+                 # By the node's id, which the walk of the nodes gives: SQLite then sorts
+                 # nothing, so the rows stream.
+                 .order_by(_NODE.c.id, _IN.c.chunk))
         rows = self.session.connection().execute(
             query.execution_options(yield_per=ROWS_PER_BATCH))
         for object_id, chunk, body in rows:
-            row = decode_in(body)
+            row = decode_in(body, self.layout)
             base = chunk << self.layout.in_bits
             for x in row.members:
                 yield (base + x, object_id, *row.get(x))
+
+    def orphans(self) -> dict[str, list[int]]:
+        """``{table: ids}`` of the rows kept for a node id that ``zanzibar_node`` does not
+        hold, in ANY store (such a row no longer says whose it was). Reads whole tables."""
+        out = {}
+        for table, column in _BY_NODE:
+            found = sa_select(column).where(_no_node(column)).distinct().order_by(column)
+            ids = [i for i, in self.session.connection().execute(found)]
+            if ids:
+                out[table.name] = ids
+        return out
 
     # ---- writes ------------------------------------------------------------
 
@@ -327,7 +411,9 @@ class PairSets:
         each the net change. ``born`` and ``died``: ``(id, type, predicate)`` of CONCRETE
         nodes created and deleted. A node is born in this call or an earlier one than its first
         pair, and dies in this call or a later one than its last: ``reach_where`` is kept from
-        the families as they are here.
+        the families as they are here. A birth after a pair INTO the node, and a death with a
+        pair left on either side, raise; a concrete node never born cannot be told from a
+        wildcard and is not caught.
 
         Takes the store's lock. A change that does not fit what is stored raises
         ``InvariantViolation``. A raise leaves the transaction half written: roll it back.
@@ -337,6 +423,8 @@ class PairSets:
         the family and ``reach_where`` rows of those; a whole subject's or object's rows are
         never read."""
         self.lock()
+        born, died = list(born), list(died)
+        self._refuse_pairs(born, (_IN.c.object_id,), 'born after a pair into it')
         flips = self._apply_in(changes)
         add: dict[tuple[int, int], int] = defaultdict(int)
         cut: dict[tuple[int, int], int] = defaultdict(int)
@@ -348,7 +436,16 @@ class PairSets:
         # Before the families: ``reach_where`` needs them as they were, the newly born added.
         self._apply_out(add, cut, born_in)
         self._apply_family(born_in, died_in)
+        self._refuse_pairs(died, (_IN.c.object_id, _OUT.c.subject_id), 'dead with a pair left')
         return flips
+
+    def _refuse_pairs(self, nodes: Sequence[tuple[int, str, str]], columns: Sequence[Any],
+                      what: str) -> None:
+        ids = [i for i, _, _ in nodes]
+        for column in columns:
+            found = rows_by_id(self.session, (column,), column, ids, limit=1)
+            if found:
+                raise InvariantViolation(f'node {found[0][0]} is {what}')
 
     def _apply_in(self, changes: Mapping[tuple[int, int], tuple[int, int]]
                   ) -> dict[tuple[int, int], int]:
@@ -364,7 +461,7 @@ class PairSets:
                 self.session, (*key, _IN.c.body), key, batch)}
             kept, gone = [], []
             for k in batch:
-                row = decode_in(old[k]) if k in old else InRow()
+                row = decode_in(old[k], self.layout) if k in old else InRow()
                 for s, x, d_direct, d_paths in per[k]:
                     direct, paths = row.get(x)
                     row.put(x, direct + d_direct, paths + d_paths)
@@ -392,7 +489,8 @@ class PairSets:
         rows = self.session.connection().execute(
             sa_select(t.chunk, t.type, t.predicate, t.body)
             .where(t.store_id == self.store_id, t.chunk.in_(chunks)))
-        return {(c, type, predicate): decode_bits(body) for c, type, predicate, body in rows}
+        return {(c, type, predicate): decode_bits(body, self.layout)
+                for c, type, predicate, body in rows}
 
     def _apply_out(self, add: Mapping[tuple[int, int], int], cut: Mapping[tuple[int, int], int],
                    born: Mapping[tuple[int, str, str], int]) -> None:
@@ -409,7 +507,7 @@ class PairSets:
                     family[new] = family.get(new, 0) | born[new]
             here: dict[int, list] = defaultdict(list)
             for (c, type, predicate), mask in family.items():
-                if (type, predicate) not in self.leaf:
+                if not _is_leaf(predicate):
                     here[c].append((type, predicate, mask))
             old = {(s, c): body for s, c, body in rows_by_key(
                 self.session, (*key, _OUT.c.body), key, batch)}
@@ -418,7 +516,7 @@ class PairSets:
             kept, gone = [], []
             for k in batch:
                 s, chunk = k
-                was = decode_bits(old[k]) if k in old else 0
+                was = decode_bits(old[k], self.layout) if k in old else 0
                 plus, minus = add.get(k, 0), cut.get(k, 0)
                 if was & plus or minus & ~was:
                     raise InvariantViolation(f'reach_out ({s}, {chunk}) disagrees with reach_in')
@@ -470,7 +568,7 @@ class PairSets:
                 [(self.store_id, *k) for k in batch])}
             kept, gone = [], []
             for k in batch:
-                was = decode_bits(old[k]) if k in old else 0
+                was = decode_bits(old[k], self.layout) if k in old else 0
                 plus, minus = born.get(k, 0), died.get(k, 0)
                 # A node born and dead in one call leaves nothing: deaths come after births.
                 if was & plus or minus & ~(was | plus):
@@ -485,11 +583,11 @@ class PairSets:
 
     def clear(self) -> None:
         """Delete every row of the store (before a rebuild). Call it while the store's rows of
-        ``zanzibar_node`` are still there: three of the tables know a store only by its nodes."""
+        ``zanzibar_node`` are still there: three of the tables know a store only by its nodes.
+        Rows of ids that are no node at all (``orphans``) go with them, whoever wrote them."""
         self.lock()
         mine = sa_select(_NODE.c.id).where(_NODE.c.store_id == self.store_id)
         conn = self.session.connection()
-        conn.execute(delete(_OUT).where(_OUT.c.subject_id.in_(mine)))
-        conn.execute(delete(_IN).where(_IN.c.object_id.in_(mine)))
-        conn.execute(delete(_WHERE).where(_WHERE.c.subject_id.in_(mine)))
+        for table, column in _BY_NODE:
+            conn.execute(delete(table).where(column.in_(mine) | _no_node(column)))
         conn.execute(delete(_FAMILY).where(_FAMILY.c.store_id == self.store_id))
