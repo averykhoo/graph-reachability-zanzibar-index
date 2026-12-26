@@ -24,8 +24,6 @@ then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
 ## Facts
 
-- 0.1.2 is the newest release (tag `v0.1.2` on `b743587`, on PyPI). A tag is a release
-  (`.github/workflows/publish.yml`): tag 0.1.3 only on the user's word.
 - Do not mirror a future `[Unreleased]` heading into `userdocs/reference/changelog.md` under that word.
 - Gate: ask `python scripts/gate_status.py`, never this note. `t2c` includes `tasks/` and this note,
   so an engine op on a task or a note edit after the tiles stales them; `context.toml` and
@@ -33,7 +31,7 @@ then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
 ## Still owed
 
-Nothing.
+The list in `docs/handoff-cloud-session-2026-12-26.md` § Order of work.
 
 ## Next session
 
