@@ -1,6 +1,6 @@
-Scripts and raw figures of `docs/tk349-seam-in-src-2026-12-25.md`. They ran from a scratch directory; `$S` is that directory,
-
 FROZEN 2026-12-25 (session 2026-12-23a): raw figures and scripts, not kept up to date.
+
+Scripts and raw figures of `docs/tk349-seam-in-src-2026-12-25.md`. They ran from a scratch directory; `$S` is that directory,
 `$S/base` a checkout of 706bcea, `$S/wtseam` the branch.
 
 - `eq.py FIRST N OUT`, run in each tree, then `cmp.py A B`: random schemas and histories, one line a write with digests of all rows,
