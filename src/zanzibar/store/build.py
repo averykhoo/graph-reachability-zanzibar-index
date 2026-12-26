@@ -28,7 +28,7 @@ from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
-from zanzibar.graphindex import Edge, Node, WildcardIndex
+from zanzibar.graphindex import Edge, Node, WildcardIndex, pairform
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
@@ -303,6 +303,8 @@ def rebuild_index(session: Session, source_store_id: str, *,
         # The pair sets first: they know a store only by its node rows (and family rows). A
         # rebuild that left them would keep a revoked pair for whoever reads them.
         _clear_pair_sets(session, index_store_id)
+        if widx.idx.sets_form:      # as the locked row said: the build below writes rows
+            pairform.set_form(session, index_store_id, sets=False)
         # FK order: edges and residues reference node rows. A residue left behind
         # would name a node id the rebuild may hand to a DIFFERENT node -- the ZT-P0-1
         # escalation class -- which is why this is not a hand procedure.

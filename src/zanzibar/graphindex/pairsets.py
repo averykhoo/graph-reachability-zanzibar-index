@@ -1,4 +1,4 @@
-"""The graph index's pairs as compressed sets in rows updated in place. Not wired in.
+"""The graph index's pairs as compressed sets in rows updated in place.
 
 ``zanzibar_reach_out`` (subject, chunk of object ids) is the set of objects the subject
 reaches; ``zanzibar_reach_in`` (object, chunk of subject ids) is the set of subjects that

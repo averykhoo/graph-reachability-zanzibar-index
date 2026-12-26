@@ -31,7 +31,8 @@ from functools import cached_property
 from itertools import groupby
 from typing import NamedTuple, cast
 
-from sqlmodel import select
+from sqlalchemy import union_all
+from sqlmodel import col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import refusing_after_a_change
@@ -45,6 +46,7 @@ from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
+from . import pairform, pairreads
 from .models import Edge, Node
 from .overlay import Overlay, Record, UndeclaredRead, opened, rows_changed
 from .wildcard import WildcardIndex
@@ -771,11 +773,19 @@ class DeltaProcessor:
         m = opened(self.session, self.store_id)
         if m is not None:
             return [p.s for p in m.direct(obj_node_id)]
-        return list(self.session.exec(
-            select(Edge.subject_id).where(Edge.store_id == self.store_id)
+        return self.idx.read_pairs(
+            lambda: self._direct_incoming_rows(obj_node_id),
+            lambda: pairreads.direct_subjects_of(self.session, self.store_id, obj_node_id))
+
+    def _direct_incoming_rows(self, obj_node_id: int) -> list[int]:
+        found = list(self.session.execute(union_all(
+            select(col(Edge.subject_id)).where(Edge.store_id == self.store_id)
             .where(Edge.object_id == obj_node_id)
-            .where(Edge.direct_edge_count > 0)
-        ).all())
+            .where(Edge.direct_edge_count > 0),
+            pairform.rows_guard(self.store_id, pairform.minus_one()))).scalars())
+        if -1 in found:
+            raise pairform._OtherForm
+        return found
 
     def stored_userset_subjects(self, object_type: str, obj_name: str, leaf: str,
                                 t: str, p: str) -> list[str]:

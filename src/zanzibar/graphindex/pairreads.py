@@ -1,0 +1,334 @@
+"""Checks and lookups on the pairs stored as sets (``pairsets.py``): one statement each on
+the pairs, which also says that the store is in the set form (``pairform.py``).
+"""
+# TK-369 (row G5 of docs/tk334-breakdown-2026-12-26.md); measurements:
+# docs/tk369-pair-reads-2026-12-26.md.
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from collections.abc import Collection, Iterator, Sequence
+from itertools import compress
+from typing import Any
+
+from pyroaring import BitMap
+from sqlalchemy import bindparam, text
+from sqlmodel import Session
+
+from . import pairsets
+from .invariants import InvariantViolation
+from .pairform import SETS_FORM, _OtherForm
+
+#: Ids named by one statement.
+IDS_PER_STATEMENT = 900
+#: Probes of one statement: under SQLite's 500 branches and, at two each, 999 parameters.
+KEYS_PER_STATEMENT = 400
+#: An answer of more ids than this may be named by one read of the whole relation.
+DENSE_ANSWER = 5000
+
+_STORE_TABLE = 'zanzibar_store'
+
+
+# --------------------------------------------------------------------------- #
+# Statements. Each returns rows whose first column says which branch they are from;
+# branch -1 is the marker row, and without it the store is not in the set form.
+# --------------------------------------------------------------------------- #
+
+def _marker(*columns: str) -> str:
+    return (f"select -1, {', '.join(columns)} from {_STORE_TABLE} "
+            'where id = :store and description = :form')
+
+
+def _run(session: Session, store_id: str, sql: str, *, expanding: Sequence[str] = (),
+         **values: Any) -> list:
+    query = text(sql)
+    if expanding:
+        query = query.bindparams(*(bindparam(n, expanding=True) for n in expanding))
+    rows = session.execute(query, dict(values, store=store_id, form=SETS_FORM)).all()
+    if not any(row[0] == -1 for row in rows):
+        raise _OtherForm
+    return [row for row in rows if row[0] != -1]
+
+
+_DIGITS = bytes.maketrans(b'01', b'\x00\x01')
+
+
+def _ids_of(mask: int, base: int) -> Iterator[int]:
+    """``base + i`` for each set bit ``i`` of ``mask``, as ``pairsets.bits_of`` but without a
+    Python step for each bit: a read may unpack millions."""
+    digits = bin(mask)[:1:-1].encode().translate(_DIGITS)
+    return compress(range(base, base + len(digits)), digits)
+
+
+def _tables() -> tuple[str, str, str, str]:
+    return (pairsets._OUT.name, pairsets._IN.name, pairsets._FAMILY.name, pairsets._WHERE.name)
+
+
+def has(session: Session, store_id: str, pairs: Collection[tuple[int, int]]) -> bool:
+    """Whether any of these ``(subject, object)`` pairs is stored. One statement."""
+    layout = pairsets.LAYOUT
+    out = _tables()[0]
+    keys = sorted({(s, o >> layout.out_bits) for s, o in pairs})
+    got: dict[tuple[int, int], int] = {}
+    for i in range(0, len(keys), KEYS_PER_STATEMENT):
+        part = keys[i:i + KEYS_PER_STATEMENT]
+        branches = [f'select 0, subject_id, chunk, body from {out} '
+                    f'where subject_id = :s{n} and chunk = :c{n}' for n in range(len(part))]
+        values: dict[str, Any] = {f's{n}': s for n, (s, _) in enumerate(part)}
+        values.update({f'c{n}': c for n, (_, c) in enumerate(part)})
+        rows = _run(session, store_id, ' union all '.join(
+            branches + [_marker('0', '0', 'null')]), **values)
+        for _, s, c, body in rows:
+            got[s, c] = pairsets.decode_bits(body, layout)
+    low = (1 << layout.out_bits) - 1
+    return any(got.get((s, o >> layout.out_bits), 0) >> (o & low) & 1 for s, o in pairs)
+
+
+def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
+    """Every object the subject reaches."""
+    layout = pairsets.LAYOUT
+    rows = _run(session, store_id,
+                f'select 0, chunk, body from {_tables()[0]} where subject_id = :s union all '
+                + _marker('0', 'null'), s=subject_id)
+    return [i for _, chunk, body in rows
+            for i in _ids_of(pairsets.decode_bits(body, layout), chunk << layout.out_bits)]
+
+
+def _in_rows(session: Session, store_id: str, object_ids: Sequence[int]
+             ) -> Iterator[tuple[int, int, pairsets.InRow]]:
+    layout = pairsets.LAYOUT
+    for i in range(0, len(object_ids), IDS_PER_STATEMENT):
+        rows = _run(session, store_id,
+                    f'select 0, object_id, chunk, body from {_tables()[1]} '
+                    'where object_id in :ids union all ' + _marker('0', '0', 'null'),
+                    expanding=('ids',), ids=list(object_ids[i:i + IDS_PER_STATEMENT]))
+        for _, object_id, chunk, body in rows:
+            yield object_id, chunk << layout.in_bits, pairsets.decode_in(body, layout)
+
+
+def subjects_of(session: Session, store_id: str, object_id: int) -> list[int]:
+    """Every subject that reaches the object."""
+    return [base + x for _, base, row in _in_rows(session, store_id, [object_id])
+            for x in row.members]
+
+
+def direct_subjects_of(session: Session, store_id: str, object_id: int) -> list[int]:
+    """The subjects linked to the object directly."""
+    return [base + x for _, base, row in _in_rows(session, store_id, [object_id])
+            for x in row.direct]
+
+
+def direct_count(session: Session, store_id: str, subject_id: int, object_id: int) -> int:
+    """The direct count of one pair; 0 when there is no such pair."""
+    layout = pairsets.LAYOUT
+    rows = _run(session, store_id,
+                f'select 0, body from {_tables()[1]} where object_id = :o and chunk = :c '
+                'union all ' + _marker('null'),
+                o=object_id, c=subject_id >> layout.in_bits)
+    x = subject_id & (1 << layout.in_bits) - 1
+    return pairsets.decode_in(rows[0][1], layout).get(x)[0] if rows else 0
+
+
+def _family_range() -> str:
+    """The family chunks under one row ``i`` of ``reach_in``."""
+    return ('f.chunk >= (i.chunk * :in_size) / :out_size '
+            'and f.chunk <= (i.chunk * :in_size + :in_size - 1) / :out_size')
+
+
+def _sizes() -> dict[str, Any]:
+    return dict(in_size=1 << pairsets.LAYOUT.in_bits, out_size=1 << pairsets.LAYOUT.out_bits)
+
+
+def userset_candidates(session: Session, store_id: str, object_ids: Sequence[int]
+                       ) -> dict[int, BitMap]:
+    """For each object, the ids that reach it and are not concrete bare names: the usersets,
+    and whatever no family holds (the wildcard nodes), which the caller looks up."""
+    members: dict[int, BitMap] = defaultdict(BitMap)
+    for object_id, base, row in _in_rows(session, store_id, object_ids):
+        members[object_id] |= BitMap(base + x for x in row.members)
+    every = BitMap().union(*members.values())
+    bare = BitMap()
+    for (_, predicate), ids in families_of(session, store_id, every).items():
+        if predicate == '...':
+            bare |= ids
+    return {o: m - bare for o, m in members.items()}
+
+
+def _add_bits(into: BitMap, chunk: int, body: bytes) -> None:
+    layout = pairsets.LAYOUT
+    base, mask = chunk << layout.out_bits, pairsets.decode_bits(body, layout)
+    low = mask & -mask
+    if mask and not mask & (mask + low):        # one run, as a family's ids mostly are
+        into.add_range(base + low.bit_length() - 1, base + mask.bit_length())
+    else:
+        into.update(_ids_of(mask, base))
+
+
+def families_of(session: Session, store_id: str, ids: BitMap
+                ) -> dict[tuple[str, str], BitMap]:
+    """``{(type, predicate): ids}`` of those ``ids`` that are concrete nodes; an id in none is
+    a wildcard node or no node. Not a statement on pairs: an id keeps its family for life."""
+    out_bits = pairsets.LAYOUT.out_bits
+    chunks = sorted({i >> out_bits for i in ids})
+    found: dict[tuple[str, str], BitMap] = defaultdict(BitMap)
+    query = text(f'select chunk, type, predicate, body from {_tables()[2]} '
+                 'where store_id = :store and chunk in :chunks'
+                 ).bindparams(bindparam('chunks', expanding=True))
+    for i in range(0, len(chunks), IDS_PER_STATEMENT):
+        for chunk, type_, predicate, body in session.execute(
+                query, dict(store=store_id, chunks=chunks[i:i + IDS_PER_STATEMENT])):
+            _add_bits(found[type_, predicate], chunk, body)
+    return {k: v & ids for k, v in found.items()}
+
+
+# --------------------------------------------------------------------------- #
+# "What can X see" and "who can see Y" of one shape
+# --------------------------------------------------------------------------- #
+
+def _ids_where(prefix: str, name: str, star: str | None) -> str:
+    """A query for the ids of the concrete node ``:<prefix>n`` and, when ``star`` names a
+    variant, the shape's wildcard node. A ``'*'`` name has only the latter."""
+    which = [f"(name = :{prefix}n and wildcard = '')"] if name != '*' else []
+    if star is not None:
+        which.append(f"(name = '*' and wildcard = '{star}')")
+    if not which:
+        raise InvariantViolation('a star endpoint without its wildcard variant')
+    return (f'select id from zanzibar_node where store_id = :store and type = :{prefix}t '
+            f"and predicate = :{prefix}p and ({' or '.join(which)})")
+
+
+# The last is an id: PostgreSQL types a union of bare nulls as text.
+_NO_RESIDUE = 'null, null, null, null, cast(null as integer)'
+
+
+def forward(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
+            o_type: str, relation: str, derived: bool
+            ) -> tuple[BitMap, bool, list[tuple]]:
+    """In ONE statement: the ids of the concrete ``(o_type, relation)`` nodes the subject
+    reaches, whether it reaches the shape's ``all`` node, and for a derived relation the
+    ``(name, stars, neg, upos, subject id)`` of the residues that can grant."""
+    layout = pairsets.LAYOUT
+    out, _, family, where = _tables()
+    s_type, s_pred, s_name = subject
+    me = _ids_where('s', s_name, star)
+    width = layout.where_chunks
+    bits = ','.join(f'({i})' for i in range(width))
+    branches = [
+        # ``reach_where`` names the chunks; each is then fetched by its whole key.
+        f'select 0, c.chunk, (select body from {out} where subject_id = c.s and chunk = c.chunk),'
+        f' (select body from {family} where store_id = :store and chunk = c.chunk and type = :ot'
+        f' and predicate = :op), {_NO_RESIDUE} from (select w.subject_id as s, '
+        f'w.block * {width} + i.column1 as chunk from {where} as w cross join (values {bits}) as i'
+        f' where w.subject_id in ({me}) and w.type = :ot and w.predicate = :op'
+        ' and (w.chunks >> i.column1) & 1 = 1) as c',
+        f'select 1, n.id, o.body, null, {_NO_RESIDUE} from zanzibar_node as n join {out} as o on '
+        f'o.chunk = n.id / :out_size and o.subject_id in ({me}) where n.store_id = :store and '
+        "n.type = :ot and n.predicate = :op and n.name = '*' and n.wildcard = 'all'"]
+    values: dict[str, Any] = dict(st=s_type, sp=s_pred, sn=s_name, ot=o_type, op=relation,
+                  out_size=1 << layout.out_bits)
+    if derived:
+        # The subject's id comes from this statement too: "it has no node", read earlier, would
+        # let a star through that now excludes it by that id.
+        sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
+        branches.append(
+            f'select 2, 0, null, null, n.name, r.stars, r.neg, r.upos, {sid} from '
+            'zanzibar_residue as r join zanzibar_node as n on n.id = r.object_node_id where '
+            'n.store_id = :store and n.type = :ot and n.predicate = :op and r.store_id = :store '
+            "and (r.stars != '[]' or r.upos != '[]')")
+    rows = _run(session, store_id,
+                ' union all '.join(branches + [_marker('0', 'null', 'null', _NO_RESIDUE)]),
+                **values)
+    ids, everything, residues = BitMap(), False, []
+    low = (1 << layout.out_bits) - 1
+    for branch, key, body, fam, name, stars, neg, upos, subject_id in rows:
+        if branch == 0:
+            if body is None or fam is None:
+                raise InvariantViolation(f'reach_where names chunk {key}, which holds nothing')
+            ids.update(_ids_of(
+                pairsets.decode_bits(body, layout) & pairsets.decode_bits(fam, layout),
+                key << layout.out_bits))
+        elif branch == 1:
+            everything = everything or bool(
+                pairsets.decode_bits(body, layout) >> (key & low) & 1)
+        else:
+            residues.append((name, stars, neg, upos, subject_id))
+    return ids, everything, residues
+
+
+def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name: str,
+            star: str | None, s_type: str, s_pred: str, derived: bool
+            ) -> tuple[BitMap, bool, list[int], list[int], dict[int, tuple[str, str, str]]]:
+    """In ONE statement: ``(ids, everyone, refused, granted, recorded)``: the ids of the
+    concrete ``(s_type, s_pred)`` nodes that reach the object, whether the shape's ``any`` node
+    does or its residue has the star, the residue's ``neg`` and ``upos``, and the
+    ``(type, name, predicate)`` behind their ids."""
+    layout = pairsets.LAYOUT
+    _, reach_in, family, _ = _tables()
+    targets = _ids_where('o', o_name, star)
+    empty = 'null, null, null, null, null, null'
+    branches = [
+        f'select 0, chunk, body, {empty} from {reach_in} where object_id in ({targets})',
+        f'select 1, f.chunk, f.body, {empty} from {reach_in} as i join {family} as f on '
+        f'f.store_id = :store and f.type = :st and f.predicate = :sp and {_family_range()} '
+        f'where i.object_id in ({targets})',
+        f'select 2, id, null, {empty} from zanzibar_node where store_id = :store and '
+        "type = :st and predicate = :sp and name = '*' and wildcard = 'any'"]
+    if derived:
+        target = _ids_where('o', o_name, None)
+        branches += [
+            'select 3, 0, null, stars, neg, upos, null, null, null from zanzibar_residue where '
+            f'store_id = :store and object_node_id in ({target})',
+            # the names behind the ids in ``neg`` and ``upos``
+            'select 4, n.id, null, null, null, null, n.type, n.name, n.predicate from '
+            'zanzibar_residue_ref as f join zanzibar_node as n on n.id = f.subject_node_id '
+            f'where f.store_id = :store and f.object_node_id in ({target})']
+    rows = _run(session, store_id,
+                ' union all '.join(branches + [_marker('0', 'null', empty)]),
+                ot=o_type, op=relation, on=o_name, st=s_type, sp=s_pred, **_sizes())
+    members, fam = BitMap(), BitMap()
+    stars_of: list[int] = []
+    everyone, refused, granted = False, [], []
+    recorded: dict[int, tuple[str, str, str]] = {}
+    for branch, key, body, stars, neg, upos, type_, name, predicate in rows:
+        if branch == 0:
+            base = key << layout.in_bits
+            members |= BitMap(base + x for x in pairsets.decode_in(body, layout).members)
+        elif branch == 1:
+            _add_bits(fam, key, body)
+        elif branch == 2:
+            stars_of.append(key)
+        elif branch == 3:
+            refused, granted = json.loads(neg), json.loads(upos)
+            everyone = everyone or [s_type, s_pred] in json.loads(stars)
+        else:
+            recorded[key] = (type_, name, predicate)
+    everyone = everyone or any(i in members for i in stars_of)
+    return members & fam, everyone, refused, granted, recorded
+
+
+def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
+             ) -> tuple[set[str], int]:
+    """The names of the concrete ``(type_, predicate)`` nodes among ``ids``, and how many of
+    the ids have no node any more. Not a statement on pairs."""
+    if not ids:
+        return set(), 0
+    values = dict(store=store_id, t=type_, p=predicate)
+    shape = "store_id = :store and predicate = :p and type = :t and wildcard = ''"
+    found: list[str] = []
+    # Most of a relation is read once, not name by name. The relation is counted no further
+    # than three times the answer, so the cost still follows the answer.
+    if len(ids) > DENSE_ANSWER and session.execute(text(
+            f'select count(*) from (select 1 from zanzibar_node where {shape} limit :n) as x'),
+            dict(values, n=3 * len(ids) + 1)).scalar_one() <= 3 * len(ids):
+        rows = session.execute(text(f'select id, name from zanzibar_node where {shape}'), values,
+                               execution_options={'yield_per': 10_000})
+        found = [name for i, name in rows if i in ids]
+    else:
+        query = text('select name from zanzibar_node where id in :ids'
+                     ).bindparams(bindparam('ids', expanding=True))
+        wanted = iter(ids)
+        for _ in range(0, len(ids), IDS_PER_STATEMENT):
+            part = [i for _, i in zip(range(IDS_PER_STATEMENT), wanted, strict=False)]
+            found += [name for name, in session.execute(query, dict(ids=part))]
+    return set(found), len(ids) - len(found)
+
