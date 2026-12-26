@@ -9,6 +9,8 @@ SABOTAGE (2026-12-26, each restored; the failing case is the job named):
   * conf matrix [1..4] with /5 -> 1 failed [conf-tile];
   * postgres-tile matrix [1..4] with /5 -> 1 failed [pg-tile];
   * ``fail-fast: true`` on tests -> 1 failed [tests-tile];
+  * a `run: |` block with an early `exit 0`, one with `set +e`, a `shell:` that forgives, and a
+    tile step renamed "Upload gate logs x" with `if: false` -> 1 failed [tests-tile] each;
   * a fourth job with a matrix -> 1 failed (test_every_matrix_job_is_one_of_these).
 """
 
@@ -46,11 +48,13 @@ def test_the_matrix_is_every_tile_of_the_k_that_verify_sh_gets(name, phase):
     tiles = [int(i) for i in m[1].split(",")]
     k = len(tiles)
     assert k > 1 and tiles == list(range(1, k + 1)), tiles
-    calls = re.findall(r"^\s*(?:run: )?(bash formal/verify\.sh.*)$", job, re.M)
-    assert calls == [f"bash formal/verify.sh {phase}:${{{{ matrix.tile }}}}/{k}"], (calls, k)
+    # a whole one-line step: in a `run: |` block another line could end it early or forgive it
+    calls = [line for line in job.split("\n") if "verify.sh" in line and "- name:" not in line]
+    assert calls == [f"        run: bash formal/verify.sh {phase}:${{{{ matrix.tile }}}}/{k}"], calls
+    assert not re.search(r"^\s*(- )?(shell|defaults):", job, re.M), job
     # a tile step is never skipped or forgiven: only the log upload is
     steps = re.split(r"\n(?=      - )", job)
     for step in steps:
-        if "- name: Upload gate logs" not in step:
+        if "- name: Upload gate logs\n" not in step:
             assert not re.search(r"^\s*(- )?(if|continue-on-error):", step, re.M), step
     assert not re.search(r"^    (if|continue-on-error):", job, re.M), job

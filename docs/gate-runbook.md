@@ -130,7 +130,7 @@ bash formal/verify.sh tests-tile:1/8; echo "EXIT=$?"      # ... through 8/8
 
 **95–165 s per tile at K=4**, measured warm on the dev box 2026-07-27 (190–191 of
 762 node ids each, including a fresh `--collect-only` of the whole directory; the
-full four-tile pass was 96 + 145 + 100 + 164 s) — well under a third of the cap, so
+full four-tile pass was 96 + 145 + 100 + 164 s) — well under a third of the cap.
 The recommended K, here and in `gate.yml`, is 8 (TK-331); raise it on a throttled box. With a PostgreSQL DSN exported the
 collection grows and the tiles resize themselves — the tiling is derived from the
 live collection, so nothing here needs editing when the count moves.
