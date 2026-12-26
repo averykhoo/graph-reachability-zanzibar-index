@@ -320,13 +320,15 @@ _MOVED = (
     'cascade_world', 'test_bulk_build', 'test_outbox', 'test_outbox_snapshot', 'test_processor',
     'test_reg17_closure_fanout_cap', 'test_reg_tk69_entity_crossing',
     'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
-    'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk79_outbox_replica',
+    'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk366_pair_path',
+    'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
 )
 
 _PLANTS = 'plants a bad row'
 _WRITES_ROWS = 'writes rows by hand, to see what the guard records of the write'
 _ROWS = 'is about edge rows, not about which pairs exist'
+_CENSUS = 'looks for the name of the table; reads none of it'
 
 #: ``(module, top-level function)`` that may name the pair table: how many lines, and why. The
 #: count is exact, so one more read in a listed function is refused too.
@@ -353,6 +355,10 @@ _ALLOWED = {
     ('test_tk339_paranoia_worklist', 'test_bulk_build_under_a_full_guard_is_verified'):
         (3, _WRITES_ROWS),
     ('test_tk342_autoflush_off', 'test_the_checkers_see_a_row_staged_by_hand'): (1, _PLANTS),
+    ('test_tk366_pair_path', '_naming'): (1, _CENSUS),
+    ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (1, _CENSUS),
+    ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
+        (1, _CENSUS),
 }
 
 

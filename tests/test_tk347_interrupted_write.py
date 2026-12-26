@@ -562,7 +562,7 @@ def _by_line(fn, at=None, files=OUR_FILES):
 
 @pytest.mark.parametrize('write, files, at_least', [
     ('block', OUR_FILES, 200), ('unfile', OUR_FILES, 200),
-    ('unblock', ('/graphindex/overlay.py',), 200), ('unblock', ('/graphindex/blocks.py',), 100)],
+    ('unblock', ('/graphindex/overlay.py', '/graphindex/pairstore.py'), 200), ('unblock', ('/graphindex/blocks.py',), 100)],
     ids=['block', 'unfile', 'unblock, the overlay', 'unblock, the blocks'])
 def test_every_line_of_a_write(world, write, files, at_least):
     """Memory has moments no statement shows: the tuple in the set engine, its counters not; a
