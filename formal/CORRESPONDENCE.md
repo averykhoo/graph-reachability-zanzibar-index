@@ -1562,6 +1562,17 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. The third attempt keeps nothing and is returned untested, so commits during
   all three can still mix two moments (`TK-355`), as one lookup always could before. Net: `tests/test_tk349_lookup_once.py`.
+* **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
+  `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
+  (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through
+  `src/zanzibar/graphindex/pairreads.py::has` (the probe of `GraphState.reach`, section 3),
+  `::direct_count`, `::direct_subjects_of`, `::objects_of`, `::subjects_of`, `::userset_candidates`,
+  `::forward` and `::reverse`, chosen by `src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs`.
+  The model has one closure and no storage form, so no Lean definition changes (REASONED: each read
+  returns the same set of pairs; compared, not proved, by `tests/test_tk369_pair_reads.py` against
+  the edge rows, the oracle and the set engine). No write to such a store is modeled or possible:
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call` refuses it, on the mark
+  `src/zanzibar/graphindex/pairform.py::set_form` puts on the store's row.
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,
@@ -2459,7 +2470,8 @@ no-Lean-impact change, not perf only.)*
   cascade) still run for every online write. How it relates to what is modeled:
   - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)` writes the
     builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
-    edge rows. Nothing reads them yet; `tests/test_tk367_pair_builder.py` pins them to the edge rows.
+    edge rows; `tests/test_tk367_pair_builder.py` pins them to the edge rows. Since `TK-369` checks
+    and lookups read them (§7.3, "A second stored form of the closure").
   - *Path counts.* `P(a,b) = m(a,b) + Σ_v m(a,v)·P(v,b)`, T4's closed form, evaluated one object at a
     time over whole sets, the counts in binary (`src/zanzibar/graphindex/closure_stream.py::add_planes`,
     `::times`). READ against the formula, not proved.

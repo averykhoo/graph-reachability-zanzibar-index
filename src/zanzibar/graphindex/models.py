@@ -249,8 +249,8 @@ class IndexGeneration(SQLModel, table=True):
 
 
 # The graph index's pairs as compressed sets (TK-364, docs/tk350-full-size-plan-2026-12-25.md
-# sections 3 and 4). Only ``pairsets.py`` reads or writes these four tables, and nothing wires
-# it into the index yet. No foreign keys; a row that would hold nothing is deleted.
+# sections 3 and 4). Only ``pairsets.py`` writes these four tables; it and ``pairreads.py``
+# (checks and lookups) read them, and no write of the index reaches them yet. No foreign keys; a row that would hold nothing is deleted.
 # Their names are new (no released version has them), so the tables of an older form are left
 # as they are beside them: it can be rolled back to and compared on the same tuples.
 

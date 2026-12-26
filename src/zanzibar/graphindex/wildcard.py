@@ -22,11 +22,13 @@ from dataclasses import dataclass, field
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 
+from pyroaring import BitMap
 from sqlalchemy import Integer, String, and_, cast, func, null, or_, tuple_, union_all
 from sqlalchemy import select as _select
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
+from . import pairform, pairreads
 from .core import ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
@@ -87,6 +89,8 @@ class LookupResult:
     implicit_excluded_keys: set[tuple[str, str, str]] = field(default_factory=set)
 
 
+#: Times a lookup on the set form is read again because an id it found had no node any more.
+NAMING_ATTEMPTS = 3
 #: One lookup keeps at most this many rows of a kind to use again, then starts over.
 ROWS_KEPT = 20_000
 
@@ -1085,14 +1089,23 @@ class WildcardIndex:
             return any(m.pair(a, b) is not None for a, b in keys)
         # ONE SQL round trip for all probes (boolean spec §1.14 / §6): the candidate
         # keys go into a single row-value IN with LIMIT 1.
-        row = self.idx.session.exec(
-            select(Edge.id)
+        return self.idx.read_pairs(
+            lambda: self._any_row(keys),
+            lambda: pairreads.has(self.idx.session, self.idx.store_id, keys))
+
+    def _any_row(self, keys: list[tuple[int, int]]) -> bool:
+        """``_check_internal``'s probe on rows: is there a row for any of these pairs?"""
+        row = self.idx.session.execute(union_all(
+            select(col(Edge.id))
             .where(Edge.store_id == self.idx.store_id)
             .where(tuple_(col(Edge.subject_id), col(Edge.object_id)).in_(keys))
-            .where(Edge.indirect_edge_count > 0)
-            .limit(1)
-        ).first()
-        return row is not None
+            .where(Edge.indirect_edge_count > 0),
+            pairform.rows_guard(self.idx.store_id, pairform.minus_one())).limit(1)).first()
+        if row is None:
+            return False
+        if row[0] == -1:
+            raise pairform._OtherForm
+        return True
 
     # ------------------------------------------------------------------ #
     # Derived reads (boolean spec §6)
@@ -1738,9 +1751,17 @@ class WildcardIndex:
             res = self.filter_result(self.lookup(s_pred, s_type, s_name), o_type, relation)
             return self._result_names(res), (o_type, relation, 'all') in res.markers
 
-        store = self.idx.store_id
         star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes
                 else None)
+        derived = (o_type, relation) in info.derived_families
+        return self.idx.read_pairs(
+            lambda: self._forward_rows(s_pred, s_type, s_name, o_type, relation, star, derived),
+            lambda: self._forward_sets(s_pred, s_type, s_name, o_type, relation, star, derived))
+
+    def _forward_rows(self, s_pred: str, s_type: str, s_name: str, o_type: str,
+                      relation: str, star: str | None, derived: bool) -> tuple[set[str], bool]:
+        """``_forward_names`` of pairs stored as rows, in one statement."""
+        store = self.idx.store_id
         # Typed, or PostgreSQL refuses the union.
         nothing, no_id = cast(null(), String), cast(null(), Integer)
         shape = (col(Node.store_id) == store, col(Node.type) == o_type,
@@ -1751,35 +1772,69 @@ class WildcardIndex:
         ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
             *shape, col(Edge.store_id) == store, col(Edge.indirect_edge_count) > 0,
             col(Edge.subject_id).in_(self._node_ids_where(s_type, s_pred, s_name, star)))
-        if (o_type, relation) in info.derived_families:
+        branches: list[Any] = [query]
+        if derived:
             # The subject's id comes from this statement too: "it has no node", read earlier,
             # would let a star through that now excludes it by that id.
             subject_id = (no_id if s_name == '*' else self._node_ids_where(
                 s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
-            query = union_all(query, _select(
+            branches.append(_select(
                 col(Node.name), col(Node.wildcard), col(Residue.stars), col(Residue.neg),
                 col(Residue.upos), subject_id.label('subject_id')
             ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
                 *shape, col(Residue.store_id) == store,
                 or_(col(Residue.stars) != '[]', col(Residue.upos) != '[]')))
+        branches.append(pairform.rows_guard(
+            store, nothing, nothing, nothing, nothing, nothing, pairform.minus_one()))
 
         names: set[str] = set()
         everything = False
-        want = [s_type, s_pred]
-        for name, wildcard, stars, neg, upos, subject_id in self.idx.session.execute(query):
-            if stars is None:                                   # a closure row
-                if wildcard == '':
-                    names.add(name)
-                elif wildcard == 'all':     # ``any`` here is a by-product and claims nothing
-                    everything = True
-            # else a residue: the test of ``_collect_residue_memberships``
-            elif want in json.loads(stars):
-                if (subject_id is None or subject_id not in json.loads(neg)
-                        or subject_id in json.loads(upos)):
-                    names.add(name)
-            elif subject_id is not None and subject_id in json.loads(upos):
+        residues: list[tuple] = []
+        for name, wildcard, stars, neg, upos, subject_id in self.idx.session.execute(
+                union_all(*branches)):
+            if subject_id == -1:
+                raise pairform._OtherForm
+            if stars is not None:
+                residues.append((name, stars, neg, upos, subject_id))
+            elif wildcard == '':                                # a closure row
                 names.add(name)
+            elif wildcard == 'all':         # ``any`` here is a by-product and claims nothing
+                everything = True
+        names |= self._granted_by_residues(s_type, s_pred, residues)
         return names, everything
+
+    def _forward_sets(self, s_pred: str, s_type: str, s_name: str, o_type: str,
+                      relation: str, star: str | None, derived: bool) -> tuple[set[str], bool]:
+        """``_forward_names`` of pairs stored as sets: one statement says which ids are
+        reached and what the residues say, and the ids are named after it. An id never gets a
+        second name; one whose node is gone by then means a commit landed, and all is read
+        again (the last time it is left out, which refuses)."""
+        session, store = self.idx.session, self.idx.store_id
+        for _ in range(NAMING_ATTEMPTS):
+            ids, everything, residues = pairreads.forward(
+                session, store, (s_type, s_pred, s_name), star, o_type, relation, derived)
+            names, gone = pairreads.names_of(session, store, ids, o_type, relation)
+            if not gone:
+                break
+        names |= self._granted_by_residues(s_type, s_pred, residues)
+        return names, everything
+
+    def _granted_by_residues(self, s_type: str, s_pred: str,
+                             residues: list[tuple]) -> set[str]:
+        """The names a subject is granted by ``(name, stars, neg, upos, subject id)`` of
+        residues: the test of ``_collect_residue_memberships``."""
+        names: set[str] = set()
+        want = [s_type, s_pred]
+        # Residues mostly repeat the same few lists, and there may be one for every object.
+        loads = functools.lru_cache(maxsize=1024)(json.loads)
+        for name, stars, neg, upos, subject_id in residues:
+            if want in loads(stars):
+                if (subject_id is None or subject_id not in loads(neg)
+                        or subject_id in loads(upos)):
+                    names.add(name)
+            elif subject_id is not None and subject_id in loads(upos):
+                names.add(name)
+        return names
 
     def _reverse_names(self, relation: str, o_type: str, o_name: str, s_type: str,
                        s_pred: str) -> tuple[set[str], bool, set[str]]:
@@ -1799,9 +1854,16 @@ class WildcardIndex:
             # Several statements, so a write in between can put a name in both: not allowed.
             return self._result_names(res) - excluded, everyone, excluded
 
-        store = self.idx.store_id
         star = ('all' if o_name == '*' or (o_type, relation) in info.object_wildcard_shapes
                 else None)
+        return self.idx.read_pairs(
+            lambda: self._reverse_rows(relation, o_type, o_name, s_type, s_pred, star, derived),
+            lambda: self._reverse_sets(relation, o_type, o_name, s_type, s_pred, star, derived))
+
+    def _reverse_rows(self, relation: str, o_type: str, o_name: str, s_type: str, s_pred: str,
+                      star: str | None, derived: bool) -> tuple[set[str], bool, set[str]]:
+        """``_reverse_names`` of pairs stored as rows, in one statement."""
+        store = self.idx.store_id
         # Typed, or PostgreSQL refuses the union.
         nothing, no_id = cast(null(), String), cast(null(), Integer)
         query: Any = _select(
@@ -1813,9 +1875,10 @@ class WildcardIndex:
             col(Node.predicate) == s_pred, col(Edge.store_id) == store,
             col(Edge.indirect_edge_count) > 0,
             col(Edge.object_id).in_(self._node_ids_where(o_type, relation, o_name, star)))
+        branches: list[Any] = [query]
         if derived:
             target = self._node_ids_where(o_type, relation, o_name, None)
-            query = union_all(query, _select(
+            branches += [_select(
                 nothing, nothing, nothing, nothing, col(Residue.stars), col(Residue.neg),
                 col(Residue.upos), no_id
             ).where(col(Residue.store_id) == store, col(Residue.object_node_id).in_(target)),
@@ -1824,7 +1887,8 @@ class WildcardIndex:
                 nothing, nothing, nothing, col(ResidueRef.subject_node_id)
             ).select_from(ResidueRef).join(
                 Node, col(Node.id) == col(ResidueRef.subject_node_id)).where(
-                col(ResidueRef.store_id) == store, col(ResidueRef.object_node_id).in_(target)))
+                col(ResidueRef.store_id) == store, col(ResidueRef.object_node_id).in_(target))]
+        branches.append(pairform.rows_guard(store, *[nothing] * 7, pairform.minus_one()))
 
         names: set[str] = set()
         everyone = False
@@ -1832,7 +1896,9 @@ class WildcardIndex:
         granted_ids: list[int] = []
         recorded: dict[int, tuple[str, str, str]] = {}
         for (name, wildcard, type_, predicate, stars, neg, upos,
-             recorded_id) in self.idx.session.execute(query):
+             recorded_id) in self.idx.session.execute(union_all(*branches)):
+            if recorded_id == -1:
+                raise pairform._OtherForm
             if recorded_id is not None:
                 recorded[recorded_id] = (type_, name, predicate)
             elif stars is not None:
@@ -1842,6 +1908,30 @@ class WildcardIndex:
                 names.add(name)
             elif wildcard == 'any':         # ``all`` here is a by-product and claims nothing
                 everyone = True
+
+        return self._reverse_answer(relation, o_type, o_name, s_type, s_pred, names, everyone,
+                                    refused_ids, granted_ids, recorded)
+
+    def _reverse_sets(self, relation: str, o_type: str, o_name: str, s_type: str, s_pred: str,
+                      star: str | None, derived: bool) -> tuple[set[str], bool, set[str]]:
+        """``_reverse_names`` of pairs stored as sets; as ``_forward_sets``, but the
+        exceptions and their names come from the statement that reads the pairs."""
+        session, store = self.idx.session, self.idx.store_id
+        for _ in range(NAMING_ATTEMPTS):
+            ids, everyone, refused_ids, granted_ids, recorded = pairreads.reverse(
+                session, store, relation, o_type, o_name, star, s_type, s_pred, derived)
+            names, gone = pairreads.names_of(session, store, ids, s_type, s_pred)
+            if not gone:
+                break
+        return self._reverse_answer(relation, o_type, o_name, s_type, s_pred, names, everyone,
+                                    refused_ids, granted_ids, recorded)
+
+    def _reverse_answer(self, relation: str, o_type: str, o_name: str, s_type: str,
+                        s_pred: str, names: set[str], everyone: bool, refused_ids: list[int],
+                        granted_ids: list[int], recorded: dict[int, tuple[str, str, str]]
+                        ) -> tuple[set[str], bool, set[str]]:
+        """The answer of ``_reverse_names`` from what was read: the residue's ``neg`` and
+        ``upos`` by name, and ``neg`` as the exceptions of a grant to everyone."""
 
         def named(node_ids: list[int]) -> set[str]:
             lost = [i for i in node_ids if i not in recorded]
@@ -1880,6 +1970,18 @@ class WildcardIndex:
             return
         self._classify_ids(self.idx.lookup_reverse(persisted_id(node)), result)
 
+    def _classify_families(self, node_ids: set[int], result: LookupResult) -> set[int]:
+        """``_classify_ids`` for the ids that are concrete nodes, by the families of the set
+        form, without loading each node; the ids it did not settle."""
+        leaf_families = self.schema_info.leaf_families
+        rest = BitMap(node_ids)
+        for family, ids in pairreads.families_of(
+                self.idx.session, self.idx.store_id, rest).items():
+            rest -= ids
+            if family not in leaf_families:             # BL-2: leaf families never surface
+                result.node_ids.update(ids)
+        return set(rest)
+
     def _classify_ids(self, node_ids, result: LookupResult) -> None:
         """Classify a whole reachable/reverse id set concrete-vs-wildcard (perf N6).
 
@@ -1889,6 +1991,8 @@ class WildcardIndex:
         The classification is byte-identical to the old per-id path: the identity
         map makes a batched row the same instance ``_node_by_id`` would return, and
         a map miss (defensive parity, P7's pattern) falls back to ``_node_by_id``."""
+        if self.idx.sets_form and opened(self.idx.session, self.idx.store_id) is None:
+            node_ids = self._classify_families(node_ids, result)
         node_map = self.idx._load_nodes(node_ids)
         leaf_families = self.schema_info.leaf_families
         for nid in node_ids:

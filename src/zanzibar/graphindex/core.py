@@ -7,10 +7,10 @@ import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from types import EllipsisType
-from typing import Any, NoReturn, Protocol, cast
+from typing import Any, NoReturn, Protocol, TypeVar, cast
 from sqlalchemy import (ARRAY, ColumnElement, Connection, CursorResult, Engine, FromClause, Row, Table, any_,
                         bindparam, cast as cast_to, column, delete, event, func, insert,
-                        literal_column, select as sa_select, true, tuple_, update)
+                        literal_column, select as sa_select, true, tuple_, union_all, update, String)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -24,6 +24,7 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_store_id,
                                validate_write_identifiers,
                                validate_node_identifiers)
+from . import pairform
 from .invariants import InvariantViolation
 from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
                      ResidueRef)
@@ -31,6 +32,12 @@ from .overlay import Overlay, opened, refuse_open, write_call
 from zanzibar.schema.errors import ZanzibarError
 
 _log = logging.getLogger(__name__)
+_T = TypeVar('_T')
+
+
+def _set_reads() -> Any:
+    from . import pairreads          # it imports ``pairsets``, which imports this module
+    return pairreads
 
 # ``AdmissionRejected`` is DEFINED in ``zanzibar.schema`` (the shared schema layer,
 # which imports no backend) so that both backends can raise one rejection type; it is
@@ -506,7 +513,7 @@ def _ensure_sqlite_busy_timeout(session: Session) -> None:
         conn.exec_driver_sql(f'PRAGMA busy_timeout={int(SQLITE_BUSY_TIMEOUT_MS)}')
 
 
-def take_row_write_lock(session: Session, lock_select, lock_update) -> None:
+def take_row_write_lock(session: Session, lock_select, lock_update):
     """Take the per-store write lock for the rest of the transaction.
 
     Two arms, one contract ("no other writer can commit against this store until this
@@ -534,14 +541,14 @@ def take_row_write_lock(session: Session, lock_select, lock_update) -> None:
     # Provenance (moved out of the docstring, TK123 item 14): ZT-P1-4;
     # ``tests/test_postgres_ha.py``.
     if not is_sqlite(session):
-        session.exec(lock_select).first()
-        return
+        return session.exec(lock_select).first()
     _ensure_sqlite_busy_timeout(session)
     stmt = lock_update.execution_options(synchronize_session=False)
     for attempt in range(SQLITE_BUSY_RETRIES):
         try:
-            session.execute(stmt)
-            return
+            result = session.execute(stmt)
+            # An UPDATE with RETURNING is read to its end, or SQLite refuses the commit.
+            return result.first() if getattr(result, 'returns_rows', True) else None
         except OperationalError as exc:
             last = attempt == SQLITE_BUSY_RETRIES - 1
             if last or not _sqlite_busy(exc) or not session.is_active:
@@ -894,7 +901,11 @@ class ReachabilityIndex:
         # Identity of the SessionTransaction under which this store's FOR UPDATE lock
         # is already held (perf P12a). ``None`` = no lock taken in the current
         # transaction. See ``_lock_store``.
-        self._locked_txn: tuple[SessionTransaction | None, SessionTransaction | None] | None = None
+        self._locked_txn: tuple | None = None
+        # Whether the store's pairs are compressed sets (``pairform.py``). For a read it is only
+        # a guess that each statement checks; a write goes by what the locked row said.
+        self.sets_form = False
+        self._locked_sets = False
         # What one lookup has resolved: ``(predicate, type, name, wildcard)`` -> the node, or
         # ``None`` for "there is none". ``None`` on every index but the private copy that
         # lookup reads through (``WildcardIndex._read_once``). Reads use it and writes never do:
@@ -949,6 +960,12 @@ class ReachabilityIndex:
             yield m
             return
         self._lock_store()                      # before the first read
+        if self._locked_sets:
+            # A write would add edge rows that no read of this store sees.
+            raise pairform._PairSetsNotWritable(
+                f'the graph index {self.store_id!r} keeps its pairs as compressed sets, which '
+                f'cannot be written yet: nothing was changed. Build it again with '
+                f'zanzibar.store.rebuild_index to write to it')
         with write_call(self.session, self.store_id) as m:
             yield m
 
@@ -1013,16 +1030,42 @@ class ReachabilityIndex:
         so the real lock is re-taken.
         """
         txn = self.session.get_transaction()
-        key = (txn, self.session.get_nested_transaction())
+        epoch = self.session.info.get(pairform.FORM_EPOCH, 0)
+        key = (txn, self.session.get_nested_transaction(), epoch)
         if txn is not None and key == self._locked_txn:
             return
         _follow_savepoint_rollbacks(self.session)
-        take_row_write_lock(self.session, *store_lock_statements(self.store_id))
+        self._locked_sets = self.sets_form = self._lock_and_read_form()
         # Capture AFTER the select: the lock SELECT itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
         # ``(root, nested)`` pair -- see the savepoint note in the docstring.
         self._locked_txn = (self.session.get_transaction(),
-                            self.session.get_nested_transaction())
+                            self.session.get_nested_transaction(), epoch)
+
+    def _lock_and_read_form(self) -> bool:
+        """Take the store's row lock, and say whether that row marks the set form. The row
+        comes from the locking statement itself, so no writer can miss a mark made by the
+        transaction it waited for."""
+        _, touch = store_lock_statements(self.store_id)
+        ask = select(IndexStore.description).where(IndexStore.id == self.store_id)
+        returns = self.session.get_bind(IndexStore).dialect.update_returning
+        row = take_row_write_lock(self.session, ask.with_for_update(),
+                                  touch.returning(IndexStore.description) if returns else touch)
+        if row is None and not returns:                     # SQLite before 3.35
+            row = self.session.exec(ask).first()
+        if row is None:
+            return False
+        return (row if isinstance(row, str) else row[0]) == pairform.SETS_FORM
+
+    def read_pairs(self, rows: Callable[[], _T], sets: Callable[[], _T]) -> _T:
+        """One read of stored pairs, by the statement for the form the store is in: ``rows``
+        or ``sets``, each of which raises ``_OtherForm`` when the store is in the other."""
+        for _ in range(3):
+            try:
+                return sets() if self.sets_form else rows()
+            except pairform._OtherForm:
+                self.sets_form = not self.sets_form
+        raise InvariantViolation(f'the pair form of store {self.store_id!r} keeps changing')
 
     def _render_node(self, node_id: int) -> str:
         """A node id as ``type:name`` / ``type:name#predicate`` for an error message.
@@ -1534,14 +1577,9 @@ class ReachabilityIndex:
         m = opened(self.session, self.store_id)
         if m is not None:
             return m.pair(subject_id, object_id) is not None
-        triple = self.session.exec(
-            select(Edge)
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == subject_id)
-            .where(Edge.object_id == object_id)
-        ).first()
-
-        return triple is not None and triple.indirect_edge_count > 0
+        return self.read_pairs(
+            lambda: self._pair_count(Edge.indirect_edge_count, subject_id, object_id) > 0,
+            lambda: _set_reads().has(self.session, self.store_id, [(subject_id, object_id)]))
 
     def direct_edge_exists_by_id(self, subject_id: int, object_id: int) -> bool:
         """Whether a *direct* edge row exists (used by the facade for idempotent bridges)."""
@@ -1549,14 +1587,35 @@ class ReachabilityIndex:
         if m is not None:
             p = m.pair(subject_id, object_id)
             return p is not None and p.d > 0
-        triple = self.session.exec(
-            select(Edge)
+        return self.read_pairs(
+            lambda: self._pair_count(Edge.direct_edge_count, subject_id, object_id) > 0,
+            lambda: _set_reads().direct_count(
+                self.session, self.store_id, subject_id, object_id) > 0)
+
+    def _pair_count(self, column: int, subject_id: int, object_id: int) -> int:
+        """One count of one pair on rows; 0 when there is no row."""
+        row = self.session.execute(union_all(
+            select(column)
             .where(Edge.store_id == self.store_id)
             .where(Edge.subject_id == subject_id)
-            .where(Edge.object_id == object_id)
-        ).first()
+            .where(Edge.object_id == object_id),
+            pairform.rows_guard(self.store_id, pairform.minus_one()))).first()
+        if row is None:
+            return 0
+        if row[0] == -1:
+            raise pairform._OtherForm
+        return row[0]
 
-        return triple is not None and triple.direct_edge_count > 0
+    def _far_ends(self, near: int, far: int, node_id: int) -> set[int]:
+        """On rows: the ``far`` ids of the closure pairs whose ``near`` id is ``node_id``."""
+        rows = self.session.execute(union_all(
+            select(far, Edge.indirect_edge_count)
+            .where(Edge.store_id == self.store_id).where(near == node_id),
+            pairform.rows_guard(self.store_id, pairform.minus_one(),
+                                 pairform.minus_one()))).all()
+        if any(i == -1 for i, _ in rows):
+            raise pairform._OtherForm
+        return {i for i, paths in rows if paths > 0}
 
     @own_autoflush(lambda self: self.session)
     def add_edge(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str, relation: str,
@@ -1624,33 +1683,50 @@ class ReachabilityIndex:
         m = opened(self.session, self.store_id)
         if m is not None:
             return {p.o for p in m.out(subject_id)}
-        triples = self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id).where(Edge.subject_id == subject_id)
-        ).all()
-        return {t.object_id for t in triples if t.indirect_edge_count > 0}
+        return self.read_pairs(
+            lambda: self._far_ends(Edge.subject_id, Edge.object_id, subject_id),
+            lambda: set(_set_reads().objects_of(self.session, self.store_id, subject_id)))
 
     def lookup_reverse(self, object_id: int) -> set[int]:
         """Ids of every node that can reach node ``object_id``."""
         m = opened(self.session, self.store_id)
         if m is not None:
             return {p.s for p in m.into(object_id)}
-        triples = self.session.exec(
-            select(Edge).where(Edge.store_id == self.store_id).where(Edge.object_id == object_id)
-        ).all()
-        return {t.subject_id for t in triples if t.indirect_edge_count > 0}
+        return self.read_pairs(
+            lambda: self._far_ends(Edge.object_id, Edge.subject_id, object_id),
+            lambda: set(_set_reads().subjects_of(self.session, self.store_id, object_id)))
 
-    def _usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Node]]:
+    def _usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Any]]:
         """The nodes other than bare names (``user:alice``, ``user:*``) that can reach each of
-        these nodes, by id."""
-        out: dict[int, dict[int, Node]] = {i: {} for i in object_ids}
-        want = sorted(out)
+        these nodes, by id; each with its ``id``, ``type``, ``name``, ``predicate`` and
+        ``wildcard``."""
+        want = sorted(set(object_ids))
+        return self.read_pairs(lambda: self._usersets_from_rows(want),
+                               lambda: self._usersets_from_sets(want))
+
+    def _usersets_from_rows(self, want: list[int]) -> dict[int, dict[int, Any]]:
+        out: dict[int, dict[int, Any]] = {i: {} for i in want}
         for i in range(0, len(want), IDS_PER_STATEMENT):
-            for object_id, node in self.session.exec(
-                    select(Edge.object_id, Node).join(Node, col(Node.id) == col(Edge.subject_id))
-                    .where(Edge.store_id == self.store_id)
-                    .where(col(Edge.object_id).in_(want[i:i + IDS_PER_STATEMENT]))
-                    .where(Edge.indirect_edge_count > 0)
-                    .where(Node.store_id == self.store_id)
-                    .where(Node.predicate != '...')).all():
-                out[object_id][persisted_id(node)] = node
+            query = union_all(
+                select(col(Edge.object_id), col(Node.id), col(Node.type), col(Node.name),
+                       col(Node.predicate), col(Node.wildcard))  # type: ignore[call-overload]
+                .select_from(Edge).join(Node, col(Node.id) == col(Edge.subject_id))
+                .where(Edge.store_id == self.store_id)
+                .where(col(Edge.object_id).in_(want[i:i + IDS_PER_STATEMENT]))
+                .where(Edge.indirect_edge_count > 0)
+                .where(Node.store_id == self.store_id)
+                .where(Node.predicate != '...'),
+                # Typed, or PostgreSQL refuses the union.
+                pairform.rows_guard(self.store_id, pairform.minus_one(), pairform.minus_one(),
+                                    *[cast_to(literal_column('null'), String)] * 4))
+            for row in self.session.execute(query).all():
+                if row[1] == -1:
+                    raise pairform._OtherForm
+                out[row[0]][row.id] = row
         return out
+
+    def _usersets_from_sets(self, want: list[int]) -> dict[int, dict[int, Any]]:
+        found = _set_reads().userset_candidates(self.session, self.store_id, want)
+        nodes = self._load_nodes(sorted({i for ids in found.values() for i in ids}))
+        return {o: {i: nodes[i] for i in found.get(o, ())
+                    if i in nodes and nodes[i].predicate != '...'} for o in want}

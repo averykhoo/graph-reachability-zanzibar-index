@@ -1,0 +1,63 @@
+"""Which form a graph index store's pairs are in, and how a read and a write know it.
+
+A store whose pairs are compressed sets (``pairsets.py``) carries ``SETS_FORM`` in the
+description of its ``zanzibar_store`` row; any other store keeps a row for each pair. A reader
+only GUESSES the form: every statement on pairs looks at that row in the same statement and
+raises ``_OtherForm`` when the guess is wrong, so no answer is read from the other form's empty
+tables. A write to a store in the set form is refused.
+"""
+# TK-369 (row G5 of docs/tk334-breakdown-2026-12-26.md); why the mark is where it is:
+# docs/tk369-pair-reads-2026-12-26.md. All of this goes when the set form is the only one
+# (row G9): the mark, the guess and the refusal.
+from __future__ import annotations
+
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, literal_column, select, update
+from sqlmodel import Session
+
+from zanzibar.schema import ZanzibarError
+
+from .invariants import InvariantViolation
+from .models import IndexStore
+
+#: ``IndexStore.description`` of a store whose pairs are in the set form.
+SETS_FORM = 'zanzibar:pairs=sets'
+#: Key of ``Session.info`` that moves when this session changes a store's form.
+FORM_EPOCH = 'zanzibar.pair_form_epoch'
+_STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
+
+
+class _OtherForm(Exception):
+    """The store is not in the form the statement was made for."""
+
+
+class _PairSetsNotWritable(ZanzibarError, RuntimeError):
+    """A write was refused because the graph index of the store keeps its pairs as compressed
+    sets, which this version can read but not yet change. Nothing was changed. Build the index
+    again with ``zanzibar.store.rebuild_index`` to write to it."""
+
+
+def marked(store_id: str) -> tuple:
+    """The conditions on ``zanzibar_store`` that find the row of a store in the set form."""
+    return (_STORE.c.id == store_id, _STORE.c.description == SETS_FORM)
+
+
+def rows_guard(store_id: str, *columns: Any) -> Any:
+    """A branch for a statement on rows: one row of ``columns`` when the store is in the set
+    form, none otherwise."""
+    return select(*columns).select_from(_STORE).where(*marked(store_id))
+
+
+def minus_one() -> Any:
+    """What ``rows_guard`` puts where a statement has an id: no node has it."""
+    return literal_column('-1')
+
+
+def set_form(session: Session, store_id: str, *, sets: bool) -> None:
+    """Record the form of a store's pairs on its row, which must exist."""
+    query = update(_STORE).values(description=SETS_FORM if sets else '')
+    query = query.where(*((_STORE.c.id == store_id,) if sets else marked(store_id)))
+    if cast(CursorResult, session.execute(query)).rowcount != 1:
+        raise InvariantViolation(f'store {store_id!r} has no row to record the pair form on')
+    session.info[FORM_EPOCH] = session.info.get(FORM_EPOCH, 0) + 1
