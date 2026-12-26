@@ -52,6 +52,8 @@ NOT_SERVER_BACKED = {
     "tests/test_tk99_floor_ratchet.py": "sets the variable only to prove doc_counts scrubs it",
     "tests/test_tk325_team_profile.py": "only deletes the variable, to test the refusal without it",
     "tests/test_tk343_pg_phase.py": "tests this leg's own tooling; needs no server",
+    "tests/test_tk359_loop_flow_graph.py": "imports a server-backed module for its random schemas only; what it "
+                                           "tests is the set engine's in-memory cycle graph",
 }
 
 
