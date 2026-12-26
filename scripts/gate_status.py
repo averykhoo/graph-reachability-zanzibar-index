@@ -122,7 +122,7 @@ LEDGER_NAME = "ledger.tsv"
 # list, because K is a free parameter (a throttled box runs conf-tile:1/8 .. 8/8
 # and that is just as complete). See `coverage`.
 RECOMMENDED = ["lean", "records"] + [f"conf-tile:{i}/5" for i in range(1, 6)] + [
-    f"tests-tile:{i}/4" for i in range(1, 5)
+    f"tests-tile:{i}/8" for i in range(1, 9)
 ]
 
 # TK-343 (2026-12-23): the server-backed tests need a PostgreSQL server, which not every

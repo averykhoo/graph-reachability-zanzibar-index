@@ -5,7 +5,7 @@
 #   bash formal/verify.sh                 # all gates, one shot (uncapped / CI)
 #   bash formal/verify.sh lean            # steps 1-4 only  (Lean build + audit)
 #   bash formal/verify.sh conf-tile:1/5   # step 5, tile 1 of 5 of the conformance dir
-#   bash formal/verify.sh tests-tile:1/4  # step 5, tile 1 of 4 of tests/
+#   bash formal/verify.sh tests-tile:1/8  # step 5, tile 1 of 8 of tests/
 #   bash formal/verify.sh pg              # the server-backed tests, on ZANZIBAR_TEST_DSN (TK-343)
 #   bash formal/verify.sh pg-tile:1/4     # tile 1 of 4 of them, on a database of its own (CI)
 #   bash formal/verify.sh pg-merge:4      # the whole-leg check over the 4 tiles' evidence (no DSN)
@@ -17,7 +17,7 @@
 # work -- same anti-vacuous guards, no coverage gaps -- into cap-fitting pieces an
 # unattended runner can execute in sequence. RECOMMENDED SEQUENCE (2026-07-26):
 #
-#     lean → conf-tile:1/5 … conf-tile:5/5 → tests-tile:1/4 … tests-tile:4/4
+#     lean → conf-tile:1/5 … conf-tile:5/5 → tests-tile:1/8 … tests-tile:8/8
 #
 # The `tests-tile:I/K` phases are new on 2026-07-27 and are the reason the whole
 # gate is now mechanical. `tests/` (728 tests: the 4-way validation matrix, the
@@ -107,7 +107,7 @@ USAGE="usage: verify.sh [all|lean|records|conf-tile:I/K|tests-tile:I/K|pg|pg-til
        conf-tile:I/K   1 <= I <= K; the K tiles partition formal/conformance/
                        (recommended: conf-tile:1/5 .. conf-tile:5/5; K is free --
                         raise it when a tile approaches the ~600 s command cap)
-       tests-tile:I/K  the same tiling over tests/ (recommended K=4). Until
+       tests-tile:I/K  the same tiling over tests/ (recommended K=8). Until
                        2026-07-27 tests/ was outside the mechanical gate entirely:
                        an agent typed 'pytest tests/' and read the tail, with no
                        count floor, no skipped/xfailed check, and no proof that a

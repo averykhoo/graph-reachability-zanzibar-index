@@ -9,7 +9,7 @@
 #                 the reader tests. It skips context-engine lint here (no engine env) and
 #                 says so; the engine-lint job below runs it.
 #   conf-tile:i/5 formal/conformance/ (Lean `sem` x oracle x set engine x graph index).
-#   tests-tile:i/4 tests/ (no Lean).
+#   tests-tile:i/8 tests/ (no Lean).
 #   postgres-tile (i/4) verify.sh pg-tile: the tests/ modules that need a server, each tile on its
 #                 own postgres:16 service container (TK-343; scripts/pg_leg.py derives the list).
 #   postgres      verify.sh pg-merge: the whole-leg check over the tiles' evidence. Runs even
@@ -191,7 +191,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tile: [1, 2, 3, 4]
+        tile: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,8 +208,8 @@ jobs:
           pip install -r requirements.txt
           echo "ZANZIBAR_PY=$(command -v python)" >> "$GITHUB_ENV"
 
-      - name: verify.sh tests-tile:${{ matrix.tile }}/4
-        run: bash formal/verify.sh tests-tile:${{ matrix.tile }}/4
+      - name: verify.sh tests-tile:${{ matrix.tile }}/8
+        run: bash formal/verify.sh tests-tile:${{ matrix.tile }}/8
 
       - name: Upload gate logs
         if: always()
