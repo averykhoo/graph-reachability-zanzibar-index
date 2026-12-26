@@ -56,6 +56,7 @@ The server elsewhere (``tests/server_elsewhere.py``), on a PostgreSQL in a PID n
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import io
 import json
@@ -227,6 +228,7 @@ def test_a_client_counts_errors_and_retries_apart_from_what_it_did(tmp_path, mon
     now = time.monotonic()
     monkeypatch.setattr(sys, 'stdin', io.StringIO(f'{now} {now + 0.5}\n'))
     try:
+        stage.work = types.MethodType(fs.Stage.work, stage)
         fs.Stage.client(stage)
     finally:
         target.dispose()
@@ -266,6 +268,7 @@ def test_the_mix_asks_for_every_person(clients, tmp_path, monkeypatch, capsys):
                                           meter=types.SimpleNamespace(mine={7}), questions=lambda: dict(lookups=people, writes=[dict(reps=[dict(ops=[])])]))
             now = time.monotonic()
             monkeypatch.setattr(sys, 'stdin', io.StringIO(f'{now} {now + 0.4}\n'))
+            stage.work = types.MethodType(fs.Stage.work, stage)
             fs.Stage.client(stage)
             got = json.loads(capsys.readouterr().out.splitlines()[-1])
             assert len(asked) > 40 and set(asked[:30]) == {f'u{n}' for n in range(30)} == set(got['people']) and got['pids'] == [7]
@@ -306,6 +309,7 @@ def test_the_checks_are_asked_in_one_mixed_order_by_every_engine(tmp_path, monke
                                           meter=types.SimpleNamespace(mine=set()), questions=lambda: dict(lookups=[['typical', 'u']], writes=[dict(reps=[dict(ops=[])])]))
             now = time.monotonic()
             monkeypatch.setattr(sys, 'stdin', io.StringIO(f'{now} {now + 0.6}\n'))
+            stage.work = types.MethodType(fs.Stage.work, stage)
             fs.Stage.client(stage)
             got = json.loads(capsys.readouterr().out.splitlines()[-1])
             orders.append(asked[1:])                        # the first call is the one before "ready"
@@ -335,7 +339,7 @@ def test_repeats_that_were_cut_are_said_apart_from_a_cut_first_pass(box, breaks_
         if clock[0] == breaks_at:
             raise fs.Cut
         return 7
-    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=box), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, costs={}, expect=lambda ok, what, **_: ok,
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(op_box=box), at=lambda what: None, stmts=types.SimpleNamespace(n=0), sizes={}, found={}, expect=lambda ok, what, **_: ok,
                                   meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)), eng=types.SimpleNamespace(dispose=lambda: None),
                                   emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)))
     fs.Stage.ask(stage, 'who can see Y', list('abcd'), call, lambda got: (got, got), int, 3, cap=5)
@@ -432,7 +436,7 @@ def cell(monkeypatch, tmp_path):
 
 
 def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_path):
-    shapes, runs = {}, {}
+    shapes, runs, calls = {}, {}, {}
     for engine in fs.ENGINES:
         rc, recs = cell(engine, *(('--clients', '2') if engine == 'graph' else ()))
         assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
@@ -447,9 +451,8 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             assert engine == 'set' or r['statements_p50'] > 0
             assert not r['op'].startswith(('insert', 'delete')) or (r['wal_bytes'] or 0) > 0 or r['db'] == 'sqlite'
         order = [r['phase'] for r in recs]
-        # build, open, reads, writes, then one per throughput run and one per process of the memory stage: four reads, and the
-        # insert and the delete of each of the three kinds of write.
-        assert all(order[order.index(x) - 1] == 'idle' for x in ('build', 'open')) and order.count('idle') == 4 + len([1 for x in order if x == 'throughput']) + 10
+        # build, open, reads, writes, one per throughput run, and one for the whole memory stage.
+        assert all(order[order.index(x) - 1] == 'idle' for x in ('build', 'open')) and order.count('idle') == 4 + len([1 for x in order if x == 'throughput']) + 1
         assert [r['when'] for r in recs if r['phase'] == 'disk'] == ['before', 'after', 'vacuumed']
         opened = next(r for r in recs if r['phase'] == 'open')
         assert opened['rss_peak_mb'] >= opened['rss_settled_mb'] > 0
@@ -462,23 +465,30 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
         assert all(r['repeats_stopped'] is None for r in ops.values() if not r['op'].startswith(('insert', 'delete')))
         own = next(r for r in recs if r['phase'] == 'disk')['by_owner']['engine']
         assert (own['tables_mb'] > 0) == (engine != 'set')
-        # The memory stage: after all that is timed, each read by its heaviest and a typical question, each write inserted and
-        # deleted as the first write after opening and once more (the delete finds what the insert's process left in).
-        mem = [r for r in recs if r['phase'] == 'mem']
-        assert order.index('mem') > max(i for i, x in enumerate(order) if x == 'throughput')
+        # Every stage that loads the store records its open: the open stage, the reads, the writes and, once, the memory stage.
+        assert [r['of'] for r in recs if r['phase'] == 'open'] == ['open', 'reads', 'writes', 'memory']
+        assert all(r['open_s'] > 0 and r['rss_peak_mb'] > 0 for r in recs if r['phase'] == 'open')
+        read = next(r for r in recs if r['phase'] == 'memory')
+        assert read['reads_why_not'] is None and read['rss_peak_mb'] >= read['reads_peak_mb'] >= read['rss_opened_mb'] > 0 and read['reads_calls'] > 20
         kinds = [o.removeprefix('insert: ') for o in ops if o.startswith('insert: ')]
+        # The first write of the writes stage: the new issue, time and memory of one call.
+        first, = [r for r in recs if r['phase'] == 'mem' and r['first']]
+        assert first['op'] == 'insert: one new issue' and first['timed'] and first['ms'] > 0 and first['extra_mb'] >= 0 and first['base_mb'] > 0 and first['why_not'] is None
+        # The memory stage: after all that is timed, one load, and a copy of its own for every call.
+        mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
+        assert order.index('open', order.index('throughput')) > max(i for i, x in enumerate(order) if x == 'throughput') and len({r['pid'] for r in mem}) == len(mem)
         assert {r['op'] for r in mem} == {*fs.READ_ACTIONS, *(f'{h}: {k}' for k in kinds for h in ('insert', 'delete'))}
         assert all(r['why_not'] is None is r['cut'] and r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 for r in mem), mem
-        assert all(r['call'].startswith(('heaviest: ', 'typical: ')) for r in mem if r['op'] in fs.READ_ACTIONS), [r['call'] for r in mem]
-        assert [r['size'] for r in mem if r['op'] == 'check'] == [1, 1, 0, 0]
-        for r in (r for r in mem if r['op'].startswith(('insert', 'delete'))):
-            assert (r['call'], r['first']) in (('first after opening', True), ('later', False)) and r['tuples'] == ops[f"insert: {r['kind']}"]['tuples'], r
+        calls[engine] = [(r['op'], r['call']) for r in mem]
+        assert [r['answer'] for r in mem if r['op'] == 'check'] == [r['size'] for r in mem if r['op'] == 'check'] == [1, 1, 0, 0]
+        assert all(r['tuples'] == ops[f"insert: {r['kind']}"]['tuples'] and r['call'] == r['op'].split(':')[0] for r in mem if r['op'].startswith(('insert', 'delete')))
         for r in mem:
             if r['db'] == 'sqlite':
                 assert r['server'] is None
             else:
                 assert r['server'].get('why_not') == "the server's processes are not on this machine" or r['server']['base_mb'] > 0, r
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
+    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) == 4 + 2 + 2 + 2 + 2 * 3, calls
     assert not list((tmp_path / 'db').iterdir())
     bad, lines = fs.compare(runs)
     assert not bad and len(lines) == 7 and not any('nobody else' in x for x in lines)
@@ -668,18 +678,27 @@ def test_two_cells_never_run_at_once(cell, tmp_path):
 # -- the memory of one call ---------------------------------------------------------- #
 
 def _peaks(code: str, tmp_path: Path) -> list:
-    """Runs ``code`` in a process of its own, whose allocator nothing else has touched, and returns the ``mem`` records of
-    ``peak(name, call, ...)``, which is ``Stage.peak`` itself."""
+    """Runs ``code`` in a process of its own, whose allocator nothing else has touched, and returns what it emitted.
+    ``peak(name, call, ...)`` is ``Stage.peak`` itself; ``stage`` also has ``forked``."""
     head = f"""
-import json, time, types
+import contextlib, gc, json, os, signal, time, types
 from pathlib import Path
 from benchmarks import full_scale as fs
 recs = []
-stage = types.SimpleNamespace(at=lambda what: None, spec=dict(pending={str(tmp_path / 'pending')!r}), session=types.SimpleNamespace(rollback=lambda: None),
-                              meter=types.SimpleNamespace(now=lambda: None, since=lambda _: dict(clean=True), mine=set()),
-                              emit=lambda phase, **kw: recs.append(kw))
+def emit(phase, **kw):
+    recs.append(dict(kw, phase=phase))
+    Path({str(tmp_path / 'recs')!r}).write_text(json.dumps(recs))
+stage = types.SimpleNamespace(at=lambda what: Path({str(tmp_path / 'progress')!r}).write_text(what), session=types.SimpleNamespace(rollback=lambda: None),
+                              spec=dict(pending={str(tmp_path / 'pending')!r}, progress={str(tmp_path / 'progress')!r}, out={str(tmp_path / 'out')!r}, key={{}}),
+                              meter=types.SimpleNamespace(mine=set()), a=types.SimpleNamespace(stage_cap=2.0), wrong=0, stopped=False, emit=emit,
+                              expect=lambda ok, what, **_: ok or emit('assertion_failed', where=what))
+for name in ('outside_clock', 'forked'):
+    setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
 def peak(name, call, why=None, cap=None, **kw):
-    return fs.Stage.peak(stage, dict(op=name, call='one', first=True), call, why, None, cap, **kw)
+    whole, got, rec = fs.Stage.peak(stage, dict(op=name, call='one', first=False), call, why, None, cap, **kw)
+    if whole:
+        emit('mem', **rec)
+    return whole
 """
     env = dict(os.environ, PYTHONPATH=f"{bench.ROOT}{os.pathsep}{bench.ROOT / 'src'}")
     got = subprocess.run([sys.executable, '-c', head + code + '\nprint(json.dumps(recs))'], cwd=bench.ROOT, env=env, capture_output=True, text=True)
@@ -691,8 +710,7 @@ def test_a_call_after_a_bigger_one_still_shows_what_it_needs(tmp_path):
     """The peak is reset before each call, and the allocator hands its free memory back: a freed block of small objects
     that something later in the heap holds down would be used again without any growth.
 
-    SABOTAGES (2026-12-26): ``hand_back`` without ``malloc_trim``: ``AssertionError: [299.9, 0.0, 0.0]``; ``peak`` without
-    ``reset_peak``: ``AssertionError: [300.0, 300.0, 300.0]``."""
+    SABOTAGES: @BIGGER@"""
     big, one, two = _peaks("""
 def many(n):
     x = [bytes(1000) for _ in range(n)]
@@ -710,9 +728,24 @@ for _ in range(2):
     assert not (tmp_path / 'pending').exists()
 
 
+def test_garbage_left_before_a_call_is_not_in_its_base(tmp_path):
+    """SABOTAGES: @GARBAGE@"""
+    r, after = _peaks("""
+def cycles():
+    for i in range(100_000):
+        a = [bytes(1000)]
+        a.append(a)
+gc.disable()
+held = fs.status_mb('self', 'VmRSS')
+cycles()
+peak('x', lambda: None)
+emit('held', mb=held)
+""", tmp_path)
+    assert r['base_mb'] < after['mb'] + 20, (r['base_mb'], after['mb'])
+
+
 def test_a_call_that_is_cut_or_refused_says_the_peak_it_reached(tmp_path):
-    """SABOTAGES (2026-12-26): no figure for a call that was cut: the process of the test fails in ``peak('cut', ...)``; a cut
-    call reads like a whole one: ``AssertionError: assert 'at least 80' in '61.2 + 80'``."""
+    """SABOTAGES: @CUT@"""
     cut, refused = _peaks("""
 def work(n):
     x = bytearray(b'x') * (n * 2**20)
@@ -725,6 +758,157 @@ assert peak('refused', no, refusable=True) is False
 """, tmp_path)
     assert cut['cut'] == 'cut at 1.5 s' and 75 < cut['extra_mb'] < 100 and refused['cut'] == 'refused: ValueError: too wide' and 35 < refused['extra_mb'] < 60
     assert f"at least {fs.num(cut['extra_mb'])}" in fs.mb_text(cut)
+
+
+def test_the_time_of_a_call_is_held_against_a_clock_around_it(tmp_path):
+    """SABOTAGES: @CLOCK@"""
+    recs = _peaks("""
+peak('x', lambda: time.sleep(0.3))
+for ms in (300.5, 300_000.0, 0.3):
+    emit('said', ms=ms)
+    stage.outside_clock(ms, 0.3005)
+""", tmp_path)
+    assert 299 < recs[0]['ms'] < 1500
+    assert [r['phase'] for r in recs[1:]] == ['said', 'said', 'assertion_failed', 'said', 'assertion_failed']
+
+
+def test_memory_is_read_in_mebibytes(tmp_path):
+    """SABOTAGE: @UNITS@"""
+    (tmp_path / '7').mkdir()
+    (tmp_path / '7' / 'status').write_text('Name:\tx\nVmHWM:\t 2048000 kB\nVmRSS:\t    1024 kB\n')
+    assert (fs.status_mb(7, 'VmHWM', tmp_path), fs.status_mb(7, 'VmRSS', tmp_path), fs.status_mb(7, 'VmSwap', tmp_path), fs.status_mb(8, 'VmRSS', tmp_path)) == (2000.0, 1.0, None, None)
+
+
+def test_a_fork_that_dies_or_overruns_is_recorded_and_the_others_go_on(tmp_path):
+    """SABOTAGES: @FORK@"""
+    recs = _peaks("""
+def die():
+    peak('dies', lambda: (bytearray(b'x') * (60 * 2**20), time.sleep(0.4), os.kill(os.getpid(), signal.SIGKILL)))
+stage.forked(die, 'memory, dies')
+stage.forked(lambda: peak('sleeps', lambda: time.sleep(30)), 'memory, sleeps')
+recs.extend(json.loads(x) for x in Path(stage.spec['out']).read_text().splitlines())     # what the parent wrote
+emit('state', stopped=stage.stopped, wrong=stage.wrong)
+""", tmp_path)
+    stops = [r for r in recs if r['phase'] == 'stopped']
+    left = {r['op']: r for r in recs if r['phase'] == 'mem'}
+    assert [r['stage'] for r in stops] == ['memory, dies', 'memory, sleeps'] and stops[0]['why'] == 'killed by signal 9' and stops[1]['why'] == 'time (limit 2 s)', stops
+    assert 55 < left['dies']['extra_mb'] < 80 and left['sleeps']['cut'] == 'the stage did not end it (time (limit 2 s))'
+    assert recs[-1] == dict(phase='state', stopped=True, wrong=0) and not (tmp_path / 'pending').exists()
+
+
+def test_a_fork_that_does_nothing_shows_no_growth(tmp_path):
+    """The code and file pages of the loading process are mapped in the copy before the call, or a call that needs nothing
+    reads megabytes: they are dropped by the fork and faulted in again.
+
+    SABOTAGE: @MAPS@"""
+    _peaks("""
+import sqlalchemy, sqlmodel, decimal, fractions, asyncio, email.message, http.client, xml.dom.minidom
+from zanzibar import Store
+def work():
+    json.dumps(sqlalchemy.select(sqlalchemy.column('x')).compile().params)
+    peak('nothing', lambda: str(sqlalchemy.select(sqlalchemy.column('x'))))
+stage.forked(work, 'memory, nothing')
+""", tmp_path)
+    r, = json.loads((tmp_path / 'recs').read_text())        # what the fork wrote
+    assert r['extra_mb'] < 1.5, r
+
+
+def test_a_memory_stage_that_had_to_be_killed_goes_on_with_the_next_call(tmp_path):
+    """SABOTAGES: @AGAIN@"""
+    starts, waits = [], []
+
+    def run_stage(stage, cap, **more):
+        starts.append(more['from_job'])
+        if len(starts) == 1:
+            (tmp_path / 'job').write_text('3')
+        return len(starts) > 1
+    cell = types.SimpleNamespace(spec=dict(job=str(tmp_path / 'job')), idle=lambda: waits.append(1), a=types.SimpleNamespace(stage_cap=1.0), run_stage=run_stage)
+    assert fs.Cell.memories(cell) is True and starts == [0, 4] and len(waits) == 2
+    starts.clear()
+    cell.run_stage = lambda *_, **more: starts.append(more['from_job']) or False       # died while loading: not again and again
+    assert fs.Cell.memories(cell) is False and starts == [0]
+
+
+def _questions() -> dict:
+    checks = [(c, ('...', 'user', f'u{n}', 'can_view', 'ticket', f'T{n}')) for n, c in enumerate(('warm', 'reporter', 'reporter', 'level', 'random', 'ghost', 'ghost', 'random'))]
+    lookups = [('groupless', 'u9'), ('typical', 'u2'), ('heavy', 'u1'), ('nested', 'u3'), ('heavy', 'u4'), ('ghost', 'ghost0')]
+    reverses = [(c, ('can_view', 'ticket', f'T{n}')) for n, c in enumerate(('plain', 'plain', 'level', 'plain'))]
+    return dict(checks=checks, lookups=lookups, reverses=reverses)
+
+
+def test_every_engine_is_asked_the_same_calls_whatever_it_got_through(tmp_path):
+    """Chosen from the questions and their answers: no time of an engine is in it, and a box that cut the reads after
+    the first few of each kind changes nothing for the lookups.
+
+    SABOTAGES: @PICKS@"""
+    qs = _questions()
+    yes = {f'... user u{n} can_view ticket T{n}': [int(n < 5), n < 5] for n in range(8)}
+    got = lambda action, found: [(label, name) for label, name, _ in fs.read_calls(action, qs, found)]       # noqa: E731
+    assert got('what can X see', {}) == got('what can X see', {'what can X see': {'u9': [1, 'x']}}) == [('heavy', 'u1'), ('typical', 'u2')]
+    assert got('who can see Y', {}) == got('expand', {}) == [('plain', 'T0'), ('level', 'T2')]
+    assert [(label, name.split()[2]) for label, name in got('check', {'check': yes})] == [('reporter', 'u1'), ('level', 'u3'), ('ghost', 'u5'), ('random', 'u7')]
+    assert [name.split()[2] for _, name in got('check', {})] == ['u1', 'u2']
+
+
+@pytest.mark.parametrize('side, form', [('set', 'who can see Y'), ('bitmap', 'who can see Y, own ids')])
+def test_the_memory_stage_asks_the_chosen_question_in_the_app_numbers(side, form, tmp_path, monkeypatch):
+    """And holds the answer against the reads': another size, another answer, or the library's own form does not pass.
+
+    SABOTAGES: @ASKS@"""
+    qs, asked, recs = _questions(), [], []
+    answers = {'T0': [2, 'two'], 'T2': [3, 'three']}
+    (tmp_path / 'found').write_text(json.dumps({form: answers}))
+
+    class Got:
+        def __init__(self, name, ids):
+            self.name, self.ids = name, ids
+    monkeypatch.setattr(fs, 'size_of', lambda got: answers[got.name][0])
+    monkeypatch.setattr(fs, 'answer_of', lambda got: (answers[got.name][1] if got.ids else 'library', 0))
+    monkeypatch.setattr(fs, 'own_ids', lambda: 'app')
+
+    def who_can(relation, o_type, name, ids=None):
+        asked.append(name)
+        return Got(name, ids)
+    stage = types.SimpleNamespace(questions=lambda: qs, answered=lambda: json.loads((tmp_path / 'found').read_text()), side=fs.SetSide if side == 'set' else fs.BitmapSide,
+                                  obj='ticket', a=types.SimpleNamespace(call_cap=None), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)),
+                                  expect=lambda ok, what, **_: ok or recs.append(dict(phase='assertion_failed')),
+                                  peak=lambda info, call, why, server, cap: (True, call(), dict(info)))
+    engine = types.SimpleNamespace(who_can=who_can)
+    for i in (0, 1):
+        fs.Stage.memory_read(stage, engine, 'who can see Y', i, None, None)
+    assert asked == ['T0', 'T2'] and [(r['phase'], r['size'], r['call']) for r in recs] == [('mem', 2, 'plain: T0'), ('mem', 3, 'level: T2')]
+    answers['T2'] = [4, 'four']                     # what it answers now is not what the reads got
+    recs.clear()
+    fs.Stage.memory_read(stage, engine, 'who can see Y', 1, None, None)
+    assert [r['phase'] for r in recs] == ['mem', 'assertion_failed']
+
+
+@pytest.mark.parametrize('half', ['insert', 'delete'])
+def test_a_write_refused_half_way_is_taken_back(half):
+    """A page restriction is four tuples: the third is refused and the two that are in come out again.
+
+    SABOTAGES: @BACK@"""
+    plan = dict(kind='a page is restricted', wide=True, reps=[dict(ops=[['remove', ['a']], ['remove', ['b']], ['add', ['c']], ['add', ['d']]])])
+    inside = {('a',), ('b',)} if half == 'insert' else {('c',), ('d',)}
+    start, done, bad, recs = set(inside), [], [], []
+
+    def write(op, raw):
+        done.append(op)
+        if len(done) == 3:
+            raise ValueError('too wide')
+        (inside.add if op == 'add' else inside.discard)(raw)
+        return len(done)
+
+    def peak(info, call, why, server, cap, refusable):
+        with contextlib.suppress(ValueError):
+            call()
+        return False, None, dict(info)
+    engine = types.SimpleNamespace(write=write, store=types.SimpleNamespace(watermark=lambda: 0), session=types.SimpleNamespace(rollback=lambda: None))
+    stage = types.SimpleNamespace(stored=lambda raw: raw in inside, emit=lambda phase, **kw: recs.append(kw), a=types.SimpleNamespace(call_cap=None),
+                                  expect=lambda ok, what, **_: ok or bad.append(what), peak=peak)
+    fs.Stage.memory_write(stage, engine, plan, half, None, None)
+    # Either way what is left is what was there before the insert.
+    assert inside == {('a',), ('b',)} and not bad, (inside, bad, start)
 
 
 @pytest.mark.parametrize('broken', ['no permission', 'ignored by the kernel'])
@@ -741,7 +925,12 @@ def test_a_peak_that_cannot_be_reset_is_not_measured(broken, tmp_path, monkeypat
         monkeypatch.setattr(fs, 'reset_peak', lambda: None)
         why = fs.peak_unmeasurable()
         assert why and why.startswith('the kernel does not reset VmHWM')
-    r, = _peaks(f"peak('x', lambda: bytearray(2**20), why={why!r})", tmp_path)
+    r, late = _peaks(f"""
+peak('x', lambda: bytearray(2**20), why={why!r})
+fs.reset_peak = lambda: 'gone meanwhile'
+peak('y', lambda: bytearray(2**20))
+""", tmp_path)
+    assert (late['base_mb'], late['extra_mb'], late['why_not']) == (None, None, 'gone meanwhile')
     assert (r['base_mb'], r['peak_mb'], r['extra_mb'], r['why_not']) == (None, None, None, why) and fs.mb_text(r) == f'not measured: {why}'
 
 
@@ -780,15 +969,6 @@ def test_a_call_the_supervisor_has_to_kill_leaves_its_peak(cell, monkeypatch):
     assert r['op'] == 'what can X see' and r['cut'] == 'the stage did not end it (time)' and 90 < r['extra_mb'] < 140, r
 
 
-def test_the_heaviest_question_and_a_typical_one_are_picked():
-    """SABOTAGE (2026-12-26): ``picks`` sorts the lightest first: ``At index 0 diff: ('heaviest', 'e') != ('heaviest', 'b')``. As
-    first written it raised ``IndexError`` on an empty list, which the last line caught."""
-    seen = [('a', 50, 3), ('b', 10, 900), ('c', 90, 1), ('d', 20, 7), ('e', 5, 0)]
-    assert fs.picks(seen, False) == [('heaviest', 'b'), ('typical', 'a')]        # by the size of the answer
-    assert fs.picks(seen, True) == [('heaviest', 'c'), ('typical', 'd')]         # by the time, for a check
-    assert fs.picks(seen[:1], True) == [('heaviest', 'a')] and fs.picks([], True) == []
-
-
 def _status(proc: Path, pid: int, parent: int, title: str, anon: int, shm: int) -> None:
     d = proc / str(pid)
     d.mkdir(exist_ok=True)
@@ -801,8 +981,7 @@ def test_the_memory_of_the_server_is_private_and_of_our_processes_only(tmp_path)
     """Ours: the backend and its parallel worker, born during the call. The shared buffers it touches stand apart. The peak
     is between the first look and the last.
 
-    SABOTAGES (2026-12-26), each red as ``{...} == {...}`` on the first assert: ``memory_of`` counts the shared part as
-    private; the last look stands for the peak; every child is counted as ours (``base_mb: 80.0``)."""
+    SABOTAGES: @SERVER@"""
     proc = tmp_path
     (proc / '1' / 'task' / '1').mkdir(parents=True)
     _status(proc, 101, 1, 'postgres: app db idle', 10 * 1024, 1024)
@@ -814,10 +993,52 @@ def test_the_memory_of_the_server_is_private_and_of_our_processes_only(tmp_path)
     _status(proc, 104, 1, 'postgres: parallel worker for PID 102 ', 500 * 1024, 0)
     s.look()
     _status(proc, 101, 1, 'postgres: app db idle', 12 * 1024, 21 * 1024)
-    got = fs.server_mem.total(s.answer(), {101})
+    got = s.answer({101})
     assert got == dict(base_mb=10.0, peak_mb=54.0, extra_mb=44.0, shared_extra_mb=20.0, looks=3)
-    assert fs.server_mem.total(s.answer(), {999}) == dict(why_not='none of our backends was seen')
+    assert s.answer({999}) == dict(why_not='none of our backends was seen')
     assert fs.server_text(got) == '; server 10 + 44 sampled (shared buffers touched +20)'
+
+
+def test_workers_that_never_lived_together_are_not_added_up(tmp_path):
+    """Three parallel workers of one query, one after another, then two at once.
+
+    SABOTAGE: @WORKERS@"""
+    proc = tmp_path
+    (proc / '1' / 'task' / '1').mkdir(parents=True)
+    _status(proc, 101, 1, 'postgres: app db idle', 10 * 1024, 0)
+    s = fs.server_mem.Sampler(1, proc)
+    s.begin()
+    for pid in (103, 104, 105):
+        _status(proc, pid, 1, 'postgres: parallel worker for PID 101 ', 40 * 1024, 0)
+        s.look()
+        shutil.rmtree(proc / str(pid))
+        s.look()
+    assert s.answer({101})['extra_mb'] == 40.0
+    for pid in (106, 107):
+        _status(proc, pid, 1, 'postgres: parallel worker for PID 101 ', 40 * 1024, 0)
+    assert s.answer({101})['extra_mb'] == 80.0
+
+
+def test_the_sampler_looks_often_enough(tmp_path):
+    """The program itself, for a second: a look every 5 ms is about 200; a busy machine still gives 20.
+
+    SABOTAGE: @LOOK@"""
+    (tmp_path / '1' / 'task' / '1').mkdir(parents=True)
+    _status(tmp_path, 101, 1, 'postgres: app db idle', 1024, 0)
+    child = subprocess.Popen([sys.executable, '-I', fs.server_mem.__file__, '1', str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def say(word: str) -> str:
+        child.stdin.write(word + '\n')
+        child.stdin.flush()
+        return child.stdout.readline()
+    try:
+        assert child.stdout.readline() == 'ready\n' and say('go') == 'going\n'
+        time.sleep(1.0)
+        assert json.loads(say('stop 101'))['looks'] >= 20
+    finally:
+        child.stdin.close()
+        child.wait()
+        child.stdout.close()
 
 
 def test_a_server_backend_that_works_is_seen_to_grow():
@@ -856,18 +1077,14 @@ def test_a_server_backend_that_works_is_seen_to_grow():
 def test_the_summary_says_every_caveat(tmp_path):
     """One table per site and database, on top: p50, p95 and the memory of one call for each engine, marked as the rows are.
 
-    SABOTAGES (2026-12-26): no ``~``: ``At index 0 diff: '1' != '~1'``; a wrong engine keeps its figures: ``['3', '- (n=1)',
-    '20 + 5']`` where WRONG is due; the smallest call stands for the operation: ``'20 + 1 (cut at 5 s)' != '20 + at least 30
-    (cut at 5 s)'``; no FIRST PASS ONLY: ``'7' != '7 (FIRST PASS ONLY)'``; the library's own form of a lookup: ``'1 (repeats
-    cut)' != '99'``; no summary: ``assert (2377 < 2389 and 0 == 1)``; no tuple count: ``'; 3 tuples a time;' in ...`` fails;
-    the detail lists the smallest call first: ``assert 78 < 38``."""
+    SABOTAGES: @SUMMARY@"""
     def op(name, **kw):
         return dict(phase='op', op=name, count=30, p50_ms=1.0, p95_ms=2.0, p99_ms=None, max_ms=4.0, mean_ms=1.0, statements_p50=1, client_cpu_ms=1.0, server_cpu_ms=None, which='repeat',
                     first_p50_ms=5.0, first_max_ms=6.0, size_p50=1, size_max=1, stopped=None, answers={'q': 'a'}, clean=True, **kw)
 
     def mem(name, extra, **kw):
-        return {**dict(phase='mem', op=name, call='heaviest: u1', first=False, base_mb=20.0, peak_mb=20.0 + extra, extra_mb=extra, why_not=None, cut=None, ms=3.0, size=1,
-                       server=None, clean=True), **kw}
+        return {**dict(phase='mem', op=name, call='heavy: u1', first=False, base_mb=20.0, peak_mb=None if extra is None else 20.0 + extra, extra_mb=extra, why_not=None,
+                       cut=None, ms=3.0, size=1, server=None), **kw}
     small, wide, new = 'one person joins a small group', 'a big group gets a project', 'one new issue'
     recs = []
     for e in ('set', 'bitmap'):
@@ -877,9 +1094,12 @@ def test_the_summary_says_every_caveat(tmp_path):
                 {**op(f'who can see Y{sfx}'), 'which': 'first pass', 'p50_ms': 7.0}, {**op('what can X see'), 'p50_ms': 99.0},
                 {**op(f'insert: {small}', tuples=1), 'clean': False}, {**op(f'insert: {wide}', tuples=1), 'count': 3, 'p95_ms': None, 'stopped': 'after 3 of 5: the time box'},
                 {**op(f'insert: {new}', tuples=3), 'answers': wrong}, op(f'delete: {small}', tuples=1),
-                mem('who can see Y', 1.0), mem('who can see Y', 30.0, cut='cut at 5 s'), mem('check', 2.0), mem('check', 9.0, size=0, call='heaviest: q2'),
-                mem(f'insert: {small}', 4.0, kind=small, tuples=1, first=True, ms=220000.0, server=dict(base_mb=5.0, extra_mb=6.0, shared_extra_mb=7.0, looks=2)),
-                mem(f'insert: {new}', 5.0, kind=new, tuples=3, first=True)]
+                mem('who can see Y', 1.0), mem('who can see Y', 30.0, cut='cut at 5 s'), mem('who can see Y', None, call='level: T9', cut='the stage did not end it (it died)', size=None),
+                mem('check', 2.0, answer=1), mem('check', 9.0, answer=0, call='ghost: q2', size=None, cut='cut at 5 s'),
+                mem(f'insert: {small}', 4.0, kind=small, tuples=1, server=dict(base_mb=5.0, extra_mb=6.0, shared_extra_mb=7.0, looks=2)),
+                mem(f'insert: {new}', 5.0, kind=new, tuples=3, call='first write after opening', first=True, timed=True, ms=220000.0, clean=False),
+                mem(f'insert: {new}', 8.0, kind=new, tuples=3, call='insert'),
+                dict(phase='memory', rss_opened_mb=20.0, rss_settled_mb=21.0, rss_peak_mb=99.0, reads_peak_mb=63.0, reads_why_not=None, reads_calls=1234, server_mb=None)]
         recs += [dict(engine=e, db='sqlite', **r) for r in rows]
     path = tmp_path / 'r'
     page = _written(path, *recs)
@@ -888,20 +1108,24 @@ def test_the_summary_says_every_caveat(tmp_path):
     assert 'set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra' in head
     table = {x.split(' | ')[0][2:]: [c.strip(' |') for c in x.split(' | ')[1:]] for x in page.split('## Detail')[0].splitlines() if x.startswith('| ')}
     st, ro, gr = (lambda row, i=i: table[row][3 * i:3 * i + 3] for i in range(3))
-    assert st('check (allowed)') == ['1', '2', '20 + 2'] and st('check (refused)')[2] == '20 + 9'
+    assert st('check (allowed)') == ['1', '2', '20 + 2 (heavy: u1)'] and st('check (refused)')[2] == '20 + at least 9 (ghost: q2, cut at 5 s)'
     assert st('what can X see (a person)')[:2] == ['1 (repeats cut)', '2 (repeats cut)'] == ro('what can X see (a person)')[:2]    # the own ids form, not the 99
-    assert st('who can see Y (a page or task)') == ['7 (FIRST PASS ONLY)', '2 (FIRST PASS ONLY)', '20 + at least 30 (cut at 5 s)']
-    assert st(f'add ONE tuple, cheap: {small}') == ['~1', '~2', '20 + 4; server 5 + 6 sampled (shared buffers touched +7)']
+    assert st('who can see Y (a page or task)') == ['7 (FIRST PASS ONLY)', '2 (FIRST PASS ONLY)',
+                                                    '20 + at least 30 (heavy: u1, cut at 5 s) (level: T9 the stage did not end it (it died))']
+    assert st(f'add ONE tuple, cheap: {small}') == ['~1', '~2', '20 + 4 (heavy: u1); server 5 + 6 sampled (shared buffers touched +7)']
     assert st(f'add ONE tuple, expensive: {wide}')[:2] == ['1 (stopped early)', '- (max 4, n=3) (stopped early)']
     assert st(f'remove ONE tuple, cheap: {small}')[2] == 'no record' and table['add ONE tuple, expensive: ' + wide][6:] == ['not run'] * 3
-    assert st('first write after opening: add ONE tuple, cheap')[:2] == ['220,000', '- (n=1)']
-    assert st(f'first write after opening: {new} (3 tuples)')[2] == '20 + 5'
-    assert all('WRONG' in c for c in ro(f'first write after opening: {new} (3 tuples)')), ro(f'first write after opening: {new} (3 tuples)')
+    first = f'first write after opening: {new} (3 tuples)'
+    assert st(first) == ['~220,000', '- (n=1)', '20 + 5'], st(first)     # both of the one call of the writes stage, not the fork's 8
+    assert all('WRONG' in c for c in ro(first)), ro(first)
+    assert st('peak of the process over many reads') == ['-', '-', '20 + 43 (1,234 reads)']
     detail = page.split('## Detail')[1]
     row = next(x for x in detail.splitlines() if x.startswith(f'| insert: {new} |'))
     assert '; 3 tuples a time;' in row and 'WRONG' in row
     row = next(x for x in detail.splitlines() if x.startswith('| memory of one call: who can see Y |'))
-    assert row.index('20 + at least 30 MB (heaviest: u1, size 1, 3 ms, cut at 5 s)') < row.index('20 + 1 MB')
+    assert row.index('20 + at least 30 MB (heavy: u1, size 1, cut at 5 s)') < row.index('20 + 1 MB (heavy: u1, size 1)') and ' ms' not in row
+    row = next(x for x in detail.splitlines() if x.startswith(f'| memory of one call: insert: {new} |'))
+    assert '20 + 5 MB (first write after opening, 3 tuples, size 1, ~220,000 ms)' in row.replace(', size 1, ~', ', size 1, ~') and '20 + 8 MB (insert, 3 tuples, size 1)' in row
 
 
 def test_a_write_the_library_refuses_is_a_result_of_the_memory_stage_too(cell, monkeypatch):
@@ -919,3 +1143,20 @@ def test_a_write_the_library_refuses_is_a_result_of_the_memory_stage_too(cell, m
     assert len(into) == len(out) == 1, (into, out)
     assert into[0]['cut'].startswith('refused: ClosureFanoutExceeded') and into[0]['extra_mb'] >= 0 and into[0]['base_mb'] > 0
     assert (out[0]['call'], out[0]['why_not'], out[0]['extra_mb']) == ('nothing to delete', 'the insert was refused: ClosureFanoutExceeded', None)
+
+
+@pytest.mark.parametrize('clients, loaded', [(1, 2), (2, 3)])
+def test_a_throughput_client_is_loaded_once_and_serves_every_window(clients, loaded, cell, monkeypatch):
+    """The clients and the writer: without this every window loaded its own, nine processes for two clients.
+
+    SABOTAGE: @KIDS@"""
+    real, spawned = fs.Cell.spawn, []
+
+    def spawn(self, stage, n=0, **more):
+        spawned.append(stage)
+        return real(self, stage, n, **more)
+    monkeypatch.setattr(fs.Cell, 'spawn', spawn)
+    rc, recs = cell('bitmap', '--clients', str(clients))
+    flow = [r for r in recs if r['phase'] == 'throughput']
+    assert rc == 0 and len(flow) == (3 if clients == 1 else 5) and spawned.count('client') == loaded, spawned
+    assert all(sum(o['done'] for o in r['ops'].values()) > 0 and not r['wrong'] and not r['errors'] for r in flow), flow

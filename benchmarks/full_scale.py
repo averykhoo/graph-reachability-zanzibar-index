@@ -7,9 +7,9 @@ What is measured, how, and the commands of the final run: docs/tk334-full-scale-
 A cell is (site, scale, engine, database). A supervisor runs its stages one after another, each in a
 process of its own, so that memory is one stage's, and a stage that is killed still leaves a record:
 
-    seed -> build -> disk -> open (3 processes) -> reads -> writes -> disk -> vacuum, disk -> throughput -> memory
+    seed -> build -> disk -> open -> reads -> writes -> disk -> vacuum, disk -> throughput -> memory
 
-The memory stage is one process per action, after everything that is timed (``Stage.memory``).
+The memory stage loads the store once and forks for every call, after everything that is timed (``Stage.memory``).
 
 Every engine is used through its public front door: ``TupleSource`` (the set engine), ``BitmapStore`` and
 ``Store`` (the graph index; its open loads a set engine too, which is part of its price).
@@ -153,6 +153,7 @@ class Meter:
             self.watch.stdin.close()
             self.watch.wait()
             self.watch.stdout.close()
+            self.conn = self.watch = None
 
     def snapshot(self) -> dict | None:
         """The server's processes now; ``n``: how many had ended by then."""
@@ -204,9 +205,9 @@ class Meter:
                     load=max(a['load'] or 0.0, b['load'] or 0.0), others_cores=round(others, 2), clean=bool(self.idle and others <= OTHERS_MAX))
 
 
-def status_mb(pid, field: str) -> float | None:
+def status_mb(pid, field: str, proc: Path = Path('/proc')) -> float | None:
     try:
-        for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+        for line in (proc / str(pid) / 'status').read_text().splitlines():
             if line.startswith(field + ':'):
                 return round(int(line.split()[1]) / 1024, 1)
     except OSError:
@@ -243,6 +244,31 @@ def peak_unmeasurable(mb: int = 64) -> str | None:
     return None
 
 
+def map_as_parent(parent: int) -> None:
+    """Maps in a forked copy the code and file pages its parent has resident (a fork leaves them to be faulted in again),
+    so that they stand in the copy's base and not in the growth of its first call. Where the kernel cannot, nothing is done."""
+    with contextlib.suppress(OSError, AttributeError, ValueError):
+        libc = ctypes.CDLL(None)
+        libc.madvise.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+        page = os.sysconf('SC_PAGE_SIZE')
+        with open(f'/proc/{parent}/pagemap', 'rb', 0) as pagemap:
+            for line in Path('/proc/self/maps').read_text().splitlines():
+                f = line.split()
+                if f[4] == '0' or 'r' not in f[1]:          # no file behind it
+                    continue
+                start, end = (int(x, 16) for x in f[0].split('-'))
+                pagemap.seek(start // page * 8)
+                there = [b >> 7 for b in pagemap.read((end - start) // page * 8)[7::8]]        # bit 63: present
+                i = 0
+                while i < len(there):
+                    j = i
+                    while j < len(there) and there[j] == there[i]:
+                        j += 1
+                    if there[i]:
+                        libc.madvise(start + i * page, (j - i) * page, 22)          # MADV_POPULATE_READ
+                    i = j
+
+
 class ServerPeak:
     """The private memory of our server processes during one call, sampled by a process of its own (``server_mem``).
     ``why``: what stops it; a backend is ours only when it is a postgres process of this machine born after ``since``."""
@@ -274,21 +300,13 @@ class ServerPeak:
             self.say('go')
 
     def stop(self, mine: set) -> dict:
-        return server_mem.total(json.loads(self.say('stop')), mine) if self.child else dict(why_not=self.why)
+        return json.loads(self.say(' '.join(['stop', *map(str, sorted(mine))]))) if self.child else dict(why_not=self.why)
 
     def close(self) -> None:
         if self.child:
             self.child.stdin.close()
             self.child.wait()
             self.child.stdout.close()
-
-
-def picks(seen: list, by_time: bool) -> list:
-    """``[(label, name)]`` out of ``[(name, ns, size)]``: the heaviest question and a typical one (the median), by
-    time for a check, by the size of the answer (then time) for the rest."""
-    order = sorted(seen, key=(lambda x: x[1]) if by_time else (lambda x: (x[2], x[1])), reverse=True)
-    at = {'heaviest': 0, 'typical': len(order) // 2} if len(order) > 1 else {'heaviest': 0} if order else {}
-    return [(label, order[i][0]) for label, i in at.items()]
 
 
 def question_lists(qs: dict) -> tuple:
@@ -298,6 +316,25 @@ def question_lists(qs: dict) -> tuple:
     people = sorted((x for x in qs['lookups'] if x[0] != 'ghost'), key=lambda x: ('groupless', 'typical', 'heavy', 'nested').index(x[0]))
     people = [*{x[0]: x for x in reversed(people)}.values()][::-1] + people     # one of each kind first
     return checks, objects, [*{x[1]: x for x in people}.values()]
+
+
+def read_calls(action: str, qs: dict, found: dict) -> list:
+    """``[(label, name, question)]`` of the calls of one read whose memory is taken. Chosen from the questions and what
+    they answer, never from an engine's times, so that every engine is asked the same. ``found``: the reads' answers."""
+    checks, objects, people = question_lists(qs)
+    if action == 'what can X see':
+        return [(kind, q[1], q) for kind in ('heavy', 'typical') for q in [next((x for x in people if x[0] == kind), None)] if q]
+    if action != 'check':                       # the first object of each kind
+        firsts = {q[0]: q for q in reversed(objects)}
+        return [(q[0], q[1][2], q) for q in objects if firsts[q[0]] is q][:2]
+    known, out = found.get('check', {}), []
+    for yes in (True, False):                   # two kinds of check of each answer; the very first asked warms up
+        kinds: dict = {}
+        for q in checks[1:]:
+            if known.get(' '.join(q[1]), [None])[0] == int(yes):
+                kinds.setdefault(q[0], q)
+        out += [(kind, ' '.join(q[1]), q) for kind, q in list(kinds.items())[:2]]
+    return out or [(q[0], ' '.join(q[1]), q) for q in checks[1:3]]
 
 
 def server_disks(target: base.Target) -> list:
@@ -600,7 +637,10 @@ class Stage:
         self.obj, self.prefix = base.SUBJECT[self.a.world]
         self.meter = Meter(self.target, spec['idle'], least=self.a.least)
         self.wrong, self.sizes = 0, {}
-        self.costs: dict = {}           # op -> [(name, ns, size)] of the first pass, for the memory stage
+        self.found: dict = {}           # op -> {name: [size, answer]} of the first pass, for the memory stage
+        self.calls = 0                  # reads made
+        self.first_write = False        # the next write is this process's first
+        self.stopped = False            # a forked call of the memory stage did not end
 
     def emit(self, phase: str, **kw) -> None:
         emit(self.spec, phase, **kw)
@@ -692,8 +732,23 @@ class Stage:
             t2 = time.perf_counter()
             spent = self.meter.since(mark)
             gc.collect()
-            self.emit('open', start_s=round(started, 3), open_s=round(t1 - t0, 4), first_check_s=round(t2 - t1, 4), statements=self.stmts.n,
+            self.emit('open', of='open', start_s=round(started, 3), open_s=round(t1 - t0, 4), first_check_s=round(t2 - t1, 4), statements=self.stmts.n,
                       rss_before_mb=before, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'), **spent)
+
+    def opened(self, session: Session, collect: bool = True) -> Engine:
+        """``self.side(session)``, timed and recorded as one more open of a new process."""
+        started = time.monotonic() - self.spec['spawned']
+        if collect:
+            gc.collect()
+        before = status_mb('self', 'VmRSS')
+        mark = self.meter.now()
+        t0 = time.perf_counter()
+        e = self.side(session)
+        t1 = time.perf_counter()
+        spent = self.meter.since(mark)
+        self.emit('open', of=self.spec.get('stage'), start_s=round(started, 3), open_s=round(t1 - t0, 4), first_check_s=None, rss_before_mb=before,
+                  rss_settled_mb=status_mb('self', 'VmRSS'), rss_peak_mb=status_mb('self', 'VmHWM'), **spent)
+        return e
 
     # -- reads --------------------------------------------------------------- #
 
@@ -706,6 +761,7 @@ class Stage:
 
         def one(q) -> tuple:
             self.at(f'{op} {name(q)}')
+            self.calls = getattr(self, 'calls', 0) + 1
             n0, t0, c0 = self.stmts.n, time.perf_counter_ns(), time.process_time_ns()
             with limit(cap):
                 got = call(q)
@@ -744,7 +800,7 @@ class Stage:
             self.emit('op', op=op, count=0, asked=len(questions), stopped=stopped, answers={}, **more)
             return []
         known = self.sizes[op] = {r[4]: r[3] for r in first}
-        self.costs[op] = [(r[4], r[0], r[3]) for r in first]
+        self.found[op] = {r[4]: [r[3], answers[r[4]]] for r in first}
         parts = {'': [q for q in questions if name(q) in known]}
         if split:
             parts = {}
@@ -778,15 +834,16 @@ class Stage:
         eng = self.connect()
         with Session(eng) as s:
             self.at('opening')
-            e = self.side(s)
+            e = self.opened(s)
             gc.collect()
             opened = base.proc_mb('VmRSS')
+            loaded, why = base.proc_mb('VmHWM'), reset_peak()      # from here the peak is that of the reads
 
             def seen(got) -> tuple:
                 return bool(got), int(got)
             named = lambda q: ' '.join(q[1])  # noqa: E731
             checks, objects, people = question_lists(qs)
-            keep = lambda: Path(self.spec['heavy']).write_text(json.dumps(self.costs))  # noqa: E731
+            keep = lambda: Path(self.spec['found']).write_text(json.dumps(self.found))  # noqa: E731
             for op, fresh in (('check', False), *([('check, caught up first', True)] if self.side is SetSide else [])):
                 def check(q, fresh=fresh):
                     if fresh:
@@ -828,18 +885,21 @@ class Stage:
             nobody = e.can_see('ghost0', self.obj, ids).bitmap()
             self.expect(all(e.check('...', 'user', 'ghost0', 'can_view', self.obj, f'{self.prefix}{i}') for i in list(nobody)[:50]),
                         'a person who is nobody sees something that check refuses')
+            many = base.proc_mb('VmHWM')                            # before garbage is collected by us
             gc.collect()
-            self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'),
-                      server_mb=backends_mb(self.meter.mine))
+            self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(loaded, many),
+                      reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, server_mb=backends_mb(self.meter.mine))
 
     # -- writes --------------------------------------------------------------- #
 
     def writes(self) -> None:
         eng = self.connect()
         plans = self.questions()['writes']
+        self.unmeasurable = peak_unmeasurable()
         with Session(eng) as s:
             self.at('opening')
-            e = self.side(s)
+            e = self.opened(s, collect=False)       # nothing is collected for it: the first write is a new process's
+            self.first_write = True
             token = e.store.watermark()
             s.rollback()
             whole = self.meter.now()
@@ -854,6 +914,7 @@ class Stage:
         """One kind of write: applied, looked at, taken back, looked at, ``reps`` times. The probes ask the
         engine itself, and have to change with the write."""
         did: dict = {'insert': [], 'delete': []}
+        first_done = None
         answers: dict = {}
         flips, refused, stopped, began, start = 0, None, None, time.perf_counter(), self.meter.now()
         ask = lambda probes: [e.check(*q) for q in probes]  # noqa: E731
@@ -866,15 +927,27 @@ class Stage:
             for what, todo in (('insert', ops), ('delete', [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)])):
                 self.at(f"{plan['kind']} {what} {i}")
                 pairs, wal, n0, a = e.pairs(), self.meter.wal(), self.stmts.n, self.meter.snapshot()
+                # The first write of the process: its time and its memory are of the same call.
+                first, self.first_write = self.first_write, False
+                if first:
+                    why = self.unmeasurable or reset_peak()
+                    before = None if why else status_mb('self', 'VmRSS')
+                    opening = dict(op=f"{what}: {plan['kind']}", kind=plan['kind'], tuples=len(todo), wide=plan['wide'], call='first write after opening',
+                                   first=True, timed=True, size=None, server=None, base_mb=before, why_not=why)
+                outer = time.monotonic()
                 c0, t0 = time.process_time_ns(), time.perf_counter_ns()
                 try:
                     tokens = [e.write(op, raw) for op, raw in todo]
                 except Exception as exc:        # a refusal of the library is a result
+                    if first:
+                        first_done = self.written(opening, t0, time.perf_counter_ns(), outer, f'refused: {type(exc).__name__}')
                     e.session.rollback()
                     refused = f'{type(exc).__name__}: {str(exc)[:160]}'
                     self.expect(what == 'insert', 'a write could not be taken back', kind=plan['kind'], error=refused)
                     break
                 t1, c1 = time.perf_counter_ns(), time.process_time_ns()
+                if first:
+                    first_done = self.written(opening, t0, t1, outer, None)
                 sent = self.stmts.n - n0
                 cpu = self.meter.share(a, self.meter.snapshot() if a else None)
                 did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), serving(cpu), None if wal is None else self.meter.wal() - wal,
@@ -896,6 +969,8 @@ class Stage:
         if not refused:
             self.expect(flips > 0, 'the write changes no answer', kind=plan['kind'])
         spent = self.meter.since(start)
+        if first_done:
+            self.emit('mem', **first_done, clean=spent['clean'])
         for what, runs in did.items():
             mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731, B023
             cpu, server, ended = mean(1), mean(4), mean(6)
@@ -928,36 +1003,128 @@ class Stage:
 
     # -- the memory of one call ------------------------------------------------ #
 
+    def outside_clock(self, ms: float, seconds: float) -> None:
+        """A call's time held against a clock read around it: a figure in the wrong unit does not pass."""
+        self.expect(ms <= seconds * 1e3 + 1 and ms * 100 + 100 >= seconds * 1e3, 'the time of a call does not fit the clock around it', ms=ms, clock_s=seconds)
+
+    def written(self, info: dict, t0: int, t1: int, outer: float, cut: str | None) -> dict:
+        """The record of the first write of the timed stage, but for ``clean``."""
+        top = None if info['why_not'] else status_mb('self', 'VmHWM')
+        ms = round((t1 - t0) / 1e6, 3)
+        self.outside_clock(ms, time.monotonic() - outer)
+        return dict(info, peak_mb=top, extra_mb=None if top is None else round(max(0.0, top - info['base_mb']), 1), cut=cut, ms=ms)
+
     def memory(self) -> None:
-        """A process of its own for one action (a read, or the insert or the delete of one kind of write): the peak
-        of each call over what was held just before it. Nothing here is a figure of the timed stages."""
-        born = time.clock_gettime(time.CLOCK_BOOTTIME)
+        """One load, then a fork for every call: the copy is a freshly loaded process, asks or writes one thing, and
+        ends. The reads come first, from the store as loaded; then one write warms this process, and the writes are
+        forked from it. No connection or transaction is carried into a fork."""
         eng = self.connect()
-        action = self.spec['action']
         why = peak_unmeasurable()
+        plans = self.questions()['writes']
+        jobs = [(action, i) for action in READ_ACTIONS for i in range(len(read_calls(action, self.questions(), self.answered())))]
+        jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete')]
         with Session(eng) as s:
             self.at('memory: opening')
-            self.session, e = s, self.side(s)
-            s.rollback()
-            server = None
-            if self.target.kind == 'pg':
-                with eng.connect() as c:        # makes sure one backend of ours is known
-                    c.execute(text('select 1'))
-                server = ServerPeak(self.meter.mine, born)
-            try:
-                if action in READ_ACTIONS:
-                    self.memory_read(e, action, why, server)
-                else:
-                    self.memory_write(e, self.questions()['writes'][self.spec['plan']], action, why, server)
-            finally:
-                if server:
-                    server.close()
+            self.session = s
+            e = self.opened(s)
+            self.meter.close()                  # it has a connection and a process of its own
+            warmed = False
+            for n, (action, i) in enumerate(jobs):
+                if n < self.spec.get('from_job', 0):
+                    continue
+                if action not in READ_ACTIONS and not warmed:
+                    self.at('memory: the first write, before the copies for the writes')
+                    self.warm(e, plans[0])
+                    warmed = True
+                Path(self.spec['job']).write_text(str(n))
+                s.rollback()
+                eng.dispose()
+                gc.collect()
+                gc.freeze()                     # a copy that collects does not write to, and so copy, what was loaded
+                self.forked(lambda action=action, i=i: self.job(e, action, i, why, plans), f"memory, {action}{'' if action in READ_ACTIONS else ': ' + plans[i]['kind']}")
 
-    def peak(self, info: dict, call, why: str | None, server, cap: float | None = None, size=None, refusable: bool = False) -> bool:
-        """One call measured alone. False when it was cut or refused; the peak it reached is recorded then too.
-        What is about to run is left in ``pending``, for the supervisor when it has to kill the stage."""
+    def warm(self, e: Engine, plan: dict) -> None:
+        """One write and its taking back, unmeasured: what a process does once, at its first write, is done."""
+        ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
+        try:
+            for op, raw in ops:
+                e.write(op, raw)
+        except Exception:
+            e.session.rollback()
+        for op, raw in reversed(ops):
+            if self.stored(raw) == (op == 'add'):
+                e.write('remove' if op == 'add' else 'add', raw)
+
+    def answered(self) -> dict:
+        found = Path(self.spec['found'])
+        return json.loads(found.read_text()) if found.exists() else {}
+
+    def forked(self, work, name: str) -> None:
+        """``work`` in a copy of this process, watched: one that dies or overruns ``--stage-cap`` leaves what it left in
+        ``pending`` and a ``stopped`` record, and this process goes on."""
+        sys.stdout.flush()
+        parent, t0 = os.getpid(), time.monotonic()
+        pid = os.fork()
+        if not pid:
+            code = 4
+            try:
+                with contextlib.suppress(OSError, AttributeError):
+                    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+                if os.getppid() == parent:
+                    map_as_parent(parent)
+                    self.wrong = 0
+                    work()
+                    code = int(self.wrong > 0)
+            except BaseException:
+                traceback.print_exc()
+            finally:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(code)
+        why, hwm = None, None
+        while (ended := os.waitpid(pid, os.WNOHANG))[0] == 0:
+            time.sleep(0.05)
+            hwm = status_mb(pid, 'VmHWM') or hwm
+            if time.monotonic() - t0 > self.a.stage_cap:
+                why = f'time (limit {self.a.stage_cap:g} s)'
+                os.kill(pid, signal.SIGKILL)
+        code = os.waitstatus_to_exitcode(ended[1])
+        left_behind(self.spec, why, hwm)
+        if code == 1:
+            self.wrong += 1
+        elif code:
+            self.stopped = True
+            self.emit('stopped', stage=name, why=why or (f'killed by signal {-code}' if code < 0 else 'an error (see the log of the stage)'),
+                      seconds=round(time.monotonic() - t0, 1), where=Path(self.spec['progress']).read_text(), rss_peak_mb=hwm or 0, db_mb=0)
+
+    def job(self, e: Engine, action: str, i: int, why: str | None, plans: list) -> None:
+        """One call, in a forked copy, on connections of its own."""
+        born, mine = time.clock_gettime(time.CLOCK_BOOTTIME), self.meter.mine
+        mine.clear()
+        held = getattr(self.eng.pool, 'checkedin', int)() + getattr(self.eng.pool, 'checkedout', int)()
+        assert not held, 'a connection was carried into the fork'
+        server = None
+        if self.target.kind == 'pg':
+            event.listen(self.eng, 'connect', lambda dbapi, _: mine.add(dbapi.get_backend_pid()))
+            with self.eng.connect() as c:       # makes sure one backend of ours is known
+                c.execute(text('select 1'))
+            server = ServerPeak(mine, born)
+        try:
+            if action in READ_ACTIONS:
+                self.memory_read(e, action, i, why, server)
+            else:
+                self.memory_write(e, plans[i], action, why, server)
+        finally:
+            if server:
+                server.close()
+            self.session.rollback()
+            self.eng.dispose()
+
+    def peak(self, info: dict, call, why: str | None, server, cap: float | None = None, refusable: bool = False) -> tuple:
+        """One call measured alone: ``(ended whole, what it returned)``. A call that was cut or refused is recorded
+        with the peak it reached; a whole one is returned with its record, for the caller to check and emit. What is
+        about to run is left in ``pending``, for the parent when the process dies."""
         self.at(f"memory: {info['op']}, {info['call']}")
-        mark = self.meter.now()
         hand_back()
         why = why or reset_peak()
         before = None if why else status_mb('self', 'VmRSS')
@@ -966,6 +1133,7 @@ class Stage:
         pending = Path(self.spec['pending'])
         pending.write_text(json.dumps(dict(info, base_mb=before, why_not=why)))
         cut, got = None, None
+        outer = time.monotonic()
         t0 = time.perf_counter_ns()
         try:
             with limit(cap):
@@ -978,45 +1146,45 @@ class Stage:
             cut = f'refused: {type(exc).__name__}: {str(exc)[:120]}'
         t1 = time.perf_counter_ns()
         top = None if why else status_mb('self', 'VmHWM')
+        seconds = time.monotonic() - outer
         served = server.stop(self.meter.mine) if server else None
         if cut:
             self.session.rollback()
-        spent = self.meter.since(mark)
         pending.unlink()
-        self.emit('mem', **info, base_mb=before, peak_mb=top, extra_mb=None if why else round(max(0.0, top - before), 1), why_not=why, cut=cut,
-                  ms=round((t1 - t0) / 1e6, 3), size=None if size is None or cut else size(got), server=served, clean=spent['clean'])
-        return not cut
+        ms = round((t1 - t0) / 1e6, 3)
+        self.outside_clock(ms, seconds)
+        rec = dict(info, pid=os.getpid(), base_mb=before, peak_mb=top, extra_mb=None if why else round(max(0.0, top - before), 1), why_not=why, cut=cut, ms=ms, server=served)
+        if cut:
+            self.emit('mem', **rec, size=None)
+        return not cut, got, rec
 
-    def memory_read(self, e: Engine, action: str, why: str | None, server) -> None:
-        checks, objects, people = question_lists(self.questions())
-        heavy = Path(self.spec['heavy'])
-        seen = json.loads(heavy.read_text()) if heavy.exists() else {}
-        asked = {'check': (checks, lambda q: ' '.join(q[1])), 'what can X see': (people, lambda q: q[1])}
-        qs, name = asked.get(action, (objects, lambda q: q[1][2]))
-        by_name = {name(q): q for q in qs}
+    def memory_read(self, e: Engine, action: str, i: int, why: str | None, server) -> None:
+        """The ``i``-th call of ``read_calls``. Its answer has to be the one the reads got to that question, in the
+        app's own numbers."""
+        found = self.answered()
+        label, key, q = read_calls(action, self.questions(), found)[i]
         ids = own_ids()
-        call, size = {'check': (lambda q: e.check(*q[1]), int),
-                      'expand': (lambda q: e.expand(*q[1]), lambda got: len(got.keys)),
-                      'who can see Y': (lambda q: e.who_can(*q[1], ids=ids), size_of),
-                      'what can X see': (lambda q: e.can_see(q[1], self.obj, ids), size_of)}[action]
-        had = [x for x in seen.get(action, []) if x[0] in by_name]
-        if action == 'check':                   # the heaviest and a typical one of the allowed, and of the refused
-            chosen = [p for yes in (1, 0) for p in picks([x for x in had if x[2] == yes], True)]
-        else:
-            chosen = picks(had, False)
-        chosen = chosen or [(f'{n} asked, the reads left no times', name(q)) for n, q in zip(('first', 'second'), qs, strict=False)]
-        for label, key in chosen:
-            if not self.peak(dict(op=action, call=f'{label}: {key}', first=False), lambda key=key: call(by_name[key]), why, server,
-                             self.a.call_cap, size):
-                self.eng.dispose()
+        call, answer = {'check': (lambda: e.check(*q[1]), lambda got: (int(got), bool(got))),
+                        'expand': (lambda: e.expand(*q[1]), lambda got: (len(got.keys), expand_answer(got)[0])),
+                        'who can see Y': (lambda: e.who_can(*q[1], ids=ids), lambda got: (size_of(got), answer_of(got)[0])),
+                        'what can X see': (lambda: e.can_see(q[1], self.obj, ids), lambda got: (size_of(got), answer_of(got)[0]))}[action]
+        own = action in ('who can see Y', 'what can X see') and self.side is not SetSide
+        known = found.get(f'{action}, own ids' if own else action, {}).get(key)
+        info = dict(op=action, call=f'{label}: {key}', first=False, answer=None if known is None or action != 'check' else known[0])
+        whole, got, rec = self.peak(info, call, why, server, self.a.call_cap)
+        if whole:
+            size, said = answer(got)
+            self.emit('mem', **rec, size=size)
+            if known is not None:
+                self.expect(known == [size, said], 'the memory stage got another answer than the reads', op=action, question=key, reads=known[0], now=size)
 
     def memory_write(self, e: Engine, plan: dict, half: str, why: str | None, server) -> None:
-        """The first repetition of one kind of write: the insert (or delete) as the first write after opening, taken
-        back, and once more. The insert's process leaves it in for the delete's, which leaves it out."""
+        """The insert, or the delete, of the first repetition of one kind of write. The insert's copy leaves it in for
+        the delete's, which leaves it out; a refused write is taken back."""
         ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
         back = [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)]
-        todo, undo = (ops, back) if half == 'insert' else (back, ops)
-        info = dict(op=f"{half}: {plan['kind']}", kind=plan['kind'], tuples=len(ops), wide=plan['wide'])
+        todo = ops if half == 'insert' else back
+        info = dict(op=f"{half}: {plan['kind']}", call=half, first=False, kind=plan['kind'], tuples=len(ops), wide=plan['wide'])
 
         def apply(these: list) -> list:
             return [e.write(op, raw) for op, raw in these]
@@ -1025,37 +1193,31 @@ class Stage:
             for op, raw in back:
                 if self.stored(raw) != (op == 'add'):
                     e.write(op, raw)
-        first = True
+            self.expect(all(self.stored(raw) == (op == 'remove') for op, raw in ops), 'a refused write is not taken back', kind=plan['kind'])
         if half == 'delete' and not all(self.stored(raw) == (op == 'add') for op, raw in ops):
             try:
                 apply(ops)
             except Exception as exc:
                 e.session.rollback()
                 take_back()
-                self.emit('mem', **info, call='nothing to delete', first=False, why_not=f'the insert was refused: {type(exc).__name__}', cut=None,
-                          base_mb=None, peak_mb=None, extra_mb=None, ms=None, size=None, server=None, clean=False)
+                self.emit('mem', **dict(info, call='nothing to delete'), why_not=f'the insert was refused: {type(exc).__name__}', cut=None,
+                          base_mb=None, peak_mb=None, extra_mb=None, ms=None, size=None, server=None)
                 return
-            first = False
-        for call in ('first after opening', 'later'):
-            if call == 'later':
-                apply(undo)
-            before = e.store.watermark()
-            e.session.rollback()
-            tokens: list = []
-            if not self.peak(dict(info, call=call if first else 'after another write', first=first and call != 'later'),
-                             lambda tokens=tokens: tokens.extend(apply(todo)), why, server, self.a.call_cap, refusable=True):
-                take_back()
-                return
-            late = self.missing(e, todo, tokens, before)
-            self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=half, missing=late)
+        before = e.store.watermark()
+        e.session.rollback()
+        whole, tokens, rec = self.peak(info, lambda: apply(todo), why, server, self.a.call_cap, refusable=True)
+        if not whole:
+            take_back()
+            return
+        self.emit('mem', **rec, size=None)
+        late = self.missing(e, todo, tokens, before)
+        self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=half, missing=late)
 
     # -- one client of the throughput ----------------------------------------- #
 
     def client(self) -> None:
         """Works from ``go`` until the end and reports when each operation ended. A retry is counted and
         done again, an error is counted by its name; neither is an operation done."""
-        from sqlalchemy.exc import OperationalError
-        from zanzibar import StaleLookupIds, StaleRead
         role, me = self.spec['role'], self.spec['client']
         known = json.loads(Path(self.spec['known']).read_text())
         qs = self.questions()
@@ -1064,65 +1226,75 @@ class Stage:
             random.Random(self.a.seed).shuffle(x)           # the same order for every engine
         issue = qs['writes'][0]['reps'][0]['ops']
         eng = self.connect()
-        out: dict = dict(done={}, ns={}, errors={}, retries={}, wrong=0, asked=0, cut=0, people=[])
-        checked: set = set()
         with Session(eng) as s:
             e = self.side(s)
             e.check(*known[0][:6])
             print('ready ' + json.dumps(dict(pids=sorted(self.meter.mine))), flush=True)
-            start, end = map(float, sys.stdin.readline().split())
-            # A turn for each kind of work: with one for all, every tenth would always meet the same people.
-            i, turn, ids = me * 7919, dict(check=me * 7919, lookup=me * 7919, write=0), own_ids() if self.side is SetSide else None
+            while line := sys.stdin.readline():     # one window after another, in the one loaded process
+                self.work(e, s, line.split(), known, people, issue, me, role)
 
-            def step(kind: str):
-                if kind == 'write':
-                    for op, raw in issue:
-                        e.write(op, tuple(raw))
-                    for op, raw in reversed(issue):
-                        e.write('remove' if op == 'add' else 'add', tuple(raw))
-                    return
-                e.catch_up()
-                if kind == 'lookup':
-                    who = people[turn[kind] % len(people)]
-                    e.can_see(who, self.obj, ids)
-                    if who not in out['people']:
-                        out['people'].append(who)
-                    return
-                at = turn[kind] % len(known)
-                q = known[at]
-                out['asked'] += 1
-                out['wrong'] += e.check(*q[:6]) != q[6]
-                checked.add(at)
-            over = end + self.a.client_grace
-            with contextlib.suppress(Cut), limit(max(0.01, over - time.monotonic())):
-                while time.monotonic() < end:
-                    kind = role if role != 'mix' else 'lookup' if i % 10 == 9 else 'check'
-                    t0 = time.perf_counter_ns()
-                    out['cut'] = 1
-                    try:
-                        step(kind)
-                    except Exception as exc:
-                        s.rollback()
-                        again = isinstance(exc, (StaleRead, StaleLookupIds)) or (isinstance(exc, OperationalError) and re.search(
-                            'locked|busy|deadlock|serializ', str(exc)))
-                        if kind == 'write':     # half of the issue may be in: start from a clean one
-                            for _op, raw in issue:
-                                with contextlib.suppress(Exception):
-                                    if self.stored(tuple(raw)):
-                                        e.write('remove', tuple(raw))
-                        box = out['retries' if again else 'errors']
-                        box[type(exc).__name__] = box.get(type(exc).__name__, 0) + 1
-                        i += not again
-                        turn[kind] += not again
-                        out['cut'] = 0
-                        continue
-                    now = time.monotonic()
-                    out['done'].setdefault(kind, []).append(round(now, 5))
-                    if start <= now < end:
-                        out['ns'].setdefault(kind, []).append(time.perf_counter_ns() - t0)
+    def work(self, e: Engine, s: Session, window: list, known: list, people: list, issue: list, me: int, role: str) -> None:
+        """One throughput window of a client: ``[start, end, role]``; reports when each operation ended."""
+        from sqlalchemy.exc import OperationalError
+        from zanzibar import StaleLookupIds, StaleRead
+        start, end = float(window[0]), float(window[1])
+        role = window[2] if len(window) > 2 else role
+        out: dict = dict(done={}, ns={}, errors={}, retries={}, wrong=0, asked=0, cut=0, people=[])
+        checked: set = set()
+        reset_peak()                            # the peak is of this window
+        # A turn for each kind of work: with one for all, every tenth would always meet the same people.
+        i, turn, ids = me * 7919, dict(check=me * 7919, lookup=me * 7919, write=0), own_ids() if self.side is SetSide else None
+
+        def step(kind: str):
+            if kind == 'write':
+                for op, raw in issue:
+                    e.write(op, tuple(raw))
+                for op, raw in reversed(issue):
+                    e.write('remove' if op == 'add' else 'add', tuple(raw))
+                return
+            e.catch_up()
+            if kind == 'lookup':
+                who = people[turn[kind] % len(people)]
+                e.can_see(who, self.obj, ids)
+                if who not in out['people']:
+                    out['people'].append(who)
+                return
+            at = turn[kind] % len(known)
+            q = known[at]
+            out['asked'] += 1
+            out['wrong'] += e.check(*q[:6]) != q[6]
+            checked.add(at)
+        over = end + self.a.client_grace
+        with contextlib.suppress(Cut), limit(max(0.01, over - time.monotonic())):
+            while time.monotonic() < end:
+                kind = role if role != 'mix' else 'lookup' if i % 10 == 9 else 'check'
+                t0 = time.perf_counter_ns()
+                out['cut'] = 1
+                try:
+                    step(kind)
+                except Exception as exc:
+                    s.rollback()
+                    again = isinstance(exc, (StaleRead, StaleLookupIds)) or (isinstance(exc, OperationalError) and re.search(
+                        'locked|busy|deadlock|serializ', str(exc)))
+                    if kind == 'write':     # half of the issue may be in: start from a clean one
+                        for _op, raw in issue:
+                            with contextlib.suppress(Exception):
+                                if self.stored(tuple(raw)):
+                                    e.write('remove', tuple(raw))
+                    box = out['retries' if again else 'errors']
+                    box[type(exc).__name__] = box.get(type(exc).__name__, 0) + 1
+                    i += not again
+                    turn[kind] += not again
                     out['cut'] = 0
-                    i += 1
-                    turn[kind] += 1
+                    continue
+                now = time.monotonic()
+                out['done'].setdefault(kind, []).append(round(now, 5))
+                if start <= now < end:
+                    out['ns'].setdefault(kind, []).append(time.perf_counter_ns() - t0)
+                out['cut'] = 0
+                i += 1
+                turn[kind] += 1
+        s.rollback()                            # holds nothing while it waits
         out.update(checks=sorted(checked), checks_known=len(known), pids=sorted(self.meter.mine), rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'))
         print(json.dumps(out), flush=True)
 
@@ -1219,6 +1391,27 @@ def tree_rss_mb(pids: list) -> float:
     return sum(status_mb(p, 'VmRSS') or 0.0 for p in pids)
 
 
+def forks_of(pid: int) -> list:
+    """The children of ``pid`` that are copies of it (same command line), not programs it started."""
+    try:
+        own = Path(f'/proc/{pid}/cmdline').read_bytes()
+        return [int(c) for c in Path(f'/proc/{pid}/task/{pid}/children').read_text().split() if Path(f'/proc/{c}/cmdline').read_bytes() == own]
+    except OSError:
+        return []
+
+
+def left_behind(spec: dict, why: str | None, hwm: float | None) -> None:
+    """Records the call of the memory stage that never ended, from what it left in ``pending``."""
+    pending = Path(spec['pending'])
+    if not pending.exists():
+        return
+    r = json.loads(pending.read_text())
+    pending.unlink()
+    top = None if r['why_not'] else hwm
+    emit(spec, 'mem', **r, peak_mb=top, extra_mb=None if top is None else round(max(0.0, top - r['base_mb']), 1),
+         cut=f'the stage did not end it ({why or "it died"})', ms=None, size=None, server=None)
+
+
 class Cell:
     """Runs the stages of one cell and watches them. What stops a stage is recorded with where it stood;
     a stage that cannot run because of it is recorded as not run."""
@@ -1237,7 +1430,7 @@ class Cell:
         self.key = dict(site=a.world, profile=a.profile, scale=a.scale, share=a.restricted_share if a.world == 'confluence' else None, users=a.users,
                         seed=a.seed, engine=a.backend, db=a.db, run=f'{time.time_ns()}')
         self.spec = dict(args={k: v for k, v in vars(a).items() if k != 'dsn'}, key=self.key, out=str(base.resolve_out(a.out)), dir=str(self.dir), idle=False,
-                         dsn=self.target.dsn, schema=None, path=None, **{n: str(self.dir / f'{n}.json') for n in ('questions', 'known', 'progress', 'heavy', 'pending')})
+                         dsn=self.target.dsn, schema=None, path=None, **{n: str(self.dir / f'{n}.json') for n in ('questions', 'known', 'progress', 'found', 'pending', 'job')})
         self.app = f"tk334-{self.key['run']}"
 
     def emit(self, phase: str, **kw) -> None:
@@ -1253,7 +1446,7 @@ class Cell:
 
     def spawn(self, stage: str, n: int = 0, **more) -> subprocess.Popen:
         path = self.dir / f'spec-{stage}-{n}.json'
-        path.write_text(json.dumps({**self.spec, 'spawned': time.monotonic(), **more}))
+        path.write_text(json.dumps({**self.spec, 'stage': stage, 'spawned': time.monotonic(), **more}))
         env = dict(os.environ, PYTHONPATH=f"{base.ROOT}{os.pathsep}{base.ROOT / 'src'}", PGAPPNAME=self.app, PYTHONHASHSEED='0')
         pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE) if stage == 'client' else dict(stdin=subprocess.DEVNULL)
         err = self.dir / f'err-{stage}-{n}.txt'
@@ -1293,18 +1486,16 @@ class Cell:
         why, peak, hwm = None, 0.0, None
         while child.poll() is None:
             time.sleep(0.2)
-            peak = max(peak, tree_rss_mb([child.pid]))
-            why = why or self.breach([child.pid], t0 + cap)
-            hwm = status_mb(child.pid, 'VmHWM') or hwm          # the last look before a kill
+            forks = forks_of(child.pid)
+            # A forked copy shares what was loaded: the larger of the two is held against the limit, not their sum.
+            now = max(tree_rss_mb([p]) for p in (child.pid, *forks))
+            peak = max(peak, now)
+            why = why or self.breach([], t0 + cap) or (f'memory of the process (limit {self.a.rss_cap_mb:g} MB)' if now > self.a.rss_cap_mb else None)
+            hwm = status_mb(forks[0] if forks else child.pid, 'VmHWM') or hwm       # the last look before a kill
             if why and child.poll() is None:
                 child.kill()
         done = self.verdict(name or stage, child, why, time.monotonic() - t0, peak, cap)
-        if (pending := Path(self.spec['pending'])).exists():     # a call of the memory stage that never ended
-            r = json.loads(pending.read_text())
-            pending.unlink()
-            top = None if r['why_not'] else hwm
-            self.emit('mem', **r, peak_mb=top, extra_mb=None if top is None else round(max(0.0, top - r['base_mb']), 1),
-                      cut=f'the stage did not end it ({why or "it died"})', ms=None, size=None, server=None, clean=False)
+        left_behind(self.spec, why, hwm)
         return done
 
     def verdict(self, name: str, child, why: str | None, seconds: float, peak: float, cap: float) -> bool:
@@ -1312,6 +1503,9 @@ class Cell:
             return True
         if child.returncode == 1 and not why:
             self.failed += 1                    # it ran to its end and saw something wrong
+            return True
+        if child.returncode == 3 and not why:
+            self.limits += 1                    # it ran to its end; a forked call did not, and is recorded
             return True
         self.limits += 1
         self.dirty |= name == 'writes'
@@ -1368,12 +1562,18 @@ class Cell:
         return self.run_stage(stage, cap, name, **more)
 
     def memories(self) -> bool:
-        """The memory stage, one process per action, after all that is timed."""
-        cap = self.a.stage_cap
-        ok = all([self.timed('memory', cap, f'memory, {x}', action=x) for x in READ_ACTIONS])
-        for i, plan in enumerate(json.loads(Path(self.spec['questions']).read_text())['writes']):
-            ok &= all([self.timed('memory', cap, f"memory, {half}: {plan['kind']}", action=half, plan=i) for half in ('insert', 'delete')])
-        return ok
+        """The memory stage, after all that is timed. When the whole process has to be stopped, it is loaded again
+        for the calls after the one that was running."""
+        start = 0
+        while True:
+            job = Path(self.spec['job'])
+            job.unlink(missing_ok=True)
+            self.idle()
+            if self.run_stage('memory', self.a.stage_cap * 30, from_job=start):
+                return True
+            if not job.exists():                # it did not get as far as the first call
+                return False
+            start = int(job.read_text()) + 1
 
     def disk(self, when: str) -> bool:
         return self.run_stage('disk', self.a.stage_cap, f'disk {when}', when=when)
@@ -1391,23 +1591,46 @@ class Cell:
             return False
         ok = True
         n = a.clients
-        for what, roles in ((f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))):
-            ok &= self.window(what, roles)
-        return self.window(f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write']) and ok
+        self.kids: dict = {}                    # number -> a loaded client, which serves every window that needs it
+        try:
+            for what, roles in ((f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))):
+                ok &= self.window(what, roles)
+            return self.window(f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write']) and ok
+        finally:
+            self.drop(list(self.kids))
+
+    def drop(self, numbers: list) -> None:
+        for i in numbers:
+            k = self.kids.pop(i)
+            with contextlib.suppress(OSError):
+                k.stdin.close()
+            try:
+                k.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                k.kill()
+                k.wait()
+            k.stdout.close()
 
     def window(self, what: str, roles: list) -> bool:
         a = self.a
         opened = [r for r in read_records(Path(self.spec['out'])) if r['phase'] == 'open' and r['run'] == self.key['run']]
-        need = max((r['rss_peak_mb'] for r in opened), default=0.0) * len(roles)
+        # The writer is a process of its own, after the clients; the others are loaded once and stay.
+        numbers = list(range(len(roles)))
+        new = [i for i in numbers if i not in self.kids]
+        each = max((r['rss_peak_mb'] for r in opened), default=0.0)
+        need = each * len(new)
         room = (base.free_mb() or float('inf')) - a.free_floor_mb
-        if need > min(room, a.rss_cap_mb if len(roles) == 1 else room):
+        if need > room or (new and each > a.rss_cap_mb):
             self.limits += 1
-            self.emit('throughput', what=what, clients=len(roles), not_run=f'{len(roles)} processes need {need:.0f} MB, {room:.0f} MB are to be had')
+            self.emit('throughput', what=what, clients=len(roles), not_run=f'{len(new)} more processes need {need:.0f} MB, {room:.0f} MB are to be had')
             return False
         self.idle()
         Path(self.spec['progress']).write_text(f'opening for {what}')
         t0 = time.monotonic()
-        kids = [self.spawn('client', i, role=role, client=i) for i, role in enumerate(roles)]
+        for i in new:
+            self.kids[i] = self.spawn('client', i, role=roles[i], client=i)
+            self.kids[i].ready = False
+        kids = [self.kids[i] for i in numbers]
         box: dict = {'why': None, 'peak': 0.0}
         over = threading.Event()
 
@@ -1421,31 +1644,32 @@ class Cell:
                     return
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
-        meter = None
+        meter, got = None, []
         try:
             meter = Meter(self.target, self.spec['idle'], [k.pid for k in kids], a.least)
             for k in kids:                      # nobody starts before the last one is open
-                line = k.stdout.readline()
-                if not line.startswith('ready '):
-                    k.wait()
-                    return self.verdict(f'client of "{what}"', k, box['why'], time.monotonic() - t0, box['peak'], a.stage_cap)
-                meter.mine |= set(json.loads(line[6:])['pids'])
+                if not k.ready:
+                    line = k.stdout.readline()
+                    if not line.startswith('ready '):
+                        k.wait()
+                        return self.verdict(f'client of "{what}"', k, box['why'], time.monotonic() - t0, box['peak'], a.stage_cap)
+                    k.ready, k.pids = True, set(json.loads(line[6:])['pids'])
+                meter.mine |= k.pids
             Path(self.spec['progress']).write_text(what)
             start = time.monotonic() + a.warm_up
             end = start + a.window
-            for k in kids:
-                k.stdin.write(f'{start} {end}\n')
+            for k, role in zip(kids, roles, strict=True):
+                k.stdin.write(f'{start} {end} {role}\n')
                 k.stdin.flush()
             time.sleep(max(0.0, start - time.monotonic()))
             mark, wal = meter.now(), meter.wal()
             time.sleep(max(0.0, end - time.monotonic()))
             ends = meter.stop(mark)
             wal = None if wal is None else meter.wal() - wal
-            got = []
             for k in kids:
                 line = k.stdout.readline()
-                k.wait()
-                if not line or k.returncode:
+                if not line:
+                    k.wait()
                     return self.verdict(f'client of "{what}"', k, box['why'], time.monotonic() - t0, box['peak'], a.stage_cap)
                 got.append(json.loads(line))
                 meter.mine |= set(got[-1]['pids'])      # one that lost its connection had more than at "ready"
@@ -1455,12 +1679,11 @@ class Cell:
             watcher.join()
             if meter:
                 meter.close()
-            for k in kids:
-                if k.poll() is None:
-                    k.kill()
-                k.wait()
-                k.stdin.close()
-                k.stdout.close()
+            if box['why'] or sys.exc_info()[0] or any(k.poll() is not None or not k.ready for k in kids) or len(got) < len(kids):
+                for k in kids:                  # something went wrong: the next window loads anew
+                    if k.poll() is None:
+                        k.kill()
+                self.drop(numbers)
         ops = throughput([c['done'] for c in got], start, end)
         for kind, o in ops.items():
             o.update(latency([x for c in got for x in c['ns'].get(kind, [])]))
@@ -1592,10 +1815,12 @@ def one_table(cells: dict) -> list:
                 + (ended(built['server_cpu_s']['ended'], built['client_cpu_s'] + serving(built['server_cpu_s'])) if built['server_cpu_s'] else '')
                 + (f", {built['how'].split(', ')[1]}" if ', ' in built['how'] else '')))
             put('build: memory, peak MB', col, num(built['rss_peak_mb']))
-        if opens := of('open'):
+        if opens := of('open'):                     # the open stage's, and each other stage's own load
             r = sorted(opens, key=lambda r: r['open_s'])[len(opens) // 2]
-            put('open in a new process', col, mark(r, f"{num(r['open_s'])} s + first check {num(r['first_check_s'] * 1e3)} ms (python and imports {num(r['start_s'])} s)"))
-            put('open: memory settled / peak MB', col, f"{num(r['rss_settled_mb'])} / {num(r['rss_peak_mb'])}")
+            own = next((x for x in opens if x.get('first_check_s') is not None), None)
+            put('open in a new process', col, mark(r, f"{num(r['open_s'])} s (median of {len(opens)})" + (
+                f" + first check {num(own['first_check_s'] * 1e3)} ms" if own else '') + f" (python and imports {num(r['start_s'])} s)"))
+            put('open: memory settled / peak MB', col, f"{num((own or r)['rss_settled_mb'])} / {num((own or r)['rss_peak_mb'])}")
         for when, row in (('before', 'disk before the writes, MB'), ('after', 'disk after them, not vacuumed'), ('vacuumed', 'disk after vacuum')):
             for r in of('disk', when=when):
                 own = r['by_owner']['engine']
@@ -1701,7 +1926,7 @@ def memory_text(r: dict) -> str:
         said.append(f"{r['tuples']} tuple{'s' * (r['tuples'] > 1)}")
     if r['size'] is not None:
         said.append(('allowed' if r['size'] else 'refused') if r['op'] == 'check' else f"size {num(r['size'])}")
-    if r['ms'] is not None:
+    if r.get('timed') and r['ms'] is not None:      # a forked copy's time is not a figure
         said.append(f"{'' if r['clean'] else '~'}{num(r['ms'])} ms")
     if r['cut'] and not r['why_not']:
         said.append(r['cut'])
@@ -1739,21 +1964,32 @@ def summary_table(cells: dict, db: str) -> list:
         p95 = f"{tilde}{num(r['p95_ms'])}" if r['p95_ms'] is not None else f"- ({tilde}max {num(r['max_ms'])}, n={r['count']})"
         return f"{tilde}{num(r['p50_ms'])}{tail}", p95 + tail
 
-    def held(e: str, op: str, allowed=None, first: bool = False) -> str:
-        got = [r for r in mine[e] if r['phase'] == 'mem' and r['op'] == op and (allowed is None or r['size'] == allowed) and (r['first'] or not first)]
+    def held(e: str, op: str, allowed=None) -> str:
+        """The largest of the forked calls of ``op``, and which it was; a call that left no figure is said."""
+        got = [r for r in mine[e] if r['phase'] == 'mem' and r['op'] == op and not r['first'] and (allowed is None or r.get('answer') == allowed)]
         if not got:
-            stop = next((r for r in mine[e] if r['phase'] == 'stopped' and r['stage'] == f'memory, {op}'), None)
+            stop = next((r for r in mine[e] if r['phase'] == 'stopped' and r['stage'].startswith(f'memory, {op}')), None)
             return f"not measured: {stop['why']}" if stop else 'no record'
         r = max(got, key=lambda r: (r['extra_mb'] is not None, r['extra_mb'] or 0))
-        cut = next((x['cut'] for x in got if x['cut']), None)
-        return mb_text(r) + (f' ({cut})' if cut and not r['why_not'] else '') + server_text(r['server'])
+        lost = [f"{x['call']} {x['cut']}" for x in got if x['cut'] and not x['why_not'] and (x is not r)]
+        which = [r['call']] + [r['cut']] * bool(r['cut'] and not r['why_not'])
+        return f"{mb_text(r)} ({', '.join(which)})" + (f" ({'; '.join(lost)})" if lost else '') + server_text(r['server'])
 
     def first_call(e: str, op: str) -> tuple:
+        """The first write of the timed writes stage: its time and its memory are of one call."""
         r = next((r for r in mine[e] if r['phase'] == 'mem' and r['op'] == op and r['first']), None)
-        if r is None or r['ms'] is None:
-            return 'no figure', '- (n=1)', held(e, op, first=True)
+        if r is None:
+            return 'no figure', '- (n=1)', 'no record'
         said = f"{'' if r['clean'] else '~'}{num(r['ms'])}" + (f" ({r['cut']})" if r['cut'] else '')
-        return said, '- (n=1)', held(e, op, first=True)
+        return said, '- (n=1)', mb_text(r)
+
+    def many(e: str) -> tuple:
+        r = next((r for r in mine[e] if r['phase'] == 'memory'), None)
+        if r is None:
+            return '-', '-', 'no record'
+        if r.get('reads_why_not') or r.get('reads_peak_mb') is None:
+            return '-', '-', f"not measured: {r.get('reads_why_not')}"
+        return '-', '-', f"{num(r['rss_opened_mb'])} + {num(max(0.0, round(r['reads_peak_mb'] - r['rss_opened_mb'], 1)))} ({num(r['reads_calls'])} reads)"
 
     rows: list = [(f'check ({word})', f'check, {word}', lambda e, op, yes=yes: (*timed(e, op), held(e, 'check', yes)))
                   for word, yes in (('allowed', 1), ('refused', 0))]
@@ -1764,11 +2000,9 @@ def summary_table(cells: dict, db: str) -> list:
                 rows.append((f'{word} ONE tuple, {cost}: {k}', f'{half}: {k}', lambda e, op: (*timed(e, op), held(e, op))))
             else:
                 rows.append((f'{word} ONE tuple, {cost}', None, None))
-    for wide, cost in ((False, 'cheap'), (True, 'expensive')):
-        if k := one[wide]:
-            rows.append((f'first write after opening: add ONE tuple, {cost}', f'insert: {k}', first_call))
     if new:
         rows.append((f'first write after opening: {new} ({kinds[new]} tuples)', f'insert: {new}', first_call))
+    rows.append(('peak of the process over many reads', 'many reads', lambda e, op: many(e)))
 
     head = ['operation'] + [f'{LABEL[e]}: {x}' for e in ENGINES for x in ('p50 ms', 'p95 ms', 'peak MB, base + extra')]
     out = ['| ' + ' | '.join(head) + ' |', '|---' * len(head) + '|']
@@ -1797,15 +2031,23 @@ LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" w
           'different ones of the list were asked. `repeats stopped`: the time box cut the repeats short, so the figure is of the `n` calls before that, and not every question has the '
           'same weight in it. **`~` marks a figure that is NOT CLEAN**: the machine '
           f'was not idle before it, or others used more than {OTHERS_MAX} cores meanwhile.')
-MEMORY_LEGEND = ('**Peak memory** is of ONE call, in MB, as `base + extra`: what the client process held just before the call, and how far above that its '
-                 'peak (VmHWM, reset before the call) went. It is taken in processes of their own after everything timed, one per action, so no action hides '
-                 'behind a bigger one; before each call the allocator hands its free memory back. Memory that Python keeps in part-used blocks is in `base` and '
-                 'is used again without showing, so `extra` can be low, never high. 0 means less than the kernel counts (about 0.1 MB). A call is the first of its '
-                 'question in that process (what the engine builds at first use is in `extra`); the heaviest question is asked first. `server`: private memory '
-                 '(RssAnon) of our PostgreSQL backends and their parallel workers, SAMPLED every 5 ms, so a lower bound; the shared buffers they touched stand '
-                 'apart. A time beside a memory figure is of one call. Summary: p50 and p95 are of the timed stages (the warm repeats of reads; every repetition '
-                 'of a write), the reads in the app\'s own numbers. The `first write after opening` rows are one call each, taken in the '
-                 'memory stage just after that hand-back. The set engine\'s check does not see other processes\' writes until it catches up.')
+MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client process held just before, and how far above that its peak went (VmHWM, '
+                 'reset before). **Of one call**: after everything timed, the store is loaded once and a fork of that process makes each call and ends. '
+                 'Garbage is collected and the free memory of the allocator handed back before the call. The set engine\'s lookups leave cyclic garbage '
+                 'that a running process keeps until Python collects it, so a process that serves many reads holds more than one call shows: the summary row '
+                 '"peak of the process over many reads" is that, of the reads stage with no collection of ours between the calls. Memory that Python keeps '
+                 'in part-used blocks is in `base` and is used again without showing, so `extra` can be low. The fork first maps the code and file pages '
+                 'the loading process had; what a call maps beyond them is in its `extra` (a few tenths of a MB). Pages the fork writes to are '
+                 'copied, which takes physical memory and is not growth of its resident size: it is not counted. Reads: each call is the first of its question '
+                 'in its fork (what the engine builds at first use is in `extra`); the same questions for every engine (a heavy and a typical person; two '
+                 'kinds of object; two kinds of check of each answer). Writes: forked after one write has warmed the loading process, so they are not first '
+                 'writes; the delete\'s fork catches up on the insert as part of its call. **First write after opening**: the first write of the timed '
+                 'writes stage, a newly loaded process, not a fork, with nothing collected before it; its time and memory are of that one call. `server`: '
+                 'private memory (RssAnon) of our PostgreSQL backend and its parallel workers, SAMPLED every 5 ms: at each look those alive are added up and '
+                 'the largest sum is kept, so a peak between two looks is missed. The fork\'s connection is new, so what the server builds at first use is '
+                 'in it. Shared buffers touched: by the one process that touched most. Summary: p50 and p95 are of the timed stages (the warm repeats of '
+                 'reads; every repetition of a write), the reads in the app\'s own numbers. The set engine\'s check does not see other processes\' writes '
+                 'until it catches up.')
 
 
 def report(path: Path) -> str:
@@ -1839,7 +2081,7 @@ def main() -> int:
     try:
         s = Stage(json.loads(Path(path).read_text()))
         getattr(s, stage)()
-        return int(s.wrong > 0)
+        return 1 if s.wrong else 3 if s.stopped else 0
     except Exception:
         traceback.print_exc()
         return 4

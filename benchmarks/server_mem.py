@@ -2,9 +2,9 @@
 
     python -I benchmarks/server_mem.py <pid of the postmaster>
 
-A line ``go`` on stdin starts sampling every ``LOOK`` seconds, ``stop`` answers with one JSON line. Private memory
-(RssAnon) and shared (RssShmem, the shared buffers a process touched) are kept apart. A peak between two looks is
-missed, so a figure from here is a lower bound; the end of stdin ends it.
+A line ``go`` on stdin starts sampling every ``LOOK`` seconds, ``stop <pid>...`` (our backends) answers with one JSON line.
+At each look the private memory (RssAnon) of those backends and their parallel workers alive THEN is added up, and the
+largest sum is kept: processes that never lived together are never added. A peak between two looks is missed.
 """
 from __future__ import annotations
 
@@ -27,11 +27,12 @@ def memory_of(pid, proc: Path = Path('/proc')) -> tuple:
 
 
 class Sampler:
-    """The children of one postmaster: what each held at the first look, and the most it held at any."""
+    """The children of one postmaster, look by look."""
 
     def __init__(self, postmaster: int, proc: Path = Path('/proc')):
         self.postmaster, self.proc = postmaster, proc
-        self.seen: dict = {}
+        self.titles: dict = {}
+        self.shots: list = []                   # each look that differs from the one before: {pid: (private, shared)}
         self.looks = 0
 
     def pids(self) -> list:
@@ -48,59 +49,57 @@ class Sampler:
                         continue
             return out
 
-    def look(self, first: bool = False) -> None:
+    def look(self) -> None:
+        shot = {}
         for pid in self.pids():
             try:
-                anon, shm = memory_of(pid, self.proc)
-                got = self.seen.get(pid)
-                if got is None:
-                    title = (self.proc / str(pid) / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
-                    # One born during the call held nothing before it.
-                    got = self.seen[pid] = [title, anon if first else 0, anon, shm if first else 0, shm]
-                got[2], got[4] = max(got[2], anon), max(got[4], shm)
+                shot[pid] = memory_of(pid, self.proc)
+                if 'parallel worker' not in self.titles.get(pid, ''):     # a worker is born with its parent's title
+                    self.titles[pid] = (self.proc / str(pid) / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
             except (OSError, KeyError, ValueError):
                 continue                        # it ended while we looked
+        if not self.shots or shot != self.shots[-1]:
+            self.shots.append(shot)
         self.looks += 1
 
     def begin(self) -> None:
-        self.seen, self.looks = {}, 0
-        self.look(first=True)
-
-    def answer(self) -> dict:
+        self.titles, self.shots, self.looks = {}, [], 0
         self.look()
-        return dict(seen=[(pid, *v) for pid, v in self.seen.items()], looks=self.looks)
 
-
-def total(got: dict, mine: set) -> dict:
-    """MB of the backends ``mine`` and their parallel workers, out of one answer: each one's own peak, added up."""
-    anon0 = anon1 = shm = 0
-    found = False
-    for pid, title, a0, a1, s0, s1 in got['seen']:
-        if pid in mine or ('parallel worker' in title and any(f'PID {m} ' in title + ' ' for m in mine)):
-            found = True
-            anon0, anon1, shm = anon0 + a0, anon1 + a1, shm + (s1 - s0)
-    if not found:
-        return dict(why_not='none of our backends was seen')
-    return dict(base_mb=round(anon0 / 1024, 1), peak_mb=round(anon1 / 1024, 1), extra_mb=round((anon1 - anon0) / 1024, 1),
-                shared_extra_mb=round(shm / 1024, 1), looks=got['looks'])
+    def answer(self, mine: set) -> dict:
+        """MB of the backends ``mine`` and their parallel workers. ``shared_extra_mb``: of the one process that touched
+        the most (they map the same buffers, so their sum would count a buffer several times)."""
+        self.look()
+        ours = {p for p, t in self.titles.items() if p in mine or ('parallel worker' in t and any(f'PID {m} ' in t + ' ' for m in mine))}
+        if not ours:
+            return dict(why_not='none of our backends was seen')
+        sums = [sum(shot[p][0] for p in ours if p in shot) for shot in self.shots]
+        first: dict = {}
+        shared = 0
+        for shot in self.shots:
+            for p in ours & shot.keys():
+                first.setdefault(p, shot[p][1] if shot is self.shots[0] else 0)     # one born meanwhile held nothing before
+                shared = max(shared, shot[p][1] - first[p])
+        return dict(base_mb=round(sums[0] / 1024, 1), peak_mb=round(max(sums) / 1024, 1), extra_mb=round((max(sums) - sums[0]) / 1024, 1),
+                    shared_extra_mb=round(shared / 1024, 1), looks=self.looks)
 
 
 def main() -> int:
-    s = Sampler(int(sys.argv[1]))
+    s = Sampler(int(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else Path('/proc'))
     going = False
     print('ready', flush=True)
     while True:
         if not select.select([sys.stdin], [], [], LOOK if going else None)[0]:
             s.look()
             continue
-        line = sys.stdin.readline().strip()
-        if line == 'go':
+        word = sys.stdin.readline().split()
+        if word == ['go']:
             s.begin()
             going = True
             print('going', flush=True)
-        elif line == 'stop':
+        elif word[:1] == ['stop']:
             going = False
-            print(json.dumps(s.answer()), flush=True)
+            print(json.dumps(s.answer({int(p) for p in word[1:]})), flush=True)
         else:
             return 0
 
