@@ -1394,7 +1394,8 @@ def test_only_a_cell_that_finished_is_skipped(rc, stops, skipped, tmp_path, monk
 def test_the_graph_index_is_recorded_as_not_built_once(cell, tmp_path, capsys):
     """The other sites are not tried, and the report says so in their columns.
 
-    SABOTAGES (2026-12-26): every site is tried: ``assert (3, [...]) == (0, [])``; the report does not say it: red on ``recorded once``."""
+    SABOTAGES (2026-12-26): every site is tried: ``assert (3, [...]) == (0, [])``; the report does not say it: red on ``recorded once``;
+    a longer limit is not another try: ``assert (0 == 3)``."""
     cache = tmp_path / 'seeds'
     assert cell('bitmap', '--seed-cache', str(cache))[0] == 0                                          # the seed, with time enough
     rc, recs = cell('graph', '--seed-cache', str(cache), '--build-cap', '0.05')
@@ -1407,6 +1408,8 @@ def test_the_graph_index_is_recorded_as_not_built_once(cell, tmp_path, capsys):
     for part in page.split('## Detail'):                # the summary's table and the detail's
         confluence = part.split('### Confluence')[1]
         assert 'recorded once as not built (Jira, f=0.0002)' in confluence, confluence[:900]
+    rc, recs = cell('graph', '--seed-cache', str(cache), '--build-cap', '0.06', '--world', 'confluence')  # a longer limit is another try
+    assert rc == 3 and recs
     if rdbms_dsn():
         from sqlalchemy import create_engine, text
         from sqlalchemy.pool import NullPool

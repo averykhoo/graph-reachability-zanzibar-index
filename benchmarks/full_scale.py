@@ -2013,7 +2013,8 @@ def already(a) -> str | None:
     if a.backend == 'graph':
         code = code_signature(a)
         for recs, start in heads:
-            if start and (start['engine'], start['db'], start['scale'], start.get('code')) == ('graph', a.db, a.scale, code) and not_built(recs):
+            if (start and (start['engine'], start['db'], start['scale'], start.get('code')) == ('graph', a.db, a.scale, code) and not_built(recs)
+                    and start['build_cap_s'] >= build_cap(a, 'build')):                # a longer limit is another try
                 return once_text(f"{start['site']}, run {recs[0]['run']}")
     return None
 
