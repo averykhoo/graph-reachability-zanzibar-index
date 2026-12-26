@@ -449,13 +449,16 @@ def test_a_confluence_lookup_reads_few_runs(db, monkeypatch):
     names, and take fewer bytes."""
     world = make_world('confluence', 0.004)
     raws = list(dict.fromkeys(generate(world)))
-    real, asked = BitmapView.subj_rows, []
+    asked = []
 
-    def subj_rows(self, *key):
-        if key[1] == 'parent' and len(key) > 4:
-            asked.append(sorted(key[4]))
-        return real(self, *key)
-    monkeypatch.setattr(BitmapView, 'subj_rows', subj_rows)
+    def counted(real):
+        def read(self, *key):
+            if key[1] == 'parent' and len(key) > 4:
+                asked.append(sorted(key[4]))
+            return real(self, *key)
+        return read
+    for name in ('subj_rows', 'subj_union'):            # the two reads of parent rows
+        monkeypatch.setattr(BitmapView, name, counted(getattr(BitmapView, name)))
     users = [u for _, u in _pick_users(world.index, random.Random(1))]
     fill(db, schema_text('confluence'), raws)
 
