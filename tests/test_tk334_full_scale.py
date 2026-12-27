@@ -1529,7 +1529,7 @@ def test_the_memory_of_a_slow_lookup_is_that_of_its_timed_call(tmp_path):
     """The peak is reset just before the call, and the collection stands outside its time. A cut call keeps its peak and
     makes its action slow, so that no copy repeats it; a call of an action that is not slow leaves no record.
 
-    SABOTAGES (2026-12-26): no reset before the call: ``assert 80 < 299.9 < 130``; the collection is inside the time: ``assert 500.6 < 300``;
+    SABOTAGES (2026-12-26): no reset before the call: ``assert 80 < 299.9 < 130``; the collection is inside the time: ``assert 4361.7 < 3000`` (2026-12-27);
     a cut call does not mark the action: ``assert 'who can see Y' in set()``; recorded whether slow or not: ``assert 3 == 2``."""
     recs = _peaks(f"""
 import time
@@ -1541,7 +1541,7 @@ def cycles():
         a = [bytes(1000)]
         a.append(a)
 real = fs.hand_back
-fs.hand_back = lambda: (time.sleep(0.5), real())
+fs.hand_back = lambda: (time.sleep(4), real())         # far above what 100 MB takes on a loaded machine (0.6 s seen)
 stage = t._reads_stage(Path({str(tmp_path)!r}), emit, None)
 gc.disable()
 alloc(300)                                          # the peak of the process's life
@@ -1560,7 +1560,7 @@ stage.ask('expand', [('x', 'T0')], lambda q: None, memory={{'T0': 'x'}}, **kw)
     assert len(mem) == 2, mem
     one, cut = mem
     assert (one['op'], one['call'], one['cut']) == ('what can X see', 'heavy: u1, in its timed call', None) and 80 < one['extra_mb'] < 130, one
-    assert one['ms'] < 300 and one['timed'] and one['in_reads'], one
+    assert one['ms'] < 3000 and one['timed'] and one['in_reads'], one
     assert cut['cut'] == 'cut at 1 s' and 40 < cut['extra_mb'] < 90 and cut['size'] is None, cut
 
 

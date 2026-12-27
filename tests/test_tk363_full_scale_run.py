@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from sqlalchemy.pool import NullPool
 from benchmarks import atlassian_scale_gen as gen
 from benchmarks import full_scale as fs
 from benchmarks import full_scale_run as runner
+from tests import server_elsewhere
 from tests import test_tk334_full_scale as t334
 from tests.dbengine import rdbms_dsn
 from tests.test_tk334_full_scale import _Got, _engine, _reads_stage, _written
@@ -398,7 +400,7 @@ class Run:
 
     def argv(self, *more, extra=()) -> list:
         dsn = rdbms_dsn()
-        return [sys.executable, '-u', '-m', 'benchmarks.full_scale_run', '--out', str(self.dir / 'out.jsonl'), '--dbdir', str(self.dir / 'db'),
+        return [sys.executable, '-u', '-m', *server_elsewhere.runner_module(dsn), '--out', str(self.dir / 'out.jsonl'), '--dbdir', str(self.dir / 'db'),
                 '--cells', str(self.dir / 'cells.json'), '--busy-cores', '1000', '--busy-window', '0.05', '--need-free-mb', '1', '--need-disk-mb', '1', *more,
                 '--', *SMALL, *(['--db', 'pg', '--dsn', dsn] if dsn else []), *extra]
 
@@ -524,7 +526,9 @@ def test_when_everything_is_killed_the_next_run_removes_what_was_left(run):
 
 
 def test_told_to_keep_it_a_stopped_cell_leaves_its_database(run):
-    """SABOTAGE, seen red: ``--keep-db`` does not reach the cell: ``assert ('full-rwzs3pf_' in [])``."""
+    """SABOTAGES, seen red: ``--keep-db`` does not reach the cell: ``assert ('full-rwzs3pf_' in [])``. On a server elsewhere
+    (``tests/server_elsewhere.py``): the cell is not started through the stand-in, the runner keeps its own ``subprocess``,
+    or the cell puts no stand-in in: ``AssertionError`` with ``the CPU of the server cannot be read`` in the runner's log."""
     child = run.start('--keep-db')
     second = run.until_cell_two_is_at_work(child)
     child.send_signal(signal.SIGTERM)
@@ -633,11 +637,27 @@ def test_the_place_of_a_stage_is_not_written_before_every_check():
 
 
 def test_a_failed_stage_on_a_full_disk_is_an_error_and_not_a_finished_one(tmp_path):
-    """SABOTAGE, seen red: the traceback's ``OSError`` gets out: ``assert 1 == 4``."""
+    """Its exit is the stage's code also when nothing can be written: the supervisor reads it.
+
+    SABOTAGES, seen red: the traceback's ``OSError`` gets out: ``assert 1 == 4``; the streams are left to Python's flush at
+    exit: ``assert 120 == 4``; only standard error is looked after: ``assert 120 == 0``."""
     env = dict(os.environ, PYTHONPATH=f"{fs.base.ROOT}{os.pathsep}{fs.base.ROOT / 'src'}")
+    env.pop('PYTHONUNBUFFERED', None)       # with it nothing is left for the flush at exit, and the fault cannot show
     with open('/dev/full', 'w') as full:
         got = subprocess.run([sys.executable, '-m', 'benchmarks.full_scale', 'build', str(tmp_path / 'none.json')], cwd=fs.base.ROOT, env=env, stderr=full)
-    assert got.returncode == 4
+        assert got.returncode == 4
+        said = 'from benchmarks import full_scale as fs; print("x"); fs.settle_streams()'
+        assert subprocess.run([sys.executable, '-c', said], cwd=fs.base.ROOT, env=env, stdout=full).returncode == 0        # standard output too
+
+
+def test_the_stand_in_for_subprocess_has_every_name_the_tool_takes_from_it():
+    """Where the server is elsewhere ``server_elsewhere.Processes`` is ``subprocess`` to the tool and its runner. A name it
+    lacks shows only there, so it is held here, everywhere.
+
+    SABOTAGE, seen red: ``run`` left out: ``assert ['run'] == []``."""
+    used = {name for module in (fs, runner) for name in re.findall(r'\bsubprocess\.(\w+)', Path(module.__file__).read_text())}
+    assert {'Popen', 'run', 'TimeoutExpired'} <= used                      # the reading itself finds them
+    assert sorted(x for x in used if not hasattr(server_elsewhere.Processes, x)) == []
 
 
 def test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one(tmp_path):
