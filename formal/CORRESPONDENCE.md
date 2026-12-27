@@ -995,7 +995,8 @@ The bullet is corrected in place below.
     (`formal/conformance/extractor.py::derived_relations`), and cross-checked
     against `Edge.derived`
     (`formal/conformance/extractor.py::_classify_edges`), so a corrupted flag
-    cannot move it silently.
+    cannot move it silently (a store on rows only: the set form keeps no flag,
+    `TK-371`, and the state gates drive stores on rows).
 
   **5b. Update 2026-08-04 (E-chain Leg 2) — the ARC-LOCAL half is discharged, and the
   ledger did not move.** The `n ↦ 2n+1` growth the filed text below attributes to
@@ -1562,8 +1563,10 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`). Since `TK-356` (2026-12-27)
   they decide far fewer: the stored answer is listed, and `check` corrects it only on
   `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object and the moved
-  keys (`::WildcardIndex._self_lookup`); §7.5 item 5. The plan evaluation and the probes are the
-  same code. That a kept row equals the row a second read
+  keys (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
+  a walk of the object's plan finds (`::WildcardIndex._userset_candidates`, closure rows from
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan evaluation
+  and the probes are the same code. That a kept row equals the row a second read
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. The third attempt keeps nothing and is returned untested, so commits during
   all three can still mix two moments (`TK-355`), as one lookup always could before. Net: `tests/test_tk349_lookup_once.py`.
@@ -1587,7 +1590,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through
   `src/zanzibar/graphindex/pairreads.py::has` (the probe of `GraphState.reach`, section 3),
-  `::direct_count`, `::direct_subjects_of`, `::objects_of`, `::subjects_of`,
+  `::direct_count`, `::direct_subjects_of`, `::objects_of`, `::subjects_of`, `::userset_candidates`,
   `::forward` and `::reverse`, chosen by `src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs`.
   The model has one closure and no storage form, so no Lean definition changes (REASONED: each read
   returns the same set of pairs; compared, not proved, by `tests/test_tk369_pair_reads.py` against
@@ -1601,6 +1604,13 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   only the order of outbox rows within one write differs. The four-table representation has no
   Lean definition: `tests/test_tk370_pair_writes.py` compares it with the edge rows, a fresh bulk
   build and the oracle, not proved.
+* **The self-checks of the second form (`TK-371`, 2026-12-27).** `src/zanzibar/graphindex/invariants.py::check_invariants`
+  and the conformance extractor read a marked store through `src/zanzibar/graphindex/pairstore.py::iter_pairs`,
+  which takes its pairs from `src/zanzibar/graphindex/pairaudit.py::audited_pairs`. That audit also checks what
+  only the storage form can get wrong: both directions hold the same pairs, each path count is the one the direct
+  edges give, the family and `reach_where` sets, dead ids, empty rows. The form keeps no `derived` flag, so I5
+  has nothing to check on it and the extractor records `None`. No Lean definition changes (REASONED: the
+  modeled state is the pairs, not their storage).
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,
@@ -1752,8 +1762,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   and, again, the PUBLIC read of a concrete userset wherever the self-relation cannot move the
   key. Elsewhere the public read evaluates the plan
   (challenge C5, `src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval`),
-  and the phantom case is pinned on that branch. Verdicts S13 (inert at the old site) and
-  S14 (red on the read-time branch) are in `tests/test_p6_phantom_subject.py`'s docstring.
+  and the phantom case is pinned there by `tests/test_tk138_userset_self_relation.py`. At a key
+  that cannot move, `tests/test_p6_phantom_subject.py` pins it on the residue arm again (S13
+  red, S14 inert, re-run 2026-12-27; its docstring).
   **TK161 (2026-10-26):** the residue arm's phantom branch is pinned on its own through a
   seedless facade (`SchemaInfo.self_seeds` empty, so the public read takes the residue
   arm): `tests/test_tk161_seedless_phantom_arm.py`, where S1 transplanted is RED. Test-only:
@@ -1870,12 +1881,11 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   owes nothing here, and closing it would mean giving the Lean model a symbolic derived
   read, which is a project, not a step.
 
-  **TK144 (2026-10-17):** on today's PUBLIC read, a concrete userset subject at a derived
-  relation never reaches the residue: `_check_derived`'s read-time branch answers it (§7.5).
-  So the residue mechanism above is now the `reflexive=False` read, and a phantom never
-  reaches it. Measured first-hand: `tests/test_p6_phantom_subject.py`'s S1, transplanted to
-  the residue arm, is GREEN (inert), and the same edges-alone reading on the read-time
-  branch is RED at the same literal query (that module's docstring, re-run 2026-10-17).
+  **TK144 (2026-10-17), narrowed by `TK-356` (2026-12-27):** the PUBLIC read of a concrete
+  userset subject at a derived relation reaches the residue wherever the self-relation cannot
+  move the key, and evaluates the plan elsewhere (§7.5). `tests/test_p6_phantom_subject.py`'s
+  S1, transplanted to the residue arm (S13), is RED again; the same edges-alone reading on the
+  read-time branch (S14) is inert there (that module's docstring, re-run 2026-12-27).
 
 * **★ The STRATUM-2 reader gap: `checkFn` under-reads a derived relation at a userset
   subject where `check` does not (added 2026-09-13b, `P6` step 2).** The step-1 probe's
@@ -2506,7 +2516,8 @@ no-Lean-impact change, not perf only.)*
   of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
   after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
   cascade) still run for every online write. How it relates to what is modeled:
-  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)` writes the
+  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)`, and since `TK-371`
+    any build into a store already marked for it, writes the
     builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
     edge rows; `tests/test_tk367_pair_builder.py` pins them to the edge rows. Since `TK-369` checks
     and lookups read them (§7.3, "A second stored form of the closure").

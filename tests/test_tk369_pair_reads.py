@@ -20,7 +20,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, delete, event, text
 from sqlmodel import Session, SQLModel, select
 
 from tests.dbengine import another_engine, shared_engine
@@ -36,7 +36,7 @@ from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import pairreads, pairsets
 from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
-from zanzibar.graphindex.models import Edge, IndexStore, Node
+from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -197,8 +197,14 @@ def internals(w: World, seen: Counter) -> None:
                 names[x] for x in s.idx.lookup_reachable(i[key]))))
         everywhere(lambda s, names, i, key=key: sorted(
             names[x] for x in s.idx.lookup_reverse(i[key])))
+        seen['usersets'] += len(everywhere(lambda s, names, i, key=key: sorted(
+            names[x] for x in s.idx._usersets_reaching([i[key]])[i[key]])))
         seen['direct in'] += len(everywhere(lambda s, names, i, key=key: sorted(
             names[x] for x in procs[s]._direct_incoming(i[key]))))
+    several = keys[::3]
+    everywhere(lambda s, names, i: sorted(
+        (names[o], sorted(names[x] for x in found)) for o, found in
+        s.idx._usersets_reaching([i[k] for k in several]).items()))
     r = random.Random(len(keys))
     pairs = [(a, b) for a in keys for b in keys]
     for a, b in r.sample(pairs, min(len(pairs), 300)):
@@ -245,7 +251,7 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
     print(dict(seen))
     floors = {'allow': 150, 'deny': 1000, 'forward names': 200, 'forward everything': 1,
               'reverse names': 200, 'reverse everyone': 20, 'reverse excluded': 10,
-              'reached': 500, 'direct in': 100, 'linked': 100, 'direct': 20}
+              'reached': 500, 'usersets': 100, 'direct in': 100, 'linked': 100, 'direct': 20}
     assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}
 
 
@@ -310,6 +316,7 @@ def test_a_wrong_guess_of_the_form_is_corrected(engine):
                          lambda i: i.idx.check_reachable_by_id(1, 2),
                          lambda i: i.idx.lookup_reachable(1),
                          lambda i: i.idx.lookup_reverse(1),
+                         lambda i: i.idx._usersets_reaching([1]),
                          lambda i: i._read_processor()._direct_incoming(1)):
                 wrong = w.index(name)
                 wrong.idx.sets_form = name == 'rows'
@@ -615,6 +622,7 @@ def test_another_stores_ids_answer_nothing(engine):
                     assert not side.idx.direct_edge_exists_by_id(subject, obj), q
                 assert side.idx.lookup_reachable(a) == set(), (asked, other)
                 assert side.idx.lookup_reverse(f) == set(), (asked, other)
+                assert side.idx._usersets_reaching([f]) == {f: {}}, (asked, other)
                 assert proc._direct_incoming(f) == [], (asked, other)
 
 
@@ -634,11 +642,16 @@ def test_a_dense_answer_is_named_without_a_transaction(engine, monkeypatch):
         assert any(q.startswith('select id, name from zanzibar_node') for q in seen), seen
 
 
-def test_an_audit_of_the_outbox_refuses_the_set_form(engine):
+def test_an_audit_of_the_outbox_reads_the_set_form(engine):
+    """It passes on both forms, and never passes on a set store it could not read: with every
+    pair gone it refuses (until TK-371 it refused every set store)."""
     with Session(engine) as s:
         docs(s)
         verify_outbox_deltas(s, 'rows', 0, verify_all=True)
-        with pytest.raises(InvariantViolation, match='not audited'):
+        verify_outbox_deltas(s, 'sets', 0, verify_all=True)
+        mine = select(Node.id).where(Node.store_id == 'sets')
+        s.execute(delete(ReachIn).where(ReachIn.object_id.in_(mine)))
+        with pytest.raises(InvariantViolation, match='no pair is stored'):
             verify_outbox_deltas(s, 'sets', 0, verify_all=True)
 
 

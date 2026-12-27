@@ -206,7 +206,7 @@ class WildcardIndex:
         # False instead of recursing without end (the oracle's lowlink guard in miniature).
         self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
         # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
-        # reaches.
+        # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
         self._reach: dict[tuple[str, int], Collection[int]] | None = None
 
     @property
@@ -1088,8 +1088,11 @@ class WildcardIndex:
             return False
 
         reach = self._reach
-        if reach is not None and all(('from', a) in reach for a, b in keys):
-            return any(b in reach['from', a] for a, b in keys)
+        if reach is not None and all(
+                ('from', a) in reach or (s_pred != '...' and ('to', b) in reach)
+                for a, b in keys):
+            return any(b in reach['from', a] if ('from', a) in reach else a in reach['to', b]
+                       for a, b in keys)
 
         m = opened(self.idx.session, self.idx.store_id)
         if m is not None:
@@ -1695,7 +1698,7 @@ class WildcardIndex:
         reading the same rows again for each of them.
 
         It runs on a private copy of this index that keeps what it read: nodes, stored parents
-        and grants, and who the subject's nodes reach. The copy is dropped when the lookup returns or
+        and grants, and who reaches a node. The copy is dropped when the lookup returns or
         raises, and no other thread, session or store can reach it. When a commit changed the
         index meanwhile, rows of two moments may have met in it, so the answer is thrown away
         and made again, the last time without keeping anything.
@@ -1764,19 +1767,82 @@ class WildcardIndex:
                 out.update((t, n, p) for p in subs)
         return out
 
+    def _untainted_reverse_userset_keys(self, targets: list[tuple[str, str, str]]
+                                        ) -> set[tuple[str, str, str]]:
+        """Every userset member (as a key) of these untainted ``(relation, type, name)``,
+        leaf families included, under the self-relation (TK144): the ordinary reverse
+        closure plus ``_self_reverse_extra``. A candidate source for the derived case."""
+        reached = self.idx._usersets_reaching(self.idx.resolve_node_ids(
+            [(r, t, n, '') for r, t, n in targets]
+            + [(r, t, '*', 'all') for r, t, _n in targets
+               if (t, r) in self.schema_info.object_wildcard_shapes]).values())
+        if self._reach is not None:
+            for object_id, nodes in reached.items():
+                self._reach['to', object_id] = set(nodes)
+        found = [n for nodes in reached.values() for n in nodes.values()
+                 if (n.type, n.predicate) not in self.schema_info.leaf_families]
+        return ({(n.type, n.name, n.predicate) for n in found if n.wildcard == ''}
+                | self._self_reverse_extra(targets, found, {
+                    (n.type, n.predicate, n.wildcard) for n in found if n.wildcard != ''}))
+
     def _usersets_to_decide(self, relation: str, o_type: str, o_name: str
                             ) -> set[tuple[str, str, str]]:
-        """The userset subjects whose membership in the derived ``(o_type, o_name,
-        relation)`` can differ from the stored answer (TK-356): the usersets of the object
-        itself, and every userset of a shape the self-relation can move on other objects."""
-        info_keys = self._declared_keys()
-        out = {(o_type, o_name, p) for t, p in info_keys
+        """A SUPERSET of the userset subjects whose membership in the derived ``(o_type,
+        o_name, relation)`` can differ from the stored answer, in either direction (TK-356):
+        the usersets of the object itself and, for a shape the self-relation can move on
+        other objects, those ``_userset_candidates`` finds. Invariant: its size follows
+        what the object reads, not the size of the store."""
+        declared = self._declared_keys()
+        out = {(o_type, o_name, p) for t, p in declared
                if t == o_type and (p == relation or self._moved(
                    p, t, o_type, relation, own_object=True))}
-        far = [(t, p) for t, p in info_keys
-               if self._moved(p, t, o_type, relation, own_object=False)]
-        names = {t: self._entity_names(t) for t in sorted({t for t, _p in far})}
-        return out | {(t, n, p) for t, p in far for n in names[t]}
+        far = {(t, p) for t, p in declared
+               if self._moved(p, t, o_type, relation, own_object=False)}
+        if not far:
+            return out
+        return out | {(t, n, p) for t, n, p in self._userset_candidates(relation, o_type, o_name)
+                      if (t, p) in far}
+
+    def _userset_candidates(self, relation: str, o_type: str, o_name: str
+                            ) -> set[tuple[str, str, str]]:
+        """Walk the plan down from one derived key, both polarities of every operand, and
+        collect every userset member of the operands under the self-relation (TK144): a
+        userset no operand is reached by answers as it would without it. A stack and not
+        recursion, so data as deep as it likes is walked; each key once."""
+        proc = self._read_processor()
+        tainted = proc.compiled.tainted
+        out: set[tuple[str, str, str]] = set()
+        plain: list[tuple[str, str, str]] = []
+        todo = [(relation, o_type, o_name)]
+        seen: set[tuple[str, str, str]] = set()
+        while todo:
+            key = todo.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            rel, ot, on = key
+            out.add((ot, on, rel))
+            plan = proc.compiled.plans[(ot, rel)]
+            for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
+                if spec.kind == 'closure':
+                    plain.append((spec.predicate, ot, on))
+                elif spec.kind == 'derived-computed':
+                    todo.append((spec.predicate, ot, on))
+                elif spec.kind == 'derived-userset':
+                    t, p = node.subject_type, node.subject_predicate
+                    for xn in proc.stored_userset_subjects(ot, on, spec.predicate, t, p):
+                        out.add((t, xn, p))
+                        todo.append((p, t, xn))
+                elif spec.kind == 'derived-ttu':
+                    target = node.target_rel
+                    for (pt, pn) in proc.tupleset_parents(ot, on, node.tupleset_rel,
+                                                          node.parent_types):
+                        out.add((pt, pn, target))
+                        if (pt, target) in tainted:
+                            todo.append((target, pt, pn))
+                        elif (pt, target) in self._seed_index:
+                            plain.append((target, pt, pn))
+        return out | self._untainted_reverse_userset_keys(plain)
 
     def _self_reverse_derived(self, relation: str, o_type: str, o_name: str,
                               result: LookupResult) -> None:

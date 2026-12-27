@@ -759,3 +759,139 @@ def test_a_recursive_cross_shape_is_loud_when_too_deep(engine):
         assert side.check('member', 'group', '1', 'member', 'group', '40') is True
         with pytest.raises(RecursionError):
             side.check('member', 'group', '1', 'member', 'group', '400')
+
+
+# --------------------------------------------------------------------------- #
+# Who a listing has to decide
+# --------------------------------------------------------------------------- #
+
+_G = _type('g', admin='[user]', member='[user] or admin')
+_DOC = {'banned': '[user]', 'view': '[g#member] but not banned'}
+_HELD = T('member', 'g', '1', 'view', 'doc', '1')
+#: One world per way the walk finds a userset the stored answer lacks: in each, the ghost
+#: ``g:1#admin`` is a member of ``g:1#member`` by the self-relation alone.
+WALK = {
+    'an edge': (_text(_G, _type('doc', **_DOC)), frozenset(), [_HELD]),
+    'another relation of the object': (
+        _text(_G, _type('doc', **_DOC, too='view')), frozenset(), [_HELD]),
+    'a stored userset': (
+        _text(_G, _type('doc', **_DOC, seen='[doc#view] but not banned')), frozenset(),
+        [_HELD, T('view', 'doc', '1', 'seen', 'doc', '2')]),
+    'a parent with the rule': (
+        _text(_G, _type('doc', **_DOC, parent='[doc]', down='view from parent')), frozenset(),
+        [_HELD, T('...', 'doc', '1', 'parent', 'doc', '2')]),
+    'a parent without it': (
+        _text(_G, _type('folder', view='[g#member]'),
+              _type('doc', **_DOC, parent='[doc, folder]', down='view from parent')),
+        frozenset(),
+        [T('member', 'g', '1', 'view', 'folder', '1'), T('...', 'folder', '1', 'parent', 'doc', '2')]),
+    'a grant to every group': (
+        _text(_type('g', admin='[user]', member='[user] or admin', other='[user]'),
+              _type('doc', banned='[user]', view='[g:*#member] but not banned')),
+        frozenset(),
+        [T('member', 'g', '*', 'view', 'doc', '1'), T('...', 'user', 'u', 'other', 'g', '2')]),
+}
+
+#: A stored exclusion that the check takes back: ``g:g#member`` is blocked by the stored grant
+#: on ``blk`` and not by the plan, which reads the self-relation under ``blk``.
+WALK['an exclusion taken back'] = (
+    _text(_type('g', member='[user]', blk='[user, g#member] but not member',
+                view='[g:*#member] but not blk')),
+    frozenset(),
+    [T('member', 'g', '*', 'view', 'g', 'g'), T('member', 'g', 'g', 'blk', 'g', 'g')])
+
+
+@FORMS
+@pytest.mark.parametrize('case', sorted(WALK))
+def test_a_listing_names_every_userset_it_must(engine, case, form):
+    """Sabotage (2026-12-27), ``wildcard.py``, SQLite, one at a time, then restored:
+
+    * ``_usersets_to_decide`` takes nothing from the walk -- all red,
+      ``('reverse', ('admin', 'g', '2'), ('view', 'doc', '1'), True)``
+    * the walk drops its plain operands -- 10 red (all but the computed, userset and TTU
+      walks alone); drops ``derived-computed`` -- ``another relation of the object``; the
+      stored userset of a ``derived-userset`` -- ``a stored userset``; the parent's walk --
+      ``a parent with the rule``; the parent's plain relation -- ``a parent without it``
+    * ``_self_reverse_extra`` gets no wildcard markers -- ``a grant to every group``,
+      ``('reverse', ('admin', 'g', '2'), ('view', 'doc', '1'), True)``
+    * ``_self_reverse_derived`` leaves an allowed userset among the excluded -- ``an
+      exclusion taken back``"""
+    with Session(engine) as s:
+        w = t369.World(s, WALK[case])
+        side = getattr(w, form)
+        side.idx.sets_form = form == 'sets'
+        seen: Counter = Counter()
+        _compare_reads(w, side, _usersets(w), seen)
+        assert seen['reverse'], seen
+
+
+def _own_cycle(store: Store, chain: int):
+    """A page chain ``chain`` long, and a separate cycle of 4 pages one of which is open to
+    the people of page ``p0``'s ``v2``: the shape ``page#view`` moves on other pages."""
+    for i in range(chain - 1):
+        store.add_tuple(*T('...', 'page', f'p{i}', 'parent', 'page', f'p{i + 1}'))
+    for i in range(4):
+        store.add_tuple(*T('...', 'page', f'c{i}', 'parent', 'page', f'c{(i + 1) % 4}'))
+    store.add_tuple(*T('v2', 'page', 'p0', 'view', 'page', 'c0'))
+
+
+def test_a_listing_decides_what_the_object_reads_not_the_store(engine, monkeypatch):
+    """A moved shape lists by ``check``; the usersets checked are those the object's operands
+    are reached by, so a store seven times the size costs the same.
+
+    Sabotage (2026-12-27): ``_usersets_to_decide`` takes every entity of a far type --
+    ``assert (12, 36) == (64, 36)`` (checks, statements at 8 and at 60 pages)."""
+    from zanzibar.graphindex.wildcard import WildcardIndex
+    text = _text(_type('page', parent='[page]', blocked='[user]', v2='view',
+                       view='([user, page#v2] or view from parent) but not blocked'))
+    cost = {}
+    with Session(engine) as s:
+        for chain in (8, 60):
+            store = Store(s, f'c{chain}', schema=text)
+            _own_cycle(store, chain)
+            s.commit()
+            assert store.widx.schema_info.userset_moves.moved(
+                'page', 'view', 'page', 'view', own_object=False)
+            asked, real = [], WildcardIndex.check
+
+            def noted(self, *a, _asked=asked, _real=real):
+                _asked.append(a)
+                return _real(self, *a)
+            with monkeypatch.context() as patch:
+                patch.setattr(WildcardIndex, 'check', noted)
+                got, statements = _statements(
+                    engine, lambda side=store.widx: side.lookup_reverse('view', 'page', 'c2'))
+            names = {(n.name, n.predicate)
+                     for n in store.widx.idx._load_nodes(got.node_ids).values()}
+            names |= {(n, p) for _t, n, p in got.implicit_keys}
+            assert {('p0', 'v2'), ('p0', 'view'), ('c2', 'view')} <= names, names
+            assert ('p5', 'v2') not in names, names
+            cost[chain] = (len(asked), statements)
+    assert cost[8] == cost[60], cost
+    assert cost[8][0] <= 24, cost
+
+
+def test_a_groups_names_are_refused_when_a_node_vanished(engine, monkeypatch):
+    """A userset's object names are read after its ids: an id that has no node by then is a
+    write in between, and the answer is refused, not returned short.
+
+    Sabotage (2026-12-27): ``wildcard.py::_forward_names`` ignores ``gone`` -- red,
+    ``Failed: DID NOT RAISE StaleLookupIds``."""
+    from zanzibar.setengine.engine import StaleLookupIds
+    from zanzibar.graphindex.wildcard import WildcardIndex
+    with Session(engine) as s:
+        store = Store(s, 'gone', schema=CASES['A-wrong-ALLOW'][0])
+        me = ('member', 'group', '1')
+        store.add_tuple(*me, 'viewer', 'doc', '1')
+        s.commit()
+        assert store.widx._reads_self_relation(*me)
+        real = WildcardIndex._lookup_filtered
+
+        def stale(self, *args):
+            res = real(self, *args)
+            res.node_ids.add(10 ** 9)                    # no node has this id
+            return res
+        assert store.widx._forward_names(*me, 'doc', 'viewer')[0] == {'1'}
+        monkeypatch.setattr(WildcardIndex, '_lookup_filtered', stale)
+        with pytest.raises(StaleLookupIds):
+            store.widx._forward_names(*me, 'doc', 'viewer')

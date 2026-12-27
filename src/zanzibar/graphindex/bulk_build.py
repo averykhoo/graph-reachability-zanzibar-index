@@ -20,9 +20,8 @@ counter (``core.py::reserve_node_ids``), so an id is never given to a second nam
 
 **Two writers of pairs.** Each takes what the builder said, a batch of objects at a time, and
 ``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge`` and is the default.
-``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), which checks
-and lookups read but no write changes yet; only ``bulk_build(pair_sets=True)`` chooses it, and
-it writes no edge row.
+``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), for a store that
+is marked so or for ``bulk_build(pair_sets=True)``, and writes no edge row.
 
 Everything happens in the caller's transaction, and nothing is committed here.
 """
@@ -463,10 +462,13 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
     ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows, and mark the
     store's row so (``pairform.py``), which must exist. Checks, lookups and writes go by that
-    mark. The self-checks of a commit are not told of this build."""
+    mark. A store that is ALREADY marked gets sets whatever ``pair_sets`` says: edge rows
+    under that mark would be read by nothing, and every check would deny."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
+    pair_sets = pair_sets or session.execute(
+        pairform.rows_guard(index_store_id, pairform.minus_one())).first() is not None
     if pair_sets:
         pairform.set_form(session, index_store_id, sets=True)
     builder = ClosureBuilder(ruleset, schema_info, ops)
@@ -486,7 +488,4 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
         writer.finish()
     finally:
         waiting.close()
-    # The self-checks count a node's references over edge rows: a build without them has none
-    # to check until they read the new tables (G8 of docs/tk334-breakdown-2026-12-26.md).
-    if not pair_sets:
-        note_bulk_load(session, index_store_id)
+    note_bulk_load(session, index_store_id)

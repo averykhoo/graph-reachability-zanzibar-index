@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from typing import Any, NamedTuple, cast
 
-from sqlalchemy import func, literal, select as sa_select, tuple_, union_all
+from sqlalchemy import func, inspect, literal, select as sa_select, tuple_, union_all
 from sqlmodel import Session, col, select
 
 from . import core
@@ -32,18 +32,64 @@ class StoredPair(NamedTuple):
     object_id: int
     direct_edge_count: int
     indirect_edge_count: int
-    derived: bool
+    derived: bool | None     # ``None``: the set form keeps no flag
 
 
 def iter_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
-    """Every pair of the store, in no promised order, by one statement (it reads the whole
-    store). No server-side cursor: a session in AUTOCOMMIT, which audits may use, has none."""
+    """Every pair of the store, in no promised order (it reads the whole store). No
+    server-side cursor: a session in AUTOCOMMIT, which audits may use, has none.
+
+    A store on rows is read by one statement, after its form is asked. A store in the set form
+    is read by several and CHECKED on the way (``pairaudit.py``): take every pair. A store whose
+    tables hold the other form than its mark says raises ``InvariantViolation``."""
+    from . import pairaudit, pairform           # here: both import this module on their way
+    from .invariants import InvariantViolation
+    # The connection: a pending row is left for the read below to flush.
+    marked = session.connection().execute(
+        pairform.rows_guard(store_id, pairform.minus_one())).first() is not None
+    if marked:
+        session.flush()
+        if session.connection().execute(
+                sa_select(_edge.c.id).where(_edge.c.store_id == store_id).limit(1)).first():
+            raise InvariantViolation(f'store {store_id!r} is marked as keeping its pairs as '
+                                     f'sets and has rows in zanzibar_edge')
+        for s, o, direct, paths in pairaudit.audited_pairs(session, store_id):
+            yield StoredPair(s, o, direct, paths, None)
+        return
+    table = _set_table_with_rows(session, store_id)
+    if table is not None:
+        raise InvariantViolation(f'store {store_id!r} is not marked as keeping its pairs as '
+                                 f'sets and has rows in {table}')
     query = (select(Edge.subject_id, Edge.object_id, Edge.direct_edge_count,  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
                     Edge.indirect_edge_count, Edge.derived)
              .where(Edge.store_id == store_id))
     # ``session.exec``, not the connection: a session with autoflush on flushes its pending rows.
     for row in session.exec(query):
         yield StoredPair(*row)
+
+
+def _set_table_with_rows(session: Session, store_id: str) -> str | None:
+    """A pair table that holds a row of the store, by its family rows or its node ids; ``None``
+    without one. A database that was never given these tables holds no such row."""
+    from .models import ReachFamily, ReachIn, ReachOut, ReachWhere
+    conn = session.connection()
+    there = set(inspect(conn).get_table_names())
+    node: Any = Node.__table__                  # type: ignore[attr-defined]
+    models: tuple[tuple[Any, str], ...] = ((ReachFamily, 'store_id'), (ReachIn, 'object_id'),
+                                           (ReachOut, 'subject_id'), (ReachWhere, 'subject_id'))
+    for model, key in models:
+        table = model.__table__
+        if table.name not in there:
+            continue
+        if key == 'store_id':
+            query = sa_select(table.c.store_id).where(table.c.store_id == store_id)
+        else:
+            query = (sa_select(node.c.id)
+                     .select_from(node.join(table, table.c[key] == node.c.id))
+                     .where(node.c.store_id == store_id))
+        if conn.execute(query.limit(1)).first() is not None:
+            return table.name
+    return None
 
 
 def direct_pairs_between(session: Session, store_id: str, ids: Sequence[int],

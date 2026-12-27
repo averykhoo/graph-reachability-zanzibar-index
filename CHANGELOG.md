@@ -15,7 +15,7 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   `lookup_reverse`. It no longer runs one `check` per object the store holds, except on the few
   relations where a group being a member of itself can change the answer (on a schema like
   Confluence's, what `organization#member` can see; checks of a page are not affected). Answers
-  are unchanged. Deep parent chains no longer raise `RecursionError` for such a subject, or in
+  are unchanged, except on an index already damaged by one of the 0.1.4 "Upgrading" bugs, see point 1 there. Deep parent chains no longer raise `RecursionError` for such a subject, or in
   `lookup_reverse`, on schemas like Jira's and Confluence's; a schema where one of those few
   relations is recursive through stored data still recurses, and raises rather than answer wrong.
 - "What can this subject see" on the graph index reads less and holds much less memory.
@@ -86,7 +86,9 @@ calls with the default `bulk=True`, and `add_tuple` on a `sync=False` store or a
 
 The stored index can be wrong. Mostly it denies someone who has access; on a schema with
 `but not` it can also allow someone who is blocked. Upgrading stops new damage but does **not**
-repair an index that is already wrong. Rebuild it:
+repair an index that is already wrong. A group asked about as the subject now reads the stored
+answer as a person does, so on a damaged index its answers are wrong too: the rebuild matters for
+groups as well. Rebuild it:
 
 1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
    them. A process still on an older version can damage the index again.

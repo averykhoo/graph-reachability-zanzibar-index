@@ -724,11 +724,12 @@ UNDECORATED = {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
+    'graphindex.pairaudit': {READS: 'audited_pairs'},
     'graphindex.pairform': {STATEMENT: 'set_form',
                             'tests and benchmarks: an UPDATE, then asks for a node, which '
                             'is never pending outside a decorated call': 'start_in_set_form'},
     'graphindex.pairreads': {
-        READS: 'has objects_of subjects_of direct_subjects_of direct_count '
+        READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
                'families_of forward reached reached_of reverse is_dense names_of'},
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',

@@ -243,3 +243,17 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the largest user of full-size Jira has 5.6 million pairs
 - **control:** individual: TK-383
 - **from:** TK-370, session 2026-12-26a
+
+## RISK-35: The pre-commit check of a commit that wrote nothing can report a healthy store while another writer commits, on PostgreSQL, both forms
+
+- **affects:** users of full paranoia on PostgreSQL
+- **why not eliminated:** fails loudly and only at full level, a testing level
+- **control:** individual: rerun; residue is the production level
+- **from:** TK-371, session 2026-12-26a
+
+## RISK-36: A corrupt or missing chunk of a stored set is skipped by a filtered lookup without a word, so an answer can leave objects out
+
+- **affects:** lookups on a damaged database
+- **why not eliminated:** the read cannot tell a missing chunk from an empty one
+- **control:** reduce: the audit of the stored sets compares both directions (graphindex/pairaudit.py)
+- **from:** TK-386, session 2026-12-26a
