@@ -170,8 +170,8 @@ type doc
     define a: [user] but not c
     define b: ([user] or c) but not x
 '''
-# stored wildcard usersets: what their records hold is evaluated again at every check, so only
-# the rows show a wrong one
+# stored wildcard usersets: a record keeps the verdict its last evaluation reached (TK-356), so a
+# wrong one shows both in the rows and in the answers
 USERSET_STAR = '''model
   schema 1.1
 type user
