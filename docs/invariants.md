@@ -215,3 +215,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** both change paths go through the two functions that keep the view, and an exception half way discards the state
 - **control:** reduce: tests/test_tk361_object_view.py compares lookup with the old walk, check and the oracle after every kind of change
 - **from:** TK-361, session 2026-12-26a
+
+## RISK-31: a later bypass of the module written with getattr or a tuple alias is not seen by the censuses
+
+- **affects:** a write that reads pairs past the changes still in memory
+- **why not eliminated:** the censuses read names in the source, and both spellings are unusual
+- **control:** reduce: tests/test_tk366_pair_path.py censuses and its statement census at run time
+- **from:** TK-366, session 2026-12-26a
