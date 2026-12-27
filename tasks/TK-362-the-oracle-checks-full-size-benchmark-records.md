@@ -29,3 +29,5 @@ small worlds of ALL THREE sites: slice and whole world give the same answers, wi
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Built on wt/referee (9235b50) and checked: the judging is right (about 134,000 questions, 0 differences), but a record file with its evidence missing exited 0. In fix: a gap is a failure; the world is proved by a digest; half of the unlisted names are near misses.

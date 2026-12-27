@@ -30,3 +30,4 @@ Send a lookup with both filters down that path, with markers, exclusions and imp
 
 - 2026-12-26a (claude-code/cloud): closed: a filtered lookup reads only the kind it was asked for: one person, all tickets on full Jira, 144 s and 6.7 GB before, 9.4 s and 226 MB now, names included
   residual risk: RISK-36
+- 2026-12-26a (claude-code/cloud): CI green on c9236d1, 21 of 21 jobs.
