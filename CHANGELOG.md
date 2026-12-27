@@ -16,6 +16,10 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Changed
 
+- `paranoia="residue"` checks at each commit the wildcard and exclusion state that the
+  transaction wrote and the index rows it deleted, not the whole store, so its cost goes with
+  the write. It no longer finds damage that was already stored in parts a write does not touch;
+  `paranoia="full"` does.
 - On the graph index a group as the subject (`group:eng#member`) now reads the stored answer of
   `and` / `but not` relations, as a user does, in `check`, `lookup`, `lookup_bitmap` and
   `lookup_reverse`. It no longer runs one `check` per object the store holds, except on the few

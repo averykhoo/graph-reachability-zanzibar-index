@@ -54,8 +54,9 @@ on your own schema and data before choosing.
 - **`"residue"`** looks for the corruption that matters most for security: a record behind
   an `and` or `but not` relation that refers to an index row that no longer exists. That
   kind of fault can grant access that should be denied. It also checks the wildcard paths
-  that the write touched. It does not look for every kind of corruption: some faults are
-  found only by `"full"`.
+  that the write touched. It checks what the write changes, so its cost does not grow with
+  the store. It does not find damage that was stored before the write in parts the write does
+  not touch: run `"full"` for that, for example on a copy after a restore.
 - **`"full"`** reads the whole index on every commit, recomputes what the write changed,
   and checks again after the commit. Use it in tests and before a release, not under
   production write load.

@@ -30,9 +30,16 @@ The levels:
 | level | what runs | cost |
 | --- | --- | --- |
 | `off` | nothing | none |
-| `residue` | before each commit: a check of the index's stored wildcard and exclusion state, and, on a schema with object wildcards, a check of the wildcard paths through the objects the write touched. The recommended production setting. | a few percent to roughly +25% on synchronous per-write commits, depending on the schema and the store's size (measured 2026-07 and 2026-10); reads are unaffected |
+| `residue` | before each commit: a check of the stored wildcard and exclusion state that the transaction wrote, and of any that names an index row it deleted, and, on a schema with object wildcards, of the wildcard paths through the objects the write touched. The recommended production setting. What it does not see is listed below. | goes with the size of the write, not of the store; reads are unaffected |
 | `full` | before each commit: every state invariant plus a verifier of the write's effect. After each commit: the state invariants again. | grows with the store's size (it more than doubled the cost of writes, measured 2026-07); for tests and pre-release runs, not production load |
 | `fixpoint` | everything in `full`, plus a check that each `and` / `but not` update reached a fixed point | roughly doubles the cost of those updates; for diagnosis only. Only the explicit word `fixpoint` selects it. |
+
+`residue` checks what a transaction writes, so it stops a write that would leave the index
+wrong. It does not look for damage that is already stored in a part of the index the write does
+not touch: a fault made by an earlier version or by a write with the checks off, a change made to
+the database past the library (your own SQL, a partial restore), or a write made in the same
+transaction before the store was opened. `"full"` sees these, at its next commit. A build or
+rebuild of the index is checked whole at both levels.
 
 A failed check raises {py:exc}`zanzibar.InvariantViolation`. When the check that fails is
 the one before the commit, at any level, the commit does not happen and the store is rolled

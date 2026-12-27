@@ -712,7 +712,8 @@ UNDECORATED = {
     'graphindex.id_map': {READS: 'numbers_of'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
-                 'note_edge_flips note_node_writes note_bulk_load'),
+                 'note_edge_flips note_node_writes note_bulk_load watches_residues '
+                 'note_residue_writes note_implicit'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
         MEMORY: 'after_transaction_end note_flush raise_to',

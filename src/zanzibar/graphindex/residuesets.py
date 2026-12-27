@@ -11,7 +11,9 @@ writes a residue row of such a store writes them in the same transaction, under 
 # TK-382 (part 2 of TK-379): docs/tk382-ref-sets-2026-12-27.md.
 from __future__ import annotations
 
+import functools
 import itertools
+import operator
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from typing import Any
 
@@ -103,10 +105,12 @@ class Collected:
 
 
 def apply(session: Session, store_id: str,
-          changes: Iterable[tuple[int, str, str, Residual, Residual]]) -> None:
+          changes: Iterable[tuple[int, str, str, Residual, Residual]]
+          ) -> tuple[dict[tuple, int], dict[tuple, int]]:
     """Change the sets for residues that changed: ``(object id, type, predicate, what the
     database held, what it is to hold)``. Only the rows of a subject or a shape that a residue
-    gained or lost are read and written. Under the store lock."""
+    gained or lost are read and written. Under the store lock. Returns, for each row of the two
+    tables that it wrote, the bits it was to change (``residuecheck.py`` checks those too)."""
     # key of a row -> [neg bits to set, neg to clear, upos to set, upos to clear]
     subjects: dict[tuple, list[int]] = {}
     stars: dict[tuple, list[int]] = {}
@@ -124,6 +128,8 @@ def apply(session: Session, store_id: str,
             row[shape not in now_stars] |= bit
     _change(session, BY_SUBJECT, _SUBJECT_KEY, ('neg', 'upos'), subjects)
     _change(session, STAR, _STAR_KEY, ('body',), stars)
+    return ({k: functools.reduce(operator.or_, v) for k, v in subjects.items()},
+            {k: functools.reduce(operator.or_, v) for k, v in stars.items()})
 
 
 def _change(session: Session, table: Any, names: Sequence[str], bodies: Sequence[str],

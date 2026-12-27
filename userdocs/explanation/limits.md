@@ -77,14 +77,14 @@ best of three runs; the 2026-10-14 run took the median of three:
 
 Read the table as follows:
 
-- **`"residue"` costs from a few percent to about a quarter of the write time.** It checks
-  the bookkeeping behind `and` / `but not` relations and wildcards that the store holds,
-  and the wildcard paths the write touched. So its cost grows with how much of that state
-  the store holds, not only with the schema; only the wildcard-path part is limited to what
-  the write touched. On a schema with none of it there is little to check. Small-write benchmarks like these are noisy: within the
-  October run the same check read +18% at one size and +7% at the other, so the gap
-  between the July and October figures is not by itself evidence that the check became
-  more expensive.
+- **`"residue"` costs with the size of the write.** At commit it checks what the write
+  wrote and deleted: the records behind `and` / `but not` relations on those objects, and
+  the wildcard paths it touched. The figures in the table were taken when it still read all
+  such records of the store, so they overstate it for a large store. Measured 2026-12-27 on
+  a store built from a full Jira sample (SQLite, an unreleased storage form of the index, a shared cloud
+  machine): 2 to 30 ms of a write for a new issue, about half a second of a 40 s write that
+  added a person to a project group. It does not find damage stored earlier in rows the
+  write does not touch; see [Turn on runtime checks in production](../how-to/runtime-checks.md).
 - **`"full"` grows with the size of the whole store.** It reads the entire index on every
   commit, which is why its overhead rose from +124% to +303% as the same workload's store
   grew. Do not run it under production write load.

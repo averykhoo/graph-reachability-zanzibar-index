@@ -112,9 +112,9 @@ boolean operators keep refers only to live rows. A `Store` can verify these as p
 every commit, at one of four levels (`"off"`, the default; `"residue"`; `"full"`;
 `"fixpoint"`). What each level runs and costs is in the
 {ref}`table of levels <paranoia-levels>`. Two of them matter here. `"residue"` checks the
-boolean operators' extra state without scanning the whole index, and it is the recommended
-production setting because it detects a known class of corruption that would otherwise
-grant access. `"full"` checks every invariant over the whole store, before each commit and
+boolean operators' extra state that the write changes, and it is the recommended
+production setting because it refuses the write that would cause a known class of corruption
+that grants access. It does not look for damage already stored elsewhere. `"full"` checks every invariant over the whole store, before each commit and
 again after it, and is meant for testing.
 
 At every level, the checks made before the commit abort the write: a violation raises
