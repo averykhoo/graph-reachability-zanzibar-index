@@ -438,6 +438,7 @@ def cell(monkeypatch, tmp_path):
 def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_path, monkeypatch):
     """SABOTAGES (2026-12-26): found.json is not written again after the own-ids reads: ``assert {'what can X see', 'who can see Y'} <= {...}``
     fails; the memory stage asks a lookup in the library's own form: red on ``assertion_failed`` (another answer than the reads).
+    TK-363, seen red: "what can X see" is not timed by name: ``assert False`` with the list of the ops.
     TK-363, seen red: the set engine's first lookup is not made on its own: ``assert 0 == ('set' == 'set'``."""
     shapes, runs, calls = {}, {}, {}
     given: list = []                                # what each cell left for its memory stage
@@ -462,8 +463,10 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             assert each['heavy']['size_p50'] >= each['typical']['size_p50'] >= each['small']['size_p50'], {c: r['size_p50'] for c, r in each.items()}
         # The group questions: a class for each size of group that has any (a tiny site may lack one), and can_view once.
         asked = {r['op'] for r in recs if r['phase'] == 'op' and ', group' in r['op']}
-        classed = {f'{op}, group, {c}' for op in ('check', 'what can X see') for c in fs.CLASSES}
-        assert {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, can_view'} <= asked <= classed | {'what can X see, group, can_view'}, asked
+        classed = {f'{op}, {c}' for op in ('check, group', 'what can X see, group', 'what can X see, group, names') for c in fs.CLASSES}
+        assert {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy', 'what can X see, group, can_view'} <= asked <= classed | {
+            'what can X see, group, can_view'}, asked
+        assert all(f'what can X see, names, {c}' in ops for c in fs.CLASSES), sorted(ops)         # by name too, with its own times
         assert [r['phase'] for r in recs].count('warm') == (engine == 'set')
         assert engine != 'set' or next(r for r in recs if r['phase'] == 'warm')['extra_mb'] >= 0
         assert all(r['compared'] for r in recs if r['phase'] == 'mem' and r['op'] in fs.READ_ACTIONS), 'a read copy compared its answer with nothing'
@@ -517,10 +520,10 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
                 assert r['server'].get('why_not') == "the server's processes are not on this machine" or r['server']['base_mb'] > 0, r
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
     # check, expand, who, what (a class each), a group: check (the answers there are), what it can see (a class each) and can_view, the writes.
-    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 3 * 3 + k + n + 1 + 2 * 3 for k in (1, 2) for n in (1, 2, 3)), calls
+    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 4 * 3 + k + 2 * n + 1 + 2 * 3 for k in (1, 2) for n in (1, 2, 3)), calls
     assert not list((tmp_path / 'db').iterdir())
     bad, lines = fs.compare(runs)
-    assert not bad and len(lines) == 10 and not any('nobody else' in x for x in lines), lines
+    assert not bad and len(lines) == 12 and not any('nobody else' in x for x in lines), lines
     page = fs.report(tmp_path / 'out.jsonl')
     assert page.count('NO RECORD') and 'NOT FULL SIZE' in page and 'WRONG' not in page
 
@@ -948,10 +951,11 @@ def test_a_write_refused_half_way_is_taken_back(half):
     def peak(info, call, why, server, cap, refusable):
         with contextlib.suppress(ValueError):
             call()
-        return False, None, dict(info)
+        return False, None, dict(info, cut='refused: ValueError: too wide')
     engine = types.SimpleNamespace(write=write, store=types.SimpleNamespace(watermark=lambda: 0), session=types.SimpleNamespace(rollback=lambda: None))
     stage = types.SimpleNamespace(stored=lambda raw: raw in inside, emit=lambda phase, **kw: recs.append(kw), a=types.SimpleNamespace(call_cap=None),
-                                  expect=lambda ok, what, **_: ok or bad.append(what), peak=peak)
+                                  expect=lambda ok, what, **_: ok or bad.append(what), peak=peak, write_info=fs.Stage.write_info)
+    stage.unmade = types.MethodType(fs.Stage.unmade, stage)
     fs.Stage.memory_write(stage, engine, plan, half, None, None)
     # Either way what is left is what was there before the insert.
     assert inside == {('a',), ('b',)} and not bad, (inside, bad, start)
@@ -1162,7 +1166,7 @@ def test_the_summary_says_every_caveat(tmp_path):
     table = {x.split(' | ')[0][2:]: [c.strip(' |') for c in x.split(' | ')[1:]] for x in page.split('## Detail')[0].splitlines() if x.startswith('| ')}
     st, ro, gr = (lambda row, i=i: table[row][3 * i:3 * i + 3] for i in range(3))
     assert st('check (allowed)') == ['1', '2', '20 + 2 (heavy: u1)'] and st('check (refused)')[2] == '20 + at least 9 (ghost: q2, cut at 5 s)'
-    assert st('what can X see (a person)')[:2] == ['1 (repeats cut)', '2 (repeats cut)'] == ro('what can X see (a person)')[:2]    # the own ids form, not the 99
+    assert st('what can X see (a person, bitmap: lookup_bitmap)')[:2] == ['1 (repeats cut)', '2 (repeats cut)'] == ro('what can X see (a person, bitmap: lookup_bitmap)')[:2]    # the own ids form, not the 99
     assert st('who can see Y (a page or task)') == ['7 (FIRST PASS ONLY)', '2 (FIRST PASS ONLY)',
                                                     '20 + at least 30 (heavy: u1, cut at 5 s) (level: T9 the stage did not end it (it died))']
     assert st(f'add ONE tuple, cheap: {small}') == ['~1', '~2', '20 + 4 (heavy: u1); server 5 + 6 sampled (shared buffers touched +7)']
@@ -1277,8 +1281,10 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     timed = [r for r in mem if r.get('in_reads')]
     # One for each class of each lookup, from its timed call, and no copy beside them.
     groups = sum(r['op'] == 'what can X see, group' for r in mem)
-    each = [*(op for op in fs.LOOKUPS[:3] for _ in fs.CLASSES), *['what can X see, group'] * groups, 'what can X see, group, can_view']
-    assert groups and [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == [r['op'] for r in mem if r['op'] in fs.LOOKUPS] == each, mem
+    each = [*(op for op in ('expand', 'who can see Y', 'what can X see', 'what can X see, names') for _ in fs.CLASSES),
+            *['what can X see, group', 'what can X see, group, names'] * groups, 'what can X see, group, can_view']
+    held = [r['op'] for r in mem if r['op'] in fs.LOOKUPS]             # the two forms of a lookup are not timed in one order
+    assert groups and [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == held and sorted(held) == sorted(each), mem
     assert all(r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 and r['call'].endswith(', in its timed call') for r in timed), timed
     assert {r['pid'] for r in timed}.isdisjoint(r['pid'] for r in mem if not r.get('in_reads'))
     assert [r['op'] for r in mem].count('check') in (1, 2)      # checks: one of each answer the reads got to
@@ -1482,7 +1488,7 @@ class _Got:
 
 def _engine(**more):
     empty = lambda *_, **__: _Got()     # noqa: E731
-    return types.SimpleNamespace(**{**dict(check=lambda *_: False, expand=empty, who_can=empty, can_see=empty, catch_up=lambda: None), **more})
+    return types.SimpleNamespace(**{**dict(check=lambda *_: False, expand=empty, who_can=empty, can_see=empty, names=empty, catch_up=lambda: None), **more})
 
 
 def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
@@ -1495,7 +1501,7 @@ def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
         target=types.SimpleNamespace(kind='sqlite'), high=0.0, sampler=None, refused=[], unmeasurable=None, born=0.0, emit=emit,
         meter=types.SimpleNamespace(mine=set(), now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
         expect=lambda ok, what, **_: ok or emit('assertion_failed', where=what))
-    for name in ('ask', 'arm', 'armed', 'outside_clock', 'first_lookup', 'referee_who', 'group_reads'):
+    for name in ('ask', 'arm', 'armed', 'outside_clock', 'first_lookup', 'referee_who', 'group_reads', 'same_sizes'):
         setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
     return stage
 
@@ -1646,7 +1652,8 @@ def test_the_lookup_windows_judge_the_form_the_clients_call(slow, held_back, tmp
     (tmp_path / 'out').write_text(json.dumps(dict(phase='op', op=slow, slow=True, run='r')) + '\n')
     ran, said = [], []
     cell = types.SimpleNamespace(a=types.SimpleNamespace(clients=1, slow_s=2.0), spec=dict(known=str(tmp_path / 'known'), out=str(tmp_path / 'out')), key=dict(run='r'),
-                                 window=lambda what, roles: ran.append(what) or True, emit=lambda phase, **kw: said.append(kw['what']), drop=lambda numbers: None)
+                                 window=lambda what, roles: ran.append(what) or True, emit=lambda phase, **kw: said.append(kw['what']), drop=lambda numbers: None,
+                                 writer_idle=lambda: None)
     assert fs.Cell.throughputs(cell) is True
     lookups = ['lookup, 1 client', 'mix, 1 client and a writer']
     assert (ran, said) == ((['check, 1 client'], lookups) if held_back else (['check, 1 client', *lookups], []))
@@ -1666,7 +1673,8 @@ def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow,
     monkeypatch.setattr(fs, 'peak_unmeasurable', lambda: None)
     monkeypatch.setattr(fs.gc, 'freeze', lambda: None)
     engine = types.SimpleNamespace(write=lambda op, raw: order.append(op))
-    stage = types.SimpleNamespace(connect=lambda: types.SimpleNamespace(dispose=lambda: None), questions=lambda: qs, answered=lambda: dict(slow=[slow]), side=side, spec=dict(job=str(tmp_path / 'job')),
+    stage = types.SimpleNamespace(connect=lambda: types.SimpleNamespace(dispose=lambda: None), questions=lambda: qs, answered=lambda: dict(slow=[slow]), side=side,
+                                  spec=dict(job=str(tmp_path / 'job'), out=str(tmp_path / 'out'), key=dict(run='r')), a=types.SimpleNamespace(call_cap=None),
                                   at=lambda what: None, emit=lambda phase, **kw: None, opened=lambda s: engine, meter=types.SimpleNamespace(close=lambda: None), stored=lambda raw: True,
                                   forked=lambda work, name: order.append(name))
     stage.warm = types.MethodType(fs.Stage.warm, stage)
@@ -1674,7 +1682,7 @@ def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow,
     stage.questions = lambda: qs
     fs.Stage.memory(stage)
     skipped = not (side is fs.BitmapSide and slow == 'what can X see')
-    reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2)]
+    reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2) + ['what can X see, names'] * 2]
     first = ['first lookup'] * (side is fs.SetSide)     # and the set engine has its view before any copy
     assert order == [*first, *reads, 'add', 'remove', 'memory, insert: one', 'memory, delete: one']
 

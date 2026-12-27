@@ -6,6 +6,22 @@
 > `sabotage.txt`, the faults and what each test then said. Three came out green at first: two were fixed and are red
 > further down; `form_from_option` changes nothing, the build asserting that the database holds the form asked for).
 
+> **2026-12-27, after the re-check of `61d902d` (round 3).** Corrects the sections below. What changed, all in
+> `benchmarks/full_scale.py` (RUN: the pins of each are in the two test modules, each with its sabotage):
+> - An insert of the writes stage over `--call-cap` is cut, rolled back and recorded (`cut`), the engine opened again;
+>   the later kinds go on. The insert's figures are written before its removal starts (a `so_far` record, used by the
+>   report only when no whole one came: `::with_kept_inserts`).
+> - The memory stage does not run a kind that the writes stage cut or was stopped in (`::unfinished_writes`) and says
+>   why; the redo of the insert before a removal obeys the call cap; a write whose tuple is already there or gone is
+>   not measured, and the throughput writer is not run on one (`::Cell.writer_idle`).
+> - Two engines agreeing against the third: all three columns `DISPUTED`, figures kept, the report still fails.
+> - A broken record line is said once a process.
+> - "What can X see" is timed by both public calls. Until now the cells timed `lookup_bitmap` alone. Now also
+>   `what can X see, names` (a person, and a group): `Store.lookup` / `BitmapStore.lookup` with `object_type` and
+>   `relation`, then `result_keys` and `excluded_keys`; `SetEngine.lookup` takes no filter, so the set engine looks up
+>   and names everything and the benchmark keeps one type and relation. `TK-386` changes what `Store.lookup` costs:
+>   until it is merged the graph index's names rows are of the unfiltered path.
+
 > **2026-12-27, after the independent check and the merge of `TK-370`.** The check said merge after named fixes. What it
 > found, and what stands now (the sections below are corrected in place):
 > - **Every group question had an empty answer on every site** (`can_view` wants a licence or a `user:*` flag beside it,

@@ -71,10 +71,13 @@ PREFIX = dict(ticket='T', page='PG', project='P')
 #: Cores that others may use while a figure is taken, and the figure still be called clean.
 OTHERS_MAX = 0.5
 #: The reads whose memory is taken, each in a process of its own. ``, group``: the subject is a group.
-GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group, can_view')
-READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', *GROUP_ACTIONS)
+#: "What can X see" by the public call that answers with names (TK-363), beside the one that answers with a bitmap;
+#: each is asked the questions of the bitmap call.
+NAMED = {'what can X see, names': 'what can X see', 'what can X see, group, names': 'what can X see, group'}
+GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, can_view')
+READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', *GROUP_ACTIONS)
 #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
-LOOKUPS = ('expand', 'who can see Y', 'what can X see', 'what can X see, group', 'what can X see, group, can_view')
+LOOKUPS = ('expand', 'who can see Y', 'what can X see', *NAMED, 'what can X see, group', 'what can X see, group, can_view')
 #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
 TIMED_LOOK = 0.05
 #: ``--build-cap`` when it is not given: the graph index's build, and everything else.
@@ -357,6 +360,7 @@ def read_calls(action: str, qs: dict, found: dict) -> list:
     they answer, never from an engine's times, so that every engine is asked the same. ``found``: the reads' answers."""
     checks, objects, people = question_lists(qs)
     groups = qs.get('groups', dict(checks=[], lookups=[]))
+    action = NAMED.get(action, action)
     if action == 'what can X see':
         return [(kind, q[1], q) for kind in CLASSES for q in [next((x for x in people if x[0] == kind), None)] if q]
     if action == 'what can X see, group':
@@ -471,6 +475,19 @@ class Engine:
         self.session.rollback()
         return got
 
+    def names(self, user: str, obj: str, of: tuple = ('...', 'user'), relation: str = 'can_view'):
+        """What can X see, by name: ``lookup`` with both filters, then ``result_keys`` and ``excluded_keys``."""
+        from zanzibar import ExpandResult
+        res = self.store.lookup(*of, user, object_type=obj, relation=relation)
+        got = ExpandResult(keys=frozenset(self.store.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(self.store.excluded_keys(res)))
+        self.session.rollback()
+        return got
+
+    def reopen(self) -> None:
+        """A new open, after a write was cut inside the library: what it holds in memory may be half written."""
+        self.session.rollback()
+        self.store = self.open()
+
     def who_can(self, relation: str, o_type: str, name: str, ids=None):
         got = self.store.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids)
         self.session.rollback()
@@ -532,6 +549,15 @@ class SetSide(Engine):
 
     def can_see(self, user, obj, ids=None, of=('...', 'user'), relation='can_view'):
         return self.store.engine.lookup_bitmap(*of, user, object_type=obj, relation=relation, ids=ids or own_ids())
+
+    def names(self, user, obj, of=('...', 'user'), relation='can_view'):
+        """``SetEngine.lookup`` takes no filter: everything is looked up and named, and the one type and relation kept."""
+        from zanzibar import ExpandResult
+        engine = self.store.engine
+        res = engine.lookup(*of, user)
+        keep = lambda keys: frozenset(k for k in keys if (k[0], k[2]) == (obj, relation))  # noqa: E731
+        return ExpandResult(keys=keep(engine.result_keys(res)), markers=frozenset(m for m in res.markers if m == (obj, relation)),
+                            excluded_keys=keep(engine.excluded_keys(res)))
 
     def who_can(self, relation, o_type, name, ids=None):
         return self.store.engine.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids or own_ids())
@@ -708,6 +734,32 @@ def limit(seconds: float | None):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, old)
+
+
+def stored_in(eng, raw: tuple) -> bool:
+    cols = ('subject_predicate', 'subject_type', 'subject_name', 'relation', 'object_type', 'object_name')
+    with eng.connect() as c:
+        return c.execute(text('select count(*) from zanzibar_relation_tuple where store_id = :s and ' + ' and '.join(f'{x} = :{x}' for x in cols)),
+                         dict(zip(cols, raw, strict=True), s=STORE)).scalar_one() > 0
+
+
+def unfinished_writes(out: Path, run: str, plans: list) -> dict:
+    """``{kind: why}`` for the kinds that the writes stage cut, or was stopped in: no later stage runs them again."""
+    recs = [r for r in read_records(out) if r['run'] == run]
+    why = {r['kind']: f"cut it: {r['stopped']}" for r in recs if r['phase'] == 'op' and r.get('cut')}
+    for r in recs:
+        if r['phase'] == 'stopped' and r['stage'] == 'writes':
+            for plan in plans:
+                if r['where'].startswith(tuple(f"{plan['kind']} {x}" for x in ('insert', 'delete', 'taking back'))):
+                    why[plan['kind']] = f"was stopped by {r['why']} at \"{r['where']}\""
+    return why
+
+
+def with_kept_inserts(recs: list) -> list:
+    """A run's records, where an insert timed before a removal that never ended is the record of its kind."""
+    whole = {r['op'] for r in recs if r['phase'] == 'op'}
+    last = {r['op']: n for n, r in enumerate(recs) if r['phase'] == 'so_far'}
+    return [dict(r, phase='op') if r['phase'] == 'so_far' and r['op'] not in whole and last[r['op']] == n else r for n, r in enumerate(recs)]
 
 
 class Stage:
@@ -915,7 +967,7 @@ class Stage:
                 self.at(f'{op} {name(q)}')
                 told = time.perf_counter_ns()
             self.calls = getattr(self, 'calls', 0) + 1
-            kind = op.removesuffix(', own ids').removesuffix(', can_view').removesuffix(', group')
+            kind = op.removesuffix(', own ids').removesuffix(', names').removesuffix(', can_view').removesuffix(', group')
             if kind in ('who can see Y', 'what can X see'):
                 made = self.__dict__.setdefault('lookups', {})
                 made[kind] = made.get(kind, 0) + 1
@@ -1152,6 +1204,9 @@ class Stage:
             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'), group=sampled)
             keep()
+            self.ask('what can X see, names', people, lambda q: e.names(q[1], self.obj), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap,
+                     name=who, memory=memory('what can X see, names', 'what can X see, names'), group=sampled)
+            keep()
             if self.side is not SetSide:        # it knows no other numbers than the app's: this is what was just measured
                 self.ask('who can see Y, own ids', objects, lambda q: who_sees(q, ids), answer_of, size_of, 1, a.call_cap, name=thing,
                          memory=memory('who can see Y', 'who can see Y, own ids'), group=sampled)
@@ -1161,6 +1216,7 @@ class Stage:
                 for op in ('who can see Y', 'what can X see'):      # only the second form is compared with the other engines
                     one, other = self.sizes.get(op, {}), self.sizes.get(f'{op}, own ids', {})
                     self.expect(all(one[k] == other[k] for k in one.keys() & other.keys()), 'the two forms of a lookup differ in size', op=op)
+            self.same_sizes('what can X see, names', kept)
             # Two referees outside every time: check, which walks from the object, and a person who is nobody.
             # ``check`` judges the timed answers themselves, so a slow lookup is judged too, at no further call (TK-358).
             rnd = random.Random(a.seed + 3)
@@ -1190,6 +1246,11 @@ class Stage:
             gc.collect()
             self.emit('memory', of='one process, after the reads', rss_opened_mb=opened, rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(loaded, many),
                       reads_peak_mb=None if why else many, reads_why_not=why, reads_calls=self.calls, reads_lookups=sum(made.values()), reads_who=made.get('who can see Y', 0), reads_see=made['what can X see'], referee_lookups=refereed, server_mb=backends_mb(self.meter.mine))
+
+    def same_sizes(self, op: str, kept: dict) -> None:
+        """The answer by name lists as many as the bitmap, where neither is "everything but"."""
+        differ = [(who, n, size_of(kept[who])) for who, n in self.sizes.get(op, {}).items() if who in kept and not kept[who].covers_all and n != size_of(kept[who])]
+        self.expect(not differ, 'the call by name and the bitmap call differ in size', op=op, differ=differ[:5])
 
     def referee_who(self, e: Engine, rnd: random.Random, objects: list, seers: dict, users: int) -> None:
         """Every timed "who can see Y" answer against ``check``, which walks from the object: 50 people drawn from
@@ -1232,6 +1293,11 @@ class Stage:
                 return kept[q[1]]
             self.ask(op, questions, see, answer_of, size_of, a.lookup_reps, cap, name=lambda q: q[1], group=group, refusable=True, memory=memory(op))
             keep()
+            if (by_name := f'{op}, names') in NAMED:        # not ``can_view``: a group's answers there are empty
+                self.ask(by_name, questions, lambda q, o_type=o_type, rel=rel: e.names(q[1], o_type, of=('member', 'group'), relation=rel), expand_answer,
+                         lambda got: len(got.keys), a.lookup_reps, cap, name=lambda q: q[1], group=group, refusable=True, memory=memory(by_name))
+                self.same_sizes(by_name, kept)
+                keep()
             for _label, g in questions:
                 said_what = f'check against "what can X see" ({rel}) of the group {g}'
                 if g not in kept:
@@ -1282,7 +1348,22 @@ class Stage:
         answers: dict = {}
         flips, refused, stopped, began, start = 0, None, None, time.perf_counter(), self.meter.now()
         ask = lambda probes: [e.check(*q) for q in probes]  # noqa: E731
-        slow = False
+        slow = was_cut = False
+        def record(what: str, runs: list, why: str | None, load: dict) -> dict:
+            mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731
+            cpu, server, ended = mean(1), mean(4), mean(6)
+            figures = latency([r[0] for r in runs])
+            if slow:
+                figures.update(p95_ms=None, p99_ms=None)
+            return dict(op=f"{what}: {plan['kind']}", kind=plan['kind'], wide=plan['wide'], target=plan['target'], slow=slow, **figures, which='each once',
+                        asked=len(plan['reps']), stopped=why, refused=bool(refused) and not was_cut, cut=was_cut, tuples=len(plan['reps'][0]['ops']),
+                        size_p50=percentile([r[3] for r in runs if r[3] is not None], 0.5), size_max=max((r[3] for r in runs if r[3] is not None), default=None),
+                        size_is='pairs of the closure that changed' if self.side is GraphSide else None,
+                        statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max((r[2] for r in runs), default=None),
+                        client_cpu_ms=None if cpu is None else round(cpu / 1e6, 4), server_cpu_ms=None if server is None else round(server * 1e3, 4),
+                        ended_cpu_ms=None if ended is None else round(ended * 1e3, 4),
+                        wal_bytes=mean(5), flips=flips, answers=answers, load=load['load'], others_cores=load['others_cores'], clean=load['clean'])
+
         for i, rep in enumerate(plan['reps']):
             if slow and i >= 1:     # with the memory stage's call it is run twice
                 stopped = f"after {i} of {len(plan['reps'])}: a call took over {self.a.slow_s:g} s, so it is timed once"
@@ -1305,12 +1386,19 @@ class Stage:
                 outer = time.monotonic()
                 c0, t0 = time.process_time_ns(), time.perf_counter_ns()
                 try:
-                    tokens = [e.write(op, raw) for op, raw in todo]
-                except Exception as exc:        # a refusal of the library is a result
+                    # An insert that takes over ``--call-cap`` is cut and rolled back, and the next kind goes on. Without this
+                    # only ``--stage-cap`` ended it, with every kind after it, and when it fell in the taking back the
+                    # tuple stayed in: the memory stage then wrote it again, for nothing, and published that.
+                    with limit(getattr(self.a, 'call_cap', None) if what == 'insert' else None):
+                        tokens = [e.write(op, raw) for op, raw in todo]
+                except (Exception, Cut) as exc:     # a refusal of the library is a result
                     if first:
-                        first_done = self.written(opening, t0, time.perf_counter_ns(), outer, f'refused: {type(exc).__name__}')
+                        first_done = self.written(opening, t0, time.perf_counter_ns(), outer, 'cut' if isinstance(exc, Cut) else f'refused: {type(exc).__name__}')
                     e.session.rollback()
-                    refused = f'{type(exc).__name__}: {str(exc)[:160]}'
+                    was_cut = isinstance(exc, Cut)
+                    if was_cut:
+                        e.reopen()
+                    refused = f'cut at {self.a.call_cap:g} s and rolled back' if was_cut else f'{type(exc).__name__}: {str(exc)[:160]}'
                     self.expect(what == 'insert', 'a write could not be taken back', kind=plan['kind'], error=refused)
                     break
                 t1, c1 = time.perf_counter_ns(), time.process_time_ns()
@@ -1326,6 +1414,9 @@ class Stage:
                 self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=what, missing=late)
                 token = tokens[-1]
                 states.append(ask(rep['probes']))
+                if what == 'insert':        # kept if the removal never ends (TK-363); the report uses it only then
+                    seen = {**answers, str(i): ''.join('01'[x] for s in states for x in s)}
+                    self.emit('so_far', **dict(record(what, did[what], 'its removal did not end', self.meter.since(start)), answers=seen))
             if refused:
                 # What went in before the refusal comes out again; the figures of this kind end here.
                 self.at(f"{plan['kind']} taking back")
@@ -1342,26 +1433,11 @@ class Stage:
         if first_done:
             self.emit('mem', **first_done, clean=spent['clean'])
         for what, runs in did.items():
-            mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731, B023
-            cpu, server, ended = mean(1), mean(4), mean(6)
-            figures = latency([r[0] for r in runs])
-            if slow:
-                figures.update(p95_ms=None, p99_ms=None)
-            self.emit('op', op=f"{what}: {plan['kind']}", wide=plan['wide'], target=plan['target'], slow=slow, **figures, which='each once',
-                      asked=len(plan['reps']), stopped=refused or stopped, refused=bool(refused), tuples=len(plan['reps'][0]['ops']),
-                      size_p50=percentile([r[3] for r in runs if r[3] is not None], 0.5), size_max=max((r[3] for r in runs if r[3] is not None), default=None),
-                      size_is='pairs of the closure that changed' if self.side is GraphSide else None,
-                      statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max((r[2] for r in runs), default=None),
-                      client_cpu_ms=None if cpu is None else round(cpu / 1e6, 4), server_cpu_ms=None if server is None else round(server * 1e3, 4),
-                      ended_cpu_ms=None if ended is None else round(ended * 1e3, 4),
-                      wal_bytes=mean(5), flips=flips, answers=answers, load=spent['load'], others_cores=spent['others_cores'], clean=spent['clean'])
+            self.emit('op', **record(what, runs, refused or stopped, spent))
         return token
 
     def stored(self, raw: tuple) -> bool:
-        cols = ('subject_predicate', 'subject_type', 'subject_name', 'relation', 'object_type', 'object_name')
-        with self.eng.connect() as c:
-            return c.execute(text('select count(*) from zanzibar_relation_tuple where store_id = :s and ' + ' and '.join(f'{x} = :{x}' for x in cols)),
-                             dict(zip(cols, raw, strict=True), s=STORE)).scalar_one() > 0
+        return stored_in(self.eng, raw)
 
     def missing(self, e: Engine, ops: list, tokens: list, before: int) -> list:
         """What another connection does not find of a write that has returned."""
@@ -1399,11 +1475,17 @@ class Stage:
         for action in LOOKUPS:
             if measured_form(self.side, action) in found.get('slow', []):
                 self.emit('not_checked', what=f'{action}: a copy of the memory stage answers as the reads did', why='it is slow, so no copy was made')
+        unfinished = unfinished_writes(Path(self.spec['out']), self.spec['key']['run'], plans)
         jobs = [(action, i) for action in READ_ACTIONS if action not in LOOKUPS or measured_form(self.side, action) not in found.get('slow', [])
                 for i in range(len(read_calls(action, self.questions(), found)))]
-        jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete')]
+        jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete') if plans[k]['kind'] not in unfinished]
         Path(self.spec['jobs']).write_text(json.dumps(jobs)) if 'jobs' in self.spec else None
         only = self.spec.get('only_job')       # this process loads for one call and makes it itself, without a fork
+        if only is None and not self.spec.get('from_job'):
+            for plan in plans:
+                if why_not := unfinished.get(plan['kind']):
+                    for half in ('insert', 'delete'):
+                        self.unmade(self.write_info(plan, half), f'not run again: the writes stage {why_not}')
         with Session(eng) as s:
             self.at('memory: opening')
             self.session = s
@@ -1418,7 +1500,7 @@ class Stage:
                     continue
                 if action not in READ_ACTIONS and not warmed:
                     self.at('memory: the first write, before the copies for the writes')
-                    self.warm(e, plans[0])
+                    self.warm(e, plans[i])        # a kind that the writes stage ended
                     warmed = True
                 Path(self.spec['job']).write_text(str(n))
                 s.rollback()
@@ -1434,10 +1516,13 @@ class Stage:
         """One write and its taking back, unmeasured: what a process does once, at its first write, is done."""
         ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
         try:
-            for op, raw in ops:
-                e.write(op, raw)
+            with limit(self.a.call_cap):
+                for op, raw in ops:
+                    e.write(op, raw)
         except Exception:
             e.session.rollback()
+        except Cut:
+            e.reopen()
         for op, raw in reversed(ops):
             if self.stored(raw) == (op == 'add'):
                 e.write('remove' if op == 'add' else 'add', raw)
@@ -1574,7 +1659,10 @@ class Stage:
                         'what can X see, group': (lambda: e.can_see(q[1], qs['groups']['type'], ids, of=('member', 'group'), relation=qs['groups']['relation']),
                                                   lambda got: (size_of(got), answer_of(got)[0])),
                         'what can X see, group, can_view': (lambda: e.can_see(q[1], self.obj, ids, of=('member', 'group')),
-                                                            lambda got: (size_of(got), answer_of(got)[0]))}[action]
+                                                            lambda got: (size_of(got), answer_of(got)[0])),
+                        'what can X see, names': (lambda: e.names(q[1], self.obj), lambda got: (len(got.keys), expand_answer(got)[0])),
+                        'what can X see, group, names': (lambda: e.names(q[1], qs['groups']['type'], of=('member', 'group'), relation=qs['groups']['relation']),
+                                                         lambda got: (len(got.keys), expand_answer(got)[0]))}[action]
         known = found.get(measured_form(self.side, action), {}).get(key)
         info = dict(op=action, call=f'{label}: {key}', first=False, compared=known is not None, answer=None if known is None or not action.startswith('check') else known[0])
         more, cap = {}, self.a.call_cap
@@ -1587,13 +1675,21 @@ class Stage:
             if known is not None:
                 self.expect(known == [size, said], 'the memory stage got another answer than the reads', op=action, question=key, reads=known[0], now=size)
 
+    @staticmethod
+    def write_info(plan: dict, half: str) -> dict:
+        return dict(op=f"{half}: {plan['kind']}", call=half, first=False, kind=plan['kind'], tuples=len(plan['reps'][0]['ops']), wide=plan['wide'])
+
+    def unmade(self, info: dict, why_not: str) -> None:
+        """The record of a write of the memory stage that was not measured."""
+        self.emit('mem', **info, why_not=why_not, cut=None, base_mb=None, peak_mb=None, extra_mb=None, ms=None, size=None, server=None)
+
     def memory_write(self, e: Engine, plan: dict, half: str, why: str | None, server) -> None:
         """The insert, or the delete, of the first repetition of one kind of write. The insert's copy leaves it in for
         the delete's, which leaves it out; a refused write is taken back."""
         ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
         back = [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)]
         todo = ops if half == 'insert' else back
-        info = dict(op=f"{half}: {plan['kind']}", call=half, first=False, kind=plan['kind'], tuples=len(ops), wide=plan['wide'])
+        info = self.write_info(plan, half)
 
         def apply(these: list) -> list:
             return [e.write(op, raw) for op, raw in these]
@@ -1605,17 +1701,26 @@ class Stage:
             self.expect(all(self.stored(raw) == (op == 'remove') for op, raw in ops), 'a refused write is not taken back', kind=plan['kind'])
         if half == 'delete' and not all(self.stored(raw) == (op == 'add') for op, raw in ops):
             try:
-                apply(ops)
-            except Exception as exc:
+                with limit(self.a.call_cap):
+                    apply(ops)
+            except (Exception, Cut) as exc:
+                if isinstance(exc, Cut):
+                    e.reopen()
                 e.session.rollback()
                 take_back()
-                self.emit('mem', **dict(info, call='nothing to delete'), why_not=f'the insert was refused: {type(exc).__name__}', cut=None,
-                          base_mb=None, peak_mb=None, extra_mb=None, ms=None, size=None, server=None)
+                said = f'was cut at {self.a.call_cap:g} s' if isinstance(exc, Cut) else f'was refused: {type(exc).__name__}'
+                self.unmade(dict(info, call='nothing to delete'), f'the insert {said}')
                 return
+        # A write whose tuple is already there (or already gone) changes nothing: its figure would be of nothing.
+        if any(self.stored(raw) == (op == 'add') for op, raw in todo):
+            self.unmade(info, f"nothing to write: the tuple is already {'there' if todo[0][0] == 'add' else 'gone'}, left by an earlier stage")
+            return
         before = e.store.watermark()
         e.session.rollback()
         whole, tokens, rec = self.peak(info, lambda: apply(todo), why, server, self.a.call_cap, refusable=True)
         if not whole:
+            if rec['cut'].startswith('cut'):
+                e.reopen()
             take_back()
             return
         self.emit('mem', **rec, size=None)
@@ -2240,10 +2345,25 @@ class Cell:
                 if slow and roles[0] != 'check':        # they would make more calls of the slow lookup
                     self.emit('throughput', what=what, clients=len(roles), not_run=f'a lookup takes over {a.slow_s:g} s, and one call of it is made')
                     continue
+                if 'write' in roles and (why := self.writer_idle()):
+                    self.emit('throughput', what=what, clients=len(roles), not_run=why)
+                    continue
                 ok &= self.window(what, roles)
             return ok
         finally:
             self.drop(list(self.kids))
+
+    def writer_idle(self) -> str | None:
+        """Why the writer is not to be run: its write never ended in the writes stage, or would change nothing."""
+        plans = json.loads(Path(self.spec['questions']).read_text())['writes']
+        if why := unfinished_writes(Path(self.spec['out']), self.key['run'], plans).get(plans[0]['kind']):
+            return f"the writer's write is not run again: the writes stage {why}"
+        eng = self.target.engine()
+        try:
+            there = [stored_in(eng, raw) == (op == 'add') for op, raw in plans[0]['reps'][0]['ops']]
+        finally:
+            eng.dispose()
+        return "nothing to write: the writer's tuple is already there (or gone), left by an earlier stage" if any(there) else None
 
     def drop(self, numbers: list) -> None:
         for i in numbers:
@@ -2491,6 +2611,10 @@ def host_facts(where: Path) -> dict:
 # The report
 # ---------------------------------------------------------------------------
 
+#: ``(path, line)`` of the broken lines that have been said: the file is read many times over.
+_SAID_BROKEN: set = set()
+
+
 def read_records(path: Path) -> list:
     """A line cut short (a kill or a full disk during the write) is left out: its run has no ``done`` or is asked again."""
     out: list = []
@@ -2498,7 +2622,9 @@ def read_records(path: Path) -> list:
         try:
             out.append(json.loads(x))
         except ValueError:
-            print(f'[a broken line of {path} is left out] {x[:80]}', file=sys.stderr)
+            if (str(path), x) not in _SAID_BROKEN:
+                _SAID_BROKEN.add((str(path), x))
+                print(f'[a broken line of {path} is left out] {x[:80]}', file=sys.stderr)
     return out
 
 
@@ -2536,7 +2662,7 @@ def compare(cells: dict) -> tuple[dict, list]:
     alike = {'what can X see, own ids': 'what can X see', 'who can see Y, own ids': 'who can see Y'}
     truth: dict = {}
     seen: dict = {}
-    against: dict = {}      # {(op, the reference's column): {(question, the other answer): the engines that gave it}}
+    against: dict = {}      # {(op, question, the other answer): {column: the reference's column it differs from}}
     for col in order:
         for r in cells[col]:
             if r['phase'] != 'op' or (unclassed(r['op']) in alike.values() and col[0] != 'set'):
@@ -2552,13 +2678,20 @@ def compare(cells: dict) -> tuple[dict, list]:
                     n[0] += 1
                     n[1] += was[1] != answer
                     if was[1] != answer:
-                        against.setdefault((op, was[0]), {}).setdefault((q, repr(answer)), set()).add(col[0])
+                        against.setdefault((op, q, repr(answer)), {})[col] = was[0]
+    # Two engines agreeing against the reference: any of the three may be the wrong one, so all are marked and none
+    # loses its figures. A column that also differs alone stays WRONG.
+    disputed: dict = {}             # {(op, column): the questions}
+    for (op, q, _), cols in against.items():
+        if len({c[0] for c in cols}) > 1:
+            for col in (*cols, *cols.values()):
+                disputed.setdefault((op, col), set()).add(q)
     for (op, col), (n, wrong) in seen.items():
-        if wrong:
+        alone = sum(col in cols and q not in disputed.get((op, col), ()) for (o, q, _), cols in against.items() if o == op)
+        if wrong and alone:
             bad.setdefault(col, {})[op] = f'WRONG: {wrong} of {n} answers differ'
-    for (op, col), given in against.items():
-        if n := sum(len(engines) > 1 for engines in given.values()):    # the reference may be the wrong one
-            bad.setdefault(col, {}).setdefault(op, f'DISPUTED: the two other engines agree on {n} other answers')
+    for (op, col), questions in disputed.items():
+        bad.setdefault(col, {}).setdefault(op, f'DISPUTED: two engines agree against the third on {len(questions)} answers')
     for op in truth:
         each = [f"{LABEL[c[0]]} {c[1]} {seen[op, c][0]}" for c in order if (op, c) in seen and seen[op, c][0]]
         lines.append(f"{op}: {len(truth[op])} answers; compared with the first column that has them: {', '.join(each) or 'nobody else has any'}")
@@ -2576,6 +2709,13 @@ def not_built(recs: list) -> bool:
 
 def once_text(where: str) -> str:
     return f'not run: the graph index on its present storage is recorded once as not built ({where})'
+
+
+def shown(why: str | None, figure: str) -> str:
+    """A table cell: a wrong answer has no figure; a disputed one keeps it, and is marked."""
+    if why is None:
+        return figure
+    return f'DISPUTED: {figure}' if why.startswith('DISPUTED') else why
 
 
 def one_table(cells: dict, once: dict | None = None) -> list:
@@ -2648,11 +2788,12 @@ def one_table(cells: dict, once: dict | None = None) -> list:
         for r in of('op'):
             name = r['op']
             key = base_op(name)
-            if key in bad.get(col, {}):
-                put(name, col, bad[col][key])
+            why = bad.get(col, {}).get(key)
+            if why and not why.startswith('DISPUTED'):
+                put(name, col, why)
                 continue
             if not r['count']:
-                put(name, col, refusal_text(r) if r.get('refusals') else f"no figure: {r['stopped']}")
+                put(name, col, shown(why, refusal_text(r) if r.get('refusals') else f"no figure: {r['stopped']}"))
                 continue
             size = '' if r.get('size_p50') is None or name.startswith('check') else f"; {'pairs' if r.get('size_is') else 'size'} {num(r['size_p50'])} (max {num(r['size_max'])})"
             if r.get('naming_p50_ms'):
@@ -2660,19 +2801,19 @@ def one_table(cells: dict, once: dict | None = None) -> list:
             if empty_group(r):
                 size += f'; {EMPTY}'
             many = f"; {r['tuples']} tuple{'s' * (r['tuples'] > 1)} a time" if r.get('tuples') else ''
-            put(name, col, mark(r, f"{times(r)}{many}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
+            put(name, col, shown(why, mark(r, f"{times(r)}{many}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
                                 + ended(r.get('ended_cpu_ms'), r['client_cpu_ms'] + (r['server_cpu_ms'] or 0)) + size
                                 + (f"; WAL {num(r['wal_bytes'] / 1024)} KB" if r.get('wal_bytes') is not None else '')
                                 + (f"; stopped {r['stopped']}" if r['stopped'] else '')
                                 + (f"; repeats stopped {r['repeats_stopped']}" if r.get('repeats_stopped') else '')
-                                + (f"; {refusal_text(r)}" if r.get('refusals') else '')))
+                                + (f"; {refusal_text(r)}" if r.get('refusals') else ''))))
         calls: dict = {}
         for r in of('mem'):
             calls.setdefault((bool(r.get('alone')), r['op']), []).append(r)
         for (alone, name), got in calls.items():
             key = name.replace('delete: ', 'insert: ')
             row = f"memory of one call{', loaded alone' * alone}: {name}"
-            put(row, col, bad[col][key] if key in bad.get(col, {}) else '; '.join(memory_text(r) for r in sorted(got, key=lambda r: -(r['extra_mb'] or 0))))
+            put(row, col, shown(bad.get(col, {}).get(key), '; '.join(memory_text(r) for r in sorted(got, key=lambda r: -(r['extra_mb'] or 0)))))
         for r in of('memory'):
             put('one process after the reads: memory settled / peak MB', col, f"{num(r['rss_settled_mb'])} / {num(r['rss_peak_mb'])}"
                 + (f"; its server processes {num(r['server_mb'])}" if r['server_mb'] else ''))
@@ -2857,12 +2998,14 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
     rows: list = [(f'check ({word})', f'check, {word}', lambda e, op, yes=yes: (*timed(e, op), held(e, 'check', yes)))
                   for word, yes in (('allowed', 1), ('refused', 0))]
     asked = {r['op'] for recs in cells.values() for r in recs if r['phase'] == 'op'}
-    for op, what in (('what can X see', 'a person'), ('who can see Y', 'a page or task')):
+    for op, what in (('what can X see', 'a person, bitmap: lookup_bitmap'), ('what can X see, names', 'a person, names: lookup'),
+                     ('who can see Y', 'a page or task')):
         sizes = [c for c in CLASSES if {f'{op}, {c}', f'{op}, own ids, {c}'} & asked]
         rows += [(f'{op}, {c} answer ({what})', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=c))) for c in sizes] \
             or [(f'{op} ({what})', op, lambda e, x: (*timed(e, x), held(e, x)))]
-    for op, label in (('check, group', 'check, a group'), ('what can X see, group', 'what can X see, a group')):
-        rows += [(f'{label}, {c} group', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=None if op.startswith('check') else c)))
+    for op, label, call in (('check, group', 'check, a group', ''), ('what can X see, group', 'what can X see, a group', ', bitmap: lookup_bitmap'),
+                            ('what can X see, group, names', 'what can X see, a group', ', names: lookup')):
+        rows += [(f'{label}, {c} group{call}', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=None if op.startswith('check') else c)))
                  for c in CLASSES if f'{op}, {c}' in asked]
     if (op := 'what can X see, group, can_view') in asked:
         rows.append(('what can X see, a group, can_view (always empty on this site)', op, lambda e, x: (*timed(e, x), held(e, x))))
@@ -2889,7 +3032,7 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
             elif e not in mine:
                 got += [once_text(once[db]) if e == 'graph' and db in (once or {}) else 'not run'] * 3
             elif wrong:
-                got += [wrong] * 3
+                got += [shown(wrong, x) for x in cell(e, op)] if wrong.startswith('DISPUTED') else [wrong] * 3
             else:
                 got += cell(e, op)
         out.append('| ' + ' | '.join(x.replace('|', '/') for x in got) + ' |')
@@ -2912,7 +3055,10 @@ SAMPLE_LEGEND = ('**What is asked** (TK-363). Lookups are sampled by the size th
                  'on a relation groups do have answers on (Jira `ticket level_member`, team `project role_developers`, Confluence `page view_listed`), and once '
                  'on `can_view`, which is empty for every group here. A `group` row marked ALL ANSWERS EMPTY measures the cost of finding nothing. An engine that refuses one is '
                  'recorded as refusing it, and the refusal is not compared. A lookup over `--slow-s` is made once for its class, `n=` says how many '
-                 'calls a figure is of. The answers of the set and roaring engines are held against the graph index\'s where it has them: those two '
+                 'calls a figure is of. "What can X see" is timed by two public calls. `bitmap`: `lookup_bitmap` (`Store`, `BitmapStore`, `SetEngine`). '
+                 '`names`: `Store.lookup` / `BitmapStore.lookup` with `object_type` and `relation`, then `result_keys` and `excluded_keys`; '
+                 '`SetEngine.lookup` takes no filter, so it looks up and names everything and the benchmark keeps the one type and relation. '
+                 'The throughput lookups are the bitmap call. The answers of the set and roaring engines are held against the graph index\'s where it has them: those two '
                  'share one evaluator, so their agreeing alone is no independent witness. The set engine\'s first lookup after opening builds its view '
                  'by object; it is a row of its own and no other lookup pays it. The team site\'s checks also have answers fixed by construction.')
 MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client process held just before, and how far above that its peak went (VmHWM, '
@@ -2962,7 +3108,7 @@ def report_and_verdict(path: Path) -> tuple[str, bool]:
     for r in read_records(path):
         runs.setdefault(r['run'], []).append(r)
     tables: dict = {}
-    for recs in runs.values():
+    for recs in map(with_kept_inserts, runs.values()):
         k = recs[0]
         tables.setdefault((SITES.index(k['site']), k['profile'], k['scale'], k['share'] or 0, k['users'], k['seed']), {})[k['engine'], k['db']] = recs
     lines: list = []

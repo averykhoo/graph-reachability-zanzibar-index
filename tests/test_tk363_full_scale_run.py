@@ -372,11 +372,12 @@ def test_a_database_that_is_being_made_is_already_named_for_removal():
 def test_a_group_question_has_a_limit_of_its_own(cell):
     """``--group-cap`` cuts the questions whose subject is a group and no others.
 
-    SABOTAGE, seen red: the option is not used: ``assert set() == {'check, group', 'what can X see, group'}``."""
+    SABOTAGES, seen red: the option is not used: ``assert set() == {'check, group', 'what can X see, group', ...}``; a group
+    is not asked by name: ``assert {'check, grou...X see, group'} == {'check, grou...group, names'}``."""
     rc, recs = cell('set', '--no-throughput', '--group-cap', '0.000001')
     ops = [r for r in recs if r['phase'] == 'op']
     cut = {r['op'].rsplit(', ', 1)[0] for r in ops if 'was cut at' in str(r.get('stopped'))}
-    assert cut == {'check, group', 'what can X see, group'}, (rc, cut)
+    assert cut == {'check, group', 'what can X see, group', 'what can X see, group, names'}, (rc, cut)
     assert rc == 0 and not [r for r in recs if r['phase'] == 'assertion_failed']
 
 
@@ -587,11 +588,33 @@ def _op(engine: str, op: str, answer) -> dict:
     return dict(phase='op', op=op, answers={'u1': answer}, engine=engine)
 
 
-def test_a_wrong_graph_index_does_not_pass_unmarked_beside_two_engines_called_wrong():
-    """SABOTAGE, seen red: no DISPUTED mark: ``assert ({'bitmap', 'set'} == {'bitmap', 'graph', 'set'}``."""
-    cells = {(e, 'sqlite'): [_op(e, 'what can X see' + (', own ids' if e != 'set' else '') + ', heavy', a)] for e, a in (('graph', ['x', 1]), ('set', ['y', 2]), ('bitmap', ['y', 2]))}
+def _rec(engine: str, answer) -> dict:
+    """A whole record of one timed read, as ``Stage.ask`` writes it."""
+    op = 'what can X see, heavy' if engine == 'set' else 'what can X see, own ids, heavy'
+    return dict(engine=engine, db='sqlite', phase='op', at='x', op=op, answers={'u1': answer}, count=1, which='repeat', clean=True, stopped=None, statements_p50=1,
+                p50_ms=4321.0, p95_ms=None, p99_ms=None, max_ms=4321.0, mean_ms=4321.0, client_cpu_ms=1.0, server_cpu_ms=None, size_p50=2, size_max=2)
+
+
+def test_a_wrong_graph_index_does_not_pass_unmarked_beside_two_engines_called_wrong(tmp_path):
+    """Two engines agree against the reference: all three are DISPUTED and keep their figures; a column that also differs
+    alone stays WRONG.
+
+    SABOTAGES, seen red: no DISPUTED: ``assert ({'bitmap', 'set'} == {'bitmap', 'graph', 'set'}``; the summary replaces the
+    figures: ``assert 0 == 3``; the detail table does: ``assert 'DISPUTED: 4,321' in '| | set engine, SQLite |...``; a column
+    that differs alone is DISPUTED too: ``assert (False)``, on ``startswith('WRONG')``."""
+    said = (('graph', ['x', 1]), ('set', ['y', 2]), ('bitmap', ['y', 2]))
+    cells = {(e, 'sqlite'): [_rec(e, a)] for e, a in said}
     bad, _ = fs.compare(cells)
-    assert {c[0] for c in bad} == {'graph', 'set', 'bitmap'} and bad['graph', 'sqlite']['what can X see'].startswith('DISPUTED')
+    assert {c[0] for c in bad} == {'graph', 'set', 'bitmap'} and all(x['what can X see'].startswith('DISPUTED') for x in bad.values()), bad
+    table = '\n'.join(fs.summary_table(cells, 'sqlite'))
+    line = next(x for x in table.splitlines() if x.startswith('| what can X see, heavy'))
+    assert line.count('DISPUTED: 4,321') == 3, line
+    assert 'DISPUTED: 4,321' in '\n'.join(fs.one_table(cells))
+    alone = dict(cells)                             # the set engine differs from both on another question
+    alone['set', 'sqlite'] = [dict(_rec('set', ['y', 2]), answers={'u1': ['y', 2], 'u2': ['q', 1]})]
+    alone['graph', 'sqlite'] = [dict(_rec('graph', ['x', 1]), answers={'u1': ['x', 1], 'u2': ['z', 1]})]
+    bad, _ = fs.compare(alone)
+    assert bad['set', 'sqlite']['what can X see'].startswith('WRONG') and bad['bitmap', 'sqlite']['what can X see'].startswith('DISPUTED'), bad
 
 
 def test_the_place_of_a_stage_is_not_written_before_every_check():
@@ -751,10 +774,15 @@ def _group_stage(tmp_path, sees, may):
     def can_see(name, obj, ids=None, of=('...', 'user'), relation='can_view'):
         asked.append((name, obj, of, relation))
         return Answer({fs.OWN + i for i in sees(obj, relation)})
+
+    def names(name, obj, of=('...', 'user'), relation='can_view'):
+        got = _Got()
+        got.keys = frozenset((obj, f'x{i}', relation) for i in sees(obj, relation))
+        return got
     stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
     groups = dict(type='project', relation='role_developers', count=4, checks=[('heavy', ('member', 'group', 'g1', 'role_developers', 'project', 'P0'))],
                   lookups=[('heavy', 'g1')], can_view='g1')
-    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
+    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see, names=names), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
     return asked, {r['where'] for r in recs if r['phase'] == 'assertion_failed'}, recs
 
 
@@ -768,7 +796,8 @@ def test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check(tmp_
     may = lambda *q: q[3] == 'role_developers' and q[5] == 'P1'                      # noqa: E731
     asked, wrong, recs = _group_stage(tmp_path, sees, may)
     assert sorted(set(asked)) == [('g1', 'project', ('member', 'group'), 'role_developers'), ('g1', 'ticket', ('member', 'group'), 'can_view')] and not wrong, (asked, wrong)
-    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, can_view'}
+    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy',
+                                                            'what can X see, group, can_view'}
     _, wrong, _ = _group_stage(tmp_path, sees, lambda *q: False)
     assert wrong == {'check and "what can X see" of a group disagree'}
     _, wrong, _ = _group_stage(tmp_path, lambda obj, relation: {1}, lambda *q: q[5].endswith('1'))
@@ -789,3 +818,176 @@ def test_the_report_flags_an_empty_group_row_and_says_the_naming(tmp_path):
         assert len(empty) == 2 and all('group' in k for k in empty), (empty, rows)
     assert 'names 4.5 ms' in summary and "of it 4.5 ms the benchmark's naming" in detail
     assert 'can_view (always empty on this site)' in summary
+
+
+# -- a write that is cut, or whose tuple is already there ----------------------------- #
+
+def _writes_stage(recs: list, write, stored=lambda raw: False, call_cap=0.2, **more):
+    """A ``Stage`` for ``write`` over a stand-in engine; ``(stage, engine, plan, what was rolled back or reopened, failed checks)``."""
+    said: list = []
+    did: list = []
+    e = types.SimpleNamespace(check=lambda *q: False, write=write, pairs=lambda *a: None, reopen=lambda: did.append('reopen'),
+                              session=types.SimpleNamespace(rollback=lambda: did.append('rollback'), in_transaction=lambda: False),
+                              store=types.SimpleNamespace(watermark=lambda: 0))
+    meter = types.SimpleNamespace(now=lambda: None, wal=lambda: None, snapshot=lambda: None, share=lambda *a: None,
+                                  since=lambda _: dict(server_cpu_s=None, clean=True, load=0, others_cores=0))
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(slow_s=100.0, op_box=100.0, call_cap=call_cap), side=fs.SetSide, meter=meter, stmts=types.SimpleNamespace(n=0),
+                                  at=lambda what: None, first_write=False, unmeasurable=None, missing=lambda *a: [], stored=stored,
+                                  emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)), expect=lambda ok, what, **_: ok or said.append(what), **more)
+    for name in ('unmade', 'memory_write'):
+        setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
+    stage.write_info = fs.Stage.write_info
+    plan = dict(kind='wide', wide=True, target='x', reps=[dict(ops=[('add', ('r',))], probes=[('q',)])])
+    return stage, e, plan, did, said
+
+
+def test_an_insert_over_the_call_cap_is_cut_and_is_no_refusal():
+    """``--call-cap`` bounds an insert of the writes stage: it is cut, the engine opened again, and the record says cut.
+
+    SABOTAGES, seen red: no limit round the insert: ``assert ((20205.376550824 - 20195.373458494) < 3)``; the engine is not
+    opened again: ``... and 'reopen' in ['rollback'])``; a cut counted as a refusal: ``... and True is False)``."""
+    recs: list = []
+    stage, e, plan, did, said = _writes_stage(recs, lambda op, raw: time.sleep(5))
+    t0 = time.monotonic()
+    fs.Stage.write(stage, e, plan, 0)
+    assert time.monotonic() - t0 < 3 and 'reopen' in did and not said
+    insert = next(r for r in recs if r['phase'] == 'op' and r['op'] == 'insert: wide')
+    assert insert['stopped'] == 'cut at 0.2 s and rolled back' and insert['refused'] is False and insert['cut'] is True
+
+
+def test_an_insert_timed_before_a_removal_that_never_ended_is_in_the_report(tmp_path):
+    """The insert's figures are written before the removal starts, and the report uses them when nothing else came.
+
+    SABOTAGES, seen red: nothing written before the removal: ``StopIteration``; the report does not use it:
+    ``assert 'its removal did not end' in 'How to read it. ...``."""
+    recs: list = []
+
+    def write(op, raw):
+        if op == 'remove':
+            raise KeyboardInterrupt            # as a kill: nothing of the stage runs after it
+        return 1
+    stage, e, plan, _, _ = _writes_stage(recs, write, call_cap=None)
+    with pytest.raises(KeyboardInterrupt):
+        fs.Stage.write(stage, e, plan, 0)
+    kept = next(r for r in recs if r['phase'] == 'so_far')
+    assert kept['op'] == 'insert: wide' and kept['count'] == 1 and kept['p50_ms'] is not None and not any(r['phase'] == 'op' for r in recs)
+    page = _written(tmp_path / 'r', *(dict(r, engine='set', db='sqlite') for r in recs))
+    assert 'its removal did not end' in page
+    whole = dict(kept, phase='op', stopped=None)            # the removal ended: the whole record stands alone
+    assert fs.with_kept_inserts([kept, whole]) == [kept, whole]
+
+
+def test_the_memory_stage_does_not_run_a_write_that_the_writes_stage_cut_or_was_stopped_in(tmp_path):
+    """Neither its insert nor its removal, and the record says why; the other kinds run, and the warm-up is one of them.
+
+    SABOTAGES, seen red: every kind kept in the jobs: ``assert (['insert: cut...delete: fine'] == ['insert: fin...delete: fine']``;
+    a kind the stage was killed in is not looked for: ``assert (['insert: kil...delete: fine'] == ...``; warmed with the
+    first plan: ``... and ['cut kind'] == ['fine']``."""
+    plans = [dict(kind=k, wide=False, reps=[dict(ops=[('add', (k,))])]) for k in ('cut kind', 'killed kind', 'fine')]
+    out = tmp_path / 'o.jsonl'
+    for rec in (dict(phase='op', op='insert: cut kind', kind='cut kind', cut=True, stopped='cut at 1 s and rolled back'),
+                dict(phase='stopped', stage='writes', why='time (limit 3 s)', where='killed kind delete 0')):
+        fs.emit(dict(out=str(out), key=dict(run='r')), **rec)
+    ran: list = []
+    warmed: list = []
+    recs: list = []
+    conn = types.SimpleNamespace(dispose=lambda: None)
+    stage = types.SimpleNamespace(
+        spec=dict(out=str(out), key=dict(run='r'), job=str(tmp_path / 'job')), side=fs.GraphSide, connect=lambda: conn, questions=lambda: dict(checks=[], lookups=[], reverses=[], writes=plans),
+        answered=dict, opened=lambda s: None, at=lambda what: None, meter=types.SimpleNamespace(close=lambda: None), warm=lambda e, plan: warmed.append(plan['kind']),
+        forked=lambda work, name: ran.append(name), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)), write_info=fs.Stage.write_info)
+    stage.unmade = types.MethodType(fs.Stage.unmade, stage)
+    fs.Stage.memory(stage)
+    assert [x.removeprefix('memory, ') for x in ran] == ['insert: fine', 'delete: fine'] and warmed == ['fine']
+    why = {r['op']: r['why_not'] for r in recs if r['phase'] == 'mem'}
+    assert set(why) == {f'{h}: {k} kind' for k in ('cut', 'killed') for h in ('insert', 'delete')}
+    assert 'cut at 1 s' in why['delete: cut kind'] and 'time (limit 3 s) at "killed kind delete 0"' in why['insert: killed kind']
+
+
+@pytest.mark.parametrize('half, there', [('insert', True), ('delete', False)])
+def test_a_write_that_would_change_nothing_is_not_measured(half, there):
+    """The tuple is already there before the insert, or already gone before the removal: no figure, and the reason.
+
+    SABOTAGE, seen red: measured whatever is stored: ``Failed: measured``."""
+    recs: list = []
+
+    def write(op, raw):                 # the redo of the insert before a removal: it returns and leaves nothing
+        return 1
+    stage, e, plan, _, _ = _writes_stage(recs, write, stored=lambda raw: there, peak=lambda *a, **k: pytest.fail('measured'))
+    stage.memory_write(e, plan, half, None, None)
+    said = recs[-1]
+    assert said['phase'] == 'mem' and said['ms'] is None and said['why_not'].startswith(f"nothing to write: the tuple is already {'there' if there else 'gone'}"), said
+
+
+def test_the_redo_of_the_insert_in_the_memory_stage_obeys_the_call_cap():
+    """SABOTAGE, seen red: no limit round it: ``assert ((20266.342209142 - 20261.342049694) < 3)``."""
+    recs: list = []
+    stage, e, plan, did, said = _writes_stage(recs, lambda op, raw: time.sleep(5), peak=lambda *a, **k: pytest.fail('measured'))
+    t0 = time.monotonic()
+    stage.memory_write(e, plan, 'delete', None, None)
+    assert time.monotonic() - t0 < 3 and 'reopen' in did and not said
+    assert recs[-1]['why_not'] == 'the insert was cut at 0.2 s', recs
+
+
+@pytest.mark.parametrize('case, why', [('cut', "the writer's write is not run again"), ('there', 'nothing to write'), ('clean', None)])
+def test_the_writer_of_the_throughput_runs_only_a_write_that_can_be_made(case, why, tmp_path, monkeypatch):
+    """SABOTAGES, seen red: no look at the writes stage: ``AssertionError: None`` / ``assert None`` in ``cut``; no look at
+    the store: the same in ``there``."""
+    plans = [dict(kind='k', reps=[dict(ops=[('add', ['r'])])])]
+    (tmp_path / 'q').write_text(json.dumps(dict(writes=plans)))
+    out = tmp_path / 'o.jsonl'
+    if case == 'cut':
+        fs.emit(dict(out=str(out), key=dict(run='r')), 'op', op='insert: k', kind='k', cut=True, stopped='cut at 1 s and rolled back')
+    monkeypatch.setattr(fs, 'stored_in', lambda eng, raw: case == 'there')
+    cell_ = types.SimpleNamespace(spec=dict(questions=str(tmp_path / 'q'), out=str(out)), key=dict(run='r'),
+                                  target=types.SimpleNamespace(engine=lambda: types.SimpleNamespace(dispose=lambda: None)))
+    got = fs.Cell.writer_idle(cell_)
+    assert got is None if why is None else got and got.startswith(why), got
+
+
+def test_a_torn_line_is_said_once(tmp_path, capsys):
+    """SABOTAGE, seen red: said at every reading: ``assert 3 == 1``."""
+    out = tmp_path / 'o.jsonl'
+    out.write_text('{"phase": "start", "run": "1"}\n{"phase": "op", "ru')
+    for _ in range(3):
+        assert len(fs.read_records(out)) == 1
+    assert capsys.readouterr().err.count('a broken line') == 1
+
+
+# -- "what can X see" by name --------------------------------------------------------- #
+
+def test_each_side_asks_what_can_x_see_by_name_with_the_public_call():
+    """``Store.lookup`` / ``BitmapStore.lookup`` with both filters, then ``result_keys`` and ``excluded_keys``; the set
+    engine's ``lookup`` has no filter, so the one type and relation are kept from it.
+
+    SABOTAGES, seen red: the filters not passed: ``assert (('...', 'use...), None, None) == (('...', 'use...'doc', 'view')``;
+    the set engine's answer not filtered: ``assert (frozenset({('...', 'member')}) == {('doc', 'd', 'view')}``."""
+    asked: list = []
+    res = types.SimpleNamespace(markers={('doc', 'view', 'any')})
+
+    def lookup(*q, object_type=None, relation=None):
+        asked.append((q, object_type, relation))
+        return res
+    store = types.SimpleNamespace(lookup=lookup, result_keys=lambda r: {('doc', 'd', 'view')}, excluded_keys=lambda r: {('doc', 'e', 'view')})
+    for side in (fs.GraphSide, fs.BitmapSide):
+        e = side.__new__(side)
+        e.store, e.session = store, types.SimpleNamespace(rollback=lambda: None)
+        got = e.names('u1', 'doc', relation='view')
+        assert asked.pop() == (('...', 'user', 'u1'), 'doc', 'view')
+        assert got.keys == {('doc', 'd', 'view')} and got.excluded_keys == {('doc', 'e', 'view')}
+    engine = types.SimpleNamespace(lookup=lambda *q: types.SimpleNamespace(markers={('doc', 'view'), ('group', 'member')}),
+                                   result_keys=lambda r: {('doc', 'd', 'view'), ('group', 'g', 'member')}, excluded_keys=lambda r: {('doc', 'e', 'view'), ('x', 'y', 'z')})
+    e = fs.SetSide.__new__(fs.SetSide)
+    e.store = types.SimpleNamespace(engine=engine)
+    got = e.names('u1', 'doc', relation='view')
+    assert got.keys == {('doc', 'd', 'view')} and got.excluded_keys == {('doc', 'e', 'view')} and got.markers == {('doc', 'view')}
+
+
+@pytest.mark.parametrize('covers_all, n, differs', [(False, 2, False), (False, 3, True), (True, 3, False)])
+def test_the_answer_by_name_is_as_long_as_the_bitmap(covers_all, n, differs):
+    """SABOTAGE, seen red: nothing compared: ``assert [] == ['the call by...ffer in size']``."""
+    said: list = []
+    got = types.SimpleNamespace(covers_all=covers_all, bitmap=lambda: {1, 2}, excluded_bitmap=set)
+    stage = types.SimpleNamespace(sizes={'what can X see, names': {'u1': n}}, expect=lambda ok, what, **_: ok or said.append(what))
+    fs.Stage.same_sizes(stage, 'what can X see, names', {'u1': got})
+    assert said == (['the call by name and the bitmap call differ in size'] if differs else [])
