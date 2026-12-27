@@ -10,6 +10,11 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Changed
 
+- `build_index` and `rebuild_index` end by taking statistics of the tables they filled
+  (`ANALYZE`), and the index on the residue references now covers the subject too. Without both,
+  SQLite could read every reference of the store to answer "who can see this object". A database
+  made before keeps the narrower index and is helped by a rebuild; a new database is helped with
+  no rebuild.
 - The set engine's first write after opening no longer builds its cycle-check graph from the whole
   store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
   own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.

@@ -201,7 +201,9 @@ class ResidueRef(SQLModel, table=True):
         # Object-keyed maintenance (`Overlay._send_records` rewrites one residue's rows)
         # filters `(store_id, object_node_id)`, which the unique constraint's prefix
         # cannot serve -- same shape as `ix_zanzibar_edge_store_object` above.
-        Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id'),
+        # Covering, so SQLite takes it with no statistics too (TK-378).
+        Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id',
+              'subject_node_id'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
