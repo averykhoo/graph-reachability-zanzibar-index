@@ -5,7 +5,7 @@ title: 'Compressed graph index: cut over, the old pair table goes'
 brief: Row G9 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
 state: open
-deps: [TK-369, TK-370, TK-371, TK-382, TK-356, TK-384, TK-388]
+deps: [TK-369, TK-370, TK-371, TK-382, TK-356, TK-384, TK-388, TK-390]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
@@ -31,3 +31,4 @@ whole gate with the PostgreSQL job, and `fuzz.yml` on the branch. The breaks of 
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Owner, 2026-12-26: new table names, the old tables stay untouched, so that one can roll back and compare old and new on the same tuples (full words on TK-334). For this row: every index table whose content is rebuilt gets a new name at the cut-over (node, edge, residue, residue_ref, index_entity, index_generation, delta_outbox, index_cursor: check each). Acceptance adds: a released 0.1.x and the new code open the SAME database, both follow the log, and answer the same grid before and after writes made through either; then the new tables are dropped and the old version still works.
+- 2026-12-26a (claude-code/cloud): Plan: docs/tk372-cut-over-plan-2026-12-27.md (steps S1 to S11). Feasible. RUN with published 0.1.3: renaming every index table is not enough, since each version keeps its own cursor and a sync read assumes its index is at the log head: a revoke through one version is still allowed by the other. TK-390 (S2) closes the new side. Lead calls, PROVISIONAL: TK-384 is built after S10, against one form; the names take a _v2 suffix; node ids held by an application across versions are documented as changed; S2 is first a second statement, measured, then a branch of the check statement if that is worth it. For the owner: the procedure for going back to an old release, the guard in 0.1.4, and whether comparing old and new may stop the writers. S1 waits for TK-356 and TK-382 to merge.
