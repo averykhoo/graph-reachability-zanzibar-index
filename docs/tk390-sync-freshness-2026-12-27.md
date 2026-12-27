@@ -52,10 +52,24 @@ The same store object, blocks of 50 reads alternating with the question stubbed 
 | filtered `lookup` | 1441 to 1605 us | 4619 to 4965 us |
 
 The statement alone, called 2000 times on PostgreSQL: 154 to 171 us (`select 1` on the same connection: 60 us).
-The load makes the table's differences larger and noisy; treat them as an upper bound of roughly +10% to +35%.
+A second run at load 5, after the TK-356 merge: SQLite +104, +109 and +123 us (304, 998 and 809 us without);
+PostgreSQL +242, +300 and +266 us (1117, 1581 and 4003 us without). So on a loaded machine the question costs about
+0.1 ms a read on SQLite and 0.25 ms on PostgreSQL: +7% to +34% on these small reads.
 
 **Folding it into a statement `check` already makes: not done.** The first statement of a check is the node
 lookup in `graphindex/`, behind the overlay seam, in files TK-380 is changing. It is not a small change.
+
+## What changed for callers, and in existing tests (RUN)
+
+A default (`sync=True`) reader beside a `sync=False` writer used to serve the index as it was. It now falls back
+or refuses, and a read-only process of this shape that needs lookups must open with `sync=False`. Four tests
+expected the old answers and were changed, none of them a golden or oracle result:
+
+- `tests/test_connectedstore_concurrency.py`, two readers now opened `sync=False` (they pin the async contract).
+- `tests/test_tk123_pypi_page.py::test_sync_is_per_instance_and_a_reopen_does_not_apply_the_backlog`, and the same
+  claim in `userdocs/how-to/async-tokens.md`: now the fresh answer and `LookupNotFresh`.
+- `tests/test_tk347_interrupted_write.py`: the reopened store takes the live store's `sync`, and `STATEMENTS`
+  rises by one on each database.
 
 ## Not covered
 
