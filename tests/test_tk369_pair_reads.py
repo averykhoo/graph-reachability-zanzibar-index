@@ -20,7 +20,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, event, text
 from sqlmodel import Session, SQLModel, select
 
 from tests.dbengine import another_engine, shared_engine
@@ -38,11 +38,11 @@ from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import Edge, IndexStore, Node
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_set_form
+from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, parse_schema_ast
 from zanzibar.schema.errors import AdmissionRejected
-from zanzibar.store import (IndexStalled, Store, TupleSource, build_index, open_set_engine,
+from zanzibar.store import (Store, TupleSource, build_index, open_set_engine,
                             rebuild_index)
 from zanzibar.store import build as store_build
 

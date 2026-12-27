@@ -37,6 +37,10 @@ code, MEASURED = run by the building agent (commands below), REASONED otherwise.
 | conformance extractor, audits reading `pairstore.iter_pairs` | read | see nothing. G8 |
 | `Edge.derived` | stored | not stored; I5 has nothing to check |
 
+A rows store sends the same statements as before: a 250-write history in three store settings
+gives the same 15,571 statements with and without this change (MEASURED,
+`docs/evidence/tk370-pair-writes-2026-12-26/rows_statements.py`).
+
 Raw index writes (`WildcardIndex` without `Store`) have the same limit on both forms: after an
 error that is not a refusal, roll back.
 
@@ -54,6 +58,9 @@ On the 21 million node store (`jira.sets`), before the fix:
 Both are fixed for SET stores only (`know` asks by id and checks the store in Python; `find`
 asks by whole keys). ROWS stores send the same statements as before and so keep both plans:
 open for the coordinator.
+
+TK-369's later fix also makes the delta verifier (`full` / `fixpoint` paranoia) refuse a marked
+store that has no pair it can compare.
 
 ## Full size (MEASURED 2026-12-27, shared 4 cores, so not the idle-machine numbers of TK-334)
 

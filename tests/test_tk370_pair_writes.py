@@ -11,7 +11,31 @@ sent in many pieces and crosses borders. Runs on SQLite, and on PostgreSQL with
 
 Row: TK-370. Timings and notes: docs/tk370-pair-writes-2026-12-26.md.
 
-Sabotage: SABOTAGE_TABLE
+Sabotage (each applied alone to a copy of the tree, run 2026-12-27 against this module with
+``-k``; ``PairSets``/overlay lines in ``src/zanzibar/graphindex``; the line shown is what it
+printed, shortened only at ``...``):
+
+* one table not sent (``reach_where`` bits never set): ``AssertionError: ('missing', {(4, 'doc',
+  'viewer', 3), ...`` in ``test_one_history_on_both_forms[50000-True-residue]``
+* the store lock removed (the mark read with a plain SELECT), on PostgreSQL: ``AssertionError:
+  ['written']`` / ``where False = is_alive()`` in ``test_a_second_writer_waits_and_both...``
+* a dead node kept in its family (``nodes_died`` sends nothing): ``('unlisted', set(), 'dead or
+  wrong', {(44, 'doc', 'can_edit')})``; 4 failed
+* a new node not listed (``nodes_born`` sends nothing): ``('unlisted', {(4, 'group', 'member'),
+  ...``
+* a stored pair sent whole, not as the change: ``AssertionError: pairs``
+* ``held_directly`` never counts what is stored: ``('sets', 'held_directly', 50000)``; 4 failed
+* the count of direct pairs kept over a ``send``: ``assert True is (0 > 0)`` in
+  ``test_held_directly_after...[True]``
+* too many pairs answered as read: ``assert True is False ... read_out((8,), at_most=(10 - 1))``
+* ``send`` not torn while it writes, on sets: ``assert 2 == 1  where 2 = len([1, 1])`` (the
+  write sent again after half a send); 3 failed, ``[...-between edges]``
+* a node's two writes not one torn change: ``Failed: DID NOT RAISE InterruptedWrite``; 6 failed
+* the I14 fallback to the sets swallows the violation: ``DID NOT RAISE InvariantViolation``
+* a store with nodes may start in the set form: ``DID NOT RAISE InvariantViolation``
+* ``find`` asking predicates x names on sets: ``assert not ['SELECT zanzibar_node.id, ...``
+* ``know`` asking by store and id on sets: ``assert not ['SELECT zanzibar_node.id,
+  zanzibar_node.predicate, ...``
 """
 from __future__ import annotations
 
@@ -21,12 +45,11 @@ import random
 import sys
 import threading
 import warnings
-from collections import Counter, defaultdict
-from contextlib import closing
+from collections import Counter
 
 import pytest
 from sqlalchemy import event, select
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session
 
 from tests import test_tk366_pair_path as tk366
 from tests.dbengine import another_engine, requires_rdbms, shared_engine
@@ -824,9 +847,9 @@ def test_cut_anywhere_then_commit(engine, monkeypatch, write, how, savepoint):
             s.connection()
             sp = s.begin_nested() if savepoint != 'none' else None
             if how == 'statement':
-                cut = _by_statement(engine, lambda: _advance(store), at) is not None
+                cut = _by_statement(engine, functools.partial(_advance, store), at) is not None
             else:
-                cut = _by_line(lambda: _advance(store), at, FILES)
+                cut = _by_line(functools.partial(_advance, store), at, FILES)
             if not cut:
                 after = state(s, 'sets')
                 s.rollback()

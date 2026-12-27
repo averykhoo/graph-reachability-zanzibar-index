@@ -750,10 +750,10 @@ class Overlay:
                 # A set store asks by whole keys only: with statistics SQLite finds the
                 # product of predicates and names, below, by a prefix of the unique index.
                 found = []
-                for k in range(0, len(miss), size):
+                for at in range(0, len(miss), size):
                     found += self._select_nodes(tuple_(
                         _node.c.predicate, _node.c.type, _node.c.name,
-                        _node.c.wildcard).in_(miss[k:k + size]))
+                        _node.c.wildcard).in_(miss[at:at + size]))
             else:                                            # predicates x names of each type
                 found = []
                 blocks: dict[tuple[str, str], tuple[set[str], set[str]]] = {}

@@ -82,3 +82,15 @@ if os.environ.get('ZANZIBAR_FORCE_SETS_PLAIN') != '1':
         _check(session, store_id, schema_info, nodes, edges, by_id, versions)
 
     invariants._check_derived_invariants = _check_derived
+
+    class _NoRefusal:
+        """``pairform`` for the delta verifier, without its refusal of a set store that has
+        no pair to compare: here the readers above show it every pair there is."""
+
+        def rows_guard(self, store_id, *columns):
+            return pairform.rows_guard('\0no store', *columns)
+
+        def __getattr__(self, name):
+            return getattr(pairform, name)
+
+    invariants.pairform = _NoRefusal()
