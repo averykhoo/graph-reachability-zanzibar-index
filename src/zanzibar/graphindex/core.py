@@ -646,26 +646,6 @@ def analyze_table(session: Session, table: str) -> None:
         session.connection().exec_driver_sql(f'ANALYZE {table}')
 
 
-#: Rows of an index SQLite reads for the statistics of ``count_table``: the cost bound of it.
-ANALYSIS_LIMIT = 1000
-
-
-def count_table(session: Session, table: str) -> None:
-    """``analyze_table`` on both databases: SQLite keeps no statistics of its own, and there
-    they are approximate (``ANALYSIS_LIMIT``), inside the open transaction (TK-378)."""
-    if not is_sqlite(session):
-        analyze_table(session, table)
-        return
-    conn = session.connection()
-    before = conn.exec_driver_sql('PRAGMA analysis_limit').scalar()     # None: SQLite before 3.32
-    conn.exec_driver_sql(f'PRAGMA analysis_limit={ANALYSIS_LIMIT}')
-    try:
-        conn.exec_driver_sql(f'ANALYZE {table}')
-    finally:
-        if before is not None:
-            conn.exec_driver_sql(f'PRAGMA analysis_limit={int(before)}')
-
-
 #: Rows per statement of a bulk load.
 BULK_ROWS = 20_000
 

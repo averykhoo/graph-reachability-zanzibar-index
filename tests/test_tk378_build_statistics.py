@@ -1,14 +1,17 @@
-"""A build leaves statistics for the tables it filled, and "who can see Y" finds the refs of
-one object by the object, with statistics or without. On SQLite, and on PostgreSQL with
-``ZANZIBAR_TEST_DSN``.
+"""On PostgreSQL a build leaves statistics for the tables it filled. On SQLite it leaves none:
+nothing renews them there, and those of a store built small make a check read the whole pair
+table once the store has grown. "Who can see Y" finds the refs of one object by the object
+without them.
 
-Row: TK-378. Without them SQLite walks every ref of the store: a second on a full Jira.
+Row: TK-378.
 
-Sabotage (RUN 2026-12-26, each alone, both RED):
+Sabotage (RUN 2026-12-26, each alone, all RED):
 - the build counts nothing: ``AssertionError: {'zanzibar_edge', 'zanzibar_node',
   'zanzibar_residue', 'zanzibar_residue_ref', ...}`` not counted (SQLite and PostgreSQL);
 - the index without ``subject_node_id``: the plan of "as created" without statistics does not
-  search by ``object_node_id``.
+  search by ``object_node_id``;
+- ``ANALYZE`` on SQLite too: ``AssertionError: ['SCAN zanzibar_edge', ...]`` in
+  ``test_a_store_built_small_still_checks_by_the_index``.
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.core import is_sqlite
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import build as store_build
-from zanzibar.store import build_index, rebuild_index
+from zanzibar.store import Store, build_index, rebuild_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
@@ -82,29 +85,59 @@ def _counted(session) -> set[str]:
 
 
 def _forget(session):
-    """Take the statistics away, as a database that was never counted has none."""
-    if is_sqlite(session):
-        session.execute(text('delete from sqlite_stat1'))
-    else:
-        session.execute(text('delete from pg_statistic where starelid in (select oid from '
-                             "pg_class where relname like 'zanzibar%')"))
+    """Take the server's statistics away, as a database that was never counted has none."""
+    session.execute(text('delete from pg_statistic where starelid in (select oid from '
+                         "pg_class where relname like 'zanzibar%')"))
     session.commit()
 
 
 @pytest.mark.parametrize('sets', [False, True])
 def test_a_build_and_a_rebuild_leave_statistics(engine, monkeypatch, sets):
-    want = FILLED | PAIRS[sets]
+    filled = FILLED | PAIRS[sets]
     with Session(engine) as s:
+        want = set() if is_sqlite(s) else filled
         _build(s, monkeypatch, sets=sets)
-        assert want <= _counted(s), want - _counted(s)
+        assert _counted(s) & filled == want
         for bulk in (True, False) if not sets else (True,):
-            _forget(s)
-            assert not _counted(s) & want
+            if want:
+                _forget(s)
+                assert not _counted(s) & want
             _build(s, monkeypatch, sets=sets, bulk=bulk)
-            assert want <= _counted(s), (bulk, want - _counted(s))
+            assert _counted(s) & filled == want, bulk
         assert {t for t in FILLED if s.execute(text(f'select count(*) from {t}')).scalar_one()
                 } == FILLED                                    # the list is of filled tables
-    assert want <= set(SQLModel.metadata.tables)
+    assert filled <= set(SQLModel.metadata.tables)
+
+
+def test_a_store_built_small_still_checks_by_the_index(tmp_path):
+    """A build of a few tuples, then growth by writes: SQLite must not take the pair table for
+    a tiny one."""
+    engine = shared_engine(tmp_path, 'small.db')
+    if engine.dialect.name != 'sqlite':
+        engine.dispose()
+        return                          # the server sizes a table by its pages, not by the count
+    with Session(engine) as s:
+        _seed_source(s, 'src', SCHEMA, frozenset(), FACTS[:1])
+        build_index(s, 'src')
+    engine.dispose()                    # a new connection reads whatever statistics are there
+    seen: list = []
+
+    def heard(conn, cursor, statement, parameters, *_):
+        if 'zanzibar_edge' in statement:
+            seen.append((statement, parameters))
+
+    with Session(engine) as s:
+        store = Store(s, 'src')
+        store.add_tuple('user:u1', 'viewer', 'doc:d0')
+        event.listen(engine, 'before_cursor_execute', heard)
+        assert store.check('user:u1', 'viewer', 'doc:d0')
+        event.remove(engine, 'before_cursor_execute', heard)
+        assert seen
+        for statement, parameters in seen:
+            plan = [row[-1] for row in s.connection().exec_driver_sql(
+                'explain query plan ' + statement, parameters)]
+            assert not [step for step in plan if step.startswith('SCAN zanzibar_edge')], plan
+    engine.dispose()
 
 
 def _plan_of_the_refs(session, *, sets: bool) -> str:
@@ -134,8 +167,8 @@ BY_OBJECT = 'ix_zanzibar_residue_ref_store_object (store_id=? AND object_node_id
 @pytest.mark.parametrize('sets', [False, True])
 @pytest.mark.parametrize('index', ['as created', 'as before TK-378'])
 def test_the_refs_of_one_object_are_read_by_the_object(tmp_path, monkeypatch, sets, index):
-    """A new database has a covering index, which SQLite takes with no statistics. A database
-    made before has a narrower one, which it takes only with them: a rebuild counts."""
+    """The covering index of a new database is taken with no statistics. The narrower one of a
+    database made before is not: the control."""
     engine = shared_engine(tmp_path, 'plan.db')
     if engine.dialect.name != 'sqlite':
         engine.dispose()
@@ -147,15 +180,8 @@ def test_the_refs_of_one_object_are_read_by_the_object(tmp_path, monkeypatch, se
                            'zanzibar_residue_ref (store_id, object_node_id)'))
             s.commit()
         _build(s, monkeypatch, sets=sets)
-    engine.dispose()                                # a new connection reads the statistics
-    with Session(engine) as s:
-        assert BY_OBJECT in _plan_of_the_refs(s, sets=sets)
-        _forget(s)
-    engine.dispose()
+    engine.dispose()                                # a new connection: no plan is left over
     with Session(engine) as s:
         plan = _plan_of_the_refs(s, sets=sets)
-        if index == 'as created':
-            assert BY_OBJECT in plan, plan
-        else:
-            assert BY_OBJECT not in plan, 'the control: without statistics SQLite walks them all'
+        assert (BY_OBJECT in plan) is (index == 'as created'), plan
     engine.dispose()

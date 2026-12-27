@@ -30,7 +30,7 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
 from zanzibar.graphindex import Edge, Node, WildcardIndex, pairform
 from zanzibar.graphindex.bulk_build import bulk_build
-from zanzibar.graphindex.core import count_table
+from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import IndexEntity, ResidueRef, Residue
@@ -348,12 +348,13 @@ _FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, Ind
 
 
 def _count_tables(session: Session) -> None:
-    """Statistics for what a build filled (TK-378): without them "who can see Y" walks every
-    ``ResidueRef`` of the store. Called last: on PostgreSQL it holds its locks to the commit."""
+    """Statistics for what a build filled, on PostgreSQL only (TK-378). Called last: it holds
+    its locks to the commit. NOT on SQLite: nothing there renews them, so those of a store
+    built small would make every check read all of ``zanzibar_edge`` once it has grown."""
     absent = set(missing_tables(session))
     for table in _FILLED:
         if table not in absent:
-            count_table(session, table)
+            analyze_table(session, table)
 
 
 def _materialise(session: Session, source_store_id: str, index_store_id: str,
