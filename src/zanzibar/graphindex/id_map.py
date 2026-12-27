@@ -24,13 +24,17 @@ Someone who drives ``WildcardIndex`` without a ``Store`` calls ``open_id_map`` o
 from __future__ import annotations
 
 import secrets
+from array import array
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, String, delete, func, insert, literal, select
+from pyroaring import BitMap
+from sqlalchemy import CursorResult, String, bindparam, delete, func, insert, literal, select, text
+from sqlmodel import Session
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.bitmap_lookup import IdMapTable
 
+from . import pairreads
 from .core import ReachabilityIndex, analyze_table, is_read_only
 from .models import IndexEntity, IndexGeneration, Node
 
@@ -96,3 +100,54 @@ def _new_generation(idx: ReachabilityIndex) -> None:
     # Random, not counted: after a restored backup a count could name another numbering.
     idx.session.execute(insert(_GENERATION).values(
         store_id=idx.store_id, generation=secrets.randbits(63)))
+
+
+def numbers_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
+               ) -> tuple[int | None, array[int], list[str], int]:
+    """``(generation, ordinals, names without one, ids gone)`` of the concrete
+    ``(type_, predicate)`` node ids ``ids``, by one join that names only what has no ordinal.
+
+    Each statement reads a node, its ordinal and the generation at one moment, and a node keeps
+    its name for life and its id is never reused, so ids read by an earlier statement are
+    numbered truly or counted as gone (TK-381). ``generation`` is None when nothing was
+    read, or when two statements saw two generations."""
+    if not ids:
+        return None, array('I'), [], 0
+    columns = ('select g.generation, n.id, e.ordinal, '
+               'case when e.ordinal is null then n.name end from zanzibar_node as n '
+               f'cross join {_GENERATION.name} as g left join {_ENTITY.name} as e on '
+               'e.store_id = :store and e.type = :t and e.name = n.name '
+               'where g.store_id = :store and ')
+    values = dict(store=store_id, t=type_, p=predicate)
+    ordinals = array('I')
+    nameless: list[str] = []
+    generations: set[int] = set()
+    found = 0
+
+    def take(generation: int, ordinal: int | None, name: str | None) -> None:
+        nonlocal found
+        found += 1
+        generations.add(generation)
+        if ordinal is None:
+            nameless.append(cast(str, name))
+        else:
+            ordinals.append(ordinal)
+
+    # Row by row: an answer may be most of a large relation.
+    if pairreads.is_dense(session, store_id, ids, type_, predicate):
+        for generation, id_, ordinal, name in session.execute(text(
+                columns + "n.store_id = :store and n.predicate = :p and n.type = :t and "
+                "n.wildcard = ''"), values):
+            if id_ in ids:
+                take(generation, ordinal, name)
+    else:
+        # ``|| ''`` keeps SQLite on the primary key: the ids lead, the store is only checked.
+        query = text(columns + "n.id in :ids and n.store_id || '' = :store"
+                     ).bindparams(bindparam('ids', expanding=True))
+        wanted = list(ids)
+        for at in range(0, len(wanted), pairreads.IDS_PER_STATEMENT):
+            for generation, _, ordinal, name in session.execute(query, dict(
+                    values, ids=wanted[at:at + pairreads.IDS_PER_STATEMENT])):
+                take(generation, ordinal, name)
+    gone = len(ids) - found
+    return (generations.pop() if len(generations) == 1 else None), ordinals, nameless, gone

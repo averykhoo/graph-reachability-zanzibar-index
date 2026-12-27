@@ -4,12 +4,14 @@ id: TK-381
 title: 'Graph index: what can X see reads only what can grant'
 brief: 'Part 1 of TK-379: no table change; three statements'
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-27
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Graph index: "what can X see" reads only what can grant, and names nothing for a bitmap.
@@ -28,3 +30,8 @@ answers equal to the old ones and to the oracle in full, both forms, both databa
 
 ## Read first
 - docs/tk379-see-all-2026-12-27.md
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): closed: Unfiltered what-can-X-see on full Jira 86 s to 5 s and 5.5 GB to 0.3 GB; answers unchanged
+  residual risk: none

@@ -236,3 +236,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** create_all changes no existing table; TK-372 brings new tables
 - **control:** reduce: CHANGELOG names it
 - **from:** TK-378, session 2026-12-26a
+
+## RISK-34: Removing a node with very many pairs reads all its direct neighbours at once, about 2.2 KB of memory a pair, in both forms
+
+- **affects:** operators who delete such a user
+- **why not eliminated:** the largest user of full-size Jira has 5.6 million pairs
+- **control:** individual: TK-383
+- **from:** TK-370, session 2026-12-26a
