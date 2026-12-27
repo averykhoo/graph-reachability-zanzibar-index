@@ -321,7 +321,7 @@ _MOVED = (
     'test_reg17_closure_fanout_cap', 'test_reg_tk69_entity_crossing',
     'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
     'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk366_pair_path',
-    'test_tk79_outbox_replica',
+    'test_tk368_pair_facts', 'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
 )
 
@@ -359,6 +359,7 @@ _ALLOWED = {
     ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (2, _CENSUS),
     ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
         (1, _CENSUS),
+    ('test_tk368_pair_facts', '<module>'): (1, 'the table the test writes the row form to'),
 }
 
 
