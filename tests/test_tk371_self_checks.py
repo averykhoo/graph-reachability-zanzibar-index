@@ -23,7 +23,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session
 
-from formal.conformance.extractor import extract_sql_state, projection_ledger
+from formal.conformance.extractor import _classify_edges, extract_sql_state, projection_ledger
 from tests import test_tk370_pair_writes as tk370
 from tests.dbengine import shared_engine
 from tests.test_tk370_pair_writes import CHAINS, DSL, OWC, _key, _nodes, _small, _user
@@ -198,6 +198,57 @@ def test_a_history_under_the_whole_store_checks(engine, level, sync, seed):
     assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}
 
 
+def test_a_direct_edge_counted_twice_is_healthy(engine):
+    """Two direct edges over one pair give two paths to everybody behind it."""
+    with Session(engine) as s:
+        stores = _world(s)
+        for name, store in stores.items():
+            for _ in range(2):
+                store.widx.idx.add_edge('member', 'group', 'a', 'viewer', 'doc', '9')
+            s.commit()
+            check_invariants(s, name, store.widx.schema_info)
+        a, b = _pairs_by_name(s, 'rows'), _pairs_by_name(s, 'sets')
+        assert a == b
+        o = ('viewer', 'doc', '9', '')
+        assert b[('member', 'group', 'a', ''), o] == (2, 2)
+        assert b[('...', 'user', 'u0', ''), o] == (0, 2)
+
+
+def test_the_extractor_still_compares_the_flag_of_a_rows_store():
+    """``None`` (the set form) is not compared; ``False`` on a derived relation is."""
+    key = (('user', 'u', '...', ''), ('doc', '1', 'can_view', ''))
+    tainted = frozenset({('doc', 'can_view')})
+    for flag in (True, None):
+        got = _classify_edges({'edge_counts': {key: 1}, 'derived_flag': {key: flag}}, tainted)
+        assert got == {'derived': {key}, 'untainted': set()}
+    with pytest.raises(AssertionError, match='P3 edge classification disagreement'):
+        _classify_edges({'edge_counts': {key: 1}, 'derived_flag': {key: False}}, tainted)
+
+
+def test_the_post_commit_check_reads_one_state(engine, monkeypatch):
+    """It takes several statements and no store lock: on PostgreSQL a writer that commits between
+    two of them must not make it report a healthy store."""
+    from zanzibar.graphindex import invariants
+    real, asked = invariants.check_invariants, []
+    server = engine.dialect.name != 'sqlite'
+    with Session(engine) as s:
+        stores = _world(s, paranoia='full')
+
+        def check(session, store_id, *args, **kwargs):
+            if session is not s:                                    # the post-commit pass
+                asked.append(session.connection().get_isolation_level())
+                before = len(_nodes(session, store_id))
+                if server:
+                    with Session(engine) as other:
+                        _store(other, store_id).add_tuple('user:late', 'member', 'group:b')
+                assert len(_nodes(session, store_id)) == before
+            return real(session, store_id, *args, **kwargs)
+
+        monkeypatch.setattr(invariants, 'check_invariants', check)
+        stores['sets'].add_tuple('user:new', 'member', 'group:a')
+        assert asked and (not server or set(asked) == {'REPEATABLE READ'})
+
+
 def test_the_audit_holds_direct_pairs_only(engine, monkeypatch):
     """``check_invariants`` keeps the direct pairs of a set store, not its closure; a snapshot
     keeps every pair.
@@ -285,6 +336,29 @@ def _lost_on_both_sides(p):
     p.out_bits(s, o, there=False)
 
 
+def _last_pair(p, *, direct: bool):
+    """A pair whose object leads nowhere: no other count depends on its own."""
+    counts = {(q.subject_id, q.object_id): q.direct_edge_count
+              for q in pairstore.iter_pairs(p.s, p.store_id)}
+    leads_on = {s for (s, _), d in counts.items() if d}
+    return min(k for k, d in counts.items() if bool(d) == direct and k[1] not in leads_on)
+
+
+def _last_pair_lost(p):
+    s, o = _last_pair(p, direct=False)
+    p.drop_in(s, o)
+    p.out_bits(s, o, there=False)
+
+
+def _last_pair_one_path_more(p):
+    p.set_in(*_last_pair(p, direct=False), lambda row, x: row.put(x, 0, row.get(x)[1] + 1))
+
+
+def _last_direct_pair_one_path_more(p):
+    p.set_in(*_last_pair(p, direct=True),
+             lambda row, x: row.put(x, row.get(x)[0], row.get(x)[1] + 1))
+
+
 def _every_pair_lost(p):
     ids = list(p.ids.values())
     p.run(delete(IN).where(IN.c.object_id.in_(ids)))
@@ -295,6 +369,22 @@ def _every_pair_lost(p):
 def _rows_of_a_dead_id(p):
     body = pairsets.encode_bits(1, p.layout)
     p.run(insert(OUT).values(subject_id=10_000_000, chunk=0, body=body))
+
+
+def _in_row_of_a_dead_id(p):
+    row = pairsets.InRow()
+    row.put(1, 1, 1)
+    p.run(insert(IN).values(object_id=10_000_000, chunk=0, body=pairsets.encode_in(row)))
+
+
+def _where_row_of_a_dead_id(p):
+    p.run(insert(WHERE).values(subject_id=10_000_000, type='doc', predicate='banned', block=0,
+                               chunks=1))
+
+
+def _where_bit_past_the_block(p):
+    p.run(insert(WHERE).values(subject_id=p.id(*U0), type='doc', predicate='banned',
+                               block=999, chunks=1 << p.layout.where_chunks))
 
 
 def _dead_id_in_out(p):
@@ -347,6 +437,16 @@ def _in_another_family(p):
     p.family(p.id(*U0), 'group', 'member', there=True)
 
 
+def _in_a_family_of_its_type(p):
+    p.family(p.id(*U0), 'user', '...', there=False)
+    p.family(p.id(*U0), 'user', 'member', there=True)
+
+
+def _in_a_family_of_its_predicate(p):
+    p.family(p.id(*U0), 'user', '...', there=False)
+    p.family(p.id(*U0), 'group', '...', there=True)
+
+
 def _dead_in_family(p):
     p.family(10_000_000, 'user', '...', there=True)
 
@@ -385,8 +485,17 @@ FAULTS = {
     'direct count': (_wrong_direct_count, 'I13|path count of'),
     'direct over paths': (_direct_over_paths, 'direct count 4 with path count 2'),
     'lost on both sides': (_lost_on_both_sides, r'path count of .* is \d+, the direct edges'),
+    'last pair lost': (_last_pair_lost, r'path count of .* is 0, the direct edges'),
+    'last pair, a path more': (_last_pair_one_path_more, r'path count of .* is \d+, the direct'),
+    'last direct pair, a path more': (_last_direct_pair_one_path_more,
+                                      r'path count of .* is \d+, the direct edges'),
     'every pair lost': (_every_pair_lost, r'no pair is stored, though \d+ nodes'),
     'rows of a dead id': (_rows_of_a_dead_id, 'keeps rows for dead node ids'),
+    'reach_in row of a dead id': (_in_row_of_a_dead_id, 'reach_in keeps rows for dead node ids'),
+    'reach_where row of a dead id': (_where_row_of_a_dead_id,
+                                     'reach_where keeps rows for dead node ids'),
+    'reach_where bit past the block': (_where_bit_past_the_block,
+                                       'an empty or damaged reach_where row'),
     'dead id in reach_out': (_dead_id_in_out, 'reach_out of .* names the dead or foreign'),
     'dead id in reach_in': (_dead_id_in_in, 'reach_in of .* names the dead or foreign'),
     "another store's id": (_foreign_id, 'reach_in of .* names the dead or foreign'),
@@ -398,6 +507,8 @@ FAULTS = {
     'node in no family': (_not_in_its_family, 'is in no reach_family row'),
     'node born twice': (_born_twice, 'is born twice'),
     'node in another family': (_in_another_family, 'not its own'),
+    'family of the same type': (_in_a_family_of_its_type, 'not its own'),
+    'family of the same predicate': (_in_a_family_of_its_predicate, 'not its own'),
     'dead id in a family': (_dead_in_family, 'lists the dead or foreign node id'),
     'wildcard in a family': (_wildcard_in_family, 'lists the wildcard node'),
     'reach_where bit missing': (_where_bit_missing, r'reach_where of .* missing chunks \[\d'),

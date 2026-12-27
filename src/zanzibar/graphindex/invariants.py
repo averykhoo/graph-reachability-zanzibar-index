@@ -101,7 +101,7 @@ from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
 
-from sqlalchemy import event, tuple_
+from sqlalchemy import Engine, event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
@@ -1139,6 +1139,7 @@ class ParanoiaGuard:
         if not paranoia_at_least(self.level, PARANOIA_FULL):
             return
         with Session(sess.get_bind()) as fresh:
+            _read_one_state(fresh)
             try:
                 with _violations_tagged(self.store_id, 'post-commit'):
                     check_invariants(fresh, self.store_id, self.schema_info,
@@ -1225,6 +1226,16 @@ def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node], *,
                     guard.i14_entities.add((n.type, n.name))
                 elif made:
                     guard.i14_types.add(n.type)
+
+
+def _read_one_state(session: Session) -> None:
+    """Make the session's next transaction read one state of the database (PostgreSQL). The
+    post-commit check holds no store lock and takes several statements: a writer that commits
+    between two of them would have a healthy store reported. A session on a ``Connection``
+    keeps that connection's level."""
+    from .core import is_sqlite                  # here: ``core.py`` imports this module
+    if isinstance(session.get_bind(), Engine) and not is_sqlite(session):
+        session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
 
 
 class _violations_tagged:
