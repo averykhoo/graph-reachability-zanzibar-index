@@ -90,8 +90,10 @@ jobs:
 
       - name: Install elan (the toolchain itself comes from formal/lean/lean-toolchain)
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
+          # Retried, and not piped: a pipe hid a 503 here on 2026-12-27 until `lake` was missing.
+          curl -sSfL --retry 6 --retry-all-errors -o "$RUNNER_TEMP/elan-init.sh" \
+            https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       # The project's own build products only. Mathlib's come prebuilt from its cache
