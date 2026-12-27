@@ -101,11 +101,11 @@ from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
 
-from sqlalchemy import event, tuple_
+from sqlalchemy import Engine, event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
-from . import pairform, pairstore
+from . import pairstore
 from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node, ResidueRef, Residue
 from .outbox import outbox_watermark, rows_since_snapshot
 
@@ -226,9 +226,13 @@ def resolve_paranoia_level(explicit: 'bool | int | str | None' = None, *,
     return normalize_paranoia_level(default)
 
 
-def _load(session: Session, store_id: str) -> tuple[list[Node], list[pairstore.StoredPair]]:
+def _load(session: Session, store_id: str, *,
+          every_pair: bool = True) -> tuple[list[Node], list[pairstore.StoredPair]]:
+    """The nodes and pairs of the store. ``every_pair=False``: of a set store only the direct
+    pairs are kept (its audit checks the others as they pass, ``pairaudit.py``)."""
     nodes = list(session.exec(select(Node).where(Node.store_id == store_id)).all())
-    return nodes, list(pairstore.iter_pairs(session, store_id))
+    return nodes, [p for p in pairstore.iter_pairs(session, store_id)
+                   if every_pair or p.derived is not None or p.direct_edge_count]
 
 
 def _fail(msg: str) -> NoReturn:
@@ -260,12 +264,17 @@ def check_invariants(session: Session, store_id: str,
     only the schema-independent ones run. ``residue_versions`` (a mutable dict the caller keeps across checks) enables
     I7 version monotonicity.
 
+    A store whose pairs are compressed sets is held to the same invariants and, on the way,
+    to the rules of that form (``pairaudit.py``: both directions, path counts recounted from
+    the direct edges, families, ``reach_where``, dead ids, empty rows). It stores no
+    ``derived`` flag, so I5 has nothing to check there.
+
     Not here, by design: I9 is the processor's fixpoint audit (``audit_fixpoint``) and
     I11/I12 are cross-store snapshot comparisons the test harness makes.
     """
     # Provenance (moved out of the docstring, TK123 item 14): zero-trust review 2026-07-26,
     # P5.
-    nodes, edges = _load(session, store_id)
+    nodes, edges = _load(session, store_id, every_pair=False)
     by_id = {n.id: n for n in nodes}
 
     # Node encoding: (name=='*') iff wildcard!='' ; wildcard is one of the enum values.
@@ -550,6 +559,8 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
         if o is None:
             continue
         on_derived = (o.type, o.predicate) in derived_families and o.wildcard == ''
+        if e.derived is None:           # the set form keeps no flag: nothing to disagree with
+            continue
         if e.direct_edge_count > 0 and on_derived:
             if not e.derived:
                 _fail(f'I5: direct edge into derived family lacks the derived flag: {e}')
@@ -561,7 +572,11 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
         select(Residue).where(Residue.store_id == store_id)).all()
     derived_edge_subjects: dict[int, set[int]] = {}
     for e in edges:
-        if e.direct_edge_count > 0 and e.derived:
+        flagged = e.derived
+        if flagged is None:             # set form: the processor's edges are those into a
+            o = by_id.get(e.object_id)  # derived relation
+            flagged = o is not None and o.wildcard == '' and (o.type, o.predicate) in derived_families
+        if e.direct_edge_count > 0 and flagged:
             derived_edge_subjects.setdefault(e.object_id, set()).add(e.subject_id)
 
     _check_residue_rows(rows, by_id.get,
@@ -882,13 +897,12 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
 
     adj: dict[int, list[int]] = {}
     closure: dict[tuple[int, int], int] = {}
+    asked = None if verify_all else {*final, *touched}   # keep only what is looked up
     for e in pairstore.iter_pairs(session, store_id):
         if e.direct_edge_count > 0:
             adj.setdefault(e.subject_id, []).append(e.object_id)
-        closure[(e.subject_id, e.object_id)] = e.indirect_edge_count
-    # A store in the set form has no edge rows: there is nothing here to compare (row G8).
-    if not closure and session.execute(pairform.rows_guard(store_id, pairform.minus_one())).first():
-        _fail(f'delta-scoped: store {store_id!r} keeps its pairs as sets, which are not audited')
+        if asked is None or (e.subject_id, e.object_id) in asked:
+            closure[(e.subject_id, e.object_id)] = e.indirect_edge_count
 
     def bfs_reaches(src: int, dst: int) -> bool:
         seen = {src}
@@ -1125,6 +1139,7 @@ class ParanoiaGuard:
         if not paranoia_at_least(self.level, PARANOIA_FULL):
             return
         with Session(sess.get_bind()) as fresh:
+            _read_one_state(fresh)
             try:
                 with _violations_tagged(self.store_id, 'post-commit'):
                     check_invariants(fresh, self.store_id, self.schema_info,
@@ -1211,6 +1226,16 @@ def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node], *,
                     guard.i14_entities.add((n.type, n.name))
                 elif made:
                     guard.i14_types.add(n.type)
+
+
+def _read_one_state(session: Session) -> None:
+    """Make the session's next transaction read one state of the database (PostgreSQL). The
+    post-commit check holds no store lock and takes several statements: a writer that commits
+    between two of them would have a healthy store reported. A session on a ``Connection``
+    keeps that connection's level."""
+    from .core import is_sqlite                  # here: ``core.py`` imports this module
+    if isinstance(session.get_bind(), Engine) and not is_sqlite(session):
+        session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
 
 
 class _violations_tagged:

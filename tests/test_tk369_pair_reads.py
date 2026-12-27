@@ -20,7 +20,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, delete, event, text
 from sqlmodel import Session, SQLModel, select
 
 from tests.dbengine import another_engine, shared_engine
@@ -36,7 +36,7 @@ from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import pairreads, pairsets
 from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
-from zanzibar.graphindex.models import Edge, IndexStore, Node
+from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -634,11 +634,16 @@ def test_a_dense_answer_is_named_without_a_transaction(engine, monkeypatch):
         assert any(q.startswith('select id, name from zanzibar_node') for q in seen), seen
 
 
-def test_an_audit_of_the_outbox_refuses_the_set_form(engine):
+def test_an_audit_of_the_outbox_reads_the_set_form(engine):
+    """It passes on both forms, and never passes on a set store it could not read: with every
+    pair gone it refuses (until TK-371 it refused every set store)."""
     with Session(engine) as s:
         docs(s)
         verify_outbox_deltas(s, 'rows', 0, verify_all=True)
-        with pytest.raises(InvariantViolation, match='not audited'):
+        verify_outbox_deltas(s, 'sets', 0, verify_all=True)
+        mine = select(Node.id).where(Node.store_id == 'sets')
+        s.execute(delete(ReachIn).where(ReachIn.object_id.in_(mine)))
+        with pytest.raises(InvariantViolation, match='no pair is stored'):
             verify_outbox_deltas(s, 'sets', 0, verify_all=True)
 
 

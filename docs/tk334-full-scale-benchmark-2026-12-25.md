@@ -1,6 +1,9 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Changed 2026-12-27 (`TK-363`):** section 2's commands are now the runner; the team site, lookups sampled by answer size and group
+> subjects are in the cells (`docs/tk363-benchmark-runner-2026-12-27.md`). The hours under section 2 are those of before. Confluence
+> no longer builds one tuple at a time (`TK-28`), and its "not run" notes that say so are out of date.
 > **Changed 2026-12-26, after `TK-358`:** the set engine's "what can X see" is evaluated set by set, so it is no longer treated as slow above f=0.1 (at 0.2: 34 ms to
 > 2.2 s, was 16 to 38 s; RUN, `docs/tk358-set-lookup-2026-12-26.md`). The person-by-person check against `check` now runs at every size and however slow the lookup: it
 > judges the timed answers, on 50 objects drawn from all and 50 from those allowed. It matters more now: the set and roaring engines share one evaluator, so their
@@ -67,26 +70,21 @@ What the engines do not have in common, so read these before comparing:
 
 One cell at a time, on a machine with nothing else on it. A lock file refuses a second cell on the same machine; two containers on one machine it cannot see.
 
-**The plan: 12 SQLite cells** (owner, 2026-12-26; PostgreSQL's correctness is shown by its own tests, not here).
+**The plan: 12 SQLite cells** (owner, 2026-12-26; PostgreSQL's correctness is shown by its own tests, not here): set,
+roaring and graph index on open Jira, the team-shaped Jira tenant, and Confluence with 50% and 5% of pages restricted. The
+list is in `benchmarks/full_scale_run.py::final_cells`; how it decides what is busy and what has room, and what it measures
+of each question, is in `docs/tk363-benchmark-runner-2026-12-27.md` (`TK-363`), which replaces the shell loop that stood here.
 
 ```bash
-export PYTHONPATH=$PWD:$PWD/src OUT=tk334_full_final.jsonl
-# --seed-cache: each site is generated and loaded once per database and copied for each cell. The tool overwrites and drops only what its own run made.
-# Run the same list again after a restart: finished cells are skipped, what was left behind is printed.
-cell() { python -m benchmarks.atlassian_scale_bench --mode full --out $OUT --dbdir /big/disk --seed-cache /big/disk/seeds \
-  --idle-wait 900 --rss-cap-mb 13000 --db-cap-mb 60000 --disk-floor-mb 10000 --free-floor-mb 1000 --op-box 1800 --call-cap 900 --stage-cap 10800 "$@"; }
-for e in set bitmap graph; do
-  o='--build-cap 7200 --opens 1'
-  [ $e = set ] && o='--build-cap 7200 --opens 0'      # its open is recorded by every other stage
-  [ $e = graph ] && o='--opens 1'                     # its build stops at 600 s; give --build-cap once it is rebuilt to fit
-  cell --scale 1.0 --world jira --backend $e $o
-  for s in 0.5 0.2 0.05; do cell --scale 1.0 --world confluence --restricted-share $s --backend $e $o; done
-done
-python -m benchmarks.atlassian_scale_bench --mode report-full --out $OUT; echo "report rc=$?"      # 1: a wrong answer or a failed check
+export PYTHONPATH=$PWD:$PWD/src
+python -m benchmarks.full_scale_run --out tk334_full_final.jsonl --dbdir /big/disk
+# The same command again after a stop or a restart: finished cells are skipped, one that only started is made again.
+python -m benchmarks.full_scale_run --out tk334_full_final.jsonl --dbdir /big/disk --list
+python -m benchmarks.atlassian_scale_bench --mode report-full --out tk334_full_final.jsonl; echo "report rc=$?"      # 1: a wrong answer or a failed check
 ```
 
-While the graph index is on its present storage, its first cell (Jira) records "not built"; the other three print `[not run]` by themselves and the report says so
-in their columns. A longer `--build-cap` is another try. A change of the code (the new storage) makes all of them run.
+The graph index is run in the pair-set form (`--graph-form sets`), the only one that fits at full size. Until a version
+writes that form (`TK-370`, `TK-371`), its add and remove are recorded as refused. Throughput is left out of these cells.
 
 **Optional: PostgreSQL beside SQLite at f=0.1, for a comparison of speed** (8 cells; the report prints them as their own size, "NOT FULL SIZE"):
 
