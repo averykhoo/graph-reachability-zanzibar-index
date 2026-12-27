@@ -201,7 +201,9 @@ class ResidueRef(SQLModel, table=True):
         # Object-keyed maintenance (`Overlay._send_records` rewrites one residue's rows)
         # filters `(store_id, object_node_id)`, which the unique constraint's prefix
         # cannot serve -- same shape as `ix_zanzibar_edge_store_object` above.
-        Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id'),
+        # Covering, so SQLite takes it with no statistics too (TK-378).
+        Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id',
+              'subject_node_id'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -249,8 +251,8 @@ class IndexGeneration(SQLModel, table=True):
 
 
 # The graph index's pairs as compressed sets (TK-364, docs/tk350-full-size-plan-2026-12-25.md
-# sections 3 and 4). Only ``pairsets.py`` reads or writes these four tables, and nothing wires
-# it into the index yet. No foreign keys; a row that would hold nothing is deleted.
+# sections 3 and 4). Only ``pairsets.py`` writes these four tables; it and ``pairreads.py``
+# (checks and lookups) read them, and no write of the index reaches them yet. No foreign keys; a row that would hold nothing is deleted.
 # Their names are new (no released version has them), so the tables of an older form are left
 # as they are beside them: it can be rolled back to and compared on the same tuples.
 

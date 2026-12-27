@@ -24,15 +24,16 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from sqlalchemy import delete
-from sqlmodel import Session, col, select
+from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
-from zanzibar.graphindex import Edge, Node, WildcardIndex
+from zanzibar.graphindex import Edge, Node, WildcardIndex, pairform
 from zanzibar.graphindex.bulk_build import bulk_build
+from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
-from zanzibar.graphindex.models import ResidueRef, Residue
+from zanzibar.graphindex.models import IndexEntity, ResidueRef, Residue
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.models import PAIR_TABLE_PREFIX
 from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
@@ -303,6 +304,8 @@ def rebuild_index(session: Session, source_store_id: str, *,
         # The pair sets first: they know a store only by its node rows (and family rows). A
         # rebuild that left them would keep a revoked pair for whoever reads them.
         _clear_pair_sets(session, index_store_id)
+        if widx.idx.sets_form:      # as the locked row said: the build below writes rows
+            pairform.set_form(session, index_store_id, sets=False)
         # FK order: edges and residues reference node rows. A residue left behind
         # would name a node id the rebuild may hand to a DIFFERENT node -- the ZT-P0-1
         # escalation class -- which is why this is not a hand procedure.
@@ -336,6 +339,22 @@ def _clear_pair_sets(session: Session, index_store_id: str) -> None:
         PairSets(session, index_store_id).clear()
     elif len(missing) != 4:
         raise TablesNotCreated(missing)
+
+
+#: The tables a build fills, in the one order every build counts them (``IndexEntity`` is
+#: counted by ``complete_id_map`` first, on PostgreSQL).
+_FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, IndexEntity)),
+           *sorted(t for t in SQLModel.metadata.tables if t.startswith(PAIR_TABLE_PREFIX)))
+
+
+def _count_tables(session: Session) -> None:
+    """Statistics for what a build filled, on PostgreSQL only (TK-378). Called last: it holds
+    its locks to the commit. NOT on SQLite: nothing there renews them, so those of a store
+    built small would make every check read all of ``zanzibar_edge`` once it has grown."""
+    absent = set(missing_tables(session))
+    for table in _FILLED:
+        if table not in absent:
+            analyze_table(session, table)
 
 
 def _materialise(session: Session, source_store_id: str, index_store_id: str,
@@ -387,6 +406,7 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         constructor = 'incremental'
     # Bulk nodes pass by ``ReachabilityIndex.node``, which numbers the incremental ones.
     complete_id_map(widx.idx, bulk_loaded=True)
+    _count_tables(session)
     return constructor
 
 

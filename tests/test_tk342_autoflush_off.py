@@ -706,7 +706,7 @@ UNDECORATED = {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
         'reads, and flushes the node it creates; see its comment': 'node',
         READS: 'resolve_node_ids check_reachable_by_id direct_edge_exists_by_id '
-               'check_reachable lookup_reachable lookup_reverse'},
+               'check_reachable lookup_reachable lookup_reverse read_pairs'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
                  'note_edge_flips note_node_writes note_bulk_load'),
@@ -721,6 +721,10 @@ UNDECORATED = {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
+    'graphindex.pairform': {STATEMENT: 'set_form'},
+    'graphindex.pairreads': {
+        READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
+               'families_of forward reverse names_of'},
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '

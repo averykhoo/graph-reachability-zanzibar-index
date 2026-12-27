@@ -20,8 +20,9 @@ counter (``core.py::reserve_node_ids``), so an id is never given to a second nam
 
 **Two writers of pairs.** Each takes what the builder said, a batch of objects at a time, and
 ``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge`` and is the default.
-``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), which nothing
-reads yet; only ``bulk_build(pair_sets=True)`` chooses it, and it writes no edge row.
+``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), which checks
+and lookups read but no write changes yet; only ``bulk_build(pair_sets=True)`` chooses it, and
+it writes no edge row.
 
 Everything happens in the caller's transaction, and nothing is committed here.
 """
@@ -45,7 +46,7 @@ from zanzibar.schema import RuleSet
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import SetOps
 
-from . import pairsets
+from . import pairform, pairsets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
@@ -460,14 +461,14 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
-    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows. Nothing reads
-    such a build yet, and the self-checks of a commit are not told of it. **Do not open a
-    store built this way**: its checks would read no edge row, and with paranoia off or
-    ``residue`` it takes writes and can then answer a false ALLOW, with no error."""
-    # Until rows G5 and G7 of docs/tk334-breakdown-2026-12-26.md land.
+    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows, and mark the
+    store's row so (``pairform.py``), which must exist. Checks and lookups read such a store;
+    a write to it is refused. The self-checks of a commit are not told of this build."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
+    if pair_sets:
+        pairform.set_form(session, index_store_id, sets=True)
     builder = ClosureBuilder(ruleset, schema_info, ops)
     builder.load(_facts(session, source_store_id))
     waiting = _WaitingClosure()
