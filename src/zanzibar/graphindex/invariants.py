@@ -516,7 +516,16 @@ def check_i14_delta(session: Session, store_id: str, schema_info: 'SchemaInfo',
     mid_ids = sorted({n.id for n in concrete if (n.type, n.predicate) in crossable})
     direct_edge_set = pairstore.direct_pairs_between(session, store_id, mid_ids,
                                                      wildcard_ids)
-    _check_i14(crossable, concrete, wildcards, direct_edge_set)
+    try:
+        _check_i14(crossable, concrete, wildcards, direct_edge_set)
+    except InvariantViolation:
+        # A store in the set form has no edge rows: ask its sets before refusing. Only after
+        # a failure, so a store on rows runs no statement for it. The clause only requires
+        # edges, so an empty set of rows cannot pass where the sets would fail.
+        in_sets = pairstore.direct_pairs_of_sets(session, store_id, mid_ids, wildcard_ids)
+        if in_sets is None:
+            raise
+        _check_i14(crossable, concrete, wildcards, in_sets)
 
 
 def _check_derived_invariants(session: Session, store_id: str, schema_info,
