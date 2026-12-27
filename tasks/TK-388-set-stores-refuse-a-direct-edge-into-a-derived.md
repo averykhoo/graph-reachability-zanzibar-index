@@ -23,3 +23,5 @@ Before TK-372: from then on sets are the only form.
 - docs/tk371-self-checks-2026-12-27.md
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): The census (docs/evidence/suite-on-sets-2026-12-27, section 4) confirms this is the only missing guard it found: idx.add_edge into a derived relation commits under residue AND full on a set store and check answers True. Rows refuse it under full only. Five tests pin it; the plan names four, the fifth is test_tk28_streaming_build::test_sabotage[a boolean pair is not marked derived].
