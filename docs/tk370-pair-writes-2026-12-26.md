@@ -1,5 +1,7 @@
 # TK-370: a write sends its changes to the new tables (row G7 of TK-334)
 
+FROZEN 2026-12-27 (session 2026-12-26a): below, the doc as it stood
+
 Status: ACTIVE-PLAN. Row G7 of [`tk334-breakdown-2026-12-26.md`](tk334-breakdown-2026-12-26.md).
 Before it, a write on a store in the set form was refused. Provenance: READ = first-hand in the
 code, MEASURED = run by the building agent (commands below), REASONED otherwise.

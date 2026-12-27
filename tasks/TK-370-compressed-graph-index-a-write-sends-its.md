@@ -4,12 +4,14 @@ id: TK-370
 title: 'Compressed graph index: a write sends its changes to the new tables'
 brief: Row G7 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
+state: closed
 deps: [TK-368]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 A write sends its changes to the new tables.
@@ -29,3 +31,6 @@ one history on both forms, everything compared, one write sent in many pieces, s
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): closed: a write to a store in the set form changes the compressed pair tables; the same answers as rows
+  residual risk: RISK-34
