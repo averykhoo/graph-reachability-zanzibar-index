@@ -94,8 +94,9 @@ whose schema uses `and` / `but not`: it took seconds at 10,000 tuples in a bench
 [Lookups for a userset](../explanation/limits.md#lookups-for-a-userset-slow-on-large-stores-with-and--but-not)
 before you put one on a request path.
 
-To ask a narrower question, filter by object type and/or relation. "Which documents can
-alice view?":
+To ask a narrower question, filter by object type and/or relation: a filtered `lookup` reads
+only the objects it keeps, so filter rather than sorting through the whole answer yourself.
+"Which documents can alice view?":
 
 ```python
 docs = store.lookup("user:alice", object_type="doc", relation="viewer")

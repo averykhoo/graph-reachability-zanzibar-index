@@ -1574,6 +1574,12 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   userset ids alone); `lookup_bitmap` numbers node ids through
   `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
   with the reads they replace and the oracle by `tests/test_tk381_see_all.py`.
+  **`TK-386` (2026-12-27):** `Store.lookup` filtered by type or relation no longer runs
+  `lookup` and filters: `src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_filtered`
+  reads only objects of that kind (on sets through
+  `src/zanzibar/graphindex/pairreads.py::reached_of`), for a plain subject in one statement.
+  `lookup` itself is unchanged. Unmodeled; compared with `filter_result(lookup())` and the oracle
+  by `tests/test_tk386_filtered_lookup.py`.
 * **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
   `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through

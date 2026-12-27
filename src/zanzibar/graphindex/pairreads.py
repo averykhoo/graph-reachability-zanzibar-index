@@ -314,6 +314,82 @@ def reached(session: Session, store_id: str, subject_id: int,
     return ids, found
 
 
+def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
+               o_type: str | None, relation: str | None,
+               wildcards: Sequence[tuple[str, str, str]], derived: Sequence[tuple[str, str]]
+               ) -> tuple[BitMap, list[tuple[str, str, str]], list[tuple]]:
+    """``reached`` for one object type and/or relation (``None``: any), in ONE statement: the
+    ids of the concrete nodes of those families the subject reaches, which of ``wildcards``
+    (already of that kind) it reaches, and the ``(object id, stars, neg, upos, subject id)`` of
+    the residues of the ``derived`` families (of that kind too) that can grant, as in
+    ``forward``. No row of another family of the subject is fetched (TK-386). More statements
+    only past ``KEYS_PER_STATEMENT`` wildcard shapes."""
+    layout = pairsets.LAYOUT
+    out, _, family, where = _tables()
+    s_type, s_pred, s_name = subject
+    me = _ids_where('s', s_name, star)
+    width = layout.where_chunks
+    bits = ','.join(f'({i})' for i in range(width))
+    kind = ((' and w.type = :ot' if o_type is not None else '')
+            + (' and w.predicate = :op' if relation is not None else ''))
+    none = 'cast(null as text)'
+    no_residue = f'{none}, {none}, {none}, cast(null as integer)'
+    concrete = (
+        f'select 0, c.chunk, (select body from {out} where subject_id = c.s and chunk = c.chunk),'
+        f' (select body from {family} where store_id = :store and chunk = c.chunk'
+        f' and type = c.type and predicate = c.predicate), {none}, {none}, {none}, {no_residue}'
+        f' from (select w.subject_id as s, w.type, w.predicate, w.block * {width} + i.column1 '
+        f'as chunk from {where} as w cross join (values {bits}) as i where w.subject_id in ({me})'
+        f'{kind} and (w.chunks >> i.column1) & 1 = 1) as c')
+    values: dict[str, Any] = dict(st=s_type, sp=s_pred, sn=s_name, out_size=1 << layout.out_bits)
+    if o_type is not None:
+        values['ot'] = o_type
+    if relation is not None:
+        values['op'] = relation
+    expanding: list[str] = []
+    residue_branch = []
+    if derived:
+        sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
+        upos, grants = (("'[]'", "r.stars != '[]'") if s_pred == '...' else
+                        ('r.upos', "(r.stars != '[]' or r.upos != '[]')"))
+        values.update(dt=sorted({t for t, _ in derived}), dp=sorted({p for _, p in derived}))
+        expanding = ['dt', 'dp']
+        residue_branch = [
+            f'select 2, n.id, null, null, {none}, {none}, {none}, r.stars, r.neg, {upos}, {sid} '
+            'from zanzibar_node as n join zanzibar_residue as r on r.object_node_id = n.id '
+            'where n.store_id = :store and n.type in :dt and n.predicate in :dp and '
+            f'r.store_id = :store and {grants}']
+    ids, found, residues = BitMap(), [], []
+    low = (1 << layout.out_bits) - 1
+    for at in range(0, max(len(wildcards), 1), KEYS_PER_STATEMENT):
+        branches = [concrete, *residue_branch] if not at else []
+        more = dict(values)
+        for n, (type_, predicate, variant) in enumerate(wildcards[at:at + KEYS_PER_STATEMENT]):
+            more.update({f't{n}': type_, f'p{n}': predicate, f'w{n}': variant})
+            branches.append(
+                f'select 1, n.id, o.body, null, n.type, n.predicate, n.wildcard, {no_residue} '
+                f'from zanzibar_node as n join {out} as o on o.subject_id in ({me}) and '
+                f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
+                f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n}")
+        rows = _run(session, store_id, ' union all '.join(
+            branches + [_marker('0', 'null', 'null', none, none, none, no_residue)]),
+            expanding=expanding if not at else (), **more)
+        for branch, key, body, fam, type_, predicate, variant, stars, neg, upos, sid_ in rows:
+            if branch == 0:
+                if body is None or fam is None:
+                    raise InvariantViolation(
+                        f'reach_where names chunk {key}, which holds nothing')
+                ids.update(_ids_of(
+                    pairsets.decode_bits(body, layout) & pairsets.decode_bits(fam, layout),
+                    key << layout.out_bits))
+            elif branch == 1:
+                if pairsets.decode_bits(body, layout) >> (key & low) & 1:
+                    found.append((type_, predicate, variant))
+            else:
+                residues.append((key, stars, neg, upos, sid_))
+    return ids, found, residues
+
+
 def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name: str,
             star: str | None, s_type: str, s_pred: str, derived: bool
             ) -> tuple[BitMap, bool, list[int], list[int], dict[int, tuple[str, str, str]]]:

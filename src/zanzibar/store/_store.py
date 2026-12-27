@@ -23,12 +23,13 @@ Transaction semantics: ``write`` commits on success and rolls back on rejection
 from __future__ import annotations
 
 import functools
+import itertools
 import json
 from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, overload
 
-from sqlalchemy import func, select as _sa_select
+from sqlalchemy import bindparam, func, select as _sa_select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, select
 
@@ -36,13 +37,13 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import (MARK_KEY, Mark, abandon, abandon_quietly, commit_owned, ours,
                                  run_owned, settle)
 from zanzibar.bitmap_lookup import BitmapLookup, IdSource, require_id_source
-from zanzibar.graphindex.core import probe_store_write_lock
+from zanzibar.graphindex.core import IDS_PER_STATEMENT, probe_store_write_lock
 from zanzibar.graphindex.id_map import open_id_map
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
                                  InvariantViolation, raise_post_commit_violation,
                                  resolve_paranoia_level)
-from zanzibar.graphindex.models import IndexGeneration
+from zanzibar.graphindex.models import IndexGeneration, Node
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import LookupResult
 from zanzibar.setengine.engine import StaleLookupIds
@@ -68,6 +69,8 @@ from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
 # re-exported here for backward compatibility.
 from .source import (StaleRead, TupleSource, _require_clean_session, assert_read_isolation,
                      lock_source, log_rows, refuse_foreign_token, token_diagnosis, validate_token)
+
+_NODE: Any = Node.__table__            # type: ignore[attr-defined]
 
 
 #: How often a userset's bitmap lookup is read again when writes keep changing the index.
@@ -1215,7 +1218,8 @@ class Store:
         ("the documents alice can view": ``lookup("user:alice", object_type="doc",
         relation="viewer")``), markers and exclusions included. A type or relation the
         schema does not declare is refused with ``UndeclaredTypeOrRelation``, as in
-        ``check``; an unknown object NAME matches nothing.
+        ``check``; an unknown object NAME matches nothing. A filtered lookup
+        reads only the objects it keeps.
 
         ``at_least`` demands the index reflect the log through that token. It is
         ENFORCED, not fulfilled by fallback: satisfied demands are served normally,
@@ -1232,8 +1236,10 @@ class Store:
         refuse_undeclared_filter(declared, 'lookup', 'object_type', object_type,
                                  'relation', relation, bare=False)
         self._require_index_freshness(at_least, 'lookup')
-        res = self.widx.lookup(subject_predicate, s_type, s_name)
-        return self.widx.filter_result(res, object_type, relation)   # TK156
+        if object_type is None and relation is None:
+            return self.widx.lookup(subject_predicate, s_type, s_name)
+        return self.widx._lookup_filtered(                           # TK156, TK-386
+            subject_predicate, s_type, s_name, object_type, relation)
 
     @overload
     def lookup_reverse(self, relation: str, object: str, *,
@@ -1476,7 +1482,9 @@ class Store:
         call ``check(p, t, n, ...)``."""
         self._settle()
         require_instance('Store.result_keys', 'res', res, LookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
-        return self._node_keys(res.node_ids, 'node_ids') | set(res.implicit_keys)
+        keys = self._node_keys(res.node_ids, 'node_ids')
+        keys.update(res.implicit_keys)
+        return keys
 
     def excluded_keys(self, res: LookupResult) -> set[tuple[str, str, str]]:
         """Translate ``res.excluded_node_ids`` to ``(type, name, predicate)`` keys: the
@@ -1484,20 +1492,35 @@ class Store:
         of ``result_keys``; a caller expanding ``res.markers`` must subtract these."""
         self._settle()
         require_instance('Store.excluded_keys', 'res', res, LookupResult, what="lookup() or lookup_reverse()'s result")  # TK179
-        return (self._node_keys(res.excluded_node_ids, 'excluded_node_ids')
-                | set(res.implicit_excluded_keys))
+        keys = self._node_keys(res.excluded_node_ids, 'excluded_node_ids')
+        keys.update(res.implicit_excluded_keys)
+        return keys
 
     def _node_keys(self, ids, field: str) -> set[tuple[str, str, str]]:
-        # One chunked IN per 900 ids (SQLite's bind-parameter limit), via the index's
-        # own batch loader, scoped to this store.
-        nodes = self.widx.idx._load_nodes(ids)
-        missing = sorted(i for i in ids if i not in nodes)
-        if missing:
+        # One chunked IN per 900 ids (SQLite's bind-parameter limit), scoped to this store.
+        # Three columns, not ``Node`` objects: there may be millions (TK-386).
+        # ``|| ''`` keeps SQLite on the primary key: the ids lead, the store is only checked
+        # (otherwise it scans the store's whole unique index for each chunk).
+        query = _sa_select(_NODE.c.type, _NODE.c.name, _NODE.c.predicate).where(
+            _NODE.c.id.in_(bindparam('ids', expanding=True)),
+            _NODE.c.store_id.concat('') == self.store_id)
+        keys: set[tuple[str, str, str]] = set()
+        shared: dict[str, str] = {}     # one string for each type and predicate
+        found = 0
+        connection = self.session.connection()
+        wanted = iter(ids)
+        while part := list(itertools.islice(wanted, IDS_PER_STATEMENT)):
+            for type_, name, predicate in connection.execute(query, dict(ids=part)):
+                found += 1
+                keys.add((shared.setdefault(type_, type_), name,
+                          shared.setdefault(predicate, predicate)))
+        if found != len(ids):
+            nodes = self.widx.idx._load_nodes(ids)
             raise StaleLookupIds(
-                field, missing,
+                field, sorted(i for i in ids if i not in nodes),
                 f'they name no node in store {self.store_id!r}: the lookup result '
                 f'predates a write that removed them, or it came from another store')
-        return {(n.type, n.name, n.predicate) for n in nodes.values()}
+        return keys
 
     def watermark(self) -> int:
         """The newest freshness token in this store's tuple log (0 for an empty log): the
