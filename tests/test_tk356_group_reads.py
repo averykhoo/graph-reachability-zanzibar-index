@@ -785,6 +785,12 @@ WALK = {
               _type('doc', **_DOC, parent='[doc, folder]', down='view from parent')),
         frozenset(),
         [T('member', 'g', '1', 'view', 'folder', '1'), T('...', 'folder', '1', 'parent', 'doc', '2')]),
+    'the second of two parents': (
+        _text(_G, _type('folder', view='[g#member]'),
+              _type('doc', **_DOC, parent='[doc, folder]', down='view from parent')),
+        frozenset(),
+        [T('member', 'g', '1', 'view', 'folder', '1'), T('member', 'g', '2', 'view', 'folder', '2'),
+         T('...', 'folder', '1', 'parent', 'doc', '2'), T('...', 'folder', '2', 'parent', 'doc', '2')]),
     'a grant to every group': (
         _text(_type('g', admin='[user]', member='[user] or admin', other='[user]'),
               _type('doc', banned='[user]', view='[g:*#member] but not banned')),
