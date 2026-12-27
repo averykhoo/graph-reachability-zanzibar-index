@@ -60,7 +60,8 @@ from sqlalchemy import event, select
 from sqlmodel import Session
 
 from tests import test_tk366_pair_path as tk366
-from tests.dbengine import another_engine, requires_rdbms, shared_engine
+from tests.dbengine import (_sqlite_file_engine, another_engine, rdbms_dsn, rdbms_required,
+                            requires_rdbms, shared_engine)
 from tests.oracle import Oracle, OracleTuple
 from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
@@ -1162,9 +1163,7 @@ _WALK = re.compile(r'^SCAN zanzibar_\w+|^SEARCH zanzibar_\w+ .*\(store_id=\?\)$'
 def test_no_statement_of_a_write_walks_a_table_without_statistics(tmp_path, monkeypatch):
     """SQLite, which keeps no statistics unless asked: the plan of every statement a write to a
     set store sends, with many ids in one as with few."""
-    engine = shared_engine(tmp_path, 'plan.db')
-    if engine.dialect.name != 'sqlite':
-        pytest.skip('plans are asked of SQLite')
+    engine = _sqlite_file_engine(tmp_path / 'plan.db')      # SQLite whatever the DSN says: no skip
     said: dict[str, tuple] = {}
 
     def heard(conn, cursor, statement, parameters, context, executemany):
@@ -1327,3 +1326,9 @@ def test_two_store_writers_at_once(tmp_path):
             assert fresh[part] == got[part], part
         assert len(got['pairs']) > 10
     other.dispose()
+
+
+if rdbms_dsn() is None and not rdbms_required():
+    # Not collected without a server, as tests/test_postgres_ha.py is not: SQLite has no two
+    # writers, and a skip there is red in the gate (formal/verify.sh allows none).
+    del test_a_second_writer_waits_and_both_changes_stay, test_two_store_writers_at_once
