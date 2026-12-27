@@ -271,3 +271,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the live evaluation of a shape that moves follows the data
 - **control:** reduce: it is an error, never an answer; TK-384 stores these answers
 - **from:** TK-356, session 2026-12-26a
+
+## RISK-39: Lines deleted from a stage that a time limit killed cannot be told from lines never written, and someone who edits the closing counts too can still pass
+
+- **affects:** readers of the benchmark figures
+- **why not eliminated:** the record is a plain file written by the cell itself
+- **control:** individual: such a run exits 3, never 0, and wrong answers still exit 1; the final figures are published with the exit code
+- **from:** TK-362, session 2026-12-26a
