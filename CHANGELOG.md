@@ -10,6 +10,14 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Changed
 
+- On the graph index a group as the subject (`group:eng#member`) now reads the stored answer of
+  `and` / `but not` relations, as a user does, in `check`, `lookup`, `lookup_bitmap` and
+  `lookup_reverse`. It no longer runs one `check` per object the store holds, except on the few
+  relations where a group being a member of itself can change the answer (on a schema like
+  Confluence's, what `organization#member` can see; checks of a page are not affected). Answers
+  are unchanged. Deep parent chains no longer raise `RecursionError` for such a subject, or in
+  `lookup_reverse`, on schemas like Jira's and Confluence's; a schema where one of those few
+  relations is recursive through stored data still recurses, and raises rather than answer wrong.
 - "What can this subject see" on the graph index reads less and holds much less memory.
   `lookup_bitmap` with the library's own integers goes from node ids to them by one join and reads
   no name, and the unfiltered `lookup` reads only the rows that can grant. Answers are unchanged.

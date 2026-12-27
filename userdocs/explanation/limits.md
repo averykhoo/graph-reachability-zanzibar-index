@@ -184,46 +184,31 @@ engine builds the graph it uses to check for cycles (15.6 s of the 15.8 s above)
 grows with the size of the whole store. Before 0.1.0 the same refusal took 91 s and 3.8 GB,
 because it read every row before counting and then rebuilt the set engine.
 
-## Lookups for a userset: slow on large stores with `and` / `but not`
+## Usersets as subjects: where `and` / `but not` still costs more
 
 A userset such as `group:eng#member` is a member of itself, as in OpenFGA (see
-[Semantics and differences from OpenFGA](semantics-vs-openfga.md)). To include those
-answers, the graph index does extra work in two lookups:
+[Semantics and differences from OpenFGA](semantics-vs-openfga.md)). The graph index reads a
+userset subject's answers as it reads a user's, and checks by hand only the answers that this
+rule can change: a few on the userset's own object, on any schema.
 
-- {py:meth}`zanzibar.Store.lookup` for a **userset subject** (for example "what can
-  `group:eng#member` view?") on a schema with `and` or `but not` runs a full `check` for
-  every relation defined with `and` / `but not`, or built on one (such as
-  `viewer from parent` where `viewer` uses `but not`), against every object of that relation's type
-  that the index holds, plus one `check` for every relation of the subject's own object.
-- {py:meth}`zanzibar.Store.lookup_reverse` on a relation defined with `and` or `but not`
-  runs a full `check` for every candidate userset.
+On some schemas the rule can also change answers on *other* objects. That needs a relation
+with `and` / `but not` that reads the userset both through the userset itself and through
+another relation or object it belongs to. A group type where `member` is granted to another
+group's `member` under a `but not` is one example. For such a userset shape, and only for the
+relations it can change:
 
-The first one grows with the number of objects in the store, not with the size of the
-answer, and it is slow. A filter by `object_type` and/or `relation` limits those checks to
-the objects of that kind. In a benchmark (2026-10-26, SQLite file, one laptop; a schema
-with one `but not` relation on each of two types, about one object per 6 tuples) a
-`lookup` for a userset subject took:
+- {py:meth}`zanzibar.Store.lookup` for that userset runs one `check` per object of those
+  relations' types that the index holds. That grows with the size of the store and is slow;
+  filter by `object_type` / `relation`, or run it in the background.
+- {py:meth}`zanzibar.Store.lookup_reverse` on such a relation runs one `check` per userset of
+  that shape.
+- If the relation is recursive through stored data (groups nested in groups), a `check` of it
+  recurses once per level and raises `RecursionError` when the data is deep (some hundred
+  levels). It never answers wrong.
 
-| tuples in the store | userset `lookup` | the same lookup without the extra pass |
-| --- | --- | --- |
-| 1,000 | about 0.2 s | about 3 ms |
-| 10,000 | about 2 to 2.6 s | about 20 ms |
-| 100,000 | about 21 to 29 s | about 0.2 s |
-
-Lookups for a plain subject such as `user:alice` do not run this pass. Neither does a
-`lookup_reverse`: in the same benchmark it took 2 to 16 ms at every size. On the same
-schema with every `but not` replaced by `or`, a userset `lookup` took 4 to 7 ms at every
-size. One case was not measured: {py:meth}`zanzibar.Store.lookup_reverse` on a schema
-that grants a wildcard userset (such as `[group:*#member]`) can also go through every
-entity of that type the index holds.
-
-**If you list permissions for usersets on a large store with `and` / `but not`**, do not
-call `Store.lookup` with a userset subject on a request path: run it in the background and
-keep the answer, or ask the narrower question with `check`. A `Store` has no faster way to
-ask it. The set engine used on its own (see
-[Use the set engine on its own](../how-to/backends-direct.md#use-the-set-engine-on-its-own))
-gave the same answers in under 1 ms in the benchmark, but that means giving up the
-`Store`. Checks, and lookups for plain users, are not affected.
+In the two large example schemas in the repository, the Jira one has no such shape, and the
+Confluence one has one: what `organization#member` can see on spaces and on page restrictions.
+Checks of pages, and groups as subjects, are not affected there.
 
 ## Storage that only grows
 

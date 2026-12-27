@@ -206,7 +206,7 @@ class WildcardIndex:
         # False instead of recursing without end (the oracle's lowlink guard in miniature).
         self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
         # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
-        # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
+        # reaches.
         self._reach: dict[tuple[str, int], Collection[int]] | None = None
 
     @property
@@ -1088,10 +1088,8 @@ class WildcardIndex:
             return False
 
         reach = self._reach
-        if reach is not None and s_pred != '...' and all(
-                ('from', a) in reach or ('to', b) in reach for a, b in keys):
-            return any(b in reach['from', a] if ('from', a) in reach else a in reach['to', b]
-                       for a, b in keys)
+        if reach is not None and all(('from', a) in reach for a, b in keys):
+            return any(b in reach['from', a] for a, b in keys)
 
         m = opened(self.idx.session, self.idx.store_id)
         if m is not None:
@@ -1184,16 +1182,15 @@ class WildcardIndex:
             return (s_type, s_pred) in stars
 
         if reflexive and self._reflexive_reads and s_pred != '...':
-            # TK144, challenge C5: a concrete USERSET subject on a derived relation is
-            # answered at READ time -- the self hit, or the relation's plan evaluated with
-            # a reflexive context (seed-aware leaf probes, reflexive derived operands).
-            # The residue records the non-reflexive answer the processor maintains
-            # (``reflexive=False``) and is not consulted here: the self-relation reaches
-            # subjects no reconcile enumerates (challenge C1: ``group:3#admin`` has no node
-            # anywhere), and it flips answers the residue holds (the ``vx`` row).
+            # TK144 (C5), TK-356: a concrete USERSET subject is a member of itself, which
+            # the residue (maintained with ``reflexive=False``) does not record. Where the
+            # schema says that can change this key's answer, the plan is evaluated with a
+            # reflexive context; every other key is the stored answer, read below.
             if (s_type, s_name, s_pred) == (o_type, o_name, relation):
                 return True
-            return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)
+            if self._moved(s_pred, s_type, o_type, relation,
+                           own_object=(o_type, o_name) == (s_type, s_name)):
+                return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)
 
         subj = self._get_concrete(s_pred, s_type, s_name)
 
@@ -1219,6 +1216,21 @@ class WildcardIndex:
         if (s_type, s_pred) not in stars:
             return False
         return subj is None or subj.id not in neg
+
+    def _moved(self, s_pred: str, s_type: str, o_type: str, relation: str, *,
+               own_object: bool) -> bool:
+        """Can the self-relation make ``T:x#p``'s answer on this derived relation differ
+        from the stored one? Without the schema's analysis (a hand-built SchemaInfo) it can."""
+        moves = self.schema_info.userset_moves
+        return moves is None or moves.moved(s_type, s_pred, o_type, relation,
+                                            own_object=own_object)
+
+    def _moved_anywhere(self, s_pred: str, s_type: str, o_type: str | None = None,
+                        relation: str | None = None) -> list[tuple[str, str]]:
+        """The derived keys of one kind on which a userset of this shape has to be
+        evaluated on objects other than its own."""
+        return sorted((t, rel) for t, rel in self._derived_of(o_type, relation)
+                      if self._moved(s_pred, s_type, t, rel, own_object=False))
 
     def _read_processor(self):
         """The ``DeltaProcessor`` the derived read evaluates plans through (TK144, C5).
@@ -1349,6 +1361,9 @@ class WildcardIndex:
         if (s_type, s_pred) in self.schema_info.leaf_families:
             return result
 
+        if (self._reads_self_relation(s_pred, s_type, s_name)
+                and not self._moved_anywhere(s_pred, s_type)):
+            self._reach = None      # nothing to evaluate on other objects: keep no closure
         if s_name == '*':
             self._collect_reachable(self._w_node(s_type, s_pred, 'any', create=False), result)
         else:
@@ -1369,14 +1384,13 @@ class WildcardIndex:
         """``lookup`` for a concrete userset subject T:o#p of a declared relation, with
         OpenFGA's implicit userset self-relation (TK144). Untainted answers: the closure
         out of every declared SEED node (and of a witnessed seed shape's ``w_any``), the
-        twin of the read's seed probes. Derived answers: every derived key of an entity
-        the index holds a node for, decided by ``check`` -- the read path answers a
-        userset subject on a derived relation by evaluating the plan, so the residue's
-        stored userset memberships are not the answer (a key whose entity has no node
-        evaluates the same as without the self-relation, i.e. False). The subject's own
-        object is decided relation by relation. Keys with no node go to
-        ``implicit_keys``. ``o_type`` / ``relation`` leave out every object of another type
-        or relation, before it is read or checked (TK-386)."""
+        twin of the read's seed probes. Derived answers: the STORED ones, as for a person
+        (TK-356), corrected by ``check`` on the subject's own object, relation by relation,
+        and on every entity of the relations the schema says the self-relation can move
+        elsewhere (``UsersetMoves``). A correction also drops a stored answer that ``check``
+        refuses. Keys with no node go to ``implicit_keys``. ``o_type`` / ``relation`` leave
+        out every object of another type or relation, before it is read or checked (TK-386);
+        with them the caller has already read the stored answers."""
         kind = shape_filter('lookup', o_type, relation)
         wanted = kind or (lambda t, p: True)
 
@@ -1396,20 +1410,18 @@ class WildcardIndex:
                     witnessed = self._entity_has_witness(s_type, s_name)
                 if witnessed:
                     collect(self._w_node(s_type, r1, 'any', create=False))
-        keys: set[tuple[str, str, str]] = set()
-        for (t, rel) in sorted(self._declared_keys()):
-            if (t == s_type and wanted(t, rel)
-                    and self.check(s_pred, s_type, s_name, rel, s_type, s_name)):
-                keys.add((s_type, s_name, rel))
-        derived = self.schema_info.derived_families
-        for (t, rel) in sorted(derived):
-            if not wanted(t, rel):
-                continue
-            for name in self._entity_names(t):
-                if (t, name) == (s_type, s_name):
-                    continue                                 # decided just above
-                if self.check(s_pred, s_type, s_name, rel, t, name):
-                    keys.add((t, name, rel))
+        if kind is None and self.schema_info.derived_families:
+            self._collect_residue_memberships(s_pred, s_type, s_name, result)
+        decide = [(s_type, s_name, rel) for t, rel in sorted(self._declared_keys())
+                  if t == s_type and wanted(t, rel)]
+        far = self._moved_anywhere(s_pred, s_type, o_type, relation)
+        names = {t: self._entity_names(t) for t in sorted({t for t, _rel in far})}
+        decide += [(t, name, rel) for t, rel in far for name in names[t]
+                   if (t, name) != (s_type, s_name)]           # its own: decided already
+        keys = {(t, name, rel) for t, name, rel in decide
+                if self.check(s_pred, s_type, s_name, rel, t, name)}
+        refused = [(rel, t, name, '') for t, name, rel in decide if (t, name, rel) not in keys]
+        result.node_ids.difference_update(self.idx.resolve_node_ids(refused).values())
         self._add_keys(result, keys)
 
     def _declared_keys(self) -> frozenset[tuple[str, str]]:
@@ -1442,20 +1454,30 @@ class WildcardIndex:
             else:
                 result.implicit_keys.add((k[1], k[2], k[0]))
 
-    def _residues_that_can_grant(self, s_pred: str) -> tuple[Any, Any]:
-        """``(the upos column, the condition)`` for the residue rows that can grant a subject
-        of this predicate. ``upos`` holds userset ids alone (TK-381), so for a bare subject
-        only a row with a star can, and its ``upos`` is given as empty."""
+    def _residues_that_can_grant(self, s_type: str, s_pred: str, s_name: str
+                                 ) -> tuple[Any, Any]:
+        """``(the upos column, the condition)`` for the residue rows that can grant this
+        subject. ``upos`` holds userset ids alone (TK-381), so for a bare subject only a row
+        with a star can, and its ``upos`` is given as empty. A userset is granted by a star or
+        by ``upos``, so the other rows it needs are those ``ResidueRef`` says record it
+        (TK-356)."""
+        starred = col(Residue.stars) != '[]'
         if s_pred == '...':
-            return literal_column("'[]'"), col(Residue.stars) != '[]'
-        return col(Residue.upos), or_(col(Residue.stars) != '[]', col(Residue.upos) != '[]')
+            return literal_column("'[]'"), starred
+        if s_name == '*':
+            return col(Residue.upos), starred
+        recording = _select(col(ResidueRef.object_node_id)).where(
+            col(ResidueRef.store_id) == self.idx.store_id,
+            col(ResidueRef.subject_node_id).in_(
+                self._node_ids_where(s_type, s_pred, s_name, None)))
+        return col(Residue.upos), or_(starred, col(Residue.object_node_id).in_(recording))
 
     def _collect_residue_memberships(self, s_pred: str, s_type: str, s_name: str,
                                      result: LookupResult) -> None:
         # The subject's id comes from the statement that reads its exclusions.
         subject_id = (cast(null(), Integer) if s_name == '*' else self._node_ids_where(
             s_type, s_pred, s_name, None).scalar_subquery())
-        upos, grants = self._residues_that_can_grant(s_pred)
+        upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
         query: Any = _select(
             col(Residue.object_node_id), col(Residue.stars), col(Residue.neg), upos, subject_id
         ).where(col(Residue.store_id) == self.idx.store_id, grants)
@@ -1481,17 +1503,19 @@ class WildcardIndex:
 
     def _lookup_matching(self, s_pred: str, s_type: str, s_name: str, o_type: str | None,
                          relation: str | None) -> LookupResult:
-        """``_lookup``'s body for one kind of object. For a plain subject one statement reads
-        the pairs and the residues together; a userset that applies the self-relation then
-        takes ``_self_lookup``."""
+        """``_lookup``'s body for one kind of object. One statement reads the subject's pairs
+        and residues together; a userset that applies the self-relation then takes
+        ``_self_lookup``."""
         result = LookupResult()
         if (s_type, s_pred) in self.schema_info.leaf_families:
             return result
         star = ('any' if s_name == '*' or (s_type, s_pred) in self.schema_info.subject_wildcard_shapes
                 else None)
         itself = self._reads_self_relation(s_pred, s_type, s_name)
+        if itself and not self._moved_anywhere(s_pred, s_type, o_type, relation):
+            self._reach = None
         self._collect_matching((s_type, s_pred, s_name), star, o_type, relation, result,
-                               residues=not itself)
+                               residues=True)
         if itself:
             self._keep_reach((s_type, s_pred, s_name), star, o_type, relation)
             self._self_lookup(s_pred, s_type, s_name, result, o_type, relation)
@@ -1509,8 +1533,9 @@ class WildcardIndex:
                     o_type: str | None, relation: str | None) -> None:
         """On ``_read_once``'s private copy, when derived objects of the kind are about to be
         checked one by one: keep who the subject's nodes reach, as ``_collect_reachable``
-        does, so those checks do not each read it."""
-        if self._reach is None or not self._derived_of(o_type, relation):
+        does, so those checks do not each read it. The caller unsets ``_reach`` when there
+        are no such objects."""
+        if self._reach is None:
             return
         s_type, s_pred, s_name = subject
         for node_id, in self.idx.session.execute(
@@ -1554,7 +1579,7 @@ class WildcardIndex:
         if derived:
             subject_id = (no_id if s_name == '*' else self._node_ids_where(
                 s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
-            upos, grants = self._residues_that_can_grant(s_pred)
+            upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
             branches.append(_select(
                 col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
                 col(Residue.stars), col(Residue.neg), upos, subject_id.label('subject_id')
@@ -1670,7 +1695,7 @@ class WildcardIndex:
         reading the same rows again for each of them.
 
         It runs on a private copy of this index that keeps what it read: nodes, stored parents
-        and grants, and who reaches a node. The copy is dropped when the lookup returns or
+        and grants, and who the subject's nodes reach. The copy is dropped when the lookup returns or
         raises, and no other thread, session or store can reach it. When a commit changed the
         index meanwhile, rows of two moments may have met in it, so the answer is thrown away
         and made again, the last time without keeping anything.
@@ -1739,76 +1764,27 @@ class WildcardIndex:
                 out.update((t, n, p) for p in subs)
         return out
 
-    def _untainted_reverse_userset_keys(self, targets: list[tuple[str, str, str]]
-                                        ) -> set[tuple[str, str, str]]:
-        """Every userset member (as a key) of these untainted ``(relation, type, name)``,
-        leaf families included, under the self-relation (TK144): the ordinary reverse
-        closure plus ``_self_reverse_extra``. A candidate source for the derived case."""
-        reached = self.idx._usersets_reaching(self.idx.resolve_node_ids(
-            [(r, t, n, '') for r, t, n in targets]
-            + [(r, t, '*', 'all') for r, t, _n in targets
-               if (t, r) in self.schema_info.object_wildcard_shapes]).values())
-        if self._reach is not None:
-            for object_id, nodes in reached.items():
-                self._reach['to', object_id] = set(nodes)
-        found = [n for nodes in reached.values() for n in nodes.values()
-                 if (n.type, n.predicate) not in self.schema_info.leaf_families]
-        return ({(n.type, n.name, n.predicate) for n in found if n.wildcard == ''}
-                | self._self_reverse_extra(targets, found, {
-                    (n.type, n.predicate, n.wildcard) for n in found if n.wildcard != ''}))
-
-    def _derived_reverse_candidates(self, relation: str, o_type: str,
-                                    o_name: str, _seen: set | None = None
-                                    ) -> set[tuple[str, str, str]]:
-        """A SUPERSET of the userset subjects whose membership in the derived
-        ``(o_type, o_name, relation)`` the self-relation can change (TK144): the target
-        itself, plus -- per plan leaf, both polarities -- every userset member of the
-        operand under the self-relation (untainted operands exactly, derived ones
-        recursively). Strata bound the recursion EXCEPT through a recursive SCC (TK-312),
-        where a data cycle revisits a target: ``_seen`` holds the ``(relation, type, name)``
-        targets already walked in this call tree, and a revisit adds nothing (the walk in
-        progress already collects its candidates). A userset whose own node no operand
-        reaches answers exactly as without the self-relation, i.e. as the residue says."""
-        seen = set() if _seen is None else _seen
-        if (relation, o_type, o_name) in seen:
-            return set()
-        seen.add((relation, o_type, o_name))
-        proc = self._read_processor()
-        plan = proc.compiled.plans[(o_type, relation)]
-        tainted = proc.compiled.tainted
-        out: set[tuple[str, str, str]] = {(o_type, o_name, relation)}
-        plain: list[tuple[str, str, str]] = []
-        for spec, node in zip(plan.leaves, plan.leaf_nodes, strict=True):
-            if spec.kind == 'closure':
-                plain.append((spec.predicate, o_type, o_name))
-            elif spec.kind == 'derived-computed':
-                out |= self._derived_reverse_candidates(spec.predicate, o_type, o_name, seen)
-            elif spec.kind == 'derived-userset':
-                t, p = node.subject_type, node.subject_predicate
-                for xn in proc.stored_userset_subjects(o_type, o_name, spec.predicate, t, p):
-                    out.add((t, xn, p))
-                    out |= self._derived_reverse_candidates(p, t, xn, seen)
-            elif spec.kind == 'derived-ttu':
-                target = node.target_rel
-                for (pt, pn) in proc.tupleset_parents(o_type, o_name, node.tupleset_rel,
-                                                      node.parent_types):
-                    out.add((pt, pn, target))
-                    if (pt, target) in tainted:
-                        out |= self._derived_reverse_candidates(target, pt, pn, seen)
-                    elif (pt, target) in self._seed_index:
-                        plain.append((target, pt, pn))
-        return out | self._untainted_reverse_userset_keys(plain)
+    def _usersets_to_decide(self, relation: str, o_type: str, o_name: str
+                            ) -> set[tuple[str, str, str]]:
+        """The userset subjects whose membership in the derived ``(o_type, o_name,
+        relation)`` can differ from the stored answer (TK-356): the usersets of the object
+        itself, and every userset of a shape the self-relation can move on other objects."""
+        info_keys = self._declared_keys()
+        out = {(o_type, o_name, p) for t, p in info_keys
+               if t == o_type and (p == relation or self._moved(
+                   p, t, o_type, relation, own_object=True))}
+        far = [(t, p) for t, p in info_keys
+               if self._moved(p, t, o_type, relation, own_object=False)]
+        names = {t: self._entity_names(t) for t in sorted({t for t, _p in far})}
+        return out | {(t, n, p) for t, p in far for n in names[t]}
 
     def _self_reverse_derived(self, relation: str, o_type: str, o_name: str,
                               result: LookupResult) -> None:
         """Correct a derived ``lookup_reverse`` for the self-relation (TK144): every
-        candidate userset subject is decided by ``check`` (which evaluates the plan) and
+        userset the stored answer may be wrong about is decided by ``check`` and
         moved between ``node_ids`` / ``implicit_keys`` (member) and the marker exclusions
         ``excluded_node_ids`` / ``implicit_excluded_keys`` (covered but refused)."""
-        cands = self._derived_reverse_candidates(relation, o_type, o_name)
-        for rn in self.idx._load_nodes(result.node_ids | result.excluded_node_ids).values():
-            if rn.wildcard == '' and rn.predicate != '...':
-                cands.add((rn.type, rn.name, rn.predicate))
+        cands = self._usersets_to_decide(relation, o_type, o_name)
         markers_any = {(t, p) for (t, p, v) in result.markers if v == 'any'}
         want = sorted(cands)
         ids = self.idx.resolve_node_ids([(p, t, n, '') for (t, n, p) in want])
@@ -1863,23 +1839,35 @@ class WildcardIndex:
         to the answer."""
         require_id_source('lookup_bitmap', ids)
         s_pred = _norm_pred(subject_predicate)
-        if ids is None and not self._reads_self_relation(s_pred, subject_type, subject_name):
-            return self._forward_ordinals(s_pred, subject_type, subject_name, object_type,
-                                          relation, ops, watermark)
+        if ids is None:
+            numbered = self._forward_ordinals(s_pred, subject_type, subject_name, object_type,
+                                              relation, ops, watermark)
+            if numbered is not None:
+                return numbered
         names, everything = self._forward_names(s_pred, subject_type, subject_name,
                                                 object_type, relation)
         return self._as_bitmap(names, everything, set(), object_type, ids, ops, watermark)
 
     def _forward_ordinals(self, s_pred: str, s_type: str, s_name: str, o_type: str,
                           relation: str, ops: Codec | None,
-                          watermark: int | None) -> BitmapLookup:
+                          watermark: int | None) -> BitmapLookup | None:
         """``lookup_bitmap`` in the library's own integers: from node ids to ordinals, naming
         only what has none. A node gone between the two reads means a commit landed, and all
-        is read again (the last time it is left out, which refuses)."""
+        is read again (the last time it is left out, which refuses). None for a userset subject
+        allowed on an object that has no node, which only the names path can list."""
         from .id_map import GRAPH_ID_MAP, numbers_of
         session, store = self.idx.session, self.idx.store_id
         for _ in range(NAMING_ATTEMPTS):
-            ids, everything = self._forward_ids(s_pred, s_type, s_name, o_type, relation)
+            if self._reads_self_relation(s_pred, s_type, s_name):
+                if (s_type, s_pred) in self.schema_info.leaf_families:
+                    return None
+                res = self._lookup_filtered(s_pred, s_type, s_name, o_type, relation)
+                if res.implicit_keys:
+                    return None
+                ids = BitMap(res.node_ids)
+                everything = (o_type, relation, 'all') in res.markers
+            else:
+                ids, everything = self._forward_ids(s_pred, s_type, s_name, o_type, relation)
             generation, ordinals, nameless, gone = numbers_of(
                 session, store, ids, o_type, relation)
             if not gone and (generation is not None or not ids):
@@ -1947,7 +1935,13 @@ class WildcardIndex:
             return set(), False
         if self._reads_self_relation(s_pred, s_type, s_name):
             res = self._lookup_filtered(s_pred, s_type, s_name, o_type, relation)
-            return self._result_names(res), (o_type, relation, 'all') in res.markers
+            names, gone = pairreads.names_of(self.idx.session, self.idx.store_id,
+                                             BitMap(res.node_ids), o_type, relation)
+            if gone:                            # left out, an answer of another moment
+                from zanzibar.setengine.engine import StaleLookupIds
+                raise StaleLookupIds('node_ids', [], 'a write removed their nodes meanwhile')
+            return (names | {n for _t, n, _p in res.implicit_keys},
+                    (o_type, relation, 'all') in res.markers)
 
         star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes
                 else None)
@@ -1996,7 +1990,7 @@ class WildcardIndex:
             # would let a star through that now excludes it by that id.
             subject_id = (no_id if s_name == '*' else self._node_ids_where(
                 s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
-            upos, grants = self._residues_that_can_grant(s_pred)
+            upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
             branches.append(_select(
                 answer, col(Node.wildcard), col(Residue.stars), col(Residue.neg), upos,
                 subject_id.label('subject_id')

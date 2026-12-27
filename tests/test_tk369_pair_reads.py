@@ -197,14 +197,8 @@ def internals(w: World, seen: Counter) -> None:
                 names[x] for x in s.idx.lookup_reachable(i[key]))))
         everywhere(lambda s, names, i, key=key: sorted(
             names[x] for x in s.idx.lookup_reverse(i[key])))
-        seen['usersets'] += len(everywhere(lambda s, names, i, key=key: sorted(
-            names[x] for x in s.idx._usersets_reaching([i[key]])[i[key]])))
         seen['direct in'] += len(everywhere(lambda s, names, i, key=key: sorted(
             names[x] for x in procs[s]._direct_incoming(i[key]))))
-    several = keys[::3]
-    everywhere(lambda s, names, i: sorted(
-        (names[o], sorted(names[x] for x in found)) for o, found in
-        s.idx._usersets_reaching([i[k] for k in several]).items()))
     r = random.Random(len(keys))
     pairs = [(a, b) for a in keys for b in keys]
     for a, b in r.sample(pairs, min(len(pairs), 300)):
@@ -251,7 +245,7 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
     print(dict(seen))
     floors = {'allow': 150, 'deny': 1000, 'forward names': 200, 'forward everything': 1,
               'reverse names': 200, 'reverse everyone': 20, 'reverse excluded': 10,
-              'reached': 500, 'usersets': 100, 'direct in': 100, 'linked': 100, 'direct': 20}
+              'reached': 500, 'direct in': 100, 'linked': 100, 'direct': 20}
     assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}
 
 
@@ -316,7 +310,6 @@ def test_a_wrong_guess_of_the_form_is_corrected(engine):
                          lambda i: i.idx.check_reachable_by_id(1, 2),
                          lambda i: i.idx.lookup_reachable(1),
                          lambda i: i.idx.lookup_reverse(1),
-                         lambda i: i.idx._usersets_reaching([1]),
                          lambda i: i._read_processor()._direct_incoming(1)):
                 wrong = w.index(name)
                 wrong.idx.sets_form = name == 'rows'
@@ -569,15 +562,16 @@ def test_a_commit_during_a_userset_lookup(engine, monkeypatch, into_sets):
         w.session = s
         w.sets = w.index('sets')
         assert w.sets.lookup_reverse('viewer', 'doc', '1').node_ids
-        real, done = wildcard_module.WildcardIndex._classify_ids, []
+        real, done = wildcard_module.WildcardIndex._collect_residue_memberships, []
 
         def late(self, *args):
+            # after the closure is read, before the residues and the own-object checks
             if not done:
                 done.append(True)
                 _revoke_and_rebuild(engine, into_sets)
             return real(self, *args)
 
-        monkeypatch.setattr(wildcard_module.WildcardIndex, '_classify_ids', late)
+        monkeypatch.setattr(wildcard_module.WildcardIndex, '_collect_residue_memberships', late)
         result = w.sets.lookup('member', 'group', 'a')
         assert done
         monkeypatch.undo()
@@ -621,7 +615,6 @@ def test_another_stores_ids_answer_nothing(engine):
                     assert not side.idx.direct_edge_exists_by_id(subject, obj), q
                 assert side.idx.lookup_reachable(a) == set(), (asked, other)
                 assert side.idx.lookup_reverse(f) == set(), (asked, other)
-                assert side.idx._usersets_reaching([f]) == {f: {}}, (asked, other)
                 assert proc._direct_incoming(f) == [], (asked, other)
 
 
