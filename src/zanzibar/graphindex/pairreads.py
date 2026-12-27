@@ -21,8 +21,8 @@ from .pairform import SETS_FORM, _OtherForm
 
 #: Ids named by one statement.
 IDS_PER_STATEMENT = 900
-#: Probes of one statement: under SQLite's 500 branches and, at two each, 999 parameters.
-KEYS_PER_STATEMENT = 400
+#: Probes of one statement: under SQLite's 500 branches and, at three each, 999 parameters.
+KEYS_PER_STATEMENT = 300
 #: An answer of more ids than this may be named by one read of the whole relation.
 DENSE_ANSWER = 5000
 
@@ -64,6 +64,12 @@ def _tables() -> tuple[str, str, str, str]:
     return (pairsets._OUT.name, pairsets._IN.name, pairsets._FAMILY.name, pairsets._WHERE.name)
 
 
+def _own(node_id: str) -> str:
+    """That a node belongs to the asking store. The pair tables have no store column, so every
+    read by an id asks this in the same statement (TK-369)."""
+    return f'exists (select 1 from zanzibar_node as n where n.id = {node_id} and n.store_id = :store)'
+
+
 def has(session: Session, store_id: str, pairs: Collection[tuple[int, int]]) -> bool:
     """Whether any of these ``(subject, object)`` pairs is stored. One statement."""
     layout = pairsets.LAYOUT
@@ -73,7 +79,8 @@ def has(session: Session, store_id: str, pairs: Collection[tuple[int, int]]) -> 
     for i in range(0, len(keys), KEYS_PER_STATEMENT):
         part = keys[i:i + KEYS_PER_STATEMENT]
         branches = [f'select 0, subject_id, chunk, body from {out} '
-                    f'where subject_id = :s{n} and chunk = :c{n}' for n in range(len(part))]
+                    f'where subject_id = :s{n} and chunk = :c{n} and {_own(f":s{n}")}'
+                    for n in range(len(part))]
         values: dict[str, Any] = {f's{n}': s for n, (s, _) in enumerate(part)}
         values.update({f'c{n}': c for n, (_, c) in enumerate(part)})
         rows = _run(session, store_id, ' union all '.join(
@@ -88,7 +95,8 @@ def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
     """Every object the subject reaches."""
     layout = pairsets.LAYOUT
     rows = _run(session, store_id,
-                f'select 0, chunk, body from {_tables()[0]} where subject_id = :s union all '
+                f'select 0, chunk, body from {_tables()[0]} where subject_id = :s '
+                f'and {_own(":s")} union all '
                 + _marker('0', 'null'), s=subject_id)
     return [i for _, chunk, body in rows
             for i in _ids_of(pairsets.decode_bits(body, layout), chunk << layout.out_bits)]
@@ -97,10 +105,11 @@ def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
 def _in_rows(session: Session, store_id: str, object_ids: Sequence[int]
              ) -> Iterator[tuple[int, int, pairsets.InRow]]:
     layout = pairsets.LAYOUT
+    reach_in = _tables()[1]
     for i in range(0, len(object_ids), IDS_PER_STATEMENT):
         rows = _run(session, store_id,
-                    f'select 0, object_id, chunk, body from {_tables()[1]} '
-                    'where object_id in :ids union all ' + _marker('0', '0', 'null'),
+                    f'select 0, object_id, chunk, body from {reach_in} where object_id in :ids '
+                    f'and {_own(reach_in + ".object_id")} union all ' + _marker('0', '0', 'null'),
                     expanding=('ids',), ids=list(object_ids[i:i + IDS_PER_STATEMENT]))
         for _, object_id, chunk, body in rows:
             yield object_id, chunk << layout.in_bits, pairsets.decode_in(body, layout)
@@ -123,7 +132,7 @@ def direct_count(session: Session, store_id: str, subject_id: int, object_id: in
     layout = pairsets.LAYOUT
     rows = _run(session, store_id,
                 f'select 0, body from {_tables()[1]} where object_id = :o and chunk = :c '
-                'union all ' + _marker('null'),
+                f'and {_own(":o")} union all ' + _marker('null'),
                 o=object_id, c=subject_id >> layout.in_bits)
     x = subject_id & (1 << layout.in_bits) - 1
     return pairsets.decode_in(rows[0][1], layout).get(x)[0] if rows else 0
@@ -320,8 +329,8 @@ def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate
     if len(ids) > DENSE_ANSWER and session.execute(text(
             f'select count(*) from (select 1 from zanzibar_node where {shape} limit :n) as x'),
             dict(values, n=3 * len(ids) + 1)).scalar_one() <= 3 * len(ids):
-        rows = session.execute(text(f'select id, name from zanzibar_node where {shape}'), values,
-                               execution_options={'yield_per': 10_000})
+        # No server-side cursor: a session in AUTOCOMMIT has none.
+        rows = session.execute(text(f'select id, name from zanzibar_node where {shape}'), values)
         found = [name for i, name in rows if i in ids]
     else:
         query = text('select name from zanzibar_node where id in :ids'

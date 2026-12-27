@@ -105,7 +105,7 @@ from sqlalchemy import event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
-from . import pairstore
+from . import pairform, pairstore
 from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node, ResidueRef, Residue
 from .outbox import outbox_watermark, rows_since_snapshot
 
@@ -886,6 +886,9 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
         if e.direct_edge_count > 0:
             adj.setdefault(e.subject_id, []).append(e.object_id)
         closure[(e.subject_id, e.object_id)] = e.indirect_edge_count
+    # A store in the set form has no edge rows: there is nothing here to compare (row G8).
+    if not closure and session.execute(pairform.rows_guard(store_id, pairform.minus_one())).first():
+        _fail(f'delta-scoped: store {store_id!r} keeps its pairs as sets, which are not audited')
 
     def bfs_reaches(src: int, dst: int) -> bool:
         seen = {src}

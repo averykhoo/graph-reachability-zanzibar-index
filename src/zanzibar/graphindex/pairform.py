@@ -30,12 +30,12 @@ class _OtherForm(Exception):
     """The store is not in the form the statement was made for."""
 
 
-def marked(store_id: str) -> tuple:
+def marked(store_id: Any) -> tuple:
     """The conditions on ``zanzibar_store`` that find the row of a store in the set form."""
     return (_STORE.c.id == store_id, _STORE.c.description == SETS_FORM)
 
 
-def rows_guard(store_id: str, *columns: Any) -> Any:
+def rows_guard(store_id: Any, *columns: Any) -> Any:
     """A branch for a statement on rows: one row of ``columns`` when the store is in the set
     form, none otherwise."""
     return select(*columns).select_from(_STORE).where(*marked(store_id))

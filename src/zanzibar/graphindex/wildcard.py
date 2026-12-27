@@ -23,7 +23,7 @@ from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 
 from pyroaring import BitMap
-from sqlalchemy import Integer, String, and_, cast, func, null, or_, tuple_, union_all
+from sqlalchemy import Integer, String, and_, bindparam, cast, func, null, or_, tuple_, union_all
 from sqlalchemy import select as _select
 from sqlmodel import col, select
 
@@ -89,6 +89,13 @@ class LookupResult:
     implicit_excluded_keys: set[tuple[str, str, str]] = field(default_factory=set)
 
 
+#: The probe of a check on rows, built once: it is every check's statement on pairs.
+_ANY_ROW: Any = union_all(
+    select(col(Edge.id))
+    .where(Edge.store_id == bindparam('store'))
+    .where(tuple_(col(Edge.subject_id), col(Edge.object_id)).in_(bindparam('keys', expanding=True)))
+    .where(Edge.indirect_edge_count > 0),
+    pairform.rows_guard(bindparam('store'), pairform.minus_one())).limit(1)
 #: Times a lookup on the set form is read again because an id it found had no node any more.
 NAMING_ATTEMPTS = 3
 #: One lookup keeps at most this many rows of a kind to use again, then starts over.
@@ -1095,12 +1102,8 @@ class WildcardIndex:
 
     def _any_row(self, keys: list[tuple[int, int]]) -> bool:
         """``_check_internal``'s probe on rows: is there a row for any of these pairs?"""
-        row = self.idx.session.execute(union_all(
-            select(col(Edge.id))
-            .where(Edge.store_id == self.idx.store_id)
-            .where(tuple_(col(Edge.subject_id), col(Edge.object_id)).in_(keys))
-            .where(Edge.indirect_edge_count > 0),
-            pairform.rows_guard(self.idx.store_id, pairform.minus_one())).limit(1)).first()
+        row = self.idx.session.execute(
+            _ANY_ROW, {'store': self.idx.store_id, 'keys': keys}).first()
         if row is None:
             return False
         if row[0] == -1:
