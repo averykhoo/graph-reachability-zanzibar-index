@@ -699,7 +699,7 @@ UNDECORATED = {
     'graphindex.bulk_build.PairSetRows': {MEMORY: '__init__', LOAD: 'write finish'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
-              'assert_write_lock_effective try_row_write_lock is_read_only analyze_table count_table',
+              'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
         LOAD: 'reserve_node_ids load_rows',
         STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
                    'delete_rows rows_by_key upsert_rows delete_by_key',

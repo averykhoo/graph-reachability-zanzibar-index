@@ -4,12 +4,14 @@ id: TK-378
 title: 'Graph index: analyze the residue tables after a bulk build'
 brief: SQLite only needs it; who-can-see is 1 s without, 10 ms with
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Graph index: analyze the residue tables after a bulk build.
@@ -26,3 +28,6 @@ the bulk build and the rebuild leave statistics for every table they fill; a que
 - docs/tk369-pair-reads-2026-12-26.md (arrives with TK-369)
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): closed: who can see Y uses an index on SQLite without statistics; on PostgreSQL a build takes statistics
+  residual risk: RISK-33

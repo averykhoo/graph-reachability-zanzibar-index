@@ -22,11 +22,10 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   by one. Answers are unchanged. On the benchmark's Confluence site (about 190,000 to 740,000
   tuples), lookups were 1.4 to 2 times as fast on SQLite and 1.0 to 1.3 times as fast on
   PostgreSQL; on the Jira site, which has few parents with large rows, there is no difference.
-- `build_index` and `rebuild_index` end by taking statistics of the tables they filled
-  (`ANALYZE`), and the index on the residue references now covers the subject too. Without both,
-  SQLite could read every reference of the store to answer "who can see this object". A database
-  made before keeps the narrower index and is helped by a rebuild; a new database is helped with
-  no rebuild.
+- The index on the residue references now covers the subject too. Without it, SQLite could read
+  every reference of the store to answer "who can see this object". A database made before keeps
+  the narrower index. On PostgreSQL, `build_index` and `rebuild_index` end by taking statistics of
+  the tables they filled (`ANALYZE`).
 - The set engine's first write after opening no longer builds its cycle-check graph from the whole
   store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
   own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
