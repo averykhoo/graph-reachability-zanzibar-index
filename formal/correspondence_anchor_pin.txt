@@ -436,11 +436,11 @@ src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab7
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
 src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b1872
 src/zanzibar/graphindex/pairform.py::set_form	py:function	8e46358e24889594
-src/zanzibar/graphindex/pairreads.py::direct_count	py:function	9311babae8bb0037
+src/zanzibar/graphindex/pairreads.py::direct_count	py:function	72d5d01ee5a39c8f
 src/zanzibar/graphindex/pairreads.py::direct_subjects_of	py:function	5b22a7a4261056a1
 src/zanzibar/graphindex/pairreads.py::forward	py:function	b1ceaa93671d4405
-src/zanzibar/graphindex/pairreads.py::has	py:function	15a5fe2863ed1356
-src/zanzibar/graphindex/pairreads.py::objects_of	py:function	2d4f0be016ed3049
+src/zanzibar/graphindex/pairreads.py::has	py:function	38de3112b1c0396d
+src/zanzibar/graphindex/pairreads.py::objects_of	py:function	31d4734357e8aecb
 src/zanzibar/graphindex/pairreads.py::reverse	py:function	ee9199e7fd1643fc
 src/zanzibar/graphindex/pairreads.py::subjects_of	py:function	dab4e34941325eae
 src/zanzibar/graphindex/pairreads.py::userset_candidates	py:function	a6bee4b6ff5d7b49

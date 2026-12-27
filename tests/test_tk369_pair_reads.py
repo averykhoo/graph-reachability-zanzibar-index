@@ -20,7 +20,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlmodel import Session, SQLModel, select
 
 from tests.dbengine import another_engine, shared_engine
@@ -35,6 +35,7 @@ from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import pairreads, pairsets
 from zanzibar.graphindex import wildcard as wildcard_module
+from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import IndexStore, Node
 from zanzibar.graphindex.pairform import SETS_FORM, _PairSetsNotWritable, set_form
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -584,3 +585,91 @@ def test_a_commit_during_a_userset_lookup(engine, monkeypatch, into_sets):
         monkeypatch.undo()
         fresh = w.index('sets')
         assert _keys(w.sets, result) == _keys(fresh, fresh.lookup('member', 'group', 'a'))
+
+
+# --------------------------------------------------------------------------- #
+# Another store's ids, a session without a transaction, and what is not audited
+# --------------------------------------------------------------------------- #
+
+def test_another_stores_ids_answer_nothing(engine):
+    """Node ids are one series for every store and the pair tables have no store column: a
+    store asked for another's ids must find nothing, one id foreign or both."""
+    with Session(engine) as s:
+        w = docs(s)
+        _build(s, 'src', 'sets2', sets=True)
+        _build(s, 'src', 'rows2', sets=False)
+        keys = [('...', 'user', 'al', ''), ('member', 'group', 'a', '')]     # a direct pair
+
+        def ids(side):
+            got = side.idx.resolve_node_ids(keys)
+            return got[keys[0]], got[keys[1]]
+
+        sides = {name: w.index(name) for name in ('rows', 'sets', 'rows2', 'sets2')}
+        for side in sides.values():
+            a, f = ids(side)
+            assert side.idx.check_reachable_by_id(a, f) and side.idx.lookup_reachable(a)
+            assert side.idx.direct_edge_exists_by_id(a, f)
+        for asked, side in sides.items():
+            side.idx.sets_form = asked.startswith('sets')
+            own_a, own_f = ids(side)
+            proc = side._read_processor()
+            for other, theirs in sides.items():
+                if other == asked:
+                    continue
+                a, f = ids(theirs)
+                for subject, obj in ((a, f), (a, own_f), (own_a, f)):
+                    q = (asked, other, subject, obj)
+                    assert not side.idx.check_reachable_by_id(subject, obj), q
+                    assert not side.idx.direct_edge_exists_by_id(subject, obj), q
+                assert side.idx.lookup_reachable(a) == set(), (asked, other)
+                assert side.idx.lookup_reverse(f) == set(), (asked, other)
+                assert side.idx._usersets_reaching([f]) == {f: {}}, (asked, other)
+                assert proc._direct_incoming(f) == [], (asked, other)
+
+
+def test_a_dense_answer_is_named_without_a_transaction(engine, monkeypatch):
+    """PostgreSQL has no server-side cursor outside a transaction."""
+    monkeypatch.setattr(pairreads, 'DENSE_ANSWER', 1)
+    with Session(engine) as s:
+        w = docs(s)
+        want = w.rows._forward_names('...', 'user', 'al', 'doc', 'viewer')
+        assert len(want[0]) > pairreads.DENSE_ANSWER
+        s.commit()
+    with Session(engine.execution_options(isolation_level='AUTOCOMMIT')) as s:
+        w.session = s
+        side = w.index('sets')
+        with _statements(s) as seen:
+            assert side._forward_names('...', 'user', 'al', 'doc', 'viewer') == want
+        assert any(q.startswith('select id, name from zanzibar_node') for q in seen), seen
+
+
+def test_an_audit_of_the_outbox_refuses_the_set_form(engine):
+    with Session(engine) as s:
+        docs(s)
+        verify_outbox_deltas(s, 'rows', 0, verify_all=True)
+        with pytest.raises(InvariantViolation, match='not audited'):
+            verify_outbox_deltas(s, 'sets', 0, verify_all=True)
+
+
+def test_a_residue_grant_to_one_subject(engine):
+    """``upos`` grants a subject the stars of a residue do not cover, and overrides ``neg``."""
+    with Session(engine) as s:
+        side = docs(s).sets
+        other, star = '[["group", "member"]]', '[["user", "..."]]'
+        residues = [('plain', '[]', '[]', '[5]', 5), ('other-star', other, '[]', '[5]', 5),
+                    ('refused', star, '[5]', '[]', 5), ('granted-back', star, '[5]', '[5]', 5),
+                    ('covered', star, '[]', '[]', 5), ('not-mine', '[]', '[]', '[6]', 5)]
+        assert side._granted_by_residues('user', '...', residues) == {
+            'plain', 'other-star', 'granted-back', 'covered'}
+
+
+def test_a_chunk_that_holds_nothing_is_refused(engine):
+    """``reach_where`` names a chunk that ``reach_out`` does not have: the store is damaged and
+    the answer would be short."""
+    with Session(engine) as s:
+        w = docs(s)
+        al = w.sets.idx.resolve_node_ids([('...', 'user', 'al', '')])[('...', 'user', 'al', '')]
+        assert w.sets._forward_names('...', 'user', 'al', 'doc', 'viewer')[0]
+        s.execute(text('delete from zanzibar_reach_out where subject_id = :s'), {'s': al})
+        with pytest.raises(InvariantViolation, match='holds nothing'):
+            w.sets._forward_names('...', 'user', 'al', 'doc', 'viewer')
