@@ -216,7 +216,8 @@ Each step: built by one agent, checked by another. Step 1 edits the lookup code 
   `::_self_lookup`, `::_self_reverse_derived`; delete `::_derived_reverse_candidates` and
   `::_untainted_reverse_userset_keys`.
 - Records: `formal/CORRESPONDENCE.md` sections 3 and 7; `formal/probes/tk144_sabotage_plugin_2026_10_17.py` and
-  `tests/test_tk312_scc_cascade.py` patch the deleted walk and must be re-pointed, not dropped.
+  `tests/test_tk312_scc_cascade.py` patch the deleted walk and must be re-pointed, not dropped;
+  `tests/test_tk349_lookup_once.py` has a sabotage note that names it.
 - Tests, new `tests/test_tk356_group_reads.py`: check, both lookups at depth 100 and 1,000 (userset and person);
   dense cycle of 8; statement count does not grow with the number of objects; userset lookups equal to the oracle
   over random schemas; the section 1 claim against the oracle (port of `theorem.py`).
