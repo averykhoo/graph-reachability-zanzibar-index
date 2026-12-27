@@ -15,6 +15,8 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   no name, and the unfiltered `lookup` reads only the rows that can grant. Answers are unchanged.
   On SQLite, for a person who sees about 48,000 of 50,000 tickets: the unfiltered lookup 10 s to
   1.4 s and 500 to 16 MB, the bitmap 1.2 s to 0.9 s and 33 to 7 MB.
+  `Store.lookup` filtered by object type and relation still reads everything the subject sees and
+  filters afterwards; on a large store use `lookup_bitmap`.
 - `SetEngine.lookup` and `SetEngine.lookup_bitmap` ("what can this subject see") compute their
   answer set by set instead of checking candidate objects one by one, and are much faster on
   large stores, for groups as subjects too. They answer from an index of the stored tuples by

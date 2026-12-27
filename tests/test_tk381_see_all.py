@@ -29,7 +29,7 @@ from zanzibar.graphindex import id_map, pairreads
 from zanzibar.graphindex.id_map import GRAPH_ID_MAP
 from zanzibar.graphindex.models import Residue
 from zanzibar.graphindex.wildcard import LookupResult
-from zanzibar.setengine.setops import DEFAULT_SETOPS
+from zanzibar.setengine.setops import DEFAULT_SETOPS, PySets
 from zanzibar.store import Store, build_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -662,3 +662,83 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
                                    'sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=?)')
                    for p in plan_of('select zanzibar_node.id, zanzibar_node.wildcard')
                    for line in p)
+
+
+# --------------------------------------------------------------------------- #
+# Gaps found by the check of TK-381: weakenings that no test above noticed
+# --------------------------------------------------------------------------- #
+
+def test_a_bitmap_of_a_userset_applies_the_self_relation(engine):
+    """``group:g#member`` has ``member`` on ``group:g``: the read by node id must not take a
+    subject that reads the self-relation.
+
+    Sabotage (2026-12-27): ``lookup_bitmap`` sends every subject to ``_forward_ordinals``."""
+    with Session(engine) as s:
+        w = World(s, (WILD, WILD_OWC, WILD_FACTS))
+        side = w.index('rows')
+        ask = dict(object_type='group', relation='member')
+        assert side.check('member', 'group', 'g', 'member', 'group', 'g')
+        assert len(side.lookup_bitmap('member', 'group', 'g', **ask).bitmap()) == 1
+
+
+@pytest.mark.parametrize('name', ['rows', 'sets'])
+def test_a_bitmap_of_a_leaf_is_empty_and_the_watermark_is_kept(engine, name):
+    """A leaf family is storage: asked by name it lists nobody's grants, or the operands of a
+    ``but not`` would be handed out.
+
+    Sabotage (2026-12-27): the leaf test of ``_forward_ids`` dropped; ``watermark=None``;
+    the caller's ``ops`` ignored."""
+    with Session(engine) as s:
+        w = World(s, (WILD, WILD_OWC, WILD_FACTS))
+        side = w.index(name)
+        side.idx.sets_form = name == 'sets'
+        leaves = sorted(p for t, p in side.schema_info.leaf_families if t == 'doc')
+        assert leaves
+        reached = {(n.type, n.predicate) for n in side.idx._load_nodes(
+            _reached(side, ('...', 'user', 'al'))).values()}
+        assert reached & side.schema_info.leaf_families     # there is something to hide
+        for leaf in leaves:
+            got = _ask(side, ('...', 'user', 'al'), leaf, watermark=7, ops=PySets)
+            assert (set(got.bitmap()), got.covers_all, got.unmapped) == (set(), False, ()), leaf
+            assert got.watermark == 7 and got.codec is PySets
+
+
+def test_markers_past_one_statement_of_wildcard_shapes(engine, monkeypatch):
+    """More wildcard shapes than one statement asks for: the later ones are read too.
+
+    Sabotage (2026-12-27): ``pairreads.reached`` stops after its first statement."""
+    monkeypatch.setattr(pairreads, 'KEYS_PER_STATEMENT', 1)
+    with Session(engine) as s:
+        w = World(s, (WILD, WILD_OWC, WILD_FACTS))
+        side = w.index('sets')
+        side.idx.sets_form = True
+        assert side.lookup('...', 'user', 'al').markers == {
+            ('group', 'member', 'any'), ('doc', 'owner', 'all')}
+
+
+def test_ordinals_of_two_generations_are_not_mixed(engine, monkeypatch):
+    """A new numbering between two statements that number: ``numbers_of`` names no
+    generation, so its ordinals are not used.
+
+    Sabotage (2026-12-27): it returns either generation."""
+    monkeypatch.setattr(pairreads, 'IDS_PER_STATEMENT', 3)
+    with Session(engine) as s:
+        w = World(s, rich(2), 2)
+        side = w.index('rows')
+        ids, _ = side._forward_ids('...', 'user', 'u0', 'doc', 'can_view')
+        assert len(ids) > 3
+        asked = []
+
+        def renumber(conn, cursor, statement, parameters, context, executemany):
+            if 'case when e.ordinal is null' in statement:
+                asked.append(True)
+                if len(asked) == 1:
+                    s.connection().exec_driver_sql(
+                        'update zanzibar_index_generation set generation = generation - 1 '
+                        "where store_id = 'rows'")
+        event.listen(engine, 'after_cursor_execute', renumber)
+        try:
+            generation, *_ = id_map.numbers_of(s, 'rows', ids, 'doc', 'can_view')
+        finally:
+            event.remove(engine, 'after_cursor_execute', renumber)
+        assert len(asked) > 1 and generation is None

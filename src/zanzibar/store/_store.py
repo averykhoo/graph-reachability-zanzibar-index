@@ -1369,9 +1369,10 @@ class Store:
                        read: Callable[[], BitmapLookup]) -> BitmapLookup:
         """``read``, done again while another process changes the index under it.
 
-        For a plain subject the index is read in one statement. For a userset it takes
-        several, and at READ COMMITTED each sees its own moment: an exception to a wildcard
-        whose node a later commit removed would silently drop out, and that userset be shown.
+        For a plain subject the grants are read in one statement (a later one only names or
+        numbers them). For a userset it takes several, and at READ COMMITTED each sees its own
+        moment: an exception to a wildcard whose node a later commit removed would silently drop
+        out, and that userset be shown.
         Every commit that changes the index moves its cursor or its generation."""
         # Provenance: TK-318; a retry, not a snapshot, because READ COMMITTED is the only
         # level a Store accepts.
