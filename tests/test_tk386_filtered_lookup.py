@@ -321,6 +321,70 @@ def test_markers_past_one_statement_of_wildcard_shapes(engine, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# Gaps found by the independent check of TK-386: weakenings that no test above noticed
+# --------------------------------------------------------------------------- #
+
+@FORMS
+def test_an_index_that_remembers_the_other_form_reads_again(engine, name):
+    """Another process rebuilt the store in the other form: a filtered lookup that still takes
+    it for the old one must notice, not answer from tables that are now empty.
+
+    Sabotage (2026-12-27): ``_matching_rows`` ignores the guard's row -- red,
+    ``assert set() == {('doc', 'd1', 'can_view'), ...}``."""
+    with Session(engine) as s:
+        store = _store(s, name, 3)
+        for kind in (dict(object_type='doc', relation='can_view'), dict(relation='can_view')):
+            store.widx.idx.sets_form = name != 'sets'
+            got = store.lookup('user:al', **kind)
+            assert store.result_keys(got) == {('doc', f'd{i}', 'can_view') for i in (1, 2, 3)}
+            assert store.widx.idx.sets_form is (name == 'sets')
+
+
+def test_names_keep_the_keys_without_a_node(engine):
+    """Answers that have no node are names already, and both translations keep them.
+
+    Sabotage (2026-12-27): ``result_keys`` / ``excluded_keys`` leaves them out -- red,
+    ``assert set() == {('doc', 'x', 'viewer')}``."""
+    with Session(engine) as s:
+        store = _store(s, 'rows', 1)
+        key = ('doc', 'x', 'viewer')
+        assert store.result_keys(LookupResult(implicit_keys={key})) == {key}
+        assert store.excluded_keys(LookupResult(implicit_excluded_keys={key})) == {key}
+
+
+LEADS = '''
+type user
+type group
+  relations
+    define lead: [user]
+    define member: [user] or lead
+type doc
+  relations
+    define viewer: [group#member, group:*#member]
+'''
+
+
+@FORMS
+def test_a_group_has_what_its_wider_relations_were_given(engine, name):
+    """The leads of a group are its members: a document given to the members, or to the members
+    of every group, is the leads' too, though their own node reaches neither.
+
+    Sabotage (2026-12-27): ``_self_lookup`` collects nothing from the other nodes -- both forms
+    red, ``assert set() == {'d1', 'd2'}``; ``_collect_matching_node`` gives a wildcard node no
+    star -- both red, and another group's document is listed:
+    ``assert {'d1', 'd2', 'd3'} == {'d1', 'd2'}``."""
+    facts = [('...', 'user', 'al', 'lead', 'group', 'g'),
+             ('member', 'group', 'g', 'viewer', 'doc', 'd1'),
+             ('member', 'group', '*', 'viewer', 'doc', 'd2'),
+             ('member', 'group', 'other', 'viewer', 'doc', 'd3')]
+    with Session(engine) as s:
+        side = _named(World(s, (LEADS, frozenset(), facts)), name)
+        for kind in (('doc', 'viewer'), ('doc', None), (None, 'viewer')):
+            got = side._lookup_filtered('lead', 'group', 'g', *kind)
+            assert side._result_names(got) == {'d1', 'd2'}, kind
+
+
+# --------------------------------------------------------------------------- #
 # Plans
 # --------------------------------------------------------------------------- #
 

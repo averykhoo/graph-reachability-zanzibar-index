@@ -61,7 +61,8 @@ whole path over the process before the call. Before = `66d66b2`.
 | `u652`, `ticket` `can_view` | 945,164 | 100.7 + 19.1 s, 6,701 MB | 3.6 + 4.1 s, 231 MB |
 | `nobody` (no node), `ticket` `can_view`: the public tickets | 92,168 | 7.2 + 3.0 s, 509 MB | 3.2 + 0.3 s, 50 MB |
 | `nobody`, `ticket` `can_edit`: sees nothing | 0 | 5.3 s, 509 MB | 1.2 s, 2 MB |
-| `u121`, `ticket` (type alone) | 929,536 | 73.3 + 21.0 s, 5,980 MB | 4.0 + 4.1 s, 230 MB |
+| `u121`, `ticket` (type alone; measured by the independent check) | 2,916,933 | 65.8 + 66.5 s, 6,164 MB | 12.4 + 9.5 s, 724 MB |
+| `nobody`, `ticket` (type alone; same) | 247,217 | 5.1 + 4.2 s, 514 MB | 8.2 + 0.8 s, 130 MB |
 | `u121`, `project` (type alone) | 6,160 | 67.5 + 0.2 s, 5,982 MB | 0.7 + 0.0 s, 7 MB |
 
 Of the 230 MB, the lookup itself is about 100 MB; the rest is the set of name tuples the caller gets. Every before and

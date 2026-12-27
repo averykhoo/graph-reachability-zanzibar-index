@@ -729,7 +729,7 @@ UNDECORATED = {
                             'is never pending outside a decorated call': 'start_in_set_form'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
-               'families_of forward reached reverse is_dense names_of'},
+               'families_of forward reached reached_of reverse is_dense names_of'},
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '
