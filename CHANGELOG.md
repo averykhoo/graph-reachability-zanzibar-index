@@ -8,6 +8,16 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [Unreleased]
 
+### Fixed
+
+- A `sync=True` store (the default) could keep allowing what had been revoked when something
+  else had written to its tuple log without applying the write to its index: a `sync=False`
+  store, a bare `TupleSource`, or another version of this library with index tables of its own.
+  Each read now asks the database whether the log has rows the index lacks. If it has, `check`
+  and `check_many` answer from the set engine, and `lookup`, `lookup_reverse` and the bitmap
+  lookups raise `LookupNotFresh` until `catch_up()` (or the next write) applies them. This costs
+  one more statement per read.
+
 ### Changed
 
 - "What can this subject see" on the graph index reads less and holds much less memory.

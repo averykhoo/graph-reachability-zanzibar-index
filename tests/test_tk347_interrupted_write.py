@@ -241,7 +241,7 @@ class World:
             oracle = Oracle(self.schema, [
                 OracleTuple('...', *u.split(':'), r, *o.split(':')) for u, r, o in tuples])
             truth = self.grid(_SixParts(oracle))
-            reopened = Store(session, self.store_id)
+            reopened = Store(session, self.store_id, sync=self.store.sync)  # TK-390
             assert self.store.lag() == reopened.lag()
             assert self.grid(self.store) == self.grid(reopened)     # bounded-stale, but equally
             assert self.store.lag() == 0 or not self.store.sync
@@ -978,7 +978,8 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
     assert len(marked) == STATEMENTS[world.engine.dialect.name]
 
 
-STATEMENTS = {'sqlite': 29, 'postgresql': 26}
+# One more for the check since TK-390: whether the index is at the log head.
+STATEMENTS = {'sqlite': 30, 'postgresql': 27}
 
 
 def test_every_public_store_method_settles_first():

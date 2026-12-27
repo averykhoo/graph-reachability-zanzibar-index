@@ -249,15 +249,16 @@ print(reader.check("user:bob", "viewer", "doc:d1", at_least=revoke_token))  # ->
 ```
 
 Opening a store with the default `sync=True` does **not** apply the backlog that async
-instances left. The instance applies it at its own next write or `catch_up()`, so until
-then its untokened reads are as stale as an async instance's. A read-only process
-serving an async store must either run `catch_up()` itself or pass tokens.
+instances left; its own next write or `catch_up()` does. Until then it does not serve the
+lagging index either: `check` answers from the set engine, and the lookups raise
+`LookupNotFresh`. A read-only process that needs lookups, or untokened reads at the
+index's speed, must open with `sync=False`, whose untokened reads can be stale.
 
 ```python
 print(reader.lag())  # -> 1
-print(reader.check("user:bob", "viewer", "doc:d1"))  # -> True
-reader.catch_up()
 print(reader.check("user:bob", "viewer", "doc:d1"))  # -> False
+reader.catch_up()
+print(reader.lag())  # -> 0
 ```
 
 ## Check that the index is applying
