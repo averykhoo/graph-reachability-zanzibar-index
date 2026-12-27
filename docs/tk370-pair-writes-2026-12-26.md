@@ -97,9 +97,15 @@ node's pairs, about 100 bytes a pair; it is NOT bounded. The whole removal was n
 
 ## Tests
 
-`tests/test_tk370_pair_writes.py` (its docstring holds the sabotage table). The write suites
-with every store forced into the set form:
-`docs/evidence/tk370-pair-writes-2026-12-26/force_sets.py`.
+`tests/test_tk370_pair_writes.py`, 83 tests; its docstring holds the sabotage table. Run on
+SQLite and PostgreSQL (MEASURED 2026-12-27; one test, the plans, is skipped on the server).
+
+The write suites with every store forced into the set form
+(`docs/evidence/tk370-pair-writes-2026-12-26/force_sets.py`, 77 modules, 2,048 tests, run before
+the two fixes above): 65 fail, all in modules that read or damage edge rows, count rows
+statements, subclass the overlay or need `derived`; the two faults above were among them. The
+matrix, wildcard-property, hypothesis, connected-store and processor modules pass. The other 163
+test modules were not run under the switch.
 
 ## Not done
 
