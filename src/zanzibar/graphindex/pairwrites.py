@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
+from sqlmodel import Session
+
 from . import core        # a module: ``core.py`` imports this one on its way
 from .models import Node
 from .pairfacts import SetPairs
@@ -29,7 +31,7 @@ class SetWrites(SetPairs):
     """``RowPairs`` on ``zanzibar_reach_*``: the reads of ``SetPairs`` and the changes. Only
     inside a write call, which holds the store lock; the ids given are of this store."""
 
-    def __init__(self, session, store_id: str):
+    def __init__(self, session: Session, store_id: str):
         super().__init__(session, store_id)
         self.writer = PairSets(session, store_id)
 

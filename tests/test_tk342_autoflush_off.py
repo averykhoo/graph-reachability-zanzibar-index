@@ -680,11 +680,13 @@ OWN = 'opens a session of its own, with autoflush on'
 #: Every method of it runs inside a write call: ``write_call`` flushes what is pending first, and
 #: the rows it changes are never pending on the session (they are Core statements).
 INSIDE_A_WRITE_CALL = {'graphindex.overlay.Overlay',          # and what it alone holds and calls
-                       'graphindex.pairstore.RowPairs'}
+                       'graphindex.pairstore.RowPairs',
+                       'graphindex.pairwrites.SetWrites'}
 #: Its own rows are Core statements, so never pending. It does not flush the
 #: caller's pending NODES either (``Session.connection`` never does), and ``apply`` can raise half
-#: way. The task that first calls it (TK-368 on) calls it under a decorated method, after a flush.
-UNWIRED = 'nothing in the library calls it yet; its rows are Core statements, never pending'
+#: way. A write calls ``apply`` and ``lock`` only through ``SetWrites``, inside a write call
+#: (TK-370); the other callers are the reads of ``SetPairs``.
+UNWIRED = 'the library calls it only inside a write call; its rows are Core statements'
 #: ``module[.Class]`` -> {public name: why it is NOT decorated}
 UNDECORATED = {
     '_interrupt': {
@@ -721,7 +723,9 @@ UNDECORATED = {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
-    'graphindex.pairform': {STATEMENT: 'set_form'},
+    'graphindex.pairform': {STATEMENT: 'set_form',
+                            'tests and benchmarks: an UPDATE, then asks for a node, which '
+                            'is never pending outside a decorated call': 'start_in_set_form'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
                'families_of forward reverse names_of'},
@@ -734,7 +738,7 @@ UNDECORATED = {
         MEMORY: '__init__',
         UNWIRED: 'into out_of direct_into block paths_into paths_out_of direct_touching sizes '
                  'direct_sums_out direct_counts_into largest_paths reached'},
-    'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between'},
+    'graphindex.pairstore': {READS: 'iter_pairs direct_pairs_between direct_pairs_of_sets'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '

@@ -74,7 +74,9 @@ from tests.test_tk349_scope_fuzz import _batch, _draw
 from tests.test_tk365_pairstore import _paths
 from zanzibar.graphindex import core, overlay, pairstore
 from zanzibar.graphindex.models import Node
+from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.graphindex.pairstore import RowPairs
+from zanzibar.graphindex.pairwrites import SetWrites
 from zanzibar.schema import (AdmissionRejected, PathCountExceeded, UnsupportedByGraphIndex,
                              parse_openfga_schema)
 from zanzibar.store import Store
@@ -108,6 +110,13 @@ ELSEWHERE = {
     'graphindex/wildcard.py::WildcardIndex._check_internal': 'likewise',
     'graphindex/wildcard.py::WildcardIndex._forward_names': 'a lookup, no write',
     'graphindex/wildcard.py::WildcardIndex._reverse_names': 'a lookup, no write',
+    # the rows' statements of reads outside a write call (TK-369), one function each
+    'graphindex/core.py::ReachabilityIndex._pair_count': 'the two point reads by id',
+    'graphindex/core.py::ReachabilityIndex._far_ends': 'the two id lookups',
+    'graphindex/core.py::ReachabilityIndex._usersets_from_rows': '``_usersets_reaching``',
+    'graphindex/processor.py::DeltaProcessor._direct_incoming_rows': '``_direct_incoming``',
+    'graphindex/wildcard.py::WildcardIndex._forward_rows': '``_forward_names``',
+    'graphindex/wildcard.py::WildcardIndex._reverse_rows': '``_reverse_names``',
     'graphindex/invariants.py::ParanoiaGuard._record_edge_flips': 'watches flushes; no statement',
     'graphindex/invariants.py::ParanoiaGuard._watch_edge_writes': 'watches statements; makes none',
 }
@@ -398,7 +407,8 @@ def test_a_write_reaches_the_pair_table_only_through_the_module(tmp_path, monkey
 
 #: What can stand behind the overlay, and whether it keeps the ``derived`` flag of a pair. A new
 #: storage form is added here and must answer the same model.
-IMPLEMENTATIONS = [pytest.param(RowPairs, True, id='rows')]
+IMPLEMENTATIONS = [pytest.param(RowPairs, True, id='rows'),
+                   pytest.param(SetWrites, False, id='sets')]        # TK-370
 
 #: ``(subject, object)`` of the direct edges written first. ``u`` users, the rest groups.
 #: ``p r`` is direct and also goes by ``q``: more paths than direct edges on a direct pair of a
@@ -525,8 +535,20 @@ def _changes(m, model):
         model.change(s, o, 0, paths)                        # ``a c``: a grant taken away
 
 
-def _built(session, store_name):
+def _behind(monkeypatch, pairs) -> bool:
+    """Put ``pairs`` behind the overlay. True for ``SetWrites``, which the overlay takes by
+    itself for a store in the set form; any other class takes the place of ``RowPairs``."""
+    if pairs is SetWrites:
+        return True
+    monkeypatch.setattr(pairstore, 'RowPairs', pairs)
+    return False
+
+
+def _built(session, store_name, sets=False):
     store = Store(session, store_name, schema=GRAPH, paranoia='off')
+    if sets:
+        start_in_set_form(session, store_name)
+        session.commit()
     for s, o in WRITTEN:
         store.add_tuple(*(('...', 'user', s) if s[0] == 'u' else ('member', 'group', s)),
                         'member', 'group', o)
@@ -542,7 +564,7 @@ def test_every_read_sees_what_waits(tmp_path, monkeypatch, pairs, keeps_derived)
     still held, and once more after it was forgotten. Every answer is the model's. With little
     read beforehand and with a bound of 1, where a whole side is asked of the database; four
     ids a statement, so that every read of many takes several."""
-    monkeypatch.setattr(pairstore, 'RowPairs', pairs)
+    sets = _behind(monkeypatch, pairs)
     monkeypatch.setattr(core, 'IDS_PER_STATEMENT', 4)
     engine = shared_engine(tmp_path, 'wait.db')
     sent_first: Counter = Counter()
@@ -550,7 +572,7 @@ def test_every_read_sees_what_waits(tmp_path, monkeypatch, pairs, keeps_derived)
         monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', bound)
         for ask in ASKS:
             with closing(Session(engine)) as session:
-                store, ids = _built(session, f'{ask}-{bound}')
+                store, ids = _built(session, f'{ask}-{bound}', sets)
                 model = Model(ids)
                 where = ask, bound
                 with store.widx.idx._write_call() as m:
@@ -579,10 +601,10 @@ def test_the_largest_count_and_the_path_bound_see_what_waits(tmp_path, monkeypat
     """``largest_stored`` finds the largest of a block taken over several statements, wherever
     it is. And the path bound, which asks it for a block too large to read, counts a change
     that still waits."""
-    monkeypatch.setattr(pairstore, 'RowPairs', pairs)
+    sets = _behind(monkeypatch, pairs)
     monkeypatch.setattr(core, 'IDS_PER_STATEMENT', 4)
     with closing(Session(shared_engine(tmp_path, 'bound.db'))) as session:
-        store, ids = _built(session, 's')
+        store, ids = _built(session, 's', sets)
         model = Model(ids)
         idx = store.widx.idx
         with idx._write_call() as m:
