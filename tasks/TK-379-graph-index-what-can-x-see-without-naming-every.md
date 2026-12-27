@@ -4,12 +4,14 @@ id: TK-379
 title: 'Graph index: what can X see without naming every object'
 brief: Decide before TK-372 fixes the new residue table; 0.5 s is a target, not a condition
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Graph index: "what can X see" without naming every object.
@@ -28,3 +30,6 @@ a prototype measured on the full-size database, then go or no-go recorded here B
 - docs/tk369-pair-reads-2026-12-26.md (arrives with TK-369)
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): closed: go, in two parts: TK-381 now with no table change, TK-382 inside the cut-over
+  residual risk: none
