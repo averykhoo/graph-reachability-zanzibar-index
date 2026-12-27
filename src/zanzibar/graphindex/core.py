@@ -10,7 +10,7 @@ from types import EllipsisType
 from typing import Any, NoReturn, Protocol, TypeVar, cast
 from sqlalchemy import (ARRAY, ColumnElement, Connection, CursorResult, Engine, FromClause, Row, Table, any_,
                         bindparam, cast as cast_to, column, delete, event, func, insert,
-                        literal_column, select as sa_select, true, tuple_, union_all, update)
+                        literal_column, select as sa_select, true, tuple_, union_all, update, String)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -1691,3 +1691,38 @@ class ReachabilityIndex:
         return self.read_pairs(
             lambda: self._far_ends(Edge.object_id, Edge.subject_id, object_id),
             lambda: set(_set_reads().subjects_of(self.session, self.store_id, object_id)))
+
+    def _usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Any]]:
+        """The nodes other than bare names (``user:alice``, ``user:*``) that can reach each of
+        these nodes, by id; each with its ``id``, ``type``, ``name``, ``predicate`` and
+        ``wildcard``."""
+        want = sorted(set(object_ids))
+        return self.read_pairs(lambda: self._usersets_from_rows(want),
+                               lambda: self._usersets_from_sets(want))
+
+    def _usersets_from_rows(self, want: list[int]) -> dict[int, dict[int, Any]]:
+        out: dict[int, dict[int, Any]] = {i: {} for i in want}
+        for i in range(0, len(want), IDS_PER_STATEMENT):
+            query = union_all(
+                select(col(Edge.object_id), col(Node.id), col(Node.type), col(Node.name),
+                       col(Node.predicate), col(Node.wildcard))  # type: ignore[call-overload]
+                .select_from(Edge).join(Node, col(Node.id) == col(Edge.subject_id))
+                .where(Edge.store_id == self.store_id)
+                .where(col(Edge.object_id).in_(want[i:i + IDS_PER_STATEMENT]))
+                .where(Edge.indirect_edge_count > 0)
+                .where(Node.store_id == self.store_id)
+                .where(Node.predicate != '...'),
+                # Typed, or PostgreSQL refuses the union.
+                pairform.rows_guard(self.store_id, pairform.minus_one(), pairform.minus_one(),
+                                    *[cast_to(literal_column('null'), String)] * 4))
+            for row in self.session.execute(query).all():
+                if row[1] == -1:
+                    raise pairform._OtherForm
+                out[row[0]][row.id] = row
+        return out
+
+    def _usersets_from_sets(self, want: list[int]) -> dict[int, dict[int, Any]]:
+        found = _set_reads().userset_candidates(self.session, self.store_id, want)
+        nodes = self._load_nodes(sorted({i for ids in found.values() for i in ids}))
+        return {o: {i: nodes[i] for i in found.get(o, ())
+                    if i in nodes and nodes[i].predicate != '...'} for o in want}

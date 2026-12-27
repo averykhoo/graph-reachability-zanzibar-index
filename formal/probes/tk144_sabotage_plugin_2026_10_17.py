@@ -126,7 +126,7 @@ def _apply(mode):
         _patch(WildcardIndex, '_check_derived',
                "\n        return subj is None or subj.id not in neg",
                "\n        return subj is not None and subj.id not in neg")
-    elif mode == 'S14':     # the same edges-alone reading on the LIVE (C5) userset read
+    elif mode == 'S14':     # the same edges-alone reading on the evaluated (C5) userset read
         _patch(WildcardIndex, '_check_derived',
                "return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)",
                "return (self._get_concrete(s_pred, s_type, s_name) is not None\n"

@@ -100,6 +100,7 @@ ELSEWHERE = {
     'store/build.py::rebuild_index': 'deletes a whole index before a rebuild',
     'graphindex/core.py::<module>': 'import; the classes a savepoint rollback expires',
     'graphindex/core.py::reached_names': "the statement of ``RowPairs.reached``, its only caller",
+    'graphindex/core.py::ReachabilityIndex._usersets_from_rows': 'a lookup, no write',
     'graphindex/core.py::ReachabilityIndex._pair_count': 'the rows statement of a check by id, no write',
     'graphindex/core.py::ReachabilityIndex._far_ends': 'the rows statement of a lookup by id, no write',
     'graphindex/core.py::ReachabilityIndex.check_reachable_by_id':

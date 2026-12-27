@@ -207,6 +207,10 @@ read them that way. In particular:
   a plain public subject (`user:*`). A `check` whose object is a wildcard (`doc:*`), or
   whose subject is a wildcard userset (`group:*#member`), is outside the proved scope and
   is checked by tests only.
+- **A group as the subject on an `and` / `but not` relation is read by a shortcut the proof
+  does not cover.** The proved model evaluates the relation for `group:eng#member` when asked.
+  The code reads the stored answer, except where an analysis of the schema says that the
+  group being a member of itself can change it. That analysis is checked by tests only.
 - **`lookup`, `lookup_reverse` and `expand` are not modelled.** Only `check` is proved.
   The lookup surfaces are checked by the lookup gate and by fuzzing.
 - **Building an index in bulk is not modelled.** {py:func}`zanzibar.store.build_index`,

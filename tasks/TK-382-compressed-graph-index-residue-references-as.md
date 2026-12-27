@@ -27,3 +27,8 @@ every write keeps the sets equal to the residue rows, checked both ways by the s
 
 ## Read first
 - docs/tk379-see-all-2026-12-27.md
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-27: "maybe that can be done in the same query with an \"and not\" section in the sql, which returns less from the db and might be faster in postgres since it reduces io". Asked of the builder: keep exclusions and grants apart in the subject-keyed sets, so a lookup fetches one subject's exclusions and subtracts them, instead of reading the exclusion list of every starred residue (READ on full Jira: 217,292 starred rows, 28.8 MB of lists). A missing entry would then be a wrong ALLOW, so the audit must compare it with the residue both ways. Still to measure, on both databases: the edge, the star and the exclusion of one check in ONE statement (three today).
+- 2026-12-26a (claude-code/cloud): Built on wt/refsets (5bdc713) and checked independently: no wrong answer over 150 random histories on SQLite and PostgreSQL, 338 cut writes, and every full-Jira answer the same as before. Full Jira, first run, loaded: a group filtered by ticket 32.6 to 0.11 s; the heavy user filtered by ticket 26.5 to 4.6 s; the reverse index 555 to 15.7 MB. In fix: old set stores must be refused loudly (they miss grants in lookups), and 12 more tests, one for a lost exclusion no test saw. Merges after TK-356.

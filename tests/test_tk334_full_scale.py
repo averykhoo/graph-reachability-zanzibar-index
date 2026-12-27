@@ -463,7 +463,7 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             assert each['heavy']['size_p50'] >= each['typical']['size_p50'] >= each['small']['size_p50'], {c: r['size_p50'] for c, r in each.items()}
         # The group questions: a class for each size of group that has any (a tiny site may lack one), and can_view once.
         asked = {r['op'] for r in recs if r['phase'] == 'op' and ', group' in r['op']}
-        classed = {f'{op}, {c}' for op in ('check, group', 'what can X see, group', 'what can X see, group, names') for c in fs.CLASSES}
+        classed = {f'{op}, {c}' for op in ('check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, names of the bitmap') for c in fs.CLASSES}
         assert {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy', 'what can X see, group, can_view'} <= asked <= classed | {
             'what can X see, group, can_view'}, asked
         assert all(f'what can X see, names, {c}' in ops for c in fs.CLASSES), sorted(ops)         # by name too, with its own times
@@ -520,10 +520,10 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
                 assert r['server'].get('why_not') == "the server's processes are not on this machine" or r['server']['base_mb'] > 0, r
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
     # check, expand, who, what (a class each), a group: check (the answers there are), what it can see (a class each) and can_view, the writes.
-    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 4 * 3 + k + 2 * n + 1 + 2 * 3 for k in (1, 2) for n in (1, 2, 3)), calls
+    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 5 * 3 + k + 3 * n + 1 + 2 * 3 for k in (1, 2) for n in (1, 2, 3)), calls
     assert not list((tmp_path / 'db').iterdir())
     bad, lines = fs.compare(runs)
-    assert not bad and len(lines) == 12 and not any('nobody else' in x for x in lines), lines
+    assert not bad and len(lines) == 14 and not any('nobody else' in x for x in lines), lines
     page = fs.report(tmp_path / 'out.jsonl')
     assert page.count('NO RECORD') and 'NOT FULL SIZE' in page and 'WRONG' not in page
 
@@ -1281,8 +1281,8 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     timed = [r for r in mem if r.get('in_reads')]
     # One for each class of each lookup, from its timed call, and no copy beside them.
     groups = sum(r['op'] == 'what can X see, group' for r in mem)
-    each = [*(op for op in ('expand', 'who can see Y', 'what can X see', 'what can X see, names') for _ in fs.CLASSES),
-            *['what can X see, group', 'what can X see, group, names'] * groups, 'what can X see, group, can_view']
+    each = [*(op for op in ('expand', 'who can see Y', 'what can X see', 'what can X see, names', 'what can X see, names of the bitmap') for _ in fs.CLASSES),
+            *['what can X see, group', 'what can X see, group, names', 'what can X see, group, names of the bitmap'] * groups, 'what can X see, group, can_view']
     held = [r['op'] for r in mem if r['op'] in fs.LOOKUPS]             # the two forms of a lookup are not timed in one order
     assert groups and [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == held and sorted(held) == sorted(each), mem
     assert all(r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 and r['call'].endswith(', in its timed call') for r in timed), timed
@@ -1488,7 +1488,7 @@ class _Got:
 
 def _engine(**more):
     empty = lambda *_, **__: _Got()     # noqa: E731
-    return types.SimpleNamespace(**{**dict(check=lambda *_: False, expand=empty, who_can=empty, can_see=empty, names=empty, catch_up=lambda: None), **more})
+    return types.SimpleNamespace(**{**dict(check=lambda *_: False, expand=empty, who_can=empty, can_see=empty, names=empty, bitmap_names=empty, catch_up=lambda: None), **more})
 
 
 def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
@@ -1529,7 +1529,7 @@ def test_the_memory_of_a_slow_lookup_is_that_of_its_timed_call(tmp_path):
     """The peak is reset just before the call, and the collection stands outside its time. A cut call keeps its peak and
     makes its action slow, so that no copy repeats it; a call of an action that is not slow leaves no record.
 
-    SABOTAGES (2026-12-26): no reset before the call: ``assert 80 < 299.9 < 130``; the collection is inside the time: ``assert 500.6 < 300``;
+    SABOTAGES (2026-12-26): no reset before the call: ``assert 80 < 299.9 < 130``; the collection is inside the time: ``assert 4361.7 < 3000`` (2026-12-27);
     a cut call does not mark the action: ``assert 'who can see Y' in set()``; recorded whether slow or not: ``assert 3 == 2``."""
     recs = _peaks(f"""
 import time
@@ -1541,7 +1541,7 @@ def cycles():
         a = [bytes(1000)]
         a.append(a)
 real = fs.hand_back
-fs.hand_back = lambda: (time.sleep(0.5), real())
+fs.hand_back = lambda: (time.sleep(4), real())         # far above what 100 MB takes on a loaded machine (0.6 s seen)
 stage = t._reads_stage(Path({str(tmp_path)!r}), emit, None)
 gc.disable()
 alloc(300)                                          # the peak of the process's life
@@ -1560,7 +1560,7 @@ stage.ask('expand', [('x', 'T0')], lambda q: None, memory={{'T0': 'x'}}, **kw)
     assert len(mem) == 2, mem
     one, cut = mem
     assert (one['op'], one['call'], one['cut']) == ('what can X see', 'heavy: u1, in its timed call', None) and 80 < one['extra_mb'] < 130, one
-    assert one['ms'] < 300 and one['timed'] and one['in_reads'], one
+    assert one['ms'] < 3000 and one['timed'] and one['in_reads'], one
     assert cut['cut'] == 'cut at 1 s' and 40 < cut['extra_mb'] < 90 and cut['size'] is None, cut
 
 
@@ -1682,7 +1682,7 @@ def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow,
     stage.questions = lambda: qs
     fs.Stage.memory(stage)
     skipped = not (side is fs.BitmapSide and slow == 'what can X see')
-    reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2) + ['what can X see, names'] * 2]
+    reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2) + ['what can X see, names'] * 2 + ['what can X see, names of the bitmap'] * 2]
     first = ['first lookup'] * (side is fs.SetSide)     # and the set engine has its view before any copy
     assert order == [*first, *reads, 'add', 'remove', 'memory, insert: one', 'memory, delete: one']
 

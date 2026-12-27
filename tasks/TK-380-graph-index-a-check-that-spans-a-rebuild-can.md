@@ -30,3 +30,6 @@ RUN by the TK-369 verifier on PostgreSQL, 4 readers against continuous rebuilds:
 - docs/tk369-pair-reads-2026-12-26.md (arrives with TK-369): the guard on the store row, which a build number could join
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Being built with TK-387 on wt/rebuildspan, stacked on wt/refsets (TK-382). Plan doc: docs/tk380-rebuild-span-2026-12-27.md.
+- 2026-12-26a (claude-code/cloud): Also covers, from the check of TK-382: a type-only lookup by a group can mix two moments while ordinary writes commit (about 1 in 2,000 reads on PostgreSQL).

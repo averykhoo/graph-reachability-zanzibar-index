@@ -1,6 +1,13 @@
 # TK-356 step 1: a group as the subject reads the stored answer
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-356 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-356. Freeze when the row closes.
+
+**2026-12-27, after the independent check** (corrections; the text below is already corrected):
+`_usersets_to_decide` checked every entity of a moved type, so "who can see this" grew with the store (the check:
+1,005 checks and 1.6 to 2.7 s for a 5-page cycle among 1,000 pages, against 0.02 to 0.05 s before). The walk down
+the object's plan is back, as a stack and not a recursion, and only its finds of a moved shape are checked.
 
 Labels: **RUN** (executed, literal numbers), **READ** (first-hand in the code), **REASONED** (argued, not run).
 The design is `docs/tk356-stored-group-answers-2026-12-27.md`; its section 1 is wrong as written, and the build
@@ -18,8 +25,13 @@ Reads only: no table, no stored row and no write path changed.
 - `graphindex/wildcard.py`: `::WildcardIndex._check_derived` reads the residue for a userset except on moved keys.
   `::_self_lookup` lists the stored answers and corrects them by `check` on its own object and on moved keys;
   a refused key is removed. `::_self_reverse_derived` decides `::_usersets_to_decide` only.
-- The recursive walk `_derived_reverse_candidates` / `_untainted_reverse_userset_keys` is deleted, and with it
-  `core.py::_usersets_reaching` and `pairreads.py::userset_candidates`, which it alone used.
+- `::_userset_candidates` (REASONED superset): the usersets the object's operands are reached by, under the
+  self-relation, recursing through derived operands, stored usersets and parents with a stack. A userset whose
+  answer differs from the stored one is reached by some operand or is one of the walked keys. It runs only when a
+  shape can move on other objects for the key asked. It replaces the recursive `_derived_reverse_candidates`.
+- What it cannot bound: a grant to every group (`[g:*#m]`) and a parent that is every folder (`[folder:*]`) make
+  every such entity a candidate; there the answer itself covers them all. The forward `lookup` of a moved shape
+  still checks every entity of the moved types, as before this change.
 - `::_residues_that_can_grant` and `pairreads.py::_grants`: a userset needs the rows with a star and those
   `ResidueRef` says record it, not every row with a `upos`. A missing `ResidueRef` row could only deny.
 - `lookup_bitmap` of a userset numbers node ids like a person's (`::_forward_ordinals`), and falls back to the names
@@ -43,6 +55,11 @@ residue is the answer without the rule. **Not proven in Lean**; `formal/CORRESPO
 - The pinned pairs of the shipped schemas (equal to the check's `vlib.py::Mine`, RUN once by script).
 - Confluence: a page chain 1,000 long and 8 pages that are all parents of each other. Statement pins.
 - A recursive moved key: 40 deep answers, 400 deep raises `RecursionError` (TK-384).
+
+- Who a listing must decide, one world per way the walk finds a userset, and a check and statement count that is
+  the same at 8 and at 60 pages (RUN). Each way broken once goes red.
+- A soak outside the gate (RUN 2026-12-27, SQLite): `lookup_reverse` of every userset against the oracle on random
+  worlds; the counts are on the row's report.
 
 ## Measurements
 
@@ -72,7 +89,8 @@ type to find the starred ones (REASONED, not profiled).
 - Wrong ALLOW: the analysis is argued and tested, not proven. It is the one thing to attack.
 - A recursive moved key still recurses through data, and exponentially on a dense cycle, as before (TK-384). No
   shipped schema was run into it; Confluence's moved keys are on spaces and page restrictions.
-- A moved key's lookup is still one `check` per entity (step 3, stored cross answers, not built).
+- A moved key's forward `lookup` is still one `check` per entity, and its `lookup_reverse` one per candidate
+  userset (step 3, stored cross answers, not built).
 - Full-size Confluence was not built or measured.
 - `lookup_reverse_bitmap` of a userset still goes through `lookup_reverse`.
 - `lookup` of a userset still has up to two unverified-on-third-try reads (`::_read_once`, TK-355), as before.

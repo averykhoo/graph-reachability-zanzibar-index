@@ -148,6 +148,21 @@ def _sizes() -> dict[str, Any]:
     return dict(in_size=1 << pairsets.LAYOUT.in_bits, out_size=1 << pairsets.LAYOUT.out_bits)
 
 
+def userset_candidates(session: Session, store_id: str, object_ids: Sequence[int]
+                       ) -> dict[int, BitMap]:
+    """For each object, the ids that reach it and are not concrete bare names: the usersets,
+    and whatever no family holds (the wildcard nodes), which the caller looks up."""
+    members: dict[int, BitMap] = defaultdict(BitMap)
+    for object_id, base, row in _in_rows(session, store_id, object_ids):
+        members[object_id] |= BitMap(base + x for x in row.members)
+    every = BitMap().union(*members.values())
+    bare = BitMap()
+    for (_, predicate), ids in families_of(session, store_id, every).items():
+        if predicate == '...':
+            bare |= ids
+    return {o: m - bare for o, m in members.items()}
+
+
 def _add_bits(into: BitMap, chunk: int, body: bytes) -> None:
     layout = pairsets.LAYOUT
     base, mask = chunk << layout.out_bits, pairsets.decode_bits(body, layout)

@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from sqlalchemy.pool import NullPool
 from benchmarks import atlassian_scale_gen as gen
 from benchmarks import full_scale as fs
 from benchmarks import full_scale_run as runner
+from tests import server_elsewhere
 from tests import test_tk334_full_scale as t334
 from tests.dbengine import rdbms_dsn
 from tests.test_tk334_full_scale import _Got, _engine, _reads_stage, _written
@@ -377,7 +379,7 @@ def test_a_group_question_has_a_limit_of_its_own(cell):
     rc, recs = cell('set', '--no-throughput', '--group-cap', '0.000001')
     ops = [r for r in recs if r['phase'] == 'op']
     cut = {r['op'].rsplit(', ', 1)[0] for r in ops if 'was cut at' in str(r.get('stopped'))}
-    assert cut == {'check, group', 'what can X see, group', 'what can X see, group, names'}, (rc, cut)
+    assert cut == {'check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, names of the bitmap'}, (rc, cut)
     assert rc == 0 and not [r for r in recs if r['phase'] == 'assertion_failed']
 
 
@@ -398,7 +400,7 @@ class Run:
 
     def argv(self, *more, extra=()) -> list:
         dsn = rdbms_dsn()
-        return [sys.executable, '-u', '-m', 'benchmarks.full_scale_run', '--out', str(self.dir / 'out.jsonl'), '--dbdir', str(self.dir / 'db'),
+        return [sys.executable, '-u', '-m', *server_elsewhere.runner_module(dsn), '--out', str(self.dir / 'out.jsonl'), '--dbdir', str(self.dir / 'db'),
                 '--cells', str(self.dir / 'cells.json'), '--busy-cores', '1000', '--busy-window', '0.05', '--need-free-mb', '1', '--need-disk-mb', '1', *more,
                 '--', *SMALL, *(['--db', 'pg', '--dsn', dsn] if dsn else []), *extra]
 
@@ -524,7 +526,9 @@ def test_when_everything_is_killed_the_next_run_removes_what_was_left(run):
 
 
 def test_told_to_keep_it_a_stopped_cell_leaves_its_database(run):
-    """SABOTAGE, seen red: ``--keep-db`` does not reach the cell: ``assert ('full-rwzs3pf_' in [])``."""
+    """SABOTAGES, seen red: ``--keep-db`` does not reach the cell: ``assert ('full-rwzs3pf_' in [])``. On a server elsewhere
+    (``tests/server_elsewhere.py``): the cell is not started through the stand-in, the runner keeps its own ``subprocess``,
+    or the cell puts no stand-in in: ``AssertionError`` with ``the CPU of the server cannot be read`` in the runner's log."""
     child = run.start('--keep-db')
     second = run.until_cell_two_is_at_work(child)
     child.send_signal(signal.SIGTERM)
@@ -633,11 +637,27 @@ def test_the_place_of_a_stage_is_not_written_before_every_check():
 
 
 def test_a_failed_stage_on_a_full_disk_is_an_error_and_not_a_finished_one(tmp_path):
-    """SABOTAGE, seen red: the traceback's ``OSError`` gets out: ``assert 1 == 4``."""
+    """Its exit is the stage's code also when nothing can be written: the supervisor reads it.
+
+    SABOTAGES, seen red: the traceback's ``OSError`` gets out: ``assert 1 == 4``; the streams are left to Python's flush at
+    exit: ``assert 120 == 4``; only standard error is looked after: ``assert 120 == 0``."""
     env = dict(os.environ, PYTHONPATH=f"{fs.base.ROOT}{os.pathsep}{fs.base.ROOT / 'src'}")
+    env.pop('PYTHONUNBUFFERED', None)       # with it nothing is left for the flush at exit, and the fault cannot show
     with open('/dev/full', 'w') as full:
         got = subprocess.run([sys.executable, '-m', 'benchmarks.full_scale', 'build', str(tmp_path / 'none.json')], cwd=fs.base.ROOT, env=env, stderr=full)
-    assert got.returncode == 4
+        assert got.returncode == 4
+        said = 'from benchmarks import full_scale as fs; print("x"); fs.settle_streams()'
+        assert subprocess.run([sys.executable, '-c', said], cwd=fs.base.ROOT, env=env, stdout=full).returncode == 0        # standard output too
+
+
+def test_the_stand_in_for_subprocess_has_every_name_the_tool_takes_from_it():
+    """Where the server is elsewhere ``server_elsewhere.Processes`` is ``subprocess`` to the tool and its runner. A name it
+    lacks shows only there, so it is held here, everywhere.
+
+    SABOTAGE, seen red: ``run`` left out: ``assert ['run'] == []``."""
+    used = {name for module in (fs, runner) for name in re.findall(r'\bsubprocess\.(\w+)', Path(module.__file__).read_text())}
+    assert {'Popen', 'run', 'TimeoutExpired'} <= used                      # the reading itself finds them
+    assert sorted(x for x in used if not hasattr(server_elsewhere.Processes, x)) == []
 
 
 def test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one(tmp_path):
@@ -782,7 +802,7 @@ def _group_stage(tmp_path, sees, may):
     stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
     groups = dict(type='project', relation='role_developers', count=4, checks=[('heavy', ('member', 'group', 'g1', 'role_developers', 'project', 'P0'))],
                   lookups=[('heavy', 'g1')], can_view='g1')
-    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see, names=names), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
+    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see, names=names, bitmap_names=names), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
     return asked, {r['where'] for r in recs if r['phase'] == 'assertion_failed'}, recs
 
 
@@ -796,7 +816,7 @@ def test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check(tmp_
     may = lambda *q: q[3] == 'role_developers' and q[5] == 'P1'                      # noqa: E731
     asked, wrong, recs = _group_stage(tmp_path, sees, may)
     assert sorted(set(asked)) == [('g1', 'project', ('member', 'group'), 'role_developers'), ('g1', 'ticket', ('member', 'group'), 'can_view')] and not wrong, (asked, wrong)
-    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy',
+    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy', 'what can X see, group, names of the bitmap, heavy',
                                                             'what can X see, group, can_view'}
     _, wrong, _ = _group_stage(tmp_path, sees, lambda *q: False)
     assert wrong == {'check and "what can X see" of a group disagree'}
@@ -894,7 +914,7 @@ def test_the_memory_stage_does_not_run_a_write_that_the_writes_stage_cut_or_was_
     conn = types.SimpleNamespace(dispose=lambda: None)
     stage = types.SimpleNamespace(
         spec=dict(out=str(out), key=dict(run='r'), job=str(tmp_path / 'job')), side=fs.GraphSide, connect=lambda: conn, questions=lambda: dict(checks=[], lookups=[], reverses=[], writes=plans),
-        answered=dict, opened=lambda s: None, at=lambda what: None, meter=types.SimpleNamespace(close=lambda: None), warm=lambda e, plan: warmed.append(plan['kind']),
+        answered=dict, put_back=lambda e, plans: None, opened=lambda s: None, at=lambda what: None, meter=types.SimpleNamespace(close=lambda: None), warm=lambda e, plan: warmed.append(plan['kind']),
         forked=lambda work, name: ran.append(name), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)), write_info=fs.Stage.write_info)
     stage.unmade = types.MethodType(fs.Stage.unmade, stage)
     fs.Stage.memory(stage)

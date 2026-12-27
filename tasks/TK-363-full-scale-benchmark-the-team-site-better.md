@@ -4,12 +4,14 @@ id: TK-363
 title: 'Full-scale benchmark: the team site, better samples, a runner that resumes'
 brief: Row H2 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 The benchmark knows the team site; samples lookups better; a runner that skips finished cells and refuses a busy machine; records say host and server settings.
@@ -35,3 +37,5 @@ kill the runner in cell 2 of 3 and restart: three whole columns. Break: count a 
 - 2026-12-26a (claude-code/cloud): Owner, 2026-12-26, verbatim: "I think we don't need tiny error bars on a few minutes per task, running it once or twice is enough to confirm it's slower than a second or two / Once the data is loaded into one engine you can probably just read the tuples from there? But yes data loading shouldn't be a large part of it, and anyway if it's generated isn't that fast and deterministic maybe given a seed". (The slash marks a paragraph break.)
   Rule from it: an action that takes over about 2 seconds is run once or twice, and the report prints how many runs; repeats and percentiles are for fast actions only. The store is generated and loaded once per site and database, and one in-memory load serves all actions of a cell.
 - 2026-12-26a (claude-code/cloud): Being built (session 2026-12-26a), the memory part on wt/benchmem.
+- 2026-12-26a (claude-code/cloud): closed: The full-size benchmark runner: 12 cells, resumable, every answer checked across engines
+  residual risk: none

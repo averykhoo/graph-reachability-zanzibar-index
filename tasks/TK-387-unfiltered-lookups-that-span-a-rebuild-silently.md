@@ -18,3 +18,5 @@ MEASURED 2026-12-27 on PostgreSQL by the check of TK-381, before and after TK-38
 - docs/evidence/tk381-check-2026-12-27.md, finding 4; docs/tk369-pair-reads-2026-12-26.md
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): From the check of TK-386 (docs/evidence/tk386-check-2026-12-27.md): a group's lookup during back-to-back index rebuilds missed a standing grant in 3 of 719 reads (fails closed). Its third attempt in `WildcardIndex._read_once` is returned unverified. Cover it here.
