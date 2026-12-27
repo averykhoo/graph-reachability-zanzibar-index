@@ -1,0 +1,40 @@
+"""Directed cases the random worlds seldom reach. Each line: the ops, then oracle and prototype."""
+import sys
+
+import correct as C
+from tests import oracle as O
+
+LOST = """model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+    define q: [group#member]
+    define r1: member but not q
+type doc
+  relations
+    define parent: [group]
+    define viewer: r1 from parent
+"""
+S = ('member', 'group', '1')
+CASES = {
+    # the userset's answer on its own object is True with nothing stored, then becomes False
+    'lost-own-answer': (LOST, [('add', ('...', 'group', '1', 'parent', 'doc', '1')),
+                              ('add', ('member', 'group', '1', 'q', 'group', '1'))],
+                        (*S, 'viewer', 'doc', '1')),
+}
+
+if __name__ == '__main__':
+    C.sabotage(sys.argv[1] if len(sys.argv) > 1 else None)
+    bad = 0
+    for name, (text, ops, q) in CASES.items():
+        g, present = C.Graph(text), []
+        for op, raw in ops:
+            assert g.apply(raw, op), raw
+            present.remove(raw) if op == 'remove' else present.append(raw)
+            want = O.Oracle(text, [O.OracleTuple(*t) for t in present]).check(*q)
+            got = g.widx.check(*q)
+            bad += got != want
+            print(name, op, raw, 'oracle', want, 'prototype', got)
+    print('wrong answers', bad)
