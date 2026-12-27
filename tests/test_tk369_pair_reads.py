@@ -6,7 +6,13 @@ Each world is built twice into one database, as rows and as sets, with rows of i
 and statement batches of a few ids, so that answers cross every border. Runs on SQLite, and on
 PostgreSQL with ``ZANZIBAR_TEST_DSN``.
 
+Each side's stored counts, and the reads under the lookups, are also held to
+``count_referee.py``.
+
 Row: TK-369. Sabotage runs: docs/tk369-pair-reads-2026-12-26.md.
+``count_referee.closure`` giving ``(1, 1)`` for every pair (``same_answers and 0``):
+``AssertionError: ('referee: pair -> (stored, computed)', {(('...', 'user', '*', 'any'),
+('r1', 'doc', 'd2', '')): ((2, 2), (1, 1)), ...``; 6 failed.
 """
 from __future__ import annotations
 
@@ -23,6 +29,7 @@ import pytest
 from sqlalchemy import create_engine, delete, event, text
 from sqlmodel import Session, SQLModel, select
 
+from tests import count_referee
 from tests.dbengine import another_engine, shared_engine
 from tests.oracle import Oracle
 from tests.test_bulk_build import _seed_source
@@ -33,7 +40,7 @@ from tests.test_tk28_streaming_build import FAMILIES, page_graph, world
 from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex import bulk_build as bulk_module
-from zanzibar.graphindex import pairreads, pairsets
+from zanzibar.graphindex import pairreads, pairsets, pairstore
 from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn
@@ -184,23 +191,29 @@ def internals(w: World, seen: Counter) -> None:
         procs[side] = side._read_processor() if w.ruleset.compiled and \
             w.ruleset.compiled.plans else DeltaProcessor(side, w.ruleset.compiled)
     assert sorted(ids[w.rows]) == sorted(ids[w.sets])
+    want = referee_closure(w, by_name)
 
-    def everywhere(read):
+    def everywhere(read, computed=None):
         got = [read(side, by_name[side], ids[side]) for side in (w.rows, w.sets)]
         assert got[0] == got[1]
+        if computed is not None:
+            assert got[0] == computed, ('referee', got[0], computed)
         return got[0]
 
     keys = sorted(ids[w.rows])
     for key in keys:
         seen['reached'] += len(everywhere(
             lambda s, names, i, key=key: sorted(
-                names[x] for x in s.idx.lookup_reachable(i[key]))))
+                names[x] for x in s.idx.lookup_reachable(i[key])),
+            sorted(o for s, o in want if s == key)))
         everywhere(lambda s, names, i, key=key: sorted(
-            names[x] for x in s.idx.lookup_reverse(i[key])))
+            names[x] for x in s.idx.lookup_reverse(i[key])),
+            sorted(s for s, o in want if o == key))
         seen['usersets'] += len(everywhere(lambda s, names, i, key=key: sorted(
             names[x] for x in s.idx._usersets_reaching([i[key]])[i[key]])))
         seen['direct in'] += len(everywhere(lambda s, names, i, key=key: sorted(
-            names[x] for x in procs[s]._direct_incoming(i[key]))))
+            names[x] for x in procs[s]._direct_incoming(i[key])),
+            sorted(s for (s, o), (d, _) in want.items() if o == key and d)))
     several = keys[::3]
     everywhere(lambda s, names, i: sorted(
         (names[o], sorted(names[x] for x in found)) for o, found in
@@ -209,9 +222,25 @@ def internals(w: World, seen: Counter) -> None:
     pairs = [(a, b) for a in keys for b in keys]
     for a, b in r.sample(pairs, min(len(pairs), 300)):
         seen['linked'] += everywhere(
-            lambda s, names, i, a=a, b=b: s.idx.check_reachable_by_id(i[a], i[b]))
+            lambda s, names, i, a=a, b=b: s.idx.check_reachable_by_id(i[a], i[b]),
+            (a, b) in want)
         seen['direct'] += everywhere(
-            lambda s, names, i, a=a, b=b: s.idx.direct_edge_exists_by_id(i[a], i[b]))
+            lambda s, names, i, a=a, b=b: s.idx.direct_edge_exists_by_id(i[a], i[b]),
+            want.get((a, b), (0, 0))[0] > 0)
+
+
+def referee_closure(w: World, by_name) -> dict:
+    """Hold each side's stored counts to ``count_referee.py``; the set form's pairs, by name."""
+    held = {}
+    for side in (w.sets, w.rows):
+        refs = {by_name[side][i]: r for i, r in w.session.exec(
+            select(Node.id, Node.reference_count).where(Node.store_id == side.idx.store_id))}
+        stored = {(by_name[side][p.subject_id], by_name[side][p.object_id]):
+                  (p.direct_edge_count, p.indirect_edge_count)
+                  for p in pairstore.iter_pairs(w.session, side.idx.store_id)}
+        count_referee.check(stored, refs)
+        held[side] = stored
+    return held[w.sets]
 
 
 def _nth_world(family: str, n: int):
