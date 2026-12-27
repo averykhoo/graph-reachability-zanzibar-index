@@ -2,6 +2,11 @@
 
 > **ACTIVE-PLAN**, 2026-12-27, row TK-356, owner principle DEC-45. Freeze when the row closes.
 
+> **CORRECTION, 2026-12-27: section 1 is wrong as written.** The analysis misses cross shapes and would serve wrong ALLOWs; so would step 1
+> built on it. An independent check found it, with a repair that holds. Build from
+> `docs/evidence/tk356-stored-group-answers-2026-12-27/check/README.md`, not from `shapes.py` or `proto.py`. Jira, Confluence and the
+> figures below are not affected.
+
 Labels: **MEASURED** (run, numbers literal), **READ** (first-hand in code), **REASONED** (argued, not run).
 Base commit `bb10407`. Prototype and scripts: `docs/evidence/tk356-stored-group-answers-2026-12-27/`.
 Product code, goldens and `tests/oracle.py` are unchanged.
