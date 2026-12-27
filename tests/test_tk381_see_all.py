@@ -571,8 +571,9 @@ WILD_FACTS = [('...', 'user', '*', 'viewer', 'doc', 'd1'), ('...', 'user', 'al',
 
 @pytest.mark.parametrize('name', ['rows', 'sets'])
 def test_the_markers_and_no_leaf(engine, monkeypatch, name):
-    """Both wildcard markers are listed, no leaf node is, and on sets the pairs are read
-    through ``reach_where`` by one statement for each of the subject's two nodes."""
+    """Both wildcard markers are listed, no leaf node is, and the pairs are read by ONE
+    statement for both of the subject's nodes (TK-380; one for each node before), on sets
+    through ``reach_where``."""
     t369._small(monkeypatch, tiny=True)
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
@@ -588,7 +589,7 @@ def test_the_markers_and_no_leaf(engine, monkeypatch, name):
         assert not {(n.type, n.predicate) for n in
                     side.idx._load_nodes(got.node_ids).values()} & leaves
         pairs = t369._on_pairs(seen)
-        assert len(pairs) == 2, seen
+        assert len(pairs) == 1, seen
         if name == 'sets':
             assert all('zanzibar_reach_where' in q for q in pairs), pairs
 
@@ -652,9 +653,9 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
                            '(store_id=? AND predicate=? AND type=?)' if dense else
                            'SEARCH n USING INTEGER PRIMARY KEY (rowid=?)'), plan
     if name == 'rows':
-        residue = [p for q, p in plans.items()
-                   if q.startswith('SELECT zanzibar_residue.object_node_id')]
-        assert residue and 'ix_zanzibar_residue_store_id (store_id=?)' in residue[0][0], residue
+        # The unfiltered lookup's one statement: the store's residues lead (TK-380).
+        assert any('SEARCH zanzibar_residue USING INDEX ix_zanzibar_residue_store_id (store_id=?)'
+                   in line for p in plan_of('from zanzibar_residue join') for line in p)
     else:       # the residue rows are not read: the sets over them are (TK-382), by their key
         for marker in ('from zanzibar_residue_star', 'from zanzibar_residue_by_subject'):
             for plan in plan_of(marker):

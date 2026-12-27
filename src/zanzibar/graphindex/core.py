@@ -1663,7 +1663,19 @@ class ReachabilityIndex:
     def check_reachable(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                         relation: str, object_type: str, object_name: str) -> bool:
         """Is the object's ``relation`` node reachable from the subject node?
-        ``False`` when either node does not exist."""
+        ``False`` when either node does not exist. One statement outside a write, so the
+        nodes and the edge are of one moment (TK-380)."""
+        if (self._node_cache is None and '*' not in (subject_name, object_name)
+                and opened(self.session, self.store_id) is None):
+            from . import checkreads            # it needs the pair sets, which need this module
+            sp = '...' if subject_predicate is Ellipsis else subject_predicate
+            keys = [(sp, subject_type, subject_name, ''),
+                    (relation, object_type, object_name, '')]
+            probe = ((0, 1, False),)
+            return self.read_pairs(
+                lambda: checkreads.any_pair(self.session, self.store_id, keys, probe, None),
+                lambda: checkreads.any_pair_of_sets(
+                    self.session, self.store_id, keys, probe, None))
         try:
             _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=False)
             _object = self.node(relation, object_type, object_name, create_if_missing=False)

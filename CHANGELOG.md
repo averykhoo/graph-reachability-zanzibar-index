@@ -8,6 +8,20 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [Unreleased]
 
+### Fixed
+
+- **Graph index: a read that ran while `rebuild_index` committed could answer wrongly, a blocked
+  user allowed included.** `check` could let a banned user through a `user:*` grant (or refuse a
+  granted one), and `lookup` / `lookup_reverse` could silently leave grants out. Now a `check` and
+  a user's `lookup` are one statement each, so they see one state of the database. The other reads
+  (`lookup_reverse`, lookups for a group such as `group:eng#member`, which ordinary writes could
+  tear too, and the rare `check` for a group that evaluates the relation's definition) are made
+  again when another commit changed the index meanwhile, and after 10 tries raise `StaleLookupIds`: under writes that
+  never pause, a slow one is now refused where it returned an answer that could be a mix of two
+  states. An ordinary write could cause a smaller form of the same: a user created and blocked
+  between two statements of a check passed the grant to everyone made with the block. No database
+  change is needed.
+
 ### Added
 
 - Two tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star`, which `create_all` adds.

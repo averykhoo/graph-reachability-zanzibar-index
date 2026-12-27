@@ -25,6 +25,7 @@ from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, wildcard
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import LookupResult
+from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.store import Store, rebuild_index
 
 SCHEMA = '''
@@ -307,10 +308,11 @@ def test_a_write_in_the_middle_never_mixes_two_moments(tmp_path, ask, never, fir
     assert at > 4, 'the strikes did not reach into the lookup'
 
 
-def test_an_index_that_never_stands_still_is_read_without_keeping(tmp_path, monkeypatch):
-    """A commit during every attempt: two attempts keep rows, the third is the plain lookup."""
+def test_an_index_that_never_stands_still_is_refused(tmp_path, monkeypatch):
+    """A commit during every attempt: each keeps rows on its own copy, and after
+    ``LOOKUP_TRIES`` the lookup refuses; none is returned unverified (TK-380)."""
     with closing(world(engine_for(tmp_path), *tree(3))) as w:
-        want, moves, readers = (who(w), what(w, 'g1')), iter(range(99)), []
+        moves, readers = iter(range(999)), []
 
         def spied(real):
             def spy(self, *args):
@@ -320,8 +322,11 @@ def test_an_index_that_never_stands_still_is_read_without_keeping(tmp_path, monk
         for name in ('_derived_reverse', '_lookup'):
             monkeypatch.setattr(WildcardIndex, name, spied(getattr(WildcardIndex, name)))
         monkeypatch.setattr(WildcardIndex, '_position', lambda _self: next(moves))
-        assert (who(w), what(w, 'g1')) == want
-        assert readers == [(False, False), (False, False), (True, True)] * 2
+        for ask in (lambda: who(w), lambda: what(w, 'g1')):
+            del readers[:]
+            with pytest.raises(StaleLookupIds, match='attempts'):
+                ask()
+            assert readers == [(False, False)] * wildcard.LOOKUP_TRIES
 
 
 def test_a_rebuild_to_an_empty_index_moves_the_position(tmp_path):
@@ -333,7 +338,7 @@ def test_a_rebuild_to_an_empty_index_moves_the_position(tmp_path):
         store.add_tuple(*raw)
         store.catch_up()
         session.commit()
-        newest, generation = store.widx._position()
+        newest, generation, _applied = store.widx._position()
         store.remove_tuple(*raw)
         session.commit()
         rebuild_index(session, 's')

@@ -180,10 +180,6 @@ Listed so this file is a complete index of what is open, and pointed rather than
   the home discusses `advance_index` and never mentions that the function's own docstring
   states the unproved claim as settled. **It is an argument, not a proof — do not cite it as
   one.**
-* **A graph-index lookup that commits keep interrupting can mix two moments, a stale ALLOW included** —
-  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once` returns its third attempt unverified, and the
-  lookups that do not go through it are never verified. Home: section 3 of
-  [`tk349-lookup-parents-2026-12-25.md`](tk349-lookup-parents-2026-12-25.md); task `TK-355`.
 * **The two compile-time scope rejections are deliberate, not gaps** — object wildcards on
   derived relations, and wildcard usersets over derived relations, both raising
   `src/zanzibar/schema/errors.py::UnsupportedByGraphIndex`. Stated in `CLAUDE.md`'s layout section;
@@ -197,6 +193,10 @@ Listed so this file is a complete index of what is open, and pointed rather than
 Each of these still *reads* as open somewhere in the dated ledger, because a ledger entry
 is written in the present tense of its own day. They are closed. This list is the guard
 rail; delete a bullet only when its ledger text can no longer be misread.
+
+* **A graph-index lookup under constant commits mixing two moments** (`TK-355`, spec-deviations 2026-12-25):
+  closed 2026-12-27 by `TK-380` / `TK-387`; it refuses after `LOOKUP_TRIES`
+  ([`tk380-rebuild-span-2026-12-27.md`](tk380-rebuild-span-2026-12-27.md)).
 
 * **The post-4c-ii `hql` leaf-name guard on the headline statements** — filed by
   `formal/history/PROOF_STATUS.md` `## Session 2026-08-21b`, board row `P3`. **Closed

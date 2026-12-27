@@ -43,7 +43,7 @@ from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
                                  InvariantViolation, raise_post_commit_violation,
                                  resolve_paranoia_level)
-from zanzibar.graphindex.models import IndexGeneration, Node
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import LookupResult
 from zanzibar.setengine.engine import StaleLookupIds
@@ -71,10 +71,6 @@ from .source import (StaleRead, TupleSource, _require_clean_session, assert_read
                      lock_source, log_rows, refuse_foreign_token, token_diagnosis, validate_token)
 
 _NODE: Any = Node.__table__            # type: ignore[attr-defined]
-
-
-#: How often a userset's bitmap lookup is read again when writes keep changing the index.
-_LOOKUP_TRIES = 10
 
 
 def _name_blocking_backlog_row(exc: BaseException, own_row_id: int | None,
@@ -533,6 +529,9 @@ class Store:
             # Graph side first: its compiled RuleSet is handed to the set engine so the
             # shared schema is parsed + compiled once, not once per backend.
             self.widx, self.ruleset = open_graph_index(session, store_id, ruleset=boot_ruleset)
+            # A lookup of several statements also compares what this store has applied.
+            self.widx._also_moves = (_sa_select(IndexCursor.__table__.c.applied_log_id).where(  # type: ignore[attr-defined]
+                IndexCursor.__table__.c.index_store_id == store_id).scalar_subquery(),)  # type: ignore[attr-defined]
             # The numbers behind ``lookup_bitmap``: a new store gets an empty map, one written
             # by a version without the map (at any time) gets the numbers it lacks.
             open_id_map(self.widx.idx)
@@ -1221,6 +1220,10 @@ class Store:
         ``check``; an unknown object NAME matches nothing. A filtered lookup
         reads only the objects it keeps.
 
+        The answer is the state of one moment. A user's lookup is one statement; one for a
+        userset takes several, and raises ``StaleLookupIds`` when other writes kept changing
+        the index under it: call it again.
+
         ``at_least`` demands the index reflect the log through that token. It is
         ENFORCED, not fulfilled by fallback: satisfied demands are served normally,
         unsatisfiable ones raise ``LookupNotFresh`` (see there -- and note this is the
@@ -1269,7 +1272,10 @@ class Store:
         members are already listed one by one, refused ones left out) plus each ``user``
         marker minus ``excluded_keys``. A userset key such as ``group:eng#member`` means
         the userset itself is allowed; never expand it to its members, which would
-        re-admit a member a ``but not`` refuses."""
+        re-admit a member a ``but not`` refuses.
+
+        It takes several statements, and raises ``StaleLookupIds`` when other writes kept
+        changing the index under it: call it again."""
         self._settle()
         relation, o_type, o_name = lookup_reverse_args('lookup_reverse', args, kwargs)
         shape_filter('lookup_reverse', subject_type, subject_predicate,       # TK156
@@ -1279,14 +1285,15 @@ class Store:
         refuse_undeclared_filter(declared, 'lookup_reverse', 'subject_type', subject_type,
                                  'subject_predicate', subject_predicate, bare=True)
         self._require_index_freshness(at_least, 'lookup_reverse')
-        res = self.widx.lookup_reverse(relation, o_type, o_name)
         # TK-304: list only subjects check() takes back (the lenient index lists a userset a
         # TTU reached on a type that declares no such relation; the set engine prunes it in
         # ``SetEngine.expand``, through the same predicate)
         listed = functools.partial(lists_subject_shape, declared)
         wanted = shape_filter('filter_result', subject_type, subject_predicate)  # TK156
-        return self.widx._filter_shapes(
-            res, listed if wanted is None else (lambda t, p: listed(t, p) and wanted(t, p)))
+        keep = listed if wanted is None else (lambda t, p: listed(t, p) and wanted(t, p))
+        # The filter reads the nodes, so it is part of the moment (TK-387).
+        return self.widx._at_one_moment(lambda: self.widx._filter_shapes(
+            self.widx.lookup_reverse(relation, o_type, o_name), keep))
 
     @overload
     def lookup_bitmap(self, user: str, *, object_type: str, relation: str,
@@ -1330,7 +1337,7 @@ class Store:
         self._require_index_freshness(at_least, 'lookup_bitmap')
         # Read before the answer, so the answer is never older than it.
         watermark = self.cursor.applied_log_id
-        return self._at_one_moment(subject_predicate, lambda: self.widx.lookup_bitmap(
+        return self._of_userset(subject_predicate, lambda: self.widx.lookup_bitmap(
             subject_predicate, s_type, s_name, object_type=object_type, relation=relation,
             ids=ids, ops=self.source.engine.ops, watermark=watermark))
 
@@ -1366,45 +1373,18 @@ class Store:
                                  'subject_predicate', subject_predicate, bare=True)
         self._require_index_freshness(at_least, 'lookup_reverse_bitmap')
         watermark = self.cursor.applied_log_id
-        return self._at_one_moment(subject_predicate, lambda: self.widx.lookup_reverse_bitmap(
+        return self._of_userset(subject_predicate, lambda: self.widx.lookup_reverse_bitmap(
             relation, o_type, o_name, subject_type=subject_type,
             subject_predicate=subject_predicate, ids=ids, ops=self.source.engine.ops,
             watermark=watermark))
 
-    def _at_one_moment(self, subject_predicate: str | None,
-                       read: Callable[[], BitmapLookup]) -> BitmapLookup:
-        """``read``, done again while another process changes the index under it.
-
-        For a plain subject the grants are read in one statement (a later one only names or
-        numbers them). For a userset it takes several, and at READ COMMITTED each sees its own
-        moment: an exception to a wildcard whose node a later commit removed would silently drop
-        out, and that userset be shown.
-        Every commit that changes the index moves its cursor or its generation."""
-        # Provenance: TK-318; a retry, not a snapshot, because READ COMMITTED is the only
-        # level a Store accepts.
+    def _of_userset(self, subject_predicate: str | None,
+                    read: Callable[[], BitmapLookup]) -> BitmapLookup:
+        """A bitmap lookup: for a userset it takes several statements, so ``read`` is made
+        again until no commit came in between (``WildcardIndex._at_one_moment``)."""
         if subject_predicate in (None, '...'):
             return read()
-
-        def moment() -> tuple[Any, ...]:
-            generation = select(IndexGeneration.generation).where(
-                IndexGeneration.store_id == self.store_id).scalar_subquery()
-            return tuple(self.session.execute(_sa_select(
-                IndexCursor.__table__.c.applied_log_id, generation).where(    # type: ignore[attr-defined]
-                IndexCursor.__table__.c.index_store_id == self.store_id)).one())    # type: ignore[attr-defined]
-        for _ in range(_LOOKUP_TRIES):
-            before = moment()
-            try:
-                answer = read()
-            except DBAPIError:
-                raise
-            except Exception:       # half of one moment and half of another may not even decode
-                if moment() == before:
-                    raise
-                continue
-            if moment() == before:
-                return answer
-        raise StaleLookupIds('node_ids', [], f'other writes changed the index during each of '
-                             f'{_LOOKUP_TRIES} attempts to read it')
+        return self.widx._at_one_moment(read)
 
     @overload
     def expand(self, relation: str, object: str, *,
