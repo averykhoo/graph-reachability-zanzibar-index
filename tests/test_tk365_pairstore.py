@@ -356,7 +356,7 @@ _ALLOWED = {
         (3, _WRITES_ROWS),
     ('test_tk342_autoflush_off', 'test_the_checkers_see_a_row_staged_by_hand'): (1, _PLANTS),
     ('test_tk366_pair_path', '_naming'): (1, _CENSUS),
-    ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (1, _CENSUS),
+    ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (2, _CENSUS),
     ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
         (1, _CENSUS),
 }

@@ -24,12 +24,27 @@ In ``pairstore.py``: ``direct_touching`` one-ended ``('waiting', 'direct_degrees
 ``sizes`` without its later statements ``('waiting', 'sizes', 50000)``; ``direct_sums_out``
 summing path counts ``('waiting', 'held_directly', 50000)``; the ``derived`` flag left out of
 what ``send_stored`` compares ``('derived', 'sizes', 50000)``; ``largest_paths`` reading one
-chunk of objects (``bound``): ``assert 1 == 6``. ``core.py::_check_path_counts`` asking
+chunk of objects (``bound``): ``AssertionError: 2`` (the place of the largest pair). ``core.py::_check_path_counts`` asking
 ``largest_stored`` without ``send`` (``bound``): ``Failed: DID NOT RAISE PathCountExceeded``.
 
 ``read_sizes`` counting ``iter_pairs``: ``reads`` with ``('sent to answer', 'sizes', 50000)``
 and the holder census with ``assert {'RowPairs', 'iter_pairs'} == {'RowPairs'}``.
-``core.py::_remove_node_unsafe`` asking ``m.pairs``: the holder census. ``pairstore._edge`` in
+``core.py::_remove_node_unsafe`` asking ``m.pairs``: the holder census.
+
+2026-12-27, the same census (``test_only_the_overlay_holds_the_pair_reader``). ``processor.py``
+building its own ``RowPairs``: ``AssertionError: ['graphindex/processor.py']``. ``overlay.py``
+with ``from .pairstore import iter_pairs``: ``AssertionError: assert {'module', 'names'} ==
+{'module'}``. ``processor.py`` calling ``core.reached_names``: ``AssertionError:
+['graphindex/processor.py']``.
+
+2026-12-27, reads of many ids together (``reads`` / ``bound``). ``core.rows_by_id`` losing the
+last id of a full chunk, or stopping after the first chunk: ``('waiting', 'held_directly',
+50000)``; ``rows_of_block`` reading only the last chunk of objects: ``('waiting', 'pair',
+50000)``; ``sizes`` ending a chunk early: ``('waiting', 'sizes', 50000)``; ``largest_paths`` keeping only the later
+chunk, or skipping the first: ``bound``, ``AssertionError: 0``. ``direct_touching`` or ``direct_sums_out``
+counting rows for edges: ``('waiting', 'direct_degrees', 50000)`` and ``('sent, still held',
+'held_directly', 50000)``. ``send_new`` dropping the flag of a new pair: ``('derived, new',
+'sizes', 50000)``. ``pairstore._edge`` in
 the overlay, and ``E2 = Edge`` in ``core.py``: both censuses, ``AssertionError:
 ['graphindex/core.py::ReachabilityIndex._check_path_counts']`` for the second.
 
@@ -122,6 +137,9 @@ def _naming(path: Path, source: str) -> set[str]:
                     and table(node.value):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 names |= {t.id for t in targets if isinstance(t, ast.Name)}
+    docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                  if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
+                  and isinstance(n.body[0], ast.Expr)}
     found: set[str] = set()
 
     def walk(node: ast.AST, inside: str) -> None:
@@ -132,7 +150,7 @@ def _naming(path: Path, source: str) -> set[str]:
             if ((isinstance(child, (ast.Name, ast.Attribute)) and table(child))
                     or (isinstance(child, ast.alias) and child.name in _TABLE)
                     or (isinstance(child, ast.Constant) and isinstance(child.value, str)
-                        and 'zanzibar_edge' in child.value)):
+                        and 'zanzibar_edge' in child.value and id(child) not in docstrings)):
                 found.add(f'{path.as_posix()}::{inside or "<module>"}')
             walk(child, here)
     walk(tree, '')
@@ -167,6 +185,25 @@ def test_only_the_listed_functions_name_the_pair_table():
                  'def f(m):\n    return _edge.c.id\n', 'from .models import Edge\n',
                  "def f(c):\n    c.execute('select * from zanzibar_edge')\n"):
         assert _census('\n' + bare) - found, bare
+    assert not _census('\ndef f(m):\n    """Counts rows of zanzibar_edge."""\n') - found
+
+
+#: Who may import ``pairstore``, and why. A new module that reads or writes pairs is added here.
+IMPORTERS = {
+    'graphindex/overlay.py': 'holds ``RowPairs``; the one way of a write to stored pairs',
+    'graphindex/invariants.py': "the audits' reads of all pairs, outside a write's memory",
+}
+#: Who may name an attribute ``pairs``. Only the first of them means the reader.
+PAIRS_ATTRIBUTE = {
+    'graphindex/overlay.py': 'the reader',
+    'graphindex/bulk_build.py': 'a count of pairs',
+    'graphindex/closure_stream.py': 'tells its sink',
+}
+#: Who may name ``reached_names``, the one statement of ``RowPairs`` that lives elsewhere.
+REACHED_NAMES = {
+    'graphindex/core.py': 'defines it',
+    'graphindex/pairstore.py': '``RowPairs.reached``',
+}
 
 
 def _attributes(source: str, name: str) -> set[str]:
@@ -177,16 +214,47 @@ def _attributes(source: str, name: str) -> set[str]:
                  else isinstance(n.value, ast.Name) and n.value.id == name)}
 
 
+def _imports_of_pairstore(source: str) -> set[str]:
+    """How a module imports ``pairstore``: ``'module'``, or ``'names'`` taken out of it."""
+    how: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and (node.module or '').split('.')[-1] == 'pairstore':
+            how.add('names')
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                a.name.split('.')[-1] == 'pairstore' for a in node.names):
+            how.add('module')
+    return how
+
+
+def _mentions(source: str, name: str) -> bool:
+    return any((isinstance(n, ast.Name) and n.id == name)
+               or (isinstance(n, ast.Attribute) and n.attr == name)
+               or (isinstance(n, (ast.alias, ast.FunctionDef)) and n.name == name)
+               for n in ast.walk(ast.parse(source)))
+
+
 def test_only_the_overlay_holds_the_pair_reader():
-    """A read through ``m.pairs`` outside the overlay skips the changes that wait, and so does
-    a function of ``pairstore`` that the overlay calls on the side."""
+    """A read through ``m.pairs``, through a ``RowPairs`` of one's own or by a function of
+    ``pairstore`` skips the changes that wait."""
     sources = {p.relative_to(_SRC).as_posix(): p.read_text(encoding='utf-8')
                for p in _SRC.rglob('*.py')}
-    # ``bulk_build`` counts pairs and ``closure_stream`` tells its sink: other things of that name
-    assert {f for f, s in sources.items() if _attributes(s, '*')} == {
-        'graphindex/overlay.py', 'graphindex/bulk_build.py', 'graphindex/closure_stream.py'}
+    importers = {f for f, s in sources.items() if _imports_of_pairstore(s)}
+    assert importers == set(IMPORTERS), sorted(importers ^ set(IMPORTERS))
+    # the module only: ``pairstore.<name>`` is then all there is to look at
+    assert _imports_of_pairstore(sources['graphindex/overlay.py']) == {'module'}
     assert _attributes(sources['graphindex/overlay.py'], 'pairstore') == {'RowPairs'}
+    holders = {f for f, s in sources.items() if _attributes(s, '*')}
+    assert holders == set(PAIRS_ATTRIBUTE), sorted(holders ^ set(PAIRS_ATTRIBUTE))
+    naming = {f for f, s in sources.items() if _mentions(s, 'reached_names')}
+    assert naming == set(REACHED_NAMES), sorted(naming ^ set(REACHED_NAMES))
+    # the instruments see each form
     assert _attributes('def f(m):\n    return m.pairs.paths_into(1)\n', '*') == {'pairs'}
+    for text, how in (('from .pairstore import RowPairs', 'names'),
+                      ('def f():\n    from zanzibar.graphindex.pairstore import iter_pairs', 'names'),
+                      ('from . import pairstore', 'module'),
+                      ('import zanzibar.graphindex.pairstore as p', 'module')):
+        assert _imports_of_pairstore(text) == {how}, text
+    assert _mentions('c.reached_names()', 'reached_names')
 
 
 # --------------------------------------------------------------------------- #
@@ -389,7 +457,19 @@ def _said(m, ids, ask):
     if ask == 'sizes':                                    # all together, over several statements
         first = next(iter(ids.values()))
         m.read_sizes([first], ids.values())
-        m.read_sizes(ids.values(), [first])
+        m.sizes_o.clear()
+        m.read_sizes(ids.values(), ())
+    every = list(ids.values())                            # many together: several statements
+    if ask == 'held_directly':
+        m.alike = set(every)
+    elif ask == 'reached':
+        m.reach(every, 'group', 'member')
+    elif ask == 'into_and_out':
+        m.read_direct(every)
+        m.read_into(every)
+        m.read_out(every)
+    elif ask == 'pair':
+        m.read_block(every, every)
     out = {}
     for name, i in ids.items():
         if ask == 'sizes':
@@ -427,6 +507,14 @@ def _changes(m, model):
         model.change(s, o, by, by)
         for name in (s, o):
             m.set_node(m.node(ids[name]), by)
+    m.change_direct(ids['u1'], ids['a'], 2, False)              # three direct edges on one pair
+    model.change('u1', 'a', 2, 2)
+    m.set_node(m.node(ids['a']), 2)
+    m.set_node(m.node(ids['u1']), 2)
+    m.change_direct(ids['p'], ids['c'], 2, True)                # a new pair, derived
+    model.change('p', 'c', 2, 2, True)
+    m.set_node(m.node(ids['p']), 2)
+    m.set_node(m.node(ids['c']), 2)
     for by in (-1, 1):                    # the same counts again, the second time derived
         m.change_direct(ids['u2'], ids['c'], by, by > 0)
         model.change('u2', 'c', by, by, by > 0)
@@ -477,6 +565,7 @@ def test_every_read_sees_what_waits(tmp_path, monkeypatch, pairs, keeps_derived)
                     assert _said(m, ids, ask) == want, ('read again', *where)
                     if keeps_derived:
                         assert m.pair(ids['u2'], ids['c']).v, ('derived', *where)
+                        assert m.pair(ids['p'], ids['c']).v, ('derived, new', *where)
                 session.rollback()
     # at a bound of 1 whole sides are not kept: sent first, then asked of the database
     assert sent_first['paths_into'] and sent_first['paths_out'] and sent_first['direct_degrees']
@@ -506,5 +595,7 @@ def test_the_largest_count_and_the_path_bound_see_what_waits(tmp_path, monkeypat
                 idx._check_path_counts(m, [([(u3, 1), (u1, 1)], [(s, 1)])])
             m.send()
             others = [i for i in ids.values() if i not in (u3, s)]
-            assert m.largest_stored([*others, u3], [*others, s]) == 6
+            for at in range(len(others) + 1):              # in the first chunk, in the last, between
+                assert m.largest_stored([*others[:at], u3, *others[at:]],
+                                        [*others[:at], s, *others[at:]]) == 6, at
         session.rollback()
