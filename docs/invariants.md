@@ -229,3 +229,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** no read path calls them today; TK-370 decides what a write needs
 - **control:** reduce: tests/test_tk369_pair_reads.py::test_another_stores_ids_answer_nothing covers the read paths
 - **from:** TK-369, session 2026-12-26a
+
+## RISK-33: a SQLite database made before keeps the narrow index and the slow lookup, also after a rebuild
+
+- **affects:** who can see Y on an old SQLite database, speed only
+- **why not eliminated:** create_all changes no existing table; TK-372 brings new tables
+- **control:** reduce: CHANGELOG names it
+- **from:** TK-378, session 2026-12-26a
