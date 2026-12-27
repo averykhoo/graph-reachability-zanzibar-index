@@ -1,6 +1,7 @@
 """What a write reads from the compressed pair tables (``graphindex/pairfacts.py::SetPairs``)
-against the same reads of the edge rows (``pairstore.py::RowPairs``), method by method, on
-random histories written to both forms, on both databases. A count read too low would let a
+against the same reads of the edge rows (``pairstore.py::RowPairs``) and of the in-memory referee
+(``count_referee.py::RefereePairs`` over the history's own dictionary), method by method, on
+random histories, on both databases. A count read too low would let a
 later removal delete a pair too early or leave paths behind.
 
 Rows are cut small (8 objects, 16 subjects, 3 chunks) so that a few dozen nodes cross every
@@ -50,6 +51,9 @@ The kept faults of ``test_sabotage``, the first assertion each breaks:
     all counts read as 1, every count one more, counts above one one less,
     the top count plane not read, direct counts above one lost         into
     the largest path count 1, or one less                              largest_paths
+
+``count_referee.py::RefereePairs`` giving path count 1 in every pair row (``random_histories or
+needs_no_edge or borders``): ``AssertionError: into``; 8 failed.
 """
 from __future__ import annotations
 
@@ -63,6 +67,7 @@ from pyroaring import BitMap
 from sqlalchemy import delete, event, insert, select, update
 from sqlmodel import Session
 
+from tests.count_referee import RefereePairs
 from tests.dbengine import shared_engine
 from tests.test_tk364_pairsets import KINDS, LEAF, SMALL, Model, add_nodes, step
 from zanzibar.graphindex import core, pairfacts, pairsets
@@ -105,8 +110,9 @@ def _small_pieces(patch):
 class Both:
     """One store written in both forms."""
 
-    def __init__(self, session, layout, store='a'):
+    def __init__(self, session, layout, store='a', *, edge_rows=True):
         self.session, self.layout, self.store = session, layout, store
+        self.edge_rows = edge_rows              # ``False``: the referee alone, no row form
         self.model = Model()
         self.sets = PairSets(session, store, _test_layout=layout)
         self.rows = RowPairs(session, store)
@@ -130,6 +136,16 @@ class Both:
         self.session.connection().execute(
             update(_NODE).where(_NODE.c.id == i).values(**values))
 
+    def referee(self) -> RefereePairs:
+        """The reads computed from what the history says, without ``zanzibar_edge``."""
+        nodes = {i: (t, p, n) for i, t, p, n in self.session.connection().execute(
+            select(_NODE.c.id, _NODE.c.type, _NODE.c.predicate, _NODE.c.name)
+            .where(_NODE.c.store_id == self.store))}
+        return RefereePairs({p: c for p, c in self.model.pairs.items() if c[1]}, nodes)
+
+    def referees(self):
+        return [*([self.rows] if self.edge_rows else []), self.referee()]
+
     def wild_slots(self):
         return set(self.wild.values())
 
@@ -137,12 +153,12 @@ class Both:
         """``changes`` and nodes to both forms; ``gone``: ids of the nodes that died."""
         conn = self.session.connection()
         self.sets.apply(changes, born, died)
-        for (s, o) in changes:
+        for (s, o) in changes if self.edge_rows else ():
             conn.execute(delete(_EDGE).where(_EDGE.c.subject_id == s, _EDGE.c.object_id == o))
         rows = [dict(store_id=self.store, subject_id=s, object_id=o, direct_edge_count=d,
                      indirect_edge_count=n, derived=False)
                 for (s, o) in changes for d, n in [self.model.pairs.get((s, o), (0, 0))] if n]
-        if rows:                        # not in the order of the ids: rows order by age
+        if rows and self.edge_rows:     # not in the order of the ids: rows order by age
             random.Random(len(rows)).shuffle(rows)
             conn.execute(insert(_EDGE), rows)
         if gone:
@@ -166,22 +182,29 @@ def _keyed(rows):
 
 
 def compare(world, subjects, objects):
-    """Every method of both, over these ids; returns how many non-empty answers were compared."""
-    rows, new = world.rows, world.new
+    """Every method, against the rows and against the referee, over these ids; returns how many
+    non-empty answers one of them had."""
+    said = {compare_reads(rows, world.new, subjects, objects) for rows in world.referees()}
+    assert len(said) == 1, said
+    return said.pop()
+
+
+def compare_reads(rows, new, subjects, objects, *, keyed=_keyed):
+    """Every method of ``new`` against ``rows``; ``keyed`` checks the keys of ``new``'s rows."""
     subjects, objects = sorted(set(subjects)), sorted(set(objects))
     some = 0
     for name, ids in (('into', objects), ('out_of', subjects)):
         want = _plain(getattr(rows, name)(ids))
-        assert _plain(_keyed(getattr(new, name)(ids))) == want, name
+        assert _plain(keyed(getattr(new, name)(ids))) == want, name
         some += bool(want)
         total = len(want)
         for limit in sorted({0, 1, 2, max(total - 1, 0), total, total + 1}):
             got = getattr(new, name)(ids, limit=limit)
             assert len(got) == len(getattr(rows, name)(ids, limit=limit)), (name, limit)
-            assert len(got) == min(limit, total) and _plain(_keyed(got)) <= want, (name, limit)
-    assert _plain(_keyed(new.direct_into(objects))) == _plain(rows.direct_into(objects))
+            assert len(got) == min(limit, total) and _plain(keyed(got)) <= want, (name, limit)
+    assert _plain(keyed(new.direct_into(objects))) == _plain(rows.direct_into(objects))
     want = _plain(rows.block(subjects, objects))
-    assert _plain(_keyed(new.block(subjects, objects))) == want, 'block'
+    assert _plain(keyed(new.block(subjects, objects))) == want, 'block'
     # One side much the longer, both ways round: the two directions a block can be read by.
     for few, many in ((subjects[:1], objects), (subjects, objects[:1])):
         assert _plain(new.block(few, many)) == _plain(rows.block(few, many)), 'block'
@@ -212,11 +235,11 @@ def compare(world, subjects, objects):
     return some
 
 
-def history(engine, seed, steps, layout=SMALL):
+def history(engine, seed, steps, layout=SMALL, *, edge_rows=True):
     """Random writes to both forms, compared after each; returns what was seen."""
     rng = random.Random(seed)
     with Session(engine) as session:
-        world = Both(session, layout)
+        world = Both(session, layout, edge_rows=edge_rows)
         last = [rng.choice((1, 5))]
 
         def new_id():
@@ -258,6 +281,25 @@ def test_random_histories_answer_like_the_rows(engine, monkeypatch, seed):
     seen = history(engine, seed, steps=22 if seed % 2 else 30)
     assert seen['compared'] > 50 and seen['direct'] > 1 and seen['paths'] > 1000
     assert seen['wild'] and seen['leaf'] and seen['died'], seen
+
+
+def test_the_referee_comparison_needs_no_edge_rows(engine):
+    """What is left when the row form goes: the same histories with no row of ``zanzibar_edge``
+    written or read."""
+    sent: list[str] = []
+
+    def note(conn, cursor, statement, *rest):
+        sent.append(statement.lower())
+
+    event.listen(engine, 'before_cursor_execute', note)
+    try:
+        seen = history(engine, 1, steps=22, edge_rows=False)
+    finally:
+        event.remove(engine, 'before_cursor_execute', note)
+    assert seen['compared'] > 50 and seen['direct'] > 1 and seen['paths'] > 1000, seen
+    named = [q for q in sent if 'zanzibar_edge' in q and not q.lstrip().startswith(
+        ('create', 'drop', 'pragma'))]
+    assert any('zanzibar_reach_in' in q for q in sent) and not named, named[:2]
 
 
 def test_no_answer_rests_on_the_order_of_the_rows(engine, monkeypatch):
@@ -318,32 +360,33 @@ def test_long_lists_and_the_borders_of_the_layout(engine):
     with Session(engine) as session:
         world, edges, many = wide_world(session)
         compare(world, edges, edges)
-        new, rows = world.new, world.rows
-        ids = edges + many
-        assert len(many) > 2 * core.IDS_PER_STATEMENT
-        for name in ('into', 'out_of'):
-            want = _plain(getattr(rows, name)(ids))
-            assert _plain(getattr(new, name)(ids)) == want
-            for limit in (899, 900, 901, len(want) - 1, len(want), len(want) + 1):
-                got = getattr(new, name)(ids, limit=limit)
-                assert len(got) == min(limit, len(want)) and _plain(got) <= want, (name, limit)
-        assert _plain(new.direct_into(ids)) == _plain(rows.direct_into(ids))
-        assert _plain(new.block(ids, [1, 4096])) == _plain(rows.block(ids, [1, 4096]))
-        assert _plain(new.block([1, 4096], ids)) == _plain(rows.block([1, 4096], ids))
-        assert set(new.sizes(sorted(ids), sorted(ids))) == {
-            tuple(r) for r in rows.sizes(sorted(ids), sorted(ids))}
-        assert set(new.direct_sums_out(ids)) == {
-            (s, int(n)) for s, n in rows.direct_sums_out(ids)}
-        assert set(new.direct_counts_into(ids)) == {
-            (o, int(n)) for o, n in rows.direct_counts_into(ids)}
-        assert new.largest_paths(many, [1, 4095]) == rows.largest_paths(many, [1, 4095]) == 7
-        assert new.largest_paths(edges, edges) == core.MAX_PATH_COUNT
-        for kind in (('doc', 'view'), ('doc', 'edit')):
-            assert new.reached(ids, *kind) == sorted(
-                tuple(r) for r in rows.reached(ids, *kind))
-        assert new.paths_out_of(1) == rows.paths_out_of(1)
-        assert new.paths_into(1) == sorted(rows.paths_into(1))
-        assert new.direct_touching(1) == sorted(tuple(r) for r in rows.direct_touching(1))
+        new = world.new
+        for rows in world.referees():
+            ids = edges + many
+            assert len(many) > 2 * core.IDS_PER_STATEMENT
+            for name in ('into', 'out_of'):
+                want = _plain(getattr(rows, name)(ids))
+                assert _plain(getattr(new, name)(ids)) == want
+                for limit in (899, 900, 901, len(want) - 1, len(want), len(want) + 1):
+                    got = getattr(new, name)(ids, limit=limit)
+                    assert len(got) == min(limit, len(want)) and _plain(got) <= want, (name, limit)
+            assert _plain(new.direct_into(ids)) == _plain(rows.direct_into(ids))
+            assert _plain(new.block(ids, [1, 4096])) == _plain(rows.block(ids, [1, 4096]))
+            assert _plain(new.block([1, 4096], ids)) == _plain(rows.block([1, 4096], ids))
+            assert set(new.sizes(sorted(ids), sorted(ids))) == {
+                tuple(r) for r in rows.sizes(sorted(ids), sorted(ids))}
+            assert set(new.direct_sums_out(ids)) == {
+                (s, int(n)) for s, n in rows.direct_sums_out(ids)}
+            assert set(new.direct_counts_into(ids)) == {
+                (o, int(n)) for o, n in rows.direct_counts_into(ids)}
+            assert new.largest_paths(many, [1, 4095]) == rows.largest_paths(many, [1, 4095]) == 7
+            assert new.largest_paths(edges, edges) == core.MAX_PATH_COUNT
+            for kind in (('doc', 'view'), ('doc', 'edit')):
+                assert new.reached(ids, *kind) == sorted(
+                    tuple(r) for r in rows.reached(ids, *kind))
+            assert new.paths_out_of(1) == rows.paths_out_of(1)
+            assert new.paths_into(1) == sorted(rows.paths_into(1))
+            assert new.direct_touching(1) == sorted(tuple(r) for r in rows.direct_touching(1))
         session.rollback()
 
 
