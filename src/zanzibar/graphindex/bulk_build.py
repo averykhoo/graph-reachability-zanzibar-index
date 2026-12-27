@@ -462,8 +462,8 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
     ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows, and mark the
-    store's row so (``pairform.py``), which must exist. Checks and lookups read such a store;
-    a write to it is refused. The self-checks of a commit are not told of this build."""
+    store's row so (``pairform.py``), which must exist. Checks, lookups and writes go by that
+    mark. The self-checks of a commit are not told of this build."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)

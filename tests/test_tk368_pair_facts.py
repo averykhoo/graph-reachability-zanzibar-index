@@ -643,13 +643,13 @@ def test_a_limit_and_a_size_decode_no_more_than_they_need(engine, monkeypatch):
         session.rollback()
 
 
-def test_nothing_in_the_library_uses_it_yet():
-    """The writes are still the rows': the task that sends writes to the new tables changes
-    this, and the census in ``tests/test_tk342_autoflush_off.py``."""
+def test_only_the_listed_modules_use_it():
+    """``pairwrites.py`` is what a write reads and changes (TK-370); ``pairstore.py`` answers
+    one audit question with it (``direct_pairs_of_sets``)."""
     src = Path(__file__).resolve().parents[1] / 'src' / 'zanzibar'
-    users = [p.name for p in src.rglob('*.py')
-             if p.name != 'pairfacts.py' and 'pairfacts' in p.read_text(encoding='utf-8')]
-    assert users == []
+    users = {p.name for p in src.rglob('*.py')
+             if p.name != 'pairfacts.py' and 'pairfacts' in p.read_text(encoding='utf-8')}
+    assert users == {'pairwrites.py', 'pairstore.py'}, users
 
 
 # --------------------------------------------------------------------------- #

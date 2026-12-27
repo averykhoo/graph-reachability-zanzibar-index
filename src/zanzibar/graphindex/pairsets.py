@@ -30,8 +30,7 @@ from pyroaring import BitMap
 from sqlalchemy import delete, select as sa_select, text
 from sqlmodel import Session
 
-from .core import (MAX_PATH_COUNT, delete_by_key, is_sqlite, rows_by_id, rows_by_key,
-                   store_lock_statements, take_row_write_lock, upsert_rows)
+from . import core        # a module, not its names: ``core.py`` imports this one on its way
 from .invariants import InvariantViolation
 from .models import IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere
 
@@ -187,8 +186,9 @@ class InRow:
         return direct, 1 + sum(1 << i for i, p in enumerate(self.paths) if x in p)
 
     def put(self, x: int, direct: int, paths: int) -> None:
-        """Set both counts of one member; path count 0 removes it."""
-        if not 0 <= direct <= paths <= MAX_PATH_COUNT:
+        """Set both counts of one member; path count 0 removes it. A count over
+        ``MAX_PATH_COUNT`` is refused unless it does not grow: what is stored may shrink."""
+        if not 0 <= direct <= paths or paths > max(core.MAX_PATH_COUNT, self.get(x)[1]):
             raise InvariantViolation(f'direct count {direct} with path count {paths}')
         (self.members.add if paths else self.members.discard)(x)
         (self.direct.add if direct else self.direct.discard)(x)
@@ -311,7 +311,7 @@ class PairSets:
         """The store's write lock, until the transaction ends (the one every graph write takes).
         A read that a later write rests on must come after it. A store with no row in
         ``zanzibar_store`` has nothing to lock and is refused."""
-        take_row_write_lock(self.session, *store_lock_statements(self.store_id))
+        core.take_row_write_lock(self.session, *core.store_lock_statements(self.store_id))
         if self.session.connection().execute(
                 sa_select(_STORE.c.id).where(_STORE.c.id == self.store_id)).first() is None:
             raise InvariantViolation(f'no store {self.store_id!r}: its lock holds nothing')
@@ -327,7 +327,7 @@ class PairSets:
     def has(self, pairs: Collection[tuple[int, int]]) -> bool:
         """Whether any of these ``(subject, object)`` pairs is stored: a read of ``reach_out``."""
         keys = sorted({(s, self._split_out(o)[0]) for s, o in pairs})
-        got = {(s, c): decode_bits(body, self.layout) for s, c, body in rows_by_key(
+        got = {(s, c): decode_bits(body, self.layout) for s, c, body in core.rows_by_key(
             self.session, (_OUT.c.subject_id, _OUT.c.chunk, _OUT.c.body),
             (_OUT.c.subject_id, _OUT.c.chunk), keys)}
         for s, o in pairs:
@@ -339,7 +339,7 @@ class PairSets:
     def counts(self, pairs: Collection[tuple[int, int]]) -> dict[tuple[int, int], tuple[int, int]]:
         """``{(subject, object): (direct count, path count)}`` of those pairs that are stored."""
         keys = sorted({(o, self._split_in(s)[0]) for s, o in pairs})
-        rows = {(o, c): decode_in(body, self.layout) for o, c, body in rows_by_key(
+        rows = {(o, c): decode_in(body, self.layout) for o, c, body in core.rows_by_key(
             self.session, (_IN.c.object_id, _IN.c.chunk, _IN.c.body),
             (_IN.c.object_id, _IN.c.chunk), keys)}
         out = {}
@@ -431,7 +431,8 @@ class PairSets:
 
     def apply(self, changes: Mapping[tuple[int, int], tuple[int, int]],
               born: Iterable[tuple[int, str, str]] = (),
-              died: Iterable[tuple[int, str, str]] = ()) -> dict[tuple[int, int], int]:
+              died: Iterable[tuple[int, str, str]] = (), *,
+              locked: bool = False) -> dict[tuple[int, int], int]:
         """Change pairs in all four tables; the pairs that appeared (``+1``) or went (``-1``).
 
         ``changes``: ``{(subject, object): (change of direct count, change of path count)}``,
@@ -442,14 +443,17 @@ class PairSets:
         pair left on either side, raise; a concrete node never born cannot be told from a
         wildcard and is not caught.
 
-        Takes the store's lock. A change that does not fit what is stored raises
-        ``InvariantViolation``. A raise leaves the transaction half written: roll it back.
+        Takes the store's lock, unless ``locked`` says the transaction holds it already (a
+        write call does, ``core.py::ReachabilityIndex._write_call``). A change that does not
+        fit what is stored raises ``InvariantViolation``. A raise leaves the transaction half
+        written: roll it back.
 
         Memory: what grows with ``changes`` is ``changes`` grouped by row and the result.
         Of the stored rows at most ``ROWS_PER_BATCH`` of one table are held at a time, with
         the family and ``reach_where`` rows of those; a whole subject's or object's rows are
         never read."""
-        self.lock()
+        if not locked:
+            self.lock()
         born, died = list(born), list(died)
         self._refuse_pairs(born, (_IN.c.object_id,), 'born after a pair into it')
         flips = self._apply_in(changes)
@@ -470,7 +474,7 @@ class PairSets:
                       what: str) -> None:
         ids = [i for i, _, _ in nodes]
         for column in columns:
-            found = rows_by_id(self.session, (column,), column, ids, limit=1)
+            found = core.rows_by_id(self.session, (column,), column, ids, limit=1)
             if found:
                 raise InvariantViolation(f'node {found[0][0]} is {what}')
 
@@ -484,7 +488,7 @@ class PairSets:
         flips: dict[tuple[int, int], int] = {}
         key = (_IN.c.object_id, _IN.c.chunk)
         for batch in itertools.batched(sorted(per), ROWS_PER_BATCH, strict=False):
-            old = {(o, c): body for o, c, body in rows_by_key(
+            old = {(o, c): body for o, c, body in core.rows_by_key(
                 self.session, (*key, _IN.c.body), key, batch)}
             kept, gone = [], []
             for k in batch:
@@ -498,9 +502,9 @@ class PairSets:
                     kept.append((*k, encode_in(row)))
                 else:
                     gone.append(k)
-            upsert_rows(self.session, _IN, ('object_id', 'chunk', 'body'),
+            core.upsert_rows(self.session, _IN, ('object_id', 'chunk', 'body'),
                         ('object_id', 'chunk'), kept)
-            delete_by_key(self.session, _IN, ('object_id', 'chunk'), gone)
+            core.delete_by_key(self.session, _IN, ('object_id', 'chunk'), gone)
         return flips
 
     def _by_family(self, nodes: Iterable[tuple[int, str, str]]
@@ -536,7 +540,7 @@ class PairSets:
             for (c, type, predicate), mask in family.items():
                 if not _is_leaf(predicate):
                     here[c].append((type, predicate, mask))
-            old = {(s, c): body for s, c, body in rows_by_key(
+            old = {(s, c): body for s, c, body in core.rows_by_key(
                 self.session, (*key, _OUT.c.body), key, batch)}
             up: dict[tuple, int] = defaultdict(int)
             down: dict[tuple, int] = defaultdict(int)
@@ -559,9 +563,9 @@ class PairSets:
                     kept.append((*k, encode_bits(now, self.layout)))
                 else:
                     gone.append(k)
-            upsert_rows(self.session, _OUT, ('subject_id', 'chunk', 'body'),
+            core.upsert_rows(self.session, _OUT, ('subject_id', 'chunk', 'body'),
                         ('subject_id', 'chunk'), kept)
-            delete_by_key(self.session, _OUT, ('subject_id', 'chunk'), gone)
+            core.delete_by_key(self.session, _OUT, ('subject_id', 'chunk'), gone)
             self._apply_where(up, down)
 
     def _apply_where(self, up: Mapping[tuple, int], down: Mapping[tuple, int]) -> None:
@@ -569,7 +573,7 @@ class PairSets:
         key = tuple(_WHERE.c[n] for n in names)
         for batch in itertools.batched(sorted(up.keys() | down.keys()), ROWS_PER_BATCH,
                                        strict=False):
-            old = {tuple(row[:4]): row[4] for row in rows_by_key(
+            old = {tuple(row[:4]): row[4] for row in core.rows_by_key(
                 self.session, (*key, _WHERE.c.chunks), key, batch)}
             kept, gone = [], []
             for k in batch:
@@ -581,8 +585,8 @@ class PairSets:
                     kept.append((*k, now))
                 else:
                     gone.append(k)
-            upsert_rows(self.session, _WHERE, (*names, 'chunks'), names, kept)
-            delete_by_key(self.session, _WHERE, names, gone)
+            core.upsert_rows(self.session, _WHERE, (*names, 'chunks'), names, kept)
+            core.delete_by_key(self.session, _WHERE, names, gone)
 
     def _apply_family(self, born: Mapping[tuple[int, str, str], int],
                       died: Mapping[tuple[int, str, str], int]) -> None:
@@ -590,7 +594,7 @@ class PairSets:
         key = tuple(_FAMILY.c[n] for n in names)
         keys = sorted(born.keys() | died.keys())
         for batch in itertools.batched(keys, ROWS_PER_BATCH, strict=False):
-            old = {tuple(row[1:4]): row[4] for row in rows_by_key(
+            old = {tuple(row[1:4]): row[4] for row in core.rows_by_key(
                 self.session, (*key, _FAMILY.c.body), key,
                 [(self.store_id, *k) for k in batch])}
             kept, gone = [], []
@@ -605,8 +609,8 @@ class PairSets:
                     kept.append((self.store_id, *k, encode_bits(now, self.layout)))
                 else:
                     gone.append((self.store_id, *k))
-            upsert_rows(self.session, _FAMILY, (*names, 'body'), names, kept)
-            delete_by_key(self.session, _FAMILY, names, gone)
+            core.upsert_rows(self.session, _FAMILY, (*names, 'body'), names, kept)
+            core.delete_by_key(self.session, _FAMILY, names, gone)
 
     def clear(self) -> None:
         """Delete every row of the store (before a rebuild). Call it while the store's rows of
@@ -652,7 +656,7 @@ class PairSets:
                 named |= mask
             base = chunk << self.layout.out_bits
             ids = [base + x for x in bits_of(named)]
-            ids = sorted(set(ids) - {i for i, in rows_by_id(
+            ids = sorted(set(ids) - {i for i, in core.rows_by_id(
                 self.session, (_NODE.c.id,), _NODE.c.id, ids)})
             yield from (list(part) for part in
                         itertools.batched(ids, IDS_PER_DELETE, strict=False))
@@ -660,7 +664,7 @@ class PairSets:
     def _delete_of(self, table: Any, column: Any, ids: Sequence[int]) -> None:
         """Delete the rows of ``table`` whose ``column`` is one of ``ids``, by its key."""
         conn = self.session.connection()
-        if is_sqlite(self.session):
+        if core.is_sqlite(self.session):
             conn.execute(delete(table).where(column.in_(ids)))
             return
         # One index probe for each id (``offset 0`` keeps the planner from turning the list

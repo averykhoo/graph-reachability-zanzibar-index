@@ -1,0 +1,31 @@
+---
+type: Task
+id: TK-383
+title: 'Graph index: adding a person to a wide group is slow and takes much memory'
+brief: 39 s for a group of 26 on full-size Jira; the cascade works object by object
+pri: LATER
+state: open
+deps: [TK-370]
+source: session 2026-12-26a
+created: 2026-12-27
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+Adding one person to a group that sees much is the slowest action of the graph index. Full-size Jira, set form, SQLite, shared machine (the TK-370 builder, 2026-12-27): a group of 26: 39 s and 425 MB; the largest group (278 people, about 253,000 new pairs): not finished in 130 s.
+
+## What
+Where the time goes (profile by the TK-370 checker, Jira f=0.05, 49,918 pairs, 19.5 s; the savings are its ESTIMATES, not built):
+- `graphindex/overlay.py::Overlay.find` and `::_select_nodes`, 34%: read nodes as plain tuples with cached SQL, not as ORM objects. 20 to 25%.
+- Derived edges are written object by object, 13%: write them per block of objects. 8 to 10%.
+- `graphindex/pairsets.py::PairSets.apply`, encoding and block reads: at most 10%.
+- The bigger prize, REASONED only: the cascade recomputes each issue alone. When one person joins a group, evaluate the rule once for that person over the set of issues (as TK-356 plans for reads).
+- `graphindex/core.py::ReachabilityIndex.remove_node`: +612 MB and 26 to 30 s for a node with 276,867 pairs, about 2.2 KB a pair, in both forms; the largest node of full-size Jira has 5.6 million pairs. Read the direct neighbours in bounded pieces.
+
+## Traps
+- A missed change is a stale ALLOW: the referee is a fresh build plus tests/oracle.py. A change to the cascade order or the candidates needs a note in formal/CORRESPONDENCE.md.
+
+## Read first
+- docs/tk370-pair-writes-2026-12-26.md
+
+## Log

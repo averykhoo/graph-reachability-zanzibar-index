@@ -392,7 +392,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._region	py:function	e9b1be211
 src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	3b09ad7533980d81
 src/zanzibar/graphindex/core.py::ReachabilityIndex._require_live_nodes	py:function	4495819c438991f8
 src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching	py:function	ec20881f65f55e5c
-src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call	py:function	78e51d4c69118f3b
+src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call	py:function	caaf7d3ca866dcd8
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge	py:function	352a5cb3662a7e59
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge_by_id	py:function	fe15bed7011b7b64
 src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable	py:function	6e8789f6aef3a1c8
@@ -430,11 +430,12 @@ src/zanzibar/graphindex/overlay.py::Overlay.listen	py:function	b98b6c55c2fff1d4
 src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4ec
 src/zanzibar/graphindex/overlay.py::Overlay.read_block	py:function	106420d575b9b1c9
 src/zanzibar/graphindex/overlay.py::Overlay.read_into	py:function	6229ffe46089064c
-src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	395143dfddda0912
+src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	7ef83f9e695b00a2
 src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	e17b06a2f9c3138a
 src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab746
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
 src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b1872
+src/zanzibar/graphindex/overlay.py::write_call	py:function	cbc86b3325b199df
 src/zanzibar/graphindex/pairform.py::set_form	py:function	8e46358e24889594
 src/zanzibar/graphindex/pairreads.py::direct_count	py:function	72d5d01ee5a39c8f
 src/zanzibar/graphindex/pairreads.py::direct_subjects_of	py:function	5b22a7a4261056a1
@@ -444,7 +445,9 @@ src/zanzibar/graphindex/pairreads.py::objects_of	py:function	31d4734357e8aecb
 src/zanzibar/graphindex/pairreads.py::reverse	py:function	ee9199e7fd1643fc
 src/zanzibar/graphindex/pairreads.py::subjects_of	py:function	dab4e34941325eae
 src/zanzibar/graphindex/pairreads.py::userset_candidates	py:function	a6bee4b6ff5d7b49
+src/zanzibar/graphindex/pairsets.py::PairSets.apply	py:function	80cafd601e22403a
 src/zanzibar/graphindex/pairstore.py::RowPairs	py:class-shell	46bb542f783dfe44
+src/zanzibar/graphindex/pairwrites.py::SetWrites	py:class-shell	7a36f71a3eb5d9a2
 src/zanzibar/graphindex/processor.py::DeltaProcessor	py:class-shell	f678d6653dd2702e
 src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	e9cbcda4ad4c2d81
 src/zanzibar/graphindex/processor.py::DeltaProcessor._any_residue_reference	py:function	9a7f20f7a9eaae41

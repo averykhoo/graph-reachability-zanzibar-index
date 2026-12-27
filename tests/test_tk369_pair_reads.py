@@ -36,11 +36,13 @@ from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import pairreads, pairsets
 from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
-from zanzibar.graphindex.models import IndexStore, Node
-from zanzibar.graphindex.pairform import SETS_FORM, _PairSetsNotWritable, set_form
+from zanzibar.graphindex.models import Edge, IndexStore, Node
+from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, parse_schema_ast
-from zanzibar.store import (IndexStalled, Store, TupleSource, build_index, open_set_engine,
+from zanzibar.schema.errors import AdmissionRejected
+from zanzibar.store import (Store, TupleSource, build_index, open_set_engine,
                             rebuild_index)
 from zanzibar.store import build as store_build
 
@@ -382,34 +384,37 @@ def _everything(session):
     return out
 
 
-def test_a_write_to_the_set_form_is_refused(engine):
+def test_a_write_to_the_set_form_answers_as_the_rows_do(engine):
     with Session(engine) as s:
         w = docs(s)
-        was, before = ask(w.sets), _everything(s)
         s.commit()
-        node = w.sets.idx.resolve_node_ids([('...', 'user', 'al', ''), ('viewer', 'doc', '1', '')])
-        al, doc = node.values()
-        proc = w.sets._read_processor()
-        writes = {
-            'add_tuple': lambda: w.sets.add_tuple('...', 'user', 'zz', 'viewer', 'doc', '1'),
-            'remove_tuple': lambda: w.sets.remove_tuple('...', 'user', 'bo', 'viewer', 'doc', '1'),
-            'remove_node': lambda: w.sets.remove_node('...', 'user', 'al'),
-            'add_edge': lambda: w.sets.idx.add_edge('...', 'user', 'zz', 'viewer', 'doc', '1'),
-            'add_edge_by_id': lambda: w.sets.idx.add_edge_by_id(al, doc),
-            'remove_edge': lambda: w.sets.idx.remove_edge('...', 'user', 'bo', 'viewer', 'doc', '1'),
-            'cascade': lambda: proc.run_cascade(0),
-            'reconcile': lambda: proc.reconcile('doc', 'can_view', '1'),
-            'backfill': lambda: w.sets.backfill(),
-        }
-        for name, write in writes.items():
-            with pytest.raises(_PairSetsNotWritable, match='rebuild_index'):
-                write()
-            assert ask(w.sets) == was, name
-            assert _everything(s) == before, name
+        for name, write in {
+            'add_tuple': lambda g: g.add_tuple('...', 'user', 'zz', 'viewer', 'doc', '1'),
+            'remove_tuple': lambda g: g.remove_tuple('...', 'user', 'bo', 'viewer', 'doc', '1'),
+            'remove_node': lambda g: g.remove_node('...', 'user', 'al'),
+            'add_edge': lambda g: g.idx.add_edge('...', 'user', 'zz', 'viewer', 'doc', '1'),
+            'add_edge_by_id': lambda g: g.idx.add_edge_by_id(*g.idx.resolve_node_ids(
+                [('...', 'user', 'al', ''), ('viewer', 'doc', '1', '')]).values()),
+            'remove_edge': lambda g: g.idx.remove_edge('...', 'user', 'bo', 'viewer', 'doc', '1'),
+            'cascade': lambda g: g._read_processor().run_cascade(outbox_watermark(s, g.idx.store_id)),
+            'reconcile': lambda g: g._read_processor().reconcile('doc', 'can_view', '1'),
+            'backfill': lambda g: g.backfill(),
+        }.items():
+            said = []
+            for side in (w.rows, w.sets):
+                try:
+                    write(side)
+                    said.append('written')
+                except AdmissionRejected as exc:
+                    said.append(type(exc).__name__)
+            assert said[0] == said[1], (name, said)
+            assert ask(w.sets) == ask(w.rows), name
+            assert not s.connection().execute(_edges_of(w.sets)).all(), name
             s.rollback()
-        # The rows store beside it takes writes.
-        w.rows.add_tuple('...', 'user', 'zz', 'viewer', 'doc', '1')
-        s.rollback()
+
+
+def _edges_of(widx):
+    return select(Edge.__table__.c.id).where(Edge.__table__.c.store_id == widx.idx.store_id)
 
 
 def _sets_store(session, *, paranoia=None, sync=True) -> Store:
@@ -423,40 +428,30 @@ def _sets_store(session, *, paranoia=None, sync=True) -> Store:
 # Not ``full``: the whole-store audit reads edge rows, so it refuses this form at a commit
 # (row G8 of the breakdown).
 @pytest.mark.parametrize('paranoia', [0, 'residue'])
-def test_a_store_of_the_set_form_refuses_writes_whole(engine, paranoia):
+def test_a_store_of_the_set_form_takes_writes(engine, paranoia):
     with Session(engine) as s:
         store = _sets_store(s, paranoia=paranoia)
         assert store.check('user:bo', 'can_view', 'doc:1')
-        before = _everything(s)
-        s.commit()
-        for write in (store.remove_tuple, store.add_tuple):
-            args = ('user:bo', 'viewer', 'doc:1') if write == store.remove_tuple \
-                else ('user:zz', 'viewer', 'doc:1')
-            with pytest.raises(_PairSetsNotWritable):
-                write(*args)
-        assert store.check('user:bo', 'can_view', 'doc:1')
-        assert not store.check('user:zz', 'can_view', 'doc:1')
-        assert _everything(s) == before
+        store.remove_tuple('user:bo', 'viewer', 'doc:1')
+        store.add_tuple('user:zz', 'viewer', 'doc:1')
+        assert not store.check('user:bo', 'can_view', 'doc:1')
+        assert store.check('user:zz', 'can_view', 'doc:1')
         assert s.get(IndexStore, 'src').description == SETS_FORM
 
 
-def test_an_async_store_stalls_and_recovers_by_rebuild(engine):
+def test_an_async_store_of_the_set_form_catches_up(engine):
     with Session(engine) as s:
         store = _sets_store(s, sync=False)
         assert store.check('user:bo', 'can_view', 'doc:1')
         store.remove_tuple('user:bo', 'viewer', 'doc:1')            # only the log
-        with pytest.raises(_PairSetsNotWritable):
-            store.catch_up()
-        assert store.index_stalled
-        assert not store.check('user:bo', 'can_view', 'doc:1')      # the set engine answers
-        with pytest.raises(IndexStalled):
-            store.lookup('user:bo')
+        assert store.catch_up() == 1
+        assert not store.index_stalled
+        assert not store.check('user:bo', 'can_view', 'doc:1')
+        assert 'doc:1' not in repr(store.lookup('user:bo'))
         rebuild_index(s, 'src')
         assert s.get(IndexStore, 'src').description == ''
         store = Store(s, 'src')
         assert not store.check('user:bo', 'can_view', 'doc:1')
-        store.add_tuple('user:bo', 'viewer', 'doc:1')
-        assert store.check('user:bo', 'can_view', 'doc:1')
 
 
 @pytest.mark.parametrize('bulk', [True, False])
@@ -476,27 +471,25 @@ def test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer(engine):
     """A writer that waits for the lock of a build into the set form reads the mark that build
     made: on PostgreSQL the locking statement returns the row as committed."""
     with Session(engine) as s:
-        docs(s)
+        s.add(IndexStore(id='late'))
         s.commit()
     other = another_engine(engine)
     outcome: list = []
 
     def write():
         with Session(other) as t:
-            index = ReachabilityIndex(t, store_id='rows')
+            index = ReachabilityIndex(t, store_id='late')
             try:
                 index.add_edge('...', 'user', 'late', 'viewer', 'doc', '1')
                 t.commit()
                 outcome.append('written')
-            except _PairSetsNotWritable:
-                outcome.append('refused')
             except Exception as exc:                            # noqa: BLE001
                 outcome.append(repr(exc))
 
     with Session(engine) as s:
-        held = ReachabilityIndex(s, store_id='rows')
+        held = ReachabilityIndex(s, store_id='late')
         held._lock_store()
-        set_form(s, 'rows', sets=True)
+        start_in_set_form(s, 'late')
         writer = threading.Thread(target=write)
         writer.start()
         writer.join(1.0)
@@ -504,7 +497,12 @@ def test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer(engine):
         s.commit()
         writer.join(60)
     other.dispose()
-    assert outcome == ['refused']
+    assert outcome == ['written']
+    with Session(engine) as s:
+        assert not s.connection().execute(select(Edge.__table__.c.id).where(
+            Edge.__table__.c.store_id == 'late')).all()
+        assert ReachabilityIndex(s, store_id='late').check_reachable(
+            '...', 'user', 'late', 'viewer', 'doc', '1')
 
 
 # --------------------------------------------------------------------------- #
