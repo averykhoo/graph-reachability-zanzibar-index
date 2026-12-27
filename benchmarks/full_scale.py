@@ -73,9 +73,11 @@ OTHERS_MAX = 0.5
 #: The reads whose memory is taken, each in a process of its own. ``, group``: the subject is a group.
 #: "What can X see" by the public call that answers with names (TK-363), beside the one that answers with a bitmap;
 #: each is asked the questions of the bitmap call.
-NAMED = {'what can X see, names': 'what can X see', 'what can X see, group, names': 'what can X see, group'}
-GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, can_view')
-READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', *GROUP_ACTIONS)
+NAMED = {'what can X see, names': 'what can X see', 'what can X see, names of the bitmap': 'what can X see',
+         'what can X see, group, names': 'what can X see, group', 'what can X see, group, names of the bitmap': 'what can X see, group'}
+GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, names of the bitmap',
+                 'what can X see, group, can_view')
+READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', 'what can X see, names of the bitmap', *GROUP_ACTIONS)
 #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
 LOOKUPS = ('expand', 'who can see Y', 'what can X see', *NAMED, 'what can X see, group', 'what can X see, group, can_view')
 #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
@@ -482,6 +484,20 @@ class Engine:
         got = ExpandResult(keys=frozenset(self.store.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(self.store.excluded_keys(res)))
         self.session.rollback()
         return got
+
+    def bitmap_names(self, user: str, obj: str, of: tuple = ('...', 'user'), relation: str = 'can_view'):
+        """The same names by the other public call: ``lookup_bitmap`` with a ``BitmapIds`` that numbers each name as it
+        comes. It is filtered on every engine, and on the graph index it was 10 times faster than ``lookup``."""
+        from zanzibar import BitmapIds, ExpandResult
+        met: list = []
+
+        def number(names: list) -> dict:
+            start = len(met)
+            met.extend(names)
+            return {n: start + i for i, n in enumerate(names)}
+        got = self.can_see(user, obj, BitmapIds('names of one answer', number), of=of, relation=relation)
+        named = lambda numbers: frozenset((obj, met[i], relation) for i in numbers)  # noqa: E731
+        return ExpandResult(keys=named(got.bitmap()), markers=frozenset([(obj, relation)] if got.covers_all else ()), excluded_keys=named(got.excluded_bitmap()))
 
     def reopen(self) -> None:
         """A new open, after a write was cut inside the library: what it holds in memory may be half written."""
@@ -967,7 +983,7 @@ class Stage:
                 self.at(f'{op} {name(q)}')
                 told = time.perf_counter_ns()
             self.calls = getattr(self, 'calls', 0) + 1
-            kind = op.removesuffix(', own ids').removesuffix(', names').removesuffix(', can_view').removesuffix(', group')
+            kind = op.removesuffix(', own ids').removesuffix(', names').removesuffix(', names of the bitmap').removesuffix(', can_view').removesuffix(', group')
             if kind in ('who can see Y', 'what can X see'):
                 made = self.__dict__.setdefault('lookups', {})
                 made[kind] = made.get(kind, 0) + 1
@@ -1204,9 +1220,10 @@ class Stage:
             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'), group=sampled)
             keep()
-            self.ask('what can X see, names', people, lambda q: e.names(q[1], self.obj), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap,
-                     name=who, memory=memory('what can X see, names', 'what can X see, names'), group=sampled)
-            keep()
+            for op, by in (('what can X see, names', e.names), ('what can X see, names of the bitmap', e.bitmap_names)):
+                self.ask(op, people, lambda q, by=by: by(q[1], self.obj), expand_answer, lambda got: len(got.keys), a.lookup_reps, a.call_cap,
+                         name=who, memory=memory(op, op), group=sampled)
+                keep()
             if self.side is not SetSide:        # it knows no other numbers than the app's: this is what was just measured
                 self.ask('who can see Y, own ids', objects, lambda q: who_sees(q, ids), answer_of, size_of, 1, a.call_cap, name=thing,
                          memory=memory('who can see Y', 'who can see Y, own ids'), group=sampled)
@@ -1216,7 +1233,8 @@ class Stage:
                 for op in ('who can see Y', 'what can X see'):      # only the second form is compared with the other engines
                     one, other = self.sizes.get(op, {}), self.sizes.get(f'{op}, own ids', {})
                     self.expect(all(one[k] == other[k] for k in one.keys() & other.keys()), 'the two forms of a lookup differ in size', op=op)
-            self.same_sizes('what can X see, names', kept)
+            for op in ('what can X see, names', 'what can X see, names of the bitmap'):
+                self.same_sizes(op, kept)
             # Two referees outside every time: check, which walks from the object, and a person who is nobody.
             # ``check`` judges the timed answers themselves, so a slow lookup is judged too, at no further call (TK-358).
             rnd = random.Random(a.seed + 3)
@@ -1293,8 +1311,10 @@ class Stage:
                 return kept[q[1]]
             self.ask(op, questions, see, answer_of, size_of, a.lookup_reps, cap, name=lambda q: q[1], group=group, refusable=True, memory=memory(op))
             keep()
-            if (by_name := f'{op}, names') in NAMED:        # not ``can_view``: a group's answers there are empty
-                self.ask(by_name, questions, lambda q, o_type=o_type, rel=rel: e.names(q[1], o_type, of=('member', 'group'), relation=rel), expand_answer,
+            for by_name, by in ((f'{op}, names', e.names), (f'{op}, names of the bitmap', e.bitmap_names)):
+                if by_name not in NAMED:        # ``can_view``: a group's answers there are empty
+                    continue
+                self.ask(by_name, questions, lambda q, by=by, o_type=o_type, rel=rel: by(q[1], o_type, of=('member', 'group'), relation=rel), expand_answer,
                          lambda got: len(got.keys), a.lookup_reps, cap, name=lambda q: q[1], group=group, refusable=True, memory=memory(by_name))
                 self.same_sizes(by_name, kept)
                 keep()
@@ -1494,6 +1514,11 @@ class Stage:
                 self.first_lookup(e, question_lists(self.questions())[2][-1][1], record=False)
                 s.rollback()
             self.meter.close()                  # it has a connection and a process of its own
+            if unfinished and (left := self.put_back(e, plans)):
+                self.emit('not_run', stages=['memory'], why=f'the writes stage left {left} in the store and it could not be taken back: '
+                          'every figure would be of another store than the one of the reads')
+                self.stopped = True
+                return
             warmed = False
             for n, (action, i) in enumerate(jobs):
                 if n < self.spec.get('from_job', 0) or only not in (None, n):
@@ -1511,6 +1536,23 @@ class Stage:
                     self.job(e, action, i, why, plans)
                     continue
                 self.forked(lambda action=action, i=i: self.job(e, action, i, why, plans), f"memory, {action}{'' if action in READ_ACTIONS else ': ' + plans[i]['kind']}")
+
+    def put_back(self, e: Engine, plans: list) -> str | None:
+        """Takes back what a writes stage that was killed left in, within ``--call-cap``. What is still changed, or None."""
+        ops = [(op, tuple(raw)) for plan in plans for rep in plan['reps'] for op, raw in reversed(rep['ops'])]
+        changed = lambda: [(op, raw) for op, raw in ops if self.stored(raw) == (op == 'add')]  # noqa: E731
+        if not (todo := changed()):
+            return None
+        self.at('memory: taking back what the writes stage left')
+        try:
+            with limit(self.a.call_cap):
+                for op, raw in todo:
+                    if self.stored(raw) == (op == 'add'):       # two repetitions may share a tuple
+                        e.write('remove' if op == 'add' else 'add', raw)
+        except (Exception, Cut):
+            e.reopen()
+        e.session.rollback()
+        return ', '.join(' '.join(raw) for _, raw in changed()) or None
 
     def warm(self, e: Engine, plan: dict) -> None:
         """One write and its taking back, unmeasured: what a process does once, at its first write, is done."""
@@ -1661,6 +1703,9 @@ class Stage:
                         'what can X see, group, can_view': (lambda: e.can_see(q[1], self.obj, ids, of=('member', 'group')),
                                                             lambda got: (size_of(got), answer_of(got)[0])),
                         'what can X see, names': (lambda: e.names(q[1], self.obj), lambda got: (len(got.keys), expand_answer(got)[0])),
+                        'what can X see, names of the bitmap': (lambda: e.bitmap_names(q[1], self.obj), lambda got: (len(got.keys), expand_answer(got)[0])),
+                        'what can X see, group, names of the bitmap': (lambda: e.bitmap_names(q[1], qs['groups']['type'], of=('member', 'group'), relation=qs['groups']['relation']),
+                                                                       lambda got: (len(got.keys), expand_answer(got)[0])),
                         'what can X see, group, names': (lambda: e.names(q[1], qs['groups']['type'], of=('member', 'group'), relation=qs['groups']['relation']),
                                                          lambda got: (len(got.keys), expand_answer(got)[0]))}[action]
         known = found.get(measured_form(self.side, action), {}).get(key)
@@ -2662,7 +2707,7 @@ def compare(cells: dict) -> tuple[dict, list]:
     alike = {'what can X see, own ids': 'what can X see', 'who can see Y, own ids': 'who can see Y'}
     truth: dict = {}
     seen: dict = {}
-    against: dict = {}      # {(op, question, the other answer): {column: the reference's column it differs from}}
+    against: dict = {}      # {(op, question): {column: the reference's column it differs from}}
     for col in order:
         for r in cells[col]:
             if r['phase'] != 'op' or (unclassed(r['op']) in alike.values() and col[0] != 'set'):
@@ -2678,20 +2723,20 @@ def compare(cells: dict) -> tuple[dict, list]:
                     n[0] += 1
                     n[1] += was[1] != answer
                     if was[1] != answer:
-                        against.setdefault((op, q, repr(answer)), {})[col] = was[0]
-    # Two engines agreeing against the reference: any of the three may be the wrong one, so all are marked and none
-    # loses its figures. A column that also differs alone stays WRONG.
+                        against.setdefault((op, q), {})[col] = was[0]
+    # Two engines that both differ from the reference, alike or not: any of the three may be the wrong one, so all are
+    # marked and none loses its figures. A column that also differs alone stays WRONG.
     disputed: dict = {}             # {(op, column): the questions}
-    for (op, q, _), cols in against.items():
+    for (op, q), cols in against.items():
         if len({c[0] for c in cols}) > 1:
             for col in (*cols, *cols.values()):
                 disputed.setdefault((op, col), set()).add(q)
     for (op, col), (n, wrong) in seen.items():
-        alone = sum(col in cols and q not in disputed.get((op, col), ()) for (o, q, _), cols in against.items() if o == op)
+        alone = sum(col in cols and q not in disputed.get((op, col), ()) for (o, q), cols in against.items() if o == op)
         if wrong and alone:
             bad.setdefault(col, {})[op] = f'WRONG: {wrong} of {n} answers differ'
     for (op, col), questions in disputed.items():
-        bad.setdefault(col, {}).setdefault(op, f'DISPUTED: two engines agree against the third on {len(questions)} answers')
+        bad.setdefault(col, {}).setdefault(op, f'DISPUTED: two engines differ from the third on {len(questions)} answers')
     for op in truth:
         each = [f"{LABEL[c[0]]} {c[1]} {seen[op, c][0]}" for c in order if (op, c) in seen and seen[op, c][0]]
         lines.append(f"{op}: {len(truth[op])} answers; compared with the first column that has them: {', '.join(each) or 'nobody else has any'}")
@@ -2999,12 +3044,14 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
                   for word, yes in (('allowed', 1), ('refused', 0))]
     asked = {r['op'] for recs in cells.values() for r in recs if r['phase'] == 'op'}
     for op, what in (('what can X see', 'a person, bitmap: lookup_bitmap'), ('what can X see, names', 'a person, names: lookup'),
+                     ('what can X see, names of the bitmap', 'a person, names: lookup_bitmap'),
                      ('who can see Y', 'a page or task')):
         sizes = [c for c in CLASSES if {f'{op}, {c}', f'{op}, own ids, {c}'} & asked]
         rows += [(f'{op}, {c} answer ({what})', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=c))) for c in sizes] \
             or [(f'{op} ({what})', op, lambda e, x: (*timed(e, x), held(e, x)))]
     for op, label, call in (('check, group', 'check, a group', ''), ('what can X see, group', 'what can X see, a group', ', bitmap: lookup_bitmap'),
-                            ('what can X see, group, names', 'what can X see, a group', ', names: lookup')):
+                            ('what can X see, group, names', 'what can X see, a group', ', names: lookup'),
+                            ('what can X see, group, names of the bitmap', 'what can X see, a group', ', names: lookup_bitmap')):
         rows += [(f'{label}, {c} group{call}', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=None if op.startswith('check') else c)))
                  for c in CLASSES if f'{op}, {c}' in asked]
     if (op := 'what can X see, group, can_view') in asked:
@@ -3055,9 +3102,10 @@ SAMPLE_LEGEND = ('**What is asked** (TK-363). Lookups are sampled by the size th
                  'on a relation groups do have answers on (Jira `ticket level_member`, team `project role_developers`, Confluence `page view_listed`), and once '
                  'on `can_view`, which is empty for every group here. A `group` row marked ALL ANSWERS EMPTY measures the cost of finding nothing. An engine that refuses one is '
                  'recorded as refusing it, and the refusal is not compared. A lookup over `--slow-s` is made once for its class, `n=` says how many '
-                 'calls a figure is of. "What can X see" is timed by two public calls. `bitmap`: `lookup_bitmap` (`Store`, `BitmapStore`, `SetEngine`). '
+                 'calls a figure is of. "What can X see" is timed by two public calls, three ways. `bitmap`: `lookup_bitmap` (`Store`, `BitmapStore`, `SetEngine`). '
                  '`names`: `Store.lookup` / `BitmapStore.lookup` with `object_type` and `relation`, then `result_keys` and `excluded_keys`; '
                  '`SetEngine.lookup` takes no filter, so it looks up and names everything and the benchmark keeps the one type and relation. '
+                 '`names of the bitmap`: `lookup_bitmap` with a `BitmapIds` that numbers the names as they come, read back as names, the same call for all three. '
                  'The throughput lookups are the bitmap call. The answers of the set and roaring engines are held against the graph index\'s where it has them: those two '
                  'share one evaluator, so their agreeing alone is no independent witness. The set engine\'s first lookup after opening builds its view '
                  'by object; it is a row of its own and no other lookup pays it. The team site\'s checks also have answers fixed by construction.')

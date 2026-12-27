@@ -377,7 +377,7 @@ def test_a_group_question_has_a_limit_of_its_own(cell):
     rc, recs = cell('set', '--no-throughput', '--group-cap', '0.000001')
     ops = [r for r in recs if r['phase'] == 'op']
     cut = {r['op'].rsplit(', ', 1)[0] for r in ops if 'was cut at' in str(r.get('stopped'))}
-    assert cut == {'check, group', 'what can X see, group', 'what can X see, group, names'}, (rc, cut)
+    assert cut == {'check, group', 'what can X see, group', 'what can X see, group, names', 'what can X see, group, names of the bitmap'}, (rc, cut)
     assert rc == 0 and not [r for r in recs if r['phase'] == 'assertion_failed']
 
 
@@ -782,7 +782,7 @@ def _group_stage(tmp_path, sees, may):
     stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
     groups = dict(type='project', relation='role_developers', count=4, checks=[('heavy', ('member', 'group', 'g1', 'role_developers', 'project', 'P0'))],
                   lookups=[('heavy', 'g1')], can_view='g1')
-    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see, names=names), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
+    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see, names=names, bitmap_names=names), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
     return asked, {r['where'] for r in recs if r['phase'] == 'assertion_failed'}, recs
 
 
@@ -796,7 +796,7 @@ def test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check(tmp_
     may = lambda *q: q[3] == 'role_developers' and q[5] == 'P1'                      # noqa: E731
     asked, wrong, recs = _group_stage(tmp_path, sees, may)
     assert sorted(set(asked)) == [('g1', 'project', ('member', 'group'), 'role_developers'), ('g1', 'ticket', ('member', 'group'), 'can_view')] and not wrong, (asked, wrong)
-    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy',
+    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, names, heavy', 'what can X see, group, names of the bitmap, heavy',
                                                             'what can X see, group, can_view'}
     _, wrong, _ = _group_stage(tmp_path, sees, lambda *q: False)
     assert wrong == {'check and "what can X see" of a group disagree'}
@@ -894,7 +894,7 @@ def test_the_memory_stage_does_not_run_a_write_that_the_writes_stage_cut_or_was_
     conn = types.SimpleNamespace(dispose=lambda: None)
     stage = types.SimpleNamespace(
         spec=dict(out=str(out), key=dict(run='r'), job=str(tmp_path / 'job')), side=fs.GraphSide, connect=lambda: conn, questions=lambda: dict(checks=[], lookups=[], reverses=[], writes=plans),
-        answered=dict, opened=lambda s: None, at=lambda what: None, meter=types.SimpleNamespace(close=lambda: None), warm=lambda e, plan: warmed.append(plan['kind']),
+        answered=dict, put_back=lambda e, plans: None, opened=lambda s: None, at=lambda what: None, meter=types.SimpleNamespace(close=lambda: None), warm=lambda e, plan: warmed.append(plan['kind']),
         forked=lambda work, name: ran.append(name), emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)), write_info=fs.Stage.write_info)
     stage.unmade = types.MethodType(fs.Stage.unmade, stage)
     fs.Stage.memory(stage)

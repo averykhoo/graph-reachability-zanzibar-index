@@ -1,10 +1,17 @@
 # Full-scale benchmark: team site, sampled lookups, a runner that resumes (TK-363, row H2)
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-363 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, session 2026-12-26a. Freeze when TK-363 is closed. Plan: `docs/tk334-breakdown-2026-12-26.md`,
 > sections 2, 3 and 5. Labels: **RUN** (executed), **READ**, **REASONED**. Corrections go on top, dated.
 > Scripts and output: `docs/evidence/tk363-benchmark-runner-2026-12-27/` (`shared_load.py`/`.txt`; `mutate.py` and
 > `sabotage.txt`, the faults and what each test then said. Three came out green at first: two were fixed and are red
 > further down; `form_from_option` changes nothing, the build asserting that the database holds the form asked for).
+
+> **2026-12-27, the checker's last look at `b71f31e` (its patch is in).** A writes stage KILLED after a wide insert left the tuple in, and the
+> memory stage then measured the changed store (+6 MB where +2.4 was true); it is now taken back first (`Stage.put_back`). Three engines
+> with three answers are all marked DISPUTED. New rows: names read back from the filtered bitmap, a public way much faster than `lookup`
+> on the graph index (62 ms against 948 ms, 9,800 names, before TK-386). Open: the throughput stage does not notice such a left-over tuple.
 
 > **2026-12-27, after the re-check of `61d902d` (round 3).** Corrects the sections below. What changed, all in
 > `benchmarks/full_scale.py` (RUN: the pins of each are in the two test modules, each with its sabotage):
