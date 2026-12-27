@@ -227,9 +227,10 @@ SMALL = {
 }
 
 
-def _small(name, monkeypatch, *, side, size, rule=None):
+def _small(name, monkeypatch, *, side, size, rule=None, rows=None):
     """What the last batch of world ``name`` shows: 'green', 'stale ALLOW', 'wrong deny',
-    'rows', 'outbox', or the name of the exception."""
+    'rows', 'outbox', or the name of the exception. ``rows``, a list, also takes whether the
+    rows differ, which a wrong answer would otherwise hide."""
     schema, batches, grid = SMALL[name]
     engine = cw._memory_engine(None)
     with closing(World(engine, schema, store_id='new', paranoia='off')) as new, \
@@ -253,6 +254,8 @@ def _small(name, monkeypatch, *, side, size, rule=None):
                         return type(exc).__name__
                 seen.append(w.outbox(last))
         allow, deny = new.diffs(grid)
+        if rows is not None:
+            rows.append(new.rows() != old.rows())
         if allow or deny:
             return 'stale ALLOW' if allow else 'wrong deny'
         if new.rows() != old.rows():
@@ -279,16 +282,24 @@ SMALL_CAUGHT = [
     ('exceptions of one operand for all, an object at a time',
      'two open folders, blocked in one', 'down', 'stale ALLOW'),
     ('a userset excepted by an operand admitted', 'a userset excepted under a userset star',
-     None, 'rows'),
-    ('a userset exception not forgotten', 'a userset no longer excepted', None, 'rows'),
+     None, 'stale ALLOW'),
+    ('a userset exception not forgotten', 'a userset no longer excepted', None, 'wrong deny'),
 ]
+
+#: of those, the two a check read past until it took the stored answer (TK-356): the rows differ
+#: as well, which was all that showed them before
+SHOWN_BY_ROWS = ('a userset excepted by an operand admitted',
+                 'a userset exception not forgotten')
 
 
 @pytest.mark.parametrize('rule, name, side, failure', SMALL_CAUGHT,
                          ids=[r for r, *_ in SMALL_CAUGHT])
 def test_each_broken_rule_is_seen_in_a_small_world(monkeypatch, rule, name, side, failure):
+    rows: list = []
     assert _small(name, monkeypatch, side=side, size=overlay.PAIRS_IN_MEMORY,
-                  rule=rule) == failure
+                  rule=rule, rows=rows) == failure
+    if rule in SHOWN_BY_ROWS:
+        assert rows[-1], 'the stored rows no longer show the broken rule'
 
 
 # --------------------------------------------------------------------------- #

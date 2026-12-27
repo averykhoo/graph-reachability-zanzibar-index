@@ -35,12 +35,12 @@ symbol is patched, and the scenario must fail with the named error. Each has a g
   from-scratch solve differs at [('page', 'v2', 'a'), ('page', 'v2', 'b')] ...``. Control:
   the same write unpatched is green (``test_two_scc_world``).
 * S6 ``WildcardIndex._derived_read_active`` never records (no in-progress guard):
-  ``test_sabotage_no_read_guard_recurses_forever`` -- ``RecursionError`` on the reflexive
-  userset read over the data cycle. Control: ``test_userset_read_on_a_data_cycle`` passes.
-* S6b ``_derived_reverse_candidates`` loses its ``_seen`` set (a wrapper drops the argument
-  on every recursive call): ``test_sabotage_no_reverse_guard_recurses_forever`` --
-  ``RecursionError`` from ``lookup_reverse``. Control:
-  ``test_userset_lookup_reverse_on_a_data_cycle`` passes.
+  ``test_sabotage_no_read_guard_recurses_forever`` -- ``RecursionError`` from the reflexive
+  userset read over the data cycle, in ``check`` and ``lookup_reverse``, on a schema whose
+  keys the self-relation moves (since TK-356 no other schema evaluates them). Control:
+  ``test_userset_read_on_a_data_cycle`` passes.
+* The reverse walk and its ``_seen`` guard are gone (TK-356): ``lookup_reverse`` reads the
+  stored usersets. The chain tests now pin that read.
 """
 from __future__ import annotations
 
@@ -403,48 +403,49 @@ def test_lookup_reverse_on_a_recursive_chain_keeps_userset_members():
     """Verifier R3-1: ``lookup_reverse`` keys equal both set engines' on a TTU chain a -> b -> c.
 
     ``view: (entry and ok) or view from parent`` with ``page:X#entry ok page:X`` for X in {b, c}:
-    page a's userset members include ``page:b#entry`` and ``page:c#entry``, which only the per-NAME
-    ``_seen`` key of ``WildcardIndex._derived_reverse_candidates`` lets the walk reach. The explicit
-    membership check keeps the comparison from being vacuous.
+    page a's userset members include pages b and c's ``view``, which since TK-356 come from the
+    stored residue of page a, and their ``entry``, which the self-relation moves and ``check``
+    decides. The explicit membership check keeps the comparison from being vacuous.
 
-    SABOTAGE (2026-12-08, claude-sonnet-5-5), a pytest plugin that wraps the root call of
-    ``_derived_reverse_candidates`` with a ``_seen`` set matching on ``(relation, o_type)`` only
-    (``-p sab_seen``): this test is RED, literal first lines
-    ``AssertionError: assert {('page', 'b'...'c', 'entry')} <= {('page', 'a'... 'c', 'view')}``
-    ``Extra items in the left set: ('page', 'b', 'entry') ('page', 'c', 'entry')``, 1 failed. The same
-    plugin left ``tests/test_lookup_hypothesis.py`` green (verifier round 3)."""
+    SABOTAGE (2026-12-27, claude-sonnet-5-6): see the next test, which is it."""
     pe = _chain_world()
     assert {('page', 'b', 'entry'), ('page', 'c', 'entry')} <= _graph_lookup_reverse_keys(pe, 'view', 'page', 'a')
     assert _chain_mismatches(pe) == []
     pe.close()
 
 
-def test_sabotage_seen_keyed_on_type_only_loses_userset_members(monkeypatch):
-    """R3-1 pin: weakening ``_seen``'s key from ``(relation, o_type, o_name)`` to ``(relation, o_type)``
-    must turn the chain comparison red.
+def test_sabotage_reverse_without_the_stored_usersets_loses_members(monkeypatch):
+    """R3-1 pin: a ``lookup_reverse`` that ignores the residue's usersets must turn the chain
+    comparison red."""
+    real = WildcardIndex._residue_state
 
-    SABOTAGE (2026-12-08, claude-sonnet-5-5): honest tree -> the comparison is ``[]``; under the
-    type-only ``__contains__`` the graph loses members, observed
-    ``chain a DIFF graph-only [] set-only [('page', 'b', 'entry'), ('page', 'c', 'entry')]`` (probe
-    ``BAD 4``); the module test above is RED there. Before this pin the file's other tests and
-    ``tests/test_lookup_hypothesis.py`` stayed GREEN under the same weakening."""
-    class _TypeOnly(set):
-        def __contains__(self, k):
-            return any(x[:2] == k[:2] for x in set.__iter__(self))
-
-    real = WildcardIndex._derived_reverse_candidates
-
-    def weakened(self, relation, o_type, o_name, _seen=None):
-        return real(self, relation, o_type, o_name, _TypeOnly() if _seen is None else _seen)
+    def no_upos(self, relation, o_type, o_name):
+        stars, neg, _upos = real(self, relation, o_type, o_name)
+        return stars, neg, set()
 
     pe = _chain_world()
     assert _chain_mismatches(pe) == []
-    monkeypatch.setattr(WildcardIndex, '_derived_reverse_candidates', weakened)
+    monkeypatch.setattr(WildcardIndex, '_residue_state', no_upos)
     bad = _chain_mismatches(pe)
     monkeypatch.undo()
-    assert bad, 'the type-only _seen key went unnoticed'
-    assert ('a', [], [('page', 'b', 'entry'), ('page', 'c', 'entry')]) in bad
+    assert ('a', [], [('page', 'b', 'view'), ('page', 'c', 'view')]) in bad, bad
     pe.close()
+
+
+#: ``group:x#member`` is a member of ``group:x#any``, which another group may hold as a member:
+#: so the self-relation moves ``page#view``, and a userset is evaluated on it, through parents.
+MOVED_SCHEMA = USERSET_SCHEMA.replace('define member: [user]',
+                                      'define member: [user, group#any]\n    define any: member')
+
+
+def _moved_world():
+    pe = ParityEngine(MOVED_SCHEMA, paranoia=True)
+    assert pe.graph is not None
+    _run(pe, [('+', ('...', 'user', 'alice', 'member', 'group', 'g')),
+              ('+', ('member', 'group', 'g', 'ok', 'page', 'a')),
+              ('+', ('member', 'group', 'g', 'ok', 'page', 'b')),
+              ('+', PARENT('a', 'b')), ('+', PARENT('b', 'a'))])
+    return pe
 
 
 def test_sabotage_no_read_guard_recurses_forever(monkeypatch):
@@ -453,24 +454,14 @@ def test_sabotage_no_read_guard_recurses_forever(monkeypatch):
         def add(self, item):
             return None
 
-    pe = _userset_world()
+    q = ('member', 'group', 'g', 'view', 'page', 'a')
+    pe = _moved_world()
+    assert pe.graph.widx._moved('member', 'group', 'page', 'view', own_object=False)
+    assert not pe.check(*q)
     monkeypatch.setattr(pe.graph.widx, '_derived_read_active', _Never())
     with pytest.raises(RecursionError):
-        pe.graph.widx.check('member', 'group', 'g', 'view', 'page', 'a')
-    monkeypatch.undo()
-    pe.close()
-
-
-def test_sabotage_no_reverse_guard_recurses_forever(monkeypatch):
-    """S6b: without ``_seen`` the reverse-candidate walk recurses on the data cycle."""
-    pe = _userset_world()
-    pe.add_tuple('member', 'group', 'g', 'entry', 'page', 'b')
-    real = WildcardIndex._derived_reverse_candidates
-
-    def no_seen(self, relation, o_type, o_name, _seen=None):
-        return real(self, relation, o_type, o_name, None)
-
-    monkeypatch.setattr(WildcardIndex, '_derived_reverse_candidates', no_seen)
+        pe.graph.widx.check(*q)
+    monkeypatch.setattr(WildcardIndex, '_read_once', lambda self, answer: answer(self))
     with pytest.raises(RecursionError):
         pe.graph.widx.lookup_reverse('view', 'page', 'a')
     monkeypatch.undo()

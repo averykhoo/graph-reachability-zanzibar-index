@@ -672,7 +672,8 @@ def test_a_bitmap_of_a_userset_applies_the_self_relation(engine):
     """``group:g#member`` has ``member`` on ``group:g``: the read by node id must not take a
     subject that reads the self-relation.
 
-    Sabotage (2026-12-27): ``lookup_bitmap`` sends every subject to ``_forward_ordinals``."""
+    Sabotage (2026-12-27, TK-356): ``_forward_ordinals`` reads a self-reading userset by
+    ``_forward_ids`` -- ``assert 0 == 1``."""
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
         side = w.index('rows')

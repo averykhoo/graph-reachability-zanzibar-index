@@ -254,6 +254,9 @@ class SchemaInfo:
     # path can evaluate a plan at read time for a userset subject. Not compared, hashed or
     # printed: it is a function of the schema the other fields already describe.
     compiled: 'CompiledBooleans | None' = field(default=None, compare=False, repr=False)
+    # TK-356: which derived keys a userset subject must be evaluated on; every other one is read
+    # as stored. None (a hand-built SchemaInfo): all are evaluated.
+    userset_moves: 'UsersetMoves | None' = field(default=None, compare=False, repr=False)
 
     @property
     def bridged_in_shapes(self) -> frozenset[tuple[str, str]]:
@@ -592,3 +595,4 @@ def _rewrite_rule(expr: 'Computed | TTU', object_type: str, target_relation: str
 # the top, because ``boolean`` imports from this module; the package ``__init__`` always imports
 # this module before ``boolean``, so by the time this line runs ``boolean`` can finish importing.
 from .boolean import CompiledBooleans  # noqa: E402,F401  (circular by design; see above)
+from .selfmoves import UsersetMoves  # noqa: E402,F401  (for the annotation above)

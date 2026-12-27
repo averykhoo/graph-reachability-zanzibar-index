@@ -20,6 +20,9 @@ worst witness (no witness is red without a sabotage):
     ignore_the_residue_bumps: 5 of 20 red                    15 0 everyone is withdrawn
     name_the_parent_of_a_changed_parent_tuple: 2 of 20 red    4 2 a parent goes and a person changes
 
+Since TK-356 a userset reads the stored rows, so the last one is seen there too and the pin below
+is (4, 0) (RUN 2026-12-27).
+
 A star parent and a dead userset go to EVERYONE without a witness that needs it: naming
 there gave no wrong answer in any witness, so only their scope is pinned.
 """
@@ -310,7 +313,7 @@ SABOTAGES = {
     treat_a_star_change_as_its_exceptions: ('everyone is withdrawn', (15, 0)),
     compare_a_residue_with_the_argument: ('two of everyone are blocked', (6, 0)),
     ignore_the_residue_bumps: ('two of everyone are blocked', (6, 0)),
-    name_the_parent_of_a_changed_parent_tuple: ('a parent tuple is removed', (2, 0)),
+    name_the_parent_of_a_changed_parent_tuple: ('a parent tuple is removed', (4, 0)),
 }
 
 

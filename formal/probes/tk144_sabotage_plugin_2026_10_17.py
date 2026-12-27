@@ -106,7 +106,7 @@ def _apply(mode):
                "pos, neg = set(m.pos), set(m.neg)",
                "return m")
     elif mode == 'S9':      # graph lookup: no self lookup (residue memberships instead)
-        _patch(WildcardIndex, 'lookup',
+        _patch(WildcardIndex, '_lookup',
                "and (s_type, s_pred) in self._seed_index):",
                "and False):")
     elif mode == 'S10':     # graph lookup_reverse, untainted: no self expansion
@@ -115,7 +115,7 @@ def _apply(mode):
                "return set()")
     elif mode == 'S11':     # graph lookup_reverse, derived: no candidate correction
         _patch(WildcardIndex, '_self_reverse_derived',
-               "cands = self._derived_reverse_candidates(relation, o_type, o_name)",
+               "cands = self._usersets_to_decide(relation, o_type, o_name)",
                "return")
     elif mode == 'S12':     # D1 widened in the oracle: userset STAR subjects take the rule
         _patch(Oracle, 'check',
@@ -126,7 +126,7 @@ def _apply(mode):
         _patch(WildcardIndex, '_check_derived',
                "\n        return subj is None or subj.id not in neg",
                "\n        return subj is not None and subj.id not in neg")
-    elif mode == 'S14':     # the same edges-alone reading on the LIVE (C5) userset read
+    elif mode == 'S14':     # the same edges-alone reading on the evaluated (C5) userset read
         _patch(WildcardIndex, '_check_derived',
                "return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)",
                "return (self._get_concrete(s_pred, s_type, s_name) is not None\n"

@@ -28,18 +28,18 @@ number INTO it over restating it.
 | quantity | value |
 |---|---|
 | `formal/conformance/` collected | **1297** |
-| `tests/` collected | **8099** |
-| whole-repo suite | **9396** |
+| `tests/` collected | **8140** |
+| whole-repo suite | **9437** |
 | differential conformance tests | **1211** across **20** files |
 | gate-tooling conformance tests | **86** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **787** |
 | audit identity pin (`audited_theorems.txt`) | **787** |
 | headline definition pin | **340** rows (**327** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **1080** (**633** Python + **447** Lean) |
+| `CORRESPONDENCE.md` anchors | **1086** (**639** Python + **447** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8099, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8140, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
@@ -700,11 +700,13 @@ Everything §7 lists, plus the fragment carries:
    reflexive reads are modelled and proved equal to `semR` on the fragment, with four
    deliberate model-vs-code differences, each harmless on every state the theorems cover
    (`CORRESPONDENCE.md` §7.5): the witnessed `w_any` seed probe, leaf seeds, derived
-   `Direct` arms, and the residue staying non-reflexive. The lookup key channel
+   `Direct` arms, and the residue staying non-reflexive. A FIFTH difference is NOT proved
+   harmless (TK-356): the code reads a userset subject's stored residue answer unless
+   `src/zanzibar/schema/selfmoves.py::UsersetMoves` names the key; that analysis is tested only. The lookup key channel
    (`implicit_keys` / `implicit_excluded_keys`) has no Lean model, like every lookup
-   surface (item 1). The residue's userset arm no longer serves a public read of a
-   concrete userset subject, so the phantom-subject pin now guards the read-time branch
-   instead (`tests/test_p6_phantom_subject.py`, re-run 2026-10-17). The residue arm's own
+   surface (item 1). Since TK-356 the residue's userset arm again serves the public read of
+   a concrete userset subject at every key that cannot move, so `tests/test_p6_phantom_subject.py`
+   guards that arm (S13 red, S14 inert, re-run 2026-12-27). The residue arm's own
    phantom branch is pinned through a seedless facade since TK161
    (`tests/test_tk161_seedless_phantom_arm.py`, sabotage S1 red, 2026-10-26).
 

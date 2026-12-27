@@ -264,22 +264,17 @@ def test_unrelated_rows_are_not_read(engine, monkeypatch, name):
 
 @FORMS
 def test_a_group_reads_and_checks_only_the_kind_asked(engine, monkeypatch, name):
-    """A userset subject decides objects by ``check``: those of other types are neither checked
-    nor loaded, and the reach of its nodes is still read once, not by every check.
-
-    Sabotage (2026-12-27): ``_self_lookup``'s derived loop takes every relation -- red,
-    ``assert 417 < 40``; ``_keep_reach`` does nothing -- red on rows and sets,
-    ``assert 6 <= 4``."""
+    """A userset subject's objects of other types are neither read nor checked. (The kept
+    closure and the per-object ``check`` of a moved key: ``tests/test_tk356_group_reads.py``.)"""
     with Session(engine) as s:
         side = _store(s, name, 200).widx
         me = ('member', 'group', 'g')
         assert side._reads_self_relation(*me)
-        res, _, narrow = _rows_read(
+        res, rows, narrow = _rows_read(
             engine, s, lambda: side._lookup_filtered(*me, 'doc', 'can_view'))
         assert len(res.node_ids) == 4
-        assert len(narrow) < 40, len(narrow)
-        _, _, whole = _rows_read(engine, s, lambda: side.lookup(*me))
-        assert len(whole) > 200                                     # the control: every wiki
+        assert rows < 40 and len(narrow) < 15, (rows, len(narrow))
+        assert len(side.lookup(*me).node_ids) > 200                 # the control: every wiki
         assert len(t369._on_pairs(narrow)) <= 4, t369._on_pairs(narrow)
 
 
