@@ -1,0 +1,221 @@
+=== started_is_done: RED rc=1
+E       AssertionError: [cell 1 of 3: one] finished already finished with this code and these options: run 1798344041072216925, exit 0
+E         [cell 2 of 3: two] finished run 1798344054401535763 started and did not end
+E         [cell 3 of 3: three] new
+E         
+E       assert (0 == 0 and ['finished', ...ished', 'new'] == ['finished', 'started', 'new']
+E         
+1 failed in 17.91s
+=== digest_sizes: RED rc=1
+E       AssertionError: assert {} == {('set', 'sql...wers differ'}}
+E         
+E         Right contains 1 more item:
+E         {('set', 'sqlite'): {'what can X see': 'WRONG: 1 of 1 answers differ'}}
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_one_wrong_name_in_a_big_answer_is_seen
+1 failed in 0.92s
+=== team_open_questions: RED rc=1
+E       ValueError: not enough values to unpack (expected 1, got 0)
+FAILED tests/test_tk363_full_scale_run.py::test_the_team_site_is_asked_its_own_questions_and_answers_them_as_built
+1 failed in 12.55s
+=== expect_not_held: RED rc=1
+E       AssertionError: assert [] == ['a check doe...te was built']
+E         
+E         Right contains one more item: 'a check does not answer as the site was built'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_the_team_site_is_asked_its_own_questions_and_answers_them_as_built
+1 failed in 12.48s
+=== refusal_is_no: RED rc=1
+E       AssertionError: assert ({'check, grou...group, small'} == {'check, grou...group, small'}
+E         
+E         Use -v to get more diff and 0 == 2)
+E        +  where 0 = len([])
+FAILED tests/test_tk363_full_scale_run.py::test_a_refusal_is_recorded_as_a_refusal_and_is_no_answer
+1 failed in 0.83s
+=== refusal_crashes: RED rc=1
+E           RecursionError: maximum recursion depth exceeded
+FAILED tests/test_tk363_full_scale_run.py::test_a_refusal_is_recorded_as_a_refusal_and_is_no_answer
+1 failed in 1.24s
+=== refusal_unsaid: GREEN rc=0
+1 passed in 0.79s
+=== slow_whole_action: RED rc=1
+E       AssertionError: [('heavy', 'h0'), ('small', 's0')]
+E       assert [1, 1] == [1, 6]
+E         
+E         At index 1 diff: 1 != 6
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_slow_is_judged_class_by_class_and_each_class_has_its_count
+1 failed in 0.80s
+=== slow_flag_of_action: RED rc=1
+E       assert ((True, True) == (True, False)
+E         
+E         At index 1 diff: True != False
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_slow_is_judged_class_by_class_and_each_class_has_its_count
+1 failed in 0.80s
+=== no_who_referee: RED rc=1
+E       AssertionError: []
+E       assert set() == {'check and "... Y" disagree'}
+E         
+E         Extra items in the right set:
+E         'check and "who can see Y" disagree'
+E         Use -v to get more diff
+1 failed in 0.80s
+=== star_size_wrong: GREEN rc=0
+3 passed in 4.99s
+=== heavy_is_small: RED rc=1
+E           AssertionError: ({'heavy': 180.8, 'typical': 200.0, 'small': 200.0}, {'heavy': 37.333333333333336, 'typical': 40.0, 'small': 38.0})
+E           assert (180.8 >= 200.0)
+FAILED tests/test_tk363_full_scale_run.py::test_the_sampled_classes_are_in_the_order_of_their_true_sizes[jira-open]
+1 failed in 1.81s
+=== form_not_built: RED rc=1
+E       AssertionError: assert (1, [{'phase'...'open', ...}]) == (0, [])
+E         
+E         At index 0 diff: 1 != 0
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_graph_cell_of_the_pair_sets_says_so_and_refuses_writes
+1 failed in 39.12s
+=== form_from_option: GREEN rc=0
+1 passed in 37.27s
+=== alone_forks: RED rc=1
+E       AssertionError: [{'phase': 'mem', 'at': '2026-12-27T04:03:29', 'site': 'jira', 'profile': 'open', ...}, {'phase': 'mem', 'at': '2026-1...', 'profile': 'open', ...}, {'phase': 'mem', 'at': '2026-12-27T04:03:34', 'site': 'jira', 'profile': 'open', ...}, ...]
+E       assert (23 == 23 and False)
+E        +  where 23 = len({15315, 15318, 15320, 15322, 15327, 15329, ...})
+E        +  and   23 = len([{'phase': 'mem', 'at': '2026-12-27T04:03:29', 'site': 'jira', 'profile': 'open', ...}, {'phase': 'mem', 'at': '2026-1...', 'profile': 'open', ...}, {'phase': 'mem', 'at': '2026-12-27T04:03:34', 'site': 'jira', 'profile': 'open', ...}, ...])
+E        +  and   False = all(<generator object test_every_call_can_also_be_made_by_a_process_that_loads_alone.<locals>.<genexpr> at 0x7f2341220450>)
+FAILED tests/test_tk363_full_scale_run.py::test_every_call_can_also_be_made_by_a_process_that_loads_alone
+1 failed in 37.76s
+=== alone_every_call: RED rc=1
+E       AssertionError: assert ([('check', 'r...: T191'), ...] == [('check', 'r...: T191'), ...]
+E         
+E         Left contains 506 more items, first extra item: ('check', 'reporter: ... user u21 can_view ticket T26')
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_every_call_can_also_be_made_by_a_process_that_loads_alone
+1 failed in 38.12s
+=== no_sigterm: RED rc=1
+E       AssertionError: assert (['full-f9sr0d71'] == []
+E         
+E         Left contains one more item: 'full-f9sr0d71'
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns[9]
+1 failed in 17.90s
+=== no_pdeathsig: RED rc=1
+E       AssertionError: assert not [{'phase': 'done', 'at': '2026-12-27T04:05:24', 'site': 'jira', 'profile': 'open', ...}]
+FAILED tests/test_tk363_full_scale_run.py::test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns[9]
+1 failed in 33.18s
+=== left_stays: RED rc=1
+E       AssertionError: assert (['full-3eg36f...mebody-elses'] == ['full-somebody-elses']
+E         
+E         At index 0 diff: 'full-3eg36f4k' != 'full-somebody-elses'
+E         Left contains one more item: 'full-somebody-elses'
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_when_everything_is_killed_the_next_run_removes_what_was_left
+1 failed in 59.95s
+=== keep_db_lost: RED rc=1
+E       AssertionError: assert ('full-rwzs3pf_' in [])
+E        +  where 'full-rwzs3pf_' = PosixPath('/tmp/pytest-of-root/pytest-1992/test_told_to_keep_it_a_stopped0/db/full-rwzs3pf_').name
+E        +    where PosixPath('/tmp/pytest-of-root/pytest-1992/test_told_to_keep_it_a_stopped0/db/full-rwzs3pf_') = Path('/tmp/pytest-of-root/pytest-1992/test_told_to_keep_it_a_stopped0/db/full-rwzs3pf_')
+E        +  and   [] = left()
+E        +    where left = <test_tk363_full_scale_run.Run object at 0x7f12036b1010>.left
+FAILED tests/test_tk363_full_scale_run.py::test_told_to_keep_it_a_stopped_cell_leaves_its_database
+1 failed in 16.00s
+=== busy_unseen: RED rc=1
+E       AssertionError: [cell 1 of 1: one] starts
+E         [start] {"rev": "d7601c5", "python": "3.13.18", "cpus": 4, "memory_mb": 16087, "options": {"mode": "full", "world": "jira", "profile": "open", "scale": 0.0002, "group_depth": 0, "backend": "set", "seed": 20261206, "users": 30, "restricted_share": 0.5, "overlap": 0.6, "checks": 40, "write_r
+E         [seed] {"tuples": 2389, "counts": {"issues": 200, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 1, "subtasks": 26, "users": 30}, "settle_s": 0.0, "sizing_s": 0.59, "questions_sha": "14f9f757df3dc768", "seconds": 0.0858, "client_cpu_s": 0.085123, "server_cpu_s": null, "load":
+E         [idle] {"waited_s": 0.0, "reached": false}
+E         [build] {"settings": {"journal_mode": "wal", "synchronous": 1, "cache_size": -2000, "page_size": 4096}, "how": "nothing to build: the engine loads every tuple at each open", "cap_s": 7200.0, "statements": 6, "rows": {}, "wal_mb": null, "settle_s": 0.0, "rss_before_mb": 65.8, "rss_peak_mb":
+E         [disk] {"when": "before", "vacuum_s": null, "tables_mb": 0.213, "indexes_mb": 0.244, "by_owner": {"source": {"tables_mb": 0.141, "indexes_mb": 0.168}, "engine": {"tables_mb": 0.0, "indexes_mb": 0.0}, "unlisted": {"tables_mb": 0.072, "indexes_mb": 0.076}}, "unlisted": [], "by_table": {"zanz
+1 failed in 15.10s
+=== room_unseen: RED rc=1
+E       AssertionError: [cell 1 of 1: one] starts
+E         [start] {"rev": "4136c78", "python": "3.13.18", "cpus": 4, "memory_mb": 16087, "options": {"mode": "full", "world": "jira", "profile": "open", "scale": 0.0002, "group_depth": 0, "backend": "set", "seed": 20261206, "users": 30, "restricted_share": 0.5, "overlap": 0.6, "checks": 40, "write_r
+E         [seed] {"tuples": 2389, "counts": {"issues": 200, "projects": 5, "schemes": 25, "levels": 3, "leveled_issues": 1, "subtasks": 26, "users": 30}, "settle_s": 0.01, "sizing_s": 0.58, "questions_sha": "14f9f757df3dc768", "seconds": 0.0566, "client_cpu_s": 0.05609, "server_cpu_s": null, "load":
+E         [idle] {"waited_s": 0.0, "reached": false}
+E         [build] {"settings": {"journal_mode": "wal", "synchronous": 1, "cache_size": -2000, "page_size": 4096}, "how": "nothing to build: the engine loads every tuple at each open", "cap_s": 7200.0, "statements": 6, "rows": {}, "wal_mb": null, "settle_s": 0.01, "rss_before_mb": 65.8, "rss_peak_mb"
+E         [disk] {"when": "before", "vacuum_s": null, "tables_mb": 0.213, "indexes_mb": 0.244, "by_owner": {"source": {"tables_mb": 0.141, "indexes_mb": 0.168}, "engine": {"tables_mb": 0.0, "indexes_mb": 0.0}, "unlisted": {"tables_mb": 0.072, "indexes_mb": 0.076}}, "unlisted": [], "by_table": {"zanz
+1 failed in 16.49s
+=== own_cpu_theirs: RED rc=1
+E       assert 3.0 == 2.0
+E        +  where 3.0 = <function others_cores at 0x7fd30b9fd080>(1.0)
+E        +    where <function others_cores at 0x7fd30b9fd080> = runner.others_cores
+FAILED tests/test_tk363_full_scale_run.py::test_busy_is_the_cores_that_others_use_and_a_cell_that_runs
+1 failed in 0.91s
+=== lock_unseen: RED rc=1
+E           AttributeError: 'NoneType' object has no attribute 'startswith'
+FAILED tests/test_tk363_full_scale_run.py::test_busy_is_the_cores_that_others_use_and_a_cell_that_runs
+1 failed in 1.31s
+=== b4: RED rc=1
+E           AssertionError: ['select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()']
+E           assert (1 == 1 and 'pg_terminate_backend' in 'select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()')
+E            +  where 1 = len(['select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()'])
+FAILED tests/test_tk363_full_scale_run.py::test_a_killed_stage_leaves_no_statement_in_the_server
+1 failed in 1.30s
+=== site_left_out: RED rc=1
+E       AssertionError: assert (9 == 12)
+E        +  where 9 = len([Namespace(mode='full', world='jira', profile='open', scale=1.0, group_depth=0, backend='set', seed=20261206, users=10...=5, op_box=1800.0, stage_cap=10800.0, graph_form='rows', group_cap=300.0, no_throughput=True, memory_alone=False), ...])
+FAILED tests/test_tk363_full_scale_run.py::test_the_final_run_is_twelve_cells_that_parse
+1 failed in 0.92s
+=== no_warm_up: RED rc=1
+E           AssertionError: assert 0 == ('set' == 'set'
+E            +  where 0 = <built-in method count of list object at 0x7f257dd99440>('warm')
+E            +    where <built-in method count of list object at 0x7f257dd99440> = ['start', 'seed', 'idle', 'build', 'disk', 'idle', ...].count
+E             
+E               set)
+FAILED tests/test_tk334_full_scale.py::test_the_three_engines_leave_the_same_records_and_answer_alike
+1 failed in 19.42s
+=== slow_write_twice: RED rc=1
+E       AssertionError: {'insert: one new issue': {'phase': 'op', 'at': '2026-12-27T04:08:04', 'site': 'jira', 'profile': 'open', ...}, 'delet...person joins a small group': {'phase': 'op', 'at': '2026-12-27T04:08:04', 'site': 'jira', 'profile': 'open', ...}, ...}
+E       assert False
+E        +  where False = all(<generator object test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many.<locals>.<genexpr> at 0x7f69eae460c0>)
+FAILED tests/test_tk334_full_scale.py::test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many[set]
+1 failed in 13.31s
+=== compare_keeps_class: RED rc=1
+E       AssertionError: assert {} == {('set', 'sql...wers differ'}}
+E         
+E         Right contains 1 more item:
+E         {('set', 'sqlite'): {'what can X see': 'WRONG: 1 of 1 answers differ'}}
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_one_wrong_name_in_a_big_answer_is_seen
+1 failed in 0.89s
+=== refusal_unsaid: RED rc=1
+E       AssertionError: assert ('refused by the engine (RecursionError): 2 of 2' in '| check, group, heavy | not run | not run |  | not run | not run | not run |')
+FAILED tests/test_tk363_full_scale_run.py::test_a_refusal_is_recorded_as_a_refusal_and_is_no_answer
+1 failed in 0.91s
+=== star_size_wrong: RED rc=1
+E           AssertionError: 13
+E           assert 0 == 40
+E            +  where 40 = sum(<generator object test_the_sampled_classes_are_in_the_order_of_their_true_sizes.<locals>.<genexpr> at 0x7fbae5f4a8c0>)
+FAILED tests/test_tk363_full_scale_run.py::test_the_sampled_classes_are_in_the_order_of_their_true_sizes[jira-open]
+1 failed in 1.98s
+=== interrupt_leaves_statements: RED rc=1
+E       AssertionError: assert ['interrupted', 'clean up'] == ['interrupted...', 'clean up']
+E         
+E         At index 1 diff: 'clean up' != 'end'
+E         Right contains one more item: 'clean up'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_cell_told_to_stop_ends_its_statements_before_it_drops_anything[False]
+1 failed in 0.93s
+=== group_cap_unused: RED rc=1
+E       AssertionError: (0, set())
+E       assert set() == {'check, grou...X see, group'}
+E         
+E         Extra items in the right set:
+E         'check, group'
+E         'what can X see, group'
+1 failed in 15.05s
+=== b4: RED rc=1
+E           AssertionError: ['select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()']
+E           assert (1 == 1 and 'pg_terminate_backend' in 'select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()')
+E            +  where 1 = len(['select pid from pg_stat_activity where application_name = :n and pid <> pg_backend_pid()'])
+FAILED tests/test_tk363_full_scale_run.py::test_a_killed_stage_leaves_no_statement_in_the_server
+1 failed in 0.88s
+=== name_after_create: RED rc=1
+E       AssertionError: assert None == 'tk334_cell_1'
+E        +  where None = namespace(first_dsn='postgresql://u@h/d', template=None).template
+FAILED tests/test_tk363_full_scale_run.py::test_a_database_that_is_being_made_is_already_named_for_removal
+1 failed in 0.78s
+=== b4: RED rc=1
+E           AssertionError: assert not [('active',)]
+FAILED tests/test_tk363_full_scale_run.py::test_a_killed_stage_leaves_no_statement_in_the_server
+1 failed in 7.44s

@@ -2201,7 +2201,8 @@ def main() -> int:
         Watchdog.stop_all()
 
 
-def _main() -> int:
+def arg_parser() -> argparse.ArgumentParser:
+    """Every option of every mode; ``full_scale_run`` reads a cell's options with it."""
     p = argparse.ArgumentParser(description='TK-314 Atlassian-tenant scale benchmark (one cell per process)')
     p.add_argument('--mode', choices=['cell', 'controls', 'controls-team', 'controls-bitmap', 'report-bitmap', 'busy-writer', 'full', 'report-full'],
                    default='cell', help='controls-bitmap, report-bitmap: see "BitmapStore cells" in the module text; busy-writer is a child of a cell')
@@ -2269,6 +2270,17 @@ def _main() -> int:
     f.add_argument('--wide-reps', type=int, default=5, dest='wide_reps', help='repetitions of a wide write (small ones: --write-reps)')
     f.add_argument('--op-box', type=float, default=600.0, dest='op_box', help='seconds per operation and pass; what did not fit is recorded as not asked')
     f.add_argument('--stage-cap', type=float, default=7200.0, dest='stage_cap', help='seconds per stage, then it is killed and recorded')
+    f.add_argument('--graph-form', choices=['rows', 'sets'], default='rows', dest='graph_form',
+                   help='graph index: pairs as rows (the default until TK-372) or compressed sets, which no write changes yet')
+    f.add_argument('--group-cap', type=float, default=None, dest='group_cap',
+                   help='a question whose subject is a group is cut after so long (default: --call-cap)')
+    f.add_argument('--no-throughput', action='store_true', dest='no_throughput', help='leave the throughput stage out')
+    f.add_argument('--memory-alone', action='store_true', dest='memory_alone', help='also take every memory call in a process that loads for it and does not fork')
+    return p
+
+
+def _main() -> int:
+    p = arg_parser()
     a = p.parse_args()
     if a.mode != 'full':                        # --mode full chooses by engine and stage
         a.build_cap = a.build_cap or 900.0
@@ -2286,8 +2298,8 @@ def _main() -> int:
             page, failed = full_scale.report_and_verdict(resolve_out(a.out))
             print(page)
             return int(failed)
-        if not (a.world and a.scale and a.backend in full_scale.ENGINES) or a.profile == 'team':
-            p.error('--mode full needs --world, --scale and --backend set, bitmap or graph, and not the team profile')
+        if not (a.world and a.scale and a.backend in full_scale.ENGINES) or (a.profile == 'team' and a.world != 'jira'):
+            p.error('--mode full needs --world, --scale and --backend set, bitmap or graph; the team profile is Jira only')
         return full_scale.run_cell(a)
     if a.backend == 'bitmap' or a.mode == 'controls-bitmap':
         a.out = a.out or f'tk334_bitmap_{datetime.date.today().isoformat()}.jsonl'

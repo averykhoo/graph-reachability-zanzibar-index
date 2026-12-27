@@ -1,0 +1,543 @@
+"""TK-363: the full-size benchmark asks the team site its own questions, samples lookups by answer size, records a
+refusal as a refusal, and its runner goes on where it was stopped.
+
+Tiny cells on SQLite, a file; PostgreSQL too when ``ZANZIBAR_TEST_DSN`` is set. No time in here is evidence.
+
+SABOTAGES: each test says its own.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import types
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import NullPool
+
+from benchmarks import atlassian_scale_gen as gen
+from benchmarks import full_scale as fs
+from benchmarks import full_scale_run as runner
+from tests import test_tk334_full_scale as t334
+from tests.dbengine import rdbms_dsn
+from tests.test_tk334_full_scale import _Got, _engine, _reads_stage, _written
+
+pytestmark = pytest.mark.filterwarnings('ignore::zanzibar.UnprovenExtensionWarning')
+
+cell = t334.cell                                    # the fixture of TK-334's cells
+
+#: The team site small enough for a test: 30 people, and a fiftieth of each project's issues.
+TEAM = ('--profile', 'team', '--scale', '0.01', '--issue-mult', '0.02')
+
+
+# -- which lookups are asked ---------------------------------------------------------- #
+
+def test_the_classes_are_the_biggest_the_middle_and_the_smallest_that_see_anything():
+    estimates = {f'x{i}': i for i in range(20)}
+    got = fs.by_size(estimates, dict(heavy=3, typical=4, small=2))
+    assert got == [('heavy', 'x19'), ('heavy', 'x18'), ('heavy', 'x17'), ('typical', 'x8'), ('typical', 'x9'), ('typical', 'x10'), ('typical', 'x11'),
+                   ('small', 'x1'), ('small', 'x2')]                    # x0 sees nothing
+    assert len({k for _, k in fs.by_size({'a': 1, 'b': 2}, dict(heavy=5, typical=5, small=5))}) == len(fs.by_size({'a': 1, 'b': 2}, dict(heavy=5, typical=5, small=5)))
+
+
+@pytest.mark.parametrize('site, profile', [('jira', 'open'), ('jira', 'team'), ('confluence', 'open')])
+def test_the_sampled_classes_are_in_the_order_of_their_true_sizes(site, profile, tmp_path):
+    """Held against the oracle: the sizes the classes were chosen by are true ones, and the heavy class sees and is
+    seen by at least as many as the typical, and that as the small one.
+
+    SABOTAGES, seen red: ``by_size`` takes heavy from the small end: ``assert (180.8 >= 200.0)``; the size of a ``user:*``
+    answer is taken from its excluded names: ``AssertionError: 13`` / ``assert 0 == 40``."""
+    from tests.oracle import Oracle, OracleTuple
+    a = types.SimpleNamespace(world=site, profile=profile, scale=0.01 if profile == 'team' else 0.0002, users=1000 if profile == 'team' else 40,
+                              seed=20261206, group_depth=0, issue_mult=0.02, restricted_share=0.5, overlap=0.6)
+    w = fs.make_world(a)
+    truth = Oracle(gen.schema_text(site), [OracleTuple(*t) for t in gen.generate(w)])
+    obj, prefix = fs.base.SUBJECT[site]
+    n_obj = w.index.n_pages if site == 'confluence' else w.index.n_issues
+    sized: dict = {}
+
+    def measure(people, objects):
+        seen, seers = fs.measured_sizes(a, tmp_path / 'sizes', people, objects)
+        sized.update(seen=seen, seers=seers)
+        return seen, seers
+    qs = fs.sample_questions(w, 9, 1, measure)
+    assert not list((tmp_path / 'sizes').iterdir())
+    for i in sized['seers']:
+        assert sized['seers'][i] == sum(truth.check('...', 'user', u, 'can_view', obj, f'{prefix}{i}') for u in w.index.users), i
+    u = next(iter(sized['seen']))
+    assert sized['seen'][u] == sum(truth.check('...', 'user', u, 'can_view', obj, f'{prefix}{i}') for i in range(n_obj))
+    mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
+    seen = {c: mean([sized['seen'][u] for k, u in qs['lookups'] if k == c]) for c in fs.CLASSES}
+    seers = {c: mean([sized['seers'][int(q[2][len(prefix):])] for k, q in qs['reverses'] if k == c]) for c in fs.CLASSES}
+    for got in (seen, seers):
+        assert got['heavy'] >= got['typical'] >= got['small'] and got['heavy'] > got['small'], (seen, seers)
+    assert [k for k, _ in qs['groups']['lookups']] == list(fs.CLASSES)
+    assert {k for k, _ in qs['groups']['checks']} == set(fs.CLASSES) and all(q[:2] == ('member', 'group') for _, q in qs['groups']['checks'])
+
+
+def test_the_team_site_is_asked_its_own_questions_and_answers_them_as_built(cell, tmp_path, monkeypatch):
+    """The team site's checks carry their answers by construction; the cell holds the engine's against them.
+
+    SABOTAGES, seen red: the team site is asked the open site's questions: ``ValueError: not enough values to unpack
+    (expected 1, got 0)`` (no ``expected`` record); an answer is not held against the construction: ``assert [] ==
+    ['a check does not answer as the site was built']``."""
+    rc, recs = cell('set', *TEAM, '--no-throughput')
+    assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
+    expected, = [r for r in recs if r['phase'] == 'expected']
+    assert expected['checks'] > expected['of'] / 2
+    assert recs[0]['profile'] == 'team' and next(r for r in recs if r['phase'] == 'seed')['counts']['teams'] > 1
+    assert not [r for r in recs if r['phase'] == 'throughput']
+    assert 'Jira (team)' in fs.report(tmp_path / 'out.jsonl')
+    said: list = []
+    stage = _reads_stage(tmp_path, lambda phase, **kw: said.append(dict(kw, phase=phase)), _engine())
+    qs = dict(stage.questions(), expect=dict(reporter=True))
+    stage.questions = lambda: qs
+    stage.ask = lambda op, questions, call, *a, name=str, **kw: []
+    fs.Stage.reads(stage)                           # a stand-in engine refuses everything, the reporter too
+    assert [r['where'] for r in said if r['phase'] == 'assertion_failed'] == ['a check does not answer as the site was built']
+
+
+def test_one_wrong_name_in_a_big_answer_is_seen():
+    """Between engines by the digest of the content, class by class.
+
+    SABOTAGES, seen red: the digest takes only the sizes, or the report does not join the classes of one action:
+    ``assert {} == {('set', 'sqlite'): {'what can X see': 'WRONG: 1 of 1 answers differ'}}``."""
+    def got(ids):
+        return types.SimpleNamespace(unmapped=None, covers_all=False, bitmap=lambda: ids, excluded_bitmap=set)
+    big = set(range(100_000))
+    one_wrong = (big - {50_000}) | {200_000}
+
+    def column(engine, ids, sfx):
+        digest, size = fs.answer_of(got(ids))
+        return [dict(engine=engine, db='sqlite', phase='op', op=f'what can X see{sfx}, heavy', answers={'u1': digest})]
+    bad, _ = fs.compare({('graph', 'sqlite'): column('graph', big, ', own ids'), ('set', 'sqlite'): column('set', one_wrong, '')})
+    assert bad == {('set', 'sqlite'): {'what can X see': 'WRONG: 1 of 1 answers differ'}}
+
+
+@pytest.mark.parametrize('covers_all', [False, True])
+def test_who_can_see_is_held_against_check_on_people_inside_the_answer(covers_all, tmp_path):
+    """One person too many among those the answer lists (or, under ``user:*``, one refusal it forgot).
+
+    SABOTAGE, seen red: no referee for "who can see Y": ``assert set() == {'check and "who can see Y" disagree'}``."""
+    class Answer(_Got):
+        def __init__(self):
+            self.covers_all = covers_all
+
+        def bitmap(self):
+            return set() if covers_all else {fs.OWN + 1, fs.OWN + 2}
+
+        def excluded_bitmap(self):
+            return set()
+
+    def check(*q):                                  # u2 may not; everyone else may
+        return q[2] != 'u2' if covers_all else q[2] == 'u1'
+    recs: list = []
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), _engine(check=check), side=fs.SetSide)
+    stage.ask = lambda op, questions, call, *a, name=str, **kw: []
+    stage.refused = []
+    rnd = __import__('random').Random(1)
+    fs.Stage.referee_who(stage, stage.opened(None), rnd, fs.question_lists(stage.questions())[1], {'T0': Answer()}, 6)
+    assert {r['where'] for r in recs if r['phase'] == 'assertion_failed'} == {'check and "who can see Y" disagree'}, recs
+
+
+# -- a refusal, and a class that is slow ------------------------------------------------ #
+
+def test_a_refusal_is_recorded_as_a_refusal_and_is_no_answer(tmp_path):
+    """The graph index refuses a group 100 parents deep (TK-356). The cell goes on; the report says refused.
+
+    SABOTAGES, seen red: a refusal is taken for the answer: ``assert 0 == 2`` (no refusal is recorded); it is not
+    caught: ``RecursionError: maximum recursion depth exceeded``; the report leaves it out: ``assert ('refused by the
+    engine (RecursionError): 2 of 2' in '| check, group, heavy | not run | not run |  | ...')``."""
+    recs: list = []
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
+    rolled: list = []
+    stage.session = types.SimpleNamespace(rollback=lambda: rolled.append(1))
+
+    def call(q):
+        if q[1] in 'ab':
+            raise RecursionError('maximum recursion depth exceeded')
+        return True
+    fs.Stage.ask(stage, 'check, group', [('heavy', 'a'), ('heavy', 'b'), ('small', 'c')], call, lambda got: (got, 1), lambda got: 1, 1,
+                 name=lambda q: q[1], group=lambda q: q[0], refusable=True)
+    ops = {r['op']: r for r in recs if r['phase'] == 'op'}
+    assert set(ops) == {'check, group, heavy', 'check, group, small'} and len(rolled) == 2
+    heavy, small = ops['check, group, heavy'], ops['check, group, small']
+    assert (heavy['count'], heavy['answers'], sorted(heavy['refusals'])) == (0, {}, ['a', 'b'])
+    assert (small['answers'], small['refusals']) == ({'c': True}, {})
+    col = [dict(engine='graph', db='sqlite', **r) for r in recs]
+    other = [dict(r, engine='set', answers={'a': False, 'b': False, 'c': True}, refusals={}) for r in col if r['op'].endswith('heavy')]
+    bad, lines = fs.compare({('graph', 'sqlite'): col, ('set', 'sqlite'): other})
+    assert not bad and any(x.startswith('REFUSED, so not compared, by the graph index sqlite') for x in lines), (bad, lines)
+    page = _written(tmp_path / 'r', *col)
+    summary, detail = page.split('## Detail')
+    row = next(x for x in detail.splitlines() if x.startswith('| check, group, heavy |'))
+    assert 'refused by the engine (RecursionError): 2 of 2' in row and 'refused by the engine (RecursionError): 2 of 2' in summary
+    with pytest.raises(RecursionError):             # without ``refusable`` it is a fault of the cell
+        fs.Stage.ask(stage, 'check', [('heavy', 'a')], call, lambda got: (got, 1), lambda got: 1, 0, name=lambda q: q[1])
+
+
+def test_slow_is_judged_class_by_class_and_each_class_has_its_count(monkeypatch):
+    """The heavy answers are slow and asked once; the small ones are fast and asked every time.
+
+    SABOTAGES, seen red: slow is judged for the whole action: ``assert [1, 1] == [1, 6]``; the per-class record takes
+    the action's flag: ``assert ((True, True) == (True, False)``."""
+    clock, made, recs = [0], [], []
+    monkeypatch.setattr(fs, 'time', types.SimpleNamespace(perf_counter=lambda: clock[0], perf_counter_ns=lambda: clock[0] * 10**9, process_time_ns=lambda: 0))
+
+    def call(q):
+        made.append(q)
+        clock[0] += 3 if q[0] == 'heavy' else 1
+        return 7
+    stage = _reads_stage(Path('.'), lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
+    stage.a.slow_s, stage.a.op_box, stage.calls = 2.0, 1000, 1
+    stage.ask('what can X see', [('heavy', 'h0'), ('heavy', 'h1'), ('small', 's0'), ('small', 's1')], call, lambda got: (got, got), int, 2,
+              name=lambda q: q[1], group=lambda q: q[0])
+    ops = {r['op'].split(', ')[1]: r for r in recs if r['phase'] == 'op'}
+    assert [sum(q[0] == c for q in made) for c in ('heavy', 'small')] == [1, 6], made
+    assert (ops['heavy']['slow'], ops['small']['slow']) == (True, False) and ops['heavy']['count'] == 1 and ops['small']['count'] == 4
+    assert ops['heavy']['stopped'].startswith('after 1 of 2') and ops['small']['stopped'] is None
+    assert (ops['heavy']['p95_ms'], ops['heavy']['asked'], ops['small']['asked']) == (None, 2, 2)
+
+
+# -- the set form, and a shared load ---------------------------------------------------- #
+
+def test_a_graph_cell_of_the_pair_sets_says_so_and_refuses_writes(cell, tmp_path):
+    """The graph index built as sets says so in its record, holds no edge rows and refuses writes.
+
+    SABOTAGE, seen red: the option does not reach the build: ``assert (1, [...]) == (0, [])``."""
+    assert cell('set', '--no-throughput')[0] == 0
+    rc, recs = cell('graph', '--graph-form', 'sets')
+    assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
+    build, = [r for r in recs if r['phase'] == 'build']
+    assert build['form'] == 'sets' and build['settings']
+    assert not build['rows'].get('zanzibar_edge') and any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
+    writes = [r for r in recs if r['phase'] == 'op' and r['op'].startswith('insert: ')]
+    assert writes and all(r['count'] == 0 and r['refused'] and 'PairSetsNotWritable' in r['stopped'] for r in writes), writes
+    flow = {r['what']: r for r in recs if r['phase'] == 'throughput'}
+    assert [w for w, r in flow.items() if r.get('not_run')] == ['mix, 1 client and a writer']
+    page, failed = fs.report_and_verdict(tmp_path / 'out.jsonl')
+    assert not failed and 'pairs as sets' in page, page.split('## Summary')[0][-800:]
+    assert {'host', 'commit', 'load_at_start', 'free_disk_mb', 'cpu'} <= set(recs[0]) and len(recs[0]['commit']) == 40
+
+
+def test_every_call_can_also_be_made_by_a_process_that_loads_alone(cell):
+    """What a figure from the shared load is held against (docs/tk363-benchmark-runner-2026-12-27.md).
+
+    SABOTAGES, seen red: the lone process forks its call too: ``assert (23 == 23 and False)``; it makes every call:
+    ``Left contains 506 more items``."""
+    rc, recs = cell('set', '--no-throughput', '--memory-alone')
+    assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
+    mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
+    shared, alone = ([r for r in mem if bool(r.get('alone')) is x] for x in (False, True))
+    assert [(r['op'], r['call']) for r in alone] == [(r['op'], r['call']) for r in shared] and len(shared) > 10
+    assert len({r['pid'] for r in alone}) == len(alone) and all(r['extra_mb'] >= 0 and not r['forked'] for r in alone), alone
+    # An alone process is one stage each, which loaded for itself.
+    assert [r['of'] for r in recs if r['phase'] == 'open'].count('memory') == 1 + len(alone)
+
+
+# -- stopping --------------------------------------------------------------------------- #
+
+def test_a_killed_stage_leaves_no_statement_in_the_server(tmp_path):
+    """A stage that was killed leaves no statement running in the server.
+
+    SABOTAGE, seen red: ``select pid`` for ``select pg_terminate_backend(pid)``: on SQLite ``assert (1 == 1 and
+    'pg_terminate_backend' in 'select pid from pg_stat_activity where ...')``; on PostgreSQL ``assert not
+    [('active',)]``."""
+    dsn = rdbms_dsn()
+    app = f'tk363-b4-{os.getpid()}-{time.time_ns()}'
+    sent: list = []
+    if dsn:
+        boot = create_engine(dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool)
+
+        def sleeper():
+            with pytest.raises(OperationalError):
+                with create_engine(dsn, poolclass=NullPool, connect_args=dict(application_name=app)).connect() as c:
+                    c.execute(text('select pg_sleep(30)'))
+        t = threading.Thread(target=sleeper, daemon=True)
+        t.start()
+        busy = text("select state from pg_stat_activity where application_name = :n and query like '%pg_sleep%'")
+        for _ in range(200):
+            with boot.connect() as c:
+                if c.execute(busy, dict(n=app)).all():
+                    break
+            time.sleep(0.05)
+    else:
+        class Boot:
+            def connect(self):
+                return contextlib.nullcontext(types.SimpleNamespace(execute=lambda q, p=None: sent.append(str(q))))
+        boot = Boot()
+    (tmp_path / 'progress').write_text('somewhere')
+    stub = types.SimpleNamespace(failed=0, limits=0, dirty=False, a=types.SimpleNamespace(db='pg'), app=app, boot=boot, spec=dict(progress=str(tmp_path / 'progress')),
+                                 target=types.SimpleNamespace(size_mb=lambda eng: 0), emit=lambda phase, **kw: None)
+    stub.end_statements = lambda: fs.Cell.end_statements(stub)
+    assert fs.Cell.verdict(stub, 'reads', types.SimpleNamespace(returncode=-9, err=tmp_path / 'progress'), 'time', 1.0, 1.0, 1.0) is False
+    if dsn:
+        for _ in range(100):
+            with boot.connect() as c:
+                left = c.execute(busy, dict(n=app)).all()
+            if not left:
+                break
+            time.sleep(0.05)
+        assert not left
+        t.join(timeout=10)
+        assert not t.is_alive()
+        boot.dispose()
+    else:
+        assert len(sent) == 1 and 'pg_terminate_backend' in sent[0], sent
+
+
+@pytest.mark.parametrize('keep_db', [False, True])
+def test_a_cell_told_to_stop_ends_its_statements_before_it_drops_anything(keep_db, tmp_path, monkeypatch):
+    """SABOTAGE, seen red: the interrupted cell does not end them: ``assert ['interrupted', 'clean up'] ==
+    ['interrupted', 'end', 'clean up']``."""
+    did: list = []
+
+    def told(*_):
+        raise fs.Interrupted('stopped by SIGTERM')
+    a = types.SimpleNamespace(db='sqlite', seed_cache=None, keep_db=keep_db, world='jira', scale=1.0, backend='set', no_throughput=True)
+    stub = types.SimpleNamespace(a=a, target=types.SimpleNamespace(dsn='x', begin=lambda n: None, engine=lambda: types.SimpleNamespace(dispose=lambda: None),
+                                                                   schema_name=None, path=None, info={}),
+                                 spec=dict(args={}), emit=lambda phase, **kw: did.append('interrupted') if phase == 'interrupted' else None, readable=told,
+                                 end_statements=lambda: did.append('end'), clean_up=lambda: did.append('clean up'), dir=tmp_path,
+                                 opens=None, throughputs=None, memories=None)
+    for name in ('build_cap', 'run_signature', 'code_signature'):
+        monkeypatch.setattr(fs, name, lambda *a, **kw: 0)
+    monkeypatch.setitem(fs.SIDES, 'set', types.SimpleNamespace(tables=list))
+    monkeypatch.setattr(fs, 'host_facts', lambda where: {})
+    with pytest.raises(fs.Interrupted):
+        fs.Cell.run(stub)
+    assert did == ['interrupted', 'end'] + ([] if keep_db else ['clean up'])
+
+
+def test_a_database_that_is_being_made_is_already_named_for_removal():
+    """PostgreSQL: a stop arrives when ``create database`` returns, so the name is taken down before the call.
+
+    SABOTAGE, seen red: the name is taken down after the call: ``assert None == 'tk334_cell_1'``."""
+    def stopped(*_):
+        raise fs.Interrupted('stopped by SIGTERM')
+
+    class Admin:
+        def connect(self):
+            return contextlib.nullcontext(types.SimpleNamespace(execute=stopped))
+    stub = types.SimpleNamespace(first_dsn='postgresql://u@h/d', template=None)
+    with pytest.raises(fs.Interrupted):
+        fs.Cell.use(stub, Admin(), 'tk334_cell_1', 'seed')
+    assert stub.template == 'tk334_cell_1'
+
+
+def test_a_group_question_has_a_limit_of_its_own(cell):
+    """``--group-cap`` cuts the questions whose subject is a group and no others.
+
+    SABOTAGE, seen red: the option is not used: ``assert set() == {'check, group', 'what can X see, group'}``."""
+    rc, recs = cell('set', '--no-throughput', '--group-cap', '0.000001')
+    ops = [r for r in recs if r['phase'] == 'op']
+    cut = {r['op'].rsplit(', ', 1)[0] for r in ops if 'was cut at' in str(r.get('stopped'))}
+    assert cut == {'check, group', 'what can X see, group'}, (rc, cut)
+    assert rc == 0 and not [r for r in recs if r['phase'] == 'assertion_failed']
+
+
+# -- the runner --------------------------------------------------------------------------- #
+
+CELLS = [dict(name=n, args=['--backend', e, '--world', 'jira', '--opens', '0']) for n, e in (('one', 'set'), ('two', 'bitmap'), ('three', 'graph'))]
+SMALL = ['--scale', '0.0002', '--users', '30', '--checks', '40', '--check-rounds', '1', '--lookup-reps', '1', '--reverses', '6', '--write-reps', '2',
+         '--wide-reps', '2', '--least', '0.05', '--idle-wait', '0', '--free-floor-mb', '1', '--disk-floor-mb', '1']
+
+
+class Run:
+    """The runner as a process of its own, with its lock and every cell under ``tmp_path``."""
+
+    def __init__(self, tmp_path: Path):
+        self.dir = tmp_path
+        (tmp_path / 'cells.json').write_text(json.dumps(CELLS))
+        (tmp_path / 'tmp').mkdir(exist_ok=True)
+
+    def argv(self, *more, extra=()) -> list:
+        dsn = rdbms_dsn()
+        return [sys.executable, '-u', '-m', 'benchmarks.full_scale_run', '--out', str(self.dir / 'out.jsonl'), '--dbdir', str(self.dir / 'db'),
+                '--cells', str(self.dir / 'cells.json'), '--busy-cores', '1000', '--busy-window', '0.05', '--need-free-mb', '1', '--need-disk-mb', '1', *more,
+                '--', *SMALL, *(['--db', 'pg', '--dsn', dsn] if dsn else []), *extra]
+
+    def env(self) -> dict:
+        return dict(os.environ, TMPDIR=str(self.dir / 'tmp'), PYTHONPATH=f"{fs.base.ROOT}{os.pathsep}{fs.base.ROOT / 'src'}")
+
+    def go(self, *more, extra=()) -> tuple:
+        got = subprocess.run(self.argv(*more, extra=extra), cwd=fs.base.ROOT, env=self.env(), capture_output=True, text=True, timeout=600)
+        return got.returncode, got.stdout + got.stderr
+
+    def start(self, *more) -> subprocess.Popen:
+        with (self.dir / 'first.log').open('w') as log:
+            return subprocess.Popen(self.argv(*more), cwd=fs.base.ROOT, env=self.env(), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def records(self) -> list:
+        return fs.read_records(self.dir / 'out.jsonl')
+
+    def until_cell_two_is_at_work(self, child: subprocess.Popen) -> str:
+        """Its run id, once the second cell is past its seed and its copy of it: it has a database."""
+        until = time.monotonic() + 300
+        while time.monotonic() < until:
+            assert child.poll() is None, (self.dir / 'first.log').read_text()[-2000:]
+            with_start = [r for r in self.records() if r['phase'] == 'start']
+            if len(with_start) == 2 and any(r['phase'] == 'idle' and r['run'] == with_start[1]['run'] for r in self.records()):
+                return with_start[1]['run']
+            time.sleep(0.02)
+        raise AssertionError('the second cell did not start')
+
+    def left(self) -> list:
+        return sorted(p.name for p in (self.dir / 'db').glob('full-*'))
+
+
+@pytest.fixture
+def run(tmp_path):
+    r = Run(tmp_path)
+    yield r
+    if dsn := rdbms_dsn():
+        eng = create_engine(dsn, isolation_level='AUTOCOMMIT', poolclass=NullPool)
+        ids = {x['run'] for x in r.records()}
+        with eng.connect() as c:
+            for (name,) in c.execute(text("select datname from pg_database where datname like 'tk334\\_%'")).all():
+                if any(i in name for i in ids):
+                    c.execute(text(f'drop database {name} with (force)'))
+        eng.dispose()
+
+
+def _gone(child: subprocess.Popen) -> None:
+    """Waits until no process of the runner's group is left."""
+    child.wait(timeout=120)
+    until = time.monotonic() + 120
+    while time.monotonic() < until:
+        try:
+            os.killpg(child.pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError('processes of the runner are still there')
+
+
+def _databases(run_id: str) -> list:
+    eng = create_engine(rdbms_dsn(), poolclass=NullPool)
+    with eng.connect() as c:
+        got = [n for n, in c.execute(text('select datname from pg_database')) if run_id in n and n.startswith('tk334_cell_')]
+    eng.dispose()
+    return got
+
+
+def _three_whole_columns(run: Run) -> None:
+    runs: dict = {}
+    for r in run.records():
+        runs.setdefault(r['run'], []).append(r)
+    last = {recs[0]['engine']: recs for recs in runs.values()}
+    assert sorted(last) == ['bitmap', 'graph', 'set'] and all(recs[-1]['phase'] == 'done' and recs[-1]['rc'] == 0 for recs in last.values()), runs
+    page = fs.report(run.dir / 'out.jsonl')
+    state = next(x for x in page.splitlines() if x.startswith('| state |'))
+    assert [x.strip() for x in state.split('|')].count('done') == 3, state
+
+
+@pytest.mark.parametrize('how', [signal.SIGKILL, signal.SIGTERM])
+def test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns(run, how):
+    """The runner alone is stopped: the cell is told (by the runner, or by the kernel when the runner is killed), ends
+    its stages and removes its database. Run again: the first cell is skipped, the second made again, the third made.
+
+    SABOTAGES, seen red: on PostgreSQL the copied database is named only after ``create database`` returns: ``Left
+    contains one more item: 'tk334_cell_...'``; a started cell counts as finished: ``assert (0 == 0 and ['finished', ..., 'new'] ==
+    ['finished', 'started', 'new'])``; no SIGTERM handler: ``assert (['full-f9sr0d71'] == []``; the kernel is not asked
+    to tell the cell, SIGKILL case: ``assert not [{'phase': 'done', ...}]`` (the orphan ran on)."""
+    child = run.start()
+    second = run.until_cell_two_is_at_work(child)
+    child.send_signal(how)
+    _gone(child)
+    assert child.returncode == (-how if how == signal.SIGKILL else 130), (run.dir / 'first.log').read_text()[-2000:]
+    assert run.left() == [] and (not rdbms_dsn() or _databases(second) == [])
+    assert not [r for r in run.records() if r['run'] == second and r['phase'] == 'done']
+    assert [r['phase'] for r in run.records() if r['run'] == second][-1] == 'interrupted'
+    rc, said = run.go('--list')
+    assert rc == 0 and [x.split('] ')[1].split()[0] for x in said.splitlines() if x.startswith('[cell ')] == ['finished', 'started', 'new'], said
+    rc, said = run.go()
+    assert rc == 0 and 'one] skipped' in said and 'two] again' in said and 'three] starts' in said, said
+    _three_whole_columns(run)
+    rc, said = run.go()
+    assert rc == 0 and said.count('skipped') == 3 and 'starts' not in said, said
+
+
+def test_when_everything_is_killed_the_next_run_removes_what_was_left(run):
+    """No process lives to clean up: the next run removes the directory and the database that the started cell made.
+
+    SABOTAGE, seen red: the directory is not removed: ``assert (['full-3eg36f...mebody-elses'] == ['full-somebody-elses']``."""
+    child = run.start()
+    second = run.until_cell_two_is_at_work(child)
+    os.killpg(child.pid, signal.SIGKILL)
+    _gone(child)
+    assert len(run.left()) == 1
+    other = run.dir / 'db' / 'full-somebody-elses'
+    other.mkdir()
+    rc, said = run.go()
+    assert rc == 0 and 'removed what it left' in said, said
+    assert run.left() == ['full-somebody-elses'] and (not rdbms_dsn() or _databases(second) == [])
+    _three_whole_columns(run)
+
+
+def test_told_to_keep_it_a_stopped_cell_leaves_its_database(run):
+    """SABOTAGE, seen red: ``--keep-db`` does not reach the cell: ``assert ('full-rwzs3pf_' in [])``."""
+    child = run.start('--keep-db')
+    second = run.until_cell_two_is_at_work(child)
+    child.send_signal(signal.SIGTERM)
+    _gone(child)
+    kept = next(r['cell_dir'] for r in run.records() if r['phase'] == 'start' and r['run'] == second)
+    assert Path(kept).name in run.left() and (not rdbms_dsn() or _databases(second) == [f'tk334_cell_{second}'])
+
+
+def test_it_refuses_a_busy_machine_and_a_full_disk(run):
+    """SABOTAGES, seen red: busy is not looked at, or room is not looked at: the cell runs, ``[cell 1 of 1: one] starts``
+    where the refusal was asserted."""
+    rc, said = run.go('--busy-cores', '-1', '--busy-wait', '0', '--only', 'one')
+    assert rc == 2 and 'the machine is busy' in said and 'cores over' in said and not run.records(), said
+    rc, said = run.go('--need-disk-mb', str(10**9), '--only', 'one')
+    assert rc == 2 and 'no room' in said and 'MB of disk are free' in said and not run.records(), said
+    rc, said = run.go('--need-free-mb', str(10**9), '--only', 'one')
+    assert rc == 2 and 'memory are to be had' in said and not run.records(), said
+
+
+def test_busy_is_the_cores_that_others_use_and_a_cell_that_runs(monkeypatch, tmp_path):
+    """Two CPU seconds of others in one second of window are two cores; our own are not counted.
+
+    SABOTAGES, seen red: our own CPU is counted as theirs: ``assert 3.0 == 2.0``; a held lock is not looked at:
+    ``AttributeError: 'NoneType' object has no attribute 'startswith'``."""
+    clock, machine, own = [0.0], [10.0], [0.0]
+
+    def sleep(s):
+        clock[0] += s
+        machine[0] += 3.0 * s
+        own[0] += 1.0 * s
+    monkeypatch.setattr(runner, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(fs, 'machine_busy', lambda: machine[0])
+    monkeypatch.setattr(runner.os, 'times', lambda: (own[0], 0.0, 0.0, 0.0, 0.0))
+    monkeypatch.setattr(fs, 'LOCK', tmp_path / 'lock')
+    assert runner.others_cores(1.0) == 2.0
+    args = types.SimpleNamespace(busy_wait=0, busy_window=1.0, busy_cores=0.5)
+    assert '2.00 cores' in runner.busy(args)
+    args.busy_cores = 2.5
+    assert runner.busy(args) is None
+    import fcntl
+    with fs.LOCK.open('w') as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert runner.busy(args).startswith('a cell is running')
+
+
+def test_the_final_run_is_twelve_cells_that_parse():
+    """Four sites (the team site among them) by three engines on SQLite; the graph index in the pair-set form.
+
+    SABOTAGE, seen red: a site is left out: ``assert (9 == 12)``."""
+    run = types.SimpleNamespace(out=Path('o.jsonl'), dbdir=Path('/tmp/d'), seed_cache=Path('/tmp/d/seeds'), scale=None, again=False, keep_db=False)
+    got = [runner.parsed(runner.options(c, run, [])) for c in runner.final_cells()]
+    assert len(got) == 12 and {a.db for a in got} == {'sqlite'} and {a.scale for a in got} == {1.0}
+    assert {(a.world, a.profile, a.restricted_share if a.world == 'confluence' else None) for a in got} == {
+        ('jira', 'open', None), ('jira', 'team', None), ('confluence', 'open', 0.5), ('confluence', 'open', 0.05)}
+    assert {a.graph_form for a in got if a.backend == 'graph'} == {'sets'} and all(a.no_throughput for a in got)
+    assert all(a.slow_s == 2.0 for a in got)

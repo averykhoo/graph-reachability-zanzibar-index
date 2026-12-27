@@ -437,7 +437,8 @@ def cell(monkeypatch, tmp_path):
 
 def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_path, monkeypatch):
     """SABOTAGES (2026-12-26): found.json is not written again after the own-ids reads: ``assert {'what can X see', 'who can see Y'} <= {...}``
-    fails; the memory stage asks a lookup in the library's own form: red on ``assertion_failed`` (another answer than the reads)."""
+    fails; the memory stage asks a lookup in the library's own form: red on ``assertion_failed`` (another answer than the reads).
+    TK-363, seen red: the set engine's first lookup is not made on its own: ``assert 0 == ('set' == 'set'``."""
     shapes, runs, calls = {}, {}, {}
     given: list = []                                # what each cell left for its memory stage
     cleaned = fs.Cell.clean_up
@@ -453,10 +454,18 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
         ops = {r['op']: r for r in recs if r['phase'] == 'op'}
         forms = {op if engine == 'set' else f'{op}, own ids' for op in ('who can see Y', 'what can X see')}
         assert forms <= set(given[-1]), (engine, sorted(given[-1]))
+        # A record per class of answer size, each with its sizes; the classes are in the order of their sizes.
+        for op in forms:
+            each = {c: ops[f'{op}, {c}'] for c in fs.CLASSES}
+            assert all(r['size_min'] <= r['size_p50'] <= r['size_max'] for r in each.values()), each
+            assert each['heavy']['size_p50'] >= each['typical']['size_p50'] >= each['small']['size_p50'], {c: r['size_p50'] for c, r in each.items()}
+        assert {r['op'] for r in recs if r['phase'] == 'op' and ', group' in r['op']} == {f'{op}, group, {c}' for op in ('check', 'what can X see') for c in fs.CLASSES}
+        assert [r['phase'] for r in recs].count('warm') == (engine == 'set')
+        assert engine != 'set' or next(r for r in recs if r['phase'] == 'warm')['extra_mb'] >= 0
         assert all(r['compared'] for r in recs if r['phase'] == 'mem' and r['op'] in fs.READ_ACTIONS), 'a read copy compared its answer with nothing'
         assert recs[0]['build_cap_s'] == (600 if engine == 'graph' else 900)
         assert not any(r.get('in_reads') for r in recs)
-        shapes[engine] = {o.removesuffix(', own ids') for o in ops if 'caught up' not in o}
+        shapes[engine] = {o.replace(', own ids', '') for o in ops if 'caught up' not in o}
         for r in ops.values():
             assert r['count'] > 0 and r['p50_ms'] > 0 and r['client_cpu_ms'] > 0 and r['answers'] and r['others_cores'] >= 0
             assert (r['server_cpu_ms'] is not None) == (r['ended_cpu_ms'] is not None) == (r['db'] == 'pg')
@@ -503,23 +512,24 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             else:
                 assert r['server'].get('why_not') == "the server's processes are not on this machine" or r['server']['base_mb'] > 0, r
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
-    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) == 4 + 2 + 2 + 2 + 2 * 3, calls
+    # check, expand, who, what (a class each), a group: check (the answers there are) and what it can see (a class each), the writes.
+    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 3 * 3 + k + 3 + 2 * 3 for k in (1, 2)), calls
     assert not list((tmp_path / 'db').iterdir())
     bad, lines = fs.compare(runs)
-    assert not bad and len(lines) == 7 and not any('nobody else' in x for x in lines)
+    assert not bad and len(lines) == 9 and not any('nobody else' in x for x in lines), lines
     page = fs.report(tmp_path / 'out.jsonl')
     assert page.count('NO RECORD') and 'NOT FULL SIZE' in page and 'WRONG' not in page
 
     # An engine that answers fast and wrong gets no figure: one lookup, one probe of a write.
     recs = runs['bitmap', recs[0]['db']]
-    for op in ('what can X see, own ids', 'insert: one new issue'):
+    for op in ('what can X see, own ids, heavy', 'insert: one new issue'):
         r = next(r for r in recs if r['phase'] == 'op' and r['op'] == op)
         first = next(iter(r['answers']))
         r['answers'][first] = 'other'
     bad, _ = fs.compare(runs)
     assert bad == {('bitmap', recs[0]['db']): {'what can X see': bad[('bitmap', recs[0]['db'])]['what can X see'], 'insert: one new issue': 'WRONG: 1 of 2 answers differ'}}
     table = '\n'.join(fs.one_table(runs))
-    for op in ('what can X see', 'what can X see, own ids', 'insert: one new issue', 'delete: one new issue'):
+    for op in ('what can X see, heavy', 'what can X see, own ids, heavy', 'insert: one new issue', 'delete: one new issue'):
         row = next(x for x in table.splitlines() if x.startswith(f'| {op} |')).split(' | ')
         assert sum('WRONG' in c for c in row) == 1, row
 
@@ -1240,12 +1250,12 @@ def test_an_action_slower_than_the_limit_is_called_twice_at_most(costs, rounds, 
 
 @pytest.mark.parametrize('engine', ['set', 'bitmap'])
 def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(engine, cell, tmp_path):
-    """Every call is over a limit of a microsecond: one call of each lookup, two of each check and write, no
+    """Every call is over a limit of a microsecond: one call of each lookup and write (class by class), two of each check, no
     window of lookups, and no copy for a lookup in the memory stage: its memory is that of the timed call.
 
-    SABOTAGES: the writes go on: ``assert False`` (every write is slow, count 2); the unmeasured lookups are made all the same:
+    SABOTAGES: the unmeasured lookups are made all the same:
     ``assert 1 == 0``; the lookup windows run: ``assert ([] == ['lookup, 1 c...and a writer']``; the summary does not say it:
-    ``assert ('slow: n=1' in ...``."""
+    ``assert ('slow: n=1' in ...``. TK-363, seen red: a slow write is timed twice: ``assert False`` (count 2)."""
     rc, recs = cell(engine, '--slow-s', '0.000001', '--write-reps', '5', '--wide-reps', '5', *(('--opens', '0') if engine == 'set' else ()))
     assert [r['of'] for r in recs if r['phase'] == 'open'] == ([] if engine == 'set' else ['open']) + ['reads', 'writes', 'memory']
     said = {r['what'].split(':')[0] for r in recs if r['phase'] == 'not_checked'}
@@ -1254,13 +1264,15 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     ops = {r['op']: r for r in recs if r['phase'] == 'op'}
     reads = {o: r for o, r in ops.items() if not o.startswith(('insert', 'delete', 'check, caught'))}
     assert all(r['slow'] and r['p95_ms'] is None for r in reads.values()), reads
+    # A check is made twice at most (and once more for the process's first call), a lookup once, class by class.
     assert all(r['count'] <= 3 if o.startswith('check') else r['count'] == 1 for o, r in reads.items()), {o: r['count'] for o, r in reads.items()}
     writes = {o: r for o, r in ops.items() if o.startswith(('insert', 'delete'))}
-    assert all(r['slow'] and r['count'] == 2 and r['stopped'].startswith('after 2 of 5') for r in writes.values()), writes
+    assert all(r['slow'] and r['count'] == 1 and r['stopped'].startswith('after 1 of 5') for r in writes.values()), writes
     assert next(r for r in recs if r['phase'] == 'memory')['referee_lookups'] == 1       # the nobody
     mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
     timed = [r for r in mem if r.get('in_reads')]
-    assert [r['op'] for r in timed] == list(fs.LOOKUPS) == [r['op'] for r in mem if r['op'] in fs.LOOKUPS], mem    # one each, and no copy beside them
+    # One for each class of each lookup, from its timed call, and no copy beside them.
+    assert [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == [r['op'] for r in mem if r['op'] in fs.LOOKUPS] == [op for op in fs.LOOKUPS for _ in fs.CLASSES], mem
     assert all(r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 and r['call'].endswith(', in its timed call') for r in timed), timed
     assert {r['pid'] for r in timed}.isdisjoint(r['pid'] for r in mem if not r.get('in_reads'))
     assert [r['op'] for r in mem].count('check') in (1, 2)      # checks: one of each answer the reads got to
@@ -1474,10 +1486,10 @@ def _reads_stage(tmp_path: Path, emit, engine, side=fs.BitmapSide, opened=None):
         a=types.SimpleNamespace(check_rounds=1, lookup_reps=1, call_cap=None, scale=0.01, seed=1, op_box=100.0, slow_s=100.0), side=side, obj='ticket', prefix='T',
         questions=lambda: qs, connect=lambda: None, at=lambda what: None, opened=opened or (lambda session: engine), sizes={}, found={}, slow=set(), calls=0, lookups={},
         spec=dict(found=str(tmp_path / 'found'), known=str(tmp_path / 'known')), stmts=types.SimpleNamespace(n=0), eng=types.SimpleNamespace(dispose=lambda: None),
-        target=types.SimpleNamespace(kind='sqlite'), high=0.0, sampler=None, unmeasurable=None, born=0.0, emit=emit,
+        target=types.SimpleNamespace(kind='sqlite'), high=0.0, sampler=None, refused=[], unmeasurable=None, born=0.0, emit=emit,
         meter=types.SimpleNamespace(mine=set(), now=lambda: None, since=lambda _: dict(server_cpu_s=None, clean=True)),
         expect=lambda ok, what, **_: ok or emit('assertion_failed', where=what))
-    for name in ('ask', 'arm', 'armed', 'outside_clock'):
+    for name in ('ask', 'arm', 'armed', 'outside_clock', 'first_lookup', 'referee_who', 'group_reads'):
         setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))
     return stage
 
@@ -1597,7 +1609,7 @@ def test_the_referees_judge_the_timed_answers_in_the_app_numbers_at_full_size(si
     fs.Stage.reads(stage)
     r, = [r for r in recs if r['phase'] == 'memory']
     people = [u for _, u, *_ in fs.question_lists(_questions())[2]]
-    timed = len(people) * (1 if side is fs.SetSide else 2)
+    timed = len(people) * (1 if side is fs.SetSide else 2) + (side is fs.SetSide)       # the set engine's first lookup
     refereeing = checked[checked.index(f'referee {people[0]}'):]
     assert [u for u in refereeing if u in people] == [u for person in people for u in [person] * 4], r      # 4 objects in all
     assert (r['referee_lookups'], len(calls), r['reads_see']) == (1, timed + 1, 1), r
@@ -1652,10 +1664,13 @@ def test_one_write_warms_the_loading_process_before_the_write_copies(side, slow,
                                   at=lambda what: None, emit=lambda phase, **kw: None, opened=lambda s: engine, meter=types.SimpleNamespace(close=lambda: None), stored=lambda raw: True,
                                   forked=lambda work, name: order.append(name))
     stage.warm = types.MethodType(fs.Stage.warm, stage)
+    stage.first_lookup = lambda e, who, record: order.append('first lookup')
+    stage.questions = lambda: qs
     fs.Stage.memory(stage)
     skipped = not (side is fs.BitmapSide and slow == 'what can X see')
     reads = [f'memory, {a}' for a in ['check'] * 2 + ['expand'] * 2 + ['who can see Y'] * 2 + ['what can X see'] * (0 if skipped else 2)]
-    assert order == [*reads, 'add', 'remove', 'memory, insert: one', 'memory, delete: one']
+    first = ['first lookup'] * (side is fs.SetSide)     # and the set engine has its view before any copy
+    assert order == [*first, *reads, 'add', 'remove', 'memory, insert: one', 'memory, delete: one']
 
 
 def test_the_peak_of_the_first_write_is_reset_just_before_it(tmp_path):
