@@ -1364,7 +1364,8 @@ class WildcardIndex:
             self._collect_residue_memberships(s_pred, s_type, s_name, result)
         return result
 
-    def _self_lookup(self, s_pred: str, s_type: str, s_name: str, result: LookupResult) -> None:
+    def _self_lookup(self, s_pred: str, s_type: str, s_name: str, result: LookupResult,
+                     o_type: str | None = None, relation: str | None = None) -> None:
         """``lookup`` for a concrete userset subject T:o#p of a declared relation, with
         OpenFGA's implicit userset self-relation (TK144). Untainted answers: the closure
         out of every declared SEED node (and of a witnessed seed shape's ``w_any``), the
@@ -1374,25 +1375,36 @@ class WildcardIndex:
         stored userset memberships are not the answer (a key whose entity has no node
         evaluates the same as without the self-relation, i.e. False). The subject's own
         object is decided relation by relation. Keys with no node go to
-        ``implicit_keys``."""
+        ``implicit_keys``. ``o_type`` / ``relation`` leave out every object of another type
+        or relation, before it is read or checked (TK-386)."""
+        kind = shape_filter('lookup', o_type, relation)
+        wanted = kind or (lambda t, p: True)
+
+        def collect(node: Node | None) -> None:
+            if kind is None:
+                self._collect_reachable(node, result)
+            elif node is not None:
+                self._collect_matching_node(node, o_type, relation, result)
         seeds = self._seed_index[(s_type, s_pred)]
         witnessed = None
         for r1 in sorted(seeds):
             if r1 == s_pred or (s_type, r1) in self.schema_info.leaf_families:
                 continue
-            self._collect_reachable(self._get_concrete(r1, s_type, s_name), result)
+            collect(self._get_concrete(r1, s_type, s_name))
             if (s_type, r1) in self.schema_info.subject_wildcard_shapes:
                 if witnessed is None:
                     witnessed = self._entity_has_witness(s_type, s_name)
                 if witnessed:
-                    self._collect_reachable(
-                        self._w_node(s_type, r1, 'any', create=False), result)
+                    collect(self._w_node(s_type, r1, 'any', create=False))
         keys: set[tuple[str, str, str]] = set()
         for (t, rel) in sorted(self._declared_keys()):
-            if t == s_type and self.check(s_pred, s_type, s_name, rel, s_type, s_name):
+            if (t == s_type and wanted(t, rel)
+                    and self.check(s_pred, s_type, s_name, rel, s_type, s_name)):
                 keys.add((s_type, s_name, rel))
         derived = self.schema_info.derived_families
         for (t, rel) in sorted(derived):
+            if not wanted(t, rel):
+                continue
             for name in self._entity_names(t):
                 if (t, name) == (s_type, s_name):
                     continue                                 # decided just above
@@ -1449,6 +1461,153 @@ class WildcardIndex:
         ).where(col(Residue.store_id) == self.idx.store_id, grants)
         result.node_ids |= self._granted_by_residues(
             s_type, s_pred, self.idx.session.execute(query))
+
+    # ------------------------------------------------------------------ #
+    # ``lookup`` of one object type and/or relation
+    # ------------------------------------------------------------------ #
+
+    def _lookup_filtered(self, subject_predicate: str | EllipsisType, s_type: str, s_name: str,
+                         o_type: str | None, relation: str | None) -> LookupResult:
+        """``filter_result(lookup(subject), o_type, relation)``, reading only what that
+        keeps (TK-386). ``lookup`` itself is used inside a write call."""
+        if opened(self.idx.session, self.idx.store_id) is not None:
+            return self.filter_result(
+                self.lookup(subject_predicate, s_type, s_name), o_type, relation)
+        s_pred = _norm_pred(subject_predicate)
+        if self._reads_self_relation(s_pred, s_type, s_name):
+            return self._read_once(lambda widx: widx._lookup_matching(
+                s_pred, s_type, s_name, o_type, relation))
+        return self._lookup_matching(s_pred, s_type, s_name, o_type, relation)
+
+    def _lookup_matching(self, s_pred: str, s_type: str, s_name: str, o_type: str | None,
+                         relation: str | None) -> LookupResult:
+        """``_lookup``'s body for one kind of object. For a plain subject one statement reads
+        the pairs and the residues together; a userset that applies the self-relation then
+        takes ``_self_lookup``."""
+        result = LookupResult()
+        if (s_type, s_pred) in self.schema_info.leaf_families:
+            return result
+        star = ('any' if s_name == '*' or (s_type, s_pred) in self.schema_info.subject_wildcard_shapes
+                else None)
+        itself = self._reads_self_relation(s_pred, s_type, s_name)
+        self._collect_matching((s_type, s_pred, s_name), star, o_type, relation, result,
+                               residues=not itself)
+        if itself:
+            self._keep_reach((s_type, s_pred, s_name), star, o_type, relation)
+            self._self_lookup(s_pred, s_type, s_name, result, o_type, relation)
+        return result
+
+    def _collect_matching_node(self, node: Node, o_type: str | None, relation: str | None,
+                               result: LookupResult) -> None:
+        """What one node reaches, of one kind."""
+        subject = (node.type, node.predicate, node.name)
+        star = node.wildcard or None
+        self._collect_matching(subject, star, o_type, relation, result, residues=False)
+        self._keep_reach(subject, star, o_type, relation)
+
+    def _keep_reach(self, subject: tuple[str, str, str], star: str | None,
+                    o_type: str | None, relation: str | None) -> None:
+        """On ``_read_once``'s private copy, when derived objects of the kind are about to be
+        checked one by one: keep who the subject's nodes reach, as ``_collect_reachable``
+        does, so those checks do not each read it."""
+        if self._reach is None or not self._derived_of(o_type, relation):
+            return
+        s_type, s_pred, s_name = subject
+        for node_id, in self.idx.session.execute(
+                self._node_ids_where(s_type, s_pred, s_name, star)).all():
+            self._reach['from', node_id] = self.idx.lookup_reachable(node_id)
+
+    def _derived_of(self, o_type: str | None, relation: str | None) -> list[tuple[str, str]]:
+        return [(t, p) for t, p in self.schema_info.derived_families
+                if (o_type is None or t == o_type) and (relation is None or p == relation)]
+
+    def _collect_matching(self, subject: tuple[str, str, str], star: str | None,
+                          o_type: str | None, relation: str | None, result: LookupResult, *,
+                          residues: bool) -> None:
+        """Add the objects of one kind that the subject's node, its shape's wildcard node
+        (``star``), or with ``residues`` a residue gives it."""
+        derived = self._derived_of(o_type, relation) if residues else []
+        self.idx.read_pairs(
+            lambda: self._matching_rows(subject, star, o_type, relation, derived, result),
+            lambda: self._matching_sets(subject, star, o_type, relation, derived, result))
+
+    def _matching_rows(self, subject: tuple[str, str, str], star: str | None,
+                       o_type: str | None, relation: str | None,
+                       derived: list[tuple[str, str]], result: LookupResult) -> None:
+        store = self.idx.store_id
+        s_type, s_pred, s_name = subject
+        # Typed, or PostgreSQL refuses the union.
+        nothing, no_id = cast(null(), String), cast(null(), Integer)
+        kind: list[Any] = [col(Node.store_id) == store]
+        if o_type is not None:
+            kind.append(col(Node.type) == o_type)
+        if relation is not None:
+            kind.append(col(Node.predicate) == relation)
+        query: Any = _select(
+            col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
+            nothing.label('stars'), nothing.label('neg'), nothing.label('upos'),
+            no_id.label('subject_id')
+        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
+            *kind, col(Edge.store_id) == store, col(Edge.indirect_edge_count) > 0,
+            col(Edge.subject_id).in_(self._node_ids_where(s_type, s_pred, s_name, star)))
+        branches: list[Any] = [query]
+        if derived:
+            subject_id = (no_id if s_name == '*' else self._node_ids_where(
+                s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
+            upos, grants = self._residues_that_can_grant(s_pred)
+            branches.append(_select(
+                col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
+                col(Residue.stars), col(Residue.neg), upos, subject_id.label('subject_id')
+            ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
+                col(Node.store_id) == store, col(Node.type).in_(sorted({t for t, _ in derived})),
+                col(Node.predicate).in_(sorted({p for _, p in derived})),
+                col(Residue.store_id) == store, grants))
+        branches.append(pairform.rows_guard(
+            store, cast(null(), Integer), nothing, nothing, nothing, nothing, nothing, nothing,
+            pairform.minus_one()))
+
+        leaf_families = self.schema_info.leaf_families
+        marked, ids, markers = False, set(), []
+        residues: list[tuple] = []
+        # Not held twice: a subject may reach millions of nodes.
+        for (id_, wildcard, type_, predicate, stars, neg, upos,
+             subject_id_) in self.idx.session.connection().execute(union_all(*branches)):
+            if subject_id_ == -1:
+                marked = True
+            elif stars is not None:
+                residues.append((id_, stars, neg, upos, subject_id_))
+            elif (type_, predicate) in leaf_families:       # BL-2: leaves never surface
+                continue
+            elif wildcard == '':
+                ids.add(id_)
+            else:
+                markers.append((type_, predicate, wildcard))
+        if marked:
+            raise pairform._OtherForm
+        result.node_ids.update(ids)
+        result.node_ids.update(self._granted_by_residues(s_type, s_pred, residues))
+        result.markers.update(markers)
+
+    def _matching_sets(self, subject: tuple[str, str, str], star: str | None,
+                       o_type: str | None, relation: str | None,
+                       derived: list[tuple[str, str]], result: LookupResult) -> None:
+        """The same on pairs stored as sets, leaf families not read at all."""
+        ids, markers, residues = pairreads.reached_of(
+            self.idx.session, self.idx.store_id, subject, star, o_type, relation,
+            [s for s in self._wildcard_shapes()
+             if (o_type is None or s[0] == o_type) and (relation is None or s[1] == relation)],
+            derived)
+        result.node_ids.update(ids)
+        result.node_ids.update(self._granted_by_residues(subject[0], subject[1], residues))
+        result.markers.update(markers)
+
+    def _wildcard_shapes(self) -> list[tuple[str, str, str]]:
+        """Every ``(type, predicate, variant)`` a listed wildcard node can have."""
+        info = self.schema_info
+        shapes = sorted(
+            {(t, p, 'any') for t, p in info.subject_wildcard_shapes | info.bridged_in_shapes}
+            | {(t, p, 'all') for t, p in info.object_wildcard_shapes | info.bridged_out_shapes})
+        return [s for s in shapes if s[:2] not in info.leaf_families]
 
     def lookup_reverse(self, relation: str, object_type: str, object_name: str) -> LookupResult:
         """Everything that can reach the object. Symmetric with lookup: w_all/w_any nodes
@@ -1787,7 +1946,7 @@ class WildcardIndex:
         if (s_type, s_pred) in info.leaf_families or (o_type, relation) in info.leaf_families:
             return set(), False
         if self._reads_self_relation(s_pred, s_type, s_name):
-            res = self.filter_result(self.lookup(s_pred, s_type, s_name), o_type, relation)
+            res = self._lookup_filtered(s_pred, s_type, s_name, o_type, relation)
             return self._result_names(res), (o_type, relation, 'all') in res.markers
 
         star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes

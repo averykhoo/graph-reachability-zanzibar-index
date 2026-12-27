@@ -199,7 +199,8 @@ answers, the graph index does extra work in two lookups:
   runs a full `check` for every candidate userset.
 
 The first one grows with the number of objects in the store, not with the size of the
-answer, and it is slow. In a benchmark (2026-10-26, SQLite file, one laptop; a schema
+answer, and it is slow. A filter by `object_type` and/or `relation` limits those checks to
+the objects of that kind. In a benchmark (2026-10-26, SQLite file, one laptop; a schema
 with one `but not` relation on each of two types, about one object per 6 tuples) a
 `lookup` for a userset subject took:
 
