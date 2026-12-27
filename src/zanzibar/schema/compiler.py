@@ -16,6 +16,7 @@ from .rules import Filter, RelationalTriplePattern, Rule, RuleSet, SchemaInfo, _
 from .parser import _parse_schema_ast_checked
 from .boolean import _member_types, compile_boolean_schema, compute_taint
 from .reports import w4_fragment_report
+from .selfmoves import UsersetMoves
 
 
 def _reject_non_pair_shapes(object_wildcard_shapes) -> None:
@@ -535,7 +536,8 @@ def compile_ruleset(ast: SchemaAST, schema_info: SchemaInfo, *,
     schema_info = _node_removal_fence(rules_and_filters, schema_info)
     schema_info = replace(schema_info,
                           self_seeds=_self_seed_table(ast, rules_and_filters),
-                          compiled=compiled if compiled.plans else None)
+                          compiled=compiled if compiled.plans else None,
+                          userset_moves=UsersetMoves(ast) if compiled.plans else None)
     return RuleSet(rules_and_filters, schema_info=schema_info, compiled=compiled,
                    declared=declared_relations(ast, declared_types))
 
