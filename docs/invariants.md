@@ -222,3 +222,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the censuses read names in the source, and both spellings are unusual
 - **control:** reduce: tests/test_tk366_pair_path.py censuses and its statement census at run time
 - **from:** TK-366, session 2026-12-26a
+
+## RISK-32: PairSets.has, counts and objects_of take ids without asking which store they are of
+
+- **affects:** a caller that hands them ids of another store
+- **why not eliminated:** no read path calls them today; TK-370 decides what a write needs
+- **control:** reduce: tests/test_tk369_pair_reads.py::test_another_stores_ids_answer_nothing covers the read paths
+- **from:** TK-369, session 2026-12-26a
