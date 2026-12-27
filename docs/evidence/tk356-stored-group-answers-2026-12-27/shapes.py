@@ -100,13 +100,66 @@ class Analysis:
     def cur_ts(e):
         return e.tupleset_rel
 
+    def changed(self, t, p):
+        """Where the self rule of (t, p) can change an answer: ``(key -> True once the change
+        arrived from another object)``. A change passes ``and`` only if the whole side can
+        hold, and ``but not`` only if the base can."""
+        shape = (t, p)
+        poss = self.possible(shape)
+        out = {(t, p): False}
+
+        def holds(e, at):
+            if isinstance(e, sx.Direct):
+                return any((x.type, x.predicate) == shape or (x.type, x.predicate) in poss
+                           or getattr(x, 'wildcard', False) and x.type == t and x.predicate == p
+                           for x in e.restrictions if x.predicate not in ('...', Ellipsis, None))
+            if isinstance(e, sx.Computed):
+                return (at, e.relation) in poss
+            if isinstance(e, sx.TTU):
+                return any((pt, e.target_rel) == shape or (pt, e.target_rel) in poss
+                           for pt in self.ts_types.get((at, e.tupleset_rel), ()))
+            if isinstance(e, sx.Union):
+                return any(holds(c, at) for c in e.children)
+            if isinstance(e, sx.Intersection):
+                return all(holds(c, at) for c in e.children)
+            return holds(e.base, at)
+
+        def moves(e, at):
+            """None: cannot change. False: changes from this object. True: from another."""
+            if isinstance(e, sx.Direct):
+                got = [x for x in e.restrictions
+                       if (x.type, x.predicate) in out and (x.type, x.predicate) != shape]
+                return True if got else None
+            if isinstance(e, sx.Computed):
+                return out.get((at, e.relation))
+            if isinstance(e, sx.TTU):
+                got = [out[pt, e.target_rel] for pt in self.ts_types.get((at, e.tupleset_rel), ())
+                       if (pt, e.target_rel) in out and (pt, e.target_rel) != shape]
+                return True if got else None
+            if isinstance(e, (sx.Union, sx.Intersection)):
+                got = [m for c in e.children if (m := moves(c, at)) is not None]
+                if not got or isinstance(e, sx.Intersection) and not holds(e, at):
+                    return None
+                return any(got)
+            got = [m for c in (e.base, e.subtract) if (m := moves(c, at)) is not None]
+            if not got or not holds(e.base, at):
+                return None
+            return any(got)
+
+        again = True
+        while again:
+            again = False
+            for key, e in self.ast.items():
+                m = moves(e, key[0])
+                if m is not None and (key not in out or m and not out[key]):
+                    out[key] = bool(m) or out.get(key, False)
+                    again = True
+        return out
+
     def shape(self, t, p):
         up = self.up(t, p)
         exported = {r for r in up if self.cross_readers.get((t, r))}
-        poss = self.possible((t, p))
-        live = {r for r in exported if (t, r) in poss and any(
-            q in poss and any(k in self.tainted and k in poss for k in self.downstream(q))
-            for q in self.cross_readers[t, r])}
+        live = {k for k, crossed in self.changed(t, p).items() if crossed and k in self.tainted}
         return up, exported, live
 
     def cross_shapes(self):

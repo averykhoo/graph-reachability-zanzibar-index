@@ -20,6 +20,8 @@ class ProtoWildcard(WildcardIndex):
         self.analysis = analysis
         self.up = {k: analysis.up(*k) for k in analysis.ast}
         self.cross = analysis.cross_shapes()
+        # only the keys the self rule can move need the userset evaluated at all
+        self.moved = {k: set(analysis.changed(*k)) - {k} for k in self.cross}
         return self
 
     # -- reads ---------------------------------------------------------
@@ -111,6 +113,7 @@ class _ProtoContext(_SetContext):
         for r, t, n in list(self.subjects):
             if r != '...' and n != '*':
                 found |= {(p, t, n) for (t2, p) in cross if t2 == t and (r == p or r in widx.up[t, p])}
+        found = {s for s in found if (key[0], key[1]) in widx.moved[s[1], s[0]]}
         if names is not None:
             found &= set(names)
         root = (key[1], key[0], key[2])

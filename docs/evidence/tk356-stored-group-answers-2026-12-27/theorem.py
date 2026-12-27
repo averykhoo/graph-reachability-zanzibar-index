@@ -37,7 +37,7 @@ def run(text, seed, names, n_tuples, tally, bad):
             if on.check(*q) != any(off.check(r, st, sn, rel, ot, onm) for r in info[st, p][0] | {p}):
                 bad.append((seed, text, tuples, q, 'union'))
             tally['differ: another object, plain relation (union of seeds)'] += 1
-        elif (st, p) in cross:
+        elif (st, p) in cross and (ot, rel) in a.changed(st, p):
             tally['differ: another object, CROSS shape'] += 1
         else:
             bad.append((seed, text, tuples, q))
