@@ -1,5 +1,7 @@
 # TK-386: `Store.lookup` filtered by type or relation reads only what it answers
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-386 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-386. Freeze when it closes.
 
 Labels: **RUN** (executed, literal numbers), **READ** (first-hand in the code), **REASONED** (argued, not run).
