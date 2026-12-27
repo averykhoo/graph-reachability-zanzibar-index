@@ -233,13 +233,13 @@ def test_reg15_lock_memo_invalidated_by_savepoint_rollback():
     # after the savepoint is gone the memo must no longer match, so the next call
     # re-issues the lock SELECT instead of short-circuiting
     key_now = (session.get_transaction(), session.get_nested_transaction())
-    assert key_now != memo_in_savepoint, (
+    assert key_now != memo_in_savepoint[:2], (          # the third part is the form epoch
         'the memo still matches after savepoint rollback -- _lock_store would '
         'short-circuit and take no lock (ZT-P1-7)')
 
     idx._lock_store()
-    assert idx._locked_txn == (session.get_transaction(),
-                               session.get_nested_transaction())
+    assert idx._locked_txn[:2] == (session.get_transaction(),
+                                   session.get_nested_transaction())
     assert idx._locked_txn != memo_in_savepoint
     session.close()
 
