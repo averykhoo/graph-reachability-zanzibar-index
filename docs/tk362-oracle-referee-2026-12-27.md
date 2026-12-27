@@ -1,3 +1,5 @@
+FROZEN 2026-12-27 (session 2026-12-26a): TK-362 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, task TK-362 (row H1 of docs/tk334-breakdown-2026-12-26.md). Freeze when it closes.
 
 # The oracle checks full-size benchmark records
