@@ -176,11 +176,9 @@ def test_a_history_under_the_whole_store_checks(engine, level, sync, seed):
     SABOTAGE, 2026-12-27, one at a time, each ``2 failed``:
     * ``iter_pairs`` yields ``derived=False`` for a set store:
       ``InvariantViolation: store='sets' [pre-commit] I5: direct edge into derived family
-      lacks the derived flag: StoredPair(...``;
-    * the set form's derived holders not computed (``flagged = e.derived``): not seen here,
-      see ``test_a_residue_that_overlaps_a_derived_edge``;
-    * ``paths[m] += direct`` dropped from the recount: ``InvariantViolation: ... pair sets:
-      path count of (... (user:u0#...) -> ... (group:a#member)) is 1, the direct edges give 0``.
+      lacks the derived flag: StoredPair(subject_id=10, object_id=30, ...``;
+    * ``paths[m] += direct`` dropped from the recount: ``pair sets: path count of
+      (4 (group:a#member) -> 5 (group:b#member)) is 1, the direct edges give 0``.
     """
     seen: Counter = Counter()
     with Session(engine) as s:
@@ -205,7 +203,7 @@ def test_the_audit_holds_direct_pairs_only(engine, monkeypatch):
     keeps every pair.
 
     SABOTAGE, 2026-12-27, ``every_pair=False`` dropped from ``check_invariants``:
-    ``assert [True, True] == [False, False]``."""
+    ``assert [True, True] == [False, True]``."""
     from zanzibar.graphindex import invariants
     real, kept = invariants._load, []
     with Session(engine) as s:
@@ -223,7 +221,10 @@ def test_the_audit_holds_direct_pairs_only(engine, monkeypatch):
 
 
 def test_the_audit_reads_on_an_autocommit_session(engine):
-    """PostgreSQL has no server-side cursor outside a transaction."""
+    """PostgreSQL has no server-side cursor outside a transaction.
+
+    SABOTAGE, 2026-12-27, on PostgreSQL, ``yield_per=10`` on the audit's read of the nodes:
+    ``psycopg2.ProgrammingError: can't use a named cursor outside of transactions``."""
     with Session(engine) as s:
         _world(s)
         s.commit()
@@ -422,29 +423,28 @@ def test_a_planted_fault_is_refused_at_commit(engine, fault):
     """Each rule of the set form, under ``full``.
 
     SABOTAGE, 2026-12-27, each check removed alone from ``pairaudit.py`` / ``pairstore.py``
-    and this test and the next run (red = the named cases, ``DID NOT RAISE
-    InvariantViolation`` unless another line is given):
+    (``docs/evidence/tk371-self-checks-2026-12-27/sabotage.py``). ``DNR`` is ``Failed: DID
+    NOT RAISE InvariantViolation``; a quoted text is what another rule said instead, so the
+    case goes red on the message:
 
-    * probe of ``reach_out`` in ``checked_pairs``: ``in without out, a path``, ``in without out,
-      direct`` (the latter two ``name_the_extra`` -> "different numbers of pairs");
-    * ``if total != in_out``: ``out with a pair too many``; ``out without in`` then says
-      ``path count of``;
-    * ``if miscount``: ``path count``, ``lost on both sides``;
-    * ``direct > n``: ``direct over paths`` says ``path count of`` is not raised: DID NOT;
-    * the "no pair is stored" rule: ``every pair lost`` says ``I13``;
-    * ``check_orphans``: ``rows of a dead id``;
-    * ``if node is None`` in ``check_out_and_where``: ``dead id in reach_out`` says ``in
-      reach_out and not in reach_in``;
-    * ``s not in self.nodes``: ``dead id in reach_in`` and ``another store's id`` say ``is in
+    * no probe of ``reach_out``: both ``in without out`` cases, ``the two directions hold
+      different numbers of pairs``;
+    * the two counts not compared: ``out without in``, ``path count of (...) is 4, the direct
+      edges give 2``; ``out with a pair too many``, ``reach_where of ... missing chunks [4]``;
+    * miscount not raised: ``path count`` (DNR), ``lost on both sides`` (``reach_where of ...
+      extra chunks [4]``);
+    * ``direct > n``: ``direct over paths``, ``path count of (...) is 2, ... give 6``;
+    * the "no pair is stored" rule: ``every pair lost``, ``I3: concrete ... missing``;
+    * ``check_orphans``: ``rows of a dead id``, DNR;
+    * the dead target in ``check_out_and_where``: ``dead id in reach_out``, DNR;
+    * ``s not in self.nodes``: ``dead id in reach_in`` and ``another store's id``, ``is in
       reach_in and not in reach_out``;
-    * the empty ``reach_in`` / ``reach_out`` / ``reach_family`` / ``reach_where`` clause: its
-      own case (``empty reach_in row`` then says ``sets that do not fit``);
-    * ``check_families``, the four clauses and the loop over concrete nodes: ``node in no
-      family``, ``node born twice`` (says ``not its own``), ``node in another family``,
-      ``dead id in a family``, ``wildcard in a family``;
-    * ``if want != got``: ``reach_where bit missing``, ``reach_where bit extra``;
-    * the edge-row check of a marked store: ``edge row under the mark``;
-    * ``_set_table_with_rows`` answers ``None``: ``the mark taken away`` says ``I13``.
+    * each empty-row clause (``reach_in``, ``reach_out``, family, ``reach_where``): DNR;
+    * family, dead id / not its own / node not listed: DNR; wildcard and born twice: ``is in
+      the family (...), not its own``;
+    * ``reach_where`` not compared: both ``reach_where bit`` cases, DNR;
+    * the edge-row check of a marked store: ``edge row under the mark``, DNR;
+    * ``_set_table_with_rows`` answers ``None``: ``the mark taken away``, ``I3: concrete``.
     """
     plant, clause = FAULTS[fault]
     with Session(engine) as s:
@@ -478,8 +478,8 @@ def test_the_delta_verifier_and_the_extractor_refuse_too(engine, fault):
 def test_edge_rows_beside_pair_rows_on_a_rows_store(engine):
     """A rows store that holds a row of any pair table is reported.
 
-    SABOTAGE, 2026-12-27, ``_set_table_with_rows`` without one of its four tables: the case
-    of that table says ``DID NOT RAISE InvariantViolation``."""
+    SABOTAGE, 2026-12-27, ``_set_table_with_rows`` without one of its four tables, each
+    of the four: ``Failed: DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
         _world(s, paranoia='full')
         ids = Planter(s, 'rows').ids
@@ -499,6 +499,10 @@ def test_edge_rows_beside_pair_rows_on_a_rows_store(engine):
 
 
 def test_a_rows_store_without_the_pair_tables_is_audited(engine):
+    """A database that was never given ``create_all`` for them.
+
+    SABOTAGE, 2026-12-27, the table not looked for first:
+    ``sqlite3.OperationalError: no such table: zanzibar_reach_family``."""
     with Session(engine) as s:
         _world(s)
         s.commit()
@@ -558,7 +562,10 @@ def test_a_flip_the_outbox_does_not_report(engine, monkeypatch, form):
 
 def test_residue_paranoia_does_not_audit_the_store(engine, monkeypatch):
     """The cheap level never reads a set store whole, and still refuses a lost bridge of an
-    entity the transaction touched."""
+    entity the transaction touched.
+
+    SABOTAGE, 2026-12-27, ``check_invariants`` run at every level:
+    ``AssertionError: the cheap level read the whole store``."""
     def whole(*a):
         raise AssertionError('the cheap level read the whole store')
 
@@ -605,9 +612,10 @@ def test_a_build_into_a_marked_store_writes_sets(engine, bulk):
     """``build_index`` into an EMPTY store that ``start_in_set_form`` marked keeps the mark AND
     writes what the mark says, so no check denies what was granted.
 
-    SABOTAGE, 2026-12-27, ``bulk_build`` not asking the mark: ``InvariantViolation: ... store
-    'idx' is marked as keeping its pairs as sets and has rows in zanzibar_edge`` (without that
-    check too, every grant below reads ``False``)."""
+    SABOTAGE, 2026-12-27, ``bulk_build`` not asking the mark (``[True]`` alone):
+    ``InvariantViolation: store='idx' [pre-commit] store 'idx' is marked as keeping its pairs
+    as sets and has rows in zanzibar_edge``; with that check of ``iter_pairs`` off too:
+    ``pair sets: no pair is stored, though 29 nodes count direct edges``."""
     with Session(engine) as s:
         _world(s)
         set_up = pairsets.PairSets(s, 'idx')
@@ -655,7 +663,10 @@ def test_rebuild_under_full_paranoia(engine):
 def test_a_savepoint_under_full_paranoia(engine, form):
     """A rolled-back savepoint leaves nothing for the commit to refuse, a released one passes,
     and a fault planted inside a savepoint is refused at its release (SQLAlchemy fires
-    ``before_commit`` there too) and not only by the commit of the whole transaction."""
+    ``before_commit`` there too) and not only by the commit of the whole transaction.
+
+    SABOTAGE, 2026-12-27, ``before_commit`` returning inside a savepoint: ``[sets]``,
+    ``Failed: DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
         stores = _world(s, paranoia='full')
         widx, proc = stores[form].widx, stores[form].proc

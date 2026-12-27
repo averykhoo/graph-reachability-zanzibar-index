@@ -102,6 +102,7 @@ def main(repo, scratch, names):
     shutil.rmtree(tree, ignore_errors=True)
     shutil.copytree(repo, tree, ignore=shutil.ignore_patterns('.git', '__pycache__', 'lean',
                                                               '.hypothesis'))
+    subprocess.run(['git', 'init', '-q'], cwd=tree, check=True)     # the suite asks git
     env = dict(os.environ, PYTHONPATH=f'{tree}{os.pathsep}{tree}/src', PYTHONDONTWRITEBYTECODE='1')
     for name in names or BREAKS:
         file, old, new, tests = BREAKS[name]
@@ -116,8 +117,8 @@ def main(repo, scratch, names):
         said = sorted({re.sub(r'\s+', ' ', line[1:].strip())[:200] for line in out.splitlines()
                        if re.match(r'E +(\w+\.)*\w*(Error|Violation|Failed|assert|Failed:|Actual)', line)
                        or line.startswith('E         Actual')})
-        red = re.findall(r'^FAILED \S+?::(\S+)', out, re.M)
-        print(f'## {name}: ' + (out.strip().splitlines()[-1] if run.returncode else 'SURVIVED'))
+        red = re.findall(r'^FAILED \S+?::(.+?)(?: - .*)?$', out, re.M)
+        print(f'## {name}: ' + ((out + run.stderr).strip().splitlines()[-1] if run.returncode else 'SURVIVED'))
         for test in red:
             print(f'   red {test}')
         for line in said[:6]:
