@@ -207,7 +207,7 @@ def _ids_where(prefix: str, name: str, star: str | None) -> str:
 
 
 # The last is an id: PostgreSQL types a union of bare nulls as text.
-_NO_RESIDUE = 'null, null, null, null, cast(null as integer)'
+_NO_RESIDUE = 'null, null, null, cast(null as integer)'
 
 
 def forward(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
@@ -215,7 +215,9 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
             ) -> tuple[BitMap, bool, list[tuple]]:
     """In ONE statement: the ids of the concrete ``(o_type, relation)`` nodes the subject
     reaches, whether it reaches the shape's ``all`` node, and for a derived relation the
-    ``(name, stars, neg, upos, subject id)`` of the residues that can grant."""
+    ``(object id, stars, neg, upos, subject id)`` of the residues that can grant. ``upos``
+    holds userset ids alone (TK-381), so for a bare subject only a star grants: the other
+    rows are left out and ``upos`` is given as empty."""
     layout = pairsets.LAYOUT
     out, _, family, where = _tables()
     s_type, s_pred, s_name = subject
@@ -239,17 +241,19 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
         # The subject's id comes from this statement too: "it has no node", read earlier, would
         # let a star through that now excludes it by that id.
         sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
+        upos, grants = (("'[]'", "r.stars != '[]'") if s_pred == '...' else
+                        ('r.upos', "(r.stars != '[]' or r.upos != '[]')"))
         branches.append(
-            f'select 2, 0, null, null, n.name, r.stars, r.neg, r.upos, {sid} from '
+            f'select 2, n.id, null, null, r.stars, r.neg, {upos}, {sid} from '
             'zanzibar_residue as r join zanzibar_node as n on n.id = r.object_node_id where '
             'n.store_id = :store and n.type = :ot and n.predicate = :op and r.store_id = :store '
-            "and (r.stars != '[]' or r.upos != '[]')")
+            f'and {grants}')
     rows = _run(session, store_id,
                 ' union all '.join(branches + [_marker('0', 'null', 'null', _NO_RESIDUE)]),
                 **values)
     ids, everything, residues = BitMap(), False, []
     low = (1 << layout.out_bits) - 1
-    for branch, key, body, fam, name, stars, neg, upos, subject_id in rows:
+    for branch, key, body, fam, stars, neg, upos, subject_id in rows:
         if branch == 0:
             if body is None or fam is None:
                 raise InvariantViolation(f'reach_where names chunk {key}, which holds nothing')
@@ -260,8 +264,54 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
             everything = everything or bool(
                 pairsets.decode_bits(body, layout) >> (key & low) & 1)
         else:
-            residues.append((name, stars, neg, upos, subject_id))
+            residues.append((key, stars, neg, upos, subject_id))
     return ids, everything, residues
+
+
+def reached(session: Session, store_id: str, subject_id: int,
+            wildcards: Sequence[tuple[str, str, str]]
+            ) -> tuple[BitMap, list[tuple[str, str, str]]]:
+    """Everything the subject reaches that a lookup lists: the ids of the concrete nodes of
+    every family but the leaf ones, which ``reach_where`` leaves out, and which of the
+    ``(type, predicate, variant)`` wildcard nodes in ``wildcards`` it reaches. One statement
+    (TK-381); more only past ``KEYS_PER_STATEMENT`` wildcard shapes."""
+    layout = pairsets.LAYOUT
+    out, _, family, where = _tables()
+    width = layout.where_chunks
+    bits = ','.join(f'({i})' for i in range(width))
+    none = 'cast(null as text), cast(null as text), cast(null as text)'
+    concrete = (
+        f'select 0, c.chunk, (select body from {out} where subject_id = :s and chunk = c.chunk),'
+        f' (select body from {family} where store_id = :store and chunk = c.chunk'
+        f' and type = c.type and predicate = c.predicate), {none}'
+        f' from (select w.type, w.predicate, w.block * {width} + i.column1 as chunk'
+        f' from {where} as w cross join (values {bits}) as i'
+        f' where w.subject_id = :s and {_own(":s")} and (w.chunks >> i.column1) & 1 = 1) as c')
+    ids, found = BitMap(), []
+    for at in range(0, max(len(wildcards), 1), KEYS_PER_STATEMENT):
+        branches = [concrete] if not at else []
+        values: dict[str, Any] = dict(s=subject_id, out_size=1 << layout.out_bits)
+        for n, (type_, predicate, variant) in enumerate(wildcards[at:at + KEYS_PER_STATEMENT]):
+            values.update({f't{n}': type_, f'p{n}': predicate, f'w{n}': variant})
+            branches.append(
+                f'select 1, n.id, o.body, null, n.type, n.predicate, n.wildcard from '
+                f'zanzibar_node as n join {out} as o on o.subject_id = :s and '
+                f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
+                f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n} "
+                f'and {_own(":s")}')
+        rows = _run(session, store_id, ' union all '.join(
+            branches + [_marker('0', 'null', 'null', 'null, null, null')]), **values)
+        for branch, key, body, fam, type_, predicate, variant in rows:
+            if branch == 0:
+                if body is None or fam is None:
+                    raise InvariantViolation(
+                        f'reach_where names chunk {key}, which holds nothing')
+                ids.update(_ids_of(
+                    pairsets.decode_bits(body, layout) & pairsets.decode_bits(fam, layout),
+                    key << layout.out_bits))
+            elif pairsets.decode_bits(body, layout) >> (key & (1 << layout.out_bits) - 1) & 1:
+                found.append((type_, predicate, variant))
+    return ids, found
 
 
 def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name: str,
@@ -315,6 +365,17 @@ def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name:
     return members & fam, everyone, refused, granted, recorded
 
 
+def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str) -> bool:
+    """Whether ``ids`` are so much of the ``(type_, predicate)`` relation that one read of all
+    of it beats reading them id by id. The relation is counted no further than three times the
+    answer, so the cost still follows the answer."""
+    return len(ids) > DENSE_ANSWER and session.execute(text(
+        "select count(*) from (select 1 from zanzibar_node where store_id = :store and "
+        "predicate = :p and type = :t and wildcard = '' limit :n) as x"),
+        dict(store=store_id, t=type_, p=predicate, n=3 * len(ids) + 1)
+        ).scalar_one() <= 3 * len(ids)
+
+
 def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
              ) -> tuple[set[str], int]:
     """The names of the concrete ``(type_, predicate)`` nodes among ``ids``, and how many of
@@ -324,11 +385,8 @@ def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate
     values = dict(store=store_id, t=type_, p=predicate)
     shape = "store_id = :store and predicate = :p and type = :t and wildcard = ''"
     found: list[str] = []
-    # Most of a relation is read once, not name by name. The relation is counted no further
-    # than three times the answer, so the cost still follows the answer.
-    if len(ids) > DENSE_ANSWER and session.execute(text(
-            f'select count(*) from (select 1 from zanzibar_node where {shape} limit :n) as x'),
-            dict(values, n=3 * len(ids) + 1)).scalar_one() <= 3 * len(ids):
+    # Most of a relation is read once, not name by name.
+    if is_dense(session, store_id, ids, type_, predicate):
         # No server-side cursor: a session in AUTOCOMMIT has none.
         rows = session.execute(text(f'select id, name from zanzibar_node where {shape}'), values)
         found = [name for i, name in rows if i in ids]

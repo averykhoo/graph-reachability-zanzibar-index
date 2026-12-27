@@ -1565,6 +1565,15 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. The third attempt keeps nothing and is returned untested, so commits during
   all three can still mix two moments (`TK-355`), as one lookup always could before. Net: `tests/test_tk349_lookup_once.py`.
+  **`TK-381` (2026-12-27):** what can X see reads only what can grant.
+  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_rows`
+  and `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
+  `src/zanzibar/graphindex/pairreads.py::reached`) list what `_collect_reachable` lists, without
+  loading nodes or reading leaf families, when nothing keeps the ids; for a bare subject only the
+  residue rows with a star are read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._residues_that_can_grant`: `upos` holds
+  userset ids alone); `lookup_bitmap` numbers node ids through
+  `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
+  with the reads they replace and the oracle by `tests/test_tk381_see_all.py`.
 * **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
   `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through
