@@ -61,7 +61,7 @@ from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
 
-from zanzibar.graphindex import pairsets
+from zanzibar.graphindex import core, pairsets
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.core import MAX_PATH_COUNT
 from zanzibar.graphindex.models import (PAIR_TABLE_PREFIX, IndexStore, Node, ReachFamily,
@@ -575,7 +575,7 @@ def test_apply_never_reads_a_whole_side(engine, monkeypatch):
         sets.apply({(1, o): (1, 1) for o in ids[1:]} | {(s, 400): (1, 1) for s in ids[1:-1]},
                    [(i, 'doc', 'view') for i in ids])
         keys_asked, rows_back, selects = [], [], []
-        real_rows, real_family = pairsets.rows_by_key, PairSets._family_rows
+        real_rows, real_family = core.rows_by_key, PairSets._family_rows
 
         def rows(session_, columns, key, keys, *where):
             got = real_rows(session_, columns, key, keys, *where)
@@ -588,7 +588,7 @@ def test_apply_never_reads_a_whole_side(engine, monkeypatch):
             rows_back.append(len(got))
             return got
 
-        monkeypatch.setattr(pairsets, 'rows_by_key', rows)
+        monkeypatch.setattr(core, 'rows_by_key', rows)
         monkeypatch.setattr(PairSets, '_family_rows', family)
 
         def watch(conn, cursor, statement, *rest):
@@ -665,7 +665,7 @@ def _counts_lost_on_repack(monkeypatch):
 
 
 def _empty_rows_kept(monkeypatch):
-    monkeypatch.setattr(pairsets, 'delete_by_key', lambda *args: None)
+    monkeypatch.setattr(core, 'delete_by_key', lambda *args: None)
 
 
 def _off_by_one_at_a_chunk_border(monkeypatch):

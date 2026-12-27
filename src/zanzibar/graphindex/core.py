@@ -960,13 +960,7 @@ class ReachabilityIndex:
             yield m
             return
         self._lock_store()                      # before the first read
-        if self._locked_sets:
-            # A write would add edge rows that no read of this store sees.
-            raise pairform._PairSetsNotWritable(
-                f'the graph index {self.store_id!r} keeps its pairs as compressed sets, which '
-                f'cannot be written yet: nothing was changed. Build it again with '
-                f'zanzibar.store.rebuild_index to write to it')
-        with write_call(self.session, self.store_id) as m:
+        with write_call(self.session, self.store_id, sets=self._locked_sets) as m:
             yield m
 
     def _load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:

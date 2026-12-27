@@ -66,6 +66,19 @@ def direct_pairs_between(session: Session, store_id: str, ids: Sequence[int],
     return found
 
 
+def direct_pairs_of_sets(session: Session, store_id: str, ids: Sequence[int],
+                         others: Sequence[int]) -> set[tuple[int, int]] | None:
+    """``direct_pairs_between`` of a store that keeps its pairs as compressed sets; ``None``
+    for any other store. ``ids`` and ``others`` are nodes of the store, without repeats."""
+    from . import pairform                     # here: both import this module on their way
+    from .pairfacts import SetPairs
+    if session.execute(pairform.rows_guard(store_id, pairform.minus_one())).first() is None:
+        return None
+    reader = SetPairs(session, store_id)
+    return {(s, o) for some, rest in ((ids, others), (others, ids))
+            for _, s, o, d, _, _ in reader.block(some, rest) if d > 0}
+
+
 class RowPairs:
     """What one write reads and changes of a store's pairs, as rows of ``zanzibar_edge``.
 

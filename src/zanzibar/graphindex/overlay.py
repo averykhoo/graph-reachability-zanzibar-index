@@ -10,7 +10,8 @@ in a few statements, one for each kind of row and change, whatever the number of
   stores on one session, never see each other's rows.
 * It asks for BLOCKS, people x objects, never for one pair after another. The caller names the
   ids it is going to need, all together, and what was read once is not read again.
-* Stored pairs are read and written only through ``pairstore.RowPairs``. It answers with what
+* Stored pairs are read and written only through ``pairstore.RowPairs``, or through
+  ``pairwrites.SetWrites`` on a store that keeps them as compressed sets. Both answer with what
   the database holds, so a read here corrects its answer by the changes that wait, or sends
   them first.
 * A pair, a node or a residue that was not read yet is read when it is asked for, except inside
@@ -41,7 +42,7 @@ from sqlmodel import Session
 
 from zanzibar._interrupt import poison
 
-from . import core, pairstore
+from . import core, pairform, pairstore, pairwrites
 from .invariants import InvariantViolation, note_edge_flips, note_node_writes
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
 from .outbox import outbox_rows, outbox_watermark
@@ -158,16 +159,17 @@ def _before_commit(session: Session) -> None:
 
 
 @contextmanager
-def write_call(session: Session, store_id: str) -> Iterator[Overlay]:
+def write_call(session: Session, store_id: str, *, sets: bool) -> Iterator[Overlay]:
     """The overlay of one write call, sent when the ``with`` block ends. The
-    caller holds the store lock, and has asked ``opened`` first."""
+    caller holds the store lock, has asked ``opened`` first, and says as ``sets`` what the
+    locked store row said: whether its pairs are compressed sets."""
     if session.new or session.dirty or session.deleted:
         session.flush()                          # what is read below must see these rows
     if _LISTENS not in session.info:
         event.listen(session, 'do_orm_execute', _before_statement)
         event.listen(session, 'before_commit', _before_commit, insert=True)
         session.info[_LISTENS] = True
-    m = Overlay(session, store_id)
+    m = Overlay(session, store_id, sets=sets)
     overlays = session.info.setdefault(_OVERLAYS, {})
     overlays[store_id] = m
     try:
@@ -193,12 +195,16 @@ def write_call(session: Session, store_id: str) -> Iterator[Overlay]:
 class Overlay:
     """See the module docstring."""
 
-    def __init__(self, session: Session, store_id: str):
+    def __init__(self, session: Session, store_id: str, *, sets: bool = False):
         self.session, self.store_id = session, store_id
+        self.sets = sets                                  # pairs are compressed sets
+        self.form_epoch = session.info.get(pairform.FORM_EPOCH, 0)
         self.txn = session.get_transaction()
         self.bound = PAIRS_IN_MEMORY
         # -- closure pairs --
-        self.pairs = pairstore.RowPairs(session, store_id)   # the only way to stored pairs
+        self.pairs: pairstore.RowPairs | pairwrites.SetWrites = (   # the only way to them
+            pairwrites.SetWrites(session, store_id) if sets
+            else pairstore.RowPairs(session, store_id))
         self.by_s: dict[int, dict[int, Pair]] = {}
         self.by_o: dict[int, dict[int, Pair]] = {}
         self.full_s: set[int] = set()                    # every row from this subject is here
@@ -230,6 +236,7 @@ class Overlay:
         self.recorder: dict[int, tuple[int | None, int | None]] = {}
         self.names_dead: dict[int, bool] = {}            # object -> its residue names a dead node
         self.out_direct: dict[int, int] = {}
+        self.in_direct: dict[int, int] = {}               # sets: direct pairs that end here
         self.sizes_o: dict[int, int] = {}
         self.sizes_s: dict[int, int] = {}
         self.reached: dict[tuple[int, str, str], dict[int, str]] = {}
@@ -329,7 +336,15 @@ class Overlay:
         miss = set(subjects) - self.full_s
         if miss:
             self._reading('what a node reaches', miss)
-            rows = self.pairs.out_of(miss, limit=None if at_most is None else at_most + 1)
+            limit = None if at_most is None else at_most + 1
+            if self.sets and at_most is not None:
+                # On sets a bounded read pays for the counts of every pair it then drops, so
+                # the sizes are asked first.
+                self.read_sizes((), miss)
+                if sum(self.sizes_s[s] for s in miss) > at_most:
+                    return False
+                limit = None
+            rows = self.pairs.out_of(miss, limit=limit)
             if at_most is not None and len(rows) > at_most:
                 return False
             self._add(rows)
@@ -518,8 +533,9 @@ class Overlay:
         return self.sizes_s[s] + sum((p.n > 0) - (p.n0 > 0) for p in rows)
 
     def held_directly(self, node: Node) -> bool:
-        """Whether a direct edge ends on ``node``: the edges it counts, less those that start
-        there. The database sums; what the node leads to is not read."""
+        """Whether a direct edge ends on ``node``. What the node leads to is not read. On rows:
+        the edges it counts, less those that start there, which the database sums. On sets:
+        whether more direct pairs end on it than are here, all of them taken away."""
         i = core.persisted_id(node)
         if any(p.d > 0 for p in self.by_o.get(i, {}).values()):
             return True
@@ -528,6 +544,16 @@ class Overlay:
         mine = self.by_s.get(i, {}).values()
         if i in self.full_s:
             return node.reference_count > sum(p.d for p in mine)
+        if isinstance(self.pairs, pairwrites.SetWrites):
+            # Not the sum below: a node here can be a user with millions of pairs.
+            if i not in self.in_direct:
+                ids = ({i, *self.alike} - self.in_direct.keys() - self.full_o
+                       - self.direct_o)
+                self.in_direct.update(dict.fromkeys(ids, 0))
+                self.in_direct.update(self.pairs.direct_counts_into(ids))
+            # Every pair of ``by_o[i]`` has no direct edge left here, and one with ``d0`` is
+            # among the stored ones counted.
+            return self.in_direct[i] > sum(p.d0 > 0 for p in self.by_o.get(i, {}).values())
         if i not in self.out_direct:
             ids = {i, *self.alike} - self.out_direct.keys() - self.full_s
             self.out_direct.update(dict.fromkeys(ids, 0))
@@ -721,9 +747,15 @@ class Overlay:
         if miss:
             self._reading('a node', miss)
             size = core.IDS_PER_STATEMENT // 4               # four parameters a key
-            if len(miss) <= size:
-                found = self._select_nodes(tuple_(
-                    _node.c.predicate, _node.c.type, _node.c.name, _node.c.wildcard).in_(miss))
+            step = max(size, 1)
+            if self.sets or len(miss) <= size:
+                # A set store asks by whole keys only: with statistics SQLite finds the
+                # product of predicates and names, below, by a prefix of the unique index.
+                found = []
+                for at in range(0, len(miss), step):
+                    found += self._select_nodes(tuple_(
+                        _node.c.predicate, _node.c.type, _node.c.name,
+                        _node.c.wildcard).in_(miss[at:at + step]))
             else:                                            # predicates x names of each type
                 found = []
                 blocks: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
@@ -749,9 +781,18 @@ class Overlay:
         miss = {i for i in ids if i not in self.names}
         if miss:
             self._reading('the name of a node', miss)
-            for i, *key in self._by_id(
-                    (_node.c.id, _node.c.predicate, _node.c.type, _node.c.name,
-                     _node.c.wildcard), _node.c.id, miss):
+            columns = (_node.c.id, _node.c.predicate, _node.c.type, _node.c.name,
+                       _node.c.wildcard)
+            if self.sets:
+                # By id alone, the store checked here: given hundreds of ids and the store,
+                # SQLite walks every node of the store in the unique index (21 million at
+                # full size, 4 s for one new issue).
+                found: list = [r[:5] for r in core.rows_by_id(
+                    self.session, (*columns, _node.c.store_id), _node.c.id, sorted(miss))
+                    if r[5] == self.store_id]
+            else:
+                found = self._by_id(columns, _node.c.id, miss)
+            for i, *key in found:
                 self.names[i] = cast(NodeKey, tuple(key))
             for i in miss:
                 self.names.setdefault(i, None)
@@ -809,6 +850,9 @@ class Overlay:
         if not self.dead_keys.isdisjoint(keys):
             self.send()                       # the row of the same key must go first
         self._changing()
+        # On sets a node is two writes, its row and its place in its family: a raise between
+        # them must not be committed, so it counts as a torn change.
+        was = self._tearing() if self.sets else None
         self._name_entities(dict.fromkeys((t, n) for _p, t, n, w in keys if w == ''))
         # Not a flush: one that is interrupted leaves its cursor open for as long as the
         # transaction is remembered (``Mark``), and on SQLite the database locked with it.
@@ -821,7 +865,8 @@ class Overlay:
                 [{'store_id': self.store_id, 'predicate': p, 'type': t, 'name': n,
                   'wildcard': w, 'implicit': implicit} for p, t, n, w in keys]).scalars())
         note_node_writes(self.session, self.store_id, made, made=True)
-        self.pairs.nodes_born(made)
+        with self.ours():
+            self.pairs.nodes_born(made)
         for node in made:
             i = core.persisted_id(node)
             self._keep(node)
@@ -830,6 +875,8 @@ class Overlay:
             self.made.add(i)
             self.records[i] = Record()
             self._entity_changed(node, True)
+        if was is not None:
+            self._done(was)
         return made
 
     def _entity_changed(self, node: Node, alive: bool) -> None:
@@ -1082,6 +1129,9 @@ class Overlay:
             return
         if self.torn:
             raise InvariantViolation('a change that was cut off half way cannot be sent')
+        if self.session.info.get(pairform.FORM_EPOCH, 0) != self.form_epoch:
+            raise InvariantViolation(     # ``self.pairs`` writes the form the call began in
+                f'the pair form of store {self.store_id!r} changed under an open write call')
         self.sends += 1
         self.torn = True                                 # until all of it is there
         with self.ours():
@@ -1097,6 +1147,7 @@ class Overlay:
         self.recorder.clear()
         self.names_dead.clear()
         self.out_direct.clear()
+        self.in_direct.clear()
         self.sizes_o.clear()
         self.sizes_s.clear()
         self.reached.clear()
@@ -1228,6 +1279,7 @@ class Overlay:
         self.recorder.clear()                            # ``send`` with nothing to send kept them
         self.names_dead.clear()
         self.out_direct.clear()
+        self.in_direct.clear()
         self.made.clear()
         self.held = 0
         self.epoch += 1

@@ -4,7 +4,7 @@ A store whose pairs are compressed sets (``pairsets.py``) carries ``SETS_FORM`` 
 description of its ``zanzibar_store`` row; any other store keeps a row for each pair. A reader
 only GUESSES the form: every statement on pairs looks at that row in the same statement and
 raises ``_OtherForm`` when the guess is wrong, so no answer is read from the other form's empty
-tables. A write to a store in the set form is refused.
+tables. A write goes by the mark it read with the store lock (``pairwrites.py``).
 """
 # TK-369 (row G5 of docs/tk334-breakdown-2026-12-26.md); why the mark is where it is:
 # docs/tk369-pair-reads-2026-12-26.md. All of this goes when the set form is the only one
@@ -16,10 +16,8 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, literal_column, select, update
 from sqlmodel import Session
 
-from zanzibar.schema import ZanzibarError
-
 from .invariants import InvariantViolation
-from .models import IndexStore
+from .models import IndexStore, Node
 
 #: ``IndexStore.description`` of a store whose pairs are in the set form.
 SETS_FORM = 'zanzibar:pairs=sets'
@@ -30,12 +28,6 @@ _STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
 
 class _OtherForm(Exception):
     """The store is not in the form the statement was made for."""
-
-
-class _PairSetsNotWritable(ZanzibarError, RuntimeError):
-    """A write was refused because the graph index of the store keeps its pairs as compressed
-    sets, which this version can read but not yet change. Nothing was changed. Build the index
-    again with ``zanzibar.store.rebuild_index`` to write to it."""
 
 
 def marked(store_id: Any) -> tuple:
@@ -61,3 +53,15 @@ def set_form(session: Session, store_id: str, *, sets: bool) -> None:
     if cast(CursorResult, session.execute(query)).rowcount != 1:
         raise InvariantViolation(f'store {store_id!r} has no row to record the pair form on')
     session.info[FORM_EPOCH] = session.info.get(FORM_EPOCH, 0) + 1
+
+
+def start_in_set_form(session: Session, store_id: str) -> None:
+    """Mark a store that holds no node as keeping its pairs as compressed sets, in the
+    caller's transaction. For the tests and the benchmarks; no public call does it."""
+    set_form(session, store_id, sets=True)        # first: it takes the row's write lock
+    nodes = select(Node.__table__.c.id).where(      # type: ignore[attr-defined]
+        Node.__table__.c.store_id == store_id).limit(1)   # type: ignore[attr-defined]
+    if session.execute(nodes).first() is not None:
+        set_form(session, store_id, sets=False)
+        raise InvariantViolation(
+            f'store {store_id!r} has nodes: only an empty index can start in the set form')

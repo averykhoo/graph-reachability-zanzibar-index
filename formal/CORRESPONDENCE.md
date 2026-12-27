@@ -1573,9 +1573,16 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `::forward` and `::reverse`, chosen by `src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs`.
   The model has one closure and no storage form, so no Lean definition changes (REASONED: each read
   returns the same set of pairs; compared, not proved, by `tests/test_tk369_pair_reads.py` against
-  the edge rows, the oracle and the set engine). No write to such a store is modeled or possible:
-  `src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call` refuses it, on the mark
-  `src/zanzibar/graphindex/pairform.py::set_form` puts on the store's row.
+  the edge rows, the oracle and the set engine). The mark is put on the store's row by
+  `src/zanzibar/graphindex/pairform.py::set_form`.
+* **Writes to the second form (`TK-370`, 2026-12-27).** On a marked store the `Overlay` sends the
+  net change of each pair through `src/zanzibar/graphindex/pairwrites.py::SetWrites` to
+  `src/zanzibar/graphindex/pairsets.py::PairSets.apply`, not through `RowPairs`
+  (`src/zanzibar/graphindex/overlay.py::write_call`). The counts, the cycle test, the residues,
+  the cascade and the outbox's set of rows are the same code and the same model (REASONED);
+  only the order of outbox rows within one write differs. The four-table representation has no
+  Lean definition: `tests/test_tk370_pair_writes.py` compares it with the edge rows, a fresh bulk
+  build and the oracle, not proved.
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,
