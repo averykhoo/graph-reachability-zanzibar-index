@@ -53,4 +53,12 @@ if __name__ == '__main__':
             got = g.widx.check(*q)
             bad += got != want
             print(name, op, raw, 'oracle', want, 'prototype', got)
+    # stored state must go with the data: add everything, remove everything, nothing is left
+    g = C.Graph(LOST)
+    ops = [('...', 'group', '1', 'parent', 'doc', '1'), ('member', 'group', '1', 'q', 'group', '1')]
+    for raw in ops:
+        assert g.apply(raw, 'add')
+    for raw in reversed(ops):
+        assert g.apply(raw, 'remove')
+    print('residues left after removing everything', len(g.residues()))
     print('wrong answers', bad)

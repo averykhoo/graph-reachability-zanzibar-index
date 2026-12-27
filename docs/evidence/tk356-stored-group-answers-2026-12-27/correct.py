@@ -28,6 +28,8 @@ except ImportError:
 
 
 class Graph:
+    kind, processor = P.ProtoWildcard, P.ProtoProcessor
+
     def __init__(self, text):
         self.ruleset = parse_openfga_schema(text)
         engine = create_engine('sqlite:///:memory:')
@@ -36,10 +38,10 @@ class Graph:
         self.session.add(IndexStore(id='g'))
         self.session.commit()
         idx = ReachabilityIndex(self.session, store_id='g')
-        self.widx = P.ProtoWildcard(idx, self.ruleset.schema_info).configure(
+        self.widx = self.kind(idx, self.ruleset.schema_info).configure(
             Analysis(parse_schema_ast(text)))
         compiled = self.ruleset.compiled
-        self.proc = P.ProtoProcessor(self.widx, compiled) if compiled and compiled.plans else None
+        self.proc = self.processor(self.widx, compiled) if compiled and compiled.plans else None
 
     def apply(self, raw, op):
         try:
@@ -166,6 +168,9 @@ def sabotage(mode):
         P.ProtoWildcard.configure.__globals__['Analysis'].cross_shapes = lambda self: set()
     elif mode == 'no-bump':         # do not tell readers of a lost own-object answer
         P.ProtoProcessor._record_answers = P.DeltaProcessor._record_answers
+    elif mode == 'step1':           # not a sabotage: build step 1 alone (reads only)
+        from zanzibar.graphindex.processor import DeltaProcessor
+        Graph.kind, Graph.processor = P.Step1Wildcard, DeltaProcessor
     elif mode == 'store-own':       # store the own object's keys too
         real = P._ProtoContext.__init__
 

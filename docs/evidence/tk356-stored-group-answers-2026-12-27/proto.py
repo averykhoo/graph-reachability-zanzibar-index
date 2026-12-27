@@ -97,11 +97,64 @@ class ProtoWildcard(WildcardIndex):
         return self._self_read_proc
 
 
+class Step1Wildcard(ProtoWildcard):
+    """Build step 1 alone: reads only, stored state and the product processor unchanged. The
+    keys the self rule can move for a CROSS shape are still evaluated live."""
+
+    def _live(self, s_pred, s_type, relation, o_type):
+        return (s_type, s_pred) in self.cross and (o_type, relation) in self.moved[s_type, s_pred]
+
+    def _check_derived(self, s_pred, s_type, s_name, relation, o_type, o_name, reflexive=True):
+        if (reflexive and s_pred != '...' and s_name != '*' and o_name != '*'
+                and self._live(s_pred, s_type, relation, o_type)
+                and not ((o_type, o_name) == (s_type, s_name) and relation == s_pred)):
+            return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)
+        return super()._check_derived(s_pred, s_type, s_name, relation, o_type, o_name,
+                                      reflexive=reflexive)
+
+    def _self_lookup(self, s_pred, s_type, s_name, result):
+        super()._self_lookup(s_pred, s_type, s_name, result)
+        keys = set()
+        for t, rel in sorted(self.schema_info.derived_families):
+            if self._live(s_pred, s_type, rel, t):
+                for name in self._entity_names(t):
+                    nid = self.idx.resolve_node_ids([(rel, t, name, '')]).get((rel, t, name, ''))
+                    if self.check(s_pred, s_type, s_name, rel, t, name):
+                        keys.add((t, name, rel))
+                    elif nid is not None:
+                        result.node_ids.discard(nid)
+        self._add_keys(result, keys)
+
+    def _self_reverse_derived(self, relation, o_type, o_name, result):
+        super()._self_reverse_derived(relation, o_type, o_name, result)
+        markers_any = {(t, p) for (t, p, v) in result.markers if v == 'any'}
+        for t, p in sorted(self.cross):
+            if not self._live(p, t, relation, o_type):
+                continue
+            for n in self._entity_names(t):
+                member = self.check(p, t, n, relation, o_type, o_name)
+                nid = self.idx.resolve_node_ids([(p, t, n, '')]).get((p, t, n, ''))
+                covered = (t, p) in markers_any
+                for ids, keys, want in ((result.node_ids, result.implicit_keys, member and not covered),
+                                        (result.excluded_node_ids, result.implicit_excluded_keys,
+                                         covered and not member)):
+                    if nid is None:
+                        keys.add((t, n, p)) if want else keys.discard((t, n, p))
+                    else:
+                        ids.add(nid) if want else ids.discard(nid)
+
+    def _read_processor(self):
+        if self._self_read_proc is None:
+            DeltaProcessor(self, self.schema_info.compiled)
+        return self._self_read_proc
+
+
 class _ProtoContext(_SetContext):
     def __init__(self, proc, key, names):
         super().__init__(proc, key, names)
         widx = proc.widx
-        cross = getattr(widx, 'cross', ())
+        # inert for the product processor (build step 1 runs it unchanged)
+        cross = getattr(widx, 'cross', ()) if isinstance(proc, ProtoProcessor) else ()
         self.cross_answers = {}
         self.own_usersets = set()
         if not cross:

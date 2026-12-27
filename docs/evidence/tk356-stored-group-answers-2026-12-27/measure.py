@@ -4,6 +4,7 @@
     python measure.py fill DB            # the extra build step (cross shapes only)
     python measure.py reads DB [loop]    # loop: also run today's group lookup, whole
     python measure.py writes DB
+STEP1=1 in the environment: build step 1 alone (reads only) instead of the full prototype.
 
 PYTHONPATH: the worktree, its src, and this directory."""
 import json
@@ -92,8 +93,10 @@ class Site:
         self.compiled = self.ruleset.compiled
         self.proc = DeltaProcessor(self.widx, self.compiled)
         info = self.ruleset.schema_info
-        self.proto = P.ProtoWildcard(self.widx.idx, info).configure(self.analysis)
-        self.pproc = P.ProtoProcessor(self.proto, self.compiled)
+        step1 = os.environ.get('STEP1') == '1'
+        kind = P.Step1Wildcard if step1 else P.ProtoWildcard
+        self.proto = kind(self.widx.idx, info).configure(self.analysis)
+        self.pproc = (DeltaProcessor if step1 else P.ProtoProcessor)(self.proto, self.compiled)
 
     def names(self, type_):
         return sorted({n for n in self.session.exec(select(Node.name).where(Node.store_id == STORE)
