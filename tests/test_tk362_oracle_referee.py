@@ -21,6 +21,16 @@ The record that lost evidence, the engine that refuses, the digest and the near 
 * an earlier run of a cell keeps its gaps: ``assert 2 == 0``;
 * answers stripped from a record, or a sample without ``k``, are no gap: ``assert (0, []) == (2, [])``, each.
 The checker's 21 faults and 18 more (39 in all) were run on the whole module; each turns a test of it red.
+
+The closing count, the last run, the cut by time and the run's own verdict (2026-12-27, the second check). On the whole
+module, each ``1 failed, 64 passed`` unless a number is given:
+* ``assertion_failed`` lines unread: 3 failed; done with rc 1 unread; a failed check not in the exit: 4 failed; counted in
+  the last run only; counted only when the run is refereed: 4 failed;
+* a stop that is no time limit is no gap; an exit nothing explains is no gap: 2 failed; exit 3 with no stop, or another
+  exit, passes; a time stop is not said; a refusal counts as cut; the file order, or the run number, ignored.
+On the tests of lost evidence, later runs, time limits and kinds, each rc 1: the run number ignored for the file's; the
+options not in the cell; the count not compared; a missing count accepted; any stop read as a time limit; any note read
+as a time cut; a time cut exits 0; ``listed`` not asked for.
 """
 from __future__ import annotations
 
@@ -329,8 +339,20 @@ LOSSES = {
     'a group check stripped of an answer': lambda recs: edited(recs, is_op('check, group'), lambda r: dict(r, answers=dict(list(r['answers'].items())[1:]))),
     'a sample that does not say its size': lambda recs: edited(recs, lambda r: r['phase'] == 'sampled', lambda r: {k: v for k, v in r.items() if k != 'k'}),
     'the run did not end': lambda recs: [r for r in recs if r['phase'] != 'done'],
-    'a second run on another world': lambda recs: [*recs, *(dict(r, run='2', **({'tuples': 1} if r['phase'] == 'seed' else {})) for r in recs)],
+    'a second run on another world': lambda recs: [*recs, *(dict(r, run=str(int(r['run']) + 1), **({'tuples': 1} if r['phase'] == 'seed' else {})) for r in recs)],
+    'one class of group checks': lambda recs: [r for r in recs if not is_op('check, group, heavy')(r)],
+    'the last lines of every write': lambda recs: [r for r in recs if not (r['phase'] == 'op' and r['op'].startswith(('insert: ', 'delete: ')))],
+    'one lookup with its samples': lambda recs: without_a_lookup(recs),
+    'the count of a stage': lambda recs: [r for r in recs if not (r['phase'] == 'wrote' and r['stage'] == 'writes')],
+    'a sample that does not say how many are listed': lambda recs: edited(recs, lambda r: r['phase'] == 'sampled', lambda r: {k: v for k, v in r.items() if k != 'listed'}),
 }
+
+
+def without_a_lookup(recs: list) -> list:
+    gone = [r for r in recs if is_op('what can X see')(r) and 'heavy' in r['op'] and 'group' not in r['op']]
+    people = {x for r in gone for x in r['answers']}
+    assert gone and people
+    return [r for r in recs if r not in gone and not (r['phase'] == 'sampled' and r['op'] == 'what can X see' and r['ask'][2] in people)]
 
 
 @pytest.mark.parametrize('loss', LOSSES)
@@ -439,7 +461,11 @@ def test_a_run_that_a_later_one_replaces_leaves_no_gap_but_its_wrong_answers_cou
     cut = [dict(r, run='1') for r in records if r['phase'] not in ('sampled', 'done')]
     good = [dict(r, run='2') for r in records]
     assert refereed([*cut, *good], tmp_path)[0] == 0
-    assert refereed([*good, *cut], tmp_path)[0] == 2
+    assert refereed([*good, *cut], tmp_path)[0] == 2            # the report publishes the last in the file
+    late = [dict(r, run='3') for r in cut]
+    assert refereed([*good, *late], tmp_path)[0] == refereed([*late, *good], tmp_path)[0] == 2
+    more = [dict(r, options={**r['options'], 'checks': 5000}) if r['phase'] == 'start' else r for r in cut]
+    assert refereed([*more, *good], tmp_path)[0] == 2           # it asked more than the run after it
     wrong = edited(cut, is_op('check, refused'), lambda r: dict(r, answers={**r['answers'], next(iter(r['answers'])): True}))
     assert refereed([*wrong, *good], tmp_path)[0] == 1
     other = [dict(r, engine='set') for r in cut]                # another cell is not replaced
@@ -448,8 +474,76 @@ def test_a_run_that_a_later_one_replaces_leaves_no_gap_but_its_wrong_answers_cou
 
 def refusing(recs: list, start: str) -> list:
     """The record of an engine that refuses every question of the ops that begin with ``start``."""
-    return edited([r for r in recs if not (r['phase'] == 'sampled' and r['op'].startswith(start))], is_op(start),
+    return edited(unsampled(recs, start), is_op(start),
                   lambda r: dict(r, answers={}, distinct=0, refusals=dict.fromkeys(r['answers'], 'No: by design')))
+
+
+def unsampled(recs: list, start: str) -> list:
+    """The record of a cell that took no samples of the lookups that begin with ``start``, its count included."""
+    kept = [r for r in recs if not (r['phase'] == 'sampled' and r['op'].startswith(start))]
+    return edited(kept, lambda r: r['phase'] == 'wrote' and r['stage'] == 'reads',
+                  lambda r: dict(r, sampled=sum(x['phase'] == 'sampled' for x in kept)))
+
+
+def test_what_a_time_limit_cut_is_said_and_is_not_lost_evidence(records, tmp_path, capsys):
+    """Exit 3 and a line of its own, not a ``GAP``: the owner takes the numbers that come out. The same record with no
+    reason, or with an error for one, is a gap."""
+    def cut(why):
+        return edited(unsampled(records, 'what can X see, group'), is_op('what can X see, group'),
+                      lambda r: dict(r, answers={}, distinct=0, count=0, stopped=why))
+    capsys.readouterr()
+    rc, last, _ = refereed(cut('after 0 of 1: one call was cut at 60 s'), tmp_path)
+    out = capsys.readouterr().out
+    assert (rc, last['gaps']) == (3, []) and 'GAP' not in out
+    assert 'not refereed, cut by time: every question of the kind "what can X see, group"' in out
+    assert refereed(cut('after 0 of 1: no call was made'), tmp_path)[0] == 2
+    noted = {**{k: v for k, v in records[0].items() if k in ref.CELL or k == 'run'}, 'phase': 'stopped', 'stage': 'writes'}
+    left = [r for r in records if not is_op('insert: ')(r) and not is_op('delete: ')(r) and not (r['phase'] == 'wrote' and r['stage'] == 'writes')]
+    assert refereed([*left, dict(noted, why='time (limit 900 s)')], tmp_path)[0] == 3
+    capsys.readouterr()
+    assert refereed([*left, dict(noted, why='an error: x')], tmp_path)[0] == 2
+    assert 'not refereed, cut by time' not in capsys.readouterr().out     # an error is never called a time cut
+    assert refereed(left, tmp_path)[0] == 2
+
+
+def noted(recs: list, phase: str, **kw) -> dict:
+    """A line of the run of ``recs``."""
+    return {**{k: v for k, v in recs[0].items() if k in ref.CELL or k == 'run'}, 'phase': phase, **kw}
+
+
+def ended_with(recs: list, rc: int) -> list:
+    return edited(recs, lambda r: r['phase'] == 'done', lambda r: dict(r, rc=rc))
+
+
+RUN_VERDICTS = {
+    'a failed assertion': (1, lambda recs: [*recs, noted(recs, 'assertion_failed', where='answers differ after a write')]),
+    'exit 1 and no line that says why': (1, lambda recs: ended_with(recs, 1)),
+    'a failed assertion, and a world that cannot be refereed': (1, lambda recs: [*edited(
+        recs, lambda r: r['phase'] == 'seed', lambda r: dict(r, tuples=1)), noted(recs, 'assertion_failed', where='x')]),
+    'a failed assertion in a run that a later one replaces': (1, lambda recs: [
+        *(dict(r, run='1') for r in [*recs, noted(recs, 'assertion_failed', where='x')]), *(dict(r, run='2') for r in recs)]),
+    'exit 3 and no stop': (2, lambda recs: ended_with(recs, 3)),
+    'another exit': (2, lambda recs: ended_with(recs, 4)),
+    'the memory stage out of memory': (2, lambda recs: ended_with(
+        [*recs, noted(recs, 'stopped', stage='memory', why='memory of the process (limit 4000 MB)')], 3)),
+    'the memory stage out of time': (3, lambda recs: ended_with([*recs, noted(recs, 'stopped', stage='memory', why='time (limit 9 s)')], 3)),
+}
+
+
+@pytest.mark.parametrize('case', RUN_VERDICTS)
+def test_the_runs_own_verdict_counts(records, tmp_path, capsys, case):
+    """Every answer of these records is right: before this, each of them exited 0."""
+    want, change = RUN_VERDICTS[case]
+    capsys.readouterr()
+    assert refereed(change(records), tmp_path)[0] == want
+    out = capsys.readouterr().out
+    assert ('FAILED CHECK OF THE RUN' in out) == (want == 1)
+
+
+def test_a_kind_that_is_refused_in_a_stage_that_ran_out_of_time_is_a_gap_and_not_cut(records, tmp_path):
+    left = [r for r in refusing(records, 'what can X see, group') if not (r['phase'] == 'wrote' and r['stage'] == 'reads')]
+    rc, last, _ = refereed([*left, noted(records, 'stopped', stage='reads', why='time (limit 9 s)')], tmp_path)
+    assert rc == 2 and any('what can X see, group' in x for x in last['gaps'])
 
 
 def test_an_engine_that_refuses_a_whole_kind_is_a_gap_unless_the_table_names_it(records, tmp_path, monkeypatch, capsys):

@@ -838,6 +838,9 @@ class Stage:
     def emit(self, phase: str, **kw) -> None:
         if phase == 'mem' and self.spec.get('only_job') is not None:
             kw.update(alone=True, forked=os.getpid() != self.pid)
+        if phase in ('op', 'so_far', 'sampled'):
+            wrote = self.__dict__.setdefault('wrote', {})
+            wrote[phase] = wrote.get(phase, 0) + 1
         emit(self.spec, phase, **kw)
 
     def at(self, what: str) -> None:
@@ -3255,6 +3258,8 @@ def main() -> int:
     try:
         s = Stage(json.loads(Path(path).read_text()))
         getattr(s, stage)()
+        if stage in ('reads', 'writes'):            # how many records ``oracle_referee`` has to find (TK-362)
+            s.emit('wrote', stage=stage, **getattr(s, 'wrote', {}))
         return 1 if s.wrong else 3 if s.stopped else 0
     except Exception:
         with contextlib.suppress(OSError):      # a full disk: an exception here would end as exit 1, "ran to its end"
