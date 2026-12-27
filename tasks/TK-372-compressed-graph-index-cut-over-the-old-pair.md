@@ -5,7 +5,7 @@ title: 'Compressed graph index: cut over, the old pair table goes'
 brief: Row G9 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
 state: open
-deps: [TK-369, TK-370, TK-371]
+deps: [TK-369, TK-370, TK-371, TK-382]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
