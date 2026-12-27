@@ -11,7 +11,9 @@ here, and nothing else:
 
 The writes, the checks, the lookups, their answers, the stages and the ``Meter`` stay the tool's own. A stage is a process
 of its own, where no monkeypatch reaches, and the reader is another one: ``Processes`` starts this file in the place of
-both. It has two forms: ``python -m tests.server_elsewhere <stage> <spec>`` and ``python -I tests/server_elsewhere.py <pid>``.
+both. A test that runs the tool's runner as a process starts it here too (``runner_module``), and each cell of that runner.
+The forms: ``python -m tests.server_elsewhere <stage> <spec>``, ``... runner <options>``, ``... --mode full <options>`` (a
+cell) and ``python -I tests/server_elsewhere.py <pid>`` (the reader).
 
 Whether the server is here is found out WITHOUT the tool. If the tool's own refusal decided, a reader that broke would
 bring in its own stand-in, and every test would go on passing on a machine where the server can be read.
@@ -70,9 +72,11 @@ class StandInCluster:
 
 
 class Processes:
-    """In the place of ``full_scale.subprocess``: the reader is ours, and so is what a stage is started with."""
-    PIPE, DEVNULL = subprocess.PIPE, subprocess.DEVNULL
-    INSTEAD = {READER: __file__, 'benchmarks.full_scale': 'tests.server_elsewhere'}
+    """In the place of ``subprocess`` in the tool and in its runner: the reader is ours, and so is what a cell or a stage
+    is started with. Every other name the two take from ``subprocess`` is here as it is (a test holds that)."""
+    PIPE, DEVNULL, TimeoutExpired = subprocess.PIPE, subprocess.DEVNULL, subprocess.TimeoutExpired
+    run = staticmethod(subprocess.run)          # ``git``, of the facts of the host: no process of the tool's
+    INSTEAD = {READER: __file__, 'benchmarks.full_scale': 'tests.server_elsewhere', 'benchmarks.atlassian_scale_bench': 'tests.server_elsewhere'}
 
     @classmethod
     def Popen(cls, command: list, **kw) -> subprocess.Popen:
@@ -96,11 +100,26 @@ def stand_in(monkeypatch, fs, dsn: str, directory: Path) -> None:
         monkeypatch.setattr(fs, 'server_disks', lambda target: [directory])
 
 
+def runner_module(dsn: str | None) -> list:
+    """What ``python -m`` is given to run the tool's runner: the runner itself where the server can be read."""
+    return ['benchmarks.full_scale_run'] if not dsn or all(what_is_here(dsn)) else ['tests.server_elsewhere', 'runner']
+
+
 def main() -> int:
     if len(sys.argv) == 2:
         server_cpu.Cluster = StandInCluster
         return server_cpu.main()
+    if sys.argv[1] == 'runner':
+        from benchmarks import full_scale_run
+        full_scale_run.subprocess = Processes
+        return full_scale_run.main(sys.argv[2:])
     from benchmarks import full_scale
+    if sys.argv[1].startswith('--'):            # a cell, as the runner starts one
+        from benchmarks import atlassian_scale_bench
+        a = atlassian_scale_bench.arg_parser().parse_args(sys.argv[1:])
+        if a.db == 'pg':
+            stand_in(types.SimpleNamespace(setattr=setattr), full_scale, a.dsn, Path(a.dbdir))
+        return atlassian_scale_bench.main()
     full_scale.subprocess = Processes
     return full_scale.main()
 
