@@ -219,3 +219,168 @@ FAILED tests/test_tk363_full_scale_run.py::test_a_database_that_is_being_made_is
 E           AssertionError: assert not [('active',)]
 FAILED tests/test_tk363_full_scale_run.py::test_a_killed_stage_leaves_no_statement_in_the_server
 1 failed in 7.44s
+
+# after the independent check: the new pins
+=== group_as_person: RED rc=1
+E       AssertionError: ([('g1', 'project', ('...', 'user'), 'role_developers'), ('g1', 'project', ('...', 'user'), 'role_developers'), ('g1', 'ticket', ('...', 'user'), 'can_view'), ('g1', 'ticket', ('...', 'user'), 'can_view')], set())
+E       assert ([('g1', 'proj..., 'can_view')] == [('g1', 'proj..., 'can_view')]
+E         
+E         At index 0 diff: ('g1', 'project', ('...', 'user'), 'role_developers') != ('g1', 'project', ('member', 'group'), 'role_developers')
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check
+1 failed in 2.69s
+=== group_referee_off: RED rc=1
+E       assert set() == {'check and "...oup disagree'}
+E         
+E         Extra items in the right set:
+E         'check and "what can X see" of a group disagree'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check
+1 failed in 2.68s
+=== can_view_not_held: RED rc=1
+E       AssertionError: assert set() == {'a group see...always empty'}
+E         
+E         Extra items in the right set:
+E         'a group sees something through can_view, which the report calls always empty'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check
+1 failed in 2.82s
+=== group_checks_only_random_places: RED rc=1
+E           AssertionError: ('heavy', [('member', 'group', 'g26', 'level_member', 'ticket', 'T61'), ('member', 'group', 'g26', 'level_member', 'ticket', 'T2'), ('member', 'group', 'g26', 'level_member', 'ticket', 'T128')])
+E           assert (0 >= 2)
+E            +  where 0 = sum(<generator object test_the_sampled_classes_are_in_the_order_of_their_true_sizes.<locals>.<genexpr> at 0x7f5fc61b2c00>)
+E            +  and   2 = min(3, 2)
+FAILED tests/test_tk363_full_scale_run.py::test_the_sampled_classes_are_in_the_order_of_their_true_sizes[jira-open]
+1 failed in 23.11s
+=== write_not_checked_in_db: RED rc=1
+E       assert [] == ["add ('a',)"]
+E         
+E         Right contains one more item: "add ('a',)"
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_write_that_is_not_in_the_database_is_said
+1 failed in 1.34s
+=== restore_not_checked: RED rc=1
+E       AssertionError: assert [] == ['answers dif...s taken back']
+E         
+E         Right contains one more item: 'answers differ after a write that was taken back'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_removal_that_does_not_restore_the_answers_is_said[False]
+1 failed, 1 passed in 1.68s
+=== left_dir_of_any_place: RED rc=1
+E       AssertionError: assert not False is False
+E        +  where False = exists()
+E        +    where exists = PosixPath('/tmp/pytest-of-root/pytest-2210/test_only_what_a_stopped_cell_2/elsewhere/full-mine').exists
+FAILED tests/test_tk363_full_scale_run.py::test_only_what_a_stopped_cell_made_in_its_place_is_removed[elsewhere/full-mine-False-False]
+1 failed, 2 passed in 1.67s
+=== left_kept_db_removed: RED rc=1
+E       AssertionError: assert not False is False
+E        +  where False = exists()
+E        +    where exists = PosixPath('/tmp/pytest-of-root/pytest-2211/test_only_what_a_stopped_cell_1/db/full-mine').exists
+FAILED tests/test_tk363_full_scale_run.py::test_only_what_a_stopped_cell_made_in_its_place_is_removed[db/full-mine-True-False]
+1 failed, 1 passed in 1.56s
+=== runner_hides_failed_check: RED rc=1
+E       AssertionError: assert 0 == 1
+E        +  where 0 = go()
+E        +    where go = <benchmarks.full_scale_run.Runner object at 0x7fddb233c2d0>.go
+E        +      where <benchmarks.full_scale_run.Runner object at 0x7fddb233c2d0> = <class 'benchmarks.full_scale_run.Runner'>(namespace(out=PosixPath('/tmp/pytest-of-root/pytest-2213/test_the_runner_says_how_its_c1/o'), dbdir=PosixPath('/tmp/py...tmp/pytest-of-root/pytest-2213/test_the_runner_says_
+E        +        where <class 'benchmarks.full_scale_run.Runner'> = runner.Runner
+FAILED tests/test_tk363_full_scale_run.py::test_the_runner_says_how_its_cells_ended[codes1-1]
+1 failed, 1 passed in 2.34s
+=== machine_lock_not_taken: RED rc=1
+E           AssertionError: assert 0 == 2
+E            +  where 0 = <function main at 0x7fbfe41905e0>(['--out', '/tmp/pytest-of-root/pytest-2214/test_a_second_runner_is_refuse0/o', '--dbdir', '/tmp/pytest-of-root/pytest-...st_a_second_runner_is_refuse0/db', '--cells', '/tmp/pytest-of-root/pytest-2214/test_a_second_runner_is_refuse0/c.json']
+E            +    where <function main at 0x7fbfe41905e0> = runner.main
+FAILED tests/test_tk363_full_scale_run.py::test_a_second_runner_is_refused_by_either_lock[of the machine]
+1 failed in 1.83s
+=== db_lock_not_taken: RED rc=1
+E           AssertionError: assert 0 == 2
+E            +  where 0 = <function main at 0x7f389829c5e0>(['--out', '/tmp/pytest-of-root/pytest-2215/test_a_second_runner_is_refuse1/o', '--dbdir', '/tmp/pytest-of-root/pytest-...st_a_second_runner_is_refuse1/db', '--cells', '/tmp/pytest-of-root/pytest-2215/test_a_second_runner_is_refuse1/c.json']
+E            +    where <function main at 0x7f389829c5e0> = runner.main
+FAILED tests/test_tk363_full_scale_run.py::test_a_second_runner_is_refused_by_either_lock[of the databases]
+1 failed, 1 passed in 1.27s
+=== need_not_scaled: RED rc=1
+E       AssertionError: assert ('7000 MB of memory are to be had, 12000 MB are needed' is None) is True
+E        +  where '7000 MB of memory are to be had, 12000 MB are needed' = <function room at 0x7f7dbae0c4a0>(namespace(backend='set', scale=0.5, dbdir=PosixPath('/tmp/pytest-of-root/pytest-2216/test_the_room_a_cell_needs_goe1')), namespace(need_free_mb=None, need_disk_mb=None))
+E        +    where <function room at 0x7f7dbae0c4a0> = runner.room
+FAILED tests/test_tk363_full_scale_run.py::test_the_room_a_cell_needs_goes_with_its_size[0.5-True]
+1 failed, 1 passed in 1.72s
+=== scale_not_in_signature: RED rc=1
+E           AssertionError: {'scale': 0.5}
+E           assert '28330caf5e9e12a1' != '28330caf5e9e12a1'
+E            +  where '28330caf5e9e12a1' = <function run_signature at 0x7fa0723d2b60>(namespace(world='jira', scale=0.5, graph_form='rows'))
+E            +    where <function run_signature at 0x7fa0723d2b60> = fs.run_signature
+E            +    and   namespace(world='jira', scale=0.5, graph_form='rows') = <class 'types.SimpleNamespace'>(**{'world': 'jira', 'scale': 0.5, 'graph_form': 'rows'})
+E            +      where <class 'types.SimpleNamespace'> = types.SimpleNamespace
+1 failed in 1.38s
+=== graph_form_not_in_signature: RED rc=1
+E           AssertionError: {'graph_form': 'sets'}
+E           assert 'd20ffd15020699f6' != 'd20ffd15020699f6'
+E            +  where 'd20ffd15020699f6' = <function run_signature at 0x7f9ca99c6b60>(namespace(world='jira', scale=1.0, graph_form='sets'))
+E            +    where <function run_signature at 0x7f9ca99c6b60> = fs.run_signature
+E            +    and   namespace(world='jira', scale=1.0, graph_form='sets') = <class 'types.SimpleNamespace'>(**{'world': 'jira', 'scale': 1.0, 'graph_form': 'sets'})
+E            +      where <class 'types.SimpleNamespace'> = types.SimpleNamespace
+1 failed in 1.59s
+=== code_not_in_signature: RED rc=1
+E       AssertionError: assert 'b05623afc23d7082' != 'b05623afc23d7082'
+E        +  where 'b05623afc23d7082' = <function run_signature at 0x7f07bfbcab60>(namespace(world='jira', scale=1.0, graph_form='rows'))
+E        +    where <function run_signature at 0x7f07bfbcab60> = fs.run_signature
+FAILED tests/test_tk363_full_scale_run.py::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature
+1 failed in 1.80s
+=== knobs_not_in_signature: RED rc=1
+E       AssertionError: assert 'bdbbe80c7030d2aa' != 'bdbbe80c7030d2aa'
+E        +  where 'bdbbe80c7030d2aa' = <function run_signature at 0x7f22c399ab60>(namespace(world='jira', scale=1.0, graph_form='rows'))
+E        +    where <function run_signature at 0x7f22c399ab60> = fs.run_signature
+FAILED tests/test_tk363_full_scale_run.py::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature
+1 failed in 1.55s
+=== runner_sets_no_knobs: RED rc=1
+E       assert False
+E        +  where False = all(<generator object test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns.<locals>.<genexpr> at 0x7fc5b3415cb0>)
+FAILED tests/test_tk363_full_scale_run.py::test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns[9]
+1 failed in 84.92s (0:01:24)
+=== empty_unflagged: RED rc=1
+E           AssertionError: ([], {'operation': '| operation | set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra | roarin...x 5, n=1) (names 4.5 ms, size 9, n=1) | no record | not run | not run | not run | not run | not run | not run |', ...})
+E           assert (0 == 2)
+E            +  where 0 = len([])
+FAILED tests/test_tk363_full_scale_run.py::test_the_report_flags_an_empty_group_row_and_says_the_naming
+1 failed in 2.01s
+=== naming_unsaid: RED rc=1
+E       assert ('names 4.5 ms' in 'How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" where there were too few calls for that percentil...k of the process over many reads | - | - | no record | not run | not run | not run | not run | not run | not run |\n\n' and "of it 4.5 ms the ben
+FAILED tests/test_tk363_full_scale_run.py::test_the_report_flags_an_empty_group_row_and_says_the_naming
+1 failed in 2.19s
+=== seeded_ignored: RED rc=1
+E       AssertionError: generated a second time
+FAILED tests/test_tk363_full_scale_run.py::test_a_seeded_file_is_not_generated_a_second_time
+1 failed in 1.90s
+=== disputed_off: RED rc=1
+E       AssertionError: assert ({'bitmap', 'set'} == {'bitmap', 'graph', 'set'}
+E         
+E         Extra items in the right set:
+E         'graph'
+E         Use -v to get more diff)
+FAILED tests/test_tk363_full_scale_run.py::test_a_wrong_graph_index_does_not_pass_unmarked_beside_two_engines_called_wrong
+1 failed in 1.73s
+=== place_every_call: RED rc=1
+E           AssertionError: check
+E           assert ('check 0' == 'check 0'
+E             
+E               check 0 and False)
+FAILED tests/test_tk363_full_scale_run.py::test_the_place_of_a_stage_is_not_written_before_every_check
+1 failed in 1.52s
+=== full_disk_traceback: RED rc=1
+E       AssertionError: assert 1 == 4
+E        +  where 1 = CompletedProcess(args=['/root/.venvs/zanzibar/bin/python', '-m', 'benchmarks.full_scale', 'build', '/tmp/pytest-of-root/pytest-2226/test_a_failed_stage_on_a_full_0/none.json'], returncode=1).returncode
+FAILED tests/test_tk363_full_scale_run.py::test_a_failed_stage_on_a_full_disk_is_an_error_and_not_a_finished_one
+1 failed in 3.51s
+=== torn_line_glued: RED rc=1
+E       AssertionError: assert ['1'] == ['1', '2']
+E         
+E         Right contains one more item: '2'
+E         Use -v to get more diff
+FAILED tests/test_tk363_full_scale_run.py::test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one
+1 failed in 1.91s
+=== busy_wait_not_stoppable: RED rc=1
+E       assert (130 == 130 and (14477.313089951 - 14457.288272872) < 10)
+E        +  where 14477.313089951 = <built-in function monotonic>()
+E        +    where <built-in function monotonic> = time.monotonic
+FAILED tests/test_tk363_full_scale_run.py::test_a_runner_that_waits_for_a_quiet_machine_can_be_stopped
+1 failed in 21.78s

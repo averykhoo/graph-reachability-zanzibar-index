@@ -62,13 +62,19 @@ SITES = ('jira', 'confluence')
 #: Answer sizes a lookup is sampled by; a record per class (``sample_questions``).
 CLASSES = ('heavy', 'typical', 'small')
 STORE = base.STORE
+#: The relation a site's group questions ask: one on which groups do have answers. ``can_view`` is empty for every
+#: group (each site wants a licence or a ``user:*`` flag beside it, which a userset does not have), so it is asked once
+#: a site, for TK-356, and every answer is held to be empty. (docs/tk363-benchmark-runner-2026-12-27.md)
+GROUP_ASKS = {('jira', 'open'): ('ticket', 'level_member'), ('jira', 'team'): ('project', 'role_developers'),
+              ('confluence', 'open'): ('page', 'view_listed')}
+PREFIX = dict(ticket='T', page='PG', project='P')
 #: Cores that others may use while a figure is taken, and the figure still be called clean.
 OTHERS_MAX = 0.5
 #: The reads whose memory is taken, each in a process of its own. ``, group``: the subject is a group.
-GROUP_ACTIONS = ('check, group', 'what can X see, group')
+GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group, can_view')
 READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', *GROUP_ACTIONS)
 #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
-LOOKUPS = ('expand', 'who can see Y', 'what can X see', 'what can X see, group')
+LOOKUPS = ('expand', 'who can see Y', 'what can X see', 'what can X see, group', 'what can X see, group, can_view')
 #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
 TIMED_LOOK = 0.05
 #: ``--build-cap`` when it is not given: the graph index's build, and everything else.
@@ -355,6 +361,8 @@ def read_calls(action: str, qs: dict, found: dict) -> list:
         return [(kind, q[1], q) for kind in CLASSES for q in [next((x for x in people if x[0] == kind), None)] if q]
     if action == 'what can X see, group':
         return [(kind, q[1], q) for kind in CLASSES for q in [next((x for x in groups['lookups'] if x[0] == kind), None)] if q]
+    if action == 'what can X see, group, can_view':
+        return [('any', g, ('any', g)) for g in [groups.get('can_view')] if g]
     if action == 'check, group':                # one of each answer the reads got to
         known = found.get(action, {})
         out = [next((q for q in groups['checks'] if known.get(' '.join(q[1]), [None])[0] == int(yes)), None) for yes in (True, False)]
@@ -403,15 +411,25 @@ def server_disks(target: base.Target) -> list:
 OWN = 10**9
 
 
+#: ns this process has spent in ``own_ids``' own mapping of names, which every lookup in the app's numbers pays.
+NAMING = [0]
+
+
 def own_number(name: str) -> int:
     """The app's own integer for a name: T17 -> OWN + 17; anything outside the generated world a higher one."""
-    m = re.fullmatch(r'(?:T|PG|u)(\d+)', name)
+    m = re.fullmatch(r'(?:T|PG|P|u)(\d+)', name)
     return OWN + int(m[1]) if m else 2**31 + zlib.crc32(name.encode()) // 2
 
 
 def own_ids():
     from zanzibar import BitmapIds
-    return BitmapIds('bench', lambda names: {n: own_number(n) for n in names})
+
+    def resolve(names):
+        t0 = time.perf_counter_ns()
+        got = {n: own_number(n) for n in names}
+        NAMING[0] += time.perf_counter_ns() - t0
+        return got
+    return BitmapIds('bench', resolve)
 
 
 def digest(*parts) -> str:
@@ -446,10 +464,10 @@ class Engine:
     def catch_up(self) -> None:
         """What a process has to do before a read, to see what other processes wrote."""
 
-    def can_see(self, user: str, obj: str, ids=None, of: tuple = ('...', 'user')):
+    def can_see(self, user: str, obj: str, ids=None, of: tuple = ('...', 'user'), relation: str = 'can_view'):
         """What can X see: the library's own form of the answer, or the app's numbers with ``ids``. ``of``: the
         subject's predicate and type, ``('member', 'group')`` for a group."""
-        got = self.store.lookup_bitmap(*of, user, object_type=obj, relation='can_view', ids=ids)
+        got = self.store.lookup_bitmap(*of, user, object_type=obj, relation=relation, ids=ids)
         self.session.rollback()
         return got
 
@@ -512,8 +530,8 @@ class SetSide(Engine):
     def check(self, *q) -> bool:
         return self.store.check(*q)
 
-    def can_see(self, user, obj, ids=None, of=('...', 'user')):
-        return self.store.engine.lookup_bitmap(*of, user, object_type=obj, relation='can_view', ids=ids or own_ids())
+    def can_see(self, user, obj, ids=None, of=('...', 'user'), relation='can_view'):
+        return self.store.engine.lookup_bitmap(*of, user, object_type=obj, relation=relation, ids=ids or own_ids())
 
     def who_can(self, relation, o_type, name, ids=None):
         return self.store.engine.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids or own_ids())
@@ -560,7 +578,7 @@ class GraphSide(Engine):
 
     @staticmethod
     def build(session, form='rows'):
-        """``form='sets'``: the pairs as compressed sets, which no version writes yet (TK-372 makes them the default)."""
+        """``form='sets'``: the pairs as compressed sets, not the default until TK-372."""
         from zanzibar.store import build as store_build
         shipped = store_build.bulk_build
         if form == 'sets':
@@ -741,7 +759,7 @@ class Stage:
         q['checks'] = [(c, tuple(x)) for c, x in q['checks']]
         q['reverses'] = [(label, tuple(x)) for label, x in q['reverses']]
         if 'groups' in q:
-            q['groups'] = dict(checks=[(c, tuple(x)) for c, x in q['groups']['checks']], lookups=[tuple(x) for x in q['groups']['lookups']])
+            q['groups'] = dict(q['groups'], checks=[(c, tuple(x)) for c, x in q['groups']['checks']], lookups=[tuple(x) for x in q['groups']['lookups']])
         return q
 
     # -- seed and build ---------------------------------------------------- #
@@ -760,7 +778,8 @@ class Stage:
         qs = queries(w, n_checks=a.checks, n_reverse=a.reverses)
         self.at('sizes of the answers')
         sized = time.perf_counter()
-        qs.update(sample_questions(w, a.reverses, a.seed, lambda people, objects: measured_sizes(a, Path(self.spec['dir']) / 'sizes', people, objects)))
+        seeded = Path(self.spec['path']) if a.db == 'sqlite' else None
+        qs.update(sample_questions(w, a.reverses, a.seed, lambda *asked: measured_sizes(a, Path(self.spec['dir']) / 'sizes', *asked, seeded=seeded)))
         sized = round(time.perf_counter() - sized, 2)
         body = json.dumps(dict(checks=qs['checks'], lookups=qs['lookups'], reverses=qs['reverses'], groups=qs['groups'], expect=qs.get('expect'),
                                users=w.n_users, writes=write_plan(w, a.write_reps, a.wide_reps, a.seed),
@@ -885,17 +904,23 @@ class Stage:
         ended: dict = {}                        # class -> why its first pass stopped short
         refused: dict = {}                      # class -> {name: what the engine said}
         full = lambda c: c in slow and measured.get(c, 0) >= most        # noqa: E731
+        told = float('-inf')
 
         def one(q, arm: bool = False) -> tuple:
+            nonlocal told
             c = of(q)
-            self.at(f'{op} {name(q)}')
+            if not op.startswith('check') or time.perf_counter_ns() - told > 1e8:
+                # A file written before every call of 0.06 ms leaves the processor's caches cold: it made the set
+                # engine's check look 20 to 40% slower. The place of a check is at most 0.1 s old.
+                self.at(f'{op} {name(q)}')
+                told = time.perf_counter_ns()
             self.calls = getattr(self, 'calls', 0) + 1
-            kind = op.removesuffix(', own ids').removesuffix(', group')
+            kind = op.removesuffix(', own ids').removesuffix(', can_view').removesuffix(', group')
             if kind in ('who can see Y', 'what can X see'):
                 made = self.__dict__.setdefault('lookups', {})
                 made[kind] = made.get(kind, 0) + 1
             held = self.arm() if arm else None
-            n0, t0, c0 = self.stmts.n, time.perf_counter_ns(), time.process_time_ns()
+            n0, named0, t0, c0 = self.stmts.n, NAMING[0], time.perf_counter_ns(), time.process_time_ns()
             try:
                 with limit(cap):
                     got = call(q)
@@ -921,7 +946,7 @@ class Stage:
             if t1 - t0 > over * 1e9 and self.calls > 1:
                 slow.add(c)
                 self.slow.add(op)
-            return t1 - t0, c1 - c0, self.stmts.n - n0, got
+            return t1 - t0, c1 - c0, self.stmts.n - n0, got, NAMING[0] - named0
 
         def refuse(q, exc: Refused) -> None:
             """A refusal counts as a call: a slow one is not made again and again."""
@@ -956,6 +981,7 @@ class Stage:
                       which=which, distinct=len({r[4] for r in runs}), asked=sum(of(q) == c for q in questions) if group else len(questions),
                       stopped=ended.get(c) if group else stopped, repeats_stopped=cut,
                       size_p50=percentile([r[3] for r in runs], 0.5), size_min=min(r[3] for r in runs), size_max=max(r[3] for r in runs),
+                      naming_p50_ms=round(percentile([r[5] for r in runs], 0.5) / 1e6, 3),
                       statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max(r[2] for r in runs),
                       client_cpu_ms=round(sum(r[1] for r in runs) / n / 1e6, 4), server_cpu_ms=None if serve is None else round(serve / n * 1e3, 4),
                       ended_cpu_ms=None if serve is None else round(server['ended'] / n * 1e3, 4), answers={k: v for k, v in answers.items() if k in seen_first},
@@ -973,7 +999,7 @@ class Stage:
                 ended[c] = used_up
                 continue
             try:
-                ns, cpu, sent, got = one(q, arm=name(q) in (memory or ()))
+                ns, cpu, sent, got, named = one(q, arm=name(q) in (memory or ()))
             except Cut:
                 if (session := getattr(self, 'session', None)) is not None:
                     session.rollback()
@@ -984,7 +1010,7 @@ class Stage:
                 refuse(q, exc)
                 continue
             answers[name(q)], n = answer(got)
-            first.append((ns, cpu, sent, n, name(q)))
+            first.append((ns, cpu, sent, n, name(q), named))
         spent = self.meter.since(mark)
         done = {r[4] for r in first}
         tried = len(done) + sum(len(x) for x in refused.values())
@@ -1025,11 +1051,11 @@ class Stage:
                         if turned:
                             cut += f' (the slowest repeat took {max(r[0] for r in runs) / 1e9:.3g} s); the first pass is published'
                         break
-                    ns, cpu, sent, got = one(q)
+                    ns, cpu, sent, got, named = one(q)
                     n = size(got)
                     if n != sizes[name(q)]:
                         changed.append((name(q), sizes[name(q)], n))
-                    runs.append((ns, cpu, sent, n, name(q)))
+                    runs.append((ns, cpu, sent, n, name(q), named))
             except Cut:
                 cut = f'after {len(runs)} of {len(again)}: one call was cut at {cap:g} s'
             except Refused as exc:
@@ -1184,40 +1210,49 @@ class Stage:
             self.expect(said == truth, 'check and "who can see Y" disagree', object=name, people=[f'u{i}' for i, x, y in zip(some, said, truth, strict=True) if x != y][:5])
 
     def group_reads(self, e: Engine, a, groups: dict, ids, rnd: random.Random, objects: int, keep) -> None:
-        """Questions whose subject is a group. An engine that refuses one (TK-356) is recorded as refusing it."""
+        """Questions whose subject is a group, on the relation of ``GROUP_ASKS`` and once on ``can_view`` (``objects`` of
+        it). An engine that refuses one (TK-356) is recorded as refusing it."""
         named = lambda q: ' '.join(q[1])  # noqa: E731
         cls = lambda q: q[0]  # noqa: E731
-        kept: dict = {}
+        kind, relation = groups['type'], groups['relation']
         cap = getattr(a, 'group_cap', None) or a.call_cap      # the graph index can take very long over a group (TK-356)
+
         def memory(action: str) -> dict:
             return {key: label for label, key, _ in read_calls(action, dict(checks=[], lookups=[], reverses=[], groups=groups), {})}
         self.ask('check, group', groups['checks'], lambda q: e.check(*q[1]), lambda got: (bool(got), int(got)), int, a.check_rounds, cap,
                  name=named, group=cls, refusable=True, memory=memory('check, group'))
+        listed = [('what can X see, group', kind, relation, PREFIX[kind], groups['count'], groups['lookups'], cls),
+                  ('what can X see, group, can_view', self.obj, 'can_view', self.prefix, objects,
+                   [('any', g) for g in [groups['can_view']] if g], None)]
+        for op, o_type, rel, prefix, count, questions, group in listed:
+            kept: dict = {}
 
-        def see(q):
-            kept[q[1]] = e.can_see(q[1], self.obj, ids, of=('member', 'group'))
-            return kept[q[1]]
-        self.ask('what can X see, group', groups['lookups'], see, answer_of, size_of, a.lookup_reps, cap, name=lambda q: q[1],
-                 group=cls, refusable=True, memory=memory('what can X see, group'))
-        keep()
-        for _label, g in groups['lookups']:
-            if g not in kept:
-                self.emit('not_checked', what=f'check against "what can X see" of the group {g}', why='the lookup gave no answer')
-                continue
-            self.at(f'referee group {g}')
-            got = kept[g].bitmap()
-            allowed = [x - OWN for x in got if x < 2**31]
-            some = rnd.sample(range(objects), min(20, objects)) + rnd.sample(allowed, min(20, len(allowed)))
-            said = [OWN + i in got for i in some]
-            truth = []
-            try:
-                for i in some:
-                    truth.append(e.check('member', 'group', g, 'can_view', self.obj, f'{self.prefix}{i}'))
-            except Exception as exc:
-                e.session.rollback()
-                self.emit('not_checked', what=f'check against "what can X see" of the group {g}', why=f'check refused: {type(exc).__name__}')
-                continue
-            self.expect(said == truth, 'check and "what can X see" of a group disagree', group=g)
+            def see(q, o_type=o_type, rel=rel, kept=kept):
+                kept[q[1]] = e.can_see(q[1], o_type, ids, of=('member', 'group'), relation=rel)
+                return kept[q[1]]
+            self.ask(op, questions, see, answer_of, size_of, a.lookup_reps, cap, name=lambda q: q[1], group=group, refusable=True, memory=memory(op))
+            keep()
+            for _label, g in questions:
+                said_what = f'check against "what can X see" ({rel}) of the group {g}'
+                if g not in kept:
+                    self.emit('not_checked', what=said_what, why='the lookup gave no answer')
+                    continue
+                self.at(f'referee group {g}')
+                got = kept[g].bitmap()
+                allowed = [x - OWN for x in got if x < 2**31]
+                if rel == 'can_view':
+                    self.expect(not got, 'a group sees something through can_view, which the report calls always empty', group=g, size=len(got))
+                some = rnd.sample(range(count), min(20, count)) + rnd.sample(allowed, min(20, len(allowed)))
+                said = [OWN + i in got for i in some]
+                truth = []
+                try:
+                    for i in some:
+                        truth.append(e.check('member', 'group', g, rel, o_type, f'{prefix}{i}'))
+                except Exception as exc:
+                    e.session.rollback()
+                    self.emit('not_checked', what=said_what, why=f'check refused: {type(exc).__name__}')
+                    continue
+                self.expect(said == truth, 'check and "what can X see" of a group disagree', group=g, relation=rel)
 
     # -- writes --------------------------------------------------------------- #
 
@@ -1528,14 +1563,18 @@ class Stage:
         """The ``i``-th call of ``read_calls``. Its answer has to be the one the reads got to that question, in the
         app's own numbers."""
         found = self.answered()
-        label, key, q = read_calls(action, self.questions(), found)[i]
+        qs = self.questions()
+        label, key, q = read_calls(action, qs, found)[i]
         ids = own_ids()
         call, answer = {'check': (lambda: e.check(*q[1]), lambda got: (int(got), bool(got))),
                         'check, group': (lambda: e.check(*q[1]), lambda got: (int(got), bool(got))),
                         'expand': (lambda: e.expand(*q[1]), lambda got: (len(got.keys), expand_answer(got)[0])),
                         'who can see Y': (lambda: e.who_can(*q[1], ids=ids), lambda got: (size_of(got), answer_of(got)[0])),
                         'what can X see': (lambda: e.can_see(q[1], self.obj, ids), lambda got: (size_of(got), answer_of(got)[0])),
-                        'what can X see, group': (lambda: e.can_see(q[1], self.obj, ids, of=('member', 'group')), lambda got: (size_of(got), answer_of(got)[0]))}[action]
+                        'what can X see, group': (lambda: e.can_see(q[1], qs['groups']['type'], ids, of=('member', 'group'), relation=qs['groups']['relation']),
+                                                  lambda got: (size_of(got), answer_of(got)[0])),
+                        'what can X see, group, can_view': (lambda: e.can_see(q[1], self.obj, ids, of=('member', 'group')),
+                                                            lambda got: (size_of(got), answer_of(got)[0]))}[action]
         known = found.get(measured_form(self.side, action), {}).get(key)
         info = dict(op=action, call=f'{label}: {key}', first=False, compared=known is not None, answer=None if known is None or not action.startswith('check') else known[0])
         more, cap = {}, self.a.call_cap
@@ -1748,23 +1787,34 @@ def write_plan(w: gen.World, reps: int, wide: int, seed: int) -> list:
 # Which lookups are asked: small, typical and heavy answers
 # ---------------------------------------------------------------------------
 
-def measured_sizes(a, where: Path, people: list, objects: list) -> tuple[dict, dict]:
-    """``({person: how many they see}, {object: how many see it})``, asked of a roaring view of the same tuples, made in
-    a file of its own that is removed again. Only the sizes are used, to choose what every engine is asked."""
-    w = make_world(a)
+def measured_sizes(a, where: Path, users: int, people: list, objects: list, groups: list, seeded: Path | None = None) -> tuple[dict, dict, dict]:
+    """``({person: how many they see}, {object: how many see it}, {group: (how many it has, up to 3 of them)})``, the
+    last on the relation of ``GROUP_ASKS``. Asked of a roaring view of the same tuples in a file of its own that is
+    removed again: a copy of ``seeded`` where there is one. Only used to choose what every engine is asked."""
     obj, prefix = base.SUBJECT[a.world]
+    kind, relation = GROUP_ASKS[a.world, a.profile]
     where.mkdir(parents=True, exist_ok=True)
     path = where / 'sizes.sqlite'
     eng = base.make_engine(path)
     try:
-        base.seed(eng, STORE, gen.schema_text(a.world), gen.generate(w))
+        if seeded is None:
+            w = make_world(a)
+            base.seed(eng, STORE, gen.schema_text(a.world), gen.generate(w))
+        else:
+            with contextlib.closing(sqlite3.connect(seeded)) as old, contextlib.closing(sqlite3.connect(path)) as new:
+                old.backup(new)
         with Session(eng) as s:
             BitmapSide.build(s)
         with Session(eng) as s:
             e, ids = BitmapSide(s), own_ids()
-            many = lambda got: w.n_users - len(got.excluded_bitmap()) if got.covers_all else len(got.bitmap())  # noqa: E731
+            many = lambda got: users - len(got.excluded_bitmap()) if got.covers_all else len(got.bitmap())  # noqa: E731
+            listed = {}
+            for g in groups:
+                got = e.can_see(g, kind, ids, of=('member', 'group'), relation=relation)
+                assert not got.covers_all, (g, relation)
+                listed[g] = (len(got.bitmap()), [f'{PREFIX[kind]}{x - OWN}' for x in list(got.bitmap())[:3]])
             return ({u: many(e.can_see(u, obj, ids)) for u in people},
-                    {i: many(e.who_can('can_view', obj, f'{prefix}{i}', ids)) for i in objects})
+                    {i: many(e.who_can('can_view', obj, f'{prefix}{i}', ids)) for i in objects}, listed)
     finally:
         eng.dispose()
         for left in ('', '-wal', '-shm'):
@@ -1785,8 +1835,8 @@ def by_size(estimates: dict, each: dict) -> list:
 
 def sample_questions(w: gen.World, reverses: int, seed: int, measure) -> dict:
     """The lookups of a cell, by the size of their answers, and the questions with a group as the subject.
-    ``measure(people, objects)`` sizes what is drawn (``measured_sizes``); of it, five heavy, ten typical and five
-    small people and ``reverses`` objects are asked."""
+    ``measure(users, people, objects, groups)`` sizes what is drawn (``measured_sizes``); of it, five heavy, ten
+    typical and five small people, ``reverses`` objects and a heavy, a typical and a small group are asked."""
     ix, r = w.index, random.Random(seed + 11)
     obj, prefix = base.SUBJECT[w.world]
     n_obj = ix.n_pages if w.world == 'confluence' else ix.n_issues
@@ -1801,23 +1851,20 @@ def sample_questions(w: gen.World, reverses: int, seed: int, measure) -> dict:
     if w.world == 'jira' and ix.t_level:        # an issue with a security level is seen by few
         drawn |= set(r.sample(sorted(ix.t_level), min(len(ix.t_level), reverses)))
     third = max(1, reverses // 3)
-    seen, seers = measure(r.sample(ix.users, min(len(ix.users), 100)), sorted(drawn))
+    seen, seers, listed = measure(w.n_users, r.sample(ix.users, min(len(ix.users), 40)), sorted(drawn), ix.groups)
     people = by_size(seen, dict(heavy=5, typical=10, small=5))
     objects = by_size(seers, dict(heavy=third, typical=max(1, reverses - 2 * third), small=third))
 
-    ranked = sorted(ix.groups, key=lambda g: (len(ix.group_users[g]), g))
-    chosen = list(dict.fromkeys([('heavy', ranked[-1]), ('typical', ranked[len(ranked) // 2]), ('small', ranked[0])]))
-    holders = ix.space_groups if w.world == 'confluence' else ix.proj_role_groups
-    of = ix.p_space if w.world == 'confluence' else ix.t_project
+    kind, relation = GROUP_ASKS[w.world, w.profile]
+    many = dict(ticket=getattr(ix, 'n_issues', 0), page=getattr(ix, 'n_pages', 0), project=ix.n_projects)[kind]
+    chosen = by_size({g: listed[g][0] for g in listed}, dict(heavy=1, typical=1, small=1))
     checks: list = []
-    for label, g in chosen:
-        places = {p for p, held in enumerate(holders) if g in held}
-        near = [i for i in r.sample(range(n_obj), min(n_obj, 5000)) if of[i] in places][:3]
-        for i in [*near, *r.sample(range(n_obj), min(n_obj, 3))]:
-            checks.append((label, ('member', 'group', g, 'can_view', obj, f'{prefix}{i}')))
+    for label, g in chosen:                     # some it has, and some drawn from all
+        for name in [*listed[g][1], *(f'{PREFIX[kind]}{i}' for i in r.sample(range(many), min(many, 3)))]:
+            checks.append((label, ('member', 'group', g, relation, kind, name)))
     return dict(lookups=[*((c, u) for c, u in people), ('ghost', 'ghost0')],
                 reverses=[(c, ('can_view', obj, f'{prefix}{i}')) for c, i in objects],
-                groups=dict(checks=checks, lookups=chosen))
+                groups=dict(type=kind, relation=relation, count=many, checks=checks, lookups=chosen, can_view=chosen[0][1] if chosen else None))
 
 
 # ---------------------------------------------------------------------------
@@ -1829,8 +1876,10 @@ def emit(spec: dict, phase: str, **kw) -> None:
     rec.update({'load': base.load1(), **kw})
     out = Path(spec['out'])
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open('a') as fh:
-        fh.write(json.dumps(rec, default=str) + '\n')
+    with out.open('ab+') as fh:
+        if fh.seek(0, os.SEEK_END) and (fh.seek(-1, os.SEEK_END), fh.read(1))[1] != b'\n':
+            fh.write(b'\n')                     # after a line that was cut short
+        fh.write((json.dumps(rec, default=str) + '\n').encode())
     print(f'[{phase}] ' + json.dumps({k: v for k, v in kw.items() if k != 'answers'}, default=str)[:300], flush=True)
 
 
@@ -2106,7 +2155,7 @@ class Cell:
             stages = [x for x in stages if x[0] != 'throughput']
         try:
             self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
-                      options=self.spec['args'], sig=run_signature(a), code=code_signature(a), build_cap_s=build_cap(a, 'build'), **self.target.info, tables=SIDES[a.backend].tables(),
+                      options=self.spec['args'], knobs=knobs(), sig=run_signature(a), code=code_signature(a), build_cap_s=build_cap(a, 'build'), **self.target.info, tables=SIDES[a.backend].tables(),
                       cell_dir=str(self.dir), keep_db=bool(a.keep_db), **host_facts(self.dir))
             ok = self.readable() and (self.seeded() if a.seed_cache else self.run_stage('seed', build_cap(a, 'seed')))
             for i, (name, stage) in enumerate(stages):
@@ -2188,9 +2237,6 @@ class Cell:
         try:
             windows = [(f'{op}, {k} client{"s" * (k > 1)}', [op] * k) for op in ('check', 'lookup') for k in dict.fromkeys((1, n))]
             for what, roles in [*windows, (f'mix, {n} client{"s" * (n > 1)} and a writer', ['mix'] * n + ['write'])]:
-                if 'write' in roles and getattr(a, 'graph_form', 'rows') == 'sets' and a.backend == 'graph':
-                    self.emit('throughput', what=what, clients=len(roles), not_run='the set form of the pairs refuses writes')
-                    continue
                 if slow and roles[0] != 'check':        # they would make more calls of the slow lookup
                     self.emit('throughput', what=what, clients=len(roles), not_run=f'a lookup takes over {a.slow_s:g} s, and one call of it is made')
                     continue
@@ -2338,9 +2384,14 @@ def code_signature(a) -> str:
     return digest(sys.version, [hashlib.sha256(f.read_bytes()).hexdigest() for f in files])
 
 
+def knobs() -> dict:
+    """The library's settings from the environment: they change the figures as an option does."""
+    return {k: os.environ[k] for k in ('ZANZIBAR_MAX_CLOSURE_FANOUT', 'ZANZIBAR_PARANOIA') if k in os.environ}
+
+
 def run_signature(a) -> str:
     """Everything the figures of a cell depend on: its code, and every option that shapes it."""
-    return digest(code_signature(a), gen.schema_text(getattr(a, 'world', 'jira')), sorted((k, v) for k, v in vars(a).items() if k not in NOT_IN_SIGNATURE))
+    return digest(code_signature(a), gen.schema_text(getattr(a, 'world', 'jira')), sorted((k, v) for k, v in vars(a).items() if k not in NOT_IN_SIGNATURE), *([knobs()] if knobs() else []))
 
 
 def already(a) -> str | None:
@@ -2441,7 +2492,14 @@ def host_facts(where: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 def read_records(path: Path) -> list:
-    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    """A line cut short (a kill or a full disk during the write) is left out: its run has no ``done`` or is asked again."""
+    out: list = []
+    for x in path.read_text().splitlines() if path.exists() else []:
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            print(f'[a broken line of {path} is left out] {x[:80]}', file=sys.stderr)
+    return out
 
 
 def num(x) -> str:
@@ -2478,6 +2536,7 @@ def compare(cells: dict) -> tuple[dict, list]:
     alike = {'what can X see, own ids': 'what can X see', 'who can see Y, own ids': 'who can see Y'}
     truth: dict = {}
     seen: dict = {}
+    against: dict = {}      # {(op, the reference's column): {(question, the other answer): the engines that gave it}}
     for col in order:
         for r in cells[col]:
             if r['phase'] != 'op' or (unclassed(r['op']) in alike.values() and col[0] != 'set'):
@@ -2492,9 +2551,14 @@ def compare(cells: dict) -> tuple[dict, list]:
                 if was[0] != col:
                     n[0] += 1
                     n[1] += was[1] != answer
+                    if was[1] != answer:
+                        against.setdefault((op, was[0]), {}).setdefault((q, repr(answer)), set()).add(col[0])
     for (op, col), (n, wrong) in seen.items():
         if wrong:
             bad.setdefault(col, {})[op] = f'WRONG: {wrong} of {n} answers differ'
+    for (op, col), given in against.items():
+        if n := sum(len(engines) > 1 for engines in given.values()):    # the reference may be the wrong one
+            bad.setdefault(col, {}).setdefault(op, f'DISPUTED: the two other engines agree on {n} other answers')
     for op in truth:
         each = [f"{LABEL[c[0]]} {c[1]} {seen[op, c][0]}" for c in order if (op, c) in seen and seen[op, c][0]]
         lines.append(f"{op}: {len(truth[op])} answers; compared with the first column that has them: {', '.join(each) or 'nobody else has any'}")
@@ -2591,6 +2655,10 @@ def one_table(cells: dict, once: dict | None = None) -> list:
                 put(name, col, refusal_text(r) if r.get('refusals') else f"no figure: {r['stopped']}")
                 continue
             size = '' if r.get('size_p50') is None or name.startswith('check') else f"; {'pairs' if r.get('size_is') else 'size'} {num(r['size_p50'])} (max {num(r['size_max'])})"
+            if r.get('naming_p50_ms'):
+                size += f"; of it {num(r['naming_p50_ms'])} ms the benchmark's naming"
+            if empty_group(r):
+                size += f'; {EMPTY}'
             many = f"; {r['tuples']} tuple{'s' * (r['tuples'] > 1)} a time" if r.get('tuples') else ''
             put(name, col, mark(r, f"{times(r)}{many}{first(r)}; st {num(r['statements_p50'])}; mean {num(r['mean_ms'])}, cpu {num(r['client_cpu_ms'])} + {num(r['server_cpu_ms'])}"
                                 + ended(r.get('ended_cpu_ms'), r['client_cpu_ms'] + (r['server_cpu_ms'] or 0)) + size
@@ -2661,6 +2729,25 @@ def one_table(cells: dict, once: dict | None = None) -> list:
     return out
 
 
+#: A group row that says nothing about a lookup with something in it.
+EMPTY = 'ALL ANSWERS EMPTY'
+
+
+def empty_group(r: dict) -> bool:
+    return ', group' in r['op'] and r.get('size_max') == 0
+
+
+def fanout_text(cells: list) -> str:
+    """What the runs did with the graph index's cap on the pairs one write may add."""
+    off = [c.get('knobs', {}).get('ZANZIBAR_MAX_CLOSURE_FANOUT') == '0' for c in cells]
+    if not any(off):
+        return ''
+    some = '' if all(off) else ' IN SOME CELLS ONLY'
+    return (f'**The cap on the closure fan-out was OFF{some}** (`ZANZIBAR_MAX_CLOSURE_FANOUT=0`). With the library\'s default of '
+            '100,000 pairs the graph index REFUSES a wide add such as `a big group gets a project` (`ClosureFanoutExceeded`): '
+            'its figure here is what the write costs when it is allowed, not what a default installation does.')
+
+
 def refusal_text(r: dict) -> str:
     said = sorted({x.split(':')[0] for x in r['refusals'].values()})
     return f"refused by the engine ({', '.join(said)}): {len(r['refusals'])} of {r['asked']}"
@@ -2724,7 +2811,7 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
         if not r['count']:
             return (refusal_text(r) if r.get('refusals') else f"no figure: {r['stopped']}",) * 2
         sampled = op != unclassed(op)
-        flags = [f"size {num(r['size_p50'])}", f"n={r['count']}"] * sampled + [f"slow: n={r['count']}"] * (bool(r.get('slow')) and not sampled) + ['slow'] * (bool(r.get('slow')) and sampled) \
+        flags = [EMPTY] * empty_group(r) + ([f"names {num(r['naming_p50_ms'])} ms"] if r.get('naming_p50_ms') else []) + [f"size {num(r['size_p50'])}", f"n={r['count']}"] * sampled + [f"slow: n={r['count']}"] * (bool(r.get('slow')) and not sampled) + ['slow'] * (bool(r.get('slow')) and sampled) \
             + ([refusal_text(r)] if r.get('refusals') else []) + ['FIRST PASS ONLY'] * (r['which'] == 'first pass' and bool(r.get('first_max_ms'))) + ['repeats cut'] * bool(r.get('repeats_stopped')) \
             + ['stopped early'] * (op.startswith(('insert', 'delete')) and bool(r['stopped']))
         tail = f" ({', '.join(flags)})" if flags else ''
@@ -2741,7 +2828,7 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
             return f"not measured: {stop['why']}" if stop else 'no record'
         r = max(got, key=lambda r: (r['extra_mb'] is not None, r['extra_mb'] or 0))
         lost = [f"{x['call']} {x['cut']}" for x in got if x['cut'] and not x['why_not'] and (x is not r)]
-        which = [r['call']] + [r['cut']] * bool(r['cut'] and not r['why_not'])
+        which = [r['call']] + [f"size {num(r['size'])}"] * (size is not None and r['size'] is not None) + [r['cut']] * bool(r['cut'] and not r['why_not'])
         return f"{mb_text(r)} ({', '.join(which)})" + (f" ({'; '.join(lost)})" if lost else '') + server_text(r['server'])
 
     def first_call(e: str, op: str) -> tuple:
@@ -2777,6 +2864,8 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
     for op, label in (('check, group', 'check, a group'), ('what can X see, group', 'what can X see, a group')):
         rows += [(f'{label}, {c} group', f'{op}, {c}', lambda e, x, op=op, c=c: (*timed(e, x), held(e, op, size=None if op.startswith('check') else c)))
                  for c in CLASSES if f'{op}, {c}' in asked]
+    if (op := 'what can X see, group, can_view') in asked:
+        rows.append(('what can X see, a group, can_view (always empty on this site)', op, lambda e, x: (*timed(e, x), held(e, x))))
     for word, half in (('add', 'insert'), ('remove', 'delete')):
         for wide, cost in ((False, 'cheap'), (True, 'expensive')):
             if k := one[wide]:
@@ -2817,7 +2906,11 @@ LEGEND = ('How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" w
           'same weight in it. **`~` marks a figure that is NOT CLEAN**: the machine '
           f'was not idle before it, or others used more than {OTHERS_MAX} cores meanwhile.')
 SAMPLE_LEGEND = ('**What is asked** (TK-363). Lookups are sampled by the size their answer should have, `heavy`, `typical` and `small`, ranked from the '
-                 'generator\'s index; `size` is what the engine answered. A `group` question has a group as its subject; an engine that refuses one is '
+                 'answers of a roaring view of the same tuples; `size` is what the engine answered, and is to be read beside the class: `small` is the smallest '
+                 'that sees anything, which in open Jira is still most of the site. `names` / `the benchmark\'s naming`: the part of a lookup\'s time spent in '
+                 'this benchmark\'s own mapping of names to the app\'s numbers, the same code for every engine. A `group` question has a group as its subject, '
+                 'on a relation groups do have answers on (Jira `ticket level_member`, team `project role_developers`, Confluence `page view_listed`), and once '
+                 'on `can_view`, which is empty for every group here. A `group` row marked ALL ANSWERS EMPTY measures the cost of finding nothing. An engine that refuses one is '
                  'recorded as refusing it, and the refusal is not compared. A lookup over `--slow-s` is made once for its class, `n=` says how many '
                  'calls a figure is of. The answers of the set and roaring engines are held against the graph index\'s where it has them: those two '
                  'share one evaluator, so their agreeing alone is no independent witness. The set engine\'s first lookup after opening builds its view '
@@ -2832,7 +2925,7 @@ MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client pr
                  'in part-used blocks is in `base` and is used again without showing, so `extra` can be low. The fork first maps the code and file pages '
                  'the loading process had; what a call maps beyond them is in its `extra` (a few tenths of a MB). Pages the fork writes to are '
                  'copied, which takes physical memory and is not growth of its resident size: it is not counted. Reads: each call is the first of its question '
-                 'in its fork (what the engine builds at first use is in `extra`); the same questions for every engine (a heavy and a typical person; two '
+                 'in its fork (what the engine builds at first use is in `extra`); the same questions for every engine (a heavy, a typical and a small person; two '
                  'kinds of object; two kinds of check of each answer). Writes: forked after one write has warmed the loading process, so they are not first '
                  'writes; the delete\'s fork catches up on the insert as part of its call. **First write after opening**: the first write of the timed '
                  'writes stage, a newly loaded process, not a fork, with nothing collected before it; its time and memory are of that one call. `server`: '
@@ -2901,7 +2994,8 @@ def report_and_verdict(path: Path) -> tuple[str, bool]:
             own = [f"{cell}: {r['where']}" for r in recs if r['phase'] == 'assertion_failed']
             wrong += own or [f'{cell}: ended with a failed check' for r in recs if r['phase'] == 'done' and r['rc'] == 1]
             skipped += [f"{cell}: {r['what']}: {r['why']}" for r in recs if r['phase'] == 'not_checked']
-    checks = ['## Checks', '', *([f'- **FAILED** {x}' for x in wrong] or ['- No check of a recorded cell failed, and no compared answer differs.']),
+    cap = fanout_text([recs[0] for recs in runs.values()])
+    checks = [*([cap, ''] if cap else []), '## Checks', '', *([f'- **FAILED** {x}' for x in wrong] or ['- No check of a recorded cell failed, and no compared answer differs.']),
               *(f'- Not checked: {x}' for x in skipped), '']
     return '\n'.join([LEGEND, '', SAMPLE_LEGEND, '', MEMORY_LEGEND, '', *checks, '## Summary', *lines, *detail]) + '\n', bool(wrong)
 
@@ -2916,7 +3010,8 @@ def main() -> int:
         getattr(s, stage)()
         return 1 if s.wrong else 3 if s.stopped else 0
     except Exception:
-        traceback.print_exc()
+        with contextlib.suppress(OSError):      # a full disk: an exception here would end as exit 1, "ran to its end"
+            traceback.print_exc()
         return 4
 
 

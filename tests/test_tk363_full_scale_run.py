@@ -8,6 +8,7 @@ SABOTAGES: each test says its own.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import signal
@@ -50,11 +51,11 @@ def test_the_classes_are_the_biggest_the_middle_and_the_smallest_that_see_anythi
 
 @pytest.mark.parametrize('site, profile', [('jira', 'open'), ('jira', 'team'), ('confluence', 'open')])
 def test_the_sampled_classes_are_in_the_order_of_their_true_sizes(site, profile, tmp_path):
-    """Held against the oracle: the sizes the classes were chosen by are true ones, and the heavy class sees and is
-    seen by at least as many as the typical, and that as the small one.
+    """Held against the oracle: the sizes the classes were chosen by are true ones, heavy is seen and sees at least as
+    much as typical and typical as small; groups likewise on the asked relation, with names they have among their checks.
 
-    SABOTAGES, seen red: ``by_size`` takes heavy from the small end: ``assert (180.8 >= 200.0)``; the size of a ``user:*``
-    answer is taken from its excluded names: ``AssertionError: 13`` / ``assert 0 == 40``."""
+    SABOTAGES, seen red: heavy from the small end: ``assert (180.8 >= 200.0)``; a ``user:*`` answer sized by its excluded
+    names: ``assert 0 == 40``; a group's checks drawn from all only: ``assert (0 >= 2)``."""
     from tests.oracle import Oracle, OracleTuple
     a = types.SimpleNamespace(world=site, profile=profile, scale=0.01 if profile == 'team' else 0.0002, users=1000 if profile == 'team' else 40,
                               seed=20261206, group_depth=0, issue_mult=0.02, restricted_share=0.5, overlap=0.6)
@@ -64,12 +65,15 @@ def test_the_sampled_classes_are_in_the_order_of_their_true_sizes(site, profile,
     n_obj = w.index.n_pages if site == 'confluence' else w.index.n_issues
     sized: dict = {}
 
-    def measure(people, objects):
-        seen, seers = fs.measured_sizes(a, tmp_path / 'sizes', people, objects)
-        sized.update(seen=seen, seers=seers)
-        return seen, seers
+    asked: list = []
+
+    def measure(users, people, objects, groups):
+        seen, seers, listed = fs.measured_sizes(a, tmp_path / 'sizes', users, people, objects, groups)
+        sized.update(seen=seen, seers=seers, listed=listed)
+        asked.append(len(people))
+        return seen, seers, listed
     qs = fs.sample_questions(w, 9, 1, measure)
-    assert not list((tmp_path / 'sizes').iterdir())
+    assert not list((tmp_path / 'sizes').iterdir()) and asked == [min(len(w.index.users), 40)]
     for i in sized['seers']:
         assert sized['seers'][i] == sum(truth.check('...', 'user', u, 'can_view', obj, f'{prefix}{i}') for u in w.index.users), i
     u = next(iter(sized['seen']))
@@ -79,8 +83,39 @@ def test_the_sampled_classes_are_in_the_order_of_their_true_sizes(site, profile,
     seers = {c: mean([sized['seers'][int(q[2][len(prefix):])] for k, q in qs['reverses'] if k == c]) for c in fs.CLASSES}
     for got in (seen, seers):
         assert got['heavy'] >= got['typical'] >= got['small'] and got['heavy'] > got['small'], (seen, seers)
-    assert [k for k, _ in qs['groups']['lookups']] == list(fs.CLASSES)
-    assert {k for k, _ in qs['groups']['checks']} == set(fs.CLASSES) and all(q[:2] == ('member', 'group') for _, q in qs['groups']['checks'])
+    groups = qs['groups']
+    kind, relation, many = groups['type'], groups['relation'], groups['count']
+    assert (kind, relation) == fs.GROUP_ASKS[site, profile]
+    every = [f'{fs.PREFIX[kind]}{i}' for i in range(many)]
+    size = {g: sum(truth.check('member', 'group', g, relation, kind, n) for n in every) for g in w.index.groups}
+    assert size == {g: n for g, (n, _) in sized['listed'].items()}
+    assert [k for k, _ in groups['lookups']] == list(fs.CLASSES)[:len(groups['lookups'])] and groups['lookups']
+    order = [size[g] for _, g in groups['lookups']]
+    assert order == sorted(order, reverse=True) and order[-1] > 0 and order[0] == max(size.values()), order
+    assert groups['can_view'] == groups['lookups'][0][1]
+    for label, g in groups['lookups']:
+        mine = [q for c, q in groups['checks'] if c == label]
+        assert sum(truth.check(*q) for q in mine) >= min(3, size[g]) and all(q[:4] == ('member', 'group', g, relation) for q in mine), (label, mine)
+        assert not any(truth.check('member', 'group', g, 'can_view', obj, f'{prefix}{i}') for i in range(n_obj)), 'can_view of a group is not empty'
+
+
+def test_a_seeded_file_is_not_generated_a_second_time(tmp_path, monkeypatch):
+    """The sizes are read from a copy of the seeded file, which is left as it was.
+
+    SABOTAGE, seen red: the site is generated again: ``AssertionError: generated a second time``."""
+    a = types.SimpleNamespace(world='jira', profile='open', scale=0.0002, users=40, seed=20261206, group_depth=0, restricted_share=0.5, overlap=0.6)
+    w = fs.make_world(a)
+    path = tmp_path / 'seed.sqlite'
+    eng = fs.base.make_engine(path)
+    fs.base.seed(eng, fs.STORE, gen.schema_text('jira'), gen.generate(w))
+    eng.dispose()
+
+    def again(*_):
+        raise AssertionError('generated a second time')
+    monkeypatch.setattr(gen, 'generate', again)
+    before = path.read_bytes()
+    seen, seers, listed = fs.measured_sizes(a, tmp_path / 'sizes', w.n_users, w.index.users[:3], [0, 1], w.index.groups[:3], seeded=path)
+    assert len(seen) == 3 and len(seers) == 2 and len(listed) == 3 and any(seen.values()) and path.read_bytes() == before
 
 
 def test_the_team_site_is_asked_its_own_questions_and_answers_them_as_built(cell, tmp_path, monkeypatch):
@@ -209,8 +244,8 @@ def test_slow_is_judged_class_by_class_and_each_class_has_its_count(monkeypatch)
 
 # -- the set form, and a shared load ---------------------------------------------------- #
 
-def test_a_graph_cell_of_the_pair_sets_says_so_and_refuses_writes(cell, tmp_path):
-    """The graph index built as sets says so in its record, holds no edge rows and refuses writes.
+def test_a_graph_cell_of_the_pair_sets_says_so_and_measures_its_writes(cell, tmp_path):
+    """The graph index built as sets says so in its record, holds no edge rows, and its writes are timed and measured.
 
     SABOTAGE, seen red: the option does not reach the build: ``assert (1, [...]) == (0, [])``."""
     assert cell('set', '--no-throughput')[0] == 0
@@ -219,12 +254,13 @@ def test_a_graph_cell_of_the_pair_sets_says_so_and_refuses_writes(cell, tmp_path
     build, = [r for r in recs if r['phase'] == 'build']
     assert build['form'] == 'sets' and build['settings']
     assert not build['rows'].get('zanzibar_edge') and any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
-    writes = [r for r in recs if r['phase'] == 'op' and r['op'].startswith('insert: ')]
-    assert writes and all(r['count'] == 0 and r['refused'] and 'PairSetsNotWritable' in r['stopped'] for r in writes), writes
-    flow = {r['what']: r for r in recs if r['phase'] == 'throughput'}
-    assert [w for w, r in flow.items() if r.get('not_run')] == ['mix, 1 client and a writer']
+    writes = [r for r in recs if r['phase'] == 'op' and r['op'].startswith(('insert: ', 'delete: '))]
+    assert writes and all(r['count'] > 0 and not r['refused'] and r['flips'] > 0 for r in writes), writes
+    mem = [r for r in recs if r['phase'] == 'mem' and r['op'].startswith(('insert: ', 'delete: ')) and not r['first']]
+    assert len(mem) == len(writes) and all(r['extra_mb'] is not None and not r['cut'] for r in mem), mem
+    assert not [r for r in recs if r['phase'] == 'throughput' and r.get('not_run')]
     page, failed = fs.report_and_verdict(tmp_path / 'out.jsonl')
-    assert not failed and 'pairs as sets' in page, page.split('## Summary')[0][-800:]
+    assert not failed and 'pairs as sets' in page and 'fan-out was OFF' not in page, page.split('## Summary')[0][-800:]
     assert {'host', 'commit', 'load_at_start', 'free_disk_mb', 'cpu'} <= set(recs[0]) and len(recs[0]['commit']) == 40
 
 
@@ -233,7 +269,7 @@ def test_every_call_can_also_be_made_by_a_process_that_loads_alone(cell):
 
     SABOTAGES, seen red: the lone process forks its call too: ``assert (23 == 23 and False)``; it makes every call:
     ``Left contains 506 more items``."""
-    rc, recs = cell('set', '--no-throughput', '--memory-alone')
+    rc, recs = cell('set', '--no-throughput', '--memory-alone', '--slow-s', '600')     # no call is slow by the machine's load
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
     shared, alone = ([r for r in mem if bool(r.get('alone')) is x] for x in (False, True))
@@ -445,7 +481,8 @@ def test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns
     """The runner alone is stopped: the cell is told (by the runner, or by the kernel when the runner is killed), ends
     its stages and removes its database. Run again: the first cell is skipped, the second made again, the third made.
 
-    SABOTAGES, seen red: on PostgreSQL the copied database is named only after ``create database`` returns: ``Left
+    SABOTAGES, seen red: the runner does not set the knobs: ``assert False`` (not all records have them);
+    on PostgreSQL the copied database is named only after ``create database`` returns: ``Left
     contains one more item: 'tk334_cell_...'``; a started cell counts as finished: ``assert (0 == 0 and ['finished', ..., 'new'] ==
     ['finished', 'started', 'new'])``; no SIGTERM handler: ``assert (['full-f9sr0d71'] == []``; the kernel is not asked
     to tell the cell, SIGKILL case: ``assert not [{'phase': 'done', ...}]`` (the orphan ran on)."""
@@ -464,6 +501,8 @@ def test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns
     _three_whole_columns(run)
     rc, said = run.go()
     assert rc == 0 and said.count('skipped') == 3 and 'starts' not in said, said
+    assert all(r['knobs'] == {'ZANZIBAR_MAX_CLOSURE_FANOUT': '0'} for r in run.records() if r['phase'] == 'start')
+    assert 'fan-out was OFF' in fs.report(run.dir / 'out.jsonl') and 'IN SOME CELLS' not in fs.report(run.dir / 'out.jsonl')
 
 
 def test_when_everything_is_killed_the_next_run_removes_what_was_left(run):
@@ -524,7 +563,6 @@ def test_busy_is_the_cores_that_others_use_and_a_cell_that_runs(monkeypatch, tmp
     assert '2.00 cores' in runner.busy(args)
     args.busy_cores = 2.5
     assert runner.busy(args) is None
-    import fcntl
     with fs.LOCK.open('w') as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         assert runner.busy(args).startswith('a cell is running')
@@ -541,3 +579,213 @@ def test_the_final_run_is_twelve_cells_that_parse():
         ('jira', 'open', None), ('jira', 'team', None), ('confluence', 'open', 0.5), ('confluence', 'open', 0.05)}
     assert {a.graph_form for a in got if a.backend == 'graph'} == {'sets'} and all(a.no_throughput for a in got)
     assert all(a.slow_s == 2.0 for a in got)
+
+
+# -- what the independent check found ----------------------------------------------- #
+
+def _op(engine: str, op: str, answer) -> dict:
+    return dict(phase='op', op=op, answers={'u1': answer}, engine=engine)
+
+
+def test_a_wrong_graph_index_does_not_pass_unmarked_beside_two_engines_called_wrong():
+    """SABOTAGE, seen red: no DISPUTED mark: ``assert ({'bitmap', 'set'} == {'bitmap', 'graph', 'set'}``."""
+    cells = {(e, 'sqlite'): [_op(e, 'what can X see' + (', own ids' if e != 'set' else '') + ', heavy', a)] for e, a in (('graph', ['x', 1]), ('set', ['y', 2]), ('bitmap', ['y', 2]))}
+    bad, _ = fs.compare(cells)
+    assert {c[0] for c in bad} == {'graph', 'set', 'bitmap'} and bad['graph', 'sqlite']['what can X see'].startswith('DISPUTED')
+
+
+def test_the_place_of_a_stage_is_not_written_before_every_check():
+    """Writing a file before a call of 0.06 ms made the set engine's check look slower.
+
+    SABOTAGE, seen red: written every time: ``AssertionError: check`` on ``len(said) < 50``."""
+    s = fs.Stage.__new__(fs.Stage)
+    said: list = []
+    nothing = types.SimpleNamespace(now=dict, since=lambda *a: dict(server_cpu_s=None, seconds=1, clean=True))
+    s.__dict__.update(a=types.SimpleNamespace(op_box=60, slow_s=2.0), spec=dict(only_job=None), stmts=types.SimpleNamespace(n=0), meter=nothing, sizes={}, found={},
+                      slow=set(), calls=0, wrong=0, at=said.append, emit=lambda *a, **k: None)
+    for op in ('check', 'expand'):
+        said.clear()
+        s.ask(op, list(range(500)), lambda q: True, lambda got: (got, 1), int, 0)
+        assert said[0] == f'{op} 0' and (len(said) < 50 if op == 'check' else len(said) == 500), op
+
+
+def test_a_failed_stage_on_a_full_disk_is_an_error_and_not_a_finished_one(tmp_path):
+    """SABOTAGE, seen red: the traceback's ``OSError`` gets out: ``assert 1 == 4``."""
+    env = dict(os.environ, PYTHONPATH=f"{fs.base.ROOT}{os.pathsep}{fs.base.ROOT / 'src'}")
+    with open('/dev/full', 'w') as full:
+        got = subprocess.run([sys.executable, '-m', 'benchmarks.full_scale', 'build', str(tmp_path / 'none.json')], cwd=fs.base.ROOT, env=env, stderr=full)
+    assert got.returncode == 4
+
+
+def test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one(tmp_path):
+    """SABOTAGE, seen red: the next record is written on the broken line: ``assert ['1'] == ['1', '2']``."""
+    out = tmp_path / 'o.jsonl'
+    out.write_text('{"phase": "start", "run": "1"}\n{"phase": "op", "ru')
+    fs.emit(dict(out=str(out), key=dict(run='2')), 'start')
+    assert [r['run'] for r in fs.read_records(out)] == ['1', '2']
+
+
+def test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature(monkeypatch):
+    """SABOTAGES, seen red: the scale, the graph form, the code or the knobs left out: ``assert '28330caf5e9e12a1' !=
+    '28330caf5e9e12a1'`` and the like."""
+    a = types.SimpleNamespace(world='jira', scale=1.0, graph_form='rows')
+    monkeypatch.delenv('ZANZIBAR_MAX_CLOSURE_FANOUT', raising=False)
+    was = fs.run_signature(a)
+    monkeypatch.setenv('ZANZIBAR_MAX_CLOSURE_FANOUT', '0')
+    assert fs.run_signature(a) != was
+    monkeypatch.delenv('ZANZIBAR_MAX_CLOSURE_FANOUT')
+    assert fs.run_signature(a) == was
+    for other in (dict(scale=0.5), dict(graph_form='sets')):
+        assert fs.run_signature(types.SimpleNamespace(**{**vars(a), **other})) != was, other
+    monkeypatch.setattr(fs, 'code_signature', lambda a: 'other code')
+    assert fs.run_signature(a) != was
+
+
+def test_a_runner_that_waits_for_a_quiet_machine_can_be_stopped(tmp_path, monkeypatch):
+    """SABOTAGE, seen red: the wait does not look: ``assert (130 == 130 and (...) < 10)``, after the whole wait."""
+    monkeypatch.setattr(fs, 'LOCK', tmp_path / 'lock')
+    monkeypatch.setattr(runner, 'others_cores', lambda window: time.sleep(0.05) or 4.0)
+    threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+    t0 = time.monotonic()
+    rc = runner.main(['--out', str(tmp_path / 'o.jsonl'), '--dbdir', str(tmp_path / 'db'), '--only', 'jira set', '--busy-wait', '20'])
+    assert rc == 130 and time.monotonic() - t0 < 10
+
+
+@pytest.mark.parametrize('which', ['of the machine', 'of the databases'])
+def test_a_second_runner_is_refused_by_either_lock(which, tmp_path, monkeypatch):
+    """One lock under TMPDIR, one beside the databases, which another TMPDIR does not move.
+
+    SABOTAGES, seen red: either lock is not taken: ``assert 0 == 2``."""
+    monkeypatch.setattr(fs, 'LOCK', tmp_path / 'lock')
+    (tmp_path / 'db').mkdir()
+    (tmp_path / 'c.json').write_text('[]')
+    held = Path(f'{fs.LOCK}-runner') if which == 'of the machine' else tmp_path / 'db' / '.runner.lock'
+    argv = ['--out', str(tmp_path / 'o'), '--dbdir', str(tmp_path / 'db'), '--cells', str(tmp_path / 'c.json')]
+    assert runner.main(argv) == 0
+    with held.open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert runner.main(argv) == 2
+
+
+@pytest.mark.parametrize('where, kept, goes', [('db/full-mine', False, True), ('db/full-mine', True, False), ('elsewhere/full-mine', False, False),
+                                               ('db/mine', False, False), ('db/sub/full-mine', False, False)])
+def test_only_what_a_stopped_cell_made_in_its_place_is_removed(where, kept, goes, tmp_path, monkeypatch):
+    """SABOTAGES, seen red: any directory a record names is removed, or a ``--keep-db`` database is: ``assert not False is
+    False`` (it is gone)."""
+    place = tmp_path / where
+    place.mkdir(parents=True)
+    a = types.SimpleNamespace(dbdir=tmp_path / 'db', seed_cache=None, db='sqlite')
+    monkeypatch.setattr(runner, 'runs_of', lambda a: [[dict(phase='start', run='1', cell_dir=str(place), keep_db=kept)]])
+    runner.remove_left(a)
+    assert (not place.exists()) is goes
+
+
+@pytest.mark.parametrize('codes, rc', [((0, 0), 0), ((1, 0), 1), ((0, 4), 1), ((3, 0), 3)])
+def test_the_runner_says_how_its_cells_ended(codes, rc, tmp_path, monkeypatch):
+    """SABOTAGE, seen red: a failed cell is not passed on: ``assert 0 == 1``."""
+    left = list(codes)
+    monkeypatch.setattr(runner, 'busy', lambda *a: None)
+    monkeypatch.setattr(runner, 'room', lambda *a: None)
+    monkeypatch.setattr(runner.Runner, 'cell', lambda self, argv: left.pop(0))
+    run = types.SimpleNamespace(out=tmp_path / 'o', dbdir=tmp_path / 'db', seed_cache=tmp_path / 's', scale=None, again=False, keep_db=False, list=False)
+    assert runner.Runner(run, CELLS[:2], []).go() == rc
+
+
+@pytest.mark.parametrize('scale, fits', [(1.0, False), (0.5, True)])
+def test_the_room_a_cell_needs_goes_with_its_size(scale, fits, tmp_path, monkeypatch):
+    """SABOTAGE, seen red: the need is not scaled: ``assert ('7000 MB of memory are to be had, 12000 MB are needed' is None)
+    is True``."""
+    monkeypatch.setattr(fs.base, 'free_mb', lambda: 7_000.0)
+    monkeypatch.setattr(runner.shutil, 'disk_usage', lambda p: types.SimpleNamespace(free=10**12))
+    a = types.SimpleNamespace(backend='set', scale=scale, dbdir=tmp_path)
+    run = types.SimpleNamespace(need_free_mb=None, need_disk_mb=None)
+    assert (runner.room(a, run) is None) is fits
+
+
+def test_a_write_that_is_not_in_the_database_is_said():
+    """SABOTAGE, seen red: the database is not asked: ``assert [] == ["add ('a',)"]``."""
+    stage = types.SimpleNamespace(stored=lambda raw: False)
+
+    class Eng:
+        def connect(self):
+            return contextlib.nullcontext(types.SimpleNamespace(execute=lambda *a: types.SimpleNamespace(scalar_one=lambda: 1)))
+    stage.eng = Eng()
+    e = types.SimpleNamespace(session=types.SimpleNamespace(in_transaction=lambda: False), behind=lambda t: None)
+    assert fs.Stage.missing(stage, e, [('add', ('a',))], [5], 4) == ["add ('a',)"]
+
+
+@pytest.mark.parametrize('restores', [True, False])
+def test_a_removal_that_does_not_restore_the_answers_is_said(restores):
+    """SABOTAGE, seen red: the answers after the removal are not held against those before: ``assert [] == ['answers
+    differ after a write that was taken back']``."""
+    written: list = []
+    said: list = []
+
+    def write(op, raw):
+        written.append(op)
+        return len(written)
+    e = types.SimpleNamespace(check=lambda *q: bool(written) and (written[-1] == 'add' or not restores), write=write, pairs=lambda *a: None,
+                              session=types.SimpleNamespace(rollback=lambda: None))
+    meter = types.SimpleNamespace(now=lambda: None, wal=lambda: None, snapshot=lambda: None, share=lambda *a: None,
+                                  since=lambda _: dict(server_cpu_s=None, clean=True, load=0, others_cores=0))
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(slow_s=100.0, op_box=100.0), side=fs.SetSide, meter=meter, stmts=types.SimpleNamespace(n=0), at=lambda what: None,
+                                  first_write=False, unmeasurable=None, missing=lambda *a: [], stored=lambda raw: False, emit=lambda *a, **kw: None,
+                                  expect=lambda ok, what, **_: ok or said.append(what))
+    plan = dict(kind='one', wide=False, target='x', reps=[dict(ops=[('add', ('r',))], probes=[('q',)])])
+    fs.Stage.write(stage, e, plan, 0)
+    assert said == ([] if restores else ['answers differ after a write that was taken back'])
+
+
+def _group_stage(tmp_path, sees, may):
+    """``group_reads`` over a stand-in: ``sees(obj, relation)`` the numbers a lookup gives, ``may(q)`` what check says."""
+    recs: list = []
+    asked: list = []
+
+    class Answer(_Got):
+        def __init__(self, ids):
+            self.ids = ids
+
+        def bitmap(self):
+            return self.ids
+
+    def can_see(name, obj, ids=None, of=('...', 'user'), relation='can_view'):
+        asked.append((name, obj, of, relation))
+        return Answer({fs.OWN + i for i in sees(obj, relation)})
+    stage = _reads_stage(tmp_path, lambda phase, **kw: recs.append(dict(kw, phase=phase)), None)
+    groups = dict(type='project', relation='role_developers', count=4, checks=[('heavy', ('member', 'group', 'g1', 'role_developers', 'project', 'P0'))],
+                  lookups=[('heavy', 'g1')], can_view='g1')
+    fs.Stage.group_reads(stage, t334._engine(check=may, can_see=can_see), stage.a, groups, None, __import__('random').Random(1), 4, lambda: None)
+    return asked, {r['where'] for r in recs if r['phase'] == 'assertion_failed'}, recs
+
+
+def test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check(tmp_path):
+    """On the relation of ``GROUP_ASKS`` with its own objects, and once on ``can_view``, which has to be empty.
+
+    SABOTAGES, seen red: the group is asked as a person: ``('g1', 'project', ('...', 'user'), ...)`` in the calls; no
+    referee: ``assert set() == {'check and "...oup disagree'}``; a full ``can_view`` answer is let by: ``assert set() ==
+    {'a group see...always empty'}``."""
+    sees = lambda obj, relation: {1} if relation == 'role_developers' else set()     # noqa: E731
+    may = lambda *q: q[3] == 'role_developers' and q[5] == 'P1'                      # noqa: E731
+    asked, wrong, recs = _group_stage(tmp_path, sees, may)
+    assert sorted(set(asked)) == [('g1', 'project', ('member', 'group'), 'role_developers'), ('g1', 'ticket', ('member', 'group'), 'can_view')] and not wrong, (asked, wrong)
+    assert {r['op'] for r in recs if r['phase'] == 'op'} == {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, can_view'}
+    _, wrong, _ = _group_stage(tmp_path, sees, lambda *q: False)
+    assert wrong == {'check and "what can X see" of a group disagree'}
+    _, wrong, _ = _group_stage(tmp_path, lambda obj, relation: {1}, lambda *q: q[5].endswith('1'))
+    assert wrong == {'a group sees something through can_view, which the report calls always empty'}
+
+
+def test_the_report_flags_an_empty_group_row_and_says_the_naming(tmp_path):
+    """SABOTAGES, seen red: no flag: ``assert (0 == 2)``; the naming is not said: ``assert ('names 4.5 ms' in ...``."""
+    base = dict(phase='op', engine='set', db='sqlite', count=1, p50_ms=5.0, p95_ms=None, p99_ms=None, max_ms=5.0, mean_ms=5.0, first_p50_ms=5.0, first_max_ms=5.0,
+                which='repeat', stopped=None, statements_p50=1, client_cpu_ms=1.0, server_cpu_ms=None, answers={}, refusals={}, slow=False, clean=True, load=0)
+    page = _written(tmp_path / 'r', dict(base, op='what can X see, group, heavy', size_p50=0, size_max=0, naming_p50_ms=0.0),
+                    dict(base, op='what can X see, heavy', size_p50=9, size_max=9, naming_p50_ms=4.5),
+                    dict(base, op='what can X see, group, can_view', size_p50=0, size_max=0, naming_p50_ms=0.0))
+    summary, detail = page.split('## Detail')
+    for part in (summary, detail):
+        rows = {x.split('|')[1].strip(): x for x in part.splitlines() if x.startswith('| ')}
+        empty = [k for k, x in rows.items() if 'ALL ANSWERS EMPTY' in x]
+        assert len(empty) == 2 and all('group' in k for k in empty), (empty, rows)
+    assert 'names 4.5 ms' in summary and "of it 4.5 ms the benchmark's naming" in detail
+    assert 'can_view (always empty on this site)' in summary

@@ -7,7 +7,7 @@
 A FINISHED cell (it ended, with this code and these options) is skipped. One that only STARTED is run again, after what its
 run left behind is removed. Nothing starts on a busy machine or without the memory and disk a cell is expected to need. On
 SIGTERM the running cell is stopped and removes its database (``--keep-db``: leaves it). Each cell is a process of
-``benchmarks/full_scale.py``. Exit: 0 all done, 1 a check failed, 2 refused or a cell had no room, 3 a limit, 130 stopped.
+``benchmarks/full_scale.py``, with the library's cap on the closure fan-out off (``KNOBS``). Exit: 0 all done, 1 a check failed, 2 refused or a cell had no room, 3 a limit, 130 stopped.
 """
 from __future__ import annotations
 
@@ -39,6 +39,9 @@ ENGINES = {'set': ['--opens', '0'], 'bitmap': ['--opens', '1'], 'graph': ['--ope
 #: From loads of about 11 GB and a graph build beside its temporary files (docs/tk363-benchmark-runner-2026-12-27.md).
 NEEDS = {'set': (12_000, 8_000), 'bitmap': (3_000, 10_000), 'graph': (12_000, 25_000)}
 LEAST = (500, 1_000)
+#: The library's settings of every cell, in place of the environment's: the figures of a wide write are of the write made,
+#: not of its refusal at the default cap. Recorded in each run and part of its signature (``full_scale.knobs``).
+KNOBS = {'ZANZIBAR_MAX_CLOSURE_FANOUT': '0'}
 
 
 def final_cells() -> list:
@@ -135,7 +138,7 @@ def others_cores(window: float) -> float:
     return max(0.0, (fs.machine_busy() - m0 - (own() - o0)) / (time.monotonic() - t0))
 
 
-def busy(run) -> str | None:
+def busy(run, stopped=lambda: False) -> str | None:
     """Why the machine is busy, or None. Busy: a cell is running, or other processes used more than ``--busy-cores`` cores
     over ``--busy-window`` seconds; waited out for up to ``--busy-wait`` seconds. The 1-minute load is not used: it still
     counts the cell that just ended."""
@@ -144,7 +147,7 @@ def busy(run) -> str | None:
         why = f'a cell is running on this machine ({fs.LOCK} is held)' if cell_running() else None
         if why is None and (used := others_cores(run.busy_window)) > run.busy_cores:
             why = f'other processes used {used:.2f} cores over {run.busy_window:g} s (at most {run.busy_cores:g})'
-        if why is None or time.monotonic() >= until:
+        if why is None or stopped() or time.monotonic() >= until:
             return why
 
 
@@ -199,7 +202,10 @@ class Runner:
             if state == 'finished':
                 print(f'{say} skipped: {why}', flush=True)
                 continue
-            if said := busy(self.run):
+            said = busy(self.run, lambda: self.stopped)
+            if self.stopped:
+                break
+            if said:
                 print(f'{say} REFUSED, the machine is busy: {said}', flush=True)
                 return 2
             Path(a.dbdir).mkdir(parents=True, exist_ok=True)
@@ -254,17 +260,25 @@ def main(argv: list | None = None) -> int:
         p.error(f'no such cell: {", ".join(sorted(unknown))}; there are: {", ".join(c["name"] for c in cells)}')
     cells = [c for c in cells if not run.only or c['name'] in run.only]
     runner = Runner(run, cells, argv[cut + 1:])
-    with Path(f'{fs.LOCK}-runner').open('w') as lock:
+    if not run.list:
+        run.dbdir.mkdir(parents=True, exist_ok=True)
+    # The second lock lies with the databases: fs.LOCK is under TMPDIR, and a runner with another TMPDIR removed what a live cell was using.
+    with Path(f'{fs.LOCK}-runner').open('w') as lock, (open(os.devnull) if run.list else (run.dbdir / '.runner.lock').open('w')) as here:
         if not run.list:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(here, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 print('REFUSED: another runner is at work on this machine', flush=True)
                 return 2
         old = {s: signal.signal(s, runner.stop) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        set_before = {k: os.environ.get(k) for k in KNOBS}
+        os.environ.update(KNOBS)
         try:
             return runner.go()
         finally:
+            for k, was in set_before.items():
+                os.environ.pop(k, None) if was is None else os.environ.__setitem__(k, was)
             for s, was in old.items():
                 signal.signal(s, was)
 

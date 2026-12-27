@@ -86,3 +86,28 @@ jira f=0.005 graph sqlite: call | shared base + extra MB | alone base + extra MB
   insert: one new issue [insert] | 99.7 + 33.2 cut | 99.2 + 34.4 cut | +1.2
   insert: one person joins a small group [insert] | 99.7 + 33.2 cut | 99.3 + 34.3 cut | +1.1
   insert: a big group gets a project [insert] | 99.7 + 33.2 cut | 99.2 + 35.0 cut | +1.8
+
+# graph index, set form, writes now made (after TK-370)
+
+team f=0.01 graph sqlite: call | shared base + extra MB | alone base + extra MB | alone - shared extra
+  check [member: ... user u12 can_vie] | 99.3 + 0.3 | 99.1 + 0.3 | +0.0
+  check [reporter: ... user u18 can_v] | 99.3 + 0.3 | 99.2 + 0.3 | +0.0
+  check [outsider: ... user u0 can_vi] | 99.3 + 0.3 | 99.1 + 0.3 | +0.0
+  check [hd_outsider: ... user u12 ca] | 99.3 + 0.3 | 99.0 + 0.4 | +0.1
+  expand [heavy: T6423] | 99.3 + 0.3 | 99.1 + 0.3 | +0.0
+  expand [typical: T5454] | 99.3 + 0.3 | 99.1 + 0.4 | +0.1
+  expand [small: T1440] | 99.3 + 0.3 | 99.2 + 0.3 | +0.0
+  who can see Y [heavy: T6423] | 99.3 + 0.8 | 99.2 + 0.9 | +0.1
+  who can see Y [typical: T5454] | 99.3 + 0.8 | 99.1 + 0.9 | +0.1
+  who can see Y [small: T1440] | 99.3 + 0.8 | 99.1 + 0.8 | +0.0
+  what can X see [heavy: u6] | 99.3 + 3.7 | 99.1 + 3.6 | -0.1
+  what can X see [typical: u1] | 99.3 + 3.6 | 99.1 + 3.5 | -0.1
+  what can X see [small: u14] | 99.3 + 2.6 | 99.2 + 2.6 | +0.0
+  check, group [heavy: member group team3 ro] | 99.3 + 0.5 | 99.1 + 0.5 | +0.0
+  check, group [heavy: member group team3 ro] | 99.3 + 0.4 | 99.1 + 0.4 | +0.0
+  insert: one new issue [insert] | 100.4 + 1.4 | 103.0 + 1.3 | -0.1
+  delete: one new issue [delete] | 100.4 + 1.3 | 102.9 + 0.7 | -0.6
+  insert: one person joins a small group [insert] | 100.4 + 159.7 | 103.2 + 156.0 | -3.7
+  delete: one person joins a small group [delete] | 100.4 + 161.6 | 103.2 + 158.8 | -2.8
+  insert: a big group gets a project [insert] | 100.4 + 156.1 | 103.1 + 153.4 | -2.7
+  delete: a big group gets a project [delete] | 100.4 + 162.8 | 103.0 + 159.7 | -3.1

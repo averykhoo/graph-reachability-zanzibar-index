@@ -40,7 +40,36 @@ del MUT['form_from_option']
 MUT['interrupt_leaves_statements'] = (F, "                self.end_statements()           # before", "                pass           # before", f'{T3}::test_a_cell_told_to_stop_ends_its_statements_before_it_drops_anything')
 MUT['group_cap_unused'] = (F, "cap = getattr(a, 'group_cap', None) or a.call_cap", "cap = a.call_cap", f'{T3}::test_a_group_question_has_a_limit_of_its_own')
 MUT['name_after_create'] = (F, "        self.template = database        # named before", "        pass        # named before", f'{T3}::test_a_database_that_is_being_made_is_already_named_for_removal')
-for name in sys.argv[1:] or MUT:
+
+MUT2 = {
+ 'group_as_person': (F, "ids, of=('member', 'group'), relation=rel)", "ids, relation=rel)", f'{T3}::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check'),
+ 'group_referee_off': (F, "self.expect(said == truth, 'check and \"what can X see\" of a group disagree'", "self.expect(True, 'check and \"what can X see\" of a group disagree'", f'{T3}::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check'),
+ 'can_view_not_held': (F, "self.expect(not got, 'a group sees", "self.expect(True, 'a group sees", f'{T3}::test_a_group_is_asked_as_a_group_and_its_answers_are_held_against_check'),
+ 'group_checks_only_random_places': (F, "for name in [*listed[g][1], *(", "for name in [*(", f'{T3}::test_the_sampled_classes_are_in_the_order_of_their_true_sizes'),
+ 'write_not_checked_in_db': (F, "        bad = [f'{op} {raw}' for op, raw in ops if self.stored(raw) != (op == 'add')]", "        bad = []", f'{T3}::test_a_write_that_is_not_in_the_database_is_said'),
+ 'restore_not_checked': (F, "self.expect(states[0] == states[2],", "self.expect(True,", f'{T3}::test_a_removal_that_does_not_restore_the_answers_is_said'),
+ 'left_dir_of_any_place': (R, "where.name.startswith('full-') and where.parent == Path(a.dbdir) and where.is_dir()", "where.is_dir()", f'{T3}::test_only_what_a_stopped_cell_made_in_its_place_is_removed'),
+ 'left_kept_db_removed': (R, " or start.get('keep_db'):", ":", f'{T3}::test_only_what_a_stopped_cell_made_in_its_place_is_removed'),
+ 'runner_hides_failed_check': (R, "        if any(c not in (0, 3) for c in codes):\n            return 1", "        if False:\n            return 1", f'{T3}::test_the_runner_says_how_its_cells_ended'),
+ 'machine_lock_not_taken': (R, "                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n                fcntl.flock(here", "                fcntl.flock(here", f'{T3}::test_a_second_runner_is_refused_by_either_lock'),
+ 'db_lock_not_taken': (R, "                fcntl.flock(here, fcntl.LOCK_EX | fcntl.LOCK_NB)\n", "", f'{T3}::test_a_second_runner_is_refused_by_either_lock'),
+ 'need_not_scaled': (R, "round(n * a.scale)", "n", f'{T3}::test_the_room_a_cell_needs_goes_with_its_size'),
+ 'scale_not_in_signature': (F, "'tag', 'again', 'mode')", "'tag', 'again', 'mode', 'scale')", f'{T3}::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature'),
+ 'graph_form_not_in_signature': (F, "'tag', 'again', 'mode')", "'tag', 'again', 'mode', 'graph_form')", f'{T3}::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature'),
+ 'code_not_in_signature': (F, "return digest(code_signature(a), gen.schema_text(getattr(a, 'world', 'jira')),", "return digest(gen.schema_text(getattr(a, 'world', 'jira')),", f'{T3}::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature'),
+ 'knobs_not_in_signature': (F, ", *([knobs()] if knobs() else []))", ")", f'{T3}::test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature'),
+ 'runner_sets_no_knobs': (R, "        os.environ.update(KNOBS)\n", "", f'{T3}::test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns'),
+ 'empty_unflagged': (F, "return ', group' in r['op'] and r.get('size_max') == 0", "return False", f'{T3}::test_the_report_flags_an_empty_group_row_and_says_the_naming'),
+ 'naming_unsaid': (F, "            if r.get('naming_p50_ms'):\n", "            if False:\n", f'{T3}::test_the_report_flags_an_empty_group_row_and_says_the_naming'),
+ 'seeded_ignored': (F, "        if seeded is None:\n", "        if True:\n", f'{T3}::test_a_seeded_file_is_not_generated_a_second_time'),
+ 'disputed_off': (F, "        if n := sum(len(engines) > 1 for engines in given.values()):", "        if n := 0:", f'{T3}::test_a_wrong_graph_index_does_not_pass_unmarked_beside_two_engines_called_wrong'),
+ 'place_every_call': (F, "if not op.startswith('check') or time.perf_counter_ns() - told > 1e8:", "if True:", f'{T3}::test_the_place_of_a_stage_is_not_written_before_every_check'),
+ 'full_disk_traceback': (F, "        with contextlib.suppress(OSError):      # a full disk", "        if True:      # a full disk", f'{T3}::test_a_failed_stage_on_a_full_disk_is_an_error_and_not_a_finished_one'),
+ 'torn_line_glued': (F, "            fh.write(b'\\n')                     # after", "            pass                     # after", f'{T3}::test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one'),
+ 'busy_wait_not_stoppable': (R, "if why is None or stopped() or", "if why is None or", f'{T3}::test_a_runner_that_waits_for_a_quiet_machine_can_be_stopped'),
+}
+MUT.update(MUT2)
+for name in (MUT2 if sys.argv[1:] == ['new'] else sys.argv[1:] or MUT):
     f, old, new, tests = MUT[name]
     shutil.rmtree(M, ignore_errors=True)
     shutil.copytree(W, M, ignore=shutil.ignore_patterns('__pycache__', '.git', 'formal', 'docs'))

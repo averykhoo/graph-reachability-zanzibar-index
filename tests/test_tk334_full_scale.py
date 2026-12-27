@@ -448,7 +448,8 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
         cleaned(self)
     monkeypatch.setattr(fs.Cell, 'clean_up', clean_up)
     for engine in fs.ENGINES:
-        rc, recs = cell(engine, *(('--clients', '2') if engine == 'graph' else ()))
+        # Nothing here is slow by its own cost; a loaded machine must not make it so (the graph index's group lookup).
+        rc, recs = cell(engine, '--slow-s', '600', *(('--clients', '2') if engine == 'graph' else ()))
         assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped', 'not_run')]) == (0, [])
         runs[engine, recs[0]['db']] = recs
         ops = {r['op']: r for r in recs if r['phase'] == 'op'}
@@ -459,7 +460,10 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             each = {c: ops[f'{op}, {c}'] for c in fs.CLASSES}
             assert all(r['size_min'] <= r['size_p50'] <= r['size_max'] for r in each.values()), each
             assert each['heavy']['size_p50'] >= each['typical']['size_p50'] >= each['small']['size_p50'], {c: r['size_p50'] for c, r in each.items()}
-        assert {r['op'] for r in recs if r['phase'] == 'op' and ', group' in r['op']} == {f'{op}, group, {c}' for op in ('check', 'what can X see') for c in fs.CLASSES}
+        # The group questions: a class for each size of group that has any (a tiny site may lack one), and can_view once.
+        asked = {r['op'] for r in recs if r['phase'] == 'op' and ', group' in r['op']}
+        classed = {f'{op}, group, {c}' for op in ('check', 'what can X see') for c in fs.CLASSES}
+        assert {'check, group, heavy', 'what can X see, group, heavy', 'what can X see, group, can_view'} <= asked <= classed | {'what can X see, group, can_view'}, asked
         assert [r['phase'] for r in recs].count('warm') == (engine == 'set')
         assert engine != 'set' or next(r for r in recs if r['phase'] == 'warm')['extra_mb'] >= 0
         assert all(r['compared'] for r in recs if r['phase'] == 'mem' and r['op'] in fs.READ_ACTIONS), 'a read copy compared its answer with nothing'
@@ -512,11 +516,11 @@ def test_the_three_engines_leave_the_same_records_and_answer_alike(cell, tmp_pat
             else:
                 assert r['server'].get('why_not') == "the server's processes are not on this machine" or r['server']['base_mb'] > 0, r
     assert shapes['set'] == shapes['bitmap'] == shapes['graph']
-    # check, expand, who, what (a class each), a group: check (the answers there are) and what it can see (a class each), the writes.
-    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 3 * 3 + k + 3 + 2 * 3 for k in (1, 2)), calls
+    # check, expand, who, what (a class each), a group: check (the answers there are), what it can see (a class each) and can_view, the writes.
+    assert calls['set'] == calls['bitmap'] == calls['graph'] and len(calls['set']) in (4 + 3 * 3 + k + n + 1 + 2 * 3 for k in (1, 2) for n in (1, 2, 3)), calls
     assert not list((tmp_path / 'db').iterdir())
     bad, lines = fs.compare(runs)
-    assert not bad and len(lines) == 9 and not any('nobody else' in x for x in lines), lines
+    assert not bad and len(lines) == 10 and not any('nobody else' in x for x in lines), lines
     page = fs.report(tmp_path / 'out.jsonl')
     assert page.count('NO RECORD') and 'NOT FULL SIZE' in page and 'WRONG' not in page
 
@@ -1272,7 +1276,9 @@ def test_a_cell_whose_actions_are_all_slow_makes_few_calls_and_says_how_many(eng
     mem = [r for r in recs if r['phase'] == 'mem' and not r['first']]
     timed = [r for r in mem if r.get('in_reads')]
     # One for each class of each lookup, from its timed call, and no copy beside them.
-    assert [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == [r['op'] for r in mem if r['op'] in fs.LOOKUPS] == [op for op in fs.LOOKUPS for _ in fs.CLASSES], mem
+    groups = sum(r['op'] == 'what can X see, group' for r in mem)
+    each = [*(op for op in fs.LOOKUPS[:3] for _ in fs.CLASSES), *['what can X see, group'] * groups, 'what can X see, group, can_view']
+    assert groups and [r['op'] for r in timed if r['op'] in fs.LOOKUPS] == [r['op'] for r in mem if r['op'] in fs.LOOKUPS] == each, mem
     assert all(r['extra_mb'] >= 0 and r['base_mb'] > 0 and r['ms'] > 0 and r['call'].endswith(', in its timed call') for r in timed), timed
     assert {r['pid'] for r in timed}.isdisjoint(r['pid'] for r in mem if not r.get('in_reads'))
     assert [r['op'] for r in mem].count('check') in (1, 2)      # checks: one of each answer the reads got to
