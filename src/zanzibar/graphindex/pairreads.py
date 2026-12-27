@@ -235,6 +235,8 @@ class _Grants:
             upos: bytes | None) -> None:
         layout = pairsets.LAYOUT
         there = 0 if family is None else pairsets.decode_bits(family, layout)
+        # On a star row the cut removes nothing: its bits are the nodes of this family that
+        # have a residue (I6; no residue is on a wildcard node, which no family holds).
         if branch == 2:
             self.star[chunk] |= pairsets.decode_bits(body, layout) & there
         else:
@@ -243,6 +245,8 @@ class _Grants:
                 self.upos[chunk] |= pairsets.decode_bits(upos, layout) & there
 
     def into(self, ids: BitMap) -> None:
+        # No id is in both ``neg`` and ``upos`` (I6, ``invariants._check_residue_rows``), so
+        # which of the two is taken first makes no difference.
         for chunk in self.star.keys() | self.upos.keys():
             mask = self.upos.get(chunk, 0) | self.star.get(chunk, 0) & ~self.neg.get(chunk, 0)
             if mask:

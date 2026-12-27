@@ -20,7 +20,11 @@ from .invariants import InvariantViolation
 from .models import IndexStore, Node
 
 #: ``IndexStore.description`` of a store whose pairs are in the set form.
-SETS_FORM = 'zanzibar:pairs=sets'
+SETS_FORM = 'zanzibar:pairs=sets2'
+#: The mark of the set form before the residues had sets of their own (TK-382): such a store has
+#: ``zanzibar_residue_ref`` rows and empty residue set tables. No release made one. A statement on
+#: rows finds it (``marked``) and one on sets does not, so no read of either kind answers.
+OLD_SETS_FORM = 'zanzibar:pairs=sets'
 #: Key of ``Session.info`` that moves when this session changes a store's form.
 FORM_EPOCH = 'zanzibar.pair_form_epoch'
 _STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
@@ -31,8 +35,18 @@ class _OtherForm(Exception):
 
 
 def marked(store_id: Any) -> tuple:
-    """The conditions on ``zanzibar_store`` that find the row of a store in the set form."""
-    return (_STORE.c.id == store_id, _STORE.c.description == SETS_FORM)
+    """The conditions on ``zanzibar_store`` that find the row of a store in the set form, the
+    old one included."""
+    return (_STORE.c.id == store_id, _STORE.c.description.in_((SETS_FORM, OLD_SETS_FORM)))
+
+
+def is_sets(store_id: str, description: str | None) -> bool:
+    """Whether the mark on a store's row says the set form; the old set form is refused."""
+    if description == OLD_SETS_FORM:
+        raise InvariantViolation(
+            f'store {store_id!r} keeps its pairs as sets and its residues as rows, a form this '
+            f'version does not read; rebuild_index rebuilds the index')
+    return description == SETS_FORM
 
 
 def rows_guard(store_id: Any, *columns: Any) -> Any:
@@ -53,6 +67,14 @@ def set_form(session: Session, store_id: str, *, sets: bool) -> None:
     if cast(CursorResult, session.execute(query)).rowcount != 1:
         raise InvariantViolation(f'store {store_id!r} has no row to record the pair form on')
     session.info[FORM_EPOCH] = session.info.get(FORM_EPOCH, 0) + 1
+
+
+def forget_old_form(session: Session, store_id: str) -> None:
+    """Take the mark ``OLD_SETS_FORM`` off a store that is about to be emptied and rebuilt."""
+    query = update(_STORE).values(description='').where(
+        _STORE.c.id == store_id, _STORE.c.description == OLD_SETS_FORM)
+    if cast(CursorResult, session.execute(query)).rowcount:
+        session.info[FORM_EPOCH] = session.info.get(FORM_EPOCH, 0) + 1
 
 
 def start_in_set_form(session: Session, store_id: str) -> None:

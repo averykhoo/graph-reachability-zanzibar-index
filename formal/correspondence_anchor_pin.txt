@@ -398,7 +398,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable	py:function	6
 src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable_by_id	py:function	ee51ec56dabf7335
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reachable	py:function	62e00d4763cf601b
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reverse	py:function	0fd4eda6e0e820e3
-src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs	py:function	c8aa7e352686986e
+src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs	py:function	64b624b4027aa1f8
 src/zanzibar/graphindex/core.py::ReachabilityIndex.remove_node	py:function	7ecf2382d26d4bea
 src/zanzibar/graphindex/id_map.py::complete_id_map	py:function	cf0170246992d6aa
 src/zanzibar/graphindex/id_map.py::numbers_of	py:function	78783bd9b19122dc
@@ -438,6 +438,7 @@ src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b18
 src/zanzibar/graphindex/overlay.py::write_call	py:function	cbc86b3325b199df
 src/zanzibar/graphindex/pairaudit.py::audited_pairs	py:function	73465056855ad3ee
 src/zanzibar/graphindex/pairaudit.py::check_residue_sets	py:function	09e5365398527170
+src/zanzibar/graphindex/pairform.py::is_sets	py:function	b370351ed704b3c3
 src/zanzibar/graphindex/pairform.py::set_form	py:function	8e46358e24889594
 src/zanzibar/graphindex/pairreads.py::direct_count	py:function	72d5d01ee5a39c8f
 src/zanzibar/graphindex/pairreads.py::direct_subjects_of	py:function	5b22a7a4261056a1
@@ -664,7 +665,7 @@ src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	f3eaf2ef017252ce
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
 src/zanzibar/store/build.py::_materialise	py:function	ee4cbb31b8e2cb78
-src/zanzibar/store/build.py::rebuild_index	py:function	b64e1c052272c7ac
+src/zanzibar/store/build.py::rebuild_index	py:function	50fc3feffa94c743
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50

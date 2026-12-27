@@ -22,6 +22,7 @@ from collections import Counter
 
 import pytest
 from sqlalchemy import delete, event, insert, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests import test_tk370_pair_writes as t370
@@ -304,6 +305,12 @@ FAULTS = {
         lambda s, w: _run(s, delete(Residue.__table__)
                           .where(Residue.__table__.c.object_node_id == w['doc1'])),
         r'has too many \[\d'),
+    'the last star of a shape not written': (
+        lambda s, w: _run(s, delete(STAR)),
+        r"star set \('user', '...', 'doc', 'can_view'\) lacks objects \["),
+    'a star of a shape no residue has': (
+        lambda s, w: _flip(s, STAR, _star('can_edit'), 'body', w['doc1']),
+        r"star set \('user', '...', 'doc', 'can_edit'\) lacks objects \[\] and has too many"),
     'a set of the wrong family': (
         lambda s, w: _flip(s, BY_SUBJECT, _by(w['u1'], 'can_edit'), 'neg', w['doc1']),
         r'neg of subject \d+ \(doc#can_edit\) lacks objects \[\] and has too many'),
@@ -761,3 +768,190 @@ def test_a_reader_never_sees_a_star_without_its_exclusion(tmp_path):
 
 if rdbms_dsn() is None and not rdbms_required():
     del test_a_reader_never_sees_a_star_without_its_exclusion
+
+
+# --------------------------------------------------------------------------- #
+# What the histories above do not reach (independent check of TK-382, 2026-12-27)
+# --------------------------------------------------------------------------- #
+
+TWO_BANS = '''
+model
+  schema 1.1
+type user
+type doc
+  relations
+    define viewer: [user, user:*]
+    define banned: [user]
+    define hidden: [user]
+    define can_view: viewer but not banned
+    define can_list: viewer but not hidden
+'''
+
+
+def test_exclusions_of_two_relations_in_one_chunk(engine):
+    """Two relations with exclusions of one person have a row each for the same chunk of
+    objects; a lookup that reads both keeps both. In ``t370.DSL`` one relation has exclusions.
+
+    SABOTAGE, 2026-12-27, ``pairreads._Grants.add`` with ``self.neg[chunk] =`` for ``|=``, a
+    wrong ALLOW: ``AssertionError: {}``
+    (``can_list`` or ``can_view`` listed)."""
+    with Session(engine) as s:
+        store = _quiet(Store, s, 'sets', schema=TWO_BANS, paranoia='off')
+        start_in_set_form(s, 'sets')
+        s.commit()
+        for tup in (('user:*', 'viewer', 'doc:1'), ('user:p', 'banned', 'doc:1'),
+                    ('user:p', 'hidden', 'doc:1')):
+            store.add_tuple(*tup)
+        for kw in ({}, dict(object_type='doc')):
+            keys = store.result_keys(store.lookup('user:p', **kw))
+            assert {p for _, _, p in keys} == {'viewer', 'banned', 'hidden'}, kw
+            other = store.result_keys(store.lookup('user:q', **kw))
+            assert {p for _, _, p in other} >= {'can_view', 'can_list'}, kw
+
+
+def test_one_write_changes_two_objects_of_a_chunk(engine):
+    """SABOTAGE, 2026-12-27, ``residuesets.apply`` with ``row[at + ..] =`` for ``|=``: ``neg of
+    subject 4 (doc#can_view) lacks objects [11] and has too many []``."""
+    with Session(engine) as s:
+        store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
+                       paranoia='off', sync=False)
+        start_in_set_form(s, 'sets')
+        s.commit()
+        for op in ('add_tuple', 'remove_tuple'):
+            for d in '12':
+                getattr(store, op)('user:*', 'viewer', f'doc:{d}')
+                getattr(store, op)('user:u1', 'banned', f'doc:{d}')
+            store.catch_up()
+            pairaudit.check_residue_sets(s, 'sets')
+
+
+def test_a_residue_emptied_and_filled_again_in_one_write(engine):
+    """SABOTAGE, 2026-12-27, ``Overlay._send_records`` reads nothing stored for a residue in
+    ``reborn``: ``neg of subject 5 (doc#can_view) lacks objects [] and has too many [4]``."""
+    with Session(engine) as s:
+        w = _world(s)
+        from zanzibar.graphindex import ReachabilityIndex
+        with ReachabilityIndex(s, 'sets')._write_call() as m:
+            old = m.record(w['doc1'])
+            m.set_record(w['doc1'], old.relation, frozenset(), (), ())
+            m.set_record(w['doc1'], old.relation, old.stars, {w['u0']}, ())
+        pairaudit.check_residue_sets(s, 'sets')
+        s.rollback()
+
+
+def test_the_questions_about_a_recorded_node(engine):
+    """A node named by ``upos`` alone is recorded; so is one whose first object is left out;
+    a residue that names a node that is gone says so.
+
+    SABOTAGE, 2026-12-27, each alone: ``objects_naming`` decodes ``neg`` alone: ``{8: BitMap([])} ==
+    {8: BitMap([12])}``;
+    ``recorders`` stops at the first object: ``assert [(5, None, None)] == [(5, 16, 16)]``; ``records_dead_id`` never true on sets:
+    ``assert (False)``."""
+    with Session(engine) as s:
+        w = _world(s)
+        store = _quiet(Store, s, 'sets', paranoia='off')
+        store.add_tuple('user:u1', 'banned', 'doc:3')
+        assert residuesets.objects_naming(s, 'sets', [w['ga']]) == {
+            w['ga']: pairsets.BitMap([w['doc2']])}
+        both = residuesets.objects_naming(s, 'sets', [w['u1']])[w['u1']]
+        assert len(both) == 2
+        for left_out in both:
+            other, = both - pairsets.BitMap([left_out])
+            assert list(residuesets.recorders(s, 'sets', [w['u1']], [left_out])) == [
+                (w['u1'], other, other)]
+        _run(s, update(Residue.__table__).where(Residue.__table__.c.object_node_id == w['doc1'])
+             .values(neg=json.dumps([w['u1'], 10 ** 9])))
+        with store.widx.idx._write_call() as m:
+            assert m.records_dead_id(w['doc1']) and not m.records_dead_id(w['doc2'])
+        s.rollback()
+
+
+def test_a_reverse_read_asks_again_when_a_recorded_node_is_gone(engine, monkeypatch):
+    """The names of a residue's ids come from a second statement: a node that died in between
+    must not fail the read.
+
+    SABOTAGE, 2026-12-27, ``_reverse_sets`` without its condition on ``recorded``: ``the residue of
+    doc:1#can_view records node ids [5] that name no node of the reverse index``."""
+    with Session(engine) as s:
+        _world(s)
+        store = _quiet(Store, s, 'sets', paranoia='off')
+        real, calls = pairreads._nodes_of, []
+
+        def late(*args):
+            calls.append(args)
+            return real(*args) if len(calls) > 1 else {}
+        want = store.widx._reverse_names('can_view', 'doc', '1', 'user', '...')
+        assert want[1] and want[2] == {'u1'}
+        monkeypatch.setattr(pairreads, '_nodes_of', late)
+        assert store.widx._reverse_names('can_view', 'doc', '1', 'user', '...') == want
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize('table', [BY_SUBJECT, STAR])
+def test_a_rebuild_without_a_residue_set_table_is_refused(engine, table):
+    """SABOTAGE, 2026-12-27, ``build._clear_pair_sets`` does not ask for the two tables: ``no such
+    table: zanzibar_residue_by_subject``."""
+    from zanzibar.store.schema_io import TablesNotCreated
+    with Session(engine) as s:
+        _world(s)
+        s.commit()
+        table.drop(s.connection())
+        s.commit()
+        with pytest.raises(TablesNotCreated, match=table.name):
+            rebuild_index(s, 'sets')
+
+
+def test_a_residue_on_no_node_is_refused(engine):
+    """Its bits have no family to go to, and left alone they could go on granting.
+
+    SABOTAGE, 2026-12-27, ``Overlay._send_record_sets`` without the refusal: ``KeyError: 1000000000``."""
+    with Session(engine) as s:
+        _world(s)
+        from zanzibar.graphindex import ReachabilityIndex
+        # PostgreSQL's foreign key refuses the residue row itself
+        with pytest.raises((InvariantViolation, IntegrityError), match='no node|violates'):
+            with ReachabilityIndex(s, 'sets')._write_call() as m:
+                m.set_record(10 ** 9, 'can_view', frozenset({('user', '...')}), (), ())
+        s.rollback()
+
+
+# --------------------------------------------------------------------------- #
+# A set store of before these tables
+# --------------------------------------------------------------------------- #
+
+def test_a_set_store_from_before_the_residue_sets_is_refused(engine):
+    """Every lookup, check and write refuses a store with the mark of the old set form (its
+    residues have reference rows and no sets, so a lookup would leave grants out), and
+    ``rebuild_index`` takes it to rows.
+
+    SABOTAGE, 2026-12-27, each alone: ``pairform.marked`` without the old mark --
+    ``DID NOT RAISE InvariantViolation``; ``is_sets`` without its refusal -- ``the pair form of
+    store 'sets' keeps changing`` for the message; ``rebuild_index`` without
+    ``forget_old_form`` -- ``store 'sets' keeps its pairs as sets and its residues as rows``."""
+    from zanzibar.graphindex.pairform import OLD_SETS_FORM
+    from zanzibar.graphindex.models import IndexStore
+    with Session(engine) as s:
+        w = _world(s)
+        for table in (BY_SUBJECT, STAR):
+            _run(s, delete(table))
+        _run(s, insert(ResidueRef.__table__).values(
+                 store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1']),
+             update(IndexStore.__table__).values(description=OLD_SETS_FORM))
+        s.commit()
+    ask = dict(object_type='doc', relation='can_view')
+    calls = [lambda st: st.lookup('user:u0'), lambda st: st.lookup('user:u0', **ask),
+             lambda st: st.lookup('group:a#member'),
+             lambda st: st.lookup('user:u0', object_type='doc'),
+             lambda st: st.lookup_bitmap('user:u0', **ask),
+             lambda st: st.lookup_reverse('can_view', 'doc:1'),
+             lambda st: st.widx.check('...', 'user', 'u0', 'viewer', 'doc', '1'),
+             lambda st: st.widx.check('...', 'user', 'u0', 'can_view', 'doc', '1'),
+             lambda st: st.add_tuple('user:u2', 'viewer', 'doc:2')]
+    for call in calls:
+        with Session(engine) as s, pytest.raises(InvariantViolation, match='does not read'):
+            call(_quiet(Store, s, 'sets', paranoia='off'))
+    with Session(engine) as s:
+        rebuild_index(s, 'sets')
+        store = _quiet(Store, s, 'sets', paranoia='full')
+        assert _docs(store, store.lookup('user:u0', **ask), 'can_view') == {'1', '2', '3'}
+        store.add_tuple('user:u2', 'viewer', 'doc:2')

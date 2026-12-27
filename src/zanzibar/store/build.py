@@ -297,6 +297,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
         widx, ruleset = open_graph_index(session, index_store_id)
         # The same store lock every applier takes first (``advance_index``): a
         # concurrent catch_up cannot interleave with the delete-and-rebuild.
+        pairform.forget_old_form(session, index_store_id)      # or the lock refuses it
         widx.idx._lock_store()
         session.refresh(cursor)
         watermark = log_watermark(session, source_store_id)

@@ -1594,7 +1594,10 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `src/zanzibar/graphindex/pairaudit.py::check_residue_sets`. Unmodeled: the model has one
   residue map and no reverse index, so no Lean definition changes (REASONED), and nothing there
   says the sets equal the residues. That is checked, not proved, by
-  `tests/test_tk382_ref_sets.py`.
+  `tests/test_tk382_ref_sets.py`. A set store marked as before these tables is refused
+  by every read and write (`src/zanzibar/graphindex/pairform.py::is_sets`, asked by
+  `ReachabilityIndex.read_pairs` and under the store lock), and `rebuild_index` takes the mark
+  off first; no release made one.
 * **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
   `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through

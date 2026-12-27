@@ -19,6 +19,7 @@ from pathlib import Path
 from sqlalchemy import event, text
 from sqlmodel import Session, create_engine, select
 
+from zanzibar.graphindex.pairform import SETS_FORM
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store.apply import advance_index
 from zanzibar.store.models import IndexCursor, TupleLog
@@ -104,8 +105,8 @@ def main():
     logging.getLogger('zanzibar').addHandler(Capped())
     engine = create_engine(f'sqlite:///{path}')
     with Session(engine) as s:
-        s.execute(text("update zanzibar_store set description='zanzibar:pairs=sets' "
-                       'where id=:s'), {'s': S})
+        s.execute(text('update zanzibar_store set description=:form where id=:s'),
+                  {'form': SETS_FORM, 's': S})
         s.commit()
         widx, ruleset = open_graph_index(s, S)
         proc = DeltaProcessor(widx, ruleset.compiled)

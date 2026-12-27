@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlmodel import Session, SQLModel
 
 from zanzibar.graphindex import pairaudit, residuesets
+from zanzibar.graphindex.pairform import SETS_FORM
 from zanzibar.graphindex.models import ResidueBySubject, ResidueStar
 
 warnings.simplefilter('ignore')
@@ -30,6 +31,8 @@ with Session(engine) as s:
     t1 = time.perf_counter()
     sets.write(s, 's')
     s.execute(text("delete from zanzibar_residue_ref where store_id = 's'"))
+    s.execute(text("update zanzibar_store set description = :form where id = 's'"),
+              {'form': SETS_FORM})
     s.commit()
     t2 = time.perf_counter()
     print(f'read {t1 - t0:.1f} s, write and delete refs {t2 - t1:.1f} s, peak '
