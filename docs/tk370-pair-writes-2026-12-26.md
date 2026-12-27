@@ -2,7 +2,7 @@
 
 FROZEN 2026-12-27 (session 2026-12-26a): below, the doc as it stood
 
-Status: ACTIVE-PLAN. Row G7 of [`tk334-breakdown-2026-12-26.md`](tk334-breakdown-2026-12-26.md).
+Row G7 of [`tk334-breakdown-2026-12-26.md`](tk334-breakdown-2026-12-26.md).
 Before it, a write on a store in the set form was refused. Provenance: READ = first-hand in the
 code, MEASURED = run by the building agent (commands below), REASONED otherwise.
 
@@ -102,7 +102,7 @@ direct neighbours read as ORM nodes in `core.py::_remove_node_unsafe` (READ). Ro
 
 ## Tests
 
-`tests/test_tk370_pair_writes.py`, 83 tests; its docstring holds the sabotage table. Run on
+`tests/test_tk370_pair_writes.py`, the tests, 2026-12-27; its docstring holds the sabotage table. Run on
 SQLite and PostgreSQL (MEASURED 2026-12-27; one test, the plans, is skipped on the server).
 
 The write suites with every store forced into the set form
