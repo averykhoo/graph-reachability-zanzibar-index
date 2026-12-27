@@ -1,5 +1,7 @@
 # TK-381: "what can X see" on the graph index reads only what can grant
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-381 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-381. Freeze when it closes. Plan and prototype: `docs/tk379-see-all-2026-12-27.md`.
 
 Labels: **RUN** (executed, literal numbers), **READ** (first-hand in the code), **REASONED** (argued, not run).

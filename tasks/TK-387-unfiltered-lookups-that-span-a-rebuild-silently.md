@@ -1,0 +1,20 @@
+---
+type: Task
+id: TK-387
+title: Unfiltered lookups that span a rebuild silently miss grants
+brief: Reread when the index moved, as lookup_bitmap does; fails closed today
+pri: LATER
+state: open
+deps: [TK-381, TK-380]
+source: session 2026-12-26a
+created: 2026-12-27
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+MEASURED 2026-12-27 on PostgreSQL by the check of TK-381, before and after TK-381: when `rebuild_index` commits between the statements of an unfiltered `Store.lookup`, the answer silently lacks standing grants (2 to 5 reads a run of 60 to 80 rebuilds). It fails closed. `lookup_bitmap` rereads when the cursor or the generation moved (`Store._at_one_moment`); give `lookup` and `lookup_reverse` the same. Sibling of TK-380 (a check spanning a rebuild); build together.
+
+## Read first
+- docs/evidence/tk381-check-2026-12-27.md, finding 4; docs/tk369-pair-reads-2026-12-26.md
+
+## Log

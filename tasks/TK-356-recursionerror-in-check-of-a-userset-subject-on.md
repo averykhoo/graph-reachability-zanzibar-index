@@ -5,7 +5,7 @@ title: RecursionError in check() of a userset subject on deep parent chains (gra
 brief: A check whose subject is a group fails about 100 page levels down; a person is fine
 pri: LATER
 state: open
-deps: [TK-369, TK-381]
+deps: [TK-369, TK-381, TK-386]
 source: session 2026-12-23a
 created: 2026-12-25
 moved: 2026-12-23a
