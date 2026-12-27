@@ -385,8 +385,8 @@ def test_a_gap_over_the_aligned_id(engine, monkeypatch):
 
 @pytest.mark.parametrize('sets', [False, True])
 def test_who_tells_the_self_checks(engine, monkeypatch, sets):
-    """A build into edge rows tells the guard that reads them; a build into pair sets does not,
-    since nothing checks those yet (G8 of docs/tk334-breakdown-2026-12-26.md)."""
+    """A build tells the guard, into edge rows and into pair sets alike (until TK-371 a build
+    into pair sets did not, since no check read them)."""
     told: list = []
     monkeypatch.setattr(bulk_module, 'note_bulk_load', lambda session, index: told.append(index))
     with Session(engine) as s:
@@ -394,7 +394,7 @@ def test_who_tells_the_self_checks(engine, monkeypatch, sets):
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
         build(s, 'x', sets=sets)
-    assert told == ([] if sets else ['x'])
+    assert told == ['x']
 
 
 def test_waiting_rows_are_sent_at_the_byte_cap(engine, monkeypatch):

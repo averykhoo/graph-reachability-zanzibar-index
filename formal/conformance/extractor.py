@@ -321,7 +321,8 @@ def extract_sql_state(session, store_id: str) -> dict:
 
     `edge_counts` carries `direct_edge_count`-weighted multiplicity for the same
     keys as `edges`; `derived_flag` records `Edge.derived` per key so the
-    schema-driven P3 exemption can be cross-checked against it.
+    schema-driven P3 exemption can be cross-checked against it (`None` on a
+    store whose pairs are compressed sets, which keeps no flag).
     """
     from zanzibar.graphindex.models import Node, Residue
     from zanzibar.graphindex.pairstore import iter_pairs
@@ -347,7 +348,9 @@ def extract_sql_state(session, store_id: str) -> dict:
         # arm; `diff_states` applies the derived-arm drop.
         edge_counts[(subj, obj)] = (edge_counts.get((subj, obj), 0)
                                     + e.direct_edge_count)
-        derived_flag[(subj, obj)] = derived_flag.get((subj, obj), False) or e.derived
+        # ``None``: a store in the set form keeps no flag.
+        derived_flag[(subj, obj)] = (None if e.derived is None else
+                                     bool(derived_flag.get((subj, obj))) or e.derived)
 
     residues: dict[tuple, tuple] = {}
     for r in session.exec(
@@ -510,7 +513,7 @@ def _classify_edges(py: dict, tainted: frozenset) -> dict:
         obj = key[1]
         by_schema = (obj[0], obj[2]) in tainted
         by_flag = py["derived_flag"].get(key, False)
-        if by_schema != by_flag:
+        if by_flag is not None and by_schema != by_flag:
             bad.append((key, by_schema, by_flag))
         (derived if by_schema else untainted).add(key)
     if bad:

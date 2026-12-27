@@ -701,9 +701,10 @@ def test_a_form_changed_under_an_open_write_call_is_not_committed(engine):
 
 
 @pytest.mark.parametrize('name', ['full', True])
-def test_the_full_checker_refuses_a_set_store(engine, name):
-    """The whole-store audit reads edge rows (row G8), so on a set store it refuses the commit:
-    it never passes without having looked."""
+def test_the_full_checker_checks_a_set_store(engine, name):
+    """The whole-store audit reads the pair tables of a set store (TK-371; until then it
+    refused every commit of one): a healthy write commits, and on a damaged store the next
+    one is refused and leaves nothing."""
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
@@ -711,10 +712,14 @@ def test_the_full_checker_refuses_a_set_store(engine, name):
             start_in_set_form(s, 'sets')
             s.commit()
             store = Store(s, 'sets', paranoia=name)
-        with pytest.raises(InvariantViolation):
-            store.add_tuple('user:u0', 'member', 'group:a')
-        assert not store.check('user:u0', 'member', 'group:a')
-        assert consistent(s, 'sets') == {}
+        store.add_tuple('user:u0', 'member', 'group:a')
+        assert store.check('user:u0', 'member', 'group:a') and consistent(s, 'sets')
+        s.commit()
+        with engine.begin() as beside:          # behind the guard: now in ``reach_in`` only
+            beside.execute(ReachOut.__table__.delete())
+        with pytest.raises(InvariantViolation, match='not in reach_out'):
+            store.add_tuple('user:u1', 'member', 'group:b')
+        assert not store.check('user:u1', 'member', 'group:b')
 
 
 def test_residue_paranoia_still_finds_a_lost_bridge(engine):

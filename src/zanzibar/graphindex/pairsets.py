@@ -440,7 +440,8 @@ class PairSets:
         nodes created and deleted. A node is born in this call or an earlier one than its first
         pair, and dies in this call or a later one than its last: ``reach_where`` is kept from
         the families as they are here. A birth after a pair INTO the node, and a death with a
-        pair left on either side, raise; a concrete node never born cannot be told from a
+        pair left on either side, raise, as does an id listed twice in ``born`` or in
+        ``died``; a concrete node never born cannot be told from a
         wildcard and is not caught.
 
         Takes the store's lock, unless ``locked`` says the transaction holds it already (a
@@ -455,6 +456,9 @@ class PairSets:
         if not locked:
             self.lock()
         born, died = list(born), list(died)
+        for nodes, what in ((born, 'born'), (died, 'dead')):
+            if len({i for i, _, _ in nodes}) != len(nodes):
+                raise InvariantViolation(f'a node is listed as {what} twice in one call')
         self._refuse_pairs(born, (_IN.c.object_id,), 'born after a pair into it')
         flips = self._apply_in(changes)
         add: dict[tuple[int, int], int] = defaultdict(int)
