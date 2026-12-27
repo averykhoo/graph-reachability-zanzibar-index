@@ -435,6 +435,19 @@ def runs_in(path: Path) -> dict:
     return runs
 
 
+def torn_lines(path: Path) -> list:
+    """For each line that cannot be read, the run it was of: that of the line before it, as one cell writes at a time."""
+    out: list = []
+    before = None
+    for x in path.read_text().splitlines():
+        try:
+            before = json.loads(x)['run']
+        except ValueError:
+            if x.strip():
+                out.append(before)
+    return out
+
+
 def main(argv: list | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('records', type=Path)
@@ -445,29 +458,39 @@ def main(argv: list | None = None) -> int:
     timed = 0                           # kinds and stages that a time limit ended
     failed = 0                          # checks of the runs themselves
     runs = runs_in(a.records)
-    if (broken := sum(bool(x.strip()) for x in a.records.read_text().splitlines()) - sum(map(len, runs.values()))):
-        print(f'GAP: {broken} lines of the file cannot be read')
-        holes += 1
-    # A cell that was started again is judged whole in its last run. The wrong answers of an earlier run still count.
+    # A cell that was started again is judged whole in its last run. What an earlier run found wrong still counts if the
+    # last run is of the same code: nothing was mended, so the fault only did not show again. Else it is told in words.
     # The last is both the last by its number, the time it began, and the last in the file, which the report publishes.
     asked = {run: next((r['options'] for r in recs if r['phase'] == 'start'), {'run': run}) for run, recs in runs.items()}
     cells = {run: (*(recs[0].get(x) for x in CELL), *(asked[run].get(x) for x in (*ASKED, 'run'))) for run, recs in runs.items()}
     last = {cells[run]: run for run in sorted(runs, key=lambda x: (len(x), x))}
     finals = {*last.values(), *{cells[run]: run for run in runs}.values()}
+    code = {run: next((r.get('code') for r in recs if r['phase'] == 'start'), None) for run, recs in runs.items()}
+    counts = {run for run in runs if run in finals or any(cells[x] == cells[run] and code[x] == code[run] for x in finals)}
+    # Stopped before its first line was whole: it asked nothing, and a later run of the cell stands for it.
+    begun = [x for x in finals if any(r['phase'] == 'start' for r in runs[x])]
+    finals -= {run for run in finals if run not in begun and not any(r['phase'] in ('op', 'assertion_failed', 'done') for r in runs[run])
+               and any(cells[x][:len(CELL)] == cells[run][:len(CELL)] and int(x) > int(run) for x in begun)}
+    mended = 0                          # what replaced runs of other code found wrong
+    if (broken := sum(run is None or run in finals for run in torn_lines(a.records))):
+        print(f'GAP: {broken} lines of the file cannot be read')
+        holes += 1
     for run, recs in runs.items():
         head = recs[0]
         final = run in finals
         cell = ' '.join(str(head.get(k)) for k in ('site', 'profile', 'scale', 'engine', 'db') if head.get(k) is not None)
         wrong = failed_checks(recs)
-        failed += len(wrong)
+        told = '' if run in counts else 'replaced by a run of other code, not counted: '
+        failed += len(wrong) if run in counts else 0
+        mended += 0 if run in counts else len(wrong)
         for where in wrong[:20]:
-            print(f'run {run} ({cell}): FAILED CHECK OF THE RUN: {where}')
+            print(f'run {run} ({cell}): {told}FAILED CHECK OF THE RUN: {where}')
         got = referee(recs, worlds)
         if got['why']:
             print(f'run {run} ({cell}): NOT REFEREED: {got["why"]}')
             totals[NOT] += 1
             holes += final
-            lines.append(dict(run=run, cell=cell, why=got['why'], failed=wrong))
+            lines.append(dict(run=run, cell=cell, why=got['why'], failed=wrong, counted=run in counts))
             continue
         count = Counter((source, v) for v, source, *_ in got['verdicts'])
         print(f'run {run} ({cell}){"" if got["ended"] else ", which did not end"}: {got["tuples"]} tuples in {got["world_s"]} s, '
@@ -475,7 +498,10 @@ def main(argv: list | None = None) -> int:
         for source in sorted({s for s, _ in count}):
             print(f'  {source}: ' + ', '.join(f'{count[source, v]} {v}' for v in (RIGHT, ALLOW, DENY, NOT) if count[source, v]))
         for v, source, question, said, why in got['verdicts']:
-            totals[v] += 1
+            if v in (ALLOW, DENY) and run not in counts:
+                mended += 1
+            else:
+                totals[v] += 1
             if v != RIGHT:
                 lines.append(dict(run=run, cell=cell, verdict=v, source=source, question=question, recorded=said, why=why))
         holes += final * len(got['gaps'])
@@ -487,14 +513,15 @@ def main(argv: list | None = None) -> int:
         for line in got['designed']:
             print(f'  refused by design: {line}')
         for v, source, question, *_ in [x for x in got['verdicts'] if x[0] in (ALLOW, DENY)][:20]:
-            print(f'  {v}: {source}: {" ".join(question)}')
+            print(f'  {told}{v}: {source}: {" ".join(question)}')
         for (source, why), k in Counter((x[1], x[4]) for x in got['verdicts'] if x[0] == NOT).items():
             print(f'  not refereed, {k}: {source}: {why[:150]}')
-        lines.append(dict(run=run, cell=cell, gaps=got['gaps'] if final else [], failed=wrong, cut_by_time=got['timed'], counts={f'{s}: {v}': k for (s, v), k in count.items()}))
+        lines.append(dict(run=run, cell=cell, gaps=got['gaps'] if final else [], failed=wrong, counted=run in counts, cut_by_time=got['timed'], counts={f'{s}: {v}': k for (s, v), k in count.items()}))
     if a.out:
         a.out.write_text(''.join(json.dumps(x) + '\n' for x in lines))
     print('total: ' + ', '.join(f'{totals[v]} {v}' for v in (RIGHT, ALLOW, DENY, NOT)) + (f'; INCOMPLETE, {holes} gaps' if holes else '') + (f'; {timed} cut by time' if timed else '')
-          + (f'; {failed} failed checks of the runs' if failed else ''))
+          + (f'; {failed} failed checks of the runs' if failed else '')
+          + (f'; {mended} wrong or failed in replaced runs of other code, not counted' if mended else ''))
     return 1 if totals[ALLOW] or totals[DENY] or failed else 2 if holes or not (totals[RIGHT] or timed) else 3 if timed else 0
 
 

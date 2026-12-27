@@ -8,7 +8,7 @@ Exit, the first that applies:
 
 | exit | means |
 |---|---|
-| 1 | a WRONG ALLOW or WRONG DENY, or a check of the run itself failed (`assertion_failed`, or `done` with rc 1), in any run of the file |
+| 1 | a WRONG ALLOW or WRONG DENY, or a check of the run itself failed (`assertion_failed`, or `done` with rc 1), in the last run of a cell or in a replaced run of the same code |
 | 2 | nothing was refereed, or a `GAP` line: evidence missing, a stop that is not a time limit, or a run that did not end |
 | 3 | nothing wrong and nothing lost, but time limits cut a part; each part is printed as `not refereed, cut by time: ...` |
 | 0 | every refereed answer is right, nothing is missing, the run ended with rc 0 |
@@ -19,11 +19,18 @@ test: `tests/test_tk362_oracle_referee.py`, whose docstring holds the sabotages.
 **The final run calls it itself** (READ: neither `benchmarks/full_scale_run.py` nor `report-full` runs it or reads its
 exit code). After the cells and the report, on the same records file:
 
-    python -m benchmarks.full_scale_run --out <records> --dbdir <disk>
-    python -m benchmarks.atlassian_scale_bench --mode report-full --out <records>
+    python -m benchmarks.full_scale_run --out <records> --dbdir <disk>; echo "runner exit $?"
+    python -m benchmarks.full_scale_run --out <records> --dbdir <disk> --list      # all 12 cells must say "finished"
+    python -m benchmarks.atlassian_scale_bench --mode report-full --out <records>; echo "report exit $?"
     python -m benchmarks.oracle_referee <records> --out <verdicts.jsonl>; echo "referee exit $?"
 
-Report the figures with that exit code: 0 as refereed, 3 with the printed cut parts beside them, 1 or 2 not as refereed.
+`<records>` is an ABSOLUTE path: the first three put a bare file name in `benchmarks/results/`, the referee does not.
+`<verdicts.jsonl>` is another file: it is overwritten. Run all four from the same commit (`--list` compares the code).
+
+All four are needed. The referee judges the cells that are in the file and cannot know of one that never ran (no room, a
+busy machine): `--list` does. Only the report compares the engines with each other, `expand` and whole lookups included.
+Report the figures with the referee's exit code, and only if `--list` shows 12 finished cells and the report exits 0:
+0 as refereed, 3 with the printed cut parts beside them, 1 or 2 not as refereed.
 
 ## How (READ: the code)
 
@@ -65,8 +72,9 @@ in a run (only `memory` is loaded again, and it writes none of these); a cell th
 
 **The last run.** A cell that was started again is judged for gaps in its last run: the last by run number (the time it
 began) AND the last in the file, which `report-full` publishes. When a merged file puts them apart, both count. Runs
-that asked differently (`oracle_referee.py::ASKED`) are different cells. Wrong answers and failed checks count in every
-run.
+that asked differently (`oracle_referee.py::ASKED`) are different cells. What a replaced run found
+wrong counts while the last run is of the same code (`start.code`): nothing was mended. Of other code it is printed, "not
+counted". A line cut short belongs to the run of the line before it; a run killed before its `start` line is replaced too.
 
 **Cut by time** (exit 3): a whole kind of question, or a stage, that only a time limit ended (`--stage-cap`,
 `--call-cap`, `--group-cap`, the time box, a slow call). A kind with a recorded refusal is not cut.

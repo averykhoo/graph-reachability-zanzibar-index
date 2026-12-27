@@ -472,6 +472,38 @@ def test_a_run_that_a_later_one_replaces_leaves_no_gap_but_its_wrong_answers_cou
     assert refereed([*other, *good], tmp_path)[0] == 2
 
 
+def test_what_a_replaced_run_found_wrong_counts_only_while_the_code_is_the_same(records, tmp_path, capsys):
+    """A fault that was mended (the code signature differs) is told in words: else the file stays red for ever. With the same
+    code nothing was mended, so a good rerun does not wash it away. The last run always counts."""
+    def of(recs, run, code):
+        return [dict(r, run=run, **({'code': code} if r['phase'] == 'start' else {})) for r in recs]
+    failed = [*records, noted(records, 'assertion_failed', where='x')]
+    wrong = edited(records, is_op('check, refused'), lambda r: dict(r, answers={**r['answers'], next(iter(r['answers'])): True}))
+    for bad in (failed, wrong):
+        assert refereed([*of(bad, '1', 'a'), *of(records, '2', 'a')], tmp_path)[0] == 1
+        capsys.readouterr()
+        assert refereed([*of(bad, '1', 'a'), *of(records, '2', 'b')], tmp_path)[0] == 0
+        out = capsys.readouterr().out
+        assert 'replaced by a run of other code, not counted: ' in out and '1 wrong or failed in replaced runs' in out
+        assert refereed([*of(records, '1', 'a'), *of(bad, '2', 'b')], tmp_path)[0] == 1
+
+
+def test_a_run_killed_in_a_write_or_before_its_first_line_is_replaced_like_any_other(records, tmp_path):
+    path, torn = tmp_path / 'r.jsonl', '{"phase": "op", "op": "che\n'
+    text = lambda recs, run: ''.join(json.dumps(dict(r, run=run)) + '\n' for r in recs)  # noqa: E731
+    path.write_text(text(records[:9], '1') + torn + text(records, '2'))
+    assert ref.main([str(path)]) == 0
+    path.write_text(text(records[:9], '1') + text(records[:9], '2') + torn + text(records[9:], '2'))
+    assert ref.main([str(path)]) == 2                           # a line of the last run
+    path.write_text(torn + text(records, '2'))
+    assert ref.main([str(path)]) == 2                           # nobody knows whose
+    none = [noted(records, 'interrupted', why='SIGTERM')]
+    path.write_text(text(none, '1') + text(records, '2'))
+    assert ref.main([str(path)]) == 0
+    path.write_text(text(records, '1') + text(none, '2'))
+    assert ref.main([str(path)]) == 2                           # nothing came after it
+
+
 def refusing(recs: list, start: str) -> list:
     """The record of an engine that refuses every question of the ops that begin with ``start``."""
     return edited(unsampled(recs, start), is_op(start),
