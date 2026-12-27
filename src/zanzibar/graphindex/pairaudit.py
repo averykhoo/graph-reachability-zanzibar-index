@@ -13,7 +13,7 @@ from __future__ import annotations
 import itertools
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 from sqlalchemy import select as sa_select
 from sqlmodel import Session
@@ -40,7 +40,7 @@ class _Facts(NamedTuple):
     references: int
 
 
-def _fail(msg: str):
+def _fail(msg: str) -> NoReturn:
     raise InvariantViolation(f'pair sets: {msg}')
 
 

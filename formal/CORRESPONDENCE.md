@@ -995,7 +995,8 @@ The bullet is corrected in place below.
     (`formal/conformance/extractor.py::derived_relations`), and cross-checked
     against `Edge.derived`
     (`formal/conformance/extractor.py::_classify_edges`), so a corrupted flag
-    cannot move it silently.
+    cannot move it silently (a store on rows only: the set form keeps no flag,
+    `TK-371`, and the state gates drive stores on rows).
 
   **5b. Update 2026-08-04 (E-chain Leg 2) — the ARC-LOCAL half is discharged, and the
   ledger did not move.** The `n ↦ 2n+1` growth the filed text below attributes to
@@ -1583,6 +1584,13 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   only the order of outbox rows within one write differs. The four-table representation has no
   Lean definition: `tests/test_tk370_pair_writes.py` compares it with the edge rows, a fresh bulk
   build and the oracle, not proved.
+* **The self-checks of the second form (`TK-371`, 2026-12-27).** `src/zanzibar/graphindex/invariants.py::check_invariants`
+  and the conformance extractor read a marked store through `src/zanzibar/graphindex/pairstore.py::iter_pairs`,
+  which takes its pairs from `src/zanzibar/graphindex/pairaudit.py::audited_pairs`. That audit also checks what
+  only the storage form can get wrong: both directions hold the same pairs, each path count is the one the direct
+  edges give, the family and `reach_where` sets, dead ids, empty rows. The form keeps no `derived` flag, so I5
+  has nothing to check on it and the extractor records `None`. No Lean definition changes (REASONED: the
+  modeled state is the pairs, not their storage).
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,
@@ -2478,7 +2486,8 @@ no-Lean-impact change, not perf only.)*
   of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
   after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
   cascade) still run for every online write. How it relates to what is modeled:
-  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)` writes the
+  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)`, and since `TK-371`
+    any build into a store already marked for it, writes the
     builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
     edge rows; `tests/test_tk367_pair_builder.py` pins them to the edge rows. Since `TK-369` checks
     and lookups read them (§7.3, "A second stored form of the closure").

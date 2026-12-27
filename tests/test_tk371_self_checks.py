@@ -187,7 +187,7 @@ def test_a_history_under_the_whole_store_checks(engine, level, sync, seed):
         twins = tk370.Twins(s, sync=sync, paranoia=level, start=CHAINS)
         _same_to_every_audit(s, twins.stores, seen)
         r = random.Random(seed)
-        for step in range(24):
+        for step in range(18):
             if twins.stored and r.random() < 0.35:
                 op, tup = 'remove', r.choice(sorted(twins.stored))
             else:

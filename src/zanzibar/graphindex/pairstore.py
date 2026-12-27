@@ -75,9 +75,10 @@ def _set_table_with_rows(session: Session, store_id: str) -> str | None:
     conn = session.connection()
     there = set(inspect(conn).get_table_names())
     node: Any = Node.__table__                  # type: ignore[attr-defined]
-    for model, key in ((ReachFamily, 'store_id'), (ReachIn, 'object_id'),
-                       (ReachOut, 'subject_id'), (ReachWhere, 'subject_id')):
-        table: Any = model.__table__            # type: ignore[attr-defined]
+    models: tuple[tuple[Any, str], ...] = ((ReachFamily, 'store_id'), (ReachIn, 'object_id'),
+                                           (ReachOut, 'subject_id'), (ReachWhere, 'subject_id'))
+    for model, key in models:
+        table = model.__table__
         if table.name not in there:
             continue
         if key == 'store_id':
