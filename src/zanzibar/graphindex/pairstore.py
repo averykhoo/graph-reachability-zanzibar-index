@@ -70,8 +70,8 @@ class RowPairs:
     """What one write reads and changes of a store's pairs, as rows of ``zanzibar_edge``.
 
     A pair row is ``(key, subject_id, object_id, direct count, path count, derived)``. ``key``
-    is never ``None`` for a stored pair, and pairs read together are ordered by it, oldest
-    first. Id arguments are collections without repeats. The ``send_*`` and ``nodes_*``
+    is never ``None`` for a stored pair and gives pairs an order, oldest first. The reads do
+    NOT return in that order unless they say so: the caller sorts. Id arguments are collections without repeats. The ``send_*`` and ``nodes_*``
     methods are told, in the order an ``Overlay`` sends: ``send_stored``, ``nodes_died``,
     ``send_new``; ``nodes_born`` as soon as the nodes are inserted."""
 

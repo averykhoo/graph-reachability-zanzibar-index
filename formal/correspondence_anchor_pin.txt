@@ -434,6 +434,7 @@ src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	e17b06a2f9c3138a
 src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab746
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
 src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b1872
+src/zanzibar/graphindex/pairstore.py::RowPairs	py:class-shell	46bb542f783dfe44
 src/zanzibar/graphindex/processor.py::DeltaProcessor	py:class-shell	f678d6653dd2702e
 src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	e9cbcda4ad4c2d81
 src/zanzibar/graphindex/processor.py::DeltaProcessor._any_residue_reference	py:function	9a7f20f7a9eaae41
