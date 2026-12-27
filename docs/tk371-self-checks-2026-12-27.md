@@ -1,6 +1,8 @@
 # TK-371: the graph index's self-checks see the set form
 
-Status: ACTIVE-PLAN. Row G8 of [`tk334-breakdown-2026-12-26.md`](tk334-breakdown-2026-12-26.md).
+FROZEN 2026-12-27 (session 2026-12-26a): below, the doc as it stood
+
+Status: FROZEN 2026-12-27. Row G8 of [`tk334-breakdown-2026-12-26.md`](tk334-breakdown-2026-12-26.md).
 Provenance: READ = first-hand in the code, MEASURED = run by the building agent, REASONED otherwise.
 
 ## Design
