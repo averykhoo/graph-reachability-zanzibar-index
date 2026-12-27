@@ -1,5 +1,7 @@
 # TK-356: stored final answers for group subjects
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-356 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-356, owner principle DEC-45. Freeze when the row closes.
 
 > **CORRECTION, 2026-12-27: section 1 is wrong as written.** The analysis misses cross shapes and would serve wrong ALLOWs; so would step 1

@@ -1,5 +1,7 @@
 # TK-356 step 1: a group as the subject reads the stored answer
 
+FROZEN 2026-12-27 (session 2026-12-26a): TK-356 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-356. Freeze when the row closes.
 
 **2026-12-27, after the independent check** (corrections; the text below is already corrected):
