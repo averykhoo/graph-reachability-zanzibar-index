@@ -68,7 +68,7 @@ missing pair, is right (REASONED; MEASURED: they hold on every healthy history b
 
 ## Assertions that pinned the interim state, replaced
 
-Three tests asserted that the checks do NOT read a set store. Each now asserts the opposite and a refusal:
+The tests asserted that the checks do NOT read a set store. Each now asserts the opposite and a refusal:
 
 - `tests/test_tk370_pair_writes.py::test_the_full_checker_refuses_a_set_store` is now
   `test_the_full_checker_checks_a_set_store`.
