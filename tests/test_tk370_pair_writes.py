@@ -406,6 +406,56 @@ def test_the_real_layout_and_bound(engine):
         _history(twins, random.Random(7), 30, seen)
 
 
+def test_a_tuple_replaced_by_a_path_in_one_write(engine):
+    """One write call takes a direct link away and adds a path between the same two nodes, and
+    back (``u0`` keeps another group, or its node would go in between): the path count stays 1
+    and only the direct count changes. A count that is not sent is wrong for every later write."""
+    direct = ('...', 'user', 'u0', 'member', 'group', 'b')
+    path, other = (('...', 'user', 'u0', 'member', 'group', g) for g in 'ac')
+    link = ('member', 'group', 'a', 'member', 'group', 'b')
+    pair = ('...', 'user', 'u0', ''), ('member', 'group', 'b', '')
+    with Session(engine) as s:
+        twins = Twins(s, sync=False, start=[link, direct, other])
+        for ops, counts in (([('remove', direct), ('add', path)], (0, 1)),
+                            ([('add', direct), ('remove', path)], (1, 1)),
+                            ([('remove', direct)], None)):
+            for store in twins.stores.values():
+                for op, tup in ops:
+                    getattr(store, f'{op}_tuple')(*_user(tup))
+                store.catch_up()                            # all of ``ops`` in one write call
+            for op, tup in ops:
+                (twins.stored.add if op == 'add' else twins.stored.discard)(tup)
+            assert state(s, 'sets')['pairs'].get(pair) == counts
+            twins.same(Counter())
+
+
+def test_a_pair_born_with_two_direct_edges(engine):
+    """Two tuples of one write give the same person the same relation: the pair is new and has
+    two direct edges. Taking one away leaves the access, taking both ends it."""
+    dsl = """model
+  schema 1.1
+type user
+type doc
+  relations
+    define owner: [user]
+    define editor: [user]
+    define viewer: owner or editor
+"""
+    pair = ('...', 'user', 'al', ''), ('viewer', 'doc', '1', '')
+    with Session(engine) as s:
+        store = Store(s, 'sets', schema=dsl, sync=False)
+        start_in_set_form(s, 'sets')
+        s.commit()
+        for op, relations, counts in (('add', ('owner', 'editor'), (2, 2)),
+                                      ('remove', ('owner',), (1, 1)),
+                                      ('remove', ('editor',), None)):
+            for relation in relations:
+                getattr(store, f'{op}_tuple')('user:al', relation, 'doc:1')
+            store.catch_up()                                # all of them in one write call
+            assert state(s, 'sets')['pairs'].get(pair) == counts
+            assert store.widx.check(*pair[0][:3], *pair[1][:3]) is (counts is not None)
+
+
 def test_the_same_history_gives_the_same_outbox_order(tmp_path, monkeypatch):
     """Rows order pairs by age and sets by id, so their outbox rows can differ in order (not as
     a multiset, above). The order on sets is fixed by the history alone."""
@@ -682,9 +732,10 @@ def test_residue_paranoia_still_finds_a_lost_bridge(engine):
         middle, any_ = nodes['viewer', 'shelf', 's', ''], nodes['viewer', 'shelf', '*', 'any']
         direct, paths = consistent(s, 'sets')[middle, any_]
         assert direct == 1
-        pairsets.PairSets(s, 'sets').apply({(middle, any_): (-direct, -paths)})
-        with pytest.raises(InvariantViolation, match='I14'):
-            check_i14_delta(s, 'sets', info, {('shelf', 's')}, set())
+        for change in ((-direct, 0), (0, -paths)):      # first a pair that is only a path, then none
+            pairsets.PairSets(s, 'sets').apply({(middle, any_): change})
+            with pytest.raises(InvariantViolation, match='I14'):
+                check_i14_delta(s, 'sets', info, {('shelf', 's')}, set())
 
 
 def test_only_an_empty_index_starts_in_the_set_form(engine):
@@ -1098,6 +1149,10 @@ def test_another_stores_ids_are_refused_by_every_write_by_id(engine):
                 assert not isinstance(said.value, InvariantViolation), said.value
                 s.rollback()
         assert (state(s, 'sets'), state(s, 'other')) == before
+        with idx._write_call() as m:                        # nor does a write name them
+            m.know([foreign[0], mine[0]])
+            assert m.names[foreign[0]] is None and m.names[mine[0]] is not None
+        s.rollback()
 
 
 #: a plan line that reads a whole table, or every row one store has of it

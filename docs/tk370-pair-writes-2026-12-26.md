@@ -93,7 +93,10 @@ recomputing `can_view` / `can_edit` for every issue the person gains.
 
 `remove_node`: it first reads every pair of the node. For the heaviest user (5,645,534 pairs),
 `paths_out_of` alone takes 58 s and +581 MB (`full_reads_of_a_node.py`). Memory is linear in the
-node's pairs, about 100 bytes a pair; it is NOT bounded. The whole removal was not run.
+node's pairs, about 100 bytes a pair; it is NOT bounded. The whole removal costs much more: the independent
+check ran it for a user with 276,867 pairs (Jira, f=0.05): 26 to 30 s and +612 MB, about 2.2 KB a pair, most of it
+direct neighbours read as ORM nodes in `core.py::_remove_node_unsafe` (READ). Rows cost the same (+48 MB against
++51 MB for a user with 16,722 pairs), so it is older than this row.
 
 ## Tests
 
@@ -113,3 +116,26 @@ test modules were not run under the switch.
 - A bounded `remove_node`.
 - `docs/evidence/rebuild-race-2026-12-26/{common,race}.py` import the removed
   `_PairSetsNotWritable`; they are evidence scripts and were left.
+
+## The independent check (2026-12-27, MEASURED by a second agent)
+
+Verdict: merge. 0 differences between rows, sets, a recount of the paths from the direct edges and the oracle over 160
+SQLite and 98 PostgreSQL random worlds; 0 half-written commits over about 25,000 interrupted writes; on PostgreSQL,
+270 s of writers, a rebuild in both directions and readers gave 0 wrong ALLOWs and 0 deadlocks. 23 weakenings: 4 were
+real gaps in the tests, closed by `test_a_tuple_replaced_by_a_path_in_one_write`,
+`test_a_pair_born_with_two_direct_edges` and lines in two older tests.
+
+Wide writes, SQLite, shared machine:
+
+| | rows f=0.004 | sets f=0.004 | sets f=0.05 |
+|---|---|---|---|
+| Person into a group of 278, add / remove | 1.60 / 1.57 s | 1.86 / 1.98 s | 19.5 / 20.9 s |
+| Pairs that change | 5,878 | 5,878 | 49,918 |
+| Peak memory | +85 MB | +89 MB | +407 MB |
+| Bytes written | 51 MB | 10 MB | not measured |
+
+At f=0.05 the time goes to reading nodes (34%), writing derived edges object by object (13%), `PairSets.apply` (8%),
+the rule's operands (7%) and block reads (6%).
+
+For the cut-over (TK-372): `build_index(bulk=True)` into an EMPTY store already marked by `start_in_set_form` writes edge
+rows and leaves the mark, so every read denies. Nothing in `src/` does that today.
