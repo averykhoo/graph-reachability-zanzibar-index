@@ -129,7 +129,7 @@ def test_the_count_does_not_grow_with_the_candidates(tmp_path, groups):
             res = w.widx.lookup_reverse('view', 'page', f'p{DEPTH - 1}')
         with statements(engine) as forward:
             w.widx.lookup('member', 'group', 'g1')
-        assert (len(reverse), len(forward)) == (25, 5)
+        assert (len(reverse), len(forward)) == (19, 5)
         assert listed(w, res)[0] == expected_who(w)
         assert what(w, 'g1') == {f'page:p{i}#view' for i in range(DEPTH)} | {
             'page:p0#reader', 'group:g1#member'}
@@ -397,7 +397,7 @@ def test_a_lookup_shares_nothing_while_it_runs(tmp_path):
         with statements(engine, look):
             who(w)
             what(w, 'g1')
-        assert len(found) > 30 and all(f == (NOTHING, NOTHING) for f in found)
+        assert len(found) > 25 and all(f == (NOTHING, NOTHING) for f in found)
         assert 'group:g0#member' in who(other) and 'group:g0#member' not in who(w)
 
 
@@ -435,3 +435,23 @@ def test_a_bare_name_is_read_from_the_database_beside_a_kept_closure(tmp_path):
             return res
         w.widx._read_once(ask)
         assert asked == [1, True]
+
+
+def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
+    """What is kept of "who reaches this node" leaves bare names out, so a check of one must
+    ask the database: answered from there it would be refused, and under ``but not`` allowed."""
+    engine = engine_for(tmp_path)
+    with closing(world(engine, *tree(2), ('add', bare('u5', 'reader', 'page:p0')))) as w:
+        plan = w.rs.compiled.plans['page', 'view']
+        leaf = next(spec.predicate for spec in plan.leaves if spec.kind == 'closure')
+        asked = []
+
+        def ask(widx):
+            res = LookupResult()
+            widx._userset_candidates('view', 'page', 'p0')
+            node = widx.idx.cached_concrete_node(leaf, 'page', 'p0')
+            asked.append(('to', node.id) in widx._reach)
+            asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))
+            return res
+        w.widx._read_once(ask)
+        assert asked == [True, True]

@@ -193,15 +193,18 @@ rule can change: a few on the userset's own object, on any schema.
 
 On some schemas the rule can also change answers on *other* objects. That needs a relation
 with `and` / `but not` that reads the userset both through the userset itself and through
-another relation or object it belongs to. A group type where `member` is granted to another
-group's `member` under a `but not` is one example. For such a userset shape, and only for the
+another relation or object it belongs to. One example is a group type with `any: member` and
+`member: [user, group#any] but not banned`: the groups in `member` arrive through `any`. (With
+`member: [user, group#member] but not banned` there is no such answer.) For such a userset shape, and only for the
 relations it can change:
 
 - {py:meth}`zanzibar.Store.lookup` for that userset runs one `check` per object of those
   relations' types that the index holds. That grows with the size of the store and is slow;
   filter by `object_type` / `relation`, or run it in the background.
 - {py:meth}`zanzibar.Store.lookup_reverse` on such a relation runs one `check` per userset of
-  that shape.
+  that shape that what the object's relation reads is reached by: its grants, its parents and
+  the groups inside those. That follows the object, not the size of the store, except where a
+  grant is to every group (`[group:*#member]`) or a parent is every folder (`[folder:*]`).
 - If the relation is recursive through stored data (groups nested in groups), a `check` of it
   recurses once per level and raises `RecursionError` when the data is deep (some hundred
   levels). It never answers wrong.

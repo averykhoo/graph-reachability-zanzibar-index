@@ -257,3 +257,17 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the read cannot tell a missing chunk from an empty one
 - **control:** reduce: the audit of the stored sets compares both directions (graphindex/pairaudit.py)
 - **from:** TK-386, session 2026-12-26a
+
+## RISK-37: A stored group answer that is wrong but consistent with its references is served without a word
+
+- **affects:** a store damaged from outside or by a cascade bug
+- **why not eliminated:** paranoia residue checks that the stored rows agree with each other, not that the answer is right, for groups as for people; full sees an invented grant of a person by its count but not of a group
+- **control:** individual: the cascade tests and random histories against tests/oracle.py; paranoia fixpoint recomputes the key
+- **from:** TK-356, session 2026-12-26a
+
+## RISK-38: A moved recursive relation still raises RecursionError some 400 to 1,000 levels deep
+
+- **affects:** group checks and listings on very deep chains of such shapes
+- **why not eliminated:** the live evaluation of a shape that moves follows the data
+- **control:** reduce: it is an error, never an answer; TK-384 stores these answers
+- **from:** TK-356, session 2026-12-26a

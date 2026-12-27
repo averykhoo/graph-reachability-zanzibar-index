@@ -1,0 +1,320 @@
+module	mode	rc	seconds	tests	failed	errors	skipped	summary
+formal/conformance/test_conformance_nary_strata.py	on	0	4	20	0	0	0	20 passed in 3.47s
+formal/conformance/test_conformance_state.py	on	0	35	61	0	0	30	31 passed, 30 skipped in 33.55s
+formal/conformance/test_conformance_fragment.py	on	0	3	461	0	0	384	77 passed, 384 skipped in 2.26s
+formal/conformance/test_conformance_enum.py	on	0	2	9	0	0	7	2 passed, 7 skipped in 1.14s
+formal/conformance/test_conformance_leaf_rules.py	on	0	4	80	0	0	76	4 passed, 76 skipped in 3.07s
+formal/conformance/test_conformance_graph.py	on	0	2	55	0	0	54	1 passed, 54 skipped in 1.01s
+formal/conformance/test_conformance_tk149_ttu_derived.py	on	0	2	32	0	0	31	1 passed, 31 skipped in 0.92s
+formal/conformance/test_conformance_bulk_state.py	on	0	1	28	0	0	27	1 passed, 27 skipped in 0.54s
+formal/conformance/test_conformance_remove_graph.py	on	0	3	25	0	0	25	25 skipped in 1.16s
+formal/conformance/test_conformance_enum_objstar.py	on	0	2	4	0	0	4	4 skipped in 0.62s
+formal/conformance/test_conformance_enum_state.py	on	0	2	7	0	0	6	1 passed, 6 skipped in 0.81s
+formal/conformance/test_conformance_generated.py	on	0	2	40	0	0	0	40 passed in 1.56s
+formal/conformance/test_conformance_tk132_leaf_rows.py	on	0	1	11	0	0	11	11 skipped in 0.70s
+formal/conformance/test_conformance_direct_arm.py	on	0	8	4	0	0	0	4 passed in 7.37s
+formal/conformance/test_conformance_spec.py	on	0	2	114	0	0	76	38 passed, 76 skipped in 1.55s
+formal/conformance/test_conformance_random.py	on	0	21	30	0	0	0	30 passed in 19.85s
+tests/test_hypothesis.py	on	0	318	42	0	0	0	42 passed in 314.68s (0:05:14)
+tests/test_matrix.py	on	0	111	21	0	0	0	21 passed in 109.23s (0:01:49)
+tests/test_wildcard_property.py	on	0	8	9	0	0	0	9 passed in 6.87s
+formal/conformance/test_conformance_remove.py	on	1	553	150	11	0	0	11 failed, 139 passed in 550.96s (0:09:10)
+tests/test_lookup_oracle.py	on	0	244	60	0	0	0	60 passed in 240.92s (0:04:00)
+tests/test_lookup_hypothesis.py	on	0	152	18	0	0	0	18 passed in 149.68s (0:02:29)
+formal/conformance/test_conformance_remove.py	off	0	501	150	0	0	0	150 passed in 498.43s (0:08:18)
+tests/test_tk349_edge_batches.py	on	1	89	32	6	0	0	6 failed, 26 passed in 87.08s (0:01:27)
+tests/test_tk349_overlay.py	on	1	263	113	21	0	0	21 failed, 92 passed in 260.91s (0:04:20)
+tests/test_tk349_edge_batches.py	off	0	79	32	0	0	0	32 passed in 77.19s (0:01:17)
+tests/test_tk349_set_evaluation.py	on	1	118	44	4	0	0	4 failed, 40 passed in 115.74s (0:01:55)
+tests/test_tk349_overlay.py	off	0	205	113	0	0	0	113 passed in 202.91s (0:03:22)
+tests/test_tk349_set_evaluation.py	off	1	99	44	3	0	0	3 failed, 41 passed in 96.61s (0:01:36)
+tests/test_tk349_ordered_solve.py	on	1	82	27	1	0	0	1 failed, 26 passed in 80.53s (0:01:20)
+tests/test_tk349_blocks.py	on	1	200	69	9	0	0	9 failed, 60 passed in 196.26s (0:03:16)
+tests/test_tk349_ordered_solve.py	off	1	87	27	1	0	0	1 failed, 26 passed in 85.17s (0:01:25)
+tests/test_tk349_lookup_once.py	on	0	21	15	0	0	0	15 passed in 19.49s
+tests/test_tk349_named_scopes.py	on	1	16	34	1	0	0	1 failed, 33 passed in 14.43s
+tests/test_tk349_named_scopes.py	off	1	16	34	1	0	0	1 failed, 33 passed in 13.74s
+tests/test_tk349_cut_after_send.py	on	0	8	35	0	0	0	35 passed in 5.80s
+tests/test_tk349_write_seams.py	on	1	7	8	4	0	0	4 failed, 4 passed in 5.10s
+tests/test_tk349_write_seams.py	off	0	8	8	0	0	0	8 passed in 5.97s
+tests/test_tk349_edge_batch_guards.py	on	1	8	7	3	0	0	3 failed, 4 passed in 6.35s
+tests/test_tk349_edge_batch_guards.py	off	0	8	7	0	0	0	7 passed in 5.12s
+tests/test_tk349_scope_counts.py	on	1	30	4	2	0	0	2 failed, 2 passed in 26.09s
+tests/test_tk349_scope_counts.py	off	0	27	4	0	0	0	4 passed in 23.90s
+tests/test_tk349_blocks.py	off	1	202	69	2	0	0	2 failed, 67 passed in 197.98s (0:03:17)
+tests/test_tk349_savepoints.py	on	1	57	9	1	0	0	1 failed, 8 passed in 53.52s
+tests/test_tk349_savepoints.py	off	0	48	9	0	0	0	9 passed in 44.96s
+tests/test_tk349_caught_failure.py	on	0	5	16	0	0	0	16 passed in 3.10s
+tests/test_tk349_change_tables.py	on	0	3	12	0	0	0	12 passed in 1.03s
+tests/test_tk349_dead_node_barrier.py	on	0	3	4	0	0	0	4 passed in 1.56s
+tests/test_tk349_statement_lint.py	on	1	3	2	1	0	0	1 failed, 1 passed in 0.68s
+tests/test_tk349_statement_lint.py	off	0	3	2	0	0	0	2 passed in 0.63s
+tests/test_tk349_scope_fuzz.py	on	0	141	4	0	0	0	4 passed in 138.81s (0:02:18)
+tests/test_tk312_scc_cascade.py	on	0	62	19	0	0	0	19 passed in 59.69s
+tests/test_tk312_scc_solve.py	on	0	18	19	0	0	0	19 passed in 13.86s
+tests/test_tk312_stratify.py	on	0	2	25	0	0	0	25 passed in 0.21s
+tests/test_tk349_small_bound.py	on	0	311	32	0	0	0	32 passed in 307.32s (0:05:07)
+tests/test_tk369_pair_reads.py	on	1	108	48	32	0	0	32 failed, 16 passed in 106.28s (0:01:46)
+tests/test_tk369_pair_reads.py	off	0	177	48	0	0	0	48 passed in 173.54s (0:02:53)
+tests/test_tk371_self_checks.py	on	1	133	61	6	0	0	6 failed, 55 passed in 129.68s (0:02:09)
+tests/test_tk370_pair_writes.py	on	0	603	83	0	0	0	83 passed in 599.29s (0:09:59)
+tests/test_tk371_self_checks.py	off	0	188	61	0	0	0	61 passed in 184.25s (0:03:04)
+tests/test_tk382_ref_sets.py	on	1	197	45	2	0	0	2 failed, 43 passed in 192.96s (0:03:12)
+tests/test_tk382_ref_sets.py	off	0	168	45	0	0	0	45 passed in 164.92s (0:02:44)
+tests/test_tk386_filtered_lookup.py	on	1	226	16	1	0	0	1 failed, 15 passed in 223.25s (0:03:43)
+tests/test_tk386_filtered_lookup.py	off	0	394	16	0	0	0	16 passed in 391.41s (0:06:31)
+tests/test_tk381_see_all.py	on	1	593	36	8	0	0	8 failed, 28 passed in 589.50s (0:09:49)
+tests/test_tk356_group_reads.py	on	0	287	23	0	0	0	23 passed in 282.92s (0:04:42)
+tests/test_tk367_pair_builder.py	on	1	143	106	73	0	0	73 failed, 33 passed in 136.68s (0:02:16)
+tests/test_tk367_pair_builder.py	off	0	148	106	0	0	0	106 passed in 143.49s (0:02:23)
+tests/test_tk368_pair_facts.py	on	0	122	48	0	0	0	48 passed in 118.01s (0:01:58)
+tests/test_tk365_pairstore.py	on	1	11	27	6	0	0	6 failed, 21 passed in 6.57s
+tests/test_tk365_pairstore.py	off	1	11	27	1	0	0	1 failed, 26 passed in 7.50s
+tests/test_tk381_see_all.py	off	0	613	36	0	0	0	36 passed in 607.54s (0:10:07)
+tests/test_tk366_pair_path.py	on	1	67	7	2	0	0	2 failed, 5 passed in 63.81s (0:01:03)
+tests/test_processor.py	on	0	14	14	0	0	0	14 passed in 9.71s
+tests/test_tk366_pair_path.py	off	0	67	7	0	0	0	7 passed in 64.47s (0:01:04)
+tests/test_irrelevant_alternatives.py	on	0	246	4	0	0	0	4 passed in 241.17s (0:04:01)
+tests/test_userdocs_prerelease_prose.py	on	0	4	3	0	0	0	3 passed in 0.52s
+tests/test_userdocs_refused_shapes.py	on	0	9	4	0	0	0	4 passed in 6.54s
+tests/test_userdocs_examples.py	on	1	206	40	1	0	0	1 failed, 39 passed in 204.33s (0:03:24)
+tests/test_userdocs_build.py	on	0	29	2	0	0	0	2 passed in 26.34s
+tests/test_userdocs_diagrams.py	on	0	3	2	0	0	0	2 passed in 0.27s
+tests/test_userdocs_examples.py	off	0	215	40	0	0	0	40 passed in 212.47s (0:03:32)
+tests/test_residue_ref_index.py	on	1	12	12	10	0	0	10 failed, 2 passed in 8.25s
+tests/test_residue_ref_index.py	off	0	8	12	0	0	0	12 passed in 4.48s
+tests/test_tk28_streaming_build.py	on	1	410	184	4	0	0	4 failed, 180 passed in 404.22s (0:06:44)
+tests/test_generator_coverage.py	on	0	281	34	0	0	0	34 passed in 275.45s (0:04:35)
+tests/test_bitmap_storage.py	on	0	141	97	0	0	0	97 passed in 137.79s (0:02:17)
+tests/test_tk28_streaming_build.py	off	0	292	184	0	0	0	184 passed in 287.69s (0:04:47)
+tests/test_postgres_ha.py	on	0	6	25	0	0	25	25 skipped in 3.00s
+tests/test_gate_status.py	on	0	14	40	0	0	0	40 passed in 11.24s
+tests/test_bitmap_store.py	on	0	649	97	0	0	0	97 passed in 644.39s (0:10:44)
+tests/test_bitmap_engine_parity.py	on	0	633	49	0	0	0	49 passed in 628.70s (0:10:28)
+formal/conformance/test_w4fragment_scope_pin.py	on	0	1	27	0	0	0	27 passed in 0.24s
+tests/test_tk341_rollback.py	on	0	61	224	0	0	0	224 passed in 57.64s
+tests/test_tk364_pairsets.py	on	0	57	51	0	0	0	51 passed in 54.01s
+tests/test_zt_p5_readjudication.py	on	0	224	22	0	0	0	22 passed in 218.36s (0:03:38)
+tests/test_tk325_team_profile.py	on	0	77	43	0	0	0	43 passed in 73.60s (0:01:13)
+tests/test_gate_lock.py	on	0	56	57	0	0	0	57 passed in 53.51s
+tests/test_tk357_cut_cascade.py	on	0	387	62	0	0	0	62 passed in 383.55s (0:06:23)
+tests/test_tk342_autoflush_off.py	on	1	183	70	1	0	0	1 failed, 69 passed in 179.87s (0:02:59)
+tests/test_tk342_autoflush_off.py	off	0	164	70	0	0	0	70 passed in 159.21s (0:02:39)
+tests/test_schema_shapes.py	on	0	58	30	0	0	0	30 passed in 54.46s
+tests/test_reg_tk80_remove_node_residue.py	on	1	11	11	1	0	0	1 failed, 10 passed in 7.51s
+tests/test_reg_tk80_remove_node_residue.py	off	0	8	11	0	0	0	11 passed in 5.01s
+tests/test_tk138_userset_self_relation.py	on	0	39	12	0	0	0	12 passed in 36.23s
+tests/test_bitmap_read_isolation.py	on	0	179	90	0	0	0	90 passed in 174.65s (0:02:54)
+tests/test_roaring_seams.py	on	0	38	96	0	0	0	96 passed in 34.35s
+tests/test_tk318_lookup_bitmap.py	on	1	329	47	2	0	0	2 failed, 45 passed in 325.23s (0:05:25)
+tests/test_tk347_interrupted_write.py	on	1	1449	50	1	0	0	1 failed, 49 passed in 1444.41s (0:24:04)
+tests/test_tk318_lookup_bitmap.py	off	0	354	47	0	0	0	47 passed in 350.61s (0:05:50)
+tests/test_tk156_lookup_filter.py	on	0	38	11	0	0	0	11 passed in 34.33s
+tests/test_bitmap_ha.py	on	0	72	45	0	0	0	45 passed in 69.06s (0:01:09)
+tests/test_stored_cache_scope.py	on	0	6	10	0	0	0	10 passed in 3.22s
+tests/test_bulk_build.py	on	1	14	8	1	0	0	1 failed, 7 passed in 11.64s
+tests/test_bulk_build.py	off	0	12	8	0	0	0	8 passed in 9.80s
+formal/conformance/test_graphadmission_scope_pin.py	on	0	4	71	0	0	0	71 passed in 2.13s
+tests/test_handoff_lint_count_guard.py	on	0	5	25	0	0	0	25 passed in 2.44s
+tests/test_bitmap_output.py	on	0	110	59	0	0	0	59 passed in 107.39s (0:01:47)
+tests/test_reads.py	on	1	73	28	2	0	0	2 failed, 26 passed in 70.90s (0:01:10)
+tests/test_reads.py	off	0	68	28	0	0	0	28 passed in 65.51s (0:01:05)
+tests/test_tk347_interrupted_write.py	off	0	940	50	0	0	0	50 passed in 937.13s (0:15:37)
+tests/test_tk335_cache_probe.py	on	1	150	62	6	0	0	6 failed, 56 passed in 147.48s (0:02:27)
+tests/test_tk335_cache_probe.py	off	0	144	62	0	0	0	62 passed in 141.93s (0:02:21)
+tests/test_tk343_pg_phase.py	on	0	549	61	0	0	0	61 passed in 547.40s (0:09:07)
+tests/test_star_admitting_intersection.py	on	0	16	12	0	0	0	12 passed in 14.42s
+tests/test_ttu_tupleset_parent_types.py	on	0	8	13	0	0	0	13 passed in 5.48s
+tests/test_bitmap_objects.py	on	0	85	52	0	0	0	52 passed in 82.39s (0:01:22)
+tests/test_bitmap_output_types.py	on	0	26	126	0	0	0	126 passed in 23.73s
+tests/test_handoff_lint_b_prime.py	on	0	3	77	0	0	0	77 passed in 1.40s
+tests/test_tk158_cheap_refusal.py	on	1	47	20	3	0	0	3 failed, 17 passed in 44.89s
+tests/test_tk158_cheap_refusal.py	off	0	36	20	0	0	0	20 passed in 33.98s
+tests/test_zt_p1_hardening.py	on	0	130	23	0	0	0	23 passed in 127.54s (0:02:07)
+formal/conformance/test_leaf_namespace_correspondence.py	on	0	1	8	0	0	3	5 passed, 3 skipped in 0.21s
+tests/test_tk339_paranoia_worklist.py	on	1	11	36	9	0	0	9 failed, 27 passed in 9.03s
+tests/test_tk339_paranoia_worklist.py	off	0	12	36	0	0	0	36 passed in 9.41s
+tests/test_tk126_ttu_target_name_collision.py	on	0	351	58	0	0	0	58 passed in 347.54s (0:05:47)
+tests/test_bitmap_one_statement.py	on	0	109	26	0	0	0	26 passed in 106.50s (0:01:46)
+tests/test_cascade_quiesce_gc.py	on	1	11	12	1	0	0	1 failed, 11 passed in 8.49s
+tests/test_cascade_quiesce_gc.py	off	0	8	12	0	0	0	12 passed in 6.03s
+tests/test_cascade_fixpoint_tier.py	on	0	13	19	0	0	0	19 passed in 11.03s
+tests/test_bitmap_admission.py	on	0	114	27	0	0	0	27 passed in 111.99s (0:01:51)
+tests/test_tk185_read_refusals.py	on	0	6	61	0	0	0	61 passed in 3.18s
+tests/test_tk3_cascade_mark.py	on	0	10	44	0	0	0	44 passed in 7.34s
+tests/test_bitmap_grouping.py	on	0	40	24	0	0	0	24 passed in 37.60s
+tests/test_tk321_openfga_sample_stores.py	on	0	34	66	0	0	0	66 passed in 31.55s
+tests/test_reg18_leaf_name_read_leak.py	on	0	4	6	0	0	0	6 passed in 2.18s
+tests/test_handoff_lint_row_ids.py	on	0	3	17	0	0	0	17 passed in 0.72s
+tests/test_boolean_compile.py	on	0	3	44	0	0	0	44 passed in 0.81s
+tests/test_tk361_object_view.py	on	0	98	29	0	0	0	29 passed in 95.78s (0:01:35)
+tests/test_tk137_openfga_dsl_refusals.py	on	0	2	44	0	0	0	44 passed in 0.45s
+tests/test_connectedstore_multi_instance.py	on	0	8	13	0	0	0	13 passed in 6.03s
+tests/test_reg_tk91_live_keys_repair.py	on	0	4	5	0	0	0	5 passed in 2.16s
+tests/test_tk79_outbox_replica.py	on	0	5	8	0	0	0	8 passed in 3.23s
+tests/test_claim_rot_gate.py	on	0	11	42	0	0	0	42 passed in 8.51s
+tests/test_integration.py	on	0	3	12	0	0	0	12 passed in 1.22s
+tests/test_bitmap_evaluator.py	on	0	75	16	0	0	0	16 passed in 72.23s (0:01:12)
+tests/test_tk179_public_arg_census.py	on	0	92	842	0	0	0	842 passed in 88.74s (0:01:28)
+tests/test_tk154_stale_lookup_ids.py	on	0	5	14	0	0	0	14 passed in 3.81s
+tests/test_tk147_owc_shape_refusal.py	on	0	15	108	0	0	0	108 passed in 13.51s
+tests/test_tk359_loop_flow_graph.py	on	0	119	62	0	0	0	62 passed in 117.25s (0:01:57)
+tests/test_tk155_store_expand.py	on	0	34	14	0	0	0	14 passed in 31.78s
+tests/test_tk140_one_write_path.py	on	0	7	13	0	0	0	13 passed in 5.24s
+tests/test_graphindex.py	on	1	4	33	2	0	0	2 failed, 31 passed in 2.13s
+tests/test_graphindex.py	off	0	3	33	0	0	0	33 passed in 1.90s
+tests/test_wildcard.py	on	0	4	20	0	0	0	20 passed in 2.23s
+tests/test_paranoia_wiring.py	on	1	6	39	1	0	0	1 failed, 38 passed in 4.50s
+tests/test_paranoia_wiring.py	off	0	6	39	0	0	0	39 passed in 4.33s
+tests/test_outbox_snapshot.py	on	1	10	23	2	0	0	2 failed, 21 passed in 7.69s
+tests/test_outbox_snapshot.py	off	0	11	23	0	0	0	23 passed in 9.54s
+tests/test_blind_audit_regressions.py	on	0	4	18	0	0	0	18 passed in 2.18s
+tests/test_tk345_closure_blobs.py	on	1	5	44	5	0	0	5 failed, 39 passed in 2.73s
+tests/test_tk360_union_read.py	on	0	63	15	0	0	0	15 passed in 61.12s (0:01:01)
+tests/test_tk345_closure_blobs.py	off	0	6	44	0	0	0	44 passed in 3.94s
+tests/test_reg_tk69_entity_crossing.py	on	0	21	32	0	0	0	32 passed in 18.18s
+tests/test_tk153_install_trial_ergonomics.py	on	0	16	66	0	0	0	66 passed in 14.47s
+tests/test_admission_rejected.py	on	0	3	21	0	0	0	21 passed in 1.20s
+tests/test_backfill_enumeration.py	on	0	4	3	0	0	0	3 passed in 2.30s
+tests/test_zt_p1_8.py	on	0	5	12	0	0	0	12 passed in 3.59s
+tests/test_tk123_safety_messages.py	on	0	8	39	0	0	0	39 passed in 5.93s
+tests/test_tk123_call_forms.py	on	0	9	36	0	0	0	36 passed in 6.28s
+tests/test_p23_parser_refusal_parity.py	on	0	34	117	0	0	0	117 passed in 32.12s
+tests/test_parity_engine.py	on	1	18	19	6	0	0	6 failed, 13 passed in 15.42s
+tests/test_parity_engine.py	off	0	17	19	0	0	0	19 passed in 14.27s
+tests/test_bitmap_confluence_inherit.py	on	0	156	19	0	0	0	19 passed in 153.81s (0:02:33)
+tests/test_tk131_claude_md_cap.py	on	0	2	9	0	0	0	9 passed in 0.45s
+tests/test_tk228_lookup_shared_memo.py	on	0	20	22	0	0	0	22 passed in 17.94s
+tests/test_tk123_pypi_page.py	on	0	4	9	0	0	0	9 passed in 1.96s
+tests/test_tk311_atlassian_fixtures.py	on	0	115	397	0	0	0	397 passed in 111.75s (0:01:51)
+formal/conformance/test_sorry_scan.py	on	0	2	44	0	0	0	44 passed in 1.03s
+tests/test_tk123_top_level.py	on	0	5	18	0	0	0	18 passed in 3.23s
+tests/test_tk95_truncated_fanout_rollback.py	on	0	18	5	0	0	0	5 passed in 14.88s
+tests/test_reg17_closure_fanout_cap.py	on	0	5	11	0	0	0	11 passed in 2.90s
+tests/test_tk157_store_adopt.py	on	0	7	19	0	0	0	19 passed in 3.85s
+tests/test_tk116_oracle_only_setengine.py	on	0	5	4	0	0	0	4 passed in 2.11s
+tests/test_handoff_lint_active_plans.py	on	0	3	33	0	0	0	33 passed in 0.37s
+tests/test_i14_crossing_middles.py	on	0	4	5	0	0	0	5 passed in 1.69s
+tests/test_tk121_stall_recovery.py	on	1	31	9	2	0	0	2 failed, 7 passed in 28.57s
+tests/test_atlassian_scale_gen.py	on	0	57	18	0	0	0	18 passed in 54.80s
+tests/test_tk121_stall_recovery.py	off	0	25	9	0	0	0	9 passed in 21.65s
+tests/test_out_of_fragment_warning.py	on	0	8	96	0	0	0	96 passed in 5.70s
+tests/test_tk118_residue_i14.py	on	0	5	10	0	0	0	10 passed in 2.63s
+tests/test_connectedstore_concurrency.py	on	0	6	5	0	0	0	5 passed in 3.51s
+tests/test_reg14_residue_gc_elision.py	on	0	4	6	0	0	0	6 passed in 1.95s
+tests/test_tupleset_must_be_direct.py	on	0	13	75	0	0	0	75 passed in 11.02s
+tests/test_schema_ast.py	on	0	2	24	0	0	0	24 passed in 0.26s
+tests/test_schema.py	on	0	2	25	0	0	0	25 passed in 0.32s
+tests/test_invariants_docstring_matches_body.py	on	0	10	4	0	0	0	4 passed in 8.47s
+tests/test_p12_severity_sign.py	on	0	8	14	0	0	0	14 passed in 5.81s
+tests/test_tk99_floor_ratchet.py	on	0	3	12	0	0	0	12 passed in 0.48s
+tests/test_gate_axiom_filter.py	on	0	4	9	0	0	0	9 passed in 0.57s
+tests/test_openfga_json.py	on	0	2	28	0	0	0	28 passed in 0.64s
+tests/test_tk124_empty_schema.py	on	0	6	73	0	0	0	73 passed in 4.21s
+tests/test_tk123_equivalence_refusals.py	on	0	3	10	0	0	0	10 passed in 1.31s
+tests/test_tk123_returns.py	on	0	22	10	0	0	0	10 passed in 18.80s
+tests/test_outbox.py	on	1	3	9	3	0	0	3 failed, 6 passed in 1.22s
+tests/test_outbox.py	off	0	2	9	0	0	0	9 passed in 0.62s
+tests/test_read_scope_guard.py	on	0	3	10	0	0	0	10 passed in 1.78s
+tests/test_tk130_handoff_size_caps.py	on	0	3	9	0	0	0	9 passed in 0.51s
+tests/test_tk123_no_internal_refs.py	on	0	6	3	0	0	0	3 passed in 4.87s
+tests/test_reg15_security_hardening.py	on	0	6	21	0	0	0	21 passed in 3.66s
+tests/test_refused_shape_comments.py	on	0	2	39	0	0	0	39 passed in 0.58s
+tests/test_tk315_check_many.py	on	0	8	11	0	0	0	11 passed in 6.08s
+tests/test_tk185_small_fixes.py	on	0	3	47	0	0	0	47 passed in 1.35s
+tests/test_invariants_derived.py	on	1	8	13	5	0	0	5 failed, 8 passed in 4.96s
+tests/test_invariants_derived.py	off	0	5	13	0	0	0	13 passed in 3.03s
+tests/test_setengine_storage.py	on	0	27	18	0	0	0	18 passed in 24.29s
+tests/test_tk125_write_field_types.py	on	0	31	270	0	0	0	270 passed in 27.99s
+tests/test_tk114_stratified_negation.py	on	0	5	29	0	0	0	29 passed in 3.07s
+tests/test_tk111_stall_aware_freshness.py	on	0	13	5	0	0	0	5 passed in 11.02s
+tests/test_tk164_public_surface.py	on	0	9	25	0	0	0	25 passed in 6.87s
+tests/test_tk113_remove_node_fence.py	on	0	17	45	0	0	0	45 passed in 14.71s
+tests/test_reg_empty_relation_name.py	on	0	2	15	0	0	0	15 passed in 0.42s
+tests/test_tk353_edge_foreign_keys.py	on	0	3	5	0	0	0	5 passed in 1.64s
+tests/test_tk344_autocommit_refusal.py	on	1	22	44	6	0	0	6 failed, 38 passed in 20.04s
+tests/test_tk344_autocommit_refusal.py	off	0	28	44	0	0	0	44 passed in 25.57s
+tests/test_tk320_acceptance_parity.py	on	0	30	35	0	0	0	35 passed in 28.19s
+tests/test_outbox_retention.py	on	0	3	6	0	0	0	6 passed in 1.83s
+tests/test_tk166_foreign_token.py	on	0	9	38	0	0	0	38 passed in 6.93s
+tests/test_p6_phantom_subject.py	on	0	18	9	0	0	0	9 passed in 16.55s
+tests/test_tk169_public_docstrings.py	on	0	2	4	0	0	0	4 passed in 0.26s
+tests/test_tk165_idle_stall_clears.py	on	0	29	10	0	0	0	10 passed in 27.46s
+tests/test_tk161_seedless_phantom_arm.py	on	0	11	8	0	0	0	8 passed in 9.81s
+tests/test_tk137_persisted_schema_refused.py	on	0	6	29	0	0	0	29 passed in 4.33s
+tests/test_tk139_lookup_reverse_exclusions.py	on	0	3	6	0	0	0	6 passed in 1.21s
+tests/test_tk111_path_count_bound.py	on	0	9	10	0	0	0	10 passed in 7.16s
+tests/test_self_referential_tuples.py	on	0	5	4	0	0	0	4 passed in 2.67s
+tests/test_tk117_write_local_floor.py	on	0	239	10	0	0	0	10 passed in 236.82s (0:03:56)
+tests/test_oracle.py	on	0	1	10	0	0	0	10 passed in 0.10s
+tests/test_tk163_post_commit_violation.py	on	0	5	7	0	0	0	7 passed in 2.89s
+tests/test_tk304_undeclared_userset_listing.py	on	0	5	7	0	0	0	7 passed in 3.27s
+tests/test_userset_bridge_release_leak.py	on	0	2	2	0	0	0	2 passed in 0.78s
+tests/test_wildcard_schema.py	on	0	2	12	0	0	0	12 passed in 0.11s
+tests/test_tk318_bitmap_sql.py	on	0	19	8	0	0	0	8 passed in 16.79s
+tests/test_tk317_multi_replica_revoke.py	on	0	9	4	0	0	0	4 passed in 7.45s
+tests/test_tk108_userset_tupleset_rewrite.py	on	0	14	7	0	0	0	7 passed in 11.74s
+tests/test_tk146_sabotage_profile.py	on	0	11	8	0	0	0	8 passed in 8.42s
+tests/test_handoff_lint_citations.py	on	0	3	21	0	0	0	21 passed in 1.21s
+tests/test_owc_star_parent_cross.py	on	0	4	3	0	0	0	3 passed in 1.93s
+tests/test_tk167_backlog_row_named.py	on	0	5	7	0	0	0	7 passed in 3.28s
+tests/test_connectedstore.py	on	0	10	8	0	0	0	8 passed in 8.18s
+tests/test_schema_self_consistency.py	on	0	3	41	0	0	0	41 passed in 0.47s
+tests/test_tk134_json_malformed_shapes.py	on	0	2	30	0	0	0	30 passed in 0.17s
+formal/conformance/test_grid_independence.py	on	0	2	4	0	0	0	4 passed in 0.83s
+tests/test_handoff_lint_still_owed.py	on	0	2	11	0	0	0	11 passed in 0.47s
+tests/test_tk122_table_namespace.py	on	0	8	7	0	0	0	7 passed in 6.35s
+tests/test_tk173_trial_messages.py	on	0	2	10	0	0	0	10 passed in 0.61s
+tests/test_reg16_processor_writes_thread_scope.py	on	0	2	4	0	0	0	4 passed in 0.48s
+tests/test_tk153_ascii_public_text.py	on	0	4	4	0	0	0	4 passed in 2.10s
+tests/test_tk127_store_id.py	on	0	18	65	0	0	0	65 passed in 16.09s
+tests/test_tk112_cap_policy.py	on	0	7	8	0	0	0	8 passed in 5.30s
+tests/test_pure_union_ttu.py	on	0	3	6	0	0	0	6 passed in 1.04s
+tests/test_unproven_extension_warning.py	on	0	2	12	0	0	0	12 passed in 0.63s
+tests/test_tk344_release_contents.py	on	0	6	4	0	0	0	4 passed in 4.35s
+formal/conformance/test_runner_retry.py	on	0	1	7	0	0	0	7 passed in 0.08s
+tests/test_tk330_nested_pytest_config.py	on	0	5	4	0	0	0	4 passed in 3.86s
+tests/test_tk185_docs.py	on	0	3	5	0	0	0	5 passed in 0.91s
+tests/test_tk378_build_statistics.py	on	1	130	7	2	0	0	2 failed, 5 passed in 128.11s (0:02:08)
+tests/test_wildcard_real_schemas.py	on	0	2	3	0	0	0	3 passed in 0.86s
+tests/test_connectedstore_source.py	on	0	2	6	0	0	0	6 passed in 0.72s
+tests/test_oracle_boolean.py	on	0	2	7	0	0	0	7 passed in 0.16s
+tests/test_reg_tk92_bulk_rel_term.py	on	0	3	3	0	0	0	3 passed in 0.94s
+tests/test_setengine_eval.py	on	0	3	11	0	0	0	11 passed in 0.91s
+tests/test_tk122_release_metadata.py	on	0	6	4	0	0	0	4 passed in 4.31s
+tests/test_tk170_savepoint_paranoia.py	on	0	4	9	0	0	0	9 passed in 1.69s
+tests/test_tk136_schema_reopen_semantic.py	on	0	8	17	0	0	0	17 passed in 5.52s
+tests/test_connectedstore_schema.py	on	0	2	8	0	0	0	8 passed in 0.61s
+tests/test_concurrency.py	on	0	6	2	0	0	0	2 passed in 4.33s
+tests/test_compile_snapshot.py	on	0	2	17	0	0	0	17 passed in 0.28s
+tests/test_handoff_lint_warn_budget.py	on	0	2	8	0	0	0	8 passed in 0.46s
+formal/conformance/test_cli_mode.py	on	0	1	5	0	0	5	5 skipped in 0.07s
+tests/test_connectedstore_build.py	on	0	5	5	0	0	0	5 passed in 2.14s
+tests/test_tk123_rename.py	on	0	6	5	0	0	0	5 passed in 2.30s
+tests/test_tk308_fuzz_on_push.py	on	0	7	2	0	0	0	2 passed in 4.35s
+tests/test_tk135_cycle_message.py	on	0	2	6	0	0	0	6 passed in 0.15s
+tests/test_fuzz_names.py	on	0	12	59	0	0	0	59 passed in 8.93s
+tests/test_memberset.py	on	0	4	6	0	0	0	6 passed in 1.06s
+tests/test_connectedstore_async.py	on	0	8	4	0	0	0	4 passed in 4.05s
+tests/test_index.py	on	0	6	7	0	0	0	7 passed in 2.24s
+tests/test_tk176_open_arg_types.py	on	0	5	12	0	0	0	12 passed in 1.67s
+tests/test_pg_local_destroy.py	on	0	2	3	0	0	0	3 passed in 0.58s
+tests/test_ce167_engine_tree.py	on	0	2	7	0	0	0	7 passed in 0.19s
+tests/test_tk175_self_parent_node_recreate.py	on	0	3	3	0	0	0	3 passed in 1.25s
+tests/test_w4_fragment_report.py	on	0	3	4	0	0	0	4 passed in 0.31s
+tests/test_tk120_package_layout.py	on	0	8	4	0	0	0	4 passed in 4.82s
+tests/test_wildcard_remove_node.py	on	0	4	3	0	0	0	3 passed in 0.96s
+tests/test_tk177_admission_messages.py	on	0	4	5	0	0	0	5 passed in 0.78s
+tests/test_graph_admission_report.py	on	0	4	5	0	0	0	5 passed in 0.96s
+tests/test_tk185_lint_gate_versions.py	on	0	3	4	0	0	0	4 passed in 0.20s
+tests/test_tk331_ci_tiles.py	on	0	3	4	0	0	0	4 passed in 0.21s
+tests/test_tk34_canary_workflow.py	on	0	2	4	0	0	0	4 passed in 0.12s
+tests/test_wildcard_migration.py	on	0	9	1	0	0	0	1 passed in 7.08s
+tests/test_setengine_check.py	on	0	3	10	0	0	0	10 passed in 1.55s
+tests/test_tk301_engine_ref_pin.py	on	0	2	2	0	0	0	2 passed in 0.11s
+tests/test_tk172_lag_reads_committed_cursor.py	on	0	3	1	0	0	0	1 passed in 0.87s
+tests/test_scenarios.py	on	0	2	10	0	0	0	10 passed in 0.30s
+tests/test_tk378_build_statistics.py	off	0	155	7	0	0	0	7 passed in 152.75s (0:02:32)
+tests/test_graphindex_core.py	on	0	2	2	0	0	0	2 passed in 0.52s
+tests/test_graphindex_models.py	on	1	3	3	1	0	0	1 failed, 2 passed in 0.48s
+tests/test_graphindex_models.py	off	0	3	3	0	0	0	3 passed in 0.56s

@@ -394,6 +394,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	103b
 src/zanzibar/graphindex/core.py::ReachabilityIndex._region	py:function	e9b1be211b677b27
 src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	3b09ad7533980d81
 src/zanzibar/graphindex/core.py::ReachabilityIndex._require_live_nodes	py:function	4495819c438991f8
+src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching	py:function	ec20881f65f55e5c
 src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call	py:function	caaf7d3ca866dcd8
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge	py:function	352a5cb3662a7e59
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge_by_id	py:function	fe15bed7011b7b64
@@ -452,6 +453,7 @@ src/zanzibar/graphindex/pairreads.py::reached_of	py:function	ce7965c34f1f57ee
 src/zanzibar/graphindex/pairreads.py::residue_grants	py:function	c6334e8c98eb1fe7
 src/zanzibar/graphindex/pairreads.py::reverse	py:function	dbb3d16c7958ee6a
 src/zanzibar/graphindex/pairreads.py::subjects_of	py:function	dab4e34941325eae
+src/zanzibar/graphindex/pairreads.py::userset_candidates	py:function	a6bee4b6ff5d7b49
 src/zanzibar/graphindex/pairsets.py::PairSets.apply	py:function	ee4bf2368ed0c628
 src/zanzibar/graphindex/pairstore.py::RowPairs	py:class-shell	46bb542f783dfe44
 src/zanzibar/graphindex/pairstore.py::iter_pairs	py:function	6e7125ec884f9c56
@@ -512,7 +514,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:functio
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	14ae158c23970205
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._bridge_degree	py:function	c98ba27f77c4b093
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived	py:function	ee4bf2d99847b8c0
-src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal	py:function	4973c5fbb0082bf9
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal	py:function	193756912489a17c
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal.key	py:function	0494efd18af4608f
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._classify_ids	py:function	7ead92f6000ea0c4
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._collect_reachable	py:function	da3ad4187387a978
@@ -537,7 +539,8 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._residues_that_can_grant	py:f
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._self_lookup	py:function	a0a9e22ca22d1bba
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._strip_bridges	py:function	38f2b6915d91da34
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._sync_entity_middles	py:function	c28b05abcab1f7fa
-src/zanzibar/graphindex/wildcard.py::WildcardIndex._usersets_to_decide	py:function	89af2f3fe395df12
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._userset_candidates	py:function	6cb685816e705972
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._usersets_to_decide	py:function	ee2dca9e5d122af3
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._write_people	py:function	51c44c5dbb773a44
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.add_tuple	py:function	bb124579080e15ac
 src/zanzibar/graphindex/wildcard.py::WildcardIndex.check	py:function	7734dfb3b8da7a32

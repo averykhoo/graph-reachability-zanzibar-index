@@ -3194,6 +3194,18 @@ def report_and_verdict(path: Path) -> tuple[str, bool]:
     return '\n'.join([LEGEND, '', SAMPLE_LEGEND, '', MEMORY_LEGEND, '', *checks, '## Summary', *lines, *detail]) + '\n', bool(wrong)
 
 
+def settle_streams() -> None:
+    """A stream that cannot be written (a full disk) is pointed at nothing: Python's own flush at exit would otherwise make
+    the exit code 120 in place of the stage's, which the supervisor reads (TK-363)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, stream.fileno())
+            os.close(null)
+
+
 def main() -> int:
     """A stage: 0 done, 1 done but something was wrong, 4 an error, whose last line the supervisor records."""
     stage, path = sys.argv[1:3]
@@ -3207,6 +3219,8 @@ def main() -> int:
         with contextlib.suppress(OSError):      # a full disk: an exception here would end as exit 1, "ran to its end"
             traceback.print_exc()
         return 4
+    finally:
+        settle_streams()
 
 
 if __name__ == '__main__':
