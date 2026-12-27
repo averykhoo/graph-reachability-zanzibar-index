@@ -1,0 +1,763 @@
+"""A set store keeps the reverse index over its residues as sets (``graphindex/residuesets.py``),
+not as ``zanzibar_residue_ref`` rows: the two set tables say what the ``zanzibar_residue`` rows
+say after every write and build, the self-checks refuse every way they can differ, and every
+read that uses them answers as the rows store and ``tests/oracle.py`` do.
+
+A bit too many in either table is a wrong ALLOW: an exclusion that was not written, or a star
+left behind. The histories are those of ``tests/test_tk370_pair_writes.py`` (two stores, one
+history). Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
+
+Row: TK-382. Sizes and times: docs/tk382-ref-sets-2026-12-27.md. Sabotage runs are in the
+docstrings of the tests that went red.
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import threading
+import tracemalloc
+import warnings
+from collections import Counter
+
+import pytest
+from sqlalchemy import delete, event, insert, select, update
+from sqlmodel import Session
+
+from tests import test_tk370_pair_writes as t370
+from tests.dbengine import (another_engine, rdbms_dsn, rdbms_required,
+                            requires_rdbms, shared_engine)
+from tests.oracle import Oracle, OracleTuple
+from zanzibar.graphindex import pairaudit, pairreads, pairsets, residuesets
+from zanzibar.graphindex.invariants import InvariantViolation
+from zanzibar.graphindex.models import (Node, Residue, ResidueBySubject, ResidueRef,
+                                        ResidueStar)
+from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.cascade_mark import CascadeNotRun
+from zanzibar.schema.errors import InterruptedWrite
+from zanzibar.setengine.engine import StaleLookupIds
+from zanzibar.store import Store, rebuild_index
+
+pytestmark = pytest.mark.filterwarnings('ignore')
+
+BY_SUBJECT, STAR = ResidueBySubject.__table__, ResidueStar.__table__
+DERIVED = ('can_view', 'can_edit')
+ALL_STAR = ('...', 'user', '*')
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = shared_engine(tmp_path, 'tk382.db')
+    yield e
+    e.dispose()
+
+
+def _quiet(make, *args, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return make(*args, **kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# The answers
+# --------------------------------------------------------------------------- #
+
+def _docs(store, res, relation) -> set[str]:
+    return {n for t, n, p in store.result_keys(res) if t == 'doc' and p == relation}
+
+
+def answers(twins: t370.Twins, seen: Counter, subjects=(*t370.SUBJECTS, ALL_STAR)) -> None:
+    """Every read that takes a residue: filtered and unfiltered lookups, the bitmap's names
+    and ids, and "who can see Y", on both stores; the oracle referees the forward ones."""
+    oracle = _quiet(Oracle, t370.DSL, [OracleTuple(*t) for t in twins.stored])
+    for sp, st, sn in subjects:
+        said = {}
+        for name, store in twins.stores.items():
+            everything = store.lookup(sp, st, sn)
+            got = []
+            for rel in DERIVED:
+                one = _docs(store, store.lookup(sp, st, sn, object_type='doc', relation=rel), rel)
+                assert one == _docs(store, everything, rel), (name, sp, st, sn, rel)
+                names, _ = store.widx._forward_names(sp, st, sn, 'doc', rel)
+                assert names == one, (name, sp, st, sn, rel, names, one)
+                bitmap = store.lookup_bitmap(sp, st, sn, object_type='doc', relation=rel)
+                assert len(bitmap.bitmap()) + len(bitmap.unmapped) == len(names)
+                got.append(one)
+            of_type = _docs(store, store.lookup(sp, st, sn, object_type='doc'), 'can_view')
+            assert of_type == got[0], (name, sp, st, sn)
+            said[name] = got
+        assert said['rows'] == said['sets'], (sp, st, sn, said)
+        if sn != '*':
+            for rel, got in zip(DERIVED, said['sets'], strict=True):
+                want = {d for d in t370.DOCS if oracle.check(sp, st, sn, rel, 'doc', d)}
+                assert got == want, (sp, st, sn, rel, got, want)
+                seen['listed'] += len(got)
+    for rel in DERIVED:
+        for d in t370.DOCS:
+            for st, sp in (('user', '...'), ('group', 'member')):
+                both = [store.widx._reverse_names(rel, 'doc', d, st, sp)
+                        for store in twins.stores.values()]
+                assert both[0] == both[1], (rel, d, st, both)
+                seen['excluded'] += len(both[1][2])
+
+
+def _held(session) -> Counter:
+    """What the two tables of the set store hold, for the coverage floors."""
+    out: Counter = Counter()
+    for row in session.connection().execute(select(BY_SUBJECT)):
+        out['neg rows'] += bool(pairsets.decode_bits(row.neg))
+        out['upos rows'] += bool(pairsets.decode_bits(row.upos))
+    out['star rows'] += len(session.connection().execute(select(STAR)).all())
+    return out
+
+
+@pytest.mark.parametrize('bound, sync', [(3, True), (50_000, False)])
+def test_histories_keep_the_sets_and_the_answers(engine, monkeypatch, bound, sync):
+    """After every write of a random history on both forms: the set tables say what the rows
+    say (``t370.state``, by ``pairaudit.check_residue_sets``), the reverse index names the same
+    pairs as ``residue_ref`` does, and every read agrees. Emptied, the tables hold nothing.
+
+    SABOTAGE, 2026-12-27, each alone: ``residuesets.apply`` never sets a ``neg`` bit; never
+    clears a star bit; ``pairreads._Grants.into`` leaves out ``& ~self.neg``. Red each time:
+    ``neg of subject 12 (doc#can_view) lacks objects [30]``, ``the star set ('group',
+    'member', 'doc', 'can_view') lacks objects [] and has too many [38]``, and
+    ``assert [set(), set()] == [{'2'}, set()]``."""
+    t370._small(monkeypatch, bound=bound)
+    seen: Counter = Counter()
+    r = random.Random(bound)
+    with Session(engine) as s:
+        twins = t370.Twins(s, sync=sync, start=t370.CHAINS)
+        for step in range(36):
+            # every few steps a grant to everyone or a ban, so that there are exclusions
+            often = [t for t in t370.POOL if t not in twins.stored
+                     and (t[2] == '*' if step % 3 == 0 else t[3] == 'banned')]
+            if twins.stored and r.random() < 0.35:
+                op, tup = 'remove', r.choice(sorted(twins.stored))
+            else:
+                op = 'add'
+                tup = r.choice(often if often and step % 3 != 2 else
+                               [t for t in t370.POOL if t not in twins.stored])
+            twins.write(op, tup)
+            twins.same(seen)
+            if step % 4 == 3:
+                answers(twins, seen)
+                seen.update(_held(s))
+        for tup in sorted(twins.stored):
+            twins.write('remove', tup)
+        twins.same(seen)
+        assert not _held(s)['star rows'] + len(s.connection().execute(select(BY_SUBJECT)).all())
+    floors = {'neg rows': 10, 'upos rows': 10, 'star rows': 10, 'listed': 40, 'excluded': 10}
+    assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}, seen
+
+
+# --------------------------------------------------------------------------- #
+# Builds
+# --------------------------------------------------------------------------- #
+
+def _source(session, tuples) -> None:
+    source = _quiet(Store, session, 'src', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
+    for tup in tuples:
+        source.add_tuple(*t370._user(tup))
+
+
+#: residues with a star, an exclusion and a userset member
+RICH = [('...', 'user', '*', 'viewer', 'doc', '1'), ('...', 'user', 'u1', 'banned', 'doc', '1'),
+        ('member', 'group', 'a', 'viewer', 'doc', '2'),
+        ('...', 'user', 'u0', 'member', 'group', 'a'), ('...', 'user', '*', 'viewer', 'doc', '3'),
+        ('member', 'group', 'b', 'banned', 'doc', '3'),
+        ('...', 'user', 'u2', 'member', 'group', 'b')]
+
+
+def _ref_tables(session, store) -> tuple[int, int, int]:
+    """Rows of ``residue_ref``, of the star table and of the table by subject, of a store."""
+    nodes = select(Node.id).where(Node.store_id == store)
+    conn = session.connection()
+    return (len(conn.execute(select(ResidueRef.__table__)
+                             .where(ResidueRef.__table__.c.store_id == store)).all()),
+            len(conn.execute(select(STAR).where(STAR.c.store_id == store)).all()),
+            len(conn.execute(select(BY_SUBJECT).where(BY_SUBJECT.c.subject_id.in_(nodes))).all()))
+
+
+def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
+    """A bulk build into a marked store writes the two tables and no ``residue_ref`` row;
+    ``rebuild_index`` takes a set store back to rows, with every set of it gone and another set
+    store's left alone.
+
+    SABOTAGE, 2026-12-27: ``bulk_build._write_residues`` without ``sets.write`` --
+    ``InvariantViolation: pair sets: residue sets: neg of subject 24 (doc#can_view) lacks
+    objects [23] and has too many []``."""
+    t370._small(monkeypatch, bound=3)
+    with Session(engine) as s:
+        _source(s, RICH)
+        for name in ('one', 'two'):
+            start_index = t370._build(s, 'src', name, sets=True)
+            del start_index
+            pairaudit.check_residue_sets(s, name)
+            refs, stars, subjects = _ref_tables(s, name)
+            assert refs == 0 and stars and subjects, (refs, stars, subjects)
+        kept = _ref_tables(s, 'two')
+        s.commit()
+        rebuild_index(s, 'src', index_store_id='one')
+        refs, stars, subjects = _ref_tables(s, 'one')
+        assert refs and not stars and not subjects, (refs, stars, subjects)
+        assert _ref_tables(s, 'two') == kept
+        pairaudit.check_residue_sets(s, 'two')
+
+
+# --------------------------------------------------------------------------- #
+# The self-checks
+# --------------------------------------------------------------------------- #
+
+def _world(session) -> dict:
+    """A set store holding ``RICH``, and the ids the faults name."""
+    store = _quiet(Store, session, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
+                   paranoia='off')
+    start_in_set_form(session, 'sets')
+    session.commit()
+    for tup in RICH:
+        store.add_tuple(*t370._user(tup))
+    ids = {t370._key(n): i for i, n in t370._nodes(session, 'sets').items()}
+    return {'doc1': ids['can_view', 'doc', '1', ''], 'doc2': ids['can_view', 'doc', '2', ''],
+            'u0': ids['...', 'user', 'u0', ''], 'u1': ids['...', 'user', 'u1', ''],
+            'ga': ids['member', 'group', 'a', ''], 'plain': ids['viewer', 'doc', '1', '']}
+
+
+def _bits(object_id: int) -> tuple[int, int]:
+    bits = pairsets.LAYOUT.out_bits
+    return object_id >> bits, 1 << (object_id & (1 << bits) - 1)
+
+
+def _flip(session, table, where: dict, column: str, object_id: int) -> None:
+    """Toggle one object's bit in one stored set, making or deleting the row as needed."""
+    chunk, bit = _bits(object_id)
+    cond = [table.c[k] == v for k, v in {**where, 'chunk': chunk}.items()]
+    conn = session.connection()
+    row = conn.execute(select(table).where(*cond)).mappings().first()
+    bodies = {c: b'L\x00' for c in ('neg', 'upos', 'body') if c in table.c}
+    if row is None:
+        conn.execute(insert(table).values(
+            {**where, 'chunk': chunk, **bodies,
+             column: pairsets.encode_bits(bit)}))
+        return
+    masks = {c: pairsets.decode_bits(row[c]) ^ (bit if c == column else 0) for c in bodies}
+    if any(masks.values()):
+        conn.execute(update(table).where(*cond).values(
+            {c: pairsets.encode_bits(m) for c, m in masks.items()}))
+    else:
+        conn.execute(delete(table).where(*cond))
+
+
+def _by(subject, relation='can_view') -> dict:
+    return {'subject_id': subject, 'type': 'doc', 'predicate': relation}
+
+
+def _star(relation='can_view') -> dict:
+    return {'store_id': 'sets', 'star_type': 'user', 'star_predicate': '...', 'type': 'doc',
+            'predicate': relation}
+
+
+def _drop_residue_stars(session, object_id) -> None:
+    """The residue of the object no longer has a star (nor, so, an exclusion); the sets are
+    left as they were: what a write that forgot the star table would leave."""
+    t = Residue.__table__
+    old = session.connection().execute(
+        select(t.c.neg).where(t.c.object_node_id == object_id)).scalar_one()
+    for s in json.loads(old):
+        _flip(session, BY_SUBJECT, _by(s), 'neg', object_id)
+    session.connection().execute(update(t).where(t.c.object_node_id == object_id)
+                                 .values(stars='[]', neg='[]', upos='[999999]'))
+
+
+def _run(session, *statements) -> None:
+    for st in statements:
+        session.connection().execute(st)
+
+
+#: name -> (what is planted, what the audit says)
+FAULTS = {
+    'an exclusion not written': (
+        lambda s, w: _flip(s, BY_SUBJECT, _by(w['u1']), 'neg', w['doc1']),
+        r'neg of subject \d+ \(doc#can_view\) lacks objects'),
+    'an exclusion too many': (
+        lambda s, w: _flip(s, BY_SUBJECT, _by(w['u0']), 'neg', w['doc1']),
+        r'neg of subject \d+ \(doc#can_view\) lacks objects \[\] and has too many'),
+    'a userset member not written': (
+        lambda s, w: _flip(s, BY_SUBJECT, _by(w['ga']), 'upos', w['doc2']),
+        r'upos of subject \d+ \(doc#can_view\) lacks objects'),
+    'a userset member too many': (
+        lambda s, w: _flip(s, BY_SUBJECT, _by(w['ga']), 'upos', w['doc1']),
+        r'upos of subject \d+ \(doc#can_view\) lacks objects \[\] and has too many'),
+    'an exclusion written as a member': (
+        lambda s, w: (_flip(s, BY_SUBJECT, _by(w['u1']), 'neg', w['doc1']),
+                      _flip(s, BY_SUBJECT, _by(w['u1']), 'upos', w['doc1'])),
+        r'neg of subject \d+ \(doc#can_view\) lacks objects'),
+    'a star not written': (
+        lambda s, w: _flip(s, STAR, _star(), 'body', w['doc1']),
+        r"star set \('user', '...', 'doc', 'can_view'\) lacks objects"),
+    'a star left behind': (
+        lambda s, w: _flip(s, STAR, _star(), 'body', w['doc2']),
+        r"star set \('user', '...', 'doc', 'can_view'\) lacks objects \[\] and has too many"),
+    'a star left behind by its residue': (
+        lambda s, w: _drop_residue_stars(s, w['doc1']),
+        r"star set \('user', '...', 'doc', 'can_view'\) lacks objects \[\] and has too many"),
+    'a residue gone, its sets left': (
+        lambda s, w: _run(s, delete(Residue.__table__)
+                          .where(Residue.__table__.c.object_node_id == w['doc1'])),
+        r'has too many \[\d'),
+    'a set of the wrong family': (
+        lambda s, w: _flip(s, BY_SUBJECT, _by(w['u1'], 'can_edit'), 'neg', w['doc1']),
+        r'neg of subject \d+ \(doc#can_edit\) lacks objects \[\] and has too many'),
+    'an empty row by subject': (
+        lambda s, w: _run(s, insert(BY_SUBJECT).values(
+            chunk=999, neg=b'L\x00', upos=b'L\x00', **_by(w['u0']))),
+        'an empty residue_by_subject row'),
+    'an empty star row': (
+        lambda s, w: _run(s, insert(STAR).values(chunk=999, body=b'L\x00', **_star())),
+        'an empty residue_star row'),
+    'a damaged body': (
+        lambda s, w: _run(s, update(STAR).values(body=b'Z\x01')),
+        'residue_star row .* damaged body'),
+    'rows of residue_ref': (
+        lambda s, w: _run(s, insert(ResidueRef.__table__).values(
+            store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1'])),
+        'zanzibar_residue_ref holds rows of a store that keeps sets'),
+}
+
+
+@pytest.mark.parametrize('tier', ['residue', 'full'])
+@pytest.mark.parametrize('fault', sorted(FAULTS))
+def test_the_checks_refuse_a_planted_fault(engine, monkeypatch, fault, tier):
+    """Each way the set tables can differ from the residue rows, at both paranoia tiers that
+    check them: the commit of the transaction that holds the fault is refused.
+
+    SABOTAGE, 2026-12-27: ``check_invariants_cheap_residue`` without its call of
+    ``check_residue_sets`` -- every ``[..-residue]`` case ``DID NOT RAISE InvariantViolation``;
+    ``pairaudit.audited_pairs`` without it -- every ``[..-full]`` case the same."""
+    t370._small(monkeypatch, bound=3)
+    plant, says = FAULTS[fault]
+    with Session(engine) as s:
+        _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
+        w = _world(s)
+        store = _quiet(Store, s, 'sets', paranoia=tier)
+        store.add_tuple('user:u2', 'reader', 'note:7')                     # the control
+        s.connection()
+        plant(s, w)
+        # a write that recomputes no residue commits the transaction that holds the fault
+        with pytest.raises(InvariantViolation, match=says):
+            store.add_tuple('user:u0', 'reader', 'note:7')
+
+
+def test_a_dead_subject_left_in_a_set_is_an_orphan(engine):
+    """A subject row whose node is gone is reported by the full audit.
+
+    SABOTAGE, 2026-12-27, the by-subject table left out of ``pairsets._BY_NODE``:
+    ``DID NOT RAISE InvariantViolation``."""
+    with Session(engine) as s:
+        _world(s)
+        _run(s, insert(BY_SUBJECT).values(chunk=0, neg=b'L\x01\x05\x00', upos=b'L\x00',
+                                          **_by(10 ** 9)))
+        with pytest.raises(InvariantViolation, match='residue_by_subject keeps rows for dead'):
+            list(pairaudit.audited_pairs(s, 'sets'))
+
+
+def test_a_rows_store_with_set_rows_is_refused(engine):
+    """A rows store that holds a star set row is refused.
+
+    SABOTAGE, 2026-12-27, ``pairstore._set_table_with_rows`` without the star table:
+    ``DID NOT RAISE InvariantViolation``."""
+    from zanzibar.graphindex import pairstore
+    with Session(engine) as s:
+        _quiet(Store, s, 'rows', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
+        _run(s, insert(STAR).values(store_id='rows', chunk=0, body=b'L\x01\x05\x00',
+                                    star_type='user', star_predicate='...', type='doc',
+                                    predicate='can_view'))
+        with pytest.raises(InvariantViolation, match='has rows in zanzibar_residue_star'):
+            list(pairstore.iter_pairs(s, 'rows'))
+
+
+def _without(side: int, *, clearing: bool):
+    """``residuesets.apply`` that loses the gains (or the losses) of one of ``stars``, ``neg``,
+    ``upos``: the writer's fault the self-check is there for."""
+    real = residuesets.apply
+
+    def lost(session, store_id, changes):
+        out = []
+        for o, t, p, old, new in changes:
+            was, now = set(old[side]), set(new[side])
+            kept = list(new)
+            kept[side] = (now | was) if clearing else (now & was)
+            out.append((o, t, p, old, tuple(kept)))
+        real(session, store_id, out)
+    return lost
+
+
+@pytest.mark.parametrize('side, clearing, says', [
+    (1, False, 'neg of subject .* lacks objects'),
+    (0, True, 'star set .* has too many'),
+    (1, True, 'neg of subject .* has too many'),
+    (2, True, 'upos of subject .* has too many'),
+])
+def test_a_commit_refuses_a_lost_write(engine, monkeypatch, side, clearing, says):
+    """A writer that does not write one kind of change into the sets cannot commit under
+    residue paranoia: an exclusion not written, a star left behind when the residue loses it.
+
+    SABOTAGE, 2026-12-27, ``check_invariants_cheap_residue`` without its call of
+    ``check_residue_sets``: all four ``DID NOT RAISE InvariantViolation``."""
+    t370._small(monkeypatch, bound=3)
+    monkeypatch.setattr(residuesets, 'apply', _without(side, clearing=clearing))
+    with Session(engine) as s:
+        store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
+                       paranoia='residue')
+        start_in_set_form(s, 'sets')
+        s.commit()
+        # each subject keeps a tuple elsewhere, so its node outlives its place in a residue
+        for keeper in ('user:u0', 'user:u1', 'user:u2', 'group:a#member', 'group:b#member'):
+            store.add_tuple(keeper, 'reader', 'note:1')
+        with pytest.raises(InvariantViolation, match=says):
+            for tup in RICH:
+                store.add_tuple(*t370._user(tup))
+            for tup in reversed(RICH):
+                store.remove_tuple(*t370._user(tup))
+
+
+def test_an_exclusion_and_a_lost_star_reach_the_reads(engine):
+    """The control for the two wrong ALLOWs: with the fault in the stored sets (and nothing to
+    check them), the reads do allow. So an equality with the oracle does see them.
+
+    SABOTAGE, 2026-12-27, ``pairreads._Grants.into`` without ``& ~self.neg.get(chunk, 0)``:
+    ``assert ('1' not in {'1', '3'})`` here, and ``assert [set(), set()] == [{'2'}, set()]``
+    in the histories."""
+    with Session(engine) as s:
+        w = _world(s)
+        store = _quiet(Store, s, 'sets', paranoia='off')
+
+        def listed(user):
+            return _docs(store, store.lookup(f'user:{user}', object_type='doc',
+                                             relation='can_view'), 'can_view')
+        assert '1' not in listed('u1') and '2' not in listed('u1')
+        _flip(s, BY_SUBJECT, _by(w['u1']), 'neg', w['doc1'])
+        _flip(s, STAR, _star(), 'body', w['doc2'])
+        assert {'1', '2'} <= listed('u1')
+
+
+# --------------------------------------------------------------------------- #
+# The questions the write path asks before it lets go of a node
+# --------------------------------------------------------------------------- #
+
+def test_the_recorders_of_a_node_follow_the_write_under_way(engine, monkeypatch):
+    """``Overlay.recorded`` keeps the database's answer; when the one object it named is
+    changed in the same call, it must ask again.
+
+    SABOTAGE, 2026-12-27, ``residuesets.recorders`` yields only the ids that are named (no
+    ``(i, None, None)``): ``assert not True`` -- the answer of before the change is kept."""
+    with Session(engine) as s:
+        w = _world(s)
+        from zanzibar.graphindex import ReachabilityIndex
+        idx = ReachabilityIndex(s, 'sets')
+        with idx._write_call() as m:
+            assert m.sets and m.recorded(w['u1'], live=True)
+            assert not m.recorded(w['u0'], live=True)
+            for obj, rec in list(m.records.items()):
+                del obj, rec
+            named = residuesets.objects_naming(s, 'sets', [w['u1']])[w['u1']]
+            for o in named:
+                old = m.record(o)
+                m.set_record(o, old.relation, old.stars, old.neg - {w['u1']}, old.upos)
+            assert not m.recorded(w['u1'], live=True)
+            assert not m.recorded(w['u1'], live=False)
+        s.rollback()
+
+
+def test_another_stores_subjects_and_objects_answer_nothing(engine):
+    """The table by subject has no store column: an id of another store names nothing, and
+    bits of another store's objects under one of our ids grant nothing.
+
+    SABOTAGE, 2026-12-27: ``residuesets._owned`` keeps every id --
+    ``assert {44: BitMap([43])} == {}``; ``pairreads._Grants.add`` without ``& there`` on
+    ``upos`` -- ``assert BitMap([30, 43, 2048043]) == BitMap([30])``."""
+    with Session(engine) as s:
+        _source(s, RICH)
+        for name in ('one', 'two'):
+            t370._build(s, 'src', name, sets=True)
+        ids = {name: {t370._key(n): i for i, n in t370._nodes(s, name).items()}
+               for name in ('one', 'two')}
+        theirs = ids['two']['...', 'user', 'u1', '']
+        assert residuesets.objects_naming(s, 'one', [theirs]) == {}
+        assert list(residuesets.recorders(s, 'one', [theirs], [])) == [(theirs, None, None)]
+        ask, of_group = ('user', '...', 'u1'), ('group', 'member', 'a')
+        before = pairreads.residue_grants(s, 'one', ask)
+        group = pairreads.residue_grants(s, 'one', of_group)
+        assert before and group                       # both read something of their own store
+        foreign = ids['two']['can_view', 'doc', '1', '']
+        chunk, bit = _bits(foreign)
+        a = ids['one']['member', 'group', 'a', '']
+        _run(s, insert(BY_SUBJECT).values(chunk=chunk + 500, neg=b'L\x00',
+                                          upos=pairsets.encode_bits(bit), **_by(a)))
+        _flip(s, BY_SUBJECT, _by(a), 'upos', foreign)
+        assert pairreads.residue_grants(s, 'one', ask) == before
+        assert pairreads.residue_grants(s, 'one', of_group) == group
+
+
+# --------------------------------------------------------------------------- #
+# What it costs
+# --------------------------------------------------------------------------- #
+
+class _Heard:
+    def __init__(self, engine):
+        self.engine, self.said = engine, []
+
+    def _on(self, conn, cursor, statement, parameters, context, executemany):
+        rows = len(parameters) if executemany else 1
+        self.said.append((' '.join(statement.split()), parameters, rows))
+
+    def __enter__(self):
+        event.listen(self.engine, 'before_cursor_execute', self._on)
+        return self
+
+    def __exit__(self, *exc):
+        event.remove(self.engine, 'before_cursor_execute', self._on)
+
+    def of(self, table: str, verb: str) -> list:
+        return [x for x in self.said if re.search(rf'\b{table}\b', x[0])
+                and x[0].lstrip().upper().startswith(verb)]
+
+
+def _many(session, users: int, docs: int = 1) -> Store:
+    """Docs that everyone may see but ``users`` banned people."""
+    store = _quiet(Store, session, 'sets', schema=t370.DSL,
+                   object_wildcard_shapes=t370.OWC, paranoia='off', sync=False)
+    start_in_set_form(session, 'sets')
+    session.commit()
+    for d in range(docs):
+        store.add_tuple('user:*', 'viewer', f'doc:{d}')
+    for u in range(users):
+        store.add_tuple(f'user:p{u}', 'banned', 'doc:0')
+    store.catch_up()
+    return store
+
+
+def _rows_written(heard: _Heard, engine, table: str) -> int:
+    """Rows the upserts of ``table`` carried (PostgreSQL: the length of the arrays)."""
+    n = 0
+    for _sql, parameters, rows in heard.of(table, 'INSERT'):
+        if engine.dialect.name == 'sqlite':
+            n += rows
+        else:
+            n += len(next(iter(parameters.values())))
+    return n
+
+
+def test_a_small_write_rewrites_only_the_rows_that_change(engine, monkeypatch):
+    """Banning one more person on a doc with 40 banned people reads and writes one row of the
+    table by subject (the new person's), and no star row: one statement each way.
+
+    SABOTAGE, 2026-12-27, ``residuesets.apply`` takes ``now | was`` for ``was ^ now`` (every
+    recorded subject rewritten): ``assert 41 == 1``."""
+    with Session(engine) as s:
+        store = _many(s, 40)
+        store.add_tuple('user:late', 'banned', 'doc:0')
+        with _Heard(engine) as heard:
+            store.catch_up()
+        reads = heard.of('zanzibar_residue_by_subject', 'SELECT')
+        assert len(reads) <= 2, reads
+        assert _rows_written(heard, engine, 'zanzibar_residue_by_subject') == 1
+        assert len(heard.of('zanzibar_residue_by_subject', 'INSERT')) == 1
+        assert not heard.of('zanzibar_residue_star', 'INSERT')
+        assert not heard.of('zanzibar_residue_star', 'DELETE')
+        assert not heard.of('zanzibar_residue_ref', '')
+
+
+def test_a_forward_read_takes_one_statement_and_little_memory(engine):
+    """A filtered lookup on a set store: one statement on pairs and sets together, none on the
+    residue table, and no memory that goes with the number of residues.
+
+    SABOTAGE, 2026-12-27, ``_set_ids`` reading the residue rows too: ``assert 2 == 1``, the
+    statement on ``zanzibar_residue`` printed first."""
+    with Session(engine) as s:
+        store = _many(s, 1, docs=1500)
+        ask = ('...', 'user', 'somebody')
+        with _Heard(engine) as heard:
+            ids, _ = store.widx._forward_ids(*ask, 'doc', 'can_view')
+        assert len(ids) == 1500
+        assert len([q for q, _, _ in heard.said if q != 'BEGIN']) == 1, heard.said
+        assert not heard.of('zanzibar_residue', 'SELECT')
+        tracemalloc.start()
+        store.widx._forward_ids(*ask, 'doc', 'can_view')
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        print(peak)
+        assert peak < 150_000, peak
+        for kw in (dict(object_type='doc', relation='can_view'), dict(object_type='doc'), {}):
+            with _Heard(engine) as heard:
+                store.widx._lookup_filtered(*ask, kw.get('object_type'), kw.get('relation')) \
+                    if kw else store.widx.lookup(*ask)
+            assert not heard.of('zanzibar_residue', 'SELECT'), kw
+            on_sets = [x for x in heard.said if 'zanzibar_residue_star' in x[0]]
+            assert len(on_sets) == 1, (kw, heard.said)
+
+
+def test_every_statement_on_the_set_tables_takes_their_key(engine):
+    """SQLite's plan with no statistics, PostgreSQL's with sequential scans off (small tables
+    would be scanned whatever the index): each statement of the reads and of a write that names
+    a set table searches it by its key.
+
+    SABOTAGE, 2026-12-27, ``_residue_branches`` compares ``r.subject_id + 0``:
+    ``assert not ['SCAN r']`` (SQLite)."""
+    with Session(engine) as s:
+        store = _many(s, 30, docs=30)
+        store.add_tuple('group:g#member', 'viewer', 'doc:1')
+        store.catch_up()
+        with _Heard(engine) as heard:
+            for who in (('...', 'user', 'p3'), ('member', 'group', 'g')):
+                store.widx.lookup(*who)
+                store.widx._lookup_filtered(*who, 'doc', 'can_view')
+                store.widx._forward_ids(*who, 'doc', 'can_view')
+            store.add_tuple('user:p3', 'approved', 'doc:2')
+            store.add_tuple('user:p4', 'banned', 'doc:2')
+            store.catch_up()
+            store.remove_tuple('user:p4', 'banned', 'doc:2')
+            store.catch_up()
+        said = [(q, p) for q, p, rows in heard.said
+                if re.search(r'zanzibar_residue_(by_subject|star)\b', q)
+                and not q.upper().startswith('INSERT')]
+        assert len(said) > 5
+        conn = s.connection()
+        for sql, parameters in said:
+            if isinstance(parameters, list):
+                parameters = parameters[0]
+            if engine.dialect.name == 'sqlite':
+                plan = [r[-1] for r in conn.exec_driver_sql(
+                    f'EXPLAIN QUERY PLAN {sql}', parameters)]
+                aliases = {'zanzibar_residue_by_subject', 'zanzibar_residue_star', 'r'}
+                bad = [p for p in plan if p.startswith('SCAN') and p.split()[1] in aliases]
+                assert not bad, (sql, plan)
+            else:
+                conn.exec_driver_sql('set local enable_seqscan = off')
+                plan = [r[0] for r in conn.exec_driver_sql(f'EXPLAIN {sql}', parameters)]
+                assert not [p for p in plan if 'Seq Scan on zanzibar_residue' in p], (sql, plan)
+
+
+# --------------------------------------------------------------------------- #
+# Cut writes
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize('after', [False, True])
+def test_a_write_cut_at_a_statement_on_the_sets_is_never_half_committed(
+        engine, monkeypatch, after):
+    """Raise before (and after) each statement of a write that touches a set table; the caller
+    commits anyway. The commit is refused, or the store holds all or none of the write.
+
+    SABOTAGE, 2026-12-27, ``_interrupt._before_commit`` does not refuse: ``the star set
+    ('user', '...', 'doc', 'can_view') lacks objects [16] and has too many []``. The
+    overlay's own ``torn`` flag removed alone stays green: the mark refuses first."""
+    t370._small(monkeypatch, bound=2)
+    with Session(engine) as s:
+        store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
+                       paranoia='off', sync=False)
+        start_in_set_form(s, 'sets')
+        s.commit()
+        for tup in RICH[:4]:
+            store.add_tuple(*t370._user(tup))
+        store.catch_up()
+        refused, done = 0, 0
+        for op, tup in (('add', RICH[4]), ('add', RICH[5]), ('remove', RICH[0]),
+                        ('remove', RICH[2])):
+            getattr(store, f'{op}_tuple')(*t370._user(tup))
+            at = 0
+            while True:
+                at += 1
+                s.commit()
+                before = t370.state(s, 'sets')
+                s.connection()
+                seen = []
+
+                def cut(conn, cursor, statement, *_a, at=at, seen=seen):
+                    if 'zanzibar_residue' in statement:
+                        seen.append(statement)
+                        if len(seen) == at:
+                            raise t370.Cut(statement)
+                name = 'after_cursor_execute' if after else 'before_cursor_execute'
+                event.listen(engine, name, cut)
+                try:
+                    t370._advance(store)
+                    stopped = False
+                except t370.Cut:
+                    stopped = True
+                finally:
+                    event.remove(engine, name, cut)
+                if not stopped:
+                    s.commit()
+                    done += 1
+                    break
+                try:
+                    s.commit()
+                except (InterruptedWrite, CascadeNotRun):   # half sent, or no cascade yet
+                    refused += 1
+                    s.rollback()
+                    assert t370.state(s, 'sets') == before
+                else:
+                    got = t370.state(s, 'sets')          # ``state`` checks sets against rows
+                    assert got['residues'] == before['residues'], 'half a write'
+                store = _quiet(Store, s, 'sets', sync=False, paranoia='off')
+        assert done == 4 and refused > 8, (done, refused)
+
+
+# --------------------------------------------------------------------------- #
+# A reader beside a writer, on a server
+# --------------------------------------------------------------------------- #
+
+def test_a_reader_never_sees_a_star_without_its_exclusion(tmp_path):
+    """One thread grants everyone and takes it back, the other bans ``p`` before each grant and
+    lifts the ban after each removal: ``p`` may never see the doc, in any committed state.
+    A read that took the star from one statement and the exclusion from another could list it.
+
+    SABOTAGE, 2026-12-27, PostgreSQL, ``forward`` reading the by-subject rows in a statement of
+    their own before the rest: ``assert not BitMap([4])``."""
+    requires_rdbms()
+    engine = shared_engine(tmp_path, 'race.db')
+    with Session(engine) as s:
+        _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
+        start_in_set_form(s, 'sets')
+        s.commit()
+        _quiet(Store, s, 'sets').add_tuple('user:q', 'viewer', 'doc:1')
+    other = another_engine(engine)
+    stop, failed = threading.Event(), []
+
+    def write():
+        try:
+            with Session(other) as t:
+                store = _quiet(Store, t, 'sets', paranoia='off')
+                for _ in range(60):
+                    store.add_tuple('user:p', 'banned', 'doc:1')
+                    store.add_tuple('user:*', 'viewer', 'doc:1')
+                    store.remove_tuple('user:*', 'viewer', 'doc:1')
+                    store.remove_tuple('user:p', 'banned', 'doc:1')
+        except Exception as exc:                                  # noqa: BLE001
+            failed.append(repr(exc))
+        finally:
+            stop.set()
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    reads = stale = 0
+    with Session(engine) as s:
+        store = _quiet(Store, s, 'sets', paranoia='off')
+        while not stop.is_set():
+            for kw in (dict(object_type='doc', relation='can_view'), {}):
+                res = store.lookup('user:p', **kw)
+                try:
+                    assert not res.node_ids or '1' not in _docs(store, res, 'can_view')
+                except StaleLookupIds:      # a node died between the read and its names
+                    stale += 1
+                s.rollback()
+            ids, _ = store.widx._forward_ids('...', 'user', 'p', 'doc', 'can_view')
+            assert not ids
+            s.rollback()
+            reads += 1
+    writer.join(60)
+    other.dispose()
+    assert not failed and reads > 20 and stale < reads, (failed, reads, stale)
+
+
+if rdbms_dsn() is None and not rdbms_required():
+    del test_a_reader_never_sees_a_star_without_its_exclusion

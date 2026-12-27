@@ -45,7 +45,7 @@ from zanzibar.schema import RuleSet
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import SetOps
 
-from . import pairform, pairsets
+from . import pairform, pairsets, residuesets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
@@ -433,10 +433,17 @@ def _from_aligned(runs: list[tuple[int, int]], align: int) -> int:
                                        for first, last in runs)
 
 
-def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiting) -> None:
+def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiting,
+                    families: dict[tuple[int, str, str], int] | None = None) -> None:
     """Write the residues, and the reverse index over the subjects they name. This path goes past
     ``DeltaProcessor._store_residue``, so it owes the index itself: without it the code that
-    releases a node believes that nothing names it."""
+    releases a node believes that nothing names it. ``families`` (of a set store, as
+    ``_write_nodes`` filled it) says to write the index as sets (``residuesets.py``)."""
+    sets = None if families is None else residuesets.Collected()
+    bits = pairsets.LAYOUT.out_bits
+    of_chunk: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+    for (chunk, type_, predicate), mask in (families or {}).items():
+        of_chunk[chunk].append((type_, predicate, mask))
     for batch in waiting.batches():
         rows: list[tuple] = []
         refs: list[tuple] = []
@@ -445,12 +452,20 @@ def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiti
             blocked, listed = sorted(ids[s] for s in neg), sorted(ids[s] for s in upos)
             rows.append((store_id, object_id, relation, json.dumps(sorted(map(list, stars))),
                          json.dumps(blocked), json.dumps(listed), version))
-            refs.extend((store_id, s, object_id) for s in sorted({*blocked, *listed}))
+            if sets is None:
+                refs.extend((store_id, s, object_id) for s in sorted({*blocked, *listed}))
+                continue
+            bit = object_id & (1 << bits) - 1
+            type_, = (t for t, p, mask in of_chunk[object_id >> bits]
+                      if p == relation and mask >> bit & 1)
+            sets.add(object_id, type_, relation, (stars, blocked, listed))
         load_rows(session, cast(Any, Residue).__table__,
                   ('store_id', 'object_node_id', 'relation', 'stars', 'neg', 'upos', 'version'),
                   rows)
         load_rows(session, cast(Any, ResidueRef).__table__,
                   ('store_id', 'subject_node_id', 'object_node_id'), refs)
+    if sets is not None:
+        sets.write(session, store_id)
 
 
 @own_autoflush()
@@ -480,7 +495,8 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
         ids = _write_nodes(session, index_store_id, builder,
                            *((waiting.order, families) if pair_sets else ()))
         del builder
-        _write_residues(session, index_store_id, ids, waiting.residues)
+        _write_residues(session, index_store_id, ids, waiting.residues,
+                        families if pair_sets else None)
         writer = (PairSetRows(session, index_store_id, ids, families) if pair_sets
                   else PairRows(session, index_store_id, ids))
         for batch in waiting.of_nodes.batches():

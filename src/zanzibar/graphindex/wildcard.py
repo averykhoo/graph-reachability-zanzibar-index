@@ -1474,15 +1474,35 @@ class WildcardIndex:
 
     def _collect_residue_memberships(self, s_pred: str, s_type: str, s_name: str,
                                      result: LookupResult) -> None:
+        self.idx.read_pairs(
+            lambda: self._membership_rows(s_pred, s_type, s_name, result),
+            lambda: result.node_ids.update(pairreads.residue_grants(
+                self.idx.session, self.idx.store_id, (s_type, s_pred, s_name))))
+
+    def _membership_rows(self, s_pred: str, s_type: str, s_name: str,
+                         result: LookupResult) -> None:
+        """``_collect_residue_memberships`` of a store on rows, in one statement."""
         # The subject's id comes from the statement that reads its exclusions.
         subject_id = (cast(null(), Integer) if s_name == '*' else self._node_ids_where(
             s_type, s_pred, s_name, None).scalar_subquery())
         upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
+        nothing = cast(null(), String)      # typed, or PostgreSQL refuses the union
         query: Any = _select(
             col(Residue.object_node_id), col(Residue.stars), col(Residue.neg), upos, subject_id
         ).where(col(Residue.store_id) == self.idx.store_id, grants)
-        result.node_ids |= self._granted_by_residues(
-            s_type, s_pred, self.idx.session.execute(query))
+        # A userset also asks ``ResidueRef``, which a set store does not write: the statement
+        # then asks the form too. Residue rows are alike in both.
+        asks_refs = s_pred != '...' and s_name != '*'
+        if asks_refs:
+            query = union_all(query, pairform.rows_guard(
+                self.idx.store_id, pairform.minus_one(), nothing, nothing, nothing,
+                cast(null(), Integer)))
+        rows: Iterable[Sequence[Any]] = self.idx.session.execute(query)
+        if asks_refs:
+            rows = list(rows)
+            if any(row[0] == -1 for row in rows):
+                raise pairform._OtherForm
+        result.node_ids |= self._granted_by_residues(s_type, s_pred, rows)
 
     # ------------------------------------------------------------------ #
     # ``lookup`` of one object type and/or relation
@@ -1617,13 +1637,12 @@ class WildcardIndex:
                        o_type: str | None, relation: str | None,
                        derived: list[tuple[str, str]], result: LookupResult) -> None:
         """The same on pairs stored as sets, leaf families not read at all."""
-        ids, markers, residues = pairreads.reached_of(
+        ids, markers = pairreads.reached_of(
             self.idx.session, self.idx.store_id, subject, star, o_type, relation,
             [s for s in self._wildcard_shapes()
              if (o_type is None or s[0] == o_type) and (relation is None or s[1] == relation)],
-            derived)
+            bool(derived))
         result.node_ids.update(ids)
-        result.node_ids.update(self._granted_by_residues(subject[0], subject[1], residues))
         result.markers.update(markers)
 
     def _wildcard_shapes(self) -> list[tuple[str, str, str]]:
@@ -2019,11 +2038,8 @@ class WildcardIndex:
     def _set_ids(self, s_pred: str, s_type: str, s_name: str, o_type: str, relation: str,
                  star: str | None, derived: bool) -> tuple[BitMap, bool]:
         """The answer on pairs stored as sets, by node id, from one statement."""
-        ids, everything, residues = pairreads.forward(
-            self.idx.session, self.idx.store_id, (s_type, s_pred, s_name), star, o_type,
-            relation, derived)
-        ids.update(self._granted_by_residues(s_type, s_pred, residues))
-        return ids, everything
+        return pairreads.forward(self.idx.session, self.idx.store_id, (s_type, s_pred, s_name),
+                                 star, o_type, relation, derived)
 
     def _forward_sets(self, s_pred: str, s_type: str, s_name: str, o_type: str,
                       relation: str, star: str | None, derived: bool) -> tuple[set[str], bool]:
@@ -2142,7 +2158,7 @@ class WildcardIndex:
             ids, everyone, refused_ids, granted_ids, recorded = pairreads.reverse(
                 session, store, relation, o_type, o_name, star, s_type, s_pred, derived)
             names, gone = pairreads.names_of(session, store, ids, s_type, s_pred)
-            if not gone:
+            if not gone and recorded.keys() >= {*refused_ids, *granted_ids}:
                 break
         return self._reverse_answer(relation, o_type, o_name, s_type, s_pred, names, everyone,
                                     refused_ids, granted_ids, recorded)
@@ -2160,7 +2176,7 @@ class WildcardIndex:
                 # Left out, a refused subject would be shown.
                 raise InvariantViolation(
                     f'the residue of {o_type}:{o_name}#{relation} records node ids {lost} '
-                    f'that ResidueRef does not name; rebuild_index repairs the index')
+                    f'that name no node of the reverse index; rebuild_index repairs it')
             return {n for t, n, p in (recorded[i] for i in node_ids)
                     if (t, p) == (s_type, s_pred)}
         names |= named(granted_ids)

@@ -25,7 +25,7 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_reach_family', 'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_where', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox', 'zanzibar_edge', 'zanzibar_index_cursor', 'zanzibar_index_entity', 'zanzibar_index_generation', 'zanzibar_node', 'zanzibar_reach_family', 'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_where', 'zanzibar_relation_tuple', 'zanzibar_residue', 'zanzibar_residue_by_subject', 'zanzibar_residue_ref', 'zanzibar_residue_star', 'zanzibar_schema_record', 'zanzibar_store', 'zanzibar_tuple_log']
 ```
 
 The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
@@ -41,9 +41,10 @@ print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")
 four. A database from an older version needs `create_all` once after you upgrade. It creates only
 the missing tables and leaves the others as they are.
 
-The four `zanzibar_reach_*` tables are newer. They will hold the graph index's reachability in a
-compressed form, and nothing reads or writes them yet: they stay empty, and a database without
-them works as before. `create_all` adds them.
+The four `zanzibar_reach_*` tables and `zanzibar_residue_by_subject` and `zanzibar_residue_star`
+are newer. They will hold the graph index's data in a compressed form, and no public call makes an
+index that uses them yet: they stay empty, and a database without them works as before.
+`create_all` adds them.
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the
@@ -69,6 +70,8 @@ migrations.
 | `zanzibar_reach_where` | not used yet: in which runs a subject reaches a node of one type and relation | empty |
 | `zanzibar_residue` | the graph index's wildcard and exclusion state for relations that use `and` / `but not` | with the index |
 | `zanzibar_residue_ref` | a reverse lookup for `zanzibar_residue` | with the index |
+| `zanzibar_residue_by_subject` | not used yet: the same reverse lookup as sets, one for a subject, a relation and a run of 4,096 node ids | empty |
+| `zanzibar_residue_star` | not used yet: the objects whose relation a wildcard grants, as sets | empty |
 | `zanzibar_index_entity` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation` | one row per graph index store id: which numbering the integers belong to | per store |
 | `zanzibar_delta_outbox` | a row for every change in reachability, read by the `and` / `but not` maintenance. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
@@ -96,8 +99,8 @@ exported for reading; the library's write path is {py:class}`zanzibar.Store`.
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
 close every `Store` and `BitmapStore` instance on that store id, then delete its rows from all the
-tables you have in one transaction. (The `zanzibar_reach_*` tables are not listed below: they hold
-nothing yet.) Most tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
+tables you have in one transaction. (The `zanzibar_reach_*` tables, `zanzibar_residue_by_subject` and
+`zanzibar_residue_star` are not listed below: they hold nothing yet.) Most tables carry the id in `store_id`; `zanzibar_store` holds it in `id`
 and `zanzibar_index_cursor` in `index_store_id`. Delete the graph index's rows before
 `zanzibar_store`, which they reference. The SQL is yours to write and run; for example:
 

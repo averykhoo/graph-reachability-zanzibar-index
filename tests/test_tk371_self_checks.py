@@ -31,6 +31,7 @@ from zanzibar.graphindex import pairaudit, pairsets, pairstore
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
                                             install_paranoia, snapshot_rows,
                                             verify_outbox_deltas)
+from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.models import (Edge, IndexStore, Node, ReachFamily, ReachIn, ReachOut,
                                         ReachWhere, Residue, ResidueRef)
 from zanzibar.graphindex.overlay import Overlay
@@ -637,14 +638,24 @@ def test_a_residue_that_overlaps_a_derived_edge(engine, form):
         def plant(p):
             doc, holder = p.id('can_view', 'doc', '1'), p.id('...', 'user', 'u0')
             residues = Residue.__table__
+            old = p.s.connection().execute(select(
+                residues.c.stars, residues.c.neg, residues.c.upos)
+                .where(residues.c.object_node_id == doc)).first()
             p.run(delete(residues).where(residues.c.object_node_id == doc))
             p.run(delete(ResidueRef.__table__).where(
                 ResidueRef.__table__.c.object_node_id == doc))
             p.run(insert(residues).values(
                 store_id=form, object_node_id=doc, relation='can_view',
                 stars='[["user", "..."]]', neg=json.dumps([holder]), upos='[]', version=1))
-            p.run(insert(ResidueRef.__table__).values(
-                store_id=form, subject_node_id=holder, object_node_id=doc))
+            if form == 'rows':
+                p.run(insert(ResidueRef.__table__).values(
+                    store_id=form, subject_node_id=holder, object_node_id=doc))
+            else:                               # the sets follow the row, as a writer's do
+                was = residuesets.NOTHING if old is None else (
+                    [tuple(x) for x in json.loads(old.stars)], json.loads(old.neg),
+                    json.loads(old.upos))
+                residuesets.apply(p.s, form, [(doc, 'doc', 'can_view', was,
+                                               ([('user', '...')], [holder], []))])
 
         s.connection()
         s.commit()                                                          # control

@@ -11,6 +11,7 @@ store. It takes several statements: run it under the store's lock, or with no wr
 from __future__ import annotations
 
 import itertools
+import json
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from typing import Any, NamedTuple, NoReturn
@@ -18,9 +19,9 @@ from typing import Any, NamedTuple, NoReturn
 from sqlalchemy import select as sa_select
 from sqlmodel import Session
 
-from . import core, pairsets
+from . import core, pairsets, residuesets
 from .invariants import InvariantViolation
-from .models import Node
+from .models import Node, Residue, ResidueRef
 
 _NODE: Any = Node.__table__               # type: ignore[attr-defined]
 _IN: Any = pairsets._IN
@@ -258,3 +259,81 @@ def audited_pairs(session: Session, store_id: str) -> Iterator[tuple[int, int, i
     yield from audit.checked_pairs(in_out)
     if where is not None:
         _fail(where)
+    check_residue_sets(session, store_id)
+
+
+def check_residue_sets(session: Session, store_id: str) -> None:
+    """The two residue set tables of a set store (``residuesets.py``) say exactly what its
+    ``zanzibar_residue`` rows say, both ways, and it has no ``zanzibar_residue_ref`` row. A bit
+    too many in either table is a wrong ALLOW. Reads every residue of the store."""
+    residue, ref = Residue.__table__, ResidueRef.__table__     # type: ignore[attr-defined]
+    conn = session.connection()
+    if session.execute(sa_select(ref.c.id).where(ref.c.store_id == store_id).limit(1)).first():
+        _fail('zanzibar_residue_ref holds rows of a store that keeps sets')
+    query = sa_select(residue.c.object_node_id, residue.c.stars, residue.c.neg, residue.c.upos,
+                      _NODE.c.type, _NODE.c.predicate).select_from(residue.outerjoin(
+                          _NODE, (_NODE.c.id == residue.c.object_node_id)
+                          & (_NODE.c.store_id == store_id))).where(residue.c.store_id == store_id)
+    want, nowhere = residuesets.Collected(), pairsets.BitMap()
+    for o, stars, neg, upos, type_, predicate in session.execute(query):
+        if type_ is None:           # no read answers it; I6 reports it. Left out on both sides
+            nowhere.add(o)
+            continue
+        want.add(o, type_, predicate,
+                 ([tuple(x) for x in json.loads(stars)], json.loads(neg), json.loads(upos)))
+
+    held = residuesets.Collected()
+    by_subject, star = residuesets.BY_SUBJECT, residuesets.STAR
+
+    def bits(body: bytes, where: str) -> int:
+        try:
+            return residuesets.decode(body)
+        except InvariantViolation as exc:
+            _fail(f'{where}: {exc}')
+
+    for s, type_, predicate, chunk, neg, upos in conn.execute(
+            sa_select(by_subject.c.subject_id, by_subject.c.type, by_subject.c.predicate,
+                      by_subject.c.chunk, by_subject.c.neg, by_subject.c.upos)
+            .select_from(by_subject.join(_NODE, _NODE.c.id == by_subject.c.subject_id))
+            .where(_NODE.c.store_id == store_id)):
+        where = f'residue_by_subject row ({s}, {type_}, {predicate}, chunk {chunk})'
+        masks = [bits(neg, where), bits(upos, where)]
+        if not any(masks):
+            _fail(f'an empty {where}')
+        for held_ids, mask in zip(held.of_subject(s, type_, predicate), masks, strict=True):
+            held_ids.update(residuesets.ids_of(chunk, mask))
+    for s_type, s_predicate, type_, predicate, chunk, body in conn.execute(
+            sa_select(star.c.star_type, star.c.star_predicate, star.c.type, star.c.predicate,
+                      star.c.chunk, star.c.body).where(star.c.store_id == store_id)):
+        where = f'residue_star row ({s_type}, {s_predicate}, {type_}, {predicate}, {chunk})'
+        mask = bits(body, where)
+        if not mask:
+            _fail(f'an empty {where}')
+        held.stars.setdefault((s_type, s_predicate, type_, predicate), pairsets.BitMap()).update(
+            residuesets.ids_of(chunk, mask))
+
+    # A recorded id that is no node answers nothing; I6 (``invariants.py``) reports it.
+    live = {i for i, in core.rows_by_id(
+        session, (_NODE.c.id,), _NODE.c.id, sorted({s for s, _, _ in want.subjects}))}
+    want.subjects = {k: v for k, v in want.subjects.items() if k[0] in live}
+    for sides in held.subjects.values():
+        for ids in sides:
+            ids -= nowhere
+    for ids in held.stars.values():
+        ids -= nowhere
+    held.subjects = {k: v for k, v in held.subjects.items() if any(v)}
+    held.stars = {k: v for k, v in held.stars.items() if v}
+    want.subjects = {k: v for k, v in want.subjects.items() if any(v)}
+    none = pairsets.BitMap()
+    for key in sorted(want.subjects.keys() | held.subjects.keys()):
+        for side, name in enumerate(('neg', 'upos')):
+            said = want.subjects.get(key, (none, none))[side]
+            got = held.subjects.get(key, (none, none))[side]
+            if said != got:
+                _fail(f'residue sets: {name} of subject {key[0]} ({key[1]}#{key[2]}) lacks '
+                      f'objects {list(said - got)[:5]} and has too many {list(got - said)[:5]}')
+    for shape in sorted(want.stars.keys() | held.stars.keys()):
+        said, got = want.stars.get(shape, none), held.stars.get(shape, none)
+        if said != got:
+            _fail(f'residue sets: the star set {shape} lacks objects {list(said - got)[:5]} '
+                  f'and has too many {list(got - said)[:5]}')
