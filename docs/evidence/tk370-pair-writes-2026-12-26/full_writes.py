@@ -5,8 +5,8 @@ and the script reports what it would have refused.
 
     python full_writes.py COPY.sets KIND [--keep]
 
-Give it a COPY of the database (``jira.sets`` of TK-367): it writes, and it gives the copy the
-statistics a build leaves. KIND is one of ``KINDS``. A run that is killed leaves an unapplied
+Give it a COPY of the database (``jira.sets`` of TK-367): it writes. No statistics are taken, as
+a build on SQLite leaves none (TK-378). KIND is one of ``KINDS``. A run that is killed leaves an unapplied
 log row: start the next one on a fresh copy.
 """
 import logging
@@ -107,13 +107,6 @@ def main():
         s.execute(text("update zanzibar_store set description='zanzibar:pairs=sets' "
                        'where id=:s'), {'s': S})
         s.commit()
-        if not q(s, "select name from sqlite_master where name='sqlite_stat1'") or not q(
-                s, "select 1 from sqlite_stat1 where tbl='zanzibar_residue_ref'"):
-            s.execute(text('pragma analysis_limit=1000'))     # as a build does (TK-378)
-            for table in ('node', 'edge', 'residue', 'residue_ref', 'index_entity',
-                          'reach_family', 'reach_in', 'reach_out', 'reach_where'):
-                s.execute(text(f'analyze zanzibar_{table}'))
-            s.commit()
         widx, ruleset = open_graph_index(s, S)
         proc = DeltaProcessor(widx, ruleset.compiled)
         _, writes = tuples(s, kind)

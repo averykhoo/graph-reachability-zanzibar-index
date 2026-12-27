@@ -233,8 +233,8 @@ def opened(monkeypatch):
     """Every overlay that is opened from now on."""
     seen, real = [], Overlay.__init__
 
-    def init(self, *a):
-        real(self, *a)
+    def init(self, *a, **kw):
+        real(self, *a, **kw)
         seen.append(self)
     monkeypatch.setattr(Overlay, '__init__', init)
     return seen

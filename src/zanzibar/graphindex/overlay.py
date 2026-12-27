@@ -42,7 +42,7 @@ from sqlmodel import Session
 
 from zanzibar._interrupt import poison
 
-from . import core, pairstore, pairwrites
+from . import core, pairform, pairstore, pairwrites
 from .invariants import InvariantViolation, note_edge_flips, note_node_writes
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
 from .outbox import outbox_rows, outbox_watermark
@@ -198,6 +198,7 @@ class Overlay:
     def __init__(self, session: Session, store_id: str, *, sets: bool = False):
         self.session, self.store_id = session, store_id
         self.sets = sets                                  # pairs are compressed sets
+        self.form_epoch = session.info.get(pairform.FORM_EPOCH, 0)
         self.txn = session.get_transaction()
         self.bound = PAIRS_IN_MEMORY
         # -- closure pairs --
@@ -746,14 +747,15 @@ class Overlay:
         if miss:
             self._reading('a node', miss)
             size = core.IDS_PER_STATEMENT // 4               # four parameters a key
+            step = max(size, 1)
             if self.sets or len(miss) <= size:
                 # A set store asks by whole keys only: with statistics SQLite finds the
                 # product of predicates and names, below, by a prefix of the unique index.
                 found = []
-                for at in range(0, len(miss), size):
+                for at in range(0, len(miss), step):
                     found += self._select_nodes(tuple_(
                         _node.c.predicate, _node.c.type, _node.c.name,
-                        _node.c.wildcard).in_(miss[at:at + size]))
+                        _node.c.wildcard).in_(miss[at:at + step]))
             else:                                            # predicates x names of each type
                 found = []
                 blocks: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
@@ -1127,6 +1129,9 @@ class Overlay:
             return
         if self.torn:
             raise InvariantViolation('a change that was cut off half way cannot be sent')
+        if self.session.info.get(pairform.FORM_EPOCH, 0) != self.form_epoch:
+            raise InvariantViolation(     # ``self.pairs`` writes the form the call began in
+                f'the pair form of store {self.store_id!r} changed under an open write call')
         self.sends += 1
         self.torn = True                                 # until all of it is there
         with self.ours():

@@ -36,12 +36,20 @@ printed, shortened only at ``...``):
 * ``find`` asking predicates x names on sets: ``assert not ['SELECT zanzibar_node.id, ...``
 * ``know`` asking by store and id on sets: ``assert not ['SELECT zanzibar_node.id,
   zanzibar_node.predicate, ...``
+* a removal held to the path limit (``PairRow.put``): ``InvariantViolation: direct count 0 with
+  path count 5``
+* a form changed under an open call let through: ``DID NOT RAISE InvariantViolation``
+* ``remove_edge_by_id`` without its check of the two nodes: ``DID NOT RAISE Exception`` in
+  ``test_another_stores_ids_are_refused...``
+* ``know`` asking by store and id, under the plan test: ``assert not {'SELECT zanzibar_node.id,
+  ... 'SEARCH zanzibar_node USING ... (store_id=?)'``
 """
 from __future__ import annotations
 
 import functools
 import json
 import random
+import re
 import sys
 import threading
 import warnings
@@ -63,7 +71,7 @@ from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node,
                                         ReachFamily, ReachIn, ReachOut, ReachWhere, Residue,
                                         ResidueRef)
-from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
+from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected, InterruptedWrite
@@ -606,6 +614,41 @@ def test_the_limits_refuse_alike(engine, monkeypatch, limit, value):
     assert seen['refused'] >= 1 and seen['add'] >= 5, seen
 
 
+def test_what_is_stored_over_a_lowered_path_limit_can_shrink(engine, monkeypatch):
+    """A path count over ``MAX_PATH_COUNT``, stored before it was lowered: a removal is never
+    refused, and an addition still is, on both forms."""
+    diamond = [('member', 'group', g, 'member', 'group', h)
+               for g, h in (('a', 'b'), ('a', 'c'), ('b', 'd'), ('c', 'd'))]
+    with Session(engine) as s:
+        twins = Twins(s)
+        for tup in (*diamond, ('...', 'user', 'u0', 'member', 'group', 'a'),
+                    ('...', 'user', 'u0', 'member', 'group', 'd')):
+            assert twins.write('add', tup)
+        monkeypatch.setattr(core, 'MAX_PATH_COUNT', 1)
+        most = max(n for _d, n in state(s, 'sets')['pairs'].values())
+        assert not twins.write('add', ('member', 'group', 'd', 'viewer', 'folder', 'f'))
+        assert twins.write('remove', ('...', 'user', 'u0', 'member', 'group', 'd'))
+        left = max(n for _d, n in state(s, 'sets')['pairs'].values())
+        assert 1 < left < most, (left, most)        # still over the limit, and smaller
+
+
+def test_a_form_changed_under_an_open_write_call_is_not_committed(engine):
+    """An open call writes the form it began in. No public call changes the form under one; if
+    something does, nothing of the call is committed."""
+    with Session(engine) as s:
+        _cut_world(s)
+        before = state(s, 'sets')
+        idx = ReachabilityIndex(s, store_id='sets')
+        with pytest.raises(InvariantViolation, match='changed under an open write call'):
+            with idx._write_call():
+                set_form(s, 'sets', sets=False)
+                idx.add_edge('...', 'user', 'new', 'member', 'group', 'a')
+        with pytest.raises(InterruptedWrite):
+            s.commit()
+        s.rollback()
+        assert state(s, 'sets') == before
+
+
 @pytest.mark.parametrize('name', ['full', True])
 def test_the_full_checker_refuses_a_set_store(engine, name):
     """The whole-store audit reads edge rows (row G8), so on a set store it refuses the commit:
@@ -1033,6 +1076,75 @@ def test_more_pairs_than_asked_for_are_not_read_into_memory(engine):
             assert m.read_out((u0,), at_most=total) is True
             assert len(m.by_s[u0]) == total
         s.rollback()
+
+
+def test_another_stores_ids_are_refused_by_every_write_by_id(engine):
+    """A write reads and changes pairs by node id alone, so only its own store's may reach it."""
+    with Session(engine) as s:
+        _cut_world(s)
+        store = Store(s, 'other', schema=DSL, object_wildcard_shapes=OWC)
+        start_in_set_form(s, 'other')
+        s.commit()
+        for tup in BEFORE[:2]:
+            store.add_tuple(*_user(tup))
+        foreign = list(_nodes(s, 'other'))
+        mine = list(_nodes(s, 'sets'))
+        before = state(s, 'sets'), state(s, 'other')
+        idx = ReachabilityIndex(s, store_id='sets')
+        for write in (idx.add_edge_by_id, idx.remove_edge_by_id):
+            for pair in ((foreign[0], foreign[1]), (mine[0], foreign[1]), (foreign[0], mine[1])):
+                with pytest.raises(Exception) as said:
+                    write(*pair)
+                assert not isinstance(said.value, InvariantViolation), said.value
+                s.rollback()
+        assert (state(s, 'sets'), state(s, 'other')) == before
+
+
+#: a plan line that reads a whole table, or every row one store has of it
+_WALK = re.compile(r'^SCAN zanzibar_\w+|^SEARCH zanzibar_\w+ .*\(store_id=\?\)$')
+
+
+def test_no_statement_of_a_write_walks_a_table_without_statistics(tmp_path, monkeypatch):
+    """SQLite, which keeps no statistics unless asked: the plan of every statement a write to a
+    set store sends, with many ids in one as with few."""
+    engine = shared_engine(tmp_path, 'plan.db')
+    if engine.dialect.name != 'sqlite':
+        pytest.skip('plans are asked of SQLite')
+    said: dict[str, tuple] = {}
+
+    def heard(conn, cursor, statement, parameters, context, executemany):
+        said.setdefault(statement, parameters[0] if executemany else parameters)
+
+    with Session(engine) as s:
+        twins = Twins(s, paranoia='off')
+        event.listen(engine, 'before_cursor_execute', heard)
+        r = random.Random(11)
+        for tup in [*CHAINS, *(r.choice(POOL) for _ in range(120))]:
+            _graph_write(*_index(s, 'sets'), 'remove' if tup in twins.stored else 'add', tup)
+            s.commit()
+            twins.stored ^= {tup}
+        widx = _index(s, 'sets')[0]
+        with widx.idx._write_call() as m:                   # the two reads of many nodes
+            m.find([('...', 'user', f'k{i}', '') for i in range(900)])
+            m.names.clear()
+            m.know(range(1, 901))
+        s.rollback()
+        event.remove(engine, 'before_cursor_execute', heard)
+        walks = {}
+        conn = s.connection()
+        for statement, parameters in said.items():
+            if statement.split()[0].upper() not in ('SELECT', 'UPDATE', 'DELETE', 'INSERT', 'WITH'):
+                continue
+            for row in conn.exec_driver_sql('EXPLAIN QUERY PLAN ' + statement, parameters):
+                if _WALK.search(row[3]):
+                    walks[' '.join(statement.split())] = row[3]
+    assert len(said) > 30
+    # Two that are not of the set form, and the same on rows: the outbox's newest row, which
+    # the plan reads from the end of the index; and every node of one name
+    # (``Overlay.nodes_of``), which walks the store's nodes without statistics (docs, row TK-370).
+    known = ('ORDER BY zanzibar_delta_outbox.id DESC LIMIT ? OFFSET ?',
+             'zanzibar_node.type = ? AND zanzibar_node.name = ? AND zanzibar_node.wildcard = ?')
+    assert not {q: how for q, how in walks.items() if not q.endswith(known)}, walks
 
 
 def test_a_set_store_names_nodes_by_id_and_finds_them_by_whole_keys(engine):

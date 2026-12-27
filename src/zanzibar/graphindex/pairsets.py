@@ -186,8 +186,9 @@ class InRow:
         return direct, 1 + sum(1 << i for i, p in enumerate(self.paths) if x in p)
 
     def put(self, x: int, direct: int, paths: int) -> None:
-        """Set both counts of one member; path count 0 removes it."""
-        if not 0 <= direct <= paths <= core.MAX_PATH_COUNT:
+        """Set both counts of one member; path count 0 removes it. A count over
+        ``MAX_PATH_COUNT`` is refused unless it does not grow: what is stored may shrink."""
+        if not 0 <= direct <= paths or paths > max(core.MAX_PATH_COUNT, self.get(x)[1]):
             raise InvariantViolation(f'direct count {direct} with path count {paths}')
         (self.members.add if paths else self.members.discard)(x)
         (self.direct.add if direct else self.direct.discard)(x)

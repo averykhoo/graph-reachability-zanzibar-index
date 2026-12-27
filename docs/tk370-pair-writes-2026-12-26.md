@@ -44,41 +44,52 @@ gives the same 15,571 statements with and without this change (MEASURED,
 Raw index writes (`WildcardIndex` without `Store`) have the same limit on both forms: after an
 error that is not a refusal, roll back.
 
-## Statements that SQLite plans badly with statistics (found at full size, MEASURED)
+## Plans on SQLite, with no statistics (a build takes none there, TK-378)
 
-On the 21 million node store (`jira.sets`), before the fix:
+`test_no_statement_of_a_write_walks_a_table_without_statistics` explains every statement of a
+history of writes on a set store. Two walk, both as on rows: the outbox's newest row (read from the
+end of the index, one step) and **`Overlay.nodes_of_entity`**
+(`store_id, type, name, wildcard`, no predicate: the unique index gives only `store_id`), which
+reads every node of the store. Not fixed here (rows send it too): open for the coordinator.
 
-- `overlay.py::Overlay.know` (`id IN (...900) and store_id = ?`, covering columns) walks every
-  node of the store in the unique index: 4 s for one new issue, with or without statistics.
-- `overlay.py::Overlay.find` with more than 225 keys asks `predicate IN x name IN`; with the
-  `sqlite_stat1` of `ANALYZE` at `analysis_limit=1000` (what TK-369's fix round makes a build do)
-  SQLite uses only the `(store_id, predicate, type)` prefix: one membership add read 21 GB
-  (120 s; 8 to 40 s after).
+Fixed for set stores only (rows send the same statements as before):
 
-Both are fixed for SET stores only (`know` asks by id and checks the store in Python; `find`
-asks by whole keys). ROWS stores send the same statements as before and so keep both plans:
-open for the coordinator.
+- `Overlay.know` (`id IN (...900) and store_id = ?`, covering columns) walks every node of the
+  store in the unique index: 4 s for one new issue (MEASURED at 21 million nodes). Sets ask by id
+  and check the store in Python. Rows keep the walk.
+- `Overlay.find` with more than 225 keys asks `predicate IN x name IN`; on a database somebody
+  has ANALYZEd, SQLite then uses a prefix of the unique index (MEASURED: one membership add read
+  21 GB). Sets ask by whole keys.
 
-TK-369's later fix also makes the delta verifier (`full` / `fixpoint` paranoia) refuse a marked
-store that has no pair it can compare.
+A write reads and changes pairs by node id alone (`SetPairs`, `PairSets.apply`), and every id it
+has is from a node read of its own store, or checked (`_require_live_nodes`):
+`test_another_stores_ids_are_refused_by_every_write_by_id`. No write calls `PairSets.has`,
+`counts` or `objects_of`.
+
+## Two faults the older write suites found in this change (fixed)
+
+- `PairRow.put` refused any path count over `MAX_PATH_COUNT`, so a removal of counts stored before
+  the limit was lowered was refused (rows never refuse a removal). It now refuses only growth.
+- A form changed under an open write call (only a test can do it) left the call writing the old
+  form. `Overlay.send` now refuses.
 
 ## Full size (MEASURED 2026-12-27, shared 4 cores, so not the idle-machine numbers of TK-334)
 
 `docs/evidence/tk370-pair-writes-2026-12-26/full_writes.py` on a private copy of TK-367's
-`jira.sets` (5.6 GB, warm page cache), analyzed as a build does. The write is
-`store.apply.advance_index` on one log row plus commit; no set engine.
+`jira.sets` (5.6 GB, warm page cache), no statistics on the graph tables, as a build on SQLite
+leaves it. The write is `store.apply.advance_index` on one log row plus commit; no set engine.
 
 | write | add | remove | statements | written | peak extra memory |
 |---|---|---|---|---|---|
-| one person on one issue | 0.04 s | 0.03 s | 36 / 35 | 0.07 MB | 2 MB |
-| new issue: its project | 0.43 s | 0.59 s | 80 / 78 | 9 MB | 17 MB |
-| new issue: reporter, assignee | 0.05 to 0.09 s | 0.03 to 0.04 s | 36 to 47 | 0.2 MB | 0 |
-| a group (26) on a project | 3.0 s | 2.8 s | 246 / 267 | 23 / 20 MB | 83 MB |
-| one person into a small group (26) | 32 s | 37 s | 3147 / 3504 | 160 MB | 425 MB |
+| one person on one issue | 0.05 s | 0.02 s | 36 / 35 | 0.07 MB | 1 MB |
+| new issue: its project | 0.6 s | 1.9 s | 80 / 78 | 9 MB | 17 MB |
+| new issue: reporter, assignee | 0.02 to 0.03 s | 0.03 s | 36 to 47 | 0.2 MB | 0 |
+| a group (26) on a project | 4.9 s | 5.5 s | 246 / 267 | 23 / 20 MB | 81 MB |
+| one person into a small group (26) | 39 s | 39 s | 3147 / 3504 | 160 MB | 425 MB |
 | one person into the biggest group (278; 253,472 new pairs, over the sync cap) | not finished in 130 s | | | | |
 
-What dominates: Python in the cascade (25 to 29 of the 32 to 37 s are CPU; all statements are a
-few seconds), recomputing `can_view` / `can_edit` for every issue the person gains.
+What dominates: Python in the cascade (the 39 s are all CPU; the statements are a few seconds),
+recomputing `can_view` / `can_edit` for every issue the person gains.
 
 `remove_node`: it first reads every pair of the node. For the heaviest user (5,645,534 pairs),
 `paths_out_of` alone takes 58 s and +581 MB (`full_reads_of_a_node.py`). Memory is linear in the

@@ -30,8 +30,8 @@ def small_bound(request):
 def test_the_small_bound_is_in_force(small_bound, monkeypatch, tmp_path):
     seen, real = [], overlay.Overlay.__init__
 
-    def init(self, *a):
-        real(self, *a)
+    def init(self, *a, **kw):
+        real(self, *a, **kw)
         seen.append(self)
     monkeypatch.setattr(overlay.Overlay, '__init__', init)
     w = World(engine_for(tmp_path), """model
