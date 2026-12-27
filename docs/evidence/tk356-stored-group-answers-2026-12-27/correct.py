@@ -1,16 +1,17 @@
 """Random worlds, adds and removes: the prototype's check, lookup and lookup_reverse for every
 userset subject against tests/oracle.py. ``python correct.py SECONDS [sabotage]``."""
 import collections
+import json
 import random
 import sys
 import time
 import traceback
 
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from tests import oracle as O
 from zanzibar.graphindex.core import ReachabilityIndex
-from zanzibar.graphindex.models import Node
+from zanzibar.graphindex.models import Residue
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.schema.parser import parse_schema_ast
@@ -56,6 +57,19 @@ class Graph:
         except AdmissionRejected:
             self.session.rollback()
             return False
+
+    def residues(self):
+        """The stored residues by name, ids being different from store to store."""
+        rows = self.session.exec(select(Residue).where(Residue.store_id == 'g')).all()
+        ids = {r.object_node_id for r in rows}
+        for r in rows:
+            ids |= set(json.loads(r.neg)) | set(json.loads(r.upos))
+        name = {n.id: (n.type, n.name, n.predicate)
+                for n in self.widx.idx._load_nodes(ids).values()}
+        return {(name[r.object_node_id], r.stars,
+                 frozenset(name.get(i, ('dead', str(i), '')) for i in json.loads(r.neg)),
+                 frozenset(name.get(i, ('dead', str(i), '')) for i in json.loads(r.upos)))
+                for r in rows}
 
     def keys(self, ids):
         nodes = self.widx.idx._load_nodes(ids)
@@ -126,6 +140,15 @@ def world(text, seed, tally, lookups=True, ops=14):
         bad = compare(g, text, ast, present, names, tally, lookups and (i % 4 == 3 or i == ops - 1))
         if bad:
             return bad, history
+    fresh = Graph(text)
+    for raw in r.sample(present, len(present)):
+        assert fresh.apply(raw, 'add'), raw
+    tally['fresh builds'] += 1
+    if g.residues() != fresh.residues():
+        tally['worlds where stored state differs from a fresh replay'] += 1
+        return [('state', sorted(g.residues() - fresh.residues()),
+                 sorted(fresh.residues() - g.residues()))], history
+    fresh.session.close()
     g.session.close()
     return None, history
 
@@ -143,6 +166,19 @@ def sabotage(mode):
         P.ProtoWildcard.configure.__globals__['Analysis'].cross_shapes = lambda self: set()
     elif mode == 'no-bump':         # do not tell readers of a lost own-object answer
         P.ProtoProcessor._record_answers = P.DeltaProcessor._record_answers
+    elif mode == 'store-own':       # store the own object's keys too
+        real = P._ProtoContext.__init__
+
+        def init(self, proc, key, names):
+            real(self, proc, key, names)
+            for s in self.own_usersets:
+                self.subjects.setdefault(s, proc._node(*s))
+                if self.subjects[s] is not None:
+                    self._ids[s] = self.subjects[s].id
+                ctx = P._EvalContext(proc, key[0], key[2], reflexive=True)
+                self.cross_answers[s] = (s == (key[1], key[0], key[2])
+                                         or bool(proc.compiled.plans[key[0], key[1]].check_fn(ctx, s)))
+        P._ProtoContext.__init__ = init
     elif mode:
         raise SystemExit('unknown sabotage ' + mode)
 

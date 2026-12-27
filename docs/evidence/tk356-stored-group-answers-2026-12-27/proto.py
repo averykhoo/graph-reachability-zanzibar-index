@@ -103,6 +103,7 @@ class _ProtoContext(_SetContext):
         widx = proc.widx
         cross = getattr(widx, 'cross', ())
         self.cross_answers = {}
+        self.own_usersets = set()
         if not cross:
             return
         operands = [key, *(k for ops in self._leaves.values() for k in ops.keys)]
@@ -116,18 +117,19 @@ class _ProtoContext(_SetContext):
         found = {s for s in found if (key[0], key[1]) in widx.moved[s[1], s[0]]}
         if names is not None:
             found &= set(names)
-        root = (key[1], key[0], key[2])
+        # A key of the userset's OWN object that rewrites to it is never stored: a read
+        # evaluates it. Readers from another
+        # object are told whenever such a key is worked.
+        self.own_usersets = {s for s in found if (s[1], s[2]) == (key[0], key[2])
+                             and (key[1] == s[0] or key[1] in widx.up[s[1], s[0]])}
+        found -= self.own_usersets
         for s in sorted(found):
             if s not in self.subjects or self.subjects[s] is None:
                 self.subjects[s] = proc._node(*s)
                 if self.subjects[s] is not None:
                     self._ids[s] = persisted_id(self.subjects[s])
-            if s == root:
-                self.cross_answers[s] = True
-            else:
-                ctx = _EvalContext(proc, key[0], key[2], reflexive=True)
-                self.cross_answers[s] = bool(
-                    proc.compiled.plans[key[0], key[1]].check_fn(ctx, s))
+            ctx = _EvalContext(proc, key[0], key[2], reflexive=True)
+            self.cross_answers[s] = bool(proc.compiled.plans[key[0], key[1]].check_fn(ctx, s))
         proc.cross_evaluations += len(found)
 
 
@@ -170,12 +172,9 @@ class ProtoProcessor(DeltaProcessor):
 
     def _record_answers(self, key, ctx, new_stars):
         changed = super()._record_answers(key, ctx, new_stars)
-        # A False answer on the userset's OWN object may replace a True that was never
-        # stored (no tuple had reached that key yet): tell the readers anyway.
-        lost = {s for s, v in ctx.cross_answers.items()
-                if not v and (s[1], s[2]) == (key[0], key[2])}
-        if lost and not self._settling and self.compiled.dependents.get((key[0], key[1])):
-            self._schedule(self._bumped, key, lost)
+        if ctx.own_usersets and not self._settling \
+                and self.compiled.dependents.get((key[0], key[1])):
+            self._schedule(self._bumped, key, set(ctx.own_usersets))
         return changed
 
     def reconcile(self, object_type, rel, obj_name):

@@ -18,7 +18,23 @@ type doc
     define viewer: r1 from parent
 """
 S = ('member', 'group', '1')
+SELF_PARENT = """model
+  schema 1.1
+type user
+type doc
+  relations
+    define parent: [doc]
+    define blocked: [user]
+    define editor: [user]
+    define viewer: editor but not blocked
+    define inherited: viewer from parent
+"""
+
 CASES = {
+    # the object is its own parent: a key of the userset's own object that does NOT rewrite
+    # to it is still read through the parent link, and must be stored
+    'self-parent': (SELF_PARENT, [('add', ('...', 'doc', '1', 'parent', 'doc', '1'))],
+                    ('editor', 'doc', '1', 'inherited', 'doc', '1')),
     # the userset's answer on its own object is True with nothing stored, then becomes False
     'lost-own-answer': (LOST, [('add', ('...', 'group', '1', 'parent', 'doc', '1')),
                               ('add', ('member', 'group', '1', 'q', 'group', '1'))],
