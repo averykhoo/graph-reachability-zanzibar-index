@@ -1,19 +1,28 @@
-"""The reads of the graph index's stored pairs (who reaches what) that audits and referees make.
+"""The statements on the graph index's stored pairs (who reaches what): every one a write makes
+(``RowPairs``), and the reads that audits and referees make.
 
-One place, so that a change of storage form changes no reader. A read that leaves a pair out
-makes a check pass over a store that still allows, so these are pinned against a closure
-computed apart from the storage.
+One place, so that a change of storage form changes no caller. Each answer is what the database
+HOLDS: a write corrects it by the changes that wait in its ``Overlay``, or sends them first. A
+read that leaves a pair out lets a store allow what was taken away.
 """
-# TK-365; plan: docs/tk334-breakdown-2026-12-26.md, row G2. The pin:
-# tests/test_tk365_pairstore.py.
+# TK-365, TK-366; plan: docs/tk334-breakdown-2026-12-26.md, rows G2 and G3. The interface and
+# what stays outside: docs/tk366-pair-path-2026-12-26.md. The pins: tests/test_tk365_pairstore.py,
+# tests/test_tk366_pair_path.py.
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
-from typing import NamedTuple
+from collections.abc import Collection, Iterable, Iterator, Sequence
+from typing import Any, NamedTuple, cast
 
+from sqlalchemy import func, literal, select as sa_select, tuple_, union_all
 from sqlmodel import Session, col, select
 
-from .models import Edge
+from . import core
+from .models import Edge, Node
+
+_edge: Any = Edge.__table__                      # type: ignore[attr-defined]
+_PAIR = (_edge.c.id, _edge.c.subject_id, _edge.c.object_id, _edge.c.direct_edge_count,
+         _edge.c.indirect_edge_count, _edge.c.derived)
+_UNKNOWN = -1                                    # the id of a row this write has inserted
 
 class StoredPair(NamedTuple):
     """One stored pair: ``subject_id`` reaches ``object_id`` (node ids), with the counts of
@@ -55,3 +64,172 @@ def direct_pairs_between(session: Session, store_id: str, ids: Sequence[int],
                        | (col(Edge.object_id).in_(chunk) & col(Edge.subject_id).in_(others)))):
             found.add((s, o))
     return found
+
+
+class RowPairs:
+    """What one write reads and changes of a store's pairs, as rows of ``zanzibar_edge``.
+
+    A pair row is ``(key, subject_id, object_id, direct count, path count, derived)``. ``key``
+    is never ``None`` for a stored pair and gives pairs an order, oldest first. The reads do
+    NOT return in that order unless they say so: the caller sorts. Id arguments are collections without repeats. The ``send_*`` and ``nodes_*``
+    methods are told, in the order an ``Overlay`` sends: ``send_stored``, ``nodes_died``,
+    ``send_new``; ``nodes_born`` as soon as the nodes are inserted."""
+
+    def __init__(self, session: Session, store_id: str):
+        self.session, self.store_id = session, store_id
+
+    def _by_id(self, columns: tuple, key: Any, ids: Iterable[int], *more: Any,
+               limit: int | None = None) -> list:
+        return core.rows_by_id(self.session, columns, key, sorted(ids),
+                               _edge.c.store_id == self.store_id, *more, limit=limit)
+
+    # -- pair rows --
+
+    def into(self, objects: Collection[int], limit: int | None = None) -> list:
+        """The pairs that end on one of ``objects``, at most ``limit`` of them."""
+        return self._by_id(_PAIR, _edge.c.object_id, objects, limit=limit)
+
+    def out_of(self, subjects: Collection[int], limit: int | None = None) -> list:
+        """The pairs that start at one of ``subjects``, at most ``limit`` of them."""
+        return self._by_id(_PAIR, _edge.c.subject_id, subjects, limit=limit)
+
+    def direct_into(self, objects: Collection[int]) -> list:
+        """The pairs with a direct edge that end on one of ``objects``."""
+        return self._by_id(_PAIR, _edge.c.object_id, objects, _edge.c.direct_edge_count > 0)
+
+    def block(self, subjects: Collection[int], objects: Collection[int]) -> Iterator[Any]:
+        """The pairs of ``subjects`` x ``objects``."""
+        yield from core.rows_of_block(
+            self.session, _PAIR, _edge.c.subject_id, _edge.c.object_id, sorted(subjects),
+            sorted(objects), _edge.c.store_id == self.store_id)
+
+    # -- what can be asked without keeping rows --
+
+    def paths_into(self, o: int) -> list[tuple[int, int]]:
+        """``(subject, paths)`` of every pair that ends on ``o``, the oldest first."""
+        return [(s, n) for s, n in self.session.connection().execute(
+            sa_select(_edge.c.subject_id, _edge.c.indirect_edge_count)
+            .where(_edge.c.store_id == self.store_id, _edge.c.object_id == o)
+            .order_by(_edge.c.id))]
+
+    def paths_out_of(self, s: int) -> list[tuple[int, int]]:
+        """``(object, paths)`` of every pair that starts at ``s``, by object id."""
+        return [(o, n) for o, n in self.session.connection().execute(
+            sa_select(_edge.c.object_id, _edge.c.indirect_edge_count)
+            .where(_edge.c.store_id == self.store_id, _edge.c.subject_id == s)
+            .order_by(_edge.c.object_id))]
+
+    def direct_touching(self, node_id: int) -> Iterable[Any]:
+        """``(subject, object, direct count)`` of the direct edges at either end of a node,
+        the oldest first."""
+        return self.session.connection().execute(
+            sa_select(*_PAIR[1:4]).where(
+                _edge.c.store_id == self.store_id, _edge.c.direct_edge_count > 0,
+                (_edge.c.subject_id == node_id) | (_edge.c.object_id == node_id))
+            .order_by(_edge.c.id))
+
+    def sizes(self, objects: Sequence[int], subjects: Sequence[int]
+              ) -> Iterator[tuple[int, int, int]]:
+        """``(0, object, pairs that end on it)`` and ``(1, subject, pairs that start at it)``;
+        a node without a pair is left out. Both arguments ascend."""
+        n = func.count()
+        size = core.IDS_PER_STATEMENT // 2
+        for i in range(0, max(len(objects), len(subjects)), size):
+            parts = [sa_select(literal(side).label('side'), key, n)
+                     .where(_edge.c.store_id == self.store_id, key.in_(ids[i:i + size]))
+                     .group_by(key)
+                     for side, key, ids in ((0, _edge.c.object_id, objects),
+                                            (1, _edge.c.subject_id, subjects))
+                     if ids[i:i + size]]
+            for side, node_id, many in self.session.connection().execute(
+                    union_all(*parts) if len(parts) > 1 else parts[0]):
+                yield side, node_id, many
+
+    def direct_sums_out(self, subjects: Collection[int]) -> list:
+        """``(subject, sum of the direct counts of its pairs)``, for those with one."""
+        return core.rows_by_id(
+            self.session, (_edge.c.subject_id, func.sum(_edge.c.direct_edge_count)),
+            _edge.c.subject_id, sorted(subjects), _edge.c.store_id == self.store_id,
+            _edge.c.direct_edge_count > 0, group=True)
+
+    def largest_paths(self, subjects: list[int], objects: list[int]) -> int:
+        """The largest path count of a pair of ``subjects`` x ``objects``; 0 without one."""
+        size, most = core.IDS_PER_STATEMENT // 2, 0
+        for i in range(0, len(subjects), size):
+            for j in range(0, len(objects), size):
+                most = max(most, self.session.connection().execute(
+                    sa_select(func.max(_edge.c.indirect_edge_count))
+                    .where(_edge.c.store_id == self.store_id)
+                    .where(_edge.c.subject_id.in_(subjects[i:i + size]))
+                    .where(_edge.c.object_id.in_(objects[j:j + size]))).scalar() or 0)
+        return most
+
+    def reached(self, sources: Collection[int], object_type: str, predicate: str) -> list:
+        """``(source, node id, name)`` of the ``(object_type, predicate)`` nodes that each of
+        ``sources`` reaches."""
+        return core.reached_names(self.session, self.store_id, sorted(sources), object_type,
+                                  predicate)
+
+    # -- changes --
+
+    def send_stored(self, changed: Iterable[Any]) -> list[tuple[int, int]]:
+        """Of the changed pairs (``overlay.Pair``) the database has a row for: delete those
+        that went or went and came back, write the counts of the rest. ``(subject, object)``
+        of the deleted rows."""
+        stored = [p for p in changed if p.n0 > 0]
+        dead = [(cast(int, p.id), p.s, p.o) for p in stored if p.n == 0 or p.again]
+        kept = [p for p in stored
+                if p.n > 0 and not p.again and (p.d, p.n, p.v) != (p.d0, p.n0, p.v0)]
+        lost = {(s, o) for i, s, o in dead if i == _UNKNOWN} | {
+            (p.s, p.o) for p in kept if p.id == _UNKNOWN}
+        ids: dict[tuple[int, int], int] = {}
+        if lost:                                         # rows this write inserted: read their ids
+            size = core.IDS_PER_STATEMENT // 2
+            some = sorted(lost)
+            for i in range(0, len(some), size):
+                for row_id, s, o in self.session.connection().execute(
+                        sa_select(*_PAIR[:3]).where(_edge.c.store_id == self.store_id).where(
+                            tuple_(_edge.c.subject_id, _edge.c.object_id).in_(some[i:i + size]))):
+                    ids[s, o] = row_id
+        for p in kept:
+            if p.id == _UNKNOWN:
+                p.id = ids[p.s, p.o]
+        dead_ids = [ids[s, o] if i == _UNKNOWN else i for i, s, o in dead]
+        core.delete_rows(self.session, _edge, dead_ids)
+        core.update_rows(self.session, _edge.c.id,
+                         (_edge.c.direct_edge_count, _edge.c.indirect_edge_count,
+                          _edge.c.derived), [(p.id, p.d, p.n, p.v) for p in kept])
+        self._expire(dead_ids, gone=True)
+        self._expire((cast(int, p.id) for p in kept), gone=False)
+        return [(s, o) for _, s, o in dead]
+
+    def send_new(self, changed: Collection[Any]) -> list[tuple[int, int]]:
+        """Insert the changed pairs that have no row, the oldest first, and give each pair the
+        ``id`` of what the database then holds (``None``: nothing). ``(subject, object)`` of
+        the inserted rows."""
+        new = sorted((p for p in changed if p.n > 0 and (p.n0 == 0 or p.again)),
+                     key=lambda p: p.at)
+        core.insert_rows(self.session, _edge, ('store_id', 'subject_id', 'object_id',
+                                               'direct_edge_count', 'indirect_edge_count',
+                                               'derived'),
+                         [(self.store_id, p.s, p.o, p.d, p.n, p.v) for p in new])
+        for p in changed:
+            p.id = None if p.n == 0 else _UNKNOWN if p.n0 == 0 or p.again else p.id
+        return [(p.s, p.o) for p in new]
+
+    def _expire(self, ids: Iterable[int], *, gone: bool) -> None:
+        """The session's own objects of rows we changed: read again when next used, or let go."""
+        held = self.session.identity_map
+        for i in ids:
+            obj = held.get((Edge, (i,), None))
+            if obj is not None:
+                (self.session.expunge if gone else self.session.expire)(obj)
+
+    # -- nodes --
+
+    def nodes_born(self, nodes: Sequence[Node]) -> None:
+        """These nodes were just inserted and have no pair. Rows keep nothing by node."""
+
+    def nodes_died(self, nodes: Iterable[Node]) -> None:
+        """These nodes are about to be deleted; no pair of theirs is stored. Rows keep
+        nothing by node."""

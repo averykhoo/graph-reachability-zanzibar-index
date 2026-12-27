@@ -441,6 +441,9 @@ Python runs. The omissions are now listed in §7 rather than left implicit.
 `WildcardIndex` and `_sync_residue_refs` of `DeltaProcessor` are gone. What they did is in
 `src/zanzibar/graphindex/overlay.py::Overlay`: `_set` / `_send_flips`, `change_direct`, `change_block`, `read_into` / `read_block`,
 `kill`, `_name_entities`, `nodes_of` and `_send_records`.
+2026-12-26 (`TK-366`): the pair rows are read and written by
+`src/zanzibar/graphindex/pairstore.py::RowPairs`, which the `Overlay` holds; `_set`, `change_direct` and `change_block`
+decide the counts, and `RowPairs.send_stored` / `.send_new` write them.
 
 ## 5. The delta processor / cascade (T2 reconcile half + T5 — `ReconcileStars.lean`, `ReconcileDiff.lean`, `Cascade.lean`, `CascadeStrata.lean`)
 
@@ -554,7 +557,7 @@ The bullet is corrected in place below.
 
 * **NEW 2026-12-25 (`TK-349` step 3) - Python works out a whole write call in memory and sends its
   rows once; the model has one state and no database.** `src/zanzibar/graphindex/overlay.py::Overlay` holds the rows a call
-  has read and changed. Every read of the write (`src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call`,
+  has read and changed; the pairs it writes through `src/zanzibar/graphindex/pairstore.py::RowPairs`. Every read of the write (`src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call`,
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal`,
   `src/zanzibar/graphindex/processor.py::_SetContext`, the cascade's frontier) asks it first and the database only for
   what it does not know; `src/zanzibar/graphindex/overlay.py::Overlay.send` writes what is left at the end. The model's

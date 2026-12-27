@@ -10,6 +10,9 @@ in a few statements, one for each kind of row and change, whatever the number of
   stores on one session, never see each other's rows.
 * It asks for BLOCKS, people x objects, never for one pair after another. The caller names the
   ids it is going to need, all together, and what was read once is not read again.
+* Stored pairs are read and written only through ``pairstore.RowPairs``. It answers with what
+  the database holds, so a read here corrects its answer by the changes that wait, or sends
+  them first.
 * A pair, a node or a residue that was not read yet is read when it is asked for, except inside
   ``closed()``: there it raises ``UndeclaredRead``. The delta processor evaluates ``and`` /
   ``but not`` inside ``closed()``, so an operand it forgot to name is an error, never a "no".
@@ -38,9 +41,9 @@ from sqlmodel import Session
 
 from zanzibar._interrupt import poison
 
-from . import core
+from . import core, pairstore
 from .invariants import InvariantViolation, note_edge_flips, note_node_writes
-from .models import DeltaOutbox, Edge, IndexEntity, Node, Residue, ResidueRef
+from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
 from .outbox import outbox_rows, outbox_watermark
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
@@ -53,16 +56,12 @@ _OVERLAYS = 'zanzibar_overlays'                  # ``session.info`` key: {store 
 _LISTENS = 'zanzibar_overlay_listens'            # ``session.info`` key: listeners installed
 _CHANGES = 'zanzibar_overlay_changes'            # ``session.info`` key: ``rows_changed``
 _NEW = 1 << 62                                   # order numbers of rows without an id start here
-_UNKNOWN = -1                                    # the id of a row this call has inserted
 
-_edge: Any = Edge.__table__                      # type: ignore[attr-defined]
 _node: Any = Node.__table__                      # type: ignore[attr-defined]
 _residue: Any = Residue.__table__                # type: ignore[attr-defined]
 _ref: Any = ResidueRef.__table__                 # type: ignore[attr-defined]
 _entity: Any = IndexEntity.__table__             # type: ignore[attr-defined]
 _outbox: Any = DeltaOutbox.__table__             # type: ignore[attr-defined]
-_PAIR = (_edge.c.id, _edge.c.subject_id, _edge.c.object_id, _edge.c.direct_edge_count,
-         _edge.c.indirect_edge_count, _edge.c.derived)
 
 
 class UndeclaredRead(InvariantViolation):
@@ -199,6 +198,7 @@ class Overlay:
         self.txn = session.get_transaction()
         self.bound = PAIRS_IN_MEMORY
         # -- closure pairs --
+        self.pairs = pairstore.RowPairs(session, store_id)   # the only way to stored pairs
         self.by_s: dict[int, dict[int, Pair]] = {}
         self.by_o: dict[int, dict[int, Pair]] = {}
         self.full_s: set[int] = set()                    # every row from this subject is here
@@ -317,8 +317,7 @@ class Overlay:
         miss = set(objects) - self.full_o
         if miss:
             self._reading('who reaches a node', miss)
-            rows = self._by_id(_PAIR, _edge.c.object_id, miss,
-                               limit=None if at_most is None else at_most + 1)
+            rows = self.pairs.into(miss, limit=None if at_most is None else at_most + 1)
             if at_most is not None and len(rows) > at_most:
                 return False
             self._add(rows)
@@ -330,8 +329,7 @@ class Overlay:
         miss = set(subjects) - self.full_s
         if miss:
             self._reading('what a node reaches', miss)
-            rows = self._by_id(_PAIR, _edge.c.subject_id, miss,
-                               limit=None if at_most is None else at_most + 1)
+            rows = self.pairs.out_of(miss, limit=None if at_most is None else at_most + 1)
             if at_most is not None and len(rows) > at_most:
                 return False
             self._add(rows)
@@ -343,7 +341,7 @@ class Overlay:
         miss = set(objects) - self.full_o - self.direct_o
         if miss:
             self._reading('the stored edges to a node', miss)
-            self._add(self._by_id(_PAIR, _edge.c.object_id, miss, _edge.c.direct_edge_count > 0))
+            self._add(self.pairs.direct_into(miss))
             self.direct_o |= miss
 
     def read_block(self, subjects: Collection[int], objects: Iterable[int]) -> None:
@@ -362,9 +360,7 @@ class Overlay:
             return
         self._reading('a pair', [(min(k), v[0]) for k, v in want.items()])
         for some, objs in want.items():
-            self._add(core.rows_of_block(
-                self.session, _PAIR, _edge.c.subject_id, _edge.c.object_id, sorted(some),
-                sorted(objs), _edge.c.store_id == self.store_id))
+            self._add(self.pairs.block(some, objs))
             for o in objs:
                 self.asked.setdefault(o, []).append(some)
 
@@ -406,20 +402,14 @@ class Overlay:
         if self.read_into((o,), self.bound):
             return [(p.s, p.n) for p in self.into(o)]
         self.send()
-        return [(s, n) for s, n in self.session.connection().execute(
-            select(_edge.c.subject_id, _edge.c.indirect_edge_count)
-            .where(_edge.c.store_id == self.store_id, _edge.c.object_id == o)
-            .order_by(_edge.c.id))]
+        return self.pairs.paths_into(o)
 
     def paths_out(self, s: int) -> list[tuple[int, int]]:
         """``(object, paths)`` of everything ``s`` reaches, by object id; as ``paths_into``."""
         if self.read_out((s,), self.bound):
             return [(p.o, p.n) for p in self.out(s)]
         self.send()
-        return [(o, n) for o, n in self.session.connection().execute(
-            select(_edge.c.object_id, _edge.c.indirect_edge_count)
-            .where(_edge.c.store_id == self.store_id, _edge.c.subject_id == s)
-            .order_by(_edge.c.object_id))]
+        return self.pairs.paths_out_of(s)
 
     def holding(self, objects: Iterable[int], subjects: Collection[int] | None
                 ) -> Iterator[tuple[int, int, int]]:
@@ -487,11 +477,7 @@ class Overlay:
             pairs: Iterable[Any] = [(p.s, p.o, p.d) for p in rows]
         else:
             self.send()
-            pairs = self.session.connection().execute(
-                select(*_PAIR[1:4]).where(
-                    _edge.c.store_id == self.store_id, _edge.c.direct_edge_count > 0,
-                    (_edge.c.subject_id == node_id) | (_edge.c.object_id == node_id))
-                .order_by(_edge.c.id))
+            pairs = self.pairs.direct_touching(node_id)
         out: dict[int, int] = {}
         for s, o, d in pairs:
             other = s if o == node_id else o
@@ -507,18 +493,9 @@ class Overlay:
         subjects = set(subjects) - self.full_s - self.sizes_s.keys()
         if not objects and not subjects:
             return
-        n = func.count()
-        size = core.IDS_PER_STATEMENT // 2
         objs, subs = sorted(objects), sorted(subjects)
-        for i in range(0, max(len(objs), len(subs)), size):
-            parts = [select(literal(side).label('side'), key, n)
-                     .where(_edge.c.store_id == self.store_id, key.in_(ids[i:i + size]))
-                     .group_by(key)
-                     for side, key, ids in ((0, _edge.c.object_id, objs),
-                                            (1, _edge.c.subject_id, subs)) if ids[i:i + size]]
-            for side, node_id, many in self.session.connection().execute(
-                    union_all(*parts) if len(parts) > 1 else parts[0]):
-                (self.sizes_s if side else self.sizes_o)[node_id] = many
+        for side, node_id, many in self.pairs.sizes(objs, subs):
+            (self.sizes_s if side else self.sizes_o)[node_id] = many
         for i in objs:
             self.sizes_o.setdefault(i, 0)
         for i in subs:
@@ -554,10 +531,7 @@ class Overlay:
         if i not in self.out_direct:
             ids = {i, *self.alike} - self.out_direct.keys() - self.full_s
             self.out_direct.update(dict.fromkeys(ids, 0))
-            for s, total in core.rows_by_id(
-                    self.session, (_edge.c.subject_id, func.sum(_edge.c.direct_edge_count)),
-                    _edge.c.subject_id, sorted(ids), _edge.c.store_id == self.store_id,
-                    _edge.c.direct_edge_count > 0, group=True):
+            for s, total in self.pairs.direct_sums_out(ids):
                 self.out_direct[s] = int(total)
         return node.reference_count > self.out_direct[i] + sum(p.d - p.d0 for p in mine)
 
@@ -570,8 +544,7 @@ class Overlay:
         self._reading('the objects a node reaches', miss)
         for i in miss:
             self.reached[i, object_type, predicate] = {}
-        for s, o, name in core.reached_names(self.session, self.store_id, sorted(miss),
-                                             object_type, predicate):
+        for s, o, name in self.pairs.reached(miss, object_type, predicate):
             self.reached[s, object_type, predicate][o] = name
 
     def names_reached(self, source: int, object_type: str, predicate: str) -> list[str]:
@@ -694,15 +667,7 @@ class Overlay:
 
     def largest_stored(self, subjects: list[int], objects: list[int]) -> int:
         """The largest path count in a block, asked of the database. Nothing may wait."""
-        size, most = core.IDS_PER_STATEMENT // 2, 0
-        for i in range(0, len(subjects), size):
-            for j in range(0, len(objects), size):
-                most = max(most, self.session.connection().execute(
-                    select(func.max(_edge.c.indirect_edge_count))
-                    .where(_edge.c.store_id == self.store_id)
-                    .where(_edge.c.subject_id.in_(subjects[i:i + size]))
-                    .where(_edge.c.object_id.in_(objects[j:j + size]))).scalar() or 0)
-        return most
+        return self.pairs.largest_paths(subjects, objects)
 
     # ------------------------------------------------------------------ #
     # Nodes
@@ -856,6 +821,7 @@ class Overlay:
                 [{'store_id': self.store_id, 'predicate': p, 'type': t, 'name': n,
                   'wildcard': w, 'implicit': implicit} for p, t, n, w in keys]).scalars())
         note_node_writes(self.session, self.store_id, made, made=True)
+        self.pairs.nodes_born(made)
         for node in made:
             i = core.persisted_id(node)
             self._keep(node)
@@ -1144,45 +1110,13 @@ class Overlay:
                 (self.session.expunge if gone else self.session.expire)(obj)
 
     def _send_edges(self) -> None:
-        stored = [p for p in self.changed.values() if p.n0 > 0]
-        dead = [(cast(int, p.id), p.s, p.o) for p in stored if p.n == 0 or p.again]
-        kept = [p for p in stored
-                if p.n > 0 and not p.again and (p.d, p.n, p.v) != (p.d0, p.n0, p.v0)]
-        lost = {(s, o) for i, s, o in dead if i == _UNKNOWN} | {
-            (p.s, p.o) for p in kept if p.id == _UNKNOWN}
-        ids: dict[tuple[int, int], int] = {}
-        if lost:                                         # rows this call inserted: read their ids
-            size = core.IDS_PER_STATEMENT // 2
-            some = sorted(lost)
-            for i in range(0, len(some), size):
-                for row_id, s, o in self.session.connection().execute(
-                        select(*_PAIR[:3]).where(_edge.c.store_id == self.store_id).where(
-                            tuple_(_edge.c.subject_id, _edge.c.object_id).in_(some[i:i + size]))):
-                    ids[s, o] = row_id
-        for p in kept:
-            if p.id == _UNKNOWN:
-                p.id = ids[p.s, p.o]
-        dead_ids = [ids[s, o] if i == _UNKNOWN else i for i, s, o in dead]
-        core.delete_rows(self.session, _edge, dead_ids)
-        core.update_rows(self.session, _edge.c.id,
-                         (_edge.c.direct_edge_count, _edge.c.indirect_edge_count,
-                          _edge.c.derived), [(p.id, p.d, p.n, p.v) for p in kept])
-        self._expire(Edge, dead_ids, gone=True)
-        self._expire(Edge, (cast(int, p.id) for p in kept), gone=False)
-        note_edge_flips(self.session, self.store_id, [(s, o) for _, s, o in dead],
-                        was_present=True)
+        gone = self.pairs.send_stored(self.changed.values())
+        note_edge_flips(self.session, self.store_id, gone, was_present=True)
 
     def _insert_edges(self) -> None:
-        new = sorted((p for p in self.changed.values() if p.n > 0 and (p.n0 == 0 or p.again)),
-                     key=lambda p: p.at)
-        core.insert_rows(self.session, _edge, ('store_id', 'subject_id', 'object_id',
-                                               'direct_edge_count', 'indirect_edge_count',
-                                               'derived'),
-                         [(self.store_id, p.s, p.o, p.d, p.n, p.v) for p in new])
-        note_edge_flips(self.session, self.store_id, [(p.s, p.o) for p in new],
-                        was_present=False)
+        new = self.pairs.send_new(self.changed.values())
+        note_edge_flips(self.session, self.store_id, new, was_present=False)
         for p in self.changed.values():
-            p.id = None if p.n == 0 else _UNKNOWN if p.n0 == 0 or p.again else p.id
             p.d0, p.n0, p.v0, p.again = p.d, p.n, p.v, False
         self.changed.clear()
 
@@ -1248,6 +1182,7 @@ class Overlay:
         self.node_was.clear()
         self.node_now.clear()
         if self.dead:
+            self.pairs.nodes_died(self.dead.values())
             for n in self.dead.values():
                 self.session.delete(n)
             self.session.flush()
