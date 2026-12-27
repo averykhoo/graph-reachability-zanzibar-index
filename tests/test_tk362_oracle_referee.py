@@ -8,10 +8,19 @@ SABOTAGES (2026-12-27), each made in the source, seen red, and taken back; the l
   item: (('...', 'user', 'u29', 'can_add_restrictions', 'page', 'PG5'), True, False)``;
 * the walk does not follow ``parent``: confluence, ``Left contains 86 more items``;
 * ``judge`` drops the write's ``ops``: ``assert 1 == 0`` with ``'verdict': 'WRONG ALLOW', 'source': 'write, after'``;
-* ``full_scale.sampled_names`` records no unlisted name: ``assert 2 >= 10`` (the right answers of ``what can X see, group``).
 In a real record (jira, roaring, 0.003), through the command line, each exit 1: a check answer flipped, ``1 WRONG ALLOW``;
 a name added to "who can see Y", ``who can see Y: 479 right, 1 WRONG ALLOW``; a name left out of "what can X see",
 ``what can X see: 1918 right, 1 WRONG DENY``.
+
+The record that lost evidence, the engine that refuses, the digest and the near misses (2026-12-27, after the check):
+* ``BY_DESIGN`` honoured with no recorded refusal, or for any engine: ``assert 0 == 2``, each;
+* the digest is not compared, or a missing one is no gap: ``assert (0 == 2)``, each;
+* no near miss is drawn: ``assert (50 == 50 and 0 == 25)``;
+* near misses of confluence without the pages under a restriction: ``At index 1 diff: 31 != 19``;
+* a stop of the group checks excuses lost checks: ``assert 0 == 2``; removals of a write are not counted: ``assert 0 == 2``;
+* an earlier run of a cell keeps its gaps: ``assert 2 == 0``;
+* answers stripped from a record, or a sample without ``k``, are no gap: ``assert (0, []) == (2, [])``, each.
+The checker's 21 faults and 18 more (39 in all) were run on the whole module; each turns a test of it red.
 """
 from __future__ import annotations
 
@@ -20,6 +29,7 @@ import json
 import sys
 
 import pytest
+from pyroaring import BitMap
 
 from benchmarks import atlassian_scale_bench as bench
 from benchmarks import atlassian_scale_gen as gen
@@ -237,6 +247,7 @@ def test_every_kind_of_answer_in_a_record_is_refereed(records, tmp_path):
                    'write, before', 'write, after'):
         assert last['counts'].get(f'{source}: right', 0) >= 10, (source, last['counts'])
     said = [(r['op'], x) for r in records if r['phase'] == 'sampled' for x in r['said'].values()]
+    assert any(r['near'] for r in records if r['phase'] == 'sampled' and r['op'] == 'what can X see')     # this size has one levelled issue
     assert {(op, x) for op, x in said} >= {(op, x) for op in ('who can see Y', 'what can X see', 'what can X see, group') for x in (True, False)}
     # Only ``expand`` is left out, and it says why.
     assert {(x['source'], x['verdict'], x['why']) for x in odd} == {('expand', ref.NOT, 'the record holds a digest of the answer only')}
@@ -286,10 +297,220 @@ def test_a_flipped_check_and_a_flipped_write_answer_are_named(records, tmp_path)
     assert rc == 1 and [w[:2] for w in wrongs(odd)] == [('write, after', ref.ALLOW if flipped == '1' else ref.DENY)]
 
 
-def test_what_cannot_be_judged_is_never_counted_as_right(records, tmp_path):
+def test_what_cannot_be_judged_is_never_counted_as_right(records, tmp_path, capsys):
     rc, last, odd = refereed([r for r in records if r['phase'] != 'sampled'], tmp_path)
-    assert rc == 0 and not any(k.startswith(('who can', 'what can')) and k.endswith('right') for k in last['counts'])
+    assert rc == 2 and not any(k.startswith(('who can', 'what can')) and k.endswith('right') for k in last['counts'])
     assert any(x['why'] == 'the record holds no sample of the names of the answer' for x in odd)
     other = [dict(r, tuples=r['tuples'] + 1) if r['phase'] == 'seed' else r for r in records]
+    capsys.readouterr()
     rc, last, _ = refereed(other, tmp_path)
     assert rc == 2 and 'is not the one of the record' in last['why']
+    assert 'total: 0 right, 0 WRONG ALLOW, 0 WRONG DENY, 1 not refereed; INCOMPLETE, 1 gaps' in capsys.readouterr().out
+
+
+def edited(recs: list, which, change) -> list:
+    return [change(copy.deepcopy(r)) if which(r) else r for r in recs]
+
+
+def is_op(start: str):
+    return lambda r: r['phase'] in ('op', 'so_far') and r['op'].startswith(start)
+
+
+LOSSES = {
+    'no refused checks': lambda recs: [r for r in recs if not is_op('check, refused')(r)],
+    'no group checks': lambda recs: [r for r in recs if not is_op('check, group')(r)],
+    'no writes': lambda recs: [r for r in recs if not is_op('insert: ')(r)],
+    'no lookups': lambda recs: [r for r in recs if r['phase'] != 'sampled' and not is_op('who can')(r) and not is_op('what can')(r)],
+    'checks under a name the referee does not know': lambda recs: edited(recs, is_op('check'), lambda r: dict(r, op=f'many {r["op"]}')),
+    'every check refused': lambda recs: edited(recs, is_op('check'), lambda r: dict(r, answers={}, refusals=dict.fromkeys(r['answers'], 'No: x'))),
+    'one name a sample': lambda recs: edited(recs, lambda r: r['phase'] == 'sampled', lambda r: dict(r, said=dict([*r['said'].items()][:1]))),
+    'a name of no generated thing': lambda recs: edited(recs, lambda r: r['phase'] == 'sampled', lambda r: dict(r, strange=1)),
+    'short answers of one write': lambda recs: edited(recs, is_op('insert: one new'), lambda r: dict(r, answers={k: v[:-1] for k, v in r['answers'].items()})),
+    'a group check stripped of an answer': lambda recs: edited(recs, is_op('check, group'), lambda r: dict(r, answers=dict(list(r['answers'].items())[1:]))),
+    'a sample that does not say its size': lambda recs: edited(recs, lambda r: r['phase'] == 'sampled', lambda r: {k: v for k, v in r.items() if k != 'k'}),
+    'the run did not end': lambda recs: [r for r in recs if r['phase'] != 'done'],
+    'a second run on another world': lambda recs: [*recs, *(dict(r, run='2', **({'tuples': 1} if r['phase'] == 'seed' else {})) for r in recs)],
+}
+
+
+@pytest.mark.parametrize('loss', LOSSES)
+def test_a_record_that_lost_evidence_is_no_pass(records, tmp_path, loss):
+    """Before this, each of these exited 0: a pass on what was left."""
+    rc, _, odd = refereed(LOSSES[loss](records), tmp_path)
+    assert (rc, wrongs([x for x in odd if 'verdict' in x])) == (2, [])
+
+
+def test_a_line_that_cannot_be_read_is_no_pass(records, tmp_path):
+    path = tmp_path / 'r.jsonl'
+    path.write_text(''.join(json.dumps(r) + '\n' for r in records) + '{"phase": "op", "op": "che\n')
+    assert ref.main([str(path)]) == 2
+
+
+def test_two_lines_of_one_write_that_differ_are_both_judged(records, tmp_path):
+    def flip(r):
+        first, *rest = r['answers']['0']
+        return dict(r, answers={**r['answers'], '0': '10'[int(first)] + ''.join(rest)})
+    rc, _, odd = refereed(edited(records, lambda r: is_op('insert: ')(r) and r['phase'] == 'so_far', flip), tmp_path)
+    assert rc == 1 and {w[0] for w in wrongs(odd)} == {'write, before'}
+
+
+class Answer:
+    def __init__(self, held, covers_all: bool = False):
+        self.held, self.covers_all = held, covers_all
+
+    def bitmap(self):
+        return set() if self.covers_all else self.held
+
+    def excluded_bitmap(self):
+        return self.held if self.covers_all else set()
+
+
+def drawn(got: Answer, count: int, seed: int = 1) -> dict:
+    out: list = []
+    fs.sampled_names(lambda phase, **kw: out.append(kw), seed, 'what can X see', ['...', 'user', 'u1', 'can_view', 'ticket', None], 'T', count, got, 50)
+    return out[0]
+
+
+@pytest.mark.parametrize('covers_all', [False, True])
+def test_the_few_names_on_the_rare_side_are_all_sampled(covers_all):
+    few, count = {7, 49_999, 123_456}, 200_000
+    held = {fs.OWN + i for i in range(count) if (i in few) == covers_all}
+    got = drawn(Answer(held, covers_all), count)
+    assert {n for n, x in got['said'].items() if not x} == {f'T{i}' for i in few}
+    assert (sum(got['said'].values()), got['listed'], got['unlisted']) == (50, count - 3, 3)
+
+
+def test_a_sample_is_the_same_each_time_and_spread_over_the_answer():
+    held = BitMap(range(fs.OWN, fs.OWN + 100_000, 2))      # in order, as an engine's answer is
+    got = drawn(Answer(held | BitMap([2**31 + 5])), 100_000)
+    assert got == drawn(Answer(held | BitMap([2**31 + 5])), 100_000) and got['strange'] == 1
+    yes = [int(n[1:]) for n, x in got['said'].items() if x]
+    assert len(yes) == 50 and max(yes) > 50_000 and got['said'] != drawn(Answer(held), 100_000, seed=2)['said']
+
+
+def test_a_world_with_other_counts_and_as_many_tuples_is_refused(records, tmp_path):
+    other = edited(records, lambda r: r['phase'] == 'seed', lambda r: dict(r, counts={**r['counts'], 'subtasks': -1}))
+    rc, last, _ = refereed(other, tmp_path)
+    assert rc == 2 and 'is not the one of the record' in last['why']
+
+
+def test_two_seeds_are_two_worlds(records):
+    options = next(r for r in records if r['phase'] == 'start')['options']
+    worlds = ref.Worlds()
+    one, two = worlds.get(options)[1], worlds.get({**options, 'seed': options['seed'] + 1})[1]
+    assert worlds.generated == 2 and one != two
+
+
+def test_a_refusal_of_the_engine_is_reported():
+    recs = [dict(phase='op', op='check, group', answers={}, refusals={'member group g can_view ticket T1': 'No: x'})]
+    assert ref.claims(recs, None)[1] == [('check', 'member group g can_view ticket T1', 'the engine refused: No: x')]
+
+
+def test_a_row_taken_away_and_given_back_is_there():
+    schema = 'model\n  schema 1.1\ntype user\ntype doc\n  relations\n    define viewer: [user]\n'
+    row = ('...', 'user', 'u', 'viewer', 'doc', 'd')
+    slicer = ref.Slicer(schema, ref.by_object([row])[0], (('remove', row), ('add', row)))
+    assert set(slicer.slice('doc', 'd', 'viewer')) == {row}
+
+
+def test_every_lost_check_and_write_answer_needs_its_own_reason(records, tmp_path):
+    """A stop excuses as many answers as it says are missing, and only of its own action."""
+    def stripped(r):
+        kept = dict(list(r['answers'].items())[2:])
+        return dict(r, answers=kept, distinct=len(kept))
+    lost = edited(records, lambda r: r['phase'] == 'op' and r['op'] == 'check, refused', stripped)
+    for note in ('check, group', 'check'):        # another action stopped far short; this one stopped one short, not two
+        def stopped(r, note=note):
+            n = r['asked']
+            done = 0 if note == 'check, group' else n - 1
+            return dict(r, stopped=f'after {done} of {n}: one call was cut')
+        which = (lambda r, note=note: r['phase'] == 'op' and (r['op'].startswith('check, group') if note == 'check, group'
+                                                              else r['op'].startswith('check') and ', group' not in r['op']))
+        assert refereed(edited(lost, which, stopped), tmp_path)[0] == 2
+    assert refereed(edited(records, is_op('check, refused'), lambda r: dict(r, answers=dict(list(r['answers'].items())[1:]))), tmp_path)[0] == 2
+    one = next(r['kind'] for r in records if r['phase'] == 'op' and r['op'].startswith('insert: ') and len(r['answers']) == 2)
+    short = edited(records, lambda r: is_op('insert: ')(r) and r['kind'] == one, lambda r: dict(r, answers={'0': r['answers']['0']} if r['answers'] else {}))
+    slow = edited(short, lambda r: r['phase'] == 'op' and r['op'] == f'insert: {one}', lambda r: dict(r, stopped='after 1 of 2: it is slow'))
+    assert refereed(slow, tmp_path)[0] == 2                     # taken back twice, one answer
+    assert refereed([r for r in records if not (r['phase'] == 'op' and r['op'] == f'delete: {one}')], tmp_path)[0] == 2
+
+
+def test_a_run_that_a_later_one_replaces_leaves_no_gap_but_its_wrong_answers_count(records, tmp_path):
+    cut = [dict(r, run='1') for r in records if r['phase'] not in ('sampled', 'done')]
+    good = [dict(r, run='2') for r in records]
+    assert refereed([*cut, *good], tmp_path)[0] == 0
+    assert refereed([*good, *cut], tmp_path)[0] == 2
+    wrong = edited(cut, is_op('check, refused'), lambda r: dict(r, answers={**r['answers'], next(iter(r['answers'])): True}))
+    assert refereed([*wrong, *good], tmp_path)[0] == 1
+    other = [dict(r, engine='set') for r in cut]                # another cell is not replaced
+    assert refereed([*other, *good], tmp_path)[0] == 2
+
+
+def refusing(recs: list, start: str) -> list:
+    """The record of an engine that refuses every question of the ops that begin with ``start``."""
+    return edited([r for r in recs if not (r['phase'] == 'sampled' and r['op'].startswith(start))], is_op(start),
+                  lambda r: dict(r, answers={}, distinct=0, refusals=dict.fromkeys(r['answers'], 'No: by design')))
+
+
+def test_an_engine_that_refuses_a_whole_kind_is_a_gap_unless_the_table_names_it(records, tmp_path, monkeypatch, capsys):
+    groups = refusing(records, 'what can X see, group')
+    rc, last, _ = refereed(groups, tmp_path)
+    assert rc == 2 and last['gaps'] == ['no answer of the kind "what can X see, group" was judged']
+    monkeypatch.setattr(ref, 'BY_DESIGN', {('bitmap', 'what can X see, group'): 'it has no userset subjects'})
+    capsys.readouterr()
+    rc, last, _ = refereed(groups, tmp_path)
+    assert (rc, last['gaps']) == (0, [])
+    assert 'refused by design: bitmap, what can X see, group: it has no userset subjects' in capsys.readouterr().out
+    assert refereed([dict(r, engine='set') for r in groups], tmp_path)[0] == 2                 # another engine
+    assert refereed(refusing(groups, 'check, group'), tmp_path)[0] == 2                        # another kind
+    silent = [r for r in records if not (r['phase'] == 'sampled' and r['op'].startswith('what can X see, group'))
+              and not is_op('what can X see, group')(r)]
+    assert refereed(silent, tmp_path)[0] == 2                                                  # no refusal recorded
+
+
+def test_other_tuples_of_the_same_number_are_seen(records, tmp_path):
+    seed = next(r for r in records if r['phase'] == 'seed')
+    options = next(r for r in records if r['phase'] == 'start')['options']
+    assert seed['tuples_sha'] == gen.tuples_sha(fs.make_world(__import__('argparse').Namespace(**options)))[0]
+    rc, last, _ = refereed(edited(records, lambda r: r['phase'] == 'seed', lambda r: dict(r, tuples_sha='0' * 64)), tmp_path)
+    assert rc == 2 and 'digest of the tuples differs' in last['why']
+    rc, last, _ = refereed(edited(records, lambda r: r['phase'] == 'seed', lambda r: {k: v for k, v in r.items() if k != 'tuples_sha'}), tmp_path)
+    assert rc == 2 and last['gaps'] == ['the seed record holds no digest of the tuples']
+
+
+@pytest.mark.parametrize('site', sorted(WORLDS))
+def test_near_misses_are_objects_that_something_takes_away(site):
+    if site == 'confluence':                    # few pages restricted, so that some are only UNDER a restriction
+        w = gen.make_world('confluence', 0.0005, n_users=30, restricted_share=0.05)
+        list(gen.generate(w))
+    else:
+        w = small(site)[0]
+    near = fs.near_misses(w, 1)
+    assert near and near == fs.near_misses(w, 1)
+    if site == 'confluence':
+        parent = w.index.p_parent
+        def under(p):
+            return p >= 0 and (p in w.index.p_list or under(parent[p]))
+        assert near == [p for p in range(w.index.n_pages) if under(p)] and any(p not in w.index.p_list for p in near)
+    elif site == 'team':
+        assert near == list(range(*w.index.proj_range[w.index.hd_project]))
+    else:
+        assert near == sorted(w.index.t_level)
+
+
+@pytest.mark.parametrize('covers_all', [False, True])
+def test_half_of_the_unlisted_sample_is_drawn_from_the_near_misses(covers_all):
+    count, near = 100_000, list(range(50_000, 50_400))
+    listed = {i for i in range(count) if i % 3 == 0}
+    held = {fs.OWN + i for i in range(count) if (i in listed) != covers_all}
+    out: list = []
+    for _ in range(2):
+        fs.sampled_names(lambda phase, **kw: out.append(kw), 1, 'what can X see', ['x'], 'T', count, Answer(held, covers_all), 50, near)
+    got, again = out
+    assert got == again
+    unlisted = [n for n, x in got['said'].items() if not x]
+    assert len(unlisted) == 50 and len(got['near']) == 25 and set(got['near']) <= set(unlisted)
+    assert all(int(n[1:]) in near for n in got['near']) and sum(int(n[1:]) in near for n in unlisted) < 30
+    few: list = []
+    fs.sampled_names(lambda phase, **kw: few.append(kw), 1, 'what can X see', ['x'], 'T', count, Answer(held, covers_all), 50, [1, 3])
+    assert few[0]['near'] == ['T1'] and sum(not x for x in few[0]['said'].values()) == 50

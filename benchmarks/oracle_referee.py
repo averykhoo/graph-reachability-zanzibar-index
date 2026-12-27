@@ -5,14 +5,17 @@
 It rebuilds each record's world from its options (once per world), cuts out the tuples a question can read and asks
 ``tests/oracle.py``. A slice is found by walking the schema, EVERY arm of every operator, and never by a list per site:
 a slice without a subtracting row would pass an engine's wrong ALLOW. The generator and ``write_plan`` give the input;
-only the oracle judges. Exit: 0 all refereed answers right, 1 a wrong one, 2 nothing was refereed.
+only the oracle judges. Exit: 0 all refereed answers right and no evidence missing, 1 a wrong one, 2 nothing was refereed
+or something the cell should have recorded was not there to judge (``gaps``).
 What it covers and what it does not: docs/tk362-oracle-referee-2026-12-27.md.
 """
 from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -25,14 +28,22 @@ RIGHT, ALLOW, DENY, NOT = 'right', 'WRONG ALLOW', 'WRONG DENY', 'not refereed'
 WORLD_OPTIONS = ('world', 'profile', 'scale', 'seed', 'group_depth', 'users', 'restricted_share', 'overlap', 'issue_mult')
 #: Reads whose record is a digest of the whole answer; their names are judged only through ``sampled`` lines.
 LOOKUPS = ('who can see Y', 'what can X see')
+#: The record fields that name a cell (``full_scale.Cell``).
+CELL = ('site', 'profile', 'scale', 'share', 'users', 'seed', 'engine', 'db')
+#: Every cell answers each of these; a run in which one was never judged is not a pass.
+KINDS = ('check', 'check, group', 'who can see Y', 'what can X see', 'what can X see, group', 'write, before', 'write, after')
+#: ``{(engine, kind): why}``: an engine that refuses every question of a kind BY DESIGN. Its recorded refusals are then
+#: no gap. Empty: all three engines answer all the kinds (docs/tk362-oracle-referee-2026-12-27.md).
+BY_DESIGN: dict = {}
 
 
 class NotRefereed(Exception):
     """Why the oracle cannot be asked about a slice of this question."""
 
 
-def by_object(tuples) -> tuple[dict, int]:
-    """``({(object type, object name): [raw tuple]}, how many)`` of a stream of raw tuples, read once."""
+def by_object(tuples, sha=None) -> tuple[dict, int]:
+    """``({(object type, object name): [raw tuple]}, how many)`` of a stream of raw tuples, read once. ``sha``: a
+    hash that is fed as ``atlassian_scale_gen.tuples_sha`` feeds one."""
     index: dict = {}
     n = 0
     intern = sys.intern
@@ -41,6 +52,8 @@ def by_object(tuples) -> tuple[dict, int]:
     try:
         for t in tuples:
             t = tuple(map(intern, t))
+            if sha is not None:
+                sha.update(repr(t).encode())
             index.setdefault((t[4], t[5]), []).append(t)
             n += 1
     finally:
@@ -151,9 +164,11 @@ class Judge:
 # What a record claims
 # ---------------------------------------------------------------------------
 
-def claims(recs: list, plans: list | None) -> tuple[list, list]:
+def claims(recs: list, plans: list | None, gaps: list | None = None) -> tuple[list, list]:
     """``(claims, skipped)`` of one run's records. A claim is ``(source, question, recorded answer, ops)``; ``ops`` is
-    the write under which the answer was given. ``skipped``: ``(source, what, why)`` of answers that cannot be judged."""
+    the write under which the answer was given. ``skipped``: ``(source, what, why)`` of answers that cannot be judged.
+    ``gaps`` gets a line for each that no engine and no time box explains."""
+    gaps = [] if gaps is None else gaps
     out: list = []
     skipped: list = []
     sampled: set = set()                # (source, name) of the lookups that have a sample
@@ -166,16 +181,35 @@ def claims(recs: list, plans: list | None) -> tuple[list, list]:
                 sampled.add((r['op'], name))
             for other, said in r['said'].items():
                 out.append((r['op'], (*ask[:hole], other, *ask[hole + 1:]), bool(said), ()))
-    writes: dict = {}                   # kind -> {rep: bits}
+            yes, k = sum(map(bool, r['said'].values())), r.get('k', 0)
+            if not k or any(x not in r['said'] for x in r.get('near', ())):
+                gaps.append(f'the sample of {r["op"]} of {name} does not hold what it says it was drawn with')
+            if yes < min(k, r.get('listed', 0)) or len(r['said']) - yes < min(k, r.get('unlisted', 0)):
+                gaps.append(f'the sample of {r["op"]} of {name} holds fewer names than it was drawn with')
+            if r.get('strange'):
+                gaps.append(f'{r["op"]} of {name} lists {r["strange"]} names that are not of the generated world')
+    writes: dict = {}                   # kind -> {rep: {bits: None}}
+    cut: set = set()                    # kinds of write that say why they stopped short
+    inserted: set = set()
+    removed: dict = {}                  # kind -> how many times it was taken back
     for r in recs:
         if r['phase'] not in ('op', 'so_far'):
             continue
         op = r['op']
+        if r['phase'] == 'op' and not op.startswith(('insert: ', 'delete: ')) and len(r.get('answers') or {}) < r.get('distinct', 0):
+            gaps.append(f'{op} holds fewer answers than the {r["distinct"]} questions it timed')
         if op.startswith('check'):
             for name, said in (r.get('answers') or {}).items():
-                out.append(('check', tuple(name.split(' ')), bool(said), ()))
+                out.append(('check, group' if op.startswith('check, group') else 'check', tuple(name.split(' ')), bool(said), ()))
         elif op.startswith('insert: '):
-            writes.setdefault(r['kind'], {}).update(r.get('answers') or {})
+            for i, bits in (r.get('answers') or {}).items():        # two lines that differ are both judged
+                writes.setdefault(r['kind'], {}).setdefault(i, {})[bits] = None
+            if r['phase'] == 'op':
+                inserted.add(r['kind'])
+                if r.get('stopped'):
+                    cut.add(r['kind'])
+        elif op.startswith('delete: '):
+            removed[r['kind']] = r.get('count', 0)          # its answers are those of its ``insert: ``
         elif op.startswith(('expand', *LOOKUPS)):
             read = next(x for x in ('expand', 'who can see Y', 'what can X see, group, can_view',
                                     'what can X see, group', 'what can X see') if op.startswith(x))
@@ -184,19 +218,34 @@ def claims(recs: list, plans: list | None) -> tuple[list, list]:
                     skipped.append(('expand', name, 'the record holds a digest of the answer only'))
                 elif (read, name) not in sampled:
                     skipped.append((read, name, 'the record holds no sample of the names of the answer'))
+                    gaps.append(f'no sample of {read} of {name}')
+        elif r.get('answers'):
+            skipped.append((op, f'{len(r["answers"])} answers', 'the referee does not know this kind of record'))
+            gaps.append(f'the referee does not know the record {op}')
         for name, said in (r.get('refusals') or {}).items():
             skipped.append((op.split(',')[0], name, f'the engine refused: {said}'))
-    for kind, reps in writes.items():
-        plan = next((p for p in plans or [] if p['kind'] == kind), None)
-        for i, bits in reps.items():
-            rep = plan and int(i) < len(plan['reps']) and plan['reps'][int(i)]
-            if not rep or len(bits) != 2 * len(rep['probes']):
-                skipped.append(('write', f'{kind} {i}', 'the write plan cannot be rebuilt as the cell made it'))
-                continue
-            n = len(rep['probes'])
-            for after, ops in enumerate(((), tuple((op, tuple(t)) for op, t in rep['ops']))):
-                for q, bit in zip(rep['probes'], bits[after * n:(after + 1) * n], strict=True):
-                    out.append(('write, after' if after else 'write, before', tuple(q), bit == '1', ops))
+    for kind in inserted:
+        if kind not in removed:
+            gaps.append(f'the write {kind} has no record of its removals')
+        elif len(writes.get(kind, {})) < removed[kind]:
+            gaps.append(f'the write {kind} was made and taken back {removed[kind]} times and fewer answers of it are recorded')
+    by_kind = {p['kind']: p for p in plans or []}
+    for p in by_kind.values():
+        lost = [i for i in range(len(p['reps'])) if str(i) not in writes.get(p['kind'], {})]
+        skipped += [('write', f'{p["kind"]} {i}', 'the record holds no answers of it') for i in lost]
+        if lost and p['kind'] not in cut:
+            gaps.append(f'no answers of the write {p["kind"]}, and no reason')
+    for kind, i, bits in [(kind, i, bits) for kind, reps in writes.items() for i, those in reps.items() for bits in those]:
+        plan = by_kind.get(kind)
+        rep = plan and int(i) < len(plan['reps']) and plan['reps'][int(i)]
+        if not rep or len(bits) != 2 * len(rep['probes']):
+            skipped.append(('write', f'{kind} {i}', 'the write plan cannot be rebuilt as the cell made it'))
+            gaps.append(f'the write {kind} {i} does not fit the plan')
+            continue
+        n = len(rep['probes'])
+        for after, ops in enumerate(((), tuple((op, tuple(t)) for op, t in rep['ops']))):
+            for q, bit in zip(rep['probes'], bits[after * n:(after + 1) * n], strict=True):
+                out.append(('write, after' if after else 'write, before', tuple(q), bit == '1', ops))
     # ``check, caught up first`` asks the same again; a claim is judged once.
     return list(dict.fromkeys(out)), list(dict.fromkeys(skipped))
 
@@ -227,6 +276,7 @@ class Worlds:
     def __init__(self):
         self.made: dict = {}
         self.generated = 0
+        self.digest = ''                # of the tuples of the world last asked for
 
     def get(self, options: dict) -> tuple:
         """``(world, index, tuples, seconds)``."""
@@ -237,13 +287,35 @@ class Worlds:
             self.made.clear()           # one world at a time in memory
             t0 = time.perf_counter()
             w = make_world(argparse.Namespace(**options))
-            index, n = by_object(gen.generate(w))
+            sha = hashlib.sha256()
+            index, n = by_object(gen.generate(w), sha)
             self.generated += 1
-            self.made[key] = (w, index, n, round(time.perf_counter() - t0, 1), {})
+            self.made[key] = (w, index, n, round(time.perf_counter() - t0, 1), {}, sha.hexdigest())
+        self.digest = self.made[key][5]
         return self.made[key][:4]
 
     def judges(self, options: dict) -> dict:
         return self.made[json.dumps([options.get(x) for x in WORLD_OPTIONS])][4]
+
+
+def checks_excused(recs: list) -> int:
+    """How many checks the cell may have left unasked: what its own check records say they stopped short of."""
+    most = 0
+    for r in recs:
+        if r['phase'] == 'op' and r['op'] in ('check', 'check, allowed', 'check, refused') and r.get('stopped'):
+            m = re.match(r'after (\d+) of (\d+)', r['stopped'])
+            most = max(most, int(m[2]) - int(m[1]) if m else r.get('asked', 0))
+    return most
+
+
+def kind_of(op: str) -> str:
+    """The kind of ``KINDS`` whose questions the records of ``op`` answer."""
+    if op.startswith(('insert: ', 'delete: ')):
+        return 'write, after'
+    for kind in ('check, group', 'what can X see, group', 'who can see Y', 'what can X see', 'check'):
+        if op.startswith(kind):
+            return kind
+    return op
 
 
 def referee(recs: list, worlds: Worlds) -> dict:
@@ -258,13 +330,35 @@ def referee(recs: list, worlds: Worlds) -> dict:
     w, index, n, seconds = worlds.get(a)
     if (n, w.counts) != (seed['tuples'], seed['counts']):
         return dict(why=f'the world rebuilt here is not the one of the record: {n} tuples, recorded {seed["tuples"]}', verdicts=[])
+    if seed.get('tuples_sha') not in (None, worlds.digest):
+        return dict(why='the world rebuilt here is not the one of the record: the digest of the tuples differs', verdicts=[])
     plans = write_plan(w, a['write_reps'], a['wide_reps'], a['seed'])
-    made, skipped = claims(recs, plans)
+    gaps: list = [] if seed.get('tuples_sha') else ['the seed record holds no digest of the tuples']
+    made, skipped = claims(recs, plans, gaps)
+    ask = gen.team_queries if a['profile'] == 'team' else gen.jira_queries if a['world'] == 'jira' else gen.confluence_queries
+    met = {q for source, q, *_ in made if source == 'check'} | {tuple(what.split(' ')) for source, what, _ in skipped if source == 'check'}
+    lost = [q for q in dict.fromkeys(tuple(q) for _, q in ask(w, n_checks=a['checks'], n_reverse=a['reverses'])['checks']) if q not in met]
+    skipped += [('check', ' '.join(q), 'the record holds no answer to it') for q in lost]
+    if len(lost) > checks_excused(recs):
+        gaps.append(f'{len(lost)} of the checks the cell asks have no answer in the record, and no reason for all of them')
     t0 = time.perf_counter()
     judges = worlds.judges(a)
     verdicts = judge(gen.schema_text(a['world']), index, made, judges)
+    refused = {kind_of(r['op']) for r in recs if r['phase'] == 'op' and (r.get('refusals') or r.get('refused'))}
+    if 'write, after' in refused:
+        refused.add('write, before')
+    designed: list = []
+    for k in KINDS:
+        if not any(v[1] == k and v[0] != NOT for v in verdicts):
+            why = BY_DESIGN.get((start.get('engine'), k))
+            if why and k in refused:
+                designed.append(f'{start.get("engine")}, {k}: {why}')
+            else:
+                gaps.append(f'no answer of the kind "{k}" was judged')
     verdicts += [(NOT, source, (what,), None, why) for source, what, why in skipped]
-    return dict(why=None, verdicts=verdicts, tuples=n, world_s=seconds, judge_s=round(time.perf_counter() - t0, 1),
+    if not any(r['phase'] == 'done' for r in recs):
+        gaps.append('the run did not end')
+    return dict(why=None, gaps=gaps, designed=designed, verdicts=verdicts, tuples=n, world_s=seconds, judge_s=round(time.perf_counter() - t0, 1),
                 largest_slice=max((j.largest for j in judges.values()), default=0), ended=any(r['phase'] == 'done' for r in recs))
 
 
@@ -283,13 +377,23 @@ def main(argv: list | None = None) -> int:
     p.add_argument('--out', type=Path, help='one JSON line per wrong or unrefereed answer, and one per run')
     a = p.parse_args(argv)
     worlds, totals, lines = Worlds(), Counter(), []
-    for run, recs in runs_in(a.records).items():
+    holes = 0                           # what should have been there to judge and was not
+    runs = runs_in(a.records)
+    if (broken := sum(bool(x.strip()) for x in a.records.read_text().splitlines()) - sum(map(len, runs.values()))):
+        print(f'GAP: {broken} lines of the file cannot be read')
+        holes += 1
+    # A cell that was started again is judged whole in its last run. The wrong answers of an earlier run still count.
+    cells = {run: tuple(recs[0].get(x) for x in CELL) for run, recs in runs.items()}
+    last = {cell: run for run, cell in cells.items()}
+    for run, recs in runs.items():
         head = recs[0]
-        cell = ' '.join(str(head.get(k)) for k in ('world', 'profile', 'scale', 'engine', 'db') if head.get(k) is not None)
+        final = last[cells[run]] == run
+        cell = ' '.join(str(head.get(k)) for k in ('site', 'profile', 'scale', 'engine', 'db') if head.get(k) is not None)
         got = referee(recs, worlds)
         if got['why']:
             print(f'run {run} ({cell}): NOT REFEREED: {got["why"]}')
             totals[NOT] += 1
+            holes += final
             lines.append(dict(run=run, cell=cell, why=got['why']))
             continue
         count = Counter((source, v) for v, source, *_ in got['verdicts'])
@@ -301,15 +405,20 @@ def main(argv: list | None = None) -> int:
             totals[v] += 1
             if v != RIGHT:
                 lines.append(dict(run=run, cell=cell, verdict=v, source=source, question=question, recorded=said, why=why))
+        holes += final * len(got['gaps'])
+        for gap in got['gaps'][:20]:
+            print(f'  GAP: {gap}' if final else f'  gap of a run that a later run of the cell replaces: {gap}')
+        for line in got['designed']:
+            print(f'  refused by design: {line}')
         for v, source, question, *_ in [x for x in got['verdicts'] if x[0] in (ALLOW, DENY)][:20]:
             print(f'  {v}: {source}: {" ".join(question)}')
         for (source, why), k in Counter((x[1], x[4]) for x in got['verdicts'] if x[0] == NOT).items():
             print(f'  not refereed, {k}: {source}: {why[:150]}')
-        lines.append(dict(run=run, cell=cell, counts={f'{s}: {v}': k for (s, v), k in count.items()}))
+        lines.append(dict(run=run, cell=cell, gaps=got['gaps'] if final else [], counts={f'{s}: {v}': k for (s, v), k in count.items()}))
     if a.out:
         a.out.write_text(''.join(json.dumps(x) + '\n' for x in lines))
-    print('total: ' + ', '.join(f'{totals[v]} {v}' for v in (RIGHT, ALLOW, DENY, NOT)))
-    return 1 if totals[ALLOW] or totals[DENY] else 0 if totals[RIGHT] else 2
+    print('total: ' + ', '.join(f'{totals[v]} {v}' for v in (RIGHT, ALLOW, DENY, NOT)) + (f'; INCOMPLETE, {holes} gaps' if holes else ''))
+    return 1 if totals[ALLOW] or totals[DENY] else 0 if totals[RIGHT] and not holes else 2
 
 
 if __name__ == '__main__':

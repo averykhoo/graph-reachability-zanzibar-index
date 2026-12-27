@@ -715,14 +715,37 @@ def sizes(target: base.Target, eng, listed: dict) -> dict:
                 by_table={n: [mb(h), mb(i)] for n, h, i in sorted(rows) if h + i > 65536}, **more)
 
 
-def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, got, k: int) -> None:
-    """For ``benchmarks/oracle_referee.py`` (TK-362): up to ``k`` names a lookup's answer lists and ``k`` it does not."""
+def near_misses(w: gen.World, seed: int, most: int = 5000) -> list:
+    """Numbers of objects that a restriction or a level may be all that keeps from a person: pages under a view
+    restriction, issues with a security level, the team site's helpdesk issues. For ``sampled_names`` (TK-362)."""
+    ix = w.index
+    if w.world == 'confluence':
+        under: list = []                        # a parent comes before its child
+        for p in range(ix.n_pages):
+            under.append(p in ix.p_list or (ix.p_parent[p] >= 0 and under[ix.p_parent[p]]))
+        some = [p for p, x in enumerate(under) if x]
+    else:
+        some = range(*ix.proj_range[ix.hd_project]) if w.profile == 'team' else sorted(ix.t_level)
+    return sorted(random.Random(seed + 13).sample(some, min(most, len(some))))
+
+
+def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, got, k: int, near=()) -> None:
+    """For ``benchmarks/oracle_referee.py`` (TK-362): up to ``k`` names a lookup's answer lists and ``k`` it does not,
+    of these up to half from ``near`` (``near_misses``), which the line names apart."""
     r, held = random.Random(f'{seed} {op} {ask}'), got.excluded_bitmap() if got.covers_all else got.bitmap()
     listed = lambda i: (OWN + i in held) != got.covers_all  # noqa: E731
-    drawn = r.sample(range(count), min(40 * k, count))
-    inside = [i for i in drawn if listed(i)] if got.covers_all else [x - OWN for x in held if x < 2**31]
-    some = [*r.sample(inside, min(k, len(inside))), *[i for i in drawn if not listed(i)][:k]]
-    emit('sampled', op=op, ask=ask, said={f'{prefix}{i}': listed(i) for i in some})
+    known = [x - OWN for x in held if OWN <= x < OWN + count]       # what ``held`` names of the generated world
+    rest = [i for i in r.sample(range(count), min(40 * k, count)) if OWN + i not in held]
+    if len(rest) < min(k, count - len(known)):                      # nearly everything is held: all of the few that are not
+        rest = [i for i in range(count) if OWN + i not in held]
+    yes, no = (rest, known) if got.covers_all else (known, rest)
+    close = [i for i in near if not listed(i)]
+    close = r.sample(close, min(k // 2, len(close)))
+    others = no if not close else [i for i in no if i not in set(close)]
+    some = [*r.sample(yes, min(k, len(yes))), *close, *r.sample(others, min(k - len(close), len(others)))]
+    n = count - len(known) if got.covers_all else len(known)
+    emit('sampled', op=op, ask=ask, k=k, listed=n, unlisted=count - n, strange=0 if got.covers_all else len(held) - len(known),
+         near=[f'{prefix}{i}' for i in close], said={f'{prefix}{i}': listed(i) for i in some})
 
 
 # ---------------------------------------------------------------------------
@@ -859,11 +882,16 @@ class Stage:
         seeded = Path(self.spec['path']) if a.db == 'sqlite' else None
         qs.update(sample_questions(w, a.reverses, a.seed, lambda *asked: measured_sizes(a, Path(self.spec['dir']) / 'sizes', *asked, seeded=seeded)))
         sized = round(time.perf_counter() - sized, 2)
+        near = near_misses(w, a.seed)
+        qs['groups']['near'] = near if qs['groups']['type'] == base.SUBJECT[a.world][0] else []
         body = json.dumps(dict(checks=qs['checks'], lookups=qs['lookups'], reverses=qs['reverses'], groups=qs['groups'], expect=qs.get('expect'),
-                               users=w.n_users, writes=write_plan(w, a.write_reps, a.wide_reps, a.seed),
+                               users=w.n_users, writes=write_plan(w, a.write_reps, a.wide_reps, a.seed), near=near,
                                objects=w.index.n_issues if a.world == 'jira' else w.index.n_pages))
         Path(self.spec['questions']).write_text(body)
-        self.emit('seed', tuples=n, counts=w.counts, settle_s=settle, sizing_s=sized, questions_sha=hashlib.sha256(body.encode()).hexdigest()[:16], **spent,
+        self.at('digest of the tuples')              # generated again, so that the timed seed does not pay for it
+        hashed = time.perf_counter()
+        tuples_sha = gen.tuples_sha(make_world(a))[0]
+        self.emit('seed', tuples=n, tuples_sha=tuples_sha, digest_s=round(time.perf_counter() - hashed, 2), counts=w.counts, settle_s=settle, sizing_s=sized, questions_sha=hashlib.sha256(body.encode()).hexdigest()[:16], **spent,
                   settings=base.db_settings(eng))
 
     def build(self) -> None:
@@ -1256,7 +1284,7 @@ class Stage:
                 if user not in kept:            # its timed call was cut
                     self.emit('not_checked', what=f'check against "what can X see" of {user}', why='its timed call gave no answer')
                     continue
-                sampled_names(self.emit, a.seed, 'what can X see', ['...', 'user', user, 'can_view', self.obj, None], self.prefix, qs['objects'], kept[user], 50)
+                sampled_names(self.emit, a.seed, 'what can X see', ['...', 'user', user, 'can_view', self.obj, None], self.prefix, qs['objects'], kept[user], 50, qs.get('near', ()))
                 got = kept[user].bitmap()
                 allowed = [x - OWN for x in got if x < 2**31]
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
@@ -1336,7 +1364,7 @@ class Stage:
                     self.emit('not_checked', what=said_what, why='the lookup gave no answer')
                     continue
                 self.at(f'referee group {g}')
-                sampled_names(self.emit, a.seed, op, ['member', 'group', g, rel, o_type, None], prefix, count, kept[g], 20)
+                sampled_names(self.emit, a.seed, op, ['member', 'group', g, rel, o_type, None], prefix, count, kept[g], 20, groups.get('near', ()) if o_type == self.obj else ())
                 got = kept[g].bitmap()
                 allowed = [x - OWN for x in got if x < 2**31]
                 if rel == 'can_view':
