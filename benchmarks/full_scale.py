@@ -715,6 +715,16 @@ def sizes(target: base.Target, eng, listed: dict) -> dict:
                 by_table={n: [mb(h), mb(i)] for n, h, i in sorted(rows) if h + i > 65536}, **more)
 
 
+def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, got, k: int) -> None:
+    """For ``benchmarks/oracle_referee.py`` (TK-362): up to ``k`` names a lookup's answer lists and ``k`` it does not."""
+    r, held = random.Random(f'{seed} {op} {ask}'), got.excluded_bitmap() if got.covers_all else got.bitmap()
+    listed = lambda i: (OWN + i in held) != got.covers_all  # noqa: E731
+    drawn = r.sample(range(count), min(40 * k, count))
+    inside = [i for i in drawn if listed(i)] if got.covers_all else [x - OWN for x in held if x < 2**31]
+    some = [*r.sample(inside, min(k, len(inside))), *[i for i in drawn if not listed(i)][:k]]
+    emit('sampled', op=op, ask=ask, said={f'{prefix}{i}': listed(i) for i in some})
+
+
 # ---------------------------------------------------------------------------
 # The stages, each in a process of its own
 # ---------------------------------------------------------------------------
@@ -1246,6 +1256,7 @@ class Stage:
                 if user not in kept:            # its timed call was cut
                     self.emit('not_checked', what=f'check against "what can X see" of {user}', why='its timed call gave no answer')
                     continue
+                sampled_names(self.emit, a.seed, 'what can X see', ['...', 'user', user, 'can_view', self.obj, None], self.prefix, qs['objects'], kept[user], 50)
                 got = kept[user].bitmap()
                 allowed = [x - OWN for x in got if x < 2**31]
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
@@ -1281,6 +1292,7 @@ class Stage:
                 continue
             self.at(f'referee of who can see {name}')
             got = seers[name]
+            sampled_names(self.emit, self.a.seed, 'who can see Y', ['...', 'user', None, *q[1]], 'u', users, got, 50)
             listed, barred = got.bitmap(), got.excluded_bitmap()
             inside = [] if got.covers_all else [x - OWN for x in listed if x < 2**31]
             some = rnd.sample(range(users), min(50, users)) + rnd.sample(inside, min(50, len(inside)))
@@ -1324,6 +1336,7 @@ class Stage:
                     self.emit('not_checked', what=said_what, why='the lookup gave no answer')
                     continue
                 self.at(f'referee group {g}')
+                sampled_names(self.emit, a.seed, op, ['member', 'group', g, rel, o_type, None], prefix, count, kept[g], 20)
                 got = kept[g].bitmap()
                 allowed = [x - OWN for x in got if x < 2**31]
                 if rel == 'can_view':
