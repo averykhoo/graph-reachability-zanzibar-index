@@ -364,11 +364,11 @@ layer.
 | `GraphIndex/State.lean::GraphState.reach` / `::reachB` (fuel = node count) | the O(1) closure probe | `src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable_by_id` / `::ReachabilityIndex.check_reachable` (`indirect_edge_count > 0`) |
 | `GraphIndex/Closure.lean::DirectGraph`, `::pathCount`, **`::pathCount_addEdge` / `::pathCount_removeEdge` (T4)** | ref-counted path-count closure maintenance — **the hottest correctness surface, and it had NO row until 2026-07-26** | `src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe` → `src/zanzibar/graphindex/overlay.py::Overlay.change_direct` (the edge's own row) and `src/zanzibar/graphindex/overlay.py::Overlay.change_block` (the products `phat a u * phat v b`, a block of subjects x objects), and `src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked`; since 2026-12-25 also `::ReachabilityIndex._change_edges_from_unreached`, many edges to one object at once (§7.1). The rows are changed in memory and sent when the write call ends (§7.1, the overlay entry). **Honest caveat:** T4 is proved on `DirectGraph` — a bare `structure DirectGraph where dcount : V → V → Nat`. `DirectGraph` occurs in **exactly one file** (`Closure.lean`) and that file mentions `GraphState` **zero times**; there is **no theorem connecting `pathCount` to `GraphState.edges`**. So the ref-counted closure arithmetic is **inspection-pinned to the closed form, not chain-integrated**: the chain's own theorems never invoke T4 |
 | `GraphIndex/State.lean::GraphModel.probeNonDerived` (≤4 probes) | untainted read | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` — the probe assembly (`::WildcardIndex._check_internal.key`, probes 1–4 into one row-value `IN`). Split out of `::WildcardIndex.check` 2026-08-21 (BL-2): the public entry now carries a leaf-family deny fence the model's query space never exercises; the probe algorithm is byte-identical. ⚠ **TK144 (2026-10-17):** `_check_internal` gained a `reflexive` flag (default `True`, the public read). With `reflexive=False`, or on a bare or star subject, the probe assembly is still the four probes modelled here. On a concrete userset with `reflexive=True` it adds the self-relation's seed probes (`seed_keys` / `w_seed_keys`), which `GraphIndex/SelfRead.lean::GraphModel.checkRAux` models (rows below). **2026-12-25 (`TK-349`):** inside ONE lookup the last step, "is any of these pairs in the closure", can be answered from closure rows that lookup has already read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`, §7.3); a `check` of its own asks the database, or, inside a write call, the rows that call holds (`src/zanzibar/graphindex/overlay.py::Overlay`, §7.1) |
-| `GraphIndex/State.lean::GraphModel.probeDerived` (edge probe → `stars`∖`neg`, `upos`; edge hit skips `neg` — I6) | derived read path | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived`, reading `::WildcardIndex._residue_state`. ⚠ **TK144 (2026-10-17):** that is now the read for a bare or star subject, and for every subject when `reflexive=False` (the reconcile, the invariants, I9). A concrete userset subject on the public read takes the read-time branch instead (challenge C5): the self hit, else the definition evaluated by `::WildcardIndex._derived_read_eval`. `GraphIndex/SelfRead.lean::GraphModel.checkRAux` models it (rows below); the residue itself is unchanged (§7.5 item 4) |
+| `GraphIndex/State.lean::GraphModel.probeDerived` (edge probe → `stars`∖`neg`, `upos`; edge hit skips `neg` — I6) | derived read path | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived`, reading `::WildcardIndex._residue_state`. ⚠ **TK144 (2026-10-17):** that is now the read for a bare or star subject, and for every subject when `reflexive=False` (the reconcile, the invariants, I9). A concrete userset subject on the public read answers True for itself; else, since `TK-356` (2026-12-27), this same stored read, except on the keys `src/zanzibar/schema/selfmoves.py::UsersetMoves.moved` names, where the definition is evaluated by `src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval` (challenge C5). `GraphIndex/SelfRead.lean::GraphModel.checkRAux` still describes the evaluation on every key (rows below, §7.5 item 5) |
 | `GraphIndex/State.lean::GraphModel.check` (route by `isDerived`) | `WildcardIndex._check_internal` | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` (routes `(o_type, relation) ∈ schema_info.derived_families` to `::WildcardIndex._check_derived`). The public `::WildcardIndex.check` is modeled by `GraphModel.checkPublic` in the row below — **as of 2026-08-28 the fence is IN the model**; before that it was recorded here as "outside the modeled query space", which was true only while nothing minted leaf names. **TK144 (2026-10-17):** the routing is unchanged; the reflexive read, which routes the same way, is `GraphIndex/SelfRead.lean::GraphModel.checkR` (rows below) |
 | **`GraphIndex/Fence.lean::GraphModel.checkPublic`** (leaf-family deny, else `check`) | **the PUBLIC read — the BL-2 fence, modeled** | `src/zanzibar/graphindex/wildcard.py::WildcardIndex.check` (the public entry; answers `False` for every leaf-family name and delegates the rest to `::WildcardIndex._check_internal`). Landed 2026-08-28 (`P3` leg 7) so the PUBLIC headline can stay UNGUARDED once 4c-ii mints leaf nodes: the leaf case is discharged by the fence, not by a hypothesis on the caller. ⚠ **Corrected 2026-09-02d — this sentence said "the headline", unqualified, and 4c-ii made that false of one row.** It holds for `graph_correct_public` (statement byte-identical, row 28) and for `correct_applies` / `w3d2E_correct_applies` (rows 46/56, which discharge the guard in place off the `split` they already carry). It does NOT hold for the INTERNAL `FullScope.lean::graph_correct` (row 27), which is stated over the unfenced `GraphModel.check` and therefore has no fence to discharge from: it gained `hql : publicOfLeaf S q.object.type q.relation = none` when the flip landed, and that is the ONE statement-pin row the whole co-landing moved. Pinned apart in Python by `tests/test_reg18_leaf_name_read_leak.py`; non-vacuity in Lean by `FullScope.lean::W4WitnessDirect.fence_changes_answer` (the four `publicOfLeaf` polarity pins do NOT catch a fence removal — only that one does). ⚠ **TK144 (2026-10-17):** `WildcardIndex.check` now delegates with `reflexive=True`, so its twin is `GraphIndex/SelfRead.lean::GraphModel.checkPublicR` (the same fence, then `checkR`; rows below). `checkPublic` is that read with the self-relation off, and on a bare or star subject the two are equal by definition (`checkRAux` falls through to `check`) |
 | `GraphIndex/SelfBridge.lean::seedRels` (TK144) | the self-relation's SEED relations: declared untainted relations whose node at the subject's object holds the subject through computed arms (computed as `semR` on the empty store) | `src/zanzibar/schema/compiler.py::_self_seed_table` (`SchemaInfo.self_seeds`, the transitive closure of the compiled Computed Rules). Python's table also names compiled LEAF predicates; the model's derived read abstracts a leaf as a read of its public operand, exactly as `GraphState.checkFnR` already does (§7.5) |
-| **`GraphIndex/SelfRead.lean::GraphModel.checkRAux`** / `::GraphModel.checkR` (TK144) | **the reflexive read**: base read on a bare/star subject; on a concrete userset, untainted = base read OR seed-node hit OR base read from each seed subject; derived = self hit OR the definition evaluated with reflexive operand reads (challenge C5) | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` (the `seed_keys` / `w_seed_keys` probes) and `::WildcardIndex._check_derived` (the `reflexive` branch) -> `::WildcardIndex._derived_read_eval` -> `src/zanzibar/graphindex/processor.py::_EvalContext` with `reflexive=True`. Gaps in §7.5 |
+| **`GraphIndex/SelfRead.lean::GraphModel.checkRAux`** / `::GraphModel.checkR` (TK144) | **the reflexive read**: base read on a bare/star subject; on a concrete userset, untainted = base read OR seed-node hit OR base read from each seed subject; derived = self hit OR the definition evaluated with reflexive operand reads (challenge C5) | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` (the `seed_keys` / `w_seed_keys` probes) and `::WildcardIndex._check_derived` (the `reflexive` branch) -> `::WildcardIndex._derived_read_eval` -> `src/zanzibar/graphindex/processor.py::_EvalContext` with `reflexive=True`. ⚠ Since `TK-356` the Python takes that path only on the keys the self-relation can move and reads the residue on the others; the model evaluates all of them (§7.5 item 5, NOT proved). Gaps in §7.5 |
 | `GraphIndex/SelfRead.lean::GraphModel.checkPublicR` | the reflexive PUBLIC read (the `BL-2` fence, then `checkR`) | `src/zanzibar/graphindex/wildcard.py::WildcardIndex.check` |
 | `GraphIndex/SelfRead.lean::graph_correctR` / `::graph_correct_publicR` / `::backend_equivalenceR` / `::exclusion_effectiveR` / `::no_ghost_grantR` (TK144) | T2b / T3 / T6 over `semR`, under exactly the bundles of the unsuffixed theorems, proved FROM `graph_correct` | the graph-mode conformance suites (`test_conformance_graph.py`), whose two self-relation corpora (`selfrel_cross_object`, `selfrel_cross_object_no_admin_restriction`) are decided in-premise by `zcli` mode `"fragment"`; non-vacuity `GraphIndex/SelfWitness.lean::SelfWitness.driver_flip` |
 | `GraphIndex/State.lean::GraphAccepts` | decision-15 compile-scope rejection | `src/zanzibar/schema/compiler.py::_reject_object_wildcard_scope` (object wildcards on derived + wildcard usersets over derived) and `::_reject_doubly_bridged_shapes` (a literal `T:*#p` userset restriction that is also an object-wildcard shape), raising `src/zanzibar/schema/errors.py::UnsupportedByGraphIndex` / `src/zanzibar/schema/errors.py::DoublyBridgedShapeError` (F1/F2, spec-deviations 2026-07-17). Each only NARROWS the admissible schema space — no modeled algorithm change (`GraphState.admitEdge` untouched) |
@@ -1563,9 +1563,13 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   (`LookupResult.implicit_keys` / `implicit_excluded_keys`), which is equally unmodeled
   (§7.5 item 4). **`TK-349` (2026-12-25):** both decide usersets by a `check` each, and now
   read the rows those checks share once per lookup, on a private copy of the index
-  (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`; the candidates' closure rows
-  come from `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan
-  evaluation and the probes are the same code. That a kept row equals the row a second read
+  (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`). Since `TK-356` (2026-12-27)
+  they decide far fewer: the stored answer is listed, and `check` corrects it only on
+  `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object and the moved
+  keys (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
+  a walk of the object's plan finds (`::WildcardIndex._userset_candidates`, closure rows from
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan evaluation
+  and the probes are the same code. That a kept row equals the row a second read
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. The third attempt keeps nothing and is returned untested, so commits during
   all three can still mix two moments (`TK-355`), as one lookup always could before. Net: `tests/test_tk349_lookup_once.py`.
@@ -1575,7 +1579,8 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `src/zanzibar/graphindex/pairreads.py::reached`) list what `_collect_reachable` lists, without
   loading nodes or reading leaf families, when nothing keeps the ids; for a bare subject only the
   residue rows with a star are read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._residues_that_can_grant`: `upos` holds
-  userset ids alone); `lookup_bitmap` numbers node ids through
+  userset ids alone; since `TK-356` a userset reads the rows with a star and those `ResidueRef`
+  says record it, not every row with a `upos`); `lookup_bitmap` numbers node ids through
   `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
   with the reads they replace and the oracle by `tests/test_tk381_see_all.py`.
   **`TK-386` (2026-12-27):** `Store.lookup` filtered by type or relation no longer runs
@@ -1755,12 +1760,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   > symbolically, and its "a phantom subject has no node and thus cannot be in `neg`"
   > reading is what makes the star coverage answer alone.
 
-  ⚠ **TK144 (2026-10-17):** the residue userset arm described in this section is now the
-  `reflexive=False` reading only (the cascade, the invariants, I9). The PUBLIC read of a
-  concrete userset subject at a derived relation evaluates the plan at read time
+  ⚠ **TK144 (2026-10-17), narrowed by `TK-356` (2026-12-27):** the residue userset arm
+  described in this section is the `reflexive=False` reading (the cascade, the invariants, I9)
+  and, again, the PUBLIC read of a concrete userset wherever the self-relation cannot move the
+  key. Elsewhere the public read evaluates the plan
   (challenge C5, `src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval`),
-  so the phantom case is pinned on that branch. Verdicts S13 (inert at the old site) and
-  S14 (red on the read-time branch) are in `tests/test_p6_phantom_subject.py`'s docstring.
+  and the phantom case is pinned there by `tests/test_tk138_userset_self_relation.py`. At a key
+  that cannot move, `tests/test_p6_phantom_subject.py` pins it on the residue arm again (S13
+  red, S14 inert, re-run 2026-12-27; its docstring).
   **TK161 (2026-10-26):** the residue arm's phantom branch is pinned on its own through a
   seedless facade (`SchemaInfo.self_seeds` empty, so the public read takes the residue
   arm): `tests/test_tk161_seedless_phantom_arm.py`, where S1 transplanted is RED. Test-only:
@@ -1877,12 +1884,11 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   owes nothing here, and closing it would mean giving the Lean model a symbolic derived
   read, which is a project, not a step.
 
-  **TK144 (2026-10-17):** on today's PUBLIC read, a concrete userset subject at a derived
-  relation never reaches the residue: `_check_derived`'s read-time branch answers it (§7.5).
-  So the residue mechanism above is now the `reflexive=False` read, and a phantom never
-  reaches it. Measured first-hand: `tests/test_p6_phantom_subject.py`'s S1, transplanted to
-  the residue arm, is GREEN (inert), and the same edges-alone reading on the read-time
-  branch is RED at the same literal query (that module's docstring, re-run 2026-10-17).
+  **TK144 (2026-10-17), narrowed by `TK-356` (2026-12-27):** the PUBLIC read of a concrete
+  userset subject at a derived relation reaches the residue wherever the self-relation cannot
+  move the key, and evaluates the plan elsewhere (§7.5). `tests/test_p6_phantom_subject.py`'s
+  S1, transplanted to the residue arm (S13), is RED again; the same edges-alone reading on the
+  read-time branch (S14) is inert there (that module's docstring, re-run 2026-12-27).
 
 * **★ The STRATUM-2 reader gap: `checkFn` under-reads a derived relation at a userset
   subject where `check` does not (added 2026-09-13b, `P6` step 2).** The step-1 probe's
@@ -2103,10 +2109,19 @@ every state the theorems cover:
 4. **The residue stays non-reflexive.** The reconcile, the invariants, I9 and the bulk
    builder evaluate with `reflexive=False`, so the residue and the canonical state are the
    pre-TK144 ones, `test_conformance_state.py` and the Lean reconcile model are unchanged,
-   and `sem` is the semantics the residue realises. A userset subject's derived answer
-   comes from the read-time plan evaluation, never from the residue. Lookups, which list
-   implicit usersets through the key channel (`LookupResult.implicit_keys`), have no Lean
-   model, as before.
+   and `sem` is the semantics the residue realises. Lookups, which list implicit usersets
+   through the key channel (`LookupResult.implicit_keys`), have no Lean model, as before.
+5. **A userset reads the residue where the self-relation cannot move the key (`TK-356`,
+   2026-12-27). The model does not.** `GraphModel.checkRAux` evaluates a derived definition
+   for every userset subject. `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived`
+   evaluates it only on the subject's own object and on the keys
+   `src/zanzibar/schema/selfmoves.py::UsersetMoves.moved` names; on every other key it reads the
+   stored `(stars, neg, upos)`. The two agree if the self-relation cannot change the answer on an
+   unnamed key. That claim is **NOT proved in Lean** and nothing in `formal/` checks it. It is
+   argued from the oracle (docs/evidence/tk356-stored-group-answers-2026-12-27/check/README.md)
+   and tested by `tests/test_tk356_group_reads.py` (an exhaustive two-type family, random schemas,
+   the oracle with and without the rule). A wrong analysis serves a stored answer that lacks an
+   exclusion or a grant. PROVISIONAL: log now, prove later.
 
 ### 7.6 The un-widened `W4Fragment.ttuStarFree` (part (iv)) — a standing model-scope limit (TK-306, added 2026-12-06)
 

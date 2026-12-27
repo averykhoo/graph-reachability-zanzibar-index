@@ -1,9 +1,9 @@
 """One lookup reads each row once: ``WildcardIndex._read_once``.
 
 ``lookup_reverse`` of an ``and`` / ``but not`` relation, and ``lookup`` of a userset, decide
-every userset that may be in the answer by a ``check``. Those checks used to read the same
-nodes, stored parents and closure rows again each time. They now run on a private copy of the
-index that keeps what it read, for one lookup. Pinned here: the statement counts, that nothing is
+some usersets or objects by a ``check`` each (since TK-356 only those the stored answer can be
+wrong about). Those checks run on a private copy of the index that keeps what it read, for one
+lookup. Pinned here: the statement counts, that nothing is
 kept or shared, and that a write is seen, also one that lands in the middle of a lookup.
 
 With ``ZANZIBAR_TEST_DSN`` set every world lives on that server.
@@ -24,6 +24,7 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, wildcard
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.processor import DeltaProcessor
+from zanzibar.graphindex.wildcard import LookupResult
 from zanzibar.store import Store, rebuild_index
 
 SCHEMA = '''
@@ -119,15 +120,15 @@ NOTHING = (None, None, None, set())
 
 @pytest.mark.parametrize('groups', [2, 30])
 def test_the_count_does_not_grow_with_the_candidates(tmp_path, groups):
-    """2 or 30 groups to decide: the same statements. Before ``_read_once``: 196 and 728
-    for the first question, 48 for the second."""
+    """2 or 30 groups in the answer: the same statements. Before ``_read_once``: 196 and 728
+    for the first question, 48 for the second; before TK-356 (stored answers): 24 and 24."""
     engine = engine_for(tmp_path)
     with closing(world(engine, *tree(groups))) as w:
         with statements(engine) as reverse:
             res = w.widx.lookup_reverse('view', 'page', f'p{DEPTH - 1}')
         with statements(engine) as forward:
             w.widx.lookup('member', 'group', 'g1')
-        assert (len(reverse), len(forward)) == (24, 24)
+        assert (len(reverse), len(forward)) == (19, 5)
         assert listed(w, res)[0] == expected_who(w)
         assert what(w, 'g1') == {f'page:p{i}#view' for i in range(DEPTH)} | {
             'page:p0#reader', 'group:g1#member'}
@@ -170,13 +171,9 @@ def groups_of(w, rel):
 
 
 def test_every_chunk_of_the_operands_is_read(tmp_path, monkeypatch):
-    """Nine folder parents asked about four at a time (900 in the shipped code): a group banned
-    on the first, a middle and the last folder is found on each.
-
-    SABOTAGE, 2026-12-25, ``core.py::_usersets_reaching`` reads its first chunk only; SQLite and
-    PostgreSQL alike:
-    ``At index 0 diff: ({'first'}, {'middle', 'last', 'first'}) != ({'middle', 'last', 'first'},
-    {'middle', 'last', 'first'})``. The other 14 stayed green."""
+    """Nine folder parents, id lists cut to four (900 in the shipped code): a group banned on
+    the first, a middle and the last folder is found on each. Since TK-356 the answer is read
+    from the stored residue, so this is an end-to-end pin and no longer one of one statement."""
     with closing(world(engine_for(tmp_path), *[
             ('add', bare(f'f{i}', 'parent', 'doc:d', 'folder')) for i in range(9)],
             schema=TWO_PARENT_TYPES)) as w:
@@ -192,12 +189,11 @@ def test_every_chunk_of_the_operands_is_read(tmp_path, monkeypatch):
 
 def test_a_plain_target_beside_a_boolean_one_gives_its_candidates(tmp_path):
     """``doc:d`` has a parent of each type. ``folder:f#late`` is banned, because ``ban`` includes
-    ``late``, and no stored tuple names it: it is found only as a candidate of the folder's plain
-    ``ban``, although ``ban`` of the other parent type has to be evaluated.
+    ``late``, and no stored tuple names it: since TK-356 it comes from the stored residue of
+    ``doc:d``.
 
-    SABOTAGE, 2026-12-25, ``wildcard.py::_derived_reverse_candidates`` drops the plain targets;
-    SQLite and PostgreSQL alike: ``Extra items in the right set: 'folder:f#late'``. The 14 other
-    tests here stayed green."""
+    SABOTAGE, 2026-12-27, ``wildcard.py::_derived_reverse`` drops the residue's ``upos``; SQLite:
+    ``Extra items in the right set:`` ``'area:a#ban'``, ``'folder:f#ban'`` and more."""
     with closing(world(engine_for(tmp_path),
                        ('add', bare('f', 'parent', 'doc:d', 'folder')),
                        ('add', bare('a', 'parent', 'doc:d', 'area')),
@@ -308,7 +304,7 @@ def test_a_write_in_the_middle_never_mixes_two_moments(tmp_path, ask, never, fir
             if got not in (before, after):
                 mixed.append(at)
     assert (stale, mixed) == ([], []), 'struck at: (stale ALLOW, answer of no moment)'
-    assert at > 15, 'the strikes did not reach into the lookup'
+    assert at > 4, 'the strikes did not reach into the lookup'
 
 
 def test_an_index_that_never_stands_still_is_read_without_keeping(tmp_path, monkeypatch):
@@ -396,7 +392,7 @@ def test_a_lookup_shares_nothing_while_it_runs(tmp_path):
         with statements(engine, look):
             who(w)
             what(w, 'g1')
-        assert len(found) > 30 and all(f == (NOTHING, NOTHING) for f in found)
+        assert len(found) > 25 and all(f == (NOTHING, NOTHING) for f in found)
         assert 'group:g0#member' in who(other) and 'group:g0#member' not in who(w)
 
 
@@ -417,6 +413,25 @@ def test_what_is_kept_is_bounded(tmp_path, monkeypatch):
         assert max(sizes) == 2
 
 
+def test_a_bare_name_is_read_from_the_database_beside_a_kept_closure(tmp_path):
+    """What a lookup keeps is who the SUBJECT's nodes reach. A check of anyone else on the same
+    object must ask the database, also while something is kept."""
+    engine = engine_for(tmp_path)
+    with closing(world(engine, *tree(2), ('add', bare('u5', 'reader', 'page:p0')))) as w:
+        plan = w.rs.compiled.plans['page', 'view']
+        leaf = next(spec.predicate for spec in plan.leaves if spec.kind == 'closure')
+        asked = []
+
+        def ask(widx):
+            res = LookupResult()
+            widx._collect_reachable(widx._get_concrete('member', 'group', 'g1'), res)
+            asked.append(len(widx._reach))
+            asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))
+            return res
+        w.widx._read_once(ask)
+        assert asked == [1, True]
+
+
 def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
     """What is kept of "who reaches this node" leaves bare names out, so a check of one must
     ask the database: answered from there it would be refused, and under ``but not`` allowed."""
@@ -427,7 +442,8 @@ def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
         asked = []
 
         def ask(widx):
-            res = widx._derived_reverse('view', 'page', 'p0')
+            res = LookupResult()
+            widx._userset_candidates('view', 'page', 'p0')
             node = widx.idx.cached_concrete_node(leaf, 'page', 'p0')
             asked.append(('to', node.id) in widx._reach)
             asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))

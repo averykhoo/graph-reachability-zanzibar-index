@@ -372,7 +372,7 @@ VERDICTS = {
     "an operand's stars are ignored":
         ('one of everyone is unblocked', '0 stale ALLOW, 3 wrong deny'),
     'a userset is looked up in the edges':
-        ('a document moves into a folder that excludes someone', 'rows differ'),
+        ('a document moves into a folder that excludes someone', '0 stale ALLOW, 1 wrong deny'),
     'only the first parent of a leaf is read':
         ('one of two parents loses a person the other keeps', '0 stale ALLOW, 2 wrong deny'),
     'an edge holder nobody admits any more is not listed':
@@ -380,12 +380,17 @@ VERDICTS = {
     'a person only an operand excludes is not listed':
         ('a document moves into a folder that excludes someone', '3 stale ALLOW, 0 wrong deny'),
     'a named pass drops what the residue says of others':
-        ('a second person is blocked', '4 stale ALLOW, 0 wrong deny'),
+        ('a second person is blocked', '4 stale ALLOW, 3 wrong deny'),
     'a node nobody records any more is kept':
         ('an empty group leaves', 'rows differ'),
     'the stored parent itself is no member':
-        ('a document moves into a folder that excludes someone', 'rows differ'),
+        ('a document moves into a folder that excludes someone', '0 stale ALLOW, 2 wrong deny'),
 }
+
+# of those, the two a check read past until it took the stored answer (TK-356, RUN 2026-12-27):
+# the rows differ as well, which was all that showed them before
+SHOWN_BY_ROWS = ('a userset is looked up in the edges',
+                 'the stored parent itself is no member')
 
 
 @pytest.mark.parametrize('name', SABOTAGES)
@@ -399,6 +404,8 @@ def test_each_weakened_set_is_seen(tmp_path, monkeypatch, name):
         object_by_object(new.proc)          # what is weakened here evaluates one object
         SABOTAGES[name](new.proc, monkeypatch)
         assert _step(new, old, batch, grid)[0] == verdict
+        if name in SHOWN_BY_ROWS:
+            assert new.rows() != old.rows(), 'the stored rows no longer show the weakening'
 
 
 # --------------------------------------------------------------------------- #

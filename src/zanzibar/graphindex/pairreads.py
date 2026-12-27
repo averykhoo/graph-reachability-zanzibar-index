@@ -210,6 +210,17 @@ def _ids_where(prefix: str, name: str, star: str | None) -> str:
 _NO_RESIDUE = 'null, null, null, cast(null as integer)'
 
 
+def _grants(s_pred: str, s_name: str, sid: str) -> tuple[str, str]:
+    """``WildcardIndex._residues_that_can_grant`` as SQL text: ``(upos, condition)`` on
+    residue ``r``; ``sid`` selects the subject's node id."""
+    if s_pred == '...':
+        return "'[]'", "r.stars != '[]'"
+    if s_name == '*':
+        return 'r.upos', "r.stars != '[]'"
+    return 'r.upos', ("(r.stars != '[]' or r.object_node_id in (select object_node_id from "
+                      f'zanzibar_residue_ref where store_id = :store and subject_node_id in {sid}))')
+
+
 def forward(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
             o_type: str, relation: str, derived: bool
             ) -> tuple[BitMap, bool, list[tuple]]:
@@ -241,8 +252,7 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
         # The subject's id comes from this statement too: "it has no node", read earlier, would
         # let a star through that now excludes it by that id.
         sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
-        upos, grants = (("'[]'", "r.stars != '[]'") if s_pred == '...' else
-                        ('r.upos', "(r.stars != '[]' or r.upos != '[]')"))
+        upos, grants = _grants(s_pred, s_name, sid)
         branches.append(
             f'select 2, n.id, null, null, r.stars, r.neg, {upos}, {sid} from '
             'zanzibar_residue as r join zanzibar_node as n on n.id = r.object_node_id where '
@@ -350,8 +360,7 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
     residue_branch = []
     if derived:
         sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
-        upos, grants = (("'[]'", "r.stars != '[]'") if s_pred == '...' else
-                        ('r.upos', "(r.stars != '[]' or r.upos != '[]')"))
+        upos, grants = _grants(s_pred, s_name, sid)
         values.update(dt=sorted({t for t, _ in derived}), dp=sorted({p for _, p in derived}))
         expanding = ['dt', 'dp']
         residue_branch = [
@@ -474,4 +483,3 @@ def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate
             part = [i for _, i in zip(range(IDS_PER_STATEMENT), wanted, strict=False)]
             found += [name for name, in session.execute(query, dict(ids=part))]
     return set(found), len(ids) - len(found)
-

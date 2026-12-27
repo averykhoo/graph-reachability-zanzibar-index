@@ -366,7 +366,7 @@ WITNESS = {
     the_last_reader_is_not_told: ('a person is blocked at the top and again lower down', (8, 0)),
     what_a_key_reads_is_not_known: ('a person leaves a cycle of four pages', (8, 0)),
     a_cycle_is_not_cleared: ('everyone leaves a cycle', (32, 0)),
-    a_cycle_is_derived_in_one_pass: ('a loop through two relations', (0, 3)),
+    a_cycle_is_derived_in_one_pass: ('a loop through two relations', (0, 6)),
 }
 
 
@@ -382,6 +382,9 @@ def test_each_broken_rule_is_seen(tmp_path, sabotage):
         what_a_key_reads_is_not_known    10 red  (32, 0)  everyone leaves a cycle
         a_cycle_is_not_cleared            7 red  (32, 0)  everyone leaves a cycle
         a_cycle_is_derived_in_one_pass    2 red  (0, 4)   a viewer grant round a cycle
+
+    Since TK-356 a userset reads the stored rows, so the last one's witness shows (0, 6), not
+    (0, 3) (RUN 2026-12-27).
 
     The wrong ORDER gives no wrong answer: the key taken too early is told of a change after it
     was solved, and the solve refuses the write."""

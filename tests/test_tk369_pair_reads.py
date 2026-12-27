@@ -569,15 +569,16 @@ def test_a_commit_during_a_userset_lookup(engine, monkeypatch, into_sets):
         w.session = s
         w.sets = w.index('sets')
         assert w.sets.lookup_reverse('viewer', 'doc', '1').node_ids
-        real, done = wildcard_module.WildcardIndex._classify_ids, []
+        real, done = wildcard_module.WildcardIndex._collect_residue_memberships, []
 
         def late(self, *args):
+            # after the closure is read, before the residues and the own-object checks
             if not done:
                 done.append(True)
                 _revoke_and_rebuild(engine, into_sets)
             return real(self, *args)
 
-        monkeypatch.setattr(wildcard_module.WildcardIndex, '_classify_ids', late)
+        monkeypatch.setattr(wildcard_module.WildcardIndex, '_collect_residue_memberships', late)
         result = w.sets.lookup('member', 'group', 'a')
         assert done
         monkeypatch.undo()
