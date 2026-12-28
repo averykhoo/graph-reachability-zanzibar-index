@@ -77,16 +77,28 @@ _CURSOR: Any = IndexCursor.__table__   # type: ignore[attr-defined]
 _LOG: Any = TupleLog.__table__         # type: ignore[attr-defined]
 
 
+#: TK-392: the cursor as STORED. Columns, never the ``IndexCursor`` object: a session hands a held
+#: row back with its old values.
+_STORED_CURSOR = _sa_select(_CURSOR.c.applied_log_id, _CURSOR.c.stalled_after,
+                            _CURSOR.c.stall_error).where(
+    _CURSOR.c.index_store_id == bindparam('index_store_id'))
+
+
+def _stall_is_live(cursor: Any) -> bool:
+    """Whether the recorded apply failure is still at the cursor (TK111/TK112)."""
+    return cursor.stalled_after is not None and cursor.stalled_after == cursor.applied_log_id
+
+
 def _at_log_head_query(sqlite: bool) -> Any:
-    """TK-390: does this index's cursor cover its source's log? One seek of (store_id, id). No
-    cursor row gives no row, which reads as behind."""
+    """TK-390: ``_STORED_CURSOR`` and, as ``at_head``, whether it covers its source's log. One
+    seek of (store_id, id). No cursor row gives no row, which reads as behind."""
     first_past = (_sa_select(_LOG.c.store_id)
                   .where(rows_past(sqlite, _LOG.c.store_id, _LOG.c.id,
                                    _CURSOR.c.source_store_id, _CURSOR.c.applied_log_id))
                   .order_by(_LOG.c.store_id, _LOG.c.id).limit(1)
                   .correlate(_CURSOR).scalar_subquery())
-    return _sa_select(_CURSOR.c.source_store_id.is_distinct_from(first_past)).where(
-        _CURSOR.c.index_store_id == bindparam('index_store_id'))
+    return _STORED_CURSOR.add_columns(
+        _CURSOR.c.source_store_id.is_distinct_from(first_past).label('at_head'))
 
 
 #: By ``is_sqlite``.
@@ -1014,20 +1026,20 @@ class Store:
     @property
     def index_stalled(self) -> bool:
         """True while the last recorded apply failure is still at the cursor, i.e. the
-        index is not merely behind but has failed to advance. As fresh
-        as this session's view of the cursor row -- a replica reader sees a stall
-        recorded by another instance after its next ``refresh()``, the same window it
-        already accepts for every other write."""
+        index is not merely behind but has failed to advance. Asked of the database
+        each time, so another instance's stall shows without a ``refresh()``, as far
+        as this session's transaction can see it."""
         self._settle()
         # Provenance (moved out of the docstring, TK123 item 14): TK111/TK112.
-        c = self.cursor
-        return c.stalled_after is not None and c.stalled_after == c.applied_log_id
+        cursor = self._stored_cursor()
+        return cursor is not None and _stall_is_live(cursor)
 
     @property
     def stall_error(self) -> str | None:
         """The recorded failure behind a live stall, for operators; None otherwise."""
         self._settle()
-        return self.cursor.stall_error if self.index_stalled else None
+        cursor = self._stored_cursor()
+        return cursor.stall_error if cursor is not None and _stall_is_live(cursor) else None
 
     @own_autoflush(lambda self: self.session, stages=False)
     def refresh(self) -> None:
@@ -1068,14 +1080,21 @@ class Store:
     # Reads: index-served, freshness-gated (spec §2.5)
     # ------------------------------------------------------------------ #
 
+    def _stored_cursor(self) -> Any:
+        """This index's cursor row as the database holds it now (``None`` for no row), with
+        ``at_head`` on a ``sync=True`` store. It flushes and expires nothing (TK-392)."""
+        query = _AT_LOG_HEAD[is_sqlite(self.session)] if self.sync else _STORED_CURSOR
+        # On the connection, so that nothing of the caller's is flushed.
+        return self.session.connection().execute(
+            query, dict(index_store_id=self.store_id)).first()
+
     def _at_log_head(self) -> bool:
         """Does the database hold no log row the index lacks, as of this statement?"""
-        # On the connection, so that nothing of the caller's is flushed.
-        return bool(self.session.connection().execute(
-            _AT_LOG_HEAD[is_sqlite(self.session)],
-            dict(index_store_id=self.store_id)).scalar())
+        cursor = self._stored_cursor()
+        return cursor is not None and bool(cursor.at_head)
 
-    def _fresh_enough(self, at_least: int | None) -> bool:
+    def _fresh_enough(self, cursor: Any, at_least: int | None) -> bool:
+        """May the index answer, going by ``cursor`` (``_stored_cursor``, read just before)?"""
         # ``at_least is None`` -> True is the DESIGN, not a fail-open default (called
         # out because it reads like one): no token means the caller made no freshness
         # demand, and an untokened read is documented as bounded-stale (spec §2.5 --
@@ -1095,34 +1114,34 @@ class Store:
         # breaks that. So it asks the database, token or not, and BEFORE the index is read:
         # the answer is then that of the log at some moment between this statement and the
         # read, since every state of the index is a prefix of the log.
-        if self.sync and not self._at_log_head():
+        if cursor is None or (self.sync and not cursor.at_head):
             return False
         if at_least is None:
-            return not self.index_stalled
-        return self.cursor.applied_log_id >= at_least
+            return not _stall_is_live(cursor)
+        return cursor.applied_log_id >= at_least
 
-    def _require_index_freshness(self, at_least: int | None, surface: str) -> None:
-        """Enforce an ``at_least`` demand on an index-only read surface (ZT-P1-8b).
+    def _require_index_freshness(self, at_least: int | None, surface: str) -> Any:
+        """Enforce an ``at_least`` demand on an index-only read surface (ZT-P1-8b), and
+        return the cursor row it was judged by.
 
-        Same first two rungs as ``check``'s ladder -- test the in-memory cursor, then
-        re-read the cursor row once, because it is routinely just behind another
-        session's committed catch-up and that alone satisfies most tokened reads
-        without paying for anything. Where ``check`` then falls back to the set engine,
-        this raises: see ``LookupNotFresh`` for why there is no third rung here."""
+        Where ``check`` falls back to the set engine, this raises: see ``LookupNotFresh``
+        for why there is no fallback here."""
         validate_token(at_least)                                            # TK123 item 11
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        if self._fresh_enough(at_least):
-            return
-        self.session.refresh(self.cursor)
-        if self._fresh_enough(at_least):
-            return
+        cursor = self._stored_cursor()
+        if self._fresh_enough(cursor, at_least):
+            return cursor
+        if cursor is None:
+            raise LookupNotFresh(f'{surface}() cannot be served: store {self.store_id!r} has '
+                                 f'no index cursor row')
+        stalled = _stall_is_live(cursor)
         # A sync store refused although the cursor satisfies the demand: the log has
         # moved past it (TK-390).
-        behind = self.sync and (at_least is None or self.cursor.applied_log_id >= at_least)
-        if behind and not self.index_stalled:
+        behind = self.sync and (at_least is None or cursor.applied_log_id >= at_least)
+        if behind and not stalled:
             raise LookupNotFresh(
                 f'{surface}() cannot be served: the index for store {self.store_id!r} is '
-                f'behind its tuple log (applied through {self.cursor.applied_log_id}, lag '
+                f'behind its tuple log (applied through {cursor.applied_log_id}, lag '
                 f'{self.lag()}): something wrote to the log without applying it to this '
                 f'index (a sync=False store, a TupleSource, or another version of this '
                 f'library). check() still answers, from the set engine. Run catch_up() and '
@@ -1131,9 +1150,9 @@ class Store:
             # Provenance: TK111 (stall-aware freshness).
             raise IndexStalled(
                 f'{surface}() cannot be served: the index for store {self.store_id!r} '
-                f'is STALLED at log id {self.cursor.applied_log_id} (lag {self.lag()}): '
+                f'is STALLED at log id {cursor.applied_log_id} (lag {self.lag()}): '
                 f'the last catch_up() failed to advance past it -- '
-                f'{self.cursor.stall_error} -- so its staleness is unbounded and a '
+                f'{cursor.stall_error} -- so its staleness is unbounded and a '
                 f'revoked principal could stay listed indefinitely. check() '
                 f'still answers, from the set engine. Clear the stall (a successful '
                 f'catch_up(); for a poison row, remove the tuple at the source and '
@@ -1142,7 +1161,7 @@ class Store:
         # Provenance: zero-trust review ZT-P1-8b.
         raise LookupNotFresh(
             f'{surface}(at_least={at_least}) cannot be served: the index for store '
-            f'{self.store_id!r} has applied through {self.cursor.applied_log_id} '
+            f'{self.store_id!r} has applied through {cursor.applied_log_id} '
             f'(lag {self.lag()}). Unlike check(), the lookup surfaces have no '
             f'set-engine fallback -- the two backends return different id domains and '
             f'different marker/exclusion shapes, so serving one in place of the other '
@@ -1190,13 +1209,7 @@ class Store:
         refuse_undeclared_object(declared, 'check', o_type, relation)
         validate_token(at_least)                                            # TK123 item 11
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        # the in-memory cursor may simply be behind another session's catch-up:
-        # re-read it once before paying for a fallback
-        fresh = self._fresh_enough(at_least)          # asked once, before the index is read
-        if not fresh:
-            self.session.refresh(self.cursor)
-            fresh = self._fresh_enough(at_least)
-        if fresh:
+        if self._fresh_enough(self._stored_cursor(), at_least):     # asked once, before the index
             with contextlib.suppress(_KeptMoving):   # as for a lagging index, below
                 return self.widx.check(subject_predicate, s_type, s_name,
                                        relation, o_type, o_name)
@@ -1244,11 +1257,7 @@ class Store:
             refuse_undeclared_object(declared, 'check', o_type, relation)
         validate_token(at_least)
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        fresh = self._fresh_enough(at_least)          # asked once, before the index is read
-        if not fresh:
-            self.session.refresh(self.cursor)
-            fresh = self._fresh_enough(at_least)
-        if fresh:
+        if self._fresh_enough(self._stored_cursor(), at_least):
             with contextlib.suppress(_KeptMoving):
                 return self.widx.check_many(qs)
         self._catch_up_for_fallback(at_least)
@@ -1397,9 +1406,9 @@ class Store:
         declared = self.source.engine._declared
         refuse_undeclared_subject(declared, 'lookup_bitmap', subject_predicate, s_type, s_name)
         refuse_undeclared_object(declared, 'lookup_bitmap', object_type, relation)
-        self._require_index_freshness(at_least, 'lookup_bitmap')
+        cursor = self._require_index_freshness(at_least, 'lookup_bitmap')
         # Read before the answer, so the answer is never older than it.
-        watermark = self.cursor.applied_log_id
+        watermark = cursor.applied_log_id
         return self.widx.lookup_bitmap(
             subject_predicate, s_type, s_name, object_type=object_type, relation=relation,
             ids=ids, ops=self.source.engine.ops, watermark=watermark)
@@ -1434,8 +1443,7 @@ class Store:
         refuse_undeclared_object(declared, 'lookup_reverse_bitmap', o_type, relation)
         refuse_undeclared_filter(declared, 'lookup_reverse_bitmap', 'subject_type', subject_type,
                                  'subject_predicate', subject_predicate, bare=True)
-        self._require_index_freshness(at_least, 'lookup_reverse_bitmap')
-        watermark = self.cursor.applied_log_id
+        watermark = self._require_index_freshness(at_least, 'lookup_reverse_bitmap').applied_log_id
         return self.widx.lookup_reverse_bitmap(
             relation, o_type, o_name, subject_type=subject_type,
             subject_predicate=subject_predicate, ids=ids, ops=self.source.engine.ops,

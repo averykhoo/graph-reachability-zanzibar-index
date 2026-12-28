@@ -278,8 +278,8 @@ can never be applied, every later row waits behind it forever, revocations inclu
 the index's staleness is no longer bounded. A classifier that tried to guess which errors
 are permanent would open that hole the first time it guessed wrong.
 
-Because the stall is stored in the database, every instance sees it, each as soon as its
-own session reads the cursor row again (a replica that only reads sees it after its next
+Because the stall is stored in the database, every instance sees it on its next read, as far
+as its session's transaction can see (a transaction that pins a snapshot sees it after
 `refresh()`). {py:attr}`zanzibar.Store.index_stalled` is `True` while it lasts, and
 {py:attr}`zanzibar.Store.stall_error` names the error and, when applying a log row failed,
 which row.

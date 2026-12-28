@@ -176,7 +176,8 @@ overflowing paths can take more than one round.
 
 ### 4. Refresh the other instances and restart the worker
 
-Each open instance sees the cleared stall after its next `refresh()`:
+Each open instance reads the stall from the database. Call `refresh()` on it too, so that it
+starts a new transaction and rebuilds its set engine:
 
 ```python
 store.refresh()
