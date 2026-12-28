@@ -37,14 +37,15 @@ SQLModel.metadata.create_all(engine)  # adds the missing ones
 print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")))  # -> ['zanzibar_bm_entity', 'zanzibar_bm_obj', 'zanzibar_bm_store', 'zanzibar_bm_subj']
 ```
 
-**Version 0.1.4 added six tables**: `zanzibar_index_entity`, `zanzibar_index_generation` and these
-four. A database from an older version needs `create_all` once after you upgrade. It creates only
-the missing tables and leaves the others as they are.
+**Version 0.1.4 added twelve tables**, these four among them. A database from an older version
+needs `create_all` once after you upgrade. It creates only the missing tables and leaves the others
+as they are.
 
-The four `zanzibar_reach_*` tables and `zanzibar_residue_by_subject` and `zanzibar_residue_star`
-are newer. They will hold the graph index's data in a compressed form, and no public call makes an
-index that uses them yet: they stay empty, and a database without them works as before.
-`create_all` adds them.
+- A `Store` cannot do without `zanzibar_index_entity` and `zanzibar_index_generation`.
+- The four `zanzibar_reach_*` tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star` are
+  for a compressed form of the graph index that no public call uses yet: they stay empty.
+  `create_all` adds them, and the error for a database without the two above lists them too.
+- The four `zanzibar_bm_*` tables are needed only by a `BitmapStore`.
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the

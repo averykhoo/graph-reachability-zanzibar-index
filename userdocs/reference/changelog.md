@@ -174,6 +174,39 @@ open transaction, and what happened next decides what is wrong now:
   pending rows; see
   [Recover when an unfinished row of yours fails](../how-to/errors.md#recover-when-an-unfinished-row-of-yours-fails-in-a-zanzibar-call).
 
+(go-back-from-0-1-4)=
+### Go back to an older version
+
+0.1.4 keeps the index in the same tables as 0.1.3, so going back needs **no rebuild**. In a
+rehearsal, 0.1.3 opened databases that 0.1.4 had written and rebuilt, on SQLite and PostgreSQL,
+went on writing, and gave the right answers. Going back brings back the bugs that 0.1.4 fixes,
+the wrong ALLOWs included, so do it only if you must. 0.0.x was not tried.
+
+1. Stop every process that uses the store, and install the old version on all of them. Running
+   both versions at once was not tried.
+2. Call `catch_up()` once on every store before it serves. If anything wrote only to the tuple log
+   (a `sync=False` store, or a `BitmapStore`), 0.1.3 does not notice by itself, and can answer from
+   an index that lags: a store kept only as a `BitmapStore` denied everybody until `catch_up()`.
+
+What can stop you:
+
+- A schema that recurses through `and`, or through the kept side of `but not`: 0.1.3 refuses to
+  open the store (`CyclicDerivedDependency`).
+- `paranoia="full"` or `"fixpoint"` (the `ZANZIBAR_PARANOIA` variable included), after 0.1.4 ran
+  `build_index` or `rebuild_index`: 0.1.3 refuses every write with
+  `I10: malformed outbox action 'SNAPSHOT'`. A rebuild with 0.1.3 does not help. With everything
+  stopped, delete those rows:
+  `DELETE FROM zanzibar_delta_outbox WHERE action = 'SNAPSHOT';`
+  The other levels wrote normally.
+- Code of yours that follows the outbox must take a new copy of the index after that `DELETE`.
+- `BitmapStore` and every other new call do not exist in 0.1.3.
+
+The tables that 0.1.4 added can stay; 0.1.3 ignores them.
+
+To compare two versions before you switch, copy the database, open one copy with each, and ask
+both the same questions with no writes in between, so both answer for the same point of the tuple
+log. A copy needs no pause of the live store.
+
 ## 0.1.3 (2026-11-20)
 
 The fixes from the 0.1.2 install trial, and one behaviour change: a read that names a type
