@@ -1176,3 +1176,75 @@ def test_a_gone_id_of_another_store_reaches_no_object_of_this_one(engine):
             with ReachabilityIndex(s, name)._write_call() as m:
                 assert m.recorders([gone]) == found
         s.rollback()
+
+
+TWICE = PAGES + '    define read: entry but not blocked\n'
+
+
+@pytest.mark.parametrize('paranoia', ['off', 'residue'])
+@pytest.mark.parametrize('sets', [False, True])
+def test_every_object_that_named_a_dead_subject_is_found(engine, monkeypatch, sets, paranoia):
+    """``user:a`` dies and is made again in one cascade while residues of two relations, on pages
+    in several chunks, name it: a subject has a row for each relation and chunk, and all count.
+
+    SABOTAGE, 2026-12-28, ``residuesets.objects_naming`` keeps only the last row of a subject
+    (``out[s] = BitMap(...)``): ``[True-off]`` and ``[True-residue]`` red."""
+    t370._small(monkeypatch, bound=50_000)
+    pages = [f'page:p{i}' for i in range(6)]
+    with Session(engine) as s:
+        _quiet(Store, s, 'st', schema=TWICE, paranoia='off')
+        if sets:
+            start_in_set_form(s, 'st')
+            s.commit()
+        store = _quiet(Store, s, 'st', sync=False, paranoia=paranoia)
+        for page in pages:
+            store.add_tuple('user:*', 'entry', page)
+            store.add_tuple('user:a', 'blocked', page)
+        store.catch_up()
+        if sets:
+            rows = s.connection().execute(select(BY_SUBJECT.c.predicate, BY_SUBJECT.c.chunk)).all()
+            assert len({p for p, _ in rows}) == 2 and len({c for _, c in rows}) > 1
+        for op in (store.remove_tuple, store.add_tuple):
+            for page in pages:
+                op('user:a', 'blocked', page)
+        store.catch_up()
+        assert _dead_ids(s) == {}
+        for page in pages:
+            for relation in ('view', 'read'):
+                assert len(store.lookup_reverse(relation, page).excluded_node_ids) == 1
+                assert not store.check('user:a', relation, page)
+                assert store.check('user:z', relation, page)
+
+
+GROUPS_IN = '''
+model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+type page
+  relations
+    define entry: [user, group#member]
+    define blocked: [user]
+    define view: entry but not blocked
+    define read: entry but not blocked
+'''
+
+
+def test_grants_of_a_group_by_two_relations_in_one_chunk(engine):
+    """A group has a grant without a pair (``upos``) on one page in two relations: two rows of
+    one chunk, and the lookup joins them.
+
+    SABOTAGE, 2026-12-28, ``pairreads._Grants.add``, ``=`` for ``|=`` on ``upos``: the grant of
+    one relation is left out."""
+    with Session(engine) as s:
+        _quiet(Store, s, 'st', schema=GROUPS_IN, paranoia='off')
+        start_in_set_form(s, 'st')
+        s.commit()
+        store = _quiet(Store, s, 'st', paranoia='full')
+        store.add_tuple('group:g#member', 'entry', 'page:p')
+        rows = s.connection().execute(select(BY_SUBJECT.c.predicate, BY_SUBJECT.c.chunk)).all()
+        assert len(rows) == 2 and len({c for _, c in rows}) == 1
+        keys = store.result_keys(store.lookup('group:g#member'))
+        assert {('page', 'p', 'view'), ('page', 'p', 'read')} <= set(keys)
