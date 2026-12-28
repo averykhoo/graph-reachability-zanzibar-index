@@ -306,3 +306,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the connection has one database state for both
 - **control:** individual: the documented setups open one session per connection; listed in docs/tk390-sync-freshness-2026-12-27.md
 - **from:** TK-390, session 2026-12-26a
+
+## RISK-44: a library fault that damages rows the write never names, or misreads a stored record, passes the residue tier
+
+- **affects:** stores that run paranoia residue alone
+- **why not eliminated:** seeing it needs the whole store read at every commit
+- **control:** reduce: check_residue_hygiene, full or fixpoint on a copy; the injector table in docs/tk389-scoped-residue-check-2026-12-27.md
+- **from:** TK-389, session 2026-12-26a
