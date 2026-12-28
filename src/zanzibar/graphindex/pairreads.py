@@ -202,8 +202,10 @@ def _ids_where(prefix: str, name: str, star: str | None) -> str:
         which.append(f"(name = '*' and wildcard = '{star}')")
     if not which:
         raise InvariantViolation('a star endpoint without its wildcard variant')
+    # The names in a list of their own: under the ``or`` alone SQLite reads every node of the type.
+    names = ', '.join(([f':{prefix}n'] if name != '*' else []) + (["'*'"] if star else []))
     return (f'select id from zanzibar_node where store_id = :store and type = :{prefix}t '
-            f"and predicate = :{prefix}p and ({' or '.join(which)})")
+            f"and predicate = :{prefix}p and name in ({names}) and ({' or '.join(which)})")
 
 
 # A typed null: PostgreSQL types a union of bare nulls as text.

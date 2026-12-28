@@ -721,8 +721,9 @@ def _is_question(statement):
     return 'IS NOT (SELECT' in statement or 'IS DISTINCT FROM (SELECT' in statement
 
 
-#: statements of one read on a current index, the question among them
-PINNED = {'check': 3, 'check_derived': 4, 'lookup_reverse': 8, 'lookup_relation': 3}
+#: statements of one read on a current index, the question among them; a check is one statement
+#: besides it, and ``lookup_reverse`` reads the position before and after (TK-380)
+PINNED = {'check': 2, 'check_derived': 2, 'lookup_reverse': 10, 'lookup_relation': 3}
 
 
 @pytest.mark.parametrize('name', list(PINNED))

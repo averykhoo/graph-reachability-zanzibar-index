@@ -525,6 +525,47 @@ def _ensure_sqlite_busy_timeout(session: Session) -> None:
         conn.exec_driver_sql(f'PRAGMA busy_timeout={int(SQLITE_BUSY_TIMEOUT_MS)}')
 
 
+#: SQLSTATEs by which the server refuses the store row's lock, and what each one means.
+_NO_LOCK = {'42501': 'the database role has no UPDATE privilege on zanzibar_store',
+            '25006': 'the transaction is read only (a hot standby)',
+            '55P03': 'the lock was not had within lock_timeout'}
+
+
+@contextmanager
+def one_state(session: Session, store_id: str) -> Iterator[str | None]:
+    """For reads of several statements that no commit can tear, in the caller's own
+    transaction. Yields None when that holds, else why it cannot be had.
+
+    PostgreSQL: the store's row is locked ``FOR SHARE``, so index writers wait until the block
+    ends. SQLite: a savepoint keeps one snapshot (without WAL, writers wait too). Both end by
+    ``ROLLBACK TO SAVEPOINT``, which gives the lock back; nothing of the caller's is flushed,
+    expired or committed. The block must only read."""
+    # TK-387. Plain SAVEPOINT statements: ``begin_nested`` flushes, and expires on rollback.
+    conn = session.connection()
+    sqlite = is_sqlite(session)
+    if not sqlite and getattr(conn.connection.driver_connection, 'autocommit', False) is True:
+        yield 'the connection is in autocommit mode, where a lock ends with its statement'
+        return
+    conn.exec_driver_sql('SAVEPOINT zanzibar_one_state')
+    try:
+        why = None
+        if not sqlite:
+            try:
+                conn.execute(sa_select(IndexStore.__table__.c.id)  # type: ignore[attr-defined]
+                             .where(IndexStore.__table__.c.id == store_id)  # type: ignore[attr-defined]
+                             .with_for_update(read=True))
+            except DBAPIError as exc:
+                why = _NO_LOCK.get(getattr(exc.orig, 'pgcode', None) or '')
+                if why is None:
+                    raise
+                conn.exec_driver_sql('ROLLBACK TO SAVEPOINT zanzibar_one_state')
+        with session.no_autoflush:          # a flush would be rolled back below
+            yield why
+    finally:
+        conn.exec_driver_sql('ROLLBACK TO SAVEPOINT zanzibar_one_state')
+        conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_one_state')
+
+
 def take_row_write_lock(session: Session, lock_select, lock_update):
     """Take the per-store write lock for the rest of the transaction.
 
@@ -1677,7 +1718,19 @@ class ReachabilityIndex:
     def check_reachable(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                         relation: str, object_type: str, object_name: str) -> bool:
         """Is the object's ``relation`` node reachable from the subject node?
-        ``False`` when either node does not exist."""
+        ``False`` when either node does not exist. One statement outside a write, so the
+        nodes and the edge are of one moment (TK-380)."""
+        if (self._node_cache is None and '*' not in (subject_name, object_name)
+                and opened(self.session, self.store_id) is None):
+            from . import checkreads            # it needs the pair sets, which need this module
+            sp = '...' if subject_predicate is Ellipsis else subject_predicate
+            keys = [(sp, subject_type, subject_name, ''),
+                    (relation, object_type, object_name, '')]
+            probe = ((0, 1, False),)
+            return self.read_pairs(
+                lambda: checkreads.any_pair(self.session, self.store_id, keys, probe, None),
+                lambda: checkreads.any_pair_of_sets(
+                    self.session, self.store_id, keys, probe, None))
         try:
             _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=False)
             _object = self.node(relation, object_type, object_name, create_if_missing=False)

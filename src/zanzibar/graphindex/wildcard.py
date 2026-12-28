@@ -26,11 +26,12 @@ from pyroaring import BitMap
 from sqlalchemy import (Integer, String, and_, bindparam, cast, func, literal_column, null, or_,
                         tuple_, union_all)
 from sqlalchemy import select as _select
+from sqlalchemy.exc import DBAPIError
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
-from . import pairform, pairreads
-from .core import ReachabilityIndex, _ThreadFlag, persisted_id
+from . import checkreads, pairform, pairreads
+from .core import ReachabilityIndex, _ThreadFlag, one_state, persisted_id
 from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from .overlay import Overlay, opened
@@ -100,6 +101,10 @@ _ANY_ROW: Any = union_all(
     pairform.rows_guard(bindparam('store'), pairform.minus_one())).limit(1)
 #: Times a lookup on the set form is read again because an id it found had no node any more.
 NAMING_ATTEMPTS = 3
+#: Times a read of several statements is made again when a commit moved the index under it.
+LOOKUP_TRIES = 10
+#: After so many of them, one read that no commit can tear (``core.one_state``).
+TRIES_BEFORE_LOCK = 3
 #: One lookup keeps at most this many rows of a kind to use again, then starts over.
 ROWS_KEPT = 20_000
 
@@ -208,6 +213,10 @@ class WildcardIndex:
         # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
         # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
         self._reach: dict[tuple[str, int], Collection[int]] | None = None
+        # Inside ``_at_one_moment`` on this thread; shared with the private copies.
+        self._guarded = _ThreadFlag()
+        # Scalar subqueries that ``_position`` reads too (``Store`` adds its cursor).
+        self._also_moves: tuple[Any, ...] = ()
 
     @property
     def processor_writes(self) -> bool:
@@ -1035,8 +1044,6 @@ class WildcardIndex:
                     seed_keys.append((r1, s_type, s_name, ''))
                     if (s_type, r1) in self.schema_info.subject_wildcard_shapes:
                         w_seed_keys.append((r1, s_type, '*', 'any'))
-                if w_seed_keys and not self._entity_has_witness(s_type, s_name):
-                    w_seed_keys = []
 
         subject_shape_declared = (s_type, s_pred) in self.schema_info.subject_wildcard_shapes
         object_shape_declared = (o_type, relation) in self.schema_info.object_wildcard_shapes
@@ -1062,6 +1069,31 @@ class WildcardIndex:
         w_all_key = ((relation, o_type, '*', 'all')
                      if not obj_is_star and object_shape_declared else None)
 
+        if self._reads_in_one_statement():
+            want = [subj_key, obj_key]
+            want += [k for k in (w_any_key, w_all_key) if k is not None]
+            want += seed_keys + w_seed_keys
+            at = {k: i for i, k in enumerate(want)}
+            # probes 1 to 4, then the TK144 seeds, those of a ``w_any`` if T:o is witnessed
+            probes = [(at[a], at[b], False)
+                      for a, b in ((subj_key, obj_key), (w_any_key, obj_key),
+                                   (subj_key, w_all_key), (w_any_key, w_all_key))
+                      if a is not None and b is not None]
+            probes += [(at[sk], at[b], sk in w_seed_keys) for sk in seed_keys + w_seed_keys
+                       for b in (obj_key, w_all_key) if b is not None]
+            witness = None if not w_seed_keys else {
+                'wt': s_type, 'wn': s_name,
+                'crossable': sorted(p for t, p in self.schema_info.crossable_shapes if t == s_type)}
+            session, store = self.idx.session, self.idx.store_id
+            asked = tuple(probes)
+            return self.idx.read_pairs(
+                lambda: checkreads.any_pair(session, store, want, asked, witness),
+                lambda: checkreads.any_pair_of_sets(session, store, want, asked, witness))
+
+        # Inside a write (the store is locked) or a ``_read_once`` copy (the position is
+        # compared): the rows the caller holds answer, in several statements.
+        if w_seed_keys and not self._entity_has_witness(s_type, s_name):
+            w_seed_keys = []
         ids = self.idx.resolve_node_ids(
             [k for k in (subj_key, obj_key, w_any_key, w_all_key) if k is not None]
             + seed_keys + w_seed_keys)
@@ -1104,6 +1136,12 @@ class WildcardIndex:
         return self.idx.read_pairs(
             lambda: self._any_row(keys),
             lambda: pairreads.has(self.idx.session, self.idx.store_id, keys))
+
+    def _reads_in_one_statement(self) -> bool:
+        """Whether a ``check`` reads by one statement (``checkreads.py``): not inside a write
+        nor on a ``_read_once`` copy, which read what they hold."""
+        return (self._reach is None and self.idx._node_cache is None
+                and opened(self.idx.session, self.idx.store_id) is None)
 
     def _any_row(self, keys: list[tuple[int, int]]) -> bool:
         """``_check_internal``'s probe on rows: is there a row for any of these pairs?"""
@@ -1182,9 +1220,21 @@ class WildcardIndex:
             # object wildcards on derived relations are rejected at compile (decision
             # 15): no object-star state can exist, so the intensional query is False
             return False
+        one = self._reads_in_one_statement()
+        subj_key = (s_pred, s_type, s_name, '')
+        obj_key = (relation, o_type, o_name, '')
+        session, store = self.idx.session, self.idx.store_id
+        stars: Collection[tuple[str, str]]
+        neg: Collection[int]
+        upos: Collection[int]
+
         if s_name == '*':
             # intensional: is the whole shape covered? (1 residue read)
-            stars, _, _ = self._residue_state(relation, o_type, o_name)
+            if one:
+                _, _, stars, _, _ = checkreads.derived(session, store, [subj_key, obj_key],
+                                                       False, None)
+            else:
+                stars, _, _ = self._residue_state(relation, o_type, o_name)
             return (s_type, s_pred) in stars
 
         if reflexive and self._reflexive_reads and s_pred != '...':
@@ -1196,32 +1246,44 @@ class WildcardIndex:
                 return True
             if self._moved(s_pred, s_type, o_type, relation,
                            own_object=(o_type, o_name) == (s_type, s_name)):
-                return self._derived_read_eval(s_pred, s_type, s_name, relation, o_type, o_name)
-
-        subj = self._get_concrete(s_pred, s_type, s_name)
+                return self._at_one_moment(lambda: self._derived_read_eval(
+                    s_pred, s_type, s_name, relation, o_type, o_name))
 
         if s_pred != '...':
             # userset subject: edge-free membership (blind-audit P4 -- userset
             # edges would leak through the closure past members' own exclusions)
-            stars, neg, upos = self._residue_state(relation, o_type, o_name)
-            if subj is not None and subj.id in upos:
+            if one:
+                _, sid, stars, neg, upos = checkreads.derived(session, store, [subj_key, obj_key],
+                                                              True, None)
+            else:
+                subj = self._get_concrete(s_pred, s_type, s_name)
+                stars, neg, upos = self._residue_state(relation, o_type, o_name)
+                sid = None if subj is None else subj.id
+            if sid is not None and sid in upos:
                 return True
             if (s_type, s_pred) not in stars:
                 return False
-            return subj is None or subj.id not in neg
+            return sid is None or sid not in neg
 
-        # probe 1 only: the derived edge (public family)
-        obj = self._get_concrete(relation, o_type, o_name)
-        if subj is not None and obj is not None \
-                and self.idx.check_reachable_by_id(persisted_id(subj), persisted_id(obj)):
-            return True
-
-        # residue: star coverage minus neg; a ghost subject has no node and thus
-        # cannot be in neg -- the stars answer alone.
-        stars, neg, _ = self._residue_state(relation, o_type, o_name)
+        # probe 1 (the derived edge, public family), then the residue: star coverage minus
+        # neg; a ghost subject has no node and thus cannot be in neg -- the stars answer alone.
+        if one:
+            found, sid, stars, neg, _ = self.idx.read_pairs(
+                lambda: checkreads.derived(session, store, [subj_key, obj_key], True, 'rows'),
+                lambda: checkreads.derived(session, store, [subj_key, obj_key], True, 'sets'))
+            if found:
+                return True
+        else:
+            subj = self._get_concrete(s_pred, s_type, s_name)
+            obj = self._get_concrete(relation, o_type, o_name)
+            if subj is not None and obj is not None \
+                    and self.idx.check_reachable_by_id(persisted_id(subj), persisted_id(obj)):
+                return True
+            stars, neg, _ = self._residue_state(relation, o_type, o_name)
+            sid = None if subj is None else subj.id
         if (s_type, s_pred) not in stars:
             return False
-        return subj is None or subj.id not in neg
+        return sid is None or sid not in neg
 
     def _moved(self, s_pred: str, s_type: str, o_type: str, relation: str, *,
                own_object: bool) -> bool:
@@ -1350,13 +1412,17 @@ class WildcardIndex:
         # Provenance (moved out of the docstring, TK123 item 14): spec §6; boolean spec §6.
         s_type, s_name = subject_type, subject_name  # TK123 item 7
         s_pred = _norm_pred(subject_predicate)
-        if (self._reflexive_reads and s_pred != '...' and s_name != '*'
-                and (s_type, s_pred) in self._seed_index):
+        if self._reads_self_relation(s_pred, s_type, s_name):
             return self._read_once(lambda widx: widx._lookup(s_pred, s_type, s_name))
-        return self._lookup(s_pred, s_type, s_name)
+        if opened(self.idx.session, self.idx.store_id) is not None:
+            return self._lookup(s_pred, s_type, s_name)
+        # One statement reads the subject's pairs and residues together (TK-380).
+        return self._in_one_statement(
+            lambda: self._lookup_matching(s_pred, s_type, s_name, None, None))
 
     def _lookup(self, s_pred: str, s_type: str, s_name: str) -> LookupResult:
-        """``lookup``'s body, run on the private copy for a userset subject."""
+        """``lookup``'s body for a userset subject (on the private copy) and inside a
+        write."""
         result = LookupResult()
 
         # BL-2 symmetric guard -- a CONTRACT, not a repair: no live leak exists
@@ -1525,7 +1591,15 @@ class WildcardIndex:
         if self._reads_self_relation(s_pred, s_type, s_name):
             return self._read_once(lambda widx: widx._lookup_matching(
                 s_pred, s_type, s_name, o_type, relation))
-        return self._lookup_matching(s_pred, s_type, s_name, o_type, relation)
+        return self._in_one_statement(
+            lambda: self._lookup_matching(s_pred, s_type, s_name, o_type, relation))
+
+    def _in_one_statement(self, read: Callable[[], LookupResult]) -> LookupResult:
+        """``read``, one statement unless the schema has more wildcard shapes than one asks
+        for: then it is compared as any read of several (``_at_one_moment``)."""
+        if len(self._wildcard_shapes()) > pairreads.KEYS_PER_STATEMENT:
+            return self._at_one_moment(read)
+        return read()
 
     def _lookup_matching(self, s_pred: str, s_type: str, s_name: str, o_type: str | None,
                          relation: str | None) -> LookupResult:
@@ -1606,13 +1680,19 @@ class WildcardIndex:
             subject_id = (no_id if s_name == '*' else self._node_ids_where(
                 s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
             upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
-            branches.append(_select(
+            residue = _select(
                 col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
                 col(Residue.stars), col(Residue.neg), upos, subject_id.label('subject_id')
             ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
-                col(Node.store_id) == store, col(Node.type).in_(sorted({t for t, _ in derived})),
-                col(Node.predicate).in_(sorted({p for _, p in derived})),
-                col(Residue.store_id) == store, grants))
+                col(Residue.store_id) == store, grants)
+            # Of every kind: no condition on the node, so the store's residues lead, not its
+            # nodes (a node's residue is its own store's).
+            if o_type is not None or relation is not None:
+                residue = residue.where(
+                    col(Node.store_id) == store,
+                    col(Node.type).in_(sorted({t for t, _ in derived})),
+                    col(Node.predicate).in_(sorted({p for _, p in derived})))
+            branches.append(residue)
         branches.append(pairform.rows_guard(
             store, cast(null(), Integer), nothing, nothing, nothing, nothing, nothing, nothing,
             pairform.minus_one()))
@@ -1669,6 +1749,11 @@ class WildcardIndex:
         "everyone of shape S except these" is representable without enumeration."""
         # Provenance (moved out of the docstring, TK123 item 14): boolean spec §6.
         o_type, o_name = object_type, object_name  # TK123 item 7
+        return self._at_one_moment(lambda: self._lookup_reverse(relation, o_type, o_name))
+
+    def _lookup_reverse(self, relation: str, o_type: str, o_name: str) -> LookupResult:
+        """``lookup_reverse``'s body: several statements, so only under ``_at_one_moment``
+        or inside a write."""
         result = LookupResult()
 
         # BL-2 fence, mirroring check's False (and the X2 empty-not-raise
@@ -1715,24 +1800,52 @@ class WildcardIndex:
             self._self_reverse_derived(relation, o_type, o_name, result)
         return result
 
+    def _at_one_moment(self, read: Callable[[], Any]) -> Any:
+        """``read()`` of several statements, answered from one moment: made again when a
+        commit moved the index meanwhile and, after ``TRIES_BEFORE_LOCK`` of those, made once
+        where none can (``core.one_state``: index writers wait for it). Where that cannot be
+        had, refused (``StaleLookupIds``) after ``LOOKUP_TRIES``. Never returns an unverified
+        answer. Inside a write (the store is locked) or inside another such call it is just
+        ``read()``."""
+        # Provenance: TK-318, TK-380, TK-387; a retry first, so a quiet read takes no lock.
+        if self._guarded.on or opened(self.idx.session, self.idx.store_id) is not None:
+            return read()
+        self._guarded.on = True
+        why_not = None
+        try:
+            for tried in range(LOOKUP_TRIES):
+                if tried == TRIES_BEFORE_LOCK:
+                    with one_state(self.idx.session, self.idx.store_id) as why_not:
+                        if why_not is None:
+                            return read()
+                before = self._position()
+                try:
+                    answer = read()
+                except DBAPIError:
+                    raise
+                except Exception:   # rows of two moments may not even decode
+                    if self._position() == before:
+                        raise
+                    continue
+                if self._position() == before:
+                    return answer
+        finally:
+            self._guarded.on = False
+        from zanzibar.setengine.engine import _KeptMoving
+        raise _KeptMoving('node_ids', [], f'other writes changed the index during each of '
+                          f'{LOOKUP_TRIES} attempts to read it, and they could not be held '
+                          f'off: {why_not}')
+
     def _read_once(self, answer: Callable[[WildcardIndex], LookupResult]) -> LookupResult:
-        """``answer`` for a lookup that decides many usersets by a ``check`` each, without
-        reading the same rows again for each of them.
+        """``_at_one_moment`` for a lookup that decides many usersets by a ``check`` each,
+        without reading the same rows again for each of them.
 
-        It runs on a private copy of this index that keeps what it read: nodes, stored parents
-        and grants, and who reaches a node. The copy is dropped when the lookup returns or
-        raises, and no other thread, session or store can reach it. When a commit changed the
-        index meanwhile, rows of two moments may have met in it, so the answer is thrown away
-        and made again, the last time without keeping anything.
-
-        LIMIT: the third answer is returned UNVERIFIED. When commits land during all three
-        attempts it can mix moments: a member who had access at none of them (a stale ALLOW), or
-        one left out. Before this function one lookup read once, unverified, so commits during
-        that one read were enough."""
-        if self._self_read_proc is None and self.schema_info.compiled is None:
-            return answer(self)
-        for _ in range(2):
-            before = self._position()
+        Each attempt runs on a private copy of this index that keeps what it read: nodes,
+        stored parents and grants, and who reaches a node. The copy is dropped when
+        the attempt returns or raises, and no other thread, session or store can reach it."""
+        def attempt() -> LookupResult:
+            if self._self_read_proc is None and self.schema_info.compiled is None:
+                return answer(self)
             reader, proc = copy.copy(self), copy.copy(self._read_processor())
             reader.idx = proc.idx = copy.copy(self.idx)
             reader._self_read_proc, proc.widx = proc, reader
@@ -1741,24 +1854,27 @@ class WildcardIndex:
             kept = reader.idx._node_cache, proc._stored_cache, reader._reach = (
                 _Kept(), _Kept(), _Kept())
             try:
-                result = answer(reader)
+                return answer(reader)
             finally:    # the copies name each other, so they can outlive this call: empty them
                 for rows in kept:
                     rows.clear()
-            if self._position() == before:
-                return result
-        return answer(self)
+        return self._at_one_moment(attempt)
 
     def _position(self) -> tuple[Any, ...]:
         """Moves with every commit that changes who reaches what: the newest outbox row (each
         such change writes one, and so does a rebuild) and the generation (a rebuild starts a new
-        one)."""
+        one; either alone shows a rebuild). ``_also_moves`` adds ``Store``'s cursor, which moves
+        with every write applied, one that left no outbox row too."""
         store = self.idx.store_id
         newest = _select(func.max(col(DeltaOutbox.id))).where(
             col(DeltaOutbox.store_id) == store).scalar_subquery()
-        generation = _select(col(IndexGeneration.generation)).where(
-            col(IndexGeneration.store_id) == store).scalar_subquery()
-        return tuple(self.idx.session.execute(_select(newest, generation)).one())
+        generation = self._generation_query().scalar_subquery()
+        return tuple(self.idx.session.execute(
+            _select(newest, generation, *self._also_moves)).one())
+
+    def _generation_query(self) -> Any:
+        return _select(col(IndexGeneration.generation)).where(
+            col(IndexGeneration.store_id) == self.idx.store_id)
 
     def _self_reverse_extra(self, targets: list[tuple[str, str, str]], reaching: Iterable[Node],
                             markers) -> set[tuple[str, str, str]]:
@@ -1905,13 +2021,11 @@ class WildcardIndex:
     # ------------------------------------------------------------------ #
     # Lookups of ONE shape, as a bitmap
     # ------------------------------------------------------------------ #
-    # Provenance: I-plan 3.5 (docs/tk335-roaring-index-plan-2026-12-23.md). ``lookup`` and
-    # ``lookup_reverse`` above take several statements, and at READ COMMITTED each one sees
-    # its own moment: a grant to everyone and one person's block, committed together between
-    # two of them, could show that person as allowed. These read everything in ONE statement.
-    # Only a concrete userset subject (or a list of usersets) goes through the two above: its
-    # answer applies the self-relation, which evaluates plans. ``Store`` repeats those when a
-    # commit came in between; a direct caller has to see to that itself.
+    # Provenance: I-plan 3.5 (docs/tk335-roaring-index-plan-2026-12-23.md), TK-380, TK-387. At
+    # READ COMMITTED each statement sees its own moment: a grant to everyone and one person's
+    # block, committed together between two, could show that person as allowed. So a person's
+    # grants are read in ONE statement (a later one only names or numbers them), and a read of
+    # several (a userset's) is compared and made again (``_at_one_moment``).
 
     def lookup_bitmap(self, subject_predicate: str | EllipsisType, subject_type: str,
                       subject_name: str, *, object_type: str, relation: str,
@@ -1927,25 +2041,54 @@ class WildcardIndex:
         to the answer."""
         require_id_source('lookup_bitmap', ids)
         s_pred = _norm_pred(subject_predicate)
+        if self._reads_self_relation(s_pred, subject_type, subject_name) and not self._guarded.on:
+            return self._at_one_moment(lambda: self.lookup_bitmap(
+                s_pred, subject_type, subject_name, object_type=object_type, relation=relation,
+                ids=ids, ops=ops, watermark=watermark))
         if ids is None:
             numbered = self._forward_ordinals(s_pred, subject_type, subject_name, object_type,
                                               relation, ops, watermark)
             if numbered is not None:
                 return numbered
-        names, everything = self._forward_names(s_pred, subject_type, subject_name,
-                                                object_type, relation)
-        return self._as_bitmap(names, everything, set(), object_type, ids, ops, watermark)
+        def by_name() -> BitmapLookup:
+            names, everything = self._forward_names(s_pred, subject_type, subject_name,
+                                                    object_type, relation)
+            return self._as_bitmap(names, everything, set(), object_type, ids, ops, watermark)
+        return self._of_one_build(ids, by_name)
+
+    def _of_one_build(self, ids: IdSource | None,
+                      answer: Callable[[], BitmapLookup]) -> BitmapLookup:
+        """``answer()``, which reads names and then numbers them. In the library's integers the
+        numbering must be of the build the names were read from, or a name gone since would
+        have none: else it is made again, and in the end refused."""
+        if ids is not None:                 # the caller's own integers
+            return answer()
+        session = self.idx.session
+        for _ in range(NAMING_ATTEMPTS):
+            built = session.execute(self._generation_query()).scalar()
+            try:
+                found = answer()
+            except ValueError:              # a refused name had no number
+                if session.execute(self._generation_query()).scalar() == built:
+                    raise
+                continue
+            assert found.scope is not None
+            if found.scope.generation == built:
+                return found
+        raise self._stale_ids()
 
     def _forward_ordinals(self, s_pred: str, s_type: str, s_name: str, o_type: str,
                           relation: str, ops: Codec | None,
                           watermark: int | None) -> BitmapLookup | None:
         """``lookup_bitmap`` in the library's own integers: from node ids to ordinals, naming
-        only what has none. A node gone between the two reads means a commit landed, and all
-        is read again (the last time it is left out, which refuses). None for a userset subject
-        allowed on an object that has no node, which only the names path can list."""
+        only what has none. The numbering is of the build the ids are of; a node gone between
+        the two reads, or a new build, means all is read again, and in the end a refusal. None
+        for a userset subject allowed on an object that has no node, which only the names path
+        can list."""
         from .id_map import GRAPH_ID_MAP, numbers_of
         session, store = self.idx.session, self.idx.store_id
         for _ in range(NAMING_ATTEMPTS):
+            built = session.execute(self._generation_query()).scalar()
             if self._reads_self_relation(s_pred, s_type, s_name):
                 if (s_type, s_pred) in self.schema_info.leaf_families:
                     return None
@@ -1958,8 +2101,11 @@ class WildcardIndex:
                 ids, everything = self._forward_ids(s_pred, s_type, s_name, o_type, relation)
             generation, ordinals, nameless, gone = numbers_of(
                 session, store, ids, o_type, relation)
-            if not gone and (generation is not None or not ids):
+            if not ids or (not gone and generation is not None and generation == built):
                 break
+        else:       # without a map at all the next step refuses, and says what to do
+            if session.execute(self._generation_query()).scalar() is not None:
+                raise self._stale_ids()
         if generation is None:      # nothing to number: ask the map, which refuses without one
             scope = LibraryIds(session.connection(), GRAPH_ID_MAP, store_id=store,
                                entity_type=o_type).resolve_ids([]).scope
@@ -1981,9 +2127,16 @@ class WildcardIndex:
         """Which subjects of one type have the relation on the object, as one compressed set of
         integers: ``lookup_reverse`` for one ``(subject_type, subject_predicate)``."""
         require_id_source('lookup_reverse_bitmap', ids)
-        names, everyone, excluded = self._reverse_names(
-            relation, object_type, object_name, subject_type, _norm_pred(subject_predicate))
-        return self._as_bitmap(names, everyone, excluded, subject_type, ids, ops, watermark)
+        if (self._reflexive_reads and _norm_pred(subject_predicate) != '...'
+                and not self._guarded.on):              # several statements
+            return self._at_one_moment(lambda: self.lookup_reverse_bitmap(
+                relation, object_type, object_name, subject_type=subject_type,
+                subject_predicate=subject_predicate, ids=ids, ops=ops, watermark=watermark))
+        def by_name() -> BitmapLookup:
+            names, everyone, excluded = self._reverse_names(
+                relation, object_type, object_name, subject_type, _norm_pred(subject_predicate))
+            return self._as_bitmap(names, everyone, excluded, subject_type, ids, ops, watermark)
+        return self._of_one_build(ids, by_name)
 
     def _as_bitmap(self, names: set[str], covers_all: bool, excluded: set[str],
                    entity_type: str, ids: IdSource | None, ops: Codec | None,
@@ -2004,9 +2157,12 @@ class WildcardIndex:
         which = [and_(col(Node.name) == name, col(Node.wildcard) == '')] if name != '*' else []
         if star is not None:
             which.append(and_(col(Node.name) == '*', col(Node.wildcard) == star))
+        # The names in a list of their own: under the ``or`` alone SQLite reads every node of
+        # the type to find these two.
+        names = sorted({name, '*'} if star is not None else {name})
         return _select(col(Node.id)).where(
             col(Node.store_id) == self.idx.store_id, col(Node.type) == entity_type,
-            col(Node.predicate) == predicate, or_(*which))
+            col(Node.predicate) == predicate, col(Node.name).in_(names), or_(*which))
 
     def _reads_self_relation(self, s_pred: str, s_type: str, s_name: str) -> bool:
         """Whether a lookup for this subject applies the userset self-relation (TK144)."""
@@ -2026,8 +2182,7 @@ class WildcardIndex:
             names, gone = pairreads.names_of(self.idx.session, self.idx.store_id,
                                              BitMap(res.node_ids), o_type, relation)
             if gone:                            # left out, an answer of another moment
-                from zanzibar.setengine.engine import StaleLookupIds
-                raise StaleLookupIds('node_ids', [], 'a write removed their nodes meanwhile')
+                raise self._stale_ids()
             return (names | {n for _t, n, _p in res.implicit_keys},
                     (o_type, relation, 'all') in res.markers)
 
@@ -2114,16 +2269,20 @@ class WildcardIndex:
                       relation: str, star: str | None, derived: bool) -> tuple[set[str], bool]:
         """``_forward_names`` of pairs stored as sets: one statement says which ids are
         granted, and they are named after it. An id never gets a second name; one whose node
-        is gone by then means a commit landed, and all is read again (the last time it is left
-        out, which refuses)."""
+        is gone by then means a commit landed, and all is read again, and in the end refused."""
         session, store = self.idx.session, self.idx.store_id
         for _ in range(NAMING_ATTEMPTS):
             ids, everything = self._set_ids(s_pred, s_type, s_name, o_type, relation, star,
                                             derived)
             names, gone = pairreads.names_of(session, store, ids, o_type, relation)
             if not gone:
-                break
-        return names, everything
+                return names, everything
+        raise self._stale_ids()
+
+    @staticmethod
+    def _stale_ids() -> Exception:
+        from zanzibar.setengine.engine import StaleLookupIds
+        return StaleLookupIds('node_ids', [], 'a write removed their nodes meanwhile')
 
     def _granted_by_residues(self, s_type: str, s_pred: str,
                              residues: Iterable[Sequence[Any]]) -> set:
@@ -2229,6 +2388,9 @@ class WildcardIndex:
             names, gone = pairreads.names_of(session, store, ids, s_type, s_pred)
             if not gone and recorded.keys() >= {*refused_ids, *granted_ids}:
                 break
+        else:
+            if gone:    # (a recorded id with no node is ``_reverse_answer``'s to report)
+                raise self._stale_ids()
         return self._reverse_answer(relation, o_type, o_name, s_type, s_pred, names, everyone,
                                     refused_ids, granted_ids, recorded)
 
