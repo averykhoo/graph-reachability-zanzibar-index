@@ -38,3 +38,4 @@ Owner, 2026-12-23 (verbatim): "okay sure", to making this the current task and p
 - 2026-12-26a (claude-code/cloud): 3959de6: TK-344: independent check recorded, note to be corrected
 - 2026-12-26a (claude-code/cloud): 02489e0: TK-344: re-read the map row for rebuild_index, regenerate its pin
 - 2026-12-26a (claude-code/cloud): Held by TK-357: a cascade that failed part way, run again and committed, leaves a stale ALLOW through the lower-layer API. In every published 0.1.x, so its fix goes into 0.1.4.
+- 2026-12-26a (claude-code/cloud): 2026-12-28: 0.1.4 should carry TK-391 (merged) and TK-390 (in its last fix round): both can ALLOW a banned user in released 0.1.3 (TK-391: a caller that holds index rows, silent on SQLite; TK-390: a rolled-back write followed by expand or a tokened check on a sync=False store). RUN on the PyPI wheel. The tag stays the owner's.

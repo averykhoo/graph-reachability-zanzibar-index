@@ -66,6 +66,27 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   opened by hand) is no longer reported by any write. The cycle check ignores it, and
   `remove_tuple` removes it.
 
+### Fixed
+
+- A session that still held rows read earlier in the same transaction could be given their old
+  values after another writer had committed. With `paranoia='full'` or `'fixpoint'` the next
+  write was then refused with a false `InvariantViolation` (I13 or I6), which two concurrent
+  `Store` writers on one PostgreSQL store could hit without doing anything special. Code that
+  read index rows (`Node`, `Residue`) on the store's session itself could also get an old `check`
+  answer. Nothing wrong was stored by these. Present in 0.1.3, where it is worse for code that
+  holds `Node` rows on a writing session: a write could then store a wrong edge count on a node.
+  Removing a tuple can afterwards be refused with `IntegrityError`, so the grant stays
+  (PostgreSQL), or silently drop the node with its other tuples' effect (SQLite): a user blocked
+  by another tuple is then ALLOWED. 0.1.3 users should not query or keep
+  `zanzibar.graphindex.models` rows on a session that writes, or should call
+  `session.rollback()` before each write. `rebuild_index` repairs a damaged index.
+- On SQLite, which can give a removed tuple's id to a later one, code that held `RelationTuple`
+  rows on a session could get a removed grant back: in the set engine of a `Store` opened on that
+  session, or stored in the index by `rebuild_index(..., bulk=False)` on it (or by
+  `SetEngine.rebuild`). Present in 0.1.3. 0.1.3 users should call `session.rollback()` before
+  opening or rebuilding on a session that has read `RelationTuple` rows. PostgreSQL does not
+  reuse ids.
+
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"

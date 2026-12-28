@@ -1008,6 +1008,8 @@ class SetEngine:
         rows = self.session.exec(
             select(RelationTuple).where(RelationTuple.store_id == self.store_id)
             .order_by(col(RelationTuple.id))
+            # As stored now: SQLite can give a removed tuple's id to a later one (TK-391).
+            .execution_options(populate_existing=True)
         ).all()
         try:
             self._changing = True

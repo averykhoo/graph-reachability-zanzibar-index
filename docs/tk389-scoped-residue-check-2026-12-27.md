@@ -31,7 +31,8 @@
   runs after a bulk load: a rebuild that lost a crossing middle's bridge was refused with a `Store` on the
   session and committed without one. Fixed (`build.py::_check_built`). Two of the misreads of finding 5 now
   are refused: a stale star bit (M28b; every declared shape is looked up for a written object) and a stored
-  row taken for new (M28c; `Overlay._note_residues` compares its two reads). The table below is from before.
+  row taken for new (M28c; `Overlay._note_residues` compares its two reads). The table below is the run on the
+  final code.
 
 Labels: **RUN** (executed), **READ** (code read), **REASONED**.
 
@@ -102,10 +103,11 @@ On SQLite, the modules that name the tier, the residues or paranoia, and those o
 were touched: all pass. On PostgreSQL: `test_tk389`, `tk382`, `tk371`, `tk170`, `tk339`, `tk370`. Sabotage runs are in
 the test docstrings. The counts block of `formal/FINAL_REVIEW.md` was not regenerated here.
 
-## What the whole check refuses and the scoped one passes (RUN 2026-12-28, final code)
+## What the whole check refuses and the scoped one passes (RUN 2026-12-28, final code, after the second check)
 
 The independent check's injector (`scratchpad` scripts `vtier/`, not kept in the tree): 49 writer faults, both
-forms where they apply, 8 random worlds each, both checks at the same commit, 4,994 firings. Every commit that the
+forms where they apply, 8 random worlds each, both checks at the same commit, 4,977 firings. Run again in full on
+the merged tree with the fixes of the second check: 49 faults, 75 fault and form runs, no crash or other error. Every commit that the
 whole check refused and the scoped one passed is in this table; the other faults were refused by both, by the
 scoped one too, or by neither. "Commits" are counts of commits.
 
@@ -113,17 +115,36 @@ scoped one too, or by neither. "Commits" are counts of commits.
 | --- | --- | --- | --- | --- | --- |
 | M13 refs drop a neighbours row | rows | 6 | 19 | 0 | 4: another object's ref row |
 | M14b deletes a neighbours residue | rows | 6 | 14 | 0 | 4: another object's residue row |
-| M14b deletes a neighbours residue | sets | 5 | 23 | 0 | 4: another object's residue row |
+| M14b deletes a neighbours residue | sets | 7 | 21 | 0 | 4: another object's residue row |
 | M16 update writes to a neighbour | rows | 18 | 2 | 0 | 4: another object's residue row |
 | M24 deletes too many keys | sets | 10 | 7 | 0 | 4: set rows under other keys |
 | M28 stored neg misread | sets | 1 | 2 | 1 | 5: stored residue misread |
-| M28b stored star misread | sets | 0 | 8 | 0 | 5: stored residue misread |
-| M28c stored residue not found | sets | 1 | 21 | 5 | 5: stored residue misread |
 | M29 family wrong | sets | 31 | 2 | 5 | wrong family for the writer's own keys: what it should have cleared is not named |
 | M37 implicit on the row of another node | rows | 17 | 23 | 0 | 4: other node rows set implicit |
 | M37 implicit on the row of another node | sets | 17 | 23 | 0 | 4: other node rows set implicit |
 | M38 node row deleted unseen | rows | 1 | 6 | 0 | 4: a node row deleted past the writer |
 | M38 node row deleted unseen | sets | 1 | 6 | 0 | 4: a node row deleted past the writer |
 
-The same injector on healthy worlds is silent. A separate run of 120 random worlds with savepoints (released and
-taken back), two stores and batched catch-up, both checks at 39,826 commits: no refusal.
+Two faults left the table with those fixes. M28b (a stored star misread): all 8 commits the whole check refused are
+now refused by both. M28c (a stored residue not found): 41 commits are refused while the write is being sent, before
+either check runs, and no commit is refused by the whole check alone (it was 21).
+
+A misread lost `neg` id is seen by `fixpoint` only, not by `full`. RUN on the final code (`Overlay.read_records`
+losing one `neg` id, set form, 6 worlds of 60 writes, 1,728 oracle queries), literal output:
+
+```
+residue sets {'q': 1728, 'fired': 16, 'WRONG DENY': 1}
+full sets {'q': 1728, 'fired': 16, 'WRONG DENY': 1}
+fixpoint sets {'q': 1728, 'fired': 21, 'refused': 8}
+residue sets {'q': 1728}                                   # control: the fault switched off
+```
+
+Healthy worlds on the final code, both checks at each commit, with savepoints (released and taken back), two stores
+and batched catch-up: 100 worlds on SQLite (33,247 checks) and 10 on PostgreSQL (3,228), no refusal.
+
+Cost of looking up every declared star shape (RUN 2026-12-28, the full Jira sample in the set form, 2 declared star
+shapes, `measure.py` with the line on and off, two runs each on a loaded machine): a new issue's project link and its
+removal ask for 8 more star rows in 1 more statement (14 to 15, 16 to 17); the other writes of a new issue and a
+group on a project keep the same statement count (that one already asked for 12 rows). The times of the two versions
+overlap (project link 10 to 19 ms without, 8 to 17 ms with; group on project 56 to 100 ms without, 57 to 166 ms
+with).

@@ -233,7 +233,9 @@ def _load(session: Session, store_id: str, *,
           every_pair: bool = True) -> tuple[list[Node], list[pairstore.StoredPair]]:
     """The nodes and pairs of the store. ``every_pair=False``: of a set store only the direct
     pairs are kept (its audit checks the others as they pass, ``pairaudit.py``)."""
-    nodes = list(session.exec(select(Node).where(Node.store_id == store_id)).all())
+    # As stored now: a row the session already holds would keep its old values (TK-391).
+    nodes = list(session.exec(select(Node).where(Node.store_id == store_id)
+                              .execution_options(populate_existing=True)).all())
     return nodes, [p for p in pairstore.iter_pairs(session, store_id)
                    if every_pair or p.derived is not None or p.direct_edge_count]
 
@@ -571,8 +573,8 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
             _fail(f'I5: derived flag on a non-derived-direct edge row: {e}')
 
     # I6 / I7: residue placement + version monotonicity.
-    rows = session.exec(
-        select(Residue).where(Residue.store_id == store_id)).all()
+    rows = session.exec(select(Residue).where(Residue.store_id == store_id)
+                        .execution_options(populate_existing=True)).all()
     derived_edge_subjects: dict[int, set[int]] = {}
     for e in edges:
         flagged = e.derived
