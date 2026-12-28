@@ -29,3 +29,5 @@ Where the time goes (profile by the TK-370 checker, Jira f=0.05, 49,918 pairs, 1
 - docs/tk370-pair-writes-2026-12-26.md
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): RUN 2026-12-28, first full-size graph cell on Confluence (600,800 pages, set form, SQLite, 0d6e78d, machine shared): one person into g56 (16 members) 798 s, out again 910 s; one new page 0.2 s in, 0.18 s out (200 each). Ten times Jira. Being measured and designed now: docs/tk383-group-joins-2026-12-28.md.

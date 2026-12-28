@@ -5,7 +5,7 @@ title: 'Full-scale test: all three engines working and benchmarked on full Jira 
 brief: 'Per action: time and peak memory of check, lookup, reverse lookup, add, remove; run on an idle machine'
 pri: NOW
 state: open
-deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325, TK-359, TK-360, TK-361, TK-362, TK-363, TK-364, TK-365, TK-366, TK-367, TK-368, TK-369, TK-370, TK-371, TK-372, TK-373, TK-374, TK-375, TK-376, TK-381, TK-382, TK-384, TK-386, TK-388, TK-389]
+deps: [TK-332, TK-349, TK-350, TK-356, TK-358, TK-357, TK-325, TK-359, TK-360, TK-361, TK-362, TK-363, TK-364, TK-365, TK-366, TK-367, TK-368, TK-369, TK-370, TK-371, TK-372, TK-373, TK-374, TK-375, TK-376, TK-381, TK-382, TK-384, TK-386, TK-388, TK-389, TK-383]
 source: session 2026-12-13a
 created: 2026-12-13
 moved: 2026-12-26a
