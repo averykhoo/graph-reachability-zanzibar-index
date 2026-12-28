@@ -161,8 +161,16 @@ def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
 def drain_deltas(session: Session, store_id: str, after_id: int = 0) -> list[PermissionDelta]:
     """Thin back-compat helper: a cursor range rendered as the legacy delta list.
     Raises ``SnapshotRequired`` as ``outbox_rows`` does."""
-    return [
-        PermissionDelta(store_id=r.store_id, subject_id=r.subject_node_id,
-                        object_id=r.object_node_id, action=r.action)
-        for r in outbox_rows(session, store_id, after_id)
-    ]
+    # Columns, not the objects ``outbox_rows`` returns: nothing is left in the session (TK-400).
+    rows: list[Any] = list(session.exec(
+        select(col(DeltaOutbox.id), col(DeltaOutbox.subject_node_id),
+               col(DeltaOutbox.object_node_id), col(DeltaOutbox.action))
+        .where(DeltaOutbox.store_id == store_id)
+        .where(col(DeltaOutbox.id) > after_id)
+        .order_by(col(DeltaOutbox.id))
+    ).all())
+    for r in reversed(rows):
+        if r.action == OUTBOX_SNAPSHOT:
+            raise SnapshotRequired(store_id, after_id, cast(int, r.id))
+    return [PermissionDelta(store_id=store_id, subject_id=r.subject_node_id,
+                            object_id=r.object_node_id, action=r.action) for r in rows]

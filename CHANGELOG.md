@@ -27,6 +27,14 @@ The next version, and a breaking one.
   inherited down a tree, and takes far less memory: the graph index works through one depth of the
   tree at a time and reads its own changes back a piece at a time.
 
+### Fixed
+
+- A check on a large store no longer gets slower with the number of stored tuples. Opening a store
+  loaded every tuple as an ORM object and left the session's identity map large for good, so every
+  later commit or rollback was slower (about 9 ms of each at 3.7 million tuples). Opening now takes
+  about half the time and memory, too. Lookups, `catch_up` and the outbox drain leave nothing
+  behind either. `zanzibar.store.log_rows` returns plain rows, not `TupleLog` objects.
+
 ### Upgrading
 
 1. Stop the writers, then upgrade every process. An old and a new process must not serve the same

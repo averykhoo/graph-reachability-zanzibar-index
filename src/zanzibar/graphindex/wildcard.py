@@ -1392,7 +1392,7 @@ class WildcardIndex:
         """A copy of ``res`` keeping the entries whose ``(type, predicate)`` satisfies
         ``matches(type, predicate)``: ``filter_result``'s body, also used by
         ``Store.lookup_reverse`` to drop the subjects ``check`` refuses (TK-304)."""
-        nodes = self.idx._load_nodes(res.node_ids | res.excluded_node_ids)
+        nodes = self.idx._node_facts(res.node_ids | res.excluded_node_ids)
         for field_name, ids in (('node_ids', res.node_ids),
                                 ('excluded_node_ids', res.excluded_node_ids)):
             missing = sorted(i for i in ids if i not in nodes)
@@ -1796,7 +1796,7 @@ class WildcardIndex:
                 self._collect_reverse(self._w_node(o_type, relation, 'all', create=False), result)
         if self._reflexive_reads:
             self._add_keys(result, self._self_reverse_extra(
-                [(relation, o_type, o_name)], self.idx._load_nodes(result.node_ids).values(),
+                [(relation, o_type, o_name)], self.idx._node_facts(result.node_ids).values(),
                 result.markers))
         return result
 
@@ -1889,7 +1889,7 @@ class WildcardIndex:
         return _select(col(IndexGeneration.generation)).where(
             col(IndexGeneration.store_id) == self.idx.store_id)
 
-    def _self_reverse_extra(self, targets: list[tuple[str, str, str]], reaching: Iterable[Node],
+    def _self_reverse_extra(self, targets: list[tuple[str, str, str]], reaching: Iterable[Any],
                             markers) -> set[tuple[str, str, str]]:
         """The userset members OpenFGA's self-relation adds to UNTAINTED ``targets``,
         ``(relation, type, name)`` (a leaf family included, for internal use), given
@@ -2428,7 +2428,7 @@ class WildcardIndex:
         return names, everyone, (named(refused_ids) - names if everyone else set())
 
     def _names_of(self, node_ids) -> set[str]:
-        nodes = self.idx._load_nodes(node_ids)
+        nodes = self.idx._node_facts(node_ids)
         gone = sorted(i for i in node_ids if i not in nodes)
         if gone:                                # dropped, an excluded name would be shown
             from zanzibar.setengine.engine import StaleLookupIds
@@ -2512,15 +2512,14 @@ class WildcardIndex:
     def _classify_ids(self, node_ids, result: LookupResult) -> None:
         """Classify a whole reachable/reverse id set concrete-vs-wildcard (perf N6).
 
-        Batch-load the entire id set in one chunked ``IN`` (``idx._load_nodes``,
+        Batch-load the entire id set in one chunked ``IN`` (``idx._node_facts``,
         SQLite-bind-safe) instead of a per-id ``_node_by_id`` round trip -- K+1
         point SELECTs for K results collapse to ``ceil(K/900)`` batched SELECTs.
-        The classification is byte-identical to the old per-id path: the identity
-        map makes a batched row the same instance ``_node_by_id`` would return, and
+        The classification is byte-identical to the old per-id path, and
         a map miss (defensive parity, P7's pattern) falls back to ``_node_by_id``."""
         if self.idx.sets_form and opened(self.idx.session, self.idx.store_id) is None:
             node_ids = self._classify_families(node_ids, result)
-        node_map = self.idx._load_nodes(node_ids)
+        node_map = self.idx._node_facts(node_ids)
         leaf_families = self.schema_info.leaf_families
         for nid in node_ids:
             n = node_map.get(nid)

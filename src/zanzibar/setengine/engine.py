@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections import defaultdict
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field
 import functools
 import inspect
@@ -1011,11 +1011,16 @@ class SetEngine:
             # TK-341: with autoflush off, this engine's own pending adds would be missing
             # from the replay, then committed.
             self.session.flush()
-        rows = self.session.exec(
-            select(RelationTuple).where(RelationTuple.store_id == self.store_id)
+        # Columns, not ``RelationTuple`` objects: the session's identity map would keep room
+        # for every one of them, and each later commit walks it (TK-400). Columns are also
+        # read as stored now, though SQLite gives a removed tuple's id to a later one (TK-391).
+        rows: Sequence[Any] = self.session.exec(
+            select(col(RelationTuple.subject_predicate),  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
+                   col(RelationTuple.subject_type), col(RelationTuple.subject_name),
+                   col(RelationTuple.relation), col(RelationTuple.object_type),
+                   col(RelationTuple.object_name))
+            .where(RelationTuple.store_id == self.store_id)
             .order_by(col(RelationTuple.id))
-            # As stored now: SQLite can give a removed tuple's id to a later one (TK-391).
-            .execution_options(populate_existing=True)
         ).all()
         try:
             self._changing = True

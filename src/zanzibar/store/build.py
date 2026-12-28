@@ -21,7 +21,8 @@ the recovery for an async index stalled behind a log row it can never apply.
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from collections.abc import Sequence
+from typing import Any, NamedTuple
 
 from sqlalchemy import delete
 from sqlmodel import Session, SQLModel, col, select
@@ -418,11 +419,14 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         # routed triple at a time (leaf writes only), then derive the boolean state
         # in one offline pass (P6 backfill precedent). This IS the identity gate's
         # reference side (tests/test_bulk_build.py), so it stays maintained.
-        rows = session.exec(
-            select(RelationTuple).where(RelationTuple.store_id == source_store_id)
-            .order_by(RelationTuple.id)  # type: ignore[arg-type]
-            # As stored now: SQLite can give a removed tuple's id to a later one (TK-391).
-            .execution_options(populate_existing=True)
+        # Columns, not objects (TK-400), which are also as stored now (TK-391).
+        rows: Sequence[Any] = session.exec(
+            select(col(RelationTuple.subject_predicate),  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
+                   col(RelationTuple.subject_type), col(RelationTuple.subject_name),
+                   col(RelationTuple.relation), col(RelationTuple.object_type),
+                   col(RelationTuple.object_name))
+            .where(RelationTuple.store_id == source_store_id)
+            .order_by(col(RelationTuple.id))
         ).all()
         # The fan-out cap is suspended for the whole replay (TK112, 2026-10-03b):
         # these rows are committed truth, and the bulk path above was never capped,

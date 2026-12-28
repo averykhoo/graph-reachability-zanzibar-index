@@ -1060,6 +1060,25 @@ class ReachabilityIndex:
                 out[persisted_id(n)] = n
         return out
 
+    def _node_facts(self, ids: Iterable[int]) -> dict[int, Any]:
+        """``_load_nodes`` for a reader that wants only ``id``, ``predicate``, ``type``,
+        ``name`` and ``wildcard``. Outside a write these are plain rows, not ``Node`` objects:
+        a large answer would leave the session's identity map large for good (TK-400)."""
+        m = opened(self.session, self.store_id)
+        if m is not None:
+            return m.load_nodes(ids)
+        want = list(dict.fromkeys(ids))
+        out: dict[int, Any] = {}
+        columns = (col(Node.id), col(Node.predicate), col(Node.type), col(Node.name),
+                   col(Node.wildcard))
+        for start in range(0, len(want), IDS_PER_STATEMENT):
+            part: Sequence[Any] = self.session.exec(
+                select(*columns)  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
+                .where(Node.store_id == self.store_id)
+                .where(col(Node.id).in_(want[start:start + IDS_PER_STATEMENT]))).all()
+            out.update((row.id, row) for row in part)
+        return out
+
     def _lock_store(self) -> None:
         """Serialize concurrent writers to this store for the rest of the transaction.
 
@@ -1492,7 +1511,28 @@ class ReachabilityIndex:
         non-empty wildcard) does not apply here."""
         # Provenance (moved out of the docstring, TK123 item 14): perf R6-6.
         # Provenance (moved out of the docstring, TK123 item 14): N15.
+        if self._node_cache is None and opened(self.session, self.store_id) is None:
+            return self._stored_node_ids(keys)
         return {key: persisted_id(node) for key, node in self._resolve_nodes(keys).items()}
+
+    def _stored_node_ids(self, keys: list[tuple[str, str, str, str]]
+                         ) -> dict[tuple[str, str, str, str], int]:
+        """``resolve_node_ids`` where nothing holds the nodes: the ids alone, no ``Node``
+        objects, since an answer can name as many nodes as the store has (TK-400)."""
+        want = list(dict.fromkeys(keys))
+        out: dict[tuple[str, str, str, str], int] = {}
+        columns = (col(Node.id), col(Node.predicate), col(Node.type), col(Node.name),
+                   col(Node.wildcard))
+        identity = tuple_(*columns[1:])
+        size = IDS_PER_STATEMENT // 4                   # four parameters a key
+        for start in range(0, len(want), size):
+            part: Sequence[Any] = self.session.exec(
+                select(*columns)  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
+                .where(Node.store_id == self.store_id)
+                .where(identity.in_(want[start:start + size]))).all()
+            out.update(((row.predicate, row.type, row.name, row.wildcard), row.id)
+                       for row in part)
+        return out
 
     # Built once, so a ``check`` does not construct it again (TK-331).
     _RESOLVE_NODES = (select(Node)
@@ -1850,6 +1890,6 @@ class ReachabilityIndex:
 
     def _usersets_from_sets(self, want: list[int]) -> dict[int, dict[int, Any]]:
         found = _set_reads().userset_candidates(self.session, self.store_id, want)
-        nodes = self._load_nodes(sorted({i for ids in found.values() for i in ids}))
+        nodes = self._node_facts(sorted({i for ids in found.values() for i in ids}))
         return {o: {i: nodes[i] for i in found.get(o, ())
                     if i in nodes and nodes[i].predicate != '...'} for o in want}
