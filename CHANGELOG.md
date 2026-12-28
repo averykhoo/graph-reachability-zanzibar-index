@@ -6,6 +6,79 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased: the next, breaking version]
+
+Not part of 0.1.4. The entries under `[Unreleased]` below are 0.1.4's.
+
+### Changed (breaking)
+
+- **The graph index keeps its data in new tables, and an index must be built again.** Each name is
+  the old one plus `_v2`: `zanzibar_store_v2`, `zanzibar_node_v2`, `zanzibar_edge_v2`,
+  `zanzibar_residue_v2`, `zanzibar_residue_ref_v2`, `zanzibar_index_entity_v2`,
+  `zanzibar_index_generation_v2`, `zanzibar_delta_outbox_v2` and `zanzibar_index_cursor_v2`, with
+  their constraints and indexes. The tables that hold your data (`zanzibar_relation_tuple`,
+  `zanzibar_tuple_log`, `zanzibar_schema_record`) and the bitmap store's keep their names. The
+  library never writes, alters or drops a table of 0.1.x, so you can go back.
+- **Opening a store that only 0.1.x built raises `IndexNotBuilt`** (new), before anything is
+  written. It would otherwise answer from an empty index.
+- `TablesOutdated` is no longer raised. The name stays importable.
+
+### Upgrading from 0.1.x
+
+1. Stop every process that writes to or reads from the database, `catch_up()` workers included.
+2. Upgrade, and run `SQLModel.metadata.create_all(engine)` once. It adds the new tables.
+3. Build the index of each store: `zanzibar.store.build_index(session, store_id)` (or
+   `Store.adopt`). It reads the stored tuples. An index you wrote with `WildcardIndex` or
+   `ReachabilityIndex` without stored tuples has nothing to be built from: write it again.
+4. Start the new version. Do not let an old and a new process serve the same database.
+
+Whoever follows the delta outbox must throw away its copy and take a new one: the new outbox starts
+at id 1, so an old position would skip what it holds. Node ids are numbered again in the new tables:
+a `node_ids` value you stored now names another node, or none.
+
+**Alembic autogenerate will offer `drop_table` for every table of 0.1.x**, because they are no
+longer in `SQLModel.metadata`. Remove those lines from the migration until you no longer want to go
+back.
+
+### Going back
+
+**0.1.4 is the version to go back to.** Stop the new processes, install 0.1.4 and run
+`Store.catch_up()` for each store: its index has not followed the writes made since the upgrade.
+Until then a `sync=True` 0.1.4 store answers `check` from the stored tuples and refuses lookups, but
+a `sync=False` store reads its old index as it is, so a revoked grant can still be allowed.
+
+**Going back to 0.1.3 or older: rebuild the index of each store with the old library
+(`rebuild_index`) BEFORE any old process serves a read. Those versions cannot tell that their index
+is behind, and answer from it: a revoked grant stays allowed.**
+
+For either: a store first built after the upgrade has no old index, so run `build_index` for it with
+the old library. Rebuild a bitmap view if you use one, throw away outbox copies, and treat stored
+node ids as in the upgrade.
+
+To compare old and new, work on a copy of the database, or stop the writers; `catch_up()` with both,
+then ask the same questions.
+
+### Removing the tables, once satisfied
+
+Run by hand; the library never does. After the upgrade, when you will not go back (build every
+store's index first):
+
+```sql
+-- the tables of 0.1.x
+DROP TABLE IF EXISTS zanzibar_residue_ref;
+DROP TABLE IF EXISTS zanzibar_residue;
+DROP TABLE IF EXISTS zanzibar_edge;
+DROP TABLE IF EXISTS zanzibar_node;
+DROP TABLE IF EXISTS zanzibar_index_entity;
+DROP TABLE IF EXISTS zanzibar_index_generation;
+DROP TABLE IF EXISTS zanzibar_delta_outbox;
+DROP TABLE IF EXISTS zanzibar_index_cursor;
+DROP TABLE IF EXISTS zanzibar_store;
+```
+
+After going back for good, the new ones: the same nine statements with `_v2` on each name, in the
+same order.
+
 ## [Unreleased]
 
 ### Fixed

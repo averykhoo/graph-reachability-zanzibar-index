@@ -66,7 +66,7 @@ from .apply import advance_index, ensure_cursor
 from .build import BuildReport, IndexExists, _build_index
 from .models import IndexCursor, TupleLog
 from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
-                        open_graph_index, save_schema)
+                        open_graph_index, _refuse_unbuilt_index, save_schema)
 # StaleRead lives with the evaluator that raises it first (TupleSource.check);
 # re-exported here for backward compatibility.
 from .source import (StaleRead, TupleSource, _require_clean_session, assert_read_isolation,
@@ -310,6 +310,7 @@ def _reject_unlogged_adoption(session: Session, store_id: str) -> None:
         .where(IndexCursor.index_store_id == store_id).limit(1)).first()
     if has_cursor is not None:
         return
+    _refuse_unbuilt_index(session, store_id)     # first: its way out is the better one
     n_tuples, n_add, n_remove = _adoption_counts(session, store_id)
     if n_tuples == 0:
         return

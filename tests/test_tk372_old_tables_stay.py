@@ -23,7 +23,6 @@ import re
 import sqlite3
 from pathlib import Path
 
-import pytest
 from sqlalchemy import text
 from sqlmodel import Session, SQLModel
 
@@ -201,8 +200,10 @@ def test_no_model_takes_a_name_of_the_old_index():
 
 #: ``(file, name)`` -> why this file may name that table of 0.1.x in a string.
 MAY_NAME = {
+    ('src/zanzibar/store/schema_io.py', 'zanzibar_index_cursor'):
+        '_refuse_unbuilt_index reads it: an index 0.1.x made (TK-372 S6)',
     ('src/zanzibar/store/schema_io.py', 'zanzibar_node'):
-        'TablesOutdated, which 0.1.x raised for that table',
+        '_refuse_unbuilt_index reads it, and TablesOutdated, which 0.1.x raised for it',
 }
 
 

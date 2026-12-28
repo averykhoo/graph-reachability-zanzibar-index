@@ -16,8 +16,14 @@
 - **A rename narrows a test filter** that matched by prefix: `'zanzibar_residue' in sql` also matched the residue set tables.
   Those four filters keep the prefix.
 - S1's own test: `tests/test_tk372_old_tables_stay.py`, dumps in `tests/data/tk372_old_index/`.
-- **Base red, not from this step:** `tests/test_tk365_pairstore.py::test_the_moved_tests_read_the_pairs_through_the_reader`
-  failed at 99d3604 (two modules missing from `_MOVED`).
+- **Base red at 99d3604** (the TK-365 census, the TK-123 message test, the anchor pin) is fixed by the merge of 8437a3e.
+- **S6 built** (`schema_io.py::_refuse_unbuilt_index`, new public `IndexNotBuilt`; `tests/test_tk372_old_index_refused.py`).
+  Differences from section 5 and 2.1: it is asked only where this version has no cursor (first `Store` open) or no store
+  row (`open_graph_index`), so a built store opens with no extra statement; `ensure_cursor` itself does not ask (it is
+  internal and `build_index` calls it first); on an old database `rebuild_index` now says to use `build_index`, and no
+  longer works, since the refused open leaves no cursor. A raw `ReachabilityIndex` on an old database is not judged.
+- **Still open for the breaking version:** S7 (a new `BitmapStore` still writes beside an old graph index: RUN case D),
+  S8 (the new outbox starts at id 1), S11.
 
 # Cut-over of the graph index to the set form
 

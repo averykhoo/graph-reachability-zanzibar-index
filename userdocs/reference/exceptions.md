@@ -56,7 +56,8 @@ Exception
 │   ├── UnloggedWriteRefused         [RuntimeError]
 │   ├── UnloggedTuplesPresent        [RuntimeError]
 │   ├── TablesNotCreated             [RuntimeError]
-│   └── TablesOutdated               [RuntimeError]
+│   ├── TablesOutdated               [RuntimeError]
+│   └── IndexNotBuilt                [RuntimeError]
 └── AssertionError
     └── InvariantViolation           (not a ZanzibarError)
         └── UndeclaredRead
@@ -128,6 +129,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
 | {py:exc}`~zanzibar.TablesNotCreated` | a {py:class}`~zanzibar.Store` opens on a database without the `zanzibar_*` tables. Run `SQLModel.metadata.create_all(engine)` after importing the library. See [Database tables](tables.md). |
 | {py:exc}`~zanzibar.TablesOutdated` | never by this version. 0.1.x raised it for a SQLite file of a 0.0.x release. See [Database tables](tables.md). |
+| {py:exc}`~zanzibar.IndexNotBuilt` | a {py:class}`~zanzibar.Store` opens a store whose index 0.1.x built and this version has not. Run {py:func}`zanzibar.store.build_index`. |
 | {py:exc}`~zanzibar.InvariantViolation` | a runtime check finds the stored index corrupt. When the check before the commit fails, the commit does not happen. At the `full` and `fixpoint` levels a second check runs after the commit; when that one fails the write is already stored, the message says so, and the store stays usable. See [Configuration](configuration.md). |
 | {py:exc}`~zanzibar.UndeclaredRead` | a write on a schema with `and` / `but not` was about to use a stored row it had not read. A bug in this library, not in your data. |
 | {py:exc}`~zanzibar.UnprovenExtensionWarning` | (a warning) a schema uses a wildcard extension beyond OpenFGA, or is outside the scope of the formal equivalence proofs. |
@@ -654,6 +656,20 @@ print(missing_id)  # -> 'no-such-store'
       :type: str
 
       ``'zanzibar_node'``.
+
+.. py:exception:: zanzibar.IndexNotBuilt
+
+   Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
+
+   zanzibar-index 0.1.x built a graph index for this store id in its own tables, and this
+   version's tables hold none. Stop the writers of the store and run
+   :py:func:`zanzibar.store.build_index`; the old tables are left as they are.
+   Nothing is written by the refused open.
+
+   .. py:attribute:: store_id
+      :type: str
+
+      The store id.
 
 .. py:exception:: zanzibar.UnsafeIsolationLevel
 

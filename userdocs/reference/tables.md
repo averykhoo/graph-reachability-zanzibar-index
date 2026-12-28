@@ -40,7 +40,8 @@ print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")
 The graph index's tables end in `_v2` since the next, breaking version. 0.1.x used the same names
 without the suffix (`zanzibar_node`, `zanzibar_edge` and so on), and a database that has them keeps
 them: the library never writes, alters or drops them, so you can go back to 0.1.4. See the
-[changelog](changelog.md) for the upgrade steps.
+[changelog](changelog.md) for the upgrade steps. Opening a store that only 0.1.x built raises
+{py:exc}`zanzibar.IndexNotBuilt`.
 
 The four `zanzibar_reach_*` tables and `zanzibar_residue_by_subject` and `zanzibar_residue_star`
 will hold the graph index's data in a compressed form, and no public call makes an index that uses

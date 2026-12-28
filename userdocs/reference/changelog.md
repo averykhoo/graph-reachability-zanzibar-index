@@ -5,6 +5,24 @@ reworded message and every fixed edge case, is the project's
 [CHANGELOG.md](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md).
 Read it before you upgrade: any 0.x release may change the API, including a patch release.
 
+## Next version (not released)
+
+**Breaking: the graph index keeps its data in new tables (their names end in `_v2`), so each index
+must be built again.** The tables of 0.1.x are left as they are.
+
+1. Stop every process that uses the database.
+2. Upgrade, run `SQLModel.metadata.create_all(engine)`, then
+   {py:func}`zanzibar.store.build_index` for each store. Opening a store that is not built raises
+   {py:exc}`zanzibar.IndexNotBuilt`.
+3. Start the new version. Do not let old and new processes serve the same database.
+
+To go back, use **0.1.4** and run `catch_up()` for each store. **Going back to 0.1.3 or older,
+rebuild each index with the old library before any old process serves**, or a revoked grant stays
+allowed. Throw away copies made from the delta outbox. Alembic autogenerate will offer to drop the
+old tables: do not let it while you may go back. The
+[CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
+has the full steps and the SQL that removes tables by hand.
+
 ## 0.1.4 (2026-12-23)
 
 **Security: this release fixes three bugs that could answer ALLOW to a user who is blocked.**

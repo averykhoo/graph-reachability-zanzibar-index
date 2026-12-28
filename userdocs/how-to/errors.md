@@ -192,6 +192,9 @@ configuration; retrying does not help.
 - {py:exc}`zanzibar.TablesNotCreated`: the `zanzibar_*` tables are missing. Run
   `SQLModel.metadata.create_all(engine)` after importing the library. Its `missing`
   attribute lists the missing tables.
+- {py:exc}`zanzibar.IndexNotBuilt`: the database was written by zanzibar-index 0.1.x and the
+  index of this store has not been built for this version. Stop its writers and run
+  `zanzibar.store.build_index(session, store_id)`.
 - {py:exc}`zanzibar.StoreNotFound`: `Store(session, store_id)` without a
   schema names a store that does not exist in this database. Create it once by passing
   `schema=`, or check that the session points at the right database.

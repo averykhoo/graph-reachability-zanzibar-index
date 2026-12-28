@@ -72,7 +72,7 @@ def test_i5_missing_derived_flag(form):
         session.add(flagged[0])
         session.flush()
     else:
-        with pytest.raises(InvariantViolation, match='I5'):
+        with pytest.raises(InvariantViolation, match='only the delta processor writes'):
             widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd2')
         widx.idx.derived_families = frozenset()                     # past the refusal
         widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd9')
