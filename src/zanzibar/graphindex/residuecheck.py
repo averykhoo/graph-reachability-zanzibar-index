@@ -60,8 +60,9 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
     wrote: ``check_residue_hygiene`` and the ``full`` tier do."""
     conn = session.connection()
     sets = conn.execute(pairform.rows_guard(store_id, pairform.minus_one())).first() is not None
-    # A deletion that a savepoint took back left its id here: only an id with no node is dead.
-    dead = sorted(touched.dead - _nodes(session, store_id, sorted(touched.dead)).keys())
+    # A deletion that a savepoint took back left its id here, and SQLite may since have given
+    # the id to another store's node: only an id that is no node AT ALL is dead.
+    dead = sorted(touched.dead - residuesets._existing(session, touched.dead))
     # Only a userset must not be implicit; a bare entity may be, and may be named everywhere.
     implicit = [i for i, n in _nodes(session, store_id, sorted(touched.implicit)).items()
                 if n.predicate != '...']
@@ -123,6 +124,19 @@ def _held(session: Session, table, names, bodies, keys) -> dict:
     return out
 
 
+def _others_unmoved(written: dict, got: dict, what: str) -> None:
+    """No bit of a written row moved but those the writer was to change: the rest belongs to
+    objects this transaction has nothing to do with, so nothing else here looks at it."""
+    for key, (mask, was) in written.items():
+        now = got.get(key, ())
+        for side in range(max(len(now), len(was))):
+            before = residuesets.decode(was[side]) if was else 0
+            moved = ((now[side] if now else 0) ^ before) & ~mask
+            if moved:
+                _fail(f'residue sets: {what} row {key}: a write changed objects '
+                      f'{list(residuesets.ids_of(key[-1], moved))[:5]}, which it was not to')
+
+
 def _wrong(stored: bool, o: int) -> str:
     """One wrong bit, in the words of the whole check."""
     return f'lacks objects {[] if stored else [o]} and has too many {[o] if stored else []}'
@@ -135,14 +149,20 @@ def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> No
     # row key -> the objects to look at in it
     subjects: dict[tuple, set[int]] = {}
     stars: dict[tuple, set[int]] = {}
-    bare = {o for o, family in touched.objects if family is None}    # written as ORM objects
-    now = {r[1]: r for r in _residues(session, store_id, sorted(bare))}
-    for i, n in _nodes(session, store_id, sorted(bare)).items():
-        if i in now:
-            _row, _o, _relation, st, neg, upos = now[i]
-            touched.note(i, (n.type, n.predicate), {*json.loads(neg), *json.loads(upos)},
-                         {tuple(x) for x in json.loads(st)})
-    for (o, family), (who, shapes) in touched.objects.items():
+    # What the writer said, and what is STORED under the node's own family: a row that came out
+    # other than the writer meant, or a wrong family, shows only there.
+    asked = list(touched.objects.items())
+    by_object: dict[int, tuple[set, set]] = {}
+    for (o, _family), (who, shapes) in asked:
+        every = by_object.setdefault(o, (set(), set()))
+        every[0].update(who)
+        every[1].update(shapes)
+    for _row, o, _relation, st, neg, upos in _residues(session, store_id, sorted(by_object)):
+        by_object[o][0].update(json.loads(neg), json.loads(upos))
+        by_object[o][1].update(tuple(x) for x in json.loads(st))
+    asked += [((i, (n.type, n.predicate)), by_object[i])
+              for i, n in _nodes(session, store_id, sorted(by_object)).items()]
+    for (o, family), (who, shapes) in asked:
         if family is None:
             continue
         for s in who:
@@ -150,8 +170,14 @@ def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> No
         for shape in shapes:
             stars.setdefault((store_id, *shape, *family, o >> bits), set()).add(o)
     for written, into in ((touched.by_subject, subjects), (touched.stars, stars)):
-        for key, mask in written.items():
+        for key, (mask, _was) in written.items():
             into.setdefault(key, set()).update(residuesets.ids_of(key[-1], mask))
+    # SQLite gives the ids of a rolled back savepoint out again, to any store: what such a write
+    # noted may name another store's subject or object by now, which is not ours to judge.
+    ids = {k[0] for k in subjects} | {o for f in (*subjects.values(), *stars.values()) for o in f}
+    other = ids - set(residuesets._not_foreign(session, store_id, ids))
+    subjects = {k: found - other for k, found in subjects.items() if k[0] not in other}
+    stars = {k: found - other for k, found in stars.items()}
     looked = sorted({o for found in (*subjects.values(), *stars.values()) for o in found})
     said = {r[1]: ({tuple(x) for x in json.loads(r[3])}, set(json.loads(r[4])),
                    set(json.loads(r[5]))) for r in _residues(session, store_id, looked)}
@@ -164,6 +190,8 @@ def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> No
 
     got = _held(session, residuesets.BY_SUBJECT, residuesets._SUBJECT_KEY, ('neg', 'upos'),
                 subjects)
+    _others_unmoved({k: v for k, v in touched.by_subject.items() if k[0] not in other},
+                    got, 'residue_by_subject')
     for key, found in subjects.items():
         s, type_, predicate, _chunk = key
         masks = got.get(key, (0, 0))
@@ -175,6 +203,7 @@ def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> No
                     _fail(f'residue sets: {name} of subject {s} ({type_}#{predicate}) '
                           f'{_wrong(stored, o)}')
     got = _held(session, residuesets.STAR, residuesets._STAR_KEY, ('body',), stars)
+    _others_unmoved(touched.stars, got, 'residue_star')
     for key, found in stars.items():
         _store, s_type, s_predicate, type_, predicate, _chunk = key
         mask = got.get(key, (0,))[0]

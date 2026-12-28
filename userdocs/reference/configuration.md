@@ -30,16 +30,22 @@ The levels:
 | level | what runs | cost |
 | --- | --- | --- |
 | `off` | nothing | none |
-| `residue` | before each commit: a check of the stored wildcard and exclusion state that the transaction wrote, and of any that names an index row it deleted, and, on a schema with object wildcards, of the wildcard paths through the objects the write touched. The recommended production setting. What it does not see is listed below. | goes with the size of the write, not of the store; reads are unaffected |
+| `residue` | before each commit: a check of the stored wildcard and exclusion state that the transaction wrote, and of any that names an index row it deleted, and, on a schema with object wildcards, of the wildcard paths through the objects the write touched. The recommended production setting. What it does not see is listed below. | goes with the size of the exclusion sets the write touches, not of the store; reads are unaffected |
 | `full` | before each commit: every state invariant plus a verifier of the write's effect. After each commit: the state invariants again. | grows with the store's size (it more than doubled the cost of writes, measured 2026-07); for tests and pre-release runs, not production load |
 | `fixpoint` | everything in `full`, plus a check that each `and` / `but not` update reached a fixed point | roughly doubles the cost of those updates; for diagnosis only. Only the explicit word `fixpoint` selects it. |
 
-`residue` checks what a transaction writes, so it stops a write that would leave the index
-wrong. It does not look for damage that is already stored in a part of the index the write does
-not touch: a fault made by an earlier version or by a write with the checks off, a change made to
-the database past the library (your own SQL, a partial restore), or a write made in the same
-transaction before the store was opened. `"full"` sees these, at its next commit. A build or
-rebuild of the index is checked whole at both levels.
+`residue` checks what a transaction writes and deletes. It does not look for damage that is
+already stored in a part of the index the write does not touch: a fault made by an earlier
+version or by a write with the checks off, a change made to the database past the library (your
+own SQL, a partial restore), or a write made in the same transaction before the store was
+opened. Nor does it catch every faulty write: one that also changes records it does not say it
+changed, or that misreads the record it is changing, can pass. `"full"` sees all of these, at
+its next commit.
+
+A build or rebuild of the index ({py:func}`zanzibar.build_index`,
+{py:func}`zanzibar.rebuild_index`, `Store.adopt`) checks all the exclusion state it built,
+once, before it commits, when the level is `residue` or higher: the `paranoia=` argument where
+the call has one, else `ZANZIBAR_PARANOIA`.
 
 A failed check raises {py:exc}`zanzibar.InvariantViolation`. When the check that fails is
 the one before the commit, at any level, the commit does not happen and the store is rolled

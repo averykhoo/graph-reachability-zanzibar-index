@@ -38,13 +38,14 @@ too expensive for production, while a cheaper tier can still run there:
   ``'residue'``  the CHEAP, security-relevant tier: residue hygiene only (the I6
                  family, minus its two edge-overlap clauses), over the residues the
                  transaction wrote and the nodes it deleted or set implicit
-                 (``residuecheck.check_residue_touched``, TK-389): its cost goes with
-                 the write, no store-wide scan, no BFS. It refuses the write that would
-                 leave a dangling ``upos``/``neg`` id, a known authorization escalation.
-                 It does NOT see damage already stored in rows the transaction does not
-                 touch, or made past the library's writes; ``check_residue_hygiene``
-                 (the whole store, by hand) and ``full`` do. A bulk build or rebuild is
-                 checked whole.
+                 (``residuecheck.check_residue_touched``, TK-389): no store-wide scan, no
+                 BFS; its cost goes with the size of the exclusion sets touched. It refuses
+                 a write that would leave a dangling ``upos``/``neg`` id, a known
+                 authorization escalation. It does NOT see damage already stored in rows
+                 the transaction does not touch, or made past the library's writes, rows of
+                 other objects that a faulty write changed without naming, or a stored
+                 residue the writer itself misreads; ``check_residue_hygiene`` (the whole
+                 store, by hand) and ``full`` do. A build or rebuild is checked whole.
                  PLUS I14 crossing-middle completeness, DELTA-SCOPED to the entities
                  the transaction touched (``check_i14_delta``): a missing crossing
                  middle is a fail-OPEN under a negated consumer.
@@ -79,12 +80,9 @@ too expensive for production, while a cheaper tier can still run there:
 
 ``resolve_paranoia_level`` is the shared precedence rule for wiring sites: an
 explicit argument beats the ``ZANZIBAR_PARANOIA`` environment variable, which beats
-the caller's default. ``Store`` defaults to ``'off'`` because ``'residue'``
-measured at +4.3%/+5.7% of the sync write path (162/478 per-write commits,
-interleaved A/B, min-of-3) -- cheap next to ``'full'``'s +124%/+303%, but too much
-to impose silently; see ``Store.DEFAULT_PARANOIA``. ``'residue'`` is
-nonetheless the RECOMMENDED production setting: it is the only runtime detector for
-that escalation class.
+the caller's default. ``Store`` defaults to ``'off'`` so that no write cost is imposed
+silently; see ``Store.DEFAULT_PARANOIA``. ``'residue'`` is nonetheless the RECOMMENDED
+production setting: it refuses a write that would leave a dangling residue id.
 """
 # Provenance (moved out of the docstring, TK123 item 14): numbering from boolean spec sec 8.2;
 # tiers from ZT-P1-3 (2026-07-26), the fourth by TK82 (2026-09-19); the 4.8x-10x figure is
@@ -764,7 +762,8 @@ class _ResidueFacts(NamedTuple):
 @own_autoflush(stages=False)
 def check_residue_hygiene(session: Session, store_id: str,
                           schema_info: 'SchemaInfo | None' = None) -> None:
-    """The CHEAP paranoia tier: the I6 residue-hygiene family alone.
+    """The I6 residue-hygiene family alone, over the whole store: by hand, after a build, and
+    at a ``residue`` commit that loaded past the write hooks.
 
     Every clause of I6 except the two that need a full edge scan
     (``neg``/``upos`` overlapping derived-edge holders) -- in particular the
@@ -774,7 +773,7 @@ def check_residue_hygiene(session: Session, store_id: str,
     Cost: one indexed ``Residue`` scan for the store, plus one batched
     ``Node WHERE id IN (...)`` fetch of exactly the ids those rows name --
     O(residue rows + referenced ids). No node scan, no edge scan, no BFS, so it
-    does NOT grow with store size the way ``check_invariants`` does.
+    does no node or edge scan, unlike ``check_invariants``.
 
     I7 (version monotonicity) is deliberately excluded: it needs a baseline carried
     across commits, it is not security-relevant, and the cheap tier runs pre-commit
@@ -837,9 +836,10 @@ class Touched:
         #: ``(object id, (type, predicate))`` -> the subject ids and star shapes recorded on it
         #: before or after a write. The family is ``None`` where the writer did not know it.
         self.objects: dict[tuple, tuple[set, set]] = {}
-        #: A row of a set table that was written -> the bits that were to change.
-        self.by_subject: dict[tuple, int] = {}
-        self.stars: dict[tuple, int] = {}
+        #: A row of a set table that was written -> the bits that were to change, and the
+        #: bodies it held before the first of these writes (none: no row).
+        self.by_subject: dict[tuple, tuple[int, tuple[bytes, ...]]] = {}
+        self.stars: dict[tuple, tuple[int, tuple[bytes, ...]]] = {}
         self.dead: set[int] = set()                  # node ids deleted
         self.implicit: set[int] = set()              # node ids set implicit
         self.everything = False                      # loaded past the hooks: check it all
@@ -1272,21 +1272,23 @@ def note_bulk_load(session: Session, store_id: str) -> None:
 def watches_residues(session: Session, store_id: str) -> bool:
     """Whether the store's guard checks at commit what its residue writes touched."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
-    return guard is not None and guard.level == PARANOIA_RESIDUE
+    return (guard is not None and guard.level == PARANOIA_RESIDUE
+            and not guard.residues.everything)
 
 
 def note_residue_writes(session: Session, store_id: str, objects, written: tuple) -> None:
     """``(object id, family, subject ids, star shapes)`` of residues just written, and the bits
-    of the set rows that were to change (``residuesets.apply``)."""
-    guard = session.info.get('paranoia_guards', {}).get(store_id)
-    if guard is None:
+    of the set rows that were to change, with what they held (``residuesets.apply``)."""
+    if not watches_residues(session, store_id):     # nobody will read it: hold nothing
         return
+    guard = session.info['paranoia_guards'][store_id]
     for object_id, family, subjects, shapes in objects:
         guard.residues.note(object_id, family, subjects, shapes)
     for into, rows in zip((guard.residues.by_subject, guard.residues.stars), written,
                           strict=True):
-        for key, mask in rows.items():
-            into[key] = into.get(key, 0) | mask
+        for key, (mask, was) in rows.items():
+            so_far = into.get(key)
+            into[key] = (mask, was) if so_far is None else (so_far[0] | mask, so_far[1])
 
 
 def note_implicit(session: Session, store_id: str, ids) -> None:
@@ -1358,8 +1360,8 @@ def install_paranoia(session: Session, store_id: str,
     - post-commit (fresh session, same bind): re-run the checker against what was
       actually committed, catching commit-boundary and session-state bugs.
 
-    ``level='residue'`` is the cheap production tier: ``check_residue_hygiene``
-    pre-commit only (see this module's docstring for the tier table).
+    ``level='residue'`` is the cheap production tier: ``check_residue_touched`` and the
+    delta-scoped I14, pre-commit only (see this module's docstring for the tier table).
 
     Installing twice for the same (session, store) never stacks listeners -- the
     second call raises the existing guard's level if the new one is stronger and

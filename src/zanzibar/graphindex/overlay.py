@@ -1227,7 +1227,7 @@ class Overlay:
             if isinstance(obj, Residue):
                 self.session.expire(obj)
 
-        written: tuple[dict, dict] = ({}, {})
+        written: tuple[residuesets.Written, residuesets.Written] = ({}, {})
         if self.sets:
             written = self._send_record_sets(was, now)
         else:
@@ -1248,7 +1248,7 @@ class Overlay:
                      _residue.c.upos), _residue.c.object_node_id, objects)}
 
     def _note_residues(self, was: dict[int, residuesets.Residual], now: dict[int, Record],
-                       written: tuple[dict, dict]) -> None:
+                       written: tuple[residuesets.Written, residuesets.Written]) -> None:
         """Tell the guard what this send wrote: each object with its family and every subject
         and star shape recorded on it before or after."""
         family = self._families(now)
@@ -1269,7 +1269,8 @@ class Overlay:
         return out
 
     def _send_record_sets(self, was: dict[int, residuesets.Residual],
-                          now: dict[int, Record]) -> tuple[dict, dict]:
+                          now: dict[int, Record]
+                          ) -> tuple[residuesets.Written, residuesets.Written]:
         """The reverse index of a set store (``residuesets.py``), in the transaction that
         wrote the rows."""
         changes = []

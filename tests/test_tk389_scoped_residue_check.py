@@ -13,11 +13,14 @@ from sqlmodel import Session, select as sm_select
 from tests import test_tk370_pair_writes as t370
 from tests import test_tk382_ref_sets as t382
 from tests.dbengine import shared_engine
-from zanzibar.graphindex import invariants, overlay, residuesets
+from zanzibar.graphindex import bulk_build, invariants, overlay, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
 from zanzibar.graphindex.models import Node, Residue, ResidueRef
 from zanzibar.graphindex.pairform import start_in_set_form
-from zanzibar.store import Store, rebuild_index
+from zanzibar.setengine import SetEngine
+from zanzibar.store import Store, build_index, rebuild_index
+from zanzibar.store.models import IndexCursor
+from zanzibar.store.schema_io import save_schema
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
@@ -193,10 +196,13 @@ def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
     assert seen[0] == seen[1], seen
 
 
-def test_a_rebuild_is_checked_whole(engine, monkeypatch):
+@pytest.mark.parametrize('bulk', [True, False])
+def test_a_rebuild_is_checked_whole(engine, monkeypatch, bulk):
     """A bulk load passes the write hooks, so its commit reads the whole store.
 
-    SABOTAGE, 2026-12-27, ``note_bulk_load`` without ``residues.everything``: ``assert []``."""
+    SABOTAGE, 2026-12-27, ``note_bulk_load`` without ``residues.everything``: ``assert []``;
+    2026-12-28, ``build._whole_check_due`` without its call of it: ``assert []`` for
+    ``[False]`` alone."""
     calls = []
     real = invariants.check_residue_hygiene
     monkeypatch.setattr(invariants, 'check_residue_hygiene',
@@ -204,8 +210,8 @@ def test_a_rebuild_is_checked_whole(engine, monkeypatch):
     with Session(engine) as s:
         _filled(s, False)
         _store(s, False, paranoia='residue')
-        rebuild_index(s, STORE)
-        assert calls
+        rebuild_index(s, STORE, bulk=bulk)
+        assert len(calls) == 1, len(calls)          # the guard's, and no second one
         del calls[:]
         _store(s, False, paranoia='residue').add_tuple('user:u2', 'banned', 'doc:1')
         assert not calls
@@ -258,6 +264,64 @@ def test_a_set_writer_that_writes_another_subject_is_refused(engine, monkeypatch
             store.add_tuple('user:u2', 'banned', 'doc:1')
 
 
+def test_a_residue_row_that_says_more_than_its_sets_is_refused(engine, monkeypatch):
+    """The stored row holds a star that the writer did not mean, so nothing the writer says
+    names it: the check reads the row's own recordings too.
+
+    SABOTAGE, 2026-12-27, only the recordings the writer named looked at: ``DID NOT RAISE
+    InvariantViolation``."""
+    real = overlay.core.update_rows
+    extra = ['group', 'member']
+
+    def wrong(session, key, columns, rows, *where):
+        if key.table is _residue:
+            assert all(extra not in json.loads(r[1]) for r in rows)
+            rows = [(r[0], json.dumps(sorted([*json.loads(r[1]), extra])), *r[2:])
+                    for r in rows]
+        return real(session, key, columns, rows, *where)
+    with Session(engine) as s:
+        _filled(s, True)
+        store = _store(s, True, paranoia='residue')
+        store.add_tuple('user:u1', 'banned', 'doc:3')
+        monkeypatch.setattr(overlay.core, 'update_rows', wrong)
+        with pytest.raises(InvariantViolation, match='star set .* lacks objects'):
+            store.add_tuple('user:u0', 'banned', 'doc:3')
+
+
+@pytest.mark.parametrize('how', ['loses', 'adds'])
+def test_a_set_writer_that_moves_the_bits_of_another_object_is_refused(engine, monkeypatch, how):
+    """One row of a set table holds the bits of many objects. A write to one of them that
+    damages the bit of another does so in a row it wrote.
+
+    SABOTAGE, 2026-12-27, ``residuecheck._others_unmoved`` not called: ``DID NOT RAISE
+    InvariantViolation`` for both."""
+    real = overlay.core.upsert_rows
+
+    def wrong(session, table, names, key, rows):
+        if table is residuesets.STAR:
+            low = (1 << residuesets.pairsets.LAYOUT.out_bits) - 1
+            out = []
+            for r in rows:
+                mask = residuesets.decode(r[-1])
+                bit = 1 << (doc4 & low)
+                out.append((*r[:-1], residuesets._encode(
+                    bit if how == 'loses' else mask | 1 << low)))
+            rows = out
+        return real(session, table, names, key, rows)
+    with Session(engine) as s:
+        _filled(s, True)
+        store = _store(s, True, paranoia='residue')
+        for d in ('3', '4'):
+            store.add_tuple('user:*', 'viewer', f'doc:{d}')
+        store.remove_tuple('user:*', 'viewer', 'doc:4')
+        store.add_tuple('user:u0', 'viewer', 'doc:4')           # the node, without a star
+        doc4 = {t370._key(n): i for i, n in t370._nodes(s, STORE).items()}[
+            'can_view', 'doc', '4', '']
+        monkeypatch.setattr(overlay.core, 'upsert_rows', wrong)
+        with pytest.raises(InvariantViolation, match='residue_star row .* it was not to'):
+            store.add_tuple('user:*', 'viewer', 'doc:4')
+
+
 def test_a_cascade_that_leaves_a_dead_id_behind_is_refused(engine, monkeypatch):
     """The defect of TK-382 (the reverse index of a set store said nothing of a dead subject,
     so its object was not recomputed): the check of this tier sees what it left.
@@ -278,3 +342,153 @@ def test_a_cascade_that_leaves_a_dead_id_behind_is_refused(engine, monkeypatch):
         store.add_tuple(*t382.BLOCKED)
         with pytest.raises(InvariantViolation, match='rows are kept for the deleted nodes'):
             store.catch_up()
+
+
+# --------------------------------------------------------------------------- #
+# A build with no Store on the session checks what it built
+# --------------------------------------------------------------------------- #
+
+def _source_only(s, name: str) -> None:
+    """Tuples written by a set engine alone: what ``build_index`` and ``adopt`` start from."""
+    engine = SetEngine(s, name, t370.DSL, object_wildcard_shapes=t370.OWC)
+    for tup in t382.RICH:
+        engine.add_tuple(*tup)
+    s.commit()
+
+
+def _build(s, entry: str, level=None):
+    """Run one entry point over ``t382.RICH``; the store id that got an index."""
+    if entry == 'rebuild':
+        _filled(s, False)
+        rebuild_index(s, STORE)
+        return STORE
+    _source_only(s, 'src')
+    if entry == 'build':
+        save_schema(s, 'src', t370.DSL, t370.OWC)
+        s.commit()
+        build_index(s, 'src', index_store_id='new')
+        return 'new'
+    t382._quiet(Store.adopt, s, 'src', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
+                paranoia=level)
+    return 'src'
+
+
+def _losing_refs(monkeypatch) -> None:
+    """A bulk builder that loses ``residue_ref``: the reverse index is empty."""
+    real = bulk_build.load_rows
+    monkeypatch.setattr(bulk_build, 'load_rows', lambda s, t, c, rows: None
+                        if t.name == 'zanzibar_residue_ref' else real(s, t, c, rows))
+
+
+def _spied(monkeypatch) -> list:
+    calls: list = []
+    real = invariants.check_residue_hygiene
+    monkeypatch.setattr(invariants, 'check_residue_hygiene',
+                        lambda *a, **kw: (calls.append(a[1]), real(*a, **kw))[1])
+    return calls
+
+
+def _has_index(s, store: str) -> bool:
+    return s.exec(sm_select(IndexCursor).where(
+        IndexCursor.index_store_id == store)).first() is not None
+
+
+@pytest.mark.parametrize('level', ['off', 'residue', 'full'])
+@pytest.mark.parametrize('entry', ['rebuild', 'build', 'adopt'])
+def test_a_build_without_a_store_is_checked_whole(engine, monkeypatch, entry, level):
+    """``ZANZIBAR_PARANOIA`` at ``residue`` or higher: one whole check before the commit, and
+    a faulty build commits nothing. ``off``: nothing is checked, as before.
+
+    SABOTAGE, 2026-12-28, ``build._check_built`` without its check: every ``residue`` and
+    ``full`` case ``DID NOT RAISE InvariantViolation``."""
+    monkeypatch.setenv('ZANZIBAR_PARANOIA', level)
+    calls = _spied(monkeypatch)
+    with Session(engine) as s:
+        if entry == 'rebuild':                         # an index to rebuild, built unchecked
+            _filled(s, False)
+        _losing_refs(monkeypatch)
+        def go():
+            if entry == 'rebuild':
+                rebuild_index(s, STORE)
+            else:
+                _build(s, entry)
+        if level == 'off':
+            go()
+            assert not calls
+            return
+        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+            go()
+        assert len(calls) == 1, calls
+    with Session(engine) as s:
+        if entry == 'rebuild':
+            check_residue_hygiene(s, STORE)            # the old index stands
+        else:
+            assert not _has_index(s, 'new' if entry == 'build' else 'src')
+
+
+@pytest.mark.parametrize('arg, env, refused', [('residue', 'off', True), ('off', 'full', False)])
+def test_adopt_takes_its_argument_before_the_environment(engine, monkeypatch, arg, env, refused):
+    """SABOTAGE, 2026-12-28, ``_build_index`` given no level by ``Store.adopt``:
+    ``[residue-off]`` ``DID NOT RAISE``, ``[off-full]`` refused with ``residue_ref index
+    disagrees``."""
+    monkeypatch.setenv('ZANZIBAR_PARANOIA', env)
+    _losing_refs(monkeypatch)
+    with Session(engine) as s:
+        if refused:
+            with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+                _build(s, 'adopt', arg)
+            assert not _has_index(s, 'src')
+        else:
+            _build(s, 'adopt', arg)
+
+
+@pytest.mark.parametrize('entry', ['rebuild', 'build', 'adopt'])
+def test_a_healthy_build_is_checked_once(engine, monkeypatch, entry):
+    monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
+    calls = _spied(monkeypatch)
+    with Session(engine) as s:
+        if entry == 'rebuild':
+            _filled(s, False)
+            del calls[:]
+            rebuild_index(s, STORE)
+        else:
+            _build(s, entry)
+        assert len(calls) == 1, calls
+
+
+def test_a_replayed_rebuild_without_a_store_is_checked_whole(engine, monkeypatch):
+    """``bulk=False`` goes through the write path and its hooks, with no guard to hear them."""
+    with Session(engine) as s:
+        _filled(s, False)
+        monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
+        monkeypatch.setattr(overlay.Overlay, '_send_record_refs', lambda *a: None)
+        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+            rebuild_index(s, STORE, bulk=False)
+
+
+@pytest.mark.parametrize('sets', [False, True])
+def test_an_id_another_store_has_now_is_not_dead(engine, sets):
+    """SQLite gives the ids of a rolled back savepoint out again, to any store of the database:
+    an id that this store deleted inside one can be another store's node at the commit.
+
+    SABOTAGE, 2026-12-28, an id with no node of THIS store taken for dead, ``[True]``
+    (two set stores):
+    ``residue sets: rows are kept for the deleted nodes``; no id of another store left out in
+    ``_check_touched_sets``, ``[True]``: ``neg of subject 5 ... has too many [4]``."""
+    with Session(engine) as s:
+        w = _filled(s, sets)                            # ``u1`` is recorded in a residue
+        t382._quiet(Store, s, 'other', schema=t370.DSL,
+                    object_wildcard_shapes=t370.OWC, paranoia='off')
+        if sets:
+            start_in_set_form(s, 'other')
+            s.commit()
+        other = t382._quiet(Store, s, 'other', paranoia='residue')
+        s.connection()
+        left = other.paranoia_guard.residues      # as a write taken back would leave it
+        left.dead.add(w['u1'])
+        if sets:
+            chunk, bit = t382._bits(w['doc1'])
+            key = (w['u1'], 'doc', 'can_view', chunk)
+            left.note(w['doc1'], ('doc', 'can_view'), {w['u1']}, ())
+            left.by_subject[key] = (bit, ())
+        other.add_tuple('user:u0', 'reader', 'note:7')

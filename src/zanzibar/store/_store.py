@@ -386,18 +386,14 @@ class Store:
     #:   162 writes:  off 3.896s | residue 4.063s (**+4.3%**) | full  8.743s (+124%)
     #:   478 writes:  off 14.641s | residue 15.480s (**+5.7%**) | full 58.928s (+303%)
     #:
-    #: The cheap tier is genuinely cheap *relative to* the full checker (~50x less
-    #: overhead), but it is still ~5% of the write path and it GROWS with the store
-    #: (its scan is O(residue rows), i.e. O(objects carrying derived state)). A
-    #: silent 5%-and-rising write regression is not something to switch on under
-    #: everybody without their consent -- so the default preserves today's behaviour
-    #: exactly and the switch is one argument (or one env var) away.
+    #: Those figures are of the ``residue`` tier that read every residue at each commit. It
+    #: now reads what the transaction wrote and deleted (TK-389,
+    #: ``graphindex/residuecheck.py``). The default is off so that no write cost is added
+    #: without consent.
     #:
-    #: **Operators: turn it on.** ``ZANZIBAR_PARANOIA=residue`` buys the runtime
-    #: detector for the ZT-P0-1 authorization-escalation class (a residue vouching
-    #: for a recycled node rowid) for that ~5%. It is the recommended production
-    #: setting for anything security-sensitive; only the number, not the value, kept
-    #: it out of the default.
+    #: **Operators: turn it on.** ``ZANZIBAR_PARANOIA=residue`` refuses a write that would
+    #: leave a residue naming a deleted node (the ZT-P0-1 escalation class). It does not
+    #: find damage already stored where a write does not look.
     DEFAULT_PARANOIA = PARANOIA_OFF
 
     #: The write, catch-up or refresh under way, or one that was cut off and still needs
@@ -434,13 +430,13 @@ class Store:
 
         * ``'off'`` / ``False`` -- no checking. **The default** -- see
           ``DEFAULT_PARANOIA`` for the measurement behind that choice.
-        * ``'residue'`` -- **the recommended production setting.** The
-          residue-hygiene invariants, checked pre-commit over the store's residue rows
-          and the node ids they name: the runtime detector for the
-          dangling-``upos``/``neg`` corruption class (an authorization
-          escalation -- a residue vouching for a recycled rowid). O(residue rows),
-          no full node/edge scan, no BFS. Measured +4.3%/+5.7% on the sync write
-          path at 162/478 per-write commits; reads are untouched.
+        * ``'residue'`` -- **the recommended production setting.** Before each commit, the
+          residue-hygiene invariants over what the transaction wrote and deleted: it
+          refuses a write that would leave a dangling ``upos``/``neg`` id (an
+          authorization escalation -- a residue vouching for a recycled rowid). It does
+          not see damage already stored in rows the transaction does not touch, or every
+          faulty write. Its cost goes with the size of the exclusion sets touched; reads
+          are untouched. A build or rebuild of the index is checked whole.
         * ``'full'`` / ``True`` -- every state invariant in that module plus the delta-scoped
           BFS verifier, pre- and post-commit. O(store) per commit -- measured
           +124%/+303% on the same two workloads (and 4.8-10x on
@@ -613,7 +609,7 @@ class Store:
         # TK157 review fix: the Store-open arguments are checked here, before anything is
         # built. Store.__init__ checks them too, but only after build_index has committed,
         # which left a half-adopted id whose retry raised IndexExists.
-        resolve_paranoia_level(paranoia, default=cls.DEFAULT_PARANOIA)
+        level = resolve_paranoia_level(paranoia, default=cls.DEFAULT_PARANOIA)
         _check_open_args(ops, sync)
         require_bool('Store.adopt', 'bulk', bulk)                                    # TK179 G3
         object_wildcard_shapes = require_shapes('Store.adopt', object_wildcard_shapes)
@@ -630,7 +626,7 @@ class Store:
                     # flushed row, so its one commit lands schema + index together and its
                     # rollback undoes both.
                     save_schema(session, store_id, schema, object_wildcard_shapes)
-                return _build_index(session, store_id, bulk=bulk)
+                return _build_index(session, store_id, bulk=bulk, paranoia=level)
             except Exception as exc:
                 session.rollback()
                 if isinstance(exc, IndexExists):

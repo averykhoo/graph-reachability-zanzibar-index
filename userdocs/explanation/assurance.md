@@ -113,8 +113,9 @@ every commit, at one of four levels (`"off"`, the default; `"residue"`; `"full"`
 `"fixpoint"`). What each level runs and costs is in the
 {ref}`table of levels <paranoia-levels>`. Two of them matter here. `"residue"` checks the
 boolean operators' extra state that the write changes, and it is the recommended
-production setting because it refuses the write that would cause a known class of corruption
-that grants access. It does not look for damage already stored elsewhere. `"full"` checks every invariant over the whole store, before each commit and
+production setting because it refuses a write that would leave that state referring to a
+deleted index row, a known way to grant access that should be denied. It does not look for
+damage already stored elsewhere, and it does not catch every faulty write. `"full"` checks every invariant over the whole store, before each commit and
 again after it, and is meant for testing.
 
 At every level, the checks made before the commit abort the write: a violation raises

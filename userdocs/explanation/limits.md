@@ -77,11 +77,12 @@ best of three runs; the 2026-10-14 run took the median of three:
 
 Read the table as follows:
 
-- **`"residue"` costs with the size of the write.** At commit it checks what the write
+- **`"residue"` costs with what the write touches.** At commit it checks what the write
   wrote and deleted: the records behind `and` / `but not` relations on those objects, and
   the wildcard paths it touched. The figures in the table were taken when it still read all
-  such records of the store, so they overstate it for a large store. Measured 2026-12-27 on
-  a store built from a full Jira sample (SQLite, an unreleased storage form of the index, a shared cloud
+  such records of the store, so they overstate it for a large store. One small write to an
+  object with a very large exclusion list reads that list: 24 to 100 ms with 3,000 excluded. Measured 2026-12-27 on
+  a store built from a full Jira sample (SQLite, a compressed storage form of the index that tests use, a shared cloud
   machine): 2 to 30 ms of a write for a new issue, about half a second of a 40 s write that
   added a person to a project group. It does not find damage stored earlier in rows the
   write does not touch; see [Turn on runtime checks in production](../how-to/runtime-checks.md).
