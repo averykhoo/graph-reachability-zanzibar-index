@@ -3,7 +3,9 @@
 > FROZEN as of 2026-12-28. Trial runs on a shared machine: times are upper bounds. The final, idle-machine numbers are
 > TK-375's. Commit 8c0d97a (reachability stored as sets, with TK-383's group changes in blocks), SQLite, seed 20261206.
 
-One cell so far: **Confluence, 600,800 pages, 1,000 people, 50% of pages restricted** (`confluence-50.jsonl.gz`,
+## Confluence, 50% restricted
+
+**Confluence, 600,800 pages, 1,000 people, 50% of pages restricted** (`confluence-50.jsonl.gz`,
 `confluence-50-table.txt`). Exit 0 after 4,466 s.
 
 - **Referee** (`benchmarks/oracle_referee.py`, run apart on the first 431 records): 14,719 right, 0 wrong, 307 not
@@ -17,3 +19,15 @@ One cell so far: **Confluence, 600,800 pages, 1,000 people, 50% of pages restric
 - **TK-383's kill rules hold:** the join is under 30 s of CPU, and the space write is under 1 GB extra (before, it ran
   out of memory).
 - The 9.3 ms of a check is not the index: `docs/tk400-tk401-read-and-wide-write-cost-2026-12-28.md` (TK-400).
+
+## Jira, 1,000,000 issues (open), 1,000 people: NOT whole
+
+`jira.jsonl.gz`, `jira-table.txt`. Exit 3 after 4,139 s: the writes stage was stopped by its memory limit of 13,000 MB
+in "a big group gets a project", so that write has no figure.
+
+- **Referee**: 12,488 right, 0 wrong, 304 not refereed; verdict 2, for the missing write.
+- Reads, p50: check 7.7 ms; who can see an issue 10 to 15 ms; what a person can see 2.9 to 3.0 s as a bitmap, 3.5 to
+  4.2 s as names; what a group can see 19 to 44 ms.
+- Writes, p50: a new issue 317 ms in, 433 ms out. Made once: a person into a 16-member group 28.4 s, out 29.0 s
+  (65,170 pairs, 4,156 / 4,498 statements, 225 / 227 MB extra).
+- Build 1,429 s at a peak of 1,187 MB. A store open: 4.8 GB held, 9.7 GB peak, 93 s.
