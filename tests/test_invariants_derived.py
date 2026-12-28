@@ -12,6 +12,7 @@ from sqlmodel import select
 from zanzibar.graphindex import Edge
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import DeltaOutbox, Residue
+from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from tests.test_processor import build
@@ -28,8 +29,15 @@ _SCHEMA = '''
 '''
 
 
-def _populated():
+#: the two forms of a store's pairs: rows keep a ``derived`` flag, sets do not (TK-388)
+FORMS = ('rows', 'sets')
+
+
+def _populated(form='rows'):
     session, widx, proc, write = build(_SCHEMA)
+    if form == 'sets':
+        start_in_set_form(session, 'test')
+        session.commit()
     write('add', ('...', 'user', '*', 'public', 'doc', 'd1'))
     write('add', ('...', 'user', 'alice', 'blocked', 'doc', 'd1'))
     write('add', ('...', 'user', 'bob', 'editor', 'doc', 'd2'))
@@ -51,27 +59,48 @@ def test_i4_leaf_predicate_outside_namespace():
     session.close()
 
 
-def test_i5_missing_derived_flag():
-    session, widx, proc, write = _populated()
-    flagged = [e for e in session.exec(select(Edge)).all() if e.derived]
-    assert flagged, 'populated store must hold a derived edge (bob->d2.viewer)'
-    flagged[0].derived = False
-    session.add(flagged[0])
-    session.flush()
+@pytest.mark.parametrize('form', FORMS)
+def test_i5_missing_derived_flag(form):
+    """A direct edge into a derived relation that the processor did not write. Rows: the flag is
+    missing. Sets keep none: the write is refused, and one stored past that is found where it can
+    be told (``test_tk388_derived_edges_in_sets.py``)."""
+    session, widx, proc, write = _populated(form)
+    if form == 'rows':
+        flagged = [e for e in session.exec(select(Edge)).all() if e.derived]
+        assert flagged, 'populated store must hold a derived edge (bob->d2.viewer)'
+        flagged[0].derived = False
+        session.add(flagged[0])
+        session.flush()
+    else:
+        with pytest.raises(InvariantViolation, match='I5'):
+            widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd2')
+        widx.idx.derived_families = frozenset()                     # past the refusal
+        widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd9')
+        session.flush()
     with pytest.raises(InvariantViolation, match='I5'):
         check_invariants(session, 'test', widx.schema_info)
     session.rollback()
     session.close()
 
 
-def test_i5_flag_on_ordinary_edge():
-    session, widx, proc, write = _populated()
-    plain = [e for e in session.exec(select(Edge)).all()
-             if not e.derived and e.direct_edge_count > 0]
-    plain[0].derived = True
-    session.add(plain[0])
-    session.flush()
-    with pytest.raises(InvariantViolation, match='I5'):
+@pytest.mark.parametrize('form', FORMS)
+def test_i5_flag_on_ordinary_edge(form):
+    """Only an edge into a derived relation is the processor's. Rows: a flag elsewhere is a
+    violation. Sets: there is no flag, and an ordinary edge written without the processor, twice
+    and onto a new (implicit) node, is neither refused nor reported."""
+    session, widx, proc, write = _populated(form)
+    if form == 'rows':
+        plain = [e for e in session.exec(select(Edge)).all()
+                 if not e.derived and e.direct_edge_count > 0]
+        plain[0].derived = True
+        session.add(plain[0])
+        session.flush()
+        with pytest.raises(InvariantViolation, match='I5'):
+            check_invariants(session, 'test', widx.schema_info)
+    else:
+        for _ in range(2):
+            widx.idx.add_edge('...', 'user', 'evil', 'editor', 'doc', 'd9')
+        session.flush()
         check_invariants(session, 'test', widx.schema_info)
     session.rollback()
     session.close()

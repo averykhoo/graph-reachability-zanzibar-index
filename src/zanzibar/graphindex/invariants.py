@@ -564,7 +564,13 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
         if o is None:
             continue
         on_derived = (o.type, o.predicate) in derived_families and o.wildcard == ''
-        if e.derived is None:           # the set form keeps no flag: nothing to disagree with
+        if e.derived is None:           # the set form keeps no flag; the write refuses a
+            # stray edge (``core.py``, TK-388). Of one already stored only this can be told:
+            # the processor pins the node explicit and adds an edge once.
+            if on_derived and e.direct_edge_count > 0 and (o.implicit or e.direct_edge_count > 1):
+                _fail(f'I5: a direct edge into a derived relation that the processor did not '
+                      f'write (node implicit={o.implicit}, direct count '
+                      f'{e.direct_edge_count}): {e} on {o}')
             continue
         if e.direct_edge_count > 0 and on_derived:
             if not e.derived:

@@ -40,6 +40,12 @@ def marked(store_id: Any) -> tuple:
     return (_STORE.c.id == store_id, _STORE.c.description.in_((SETS_FORM, OLD_SETS_FORM)))
 
 
+def marked_sets(store_id: Any) -> tuple:
+    """``marked`` for a statement that reads the sets: the old set form is not found, so such a
+    statement does not answer for it."""
+    return (_STORE.c.id == store_id, _STORE.c.description == SETS_FORM)
+
+
 def is_sets(store_id: str, description: str | None) -> bool:
     """Whether the mark on a store's row says the set form; the old set form is refused."""
     if description == OLD_SETS_FORM:

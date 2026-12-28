@@ -18,9 +18,9 @@ during a stall, and why, is in
 
 Use {py:attr}`~zanzibar.Store.index_stalled` and {py:attr}`~zanzibar.Store.stall_error`.
 `stall_error` is `None` unless the index is stalled; then it names the last log id the
-index applied, the row that failed and the error. Both are as fresh as this session's
-view of the index, so an instance that did not run the failing `catch_up()` sees the stall
-after its next {py:meth}`~zanzibar.Store.refresh`.
+index applied, the row that failed and the error. Both are read from the database each time,
+so an instance that did not run the failing `catch_up()` sees the stall on its next read, as
+far as its transaction can see it ({py:meth}`~zanzibar.Store.refresh` starts a new one).
 
 The rest of this page builds a store that really stalls. Its schema lets groups contain
 groups, and the tuples form a chain of 32 "diamonds": each layer has two groups that are
@@ -176,7 +176,8 @@ overflowing paths can take more than one round.
 
 ### 4. Refresh the other instances and restart the worker
 
-Each open instance sees the cleared stall after its next `refresh()`:
+Each open instance reads the stall from the database. Call `refresh()` on it too, so that it
+starts a new transaction and rebuilds its set engine:
 
 ```python
 store.refresh()

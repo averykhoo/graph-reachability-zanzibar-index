@@ -16,6 +16,7 @@ from zanzibar.graphindex import Edge, ReachabilityIndex, IndexStore
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from tests.wildcard_helpers import make_wildcard_index
@@ -98,7 +99,10 @@ def test_watermark_keyset_pagination(env):
     assert len(drain_deltas(session, 's', wm1)) == 1
 
 
-def test_derived_flag_set_only_by_processor_writes():
+@pytest.mark.parametrize('form', ['rows', 'sets'])
+def test_derived_flag_set_only_by_processor_writes(form):
+    """Sets keep no flag: there only the processor's window lets a write into the derived
+    relation through (TK-388)."""
     schema = '''
         type user
         type doc
@@ -108,6 +112,19 @@ def test_derived_flag_set_only_by_processor_writes():
     '''
     rs = parse_openfga_schema(schema, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
+    if form == 'sets':
+        start_in_set_form(session, 'test')
+        session.commit()
+
+    def flags():
+        return [e.derived for e in iter_pairs(session, 'test') if e.derived is not False]
+
+    def refused():
+        """A write into the derived relation that is not the processor's (sets)."""
+        if form == 'sets':
+            for write in (widx.idx.add_edge, widx.idx.remove_edge):
+                with pytest.raises(InvariantViolation, match='only the delta processor'):
+                    write('...', 'user', 'alice', 'viewer', 'doc', 'd1')
 
     # ordinary (leaf) write: no derived flag anywhere. Flushed and rolled back, not
     # committed: an uncascaded leaf write on a boolean schema may not commit (TK3), and
@@ -116,14 +133,18 @@ def test_derived_flag_set_only_by_processor_writes():
     session.flush()
     assert all(not e.derived for e in iter_pairs(session, 'test'))
     session.rollback()
+    refused()
 
     # processor write into the derived-public family: direct edge flagged
+    widx.idx.node('viewer', 'doc', 'd1', create_if_missing=True, implicit=False)  # as it does
     widx.processor_writes = True
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False
     session.commit()
-    flagged = [e for e in iter_pairs(session, 'test') if e.derived]
-    assert len(flagged) == 1 and flagged[0].direct_edge_count == 1
+    direct = [e for e in iter_pairs(session, 'test') if e.direct_edge_count]
+    assert len(direct) == 1 and direct[0].direct_edge_count == 1
+    assert flags() == ([True] if form == 'rows' else [None])
+    refused()
 
     # processor removal clears it (row deleted entirely here)
     widx.processor_writes = True
@@ -131,6 +152,8 @@ def test_derived_flag_set_only_by_processor_writes():
     widx.processor_writes = False
     session.commit()
     assert all(not e.derived for e in iter_pairs(session, 'test'))
+    assert not [e for e in iter_pairs(session, 'test') if e.direct_edge_count]
+    refused()
     session.close()
 
 

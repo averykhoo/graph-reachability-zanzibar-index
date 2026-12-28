@@ -29,6 +29,16 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-27 — `TK-380` / `TK-387`: a graph-index read answers from one moment or refuses
+
+Closes the 2026-12-25 `TK-349` entry below (`TK-355`): no lookup is returned unverified. A check of a stored answer
+and a person's lookup are one statement each; a read of several statements (`lookup_reverse`, userset lookups, the one
+check that evaluates a plan) is made again when the index moved and raises `StaleLookupIds` after
+`src/zanzibar/graphindex/wildcard.py::LOOKUP_TRIES`. No spec says what a read answers when commits land during it;
+this is the choice. Design and limits: `docs/tk380-rebuild-span-2026-12-27.md`.
+
+---
+
 ## 2026-12-26b — `TK-349` blocks: at the path-count bound a move can be refused that was accepted
 
 **What changed.** `graphindex/blocks.py::_write` writes all additions of a piece before its removals (it must: for one

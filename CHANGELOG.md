@@ -8,6 +8,24 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [Unreleased]
 
+### Fixed
+
+- **Graph index: a read that ran while `rebuild_index` committed could answer wrongly, a blocked
+  user allowed included.** `check` could let a banned user through a `user:*` grant (or refuse a
+  granted one), and `lookup` / `lookup_reverse` could silently leave grants out. Now a `check` and
+  a user's `lookup` are one statement each, so they see one state of the database. The other reads
+  (`lookup_reverse`, lookups for a group such as `group:eng#member`, which ordinary writes could
+  tear too, and the rare `check` for a group that evaluates the relation's definition) are made
+  again when another commit changed the index meanwhile. **After three such tries the read holds
+  writers off** and reads once more: on PostgreSQL it takes the store's row `FOR SHARE` for as long
+  as that read lasts, so writes to that store wait; on SQLite it reads in one snapshot. Where that
+  cannot be had (a hot standby, a role without `UPDATE` on `zanzibar_store`, a read-only
+  transaction, a `lock_timeout` that runs out, autocommit on PostgreSQL) the lookup raises
+  `StaleLookupIds` after 10 tries, with the reason. `Store.check` and `check_many` never raise it
+  for this: they answer from the set engine. An ordinary write could cause a smaller form of the same: a user created and blocked
+  between two statements of a check passed the grant to everyone made with the block. No database
+  change is needed.
+
 ### Added
 
 - Two tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star`, which `create_all` adds.
@@ -16,6 +34,15 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Fixed
 
+- **0.1.3 can keep allowing a revoked grant from a stalled index.** Another instance removed the
+  grant and its `catch_up()` failed; a store whose session still held the index's cursor row did
+  not see that stall, so `index_stalled` said `False`, and on a `sync=False` store an untokened
+  `check` or lookup went on answering from the stalled index until the session's next commit,
+  rollback or `refresh()` (with `expire_on_commit=False`, until a rollback or `refresh()`). The
+  stall and the cursor position are now read from the database on each read. A `sync=False` store
+  pays one statement per read for it where it paid none before; a `sync=True` store pays no
+  more. `index_stalled` and `stall_error` now read the database, so they can open a transaction
+  on your session, as `check` always could.
 - A `sync=True` store (the default) could keep allowing what had been revoked when something
   else had written to its tuple log without applying the write to its index: a `sync=False`
   store, a bare `TupleSource`, or another version of this library with index tables of its own.

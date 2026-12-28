@@ -58,6 +58,8 @@ from __future__ import annotations
 import random
 import threading
 
+from contextlib import contextmanager
+
 import pytest
 from pyroaring import BitMap
 from sqlalchemy import delete, event, func, text
@@ -69,6 +71,7 @@ from tests.test_tk111_stall_aware_freshness import DIAMOND, _diamond_writes
 from tests.test_tk347_interrupted_write import World
 from zanzibar import (BitmapIds, IndexStalled, InvariantViolation, PathCountExceeded,
                       StaleLookupIds, Store, TablesNotCreated, UndeclaredTypeOrRelation, join_allowed)
+from zanzibar.graphindex import wildcard
 from zanzibar.bitmap_lookup import LibraryIds
 from zanzibar.graphindex import Edge, Node
 from zanzibar.graphindex.id_map import GRAPH_ID_MAP
@@ -672,17 +675,24 @@ def test_an_answer_is_of_one_moment(engine, race):
         assert at >= 2
 
 
+@contextmanager
+def cannot_hold(_session, _store_id):
+    yield 'held off by this test'
+
+
 def test_a_lookup_under_constant_writes_gives_up(session, monkeypatch):
-    """Ten times in a row another commit came in between: an error, not a mixed answer."""
+    """Ten times in a row another commit came in between, and the writers cannot be held off
+    (TK-387): an error, not a mixed answer. Where they can, see ``test_tk380_rebuild_span``."""
     store = Store(session, 's', schema=BLOCKED_GROUPS)
     store.add_tuple(*G_STAR)
-    real, asked = store.widx.lookup_reverse_bitmap, []
+    real, asked = store.widx.lookup_reverse, []      # the read every attempt makes
 
     def meddled(*args, **kw):
         asked.append(1)
         store.add_tuple('user:amy', 'member', f'group:g{len(asked)}')
         return real(*args, **kw)
-    monkeypatch.setattr(store.widx, 'lookup_reverse_bitmap', meddled)
+    monkeypatch.setattr(store.widx, 'lookup_reverse', meddled)
+    monkeypatch.setattr(wildcard, 'one_state', cannot_hold)
     with pytest.raises(StaleLookupIds, match='during each of 10 attempts'):
         store.lookup_reverse_bitmap('viewer', 'doc:9', subject_type='group',
                                     subject_predicate='member')

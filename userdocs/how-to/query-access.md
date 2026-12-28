@@ -355,19 +355,25 @@ read a result through them rather than through `node_ids`.
 
 ### When writes land during a lookup
 
-`lookup` and `lookup_reverse` read the database in several statements. If another process
-commits writes in between, the answer can mix rows from before and after them, and **can list
-someone who had access at neither moment**. A token does not prevent it.
+Some reads take several statements: `lookup_reverse`, and `lookup` of a userset such as
+`group:eng#member`. If another process commits writes in between, the library sees it and reads
+again, so you do not get rows from before and after a write mixed into one answer.
 
-The two lookups that read the most start again when that happens: `lookup_reverse` on a
-relation with `and` / `but not`, and `lookup` of a userset on a schema that has such a relation.
-They try three times. The third answer is returned without that test, so it can be mixed if
-writes commit during all three attempts, which takes a store that is written to all the time.
+After three such tries it reads once more while writers cannot change anything. **On PostgreSQL
+this makes writes to that store wait** until that one read ends; reads are not held up. So a slow
+lookup on a store that is written to all the time costs the writers some throughput. On SQLite the
+read is made in one snapshot.
 
-{py:meth}`Store.lookup_bitmap <zanzibar.Store.lookup_bitmap>` and
-{py:meth}`Store.lookup_reverse_bitmap <zanzibar.Store.lookup_reverse_bitmap>` never return a mixed
-answer: they read in one statement, or raise {py:exc}`zanzibar.StaleLookupIds` when writes
-interrupted every attempt.
+A writer that holds the store's lock and then wants a row of your own tables that the reading
+transaction has locked deadlocks with it; PostgreSQL cancels one of the two.
+
+The library sets no limit on that wait; set `lock_timeout` or `statement_timeout` on the
+reading connection if you need one.
+
+Where writers cannot be held off, the lookup raises {py:exc}`zanzibar.StaleLookupIds` after 10
+tries and says why: on a hot standby, with a database role that has no `UPDATE` privilege on
+`zanzibar_store`, in a read-only transaction, when your `lock_timeout` runs out, or with
+autocommit on PostgreSQL. A lookup of a user, `check` and `check_many` do not raise it for this.
 
 The next lookup reads everything again. Before you act on one name of a list, `check` that
 name.

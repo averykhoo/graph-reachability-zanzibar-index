@@ -181,15 +181,17 @@ def test_transient_failure_stalls_until_the_next_good_batch(session, monkeypatch
     # stall counts only while it sits AT the cursor: any advance invalidates it even
     # if nothing cleared it.
     cs.cursor.stalled_after = cs.cursor.applied_log_id - 1
+    session.flush()                     # the store reads the row as stored (TK-392)
     assert not cs.index_stalled and cs.stall_error is None
     cs.cursor.stalled_after = cs.cursor.applied_log_id
+    session.flush()                     # the store reads the row as stored (TK-392)
     assert cs.index_stalled
     session.rollback()
 
 
 def test_replica_reader_sees_a_stall_recorded_by_another_instance(tmp_path):
-    """D1 + D5: the stall is PERSISTED, so a reader instance whose own catch_up never
-    runs stops trusting the index after its next refresh()."""
+    """D1 + D5: the stall is PERSISTED and read as stored (TK-392), so a reader instance
+    whose own catch_up never runs stops trusting the index."""
     engine = create_engine(f'sqlite:///{tmp_path / "st.db"}')
     SQLModel.metadata.create_all(engine)
     with Session(engine) as ws, Session(engine) as rs:

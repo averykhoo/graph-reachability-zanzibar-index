@@ -217,6 +217,12 @@ class StaleLookupIds(ZanzibarError, KeyError):
         return (self.__class__, (self.field, self.ids, self.reason))
 
 
+class _KeptMoving(StaleLookupIds):
+    """A read of several statements that writers moved every time it was tried, and could not
+    be held off (TK-387). Apart from its parent: ``Store.check`` answers this one from the set
+    engine."""
+
+
 def _reject_unlogged_write(engine: 'SetEngine', op: str) -> None:
     """Raise ``UnloggedWriteRefused`` naming the op and the sanctioned replacement.
 

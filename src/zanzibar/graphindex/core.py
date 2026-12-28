@@ -525,6 +525,47 @@ def _ensure_sqlite_busy_timeout(session: Session) -> None:
         conn.exec_driver_sql(f'PRAGMA busy_timeout={int(SQLITE_BUSY_TIMEOUT_MS)}')
 
 
+#: SQLSTATEs by which the server refuses the store row's lock, and what each one means.
+_NO_LOCK = {'42501': 'the database role has no UPDATE privilege on zanzibar_store',
+            '25006': 'the transaction is read only (a hot standby)',
+            '55P03': 'the lock was not had within lock_timeout'}
+
+
+@contextmanager
+def one_state(session: Session, store_id: str) -> Iterator[str | None]:
+    """For reads of several statements that no commit can tear, in the caller's own
+    transaction. Yields None when that holds, else why it cannot be had.
+
+    PostgreSQL: the store's row is locked ``FOR SHARE``, so index writers wait until the block
+    ends. SQLite: a savepoint keeps one snapshot (without WAL, writers wait too). Both end by
+    ``ROLLBACK TO SAVEPOINT``, which gives the lock back; nothing of the caller's is flushed,
+    expired or committed. The block must only read."""
+    # TK-387. Plain SAVEPOINT statements: ``begin_nested`` flushes, and expires on rollback.
+    conn = session.connection()
+    sqlite = is_sqlite(session)
+    if not sqlite and getattr(conn.connection.driver_connection, 'autocommit', False) is True:
+        yield 'the connection is in autocommit mode, where a lock ends with its statement'
+        return
+    conn.exec_driver_sql('SAVEPOINT zanzibar_one_state')
+    try:
+        why = None
+        if not sqlite:
+            try:
+                conn.execute(sa_select(IndexStore.__table__.c.id)  # type: ignore[attr-defined]
+                             .where(IndexStore.__table__.c.id == store_id)  # type: ignore[attr-defined]
+                             .with_for_update(read=True))
+            except DBAPIError as exc:
+                why = _NO_LOCK.get(getattr(exc.orig, 'pgcode', None) or '')
+                if why is None:
+                    raise
+                conn.exec_driver_sql('ROLLBACK TO SAVEPOINT zanzibar_one_state')
+        with session.no_autoflush:          # a flush would be rolled back below
+            yield why
+    finally:
+        conn.exec_driver_sql('ROLLBACK TO SAVEPOINT zanzibar_one_state')
+        conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_one_state')
+
+
 def take_row_write_lock(session: Session, lock_select, lock_update):
     """Take the per-store write lock for the rest of the transaction.
 
@@ -872,6 +913,10 @@ def _pieces(subjects: list[tuple[int, int]], objects: list[tuple[int, int]], bou
             yield subjects[i:i + size], objects[j:j + bound]
 
 
+#: Key of ``Session.info``: ``{store id: derived relations}`` of the facades built on it.
+DERIVED_FAMILIES = 'zanzibar.derived_families'
+
+
 class ReachabilityIndex:
     """
     Stateful interface to interact with the transitive closure DAG.
@@ -904,6 +949,10 @@ class ReachabilityIndex:
         # below and that attribute's comment for why the window must belong to the
         # thread that opened it.
         self._writing_derived_flag = _ThreadFlag()
+        #: ``(object type, relation)`` of the schema's derived relations, set by the
+        #: ``WildcardIndex`` over this index; a set store refuses other writes into them (TK-388).
+        #: ``None``: no facade here, ``_derived_of_store`` asks the session.
+        self.derived_families: frozenset[tuple[str, str]] | None = None
         # TK112 (2026-10-03b): the fan-out cap is a SYNC-ADMISSION bound. The async apply
         # step and the non-bulk ``build_index`` replay rows that are already committed
         # truth, so they open this window and an over-cap edge is materialised with a
@@ -1237,6 +1286,32 @@ class ReachabilityIndex:
                 m.room(len(some) * len(others))
                 m.change_block(some, others, sign)
 
+    def _derived_of_store(self) -> frozenset[tuple[str, str]]:
+        """This index's derived relations, else those of the last ``WildcardIndex`` built on
+        this session for this store id, so that an index without one refuses too (TK-388)."""
+        if self.derived_families is not None:
+            return self.derived_families
+        return self.session.info.get(DERIVED_FAMILIES, {}).get(self.store_id, frozenset())
+
+    def _refuse_stray_family(self, m: Overlay, object_type: str, relation: str) -> None:
+        """Only the delta processor writes a direct edge into a derived relation. On a set
+        store, which keeps no flag for an audit to check, this refusal is what holds that
+        (TK-388); on rows it is I5 (``invariants.py``) and nothing is refused here."""
+        if (m.sets and not self._writing_derived
+                and (object_type, relation) in self._derived_of_store()):
+            raise InvariantViolation(
+                f'I5: store {self.store_id!r}: {relation!r} on {object_type} is a derived '
+                f'relation, and only the delta processor writes a direct edge into it (write '
+                f'the tuple through RuleSet.apply and run the cascade)')
+
+    def _refuse_stray_edge(self, m: Overlay, object_id: int) -> None:
+        """``_refuse_stray_family`` of the node an edge ends on; a wildcard node is no
+        derived relation's node."""
+        if m.sets and not self._writing_derived and self._derived_of_store():
+            node = m.load_nodes((object_id,)).get(object_id)
+            if node is not None and node.wildcard == '':
+                self._refuse_stray_family(m, node.type, node.predicate)
+
     def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
         """One direct edge more (``count`` 1) or fewer (-1), with everything that follows from
         it: the closure rows, their flips, the ``reference_count`` of both nodes, and implicit
@@ -1258,6 +1333,7 @@ class ReachabilityIndex:
                     raise ValueError('node-removal shortcut only supports count == -1')
                 self._remove_node_unsafe(m, subject_id)
                 return
+            self._refuse_stray_edge(m, object_id)
             above, below = self._region(m, subject_id, object_id, count)
             this, that = [(subject_id, 1)], [(object_id, 1)]
             blocks = [(above, below), (this, below), (above, that)]
@@ -1515,6 +1591,7 @@ class ReachabilityIndex:
         if count not in (-1, 1):
             raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
         with self._write_call() as m:
+            self._refuse_stray_edge(m, object_id)
             below = self._paths_below(m, subject_ids[0], object_id, count)
             self._require_live_nodes(m, *subject_ids, object_id)
             nodes, target = m.load_nodes(subject_ids), m.load_nodes((object_id,))[object_id]
@@ -1633,8 +1710,10 @@ class ReachabilityIndex:
         edge that would create a cycle."""
         validate_write_identifiers(subject_predicate, subject_type, subject_name,
                                    relation, object_type, object_name)
-        with self._write_call():    # which locks BEFORE the resolution: a concurrent remove_node
-            # in the resolve-then-mutate gap would hand us stale ids (blind-audit C2)
+        with self._write_call() as m:  # which locks BEFORE the resolution: a concurrent
+            # remove_node in the resolve-then-mutate gap would hand us stale ids (blind-audit C2)
+            if object_name != '*':                   # before a node is made
+                self._refuse_stray_family(m, object_type, relation)
             _subject = self.node(subject_predicate, subject_type, subject_name,
                                  create_if_missing=True)
             _object = self.node(relation, object_type, object_name, create_if_missing=True)
@@ -1647,7 +1726,9 @@ class ReachabilityIndex:
         (``AdmissionRejected``) an edge that does not exist."""
         validate_write_identifiers(subject_predicate, subject_type, subject_name,
                                    relation, object_type, object_name)
-        with self._write_call():    # which locks before the resolution (blind-audit C2)
+        with self._write_call() as m:  # which locks before the resolution (blind-audit C2)
+            if object_name != '*':
+                self._refuse_stray_family(m, object_type, relation)
             try:
                 _subject = self.node(subject_predicate, subject_type, subject_name,
                                      create_if_missing=False)
@@ -1677,7 +1758,19 @@ class ReachabilityIndex:
     def check_reachable(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str,
                         relation: str, object_type: str, object_name: str) -> bool:
         """Is the object's ``relation`` node reachable from the subject node?
-        ``False`` when either node does not exist."""
+        ``False`` when either node does not exist. One statement outside a write, so the
+        nodes and the edge are of one moment (TK-380)."""
+        if (self._node_cache is None and '*' not in (subject_name, object_name)
+                and opened(self.session, self.store_id) is None):
+            from . import checkreads            # it needs the pair sets, which need this module
+            sp = '...' if subject_predicate is Ellipsis else subject_predicate
+            keys = [(sp, subject_type, subject_name, ''),
+                    (relation, object_type, object_name, '')]
+            probe = ((0, 1, False),)
+            return self.read_pairs(
+                lambda: checkreads.any_pair(self.session, self.store_id, keys, probe, None),
+                lambda: checkreads.any_pair_of_sets(
+                    self.session, self.store_id, keys, probe, None))
         try:
             _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=False)
             _object = self.node(relation, object_type, object_name, create_if_missing=False)

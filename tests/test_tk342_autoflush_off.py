@@ -697,9 +697,10 @@ UNDECORATED = {
     'graphindex.cascade_mark': {MEMORY: 'clear keep_bumps kept_bumps owed_stores'},
     'graphindex.bulk_build.PairRows': {MEMORY: '__init__ finish', LOAD: 'write'},
     'graphindex.bulk_build.PairSetRows': {MEMORY: '__init__', LOAD: 'write finish'},
+    'graphindex.checkreads': {READS: 'any_pair any_pair_of_sets derived'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
-              'assert_write_lock_effective try_row_write_lock is_read_only analyze_table',
+              'assert_write_lock_effective try_row_write_lock is_read_only analyze_table one_state',
         LOAD: 'reserve_node_ids load_rows',
         STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
                    'delete_rows rows_by_key upsert_rows delete_by_key',
@@ -898,7 +899,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('ReachabilityIndex._resolve_nodes', ['zanzibar_node']) in unflushed_reads
+        assert ('any_pair', ['zanzibar_node']) in unflushed_reads
         s.rollback()
 
 

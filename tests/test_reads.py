@@ -197,17 +197,11 @@ def _node_statements(stmts):
 
 
 def test_untainted_check_resolves_its_node_ids_in_one_statement():
-    """R6-6: ONE node statement per untainted check, not one per identity.
+    """One statement per untainted check, and it is the one that looks the node ids up.
 
-    The floor is derived, not tuned: `check` needs up to four node ids and they are
-    independent, so one row-value IN over `zanzibar_node_unique_constraint` answers all of
-    them (`ReachabilityIndex.resolve_node_ids`). Asserting `== 1` rather than `<= 4`
-    is the point -- the pre-R6-6 code passed `<= 4`.
-
-    ⚠ `== 1` and not `<= 1`: zero node statements would mean the resolution stopped
-    happening at all (or the counter stopped seeing it), which must not read as an
-    even better result. Same reason the edge-probe test above asserts `== 1` on the
-    positive cases.
+    R6-6 batched the four id lookups into one statement in front of the edge probe; TK-380
+    moved them into the probe itself (``checkreads.py``), so that no id is older than the
+    pairs read with it. Two statements again is red here.
     """
     session, widx = _r66_index()
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
@@ -222,10 +216,8 @@ def test_untainted_check_resolves_its_node_ids_in_one_statement():
     ]:
         with _count_statements(session) as stmts:
             assert widx.check(*q) is expected, q
-        nodes = _node_statements(stmts)
-        assert len(nodes) == 1, (
-            f'{q}: expected exactly ONE batched node-resolution statement, got '
-            f'{len(nodes)}:\n' + '\n'.join(nodes))
+        assert len(stmts) == 1 and _mentions_table('zanzibar_node', stmts[0]), (
+            f'{q}: expected exactly ONE statement, got {len(stmts)}:\n' + '\n'.join(stmts))
     session.close()
 
 
