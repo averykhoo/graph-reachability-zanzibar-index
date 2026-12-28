@@ -2054,7 +2054,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   instance-local set engines synced by tailing the log — locks
   (`src/zanzibar/store/source.py::TupleSource._lock_source`), per-`Session` state, and
   catch-up cadence (`::TupleSource.catch_up_evaluator` /
-  `src/zanzibar/setengine/engine.py::SetEngine.apply_logged`). **No Lean change needed**, for
+  `src/zanzibar/setengine/engine.py::SetEngine.apply_logged`). Since TK-390 (re-read 2026-12-28)
+  the catch-up first rebuilds when a row it tailed was rolled back; the replay is unchanged.
+  **No Lean change needed**, for
   three reasons. (a) The set-engine Lean layer (§2) models the evaluator as a
   **pure function of a store**, and a lagging replica's state is the fold of an
   admission-validated log **PREFIX**; every such prefix is itself a valid store,
