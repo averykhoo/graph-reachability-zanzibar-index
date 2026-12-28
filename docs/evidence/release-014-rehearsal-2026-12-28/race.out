@@ -1,2 +1,2 @@
-0.1.3 {'checks': 6567, 'banned user allowed by check': 250, 'lookups': 5696, 'banned user listed as allowed by lookup': 0, 'rebuilds': 1237, 'errors': 1019}
-0.1.4 {'checks': 11312, 'banned user allowed by check': 0, 'lookups': 11312, 'banned user listed as allowed by lookup': 0, 'rebuilds': 462, 'errors': 222}
+0.1.3 {'checks': 6116, 'banned user allowed by check': 235, 'lookups': 5267, 'banned user listed as allowed by lookup': 0, 'rebuilds': 1165, 'errors': 963} errors by type: {'StaleLookupIds': 963}
+0.1.4 {'checks': 11889, 'banned user allowed by check': 0, 'lookups': 11889, 'banned user listed as allowed by lookup': 0, 'rebuilds': 411, 'errors': 132} errors by type: {'StaleLookupIds': 132}

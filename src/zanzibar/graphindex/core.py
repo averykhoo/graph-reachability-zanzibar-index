@@ -531,6 +531,13 @@ _NO_LOCK = {'42501': 'the database role has no UPDATE privilege on zanzibar_stor
             '55P03': 'the lock was not had within lock_timeout'}
 
 
+def driver_in_transaction(raw: Any) -> bool:
+    """Whether the server already holds a transaction open on this driver connection, so that
+    PostgreSQL would refuse a new isolation level. False where the driver cannot say."""
+    # 0 is "idle" in psycopg2 and psycopg.
+    return getattr(getattr(raw, 'info', None), 'transaction_status', 0) != 0
+
+
 @contextmanager
 def one_state(session: Session, store_id: str) -> Iterator[str | None]:
     """For reads of several statements that no commit can tear, in the caller's own
