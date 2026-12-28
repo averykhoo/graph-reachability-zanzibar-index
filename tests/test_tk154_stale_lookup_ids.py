@@ -10,11 +10,11 @@ Properties guarded
   acquires FRESH ids does not invalidate a held result (the precision choice: frees, not
   writes). A hand-built (unstamped) result with an id naming no entity raises the same
   named error instead of a raw ``KeyError``.
-* **Graph (D3).** ``zanzibar_node`` is created with ``AUTOINCREMENT`` on SQLite, so a
+* **Graph (D3).** ``zanzibar_node_v2`` is created with ``AUTOINCREMENT`` on SQLite, so a
   removed node's id is never handed out again: a stale ``LookupResult`` id can only go
   MISSING, and ``Store.result_keys`` / ``excluded_keys`` raise ``StaleLookupIds`` for it. A
-  ``Store`` refuses to open a 0.0.x SQLite file whose ``zanzibar_node`` lacks
-  ``AUTOINCREMENT`` (``TablesOutdated``, a ``ZanzibarError`` and a ``RuntimeError``).
+  0.0.x ``zanzibar_node`` without it is another table, which the library does not use
+  (TK-372); ``TablesOutdated`` is no longer raised and stays importable.
 
 Two PERMANENT instrument controls (t9, t10) remove the guard by monkeypatch and assert the
 WRONG key comes back, so the fixtures are proven to really recycle an id: if they ever stop
@@ -36,7 +36,6 @@ from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine
 
 import zanzibar
-import zanzibar.store._store as store_mod
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar.setengine import SetEngine, SetLookupResult
 from zanzibar.setengine.engine import StaleLookupIds
@@ -181,7 +180,7 @@ def test_hand_built_result_with_a_missing_id_raises_the_named_error(mem_engine):
 
 def _node_ddl(conn) -> str:
     return conn.execute(text(
-        "select sql from sqlite_master where type='table' and name='zanzibar_node'")).scalar()
+        "select sql from sqlite_master where type='table' and name='zanzibar_node_v2'")).scalar()
 
 
 def _graph_reuse_sequence(store: Store):
@@ -225,32 +224,31 @@ def test_graph_node_ids_are_never_reused_on_sqlite(mem_engine):
 
 
 def _downgrade_node_table(engine) -> None:
-    """Re-create ``zanzibar_node`` with the 0.0.x DDL (no ``AUTOINCREMENT``), keeping its
+    """Re-create ``zanzibar_node_v2`` with the 0.0.x DDL (no ``AUTOINCREMENT``), keeping its
     indexes."""
     with engine.begin() as c:
         ddl = _node_ddl(c)
         indexes = [row[0] for row in c.execute(text(
-            "select sql from sqlite_master where type='index' and tbl_name='zanzibar_node' "
+            "select sql from sqlite_master where type='index' and tbl_name='zanzibar_node_v2' "
             "and sql is not null"))]
         assert 'AUTOINCREMENT' in ddl.upper()
-        c.execute(text('DROP TABLE zanzibar_node'))
+        c.execute(text('DROP TABLE zanzibar_node_v2'))
         c.execute(text(ddl.replace(' AUTOINCREMENT', '').replace(' autoincrement', '')))
         for sql in indexes:
             c.execute(text(sql))
         assert 'AUTOINCREMENT' not in _node_ddl(c).upper()
 
 
-def test_store_refuses_a_legacy_node_table(mem_engine):
-    """Sabotage S4 observed 2026-10-16 (``refuse_reusable_node_ids`` returns at once):
-    ``Failed: DID NOT RAISE TablesOutdated``."""
-    _downgrade_node_table(mem_engine)
+def test_a_legacy_node_table_beside_does_not_matter(mem_engine):
+    """A 0.0.x file's ``zanzibar_node`` (no ``AUTOINCREMENT``) holding nothing: the store
+    opens, and its own node table never reuses an id."""
+    with mem_engine.begin() as c:
+        c.execute(text('CREATE TABLE zanzibar_node (id INTEGER PRIMARY KEY, store_id VARCHAR)'))
     with Session(mem_engine) as s:
-        with pytest.raises(TablesOutdated, match='AUTOINCREMENT') as ei:
-            Store(s, 'g', schema=S)
-        assert 'new database file' in str(ei.value).lower()
-        assert isinstance(ei.value, RuntimeError) and isinstance(ei.value, ZanzibarError)
-        assert ei.value.table == 'zanzibar_node'
-    assert zanzibar.TablesOutdated is TablesOutdated
+        store = Store(s, 'g', schema=S)
+        r = _graph_reuse_sequence(store)
+        with pytest.raises(StaleLookupIds, match='run the lookup again'):
+            store.result_keys(r)
 
 
 def test_sabotage_control_set_engine_without_the_stamp_check_translates_wrong(
@@ -266,15 +264,13 @@ def test_sabotage_control_set_engine_without_the_stamp_check_translates_wrong(
         assert se.excluded_keys(r) == {('doc', 'd', 'banned')}
 
 
-def test_sabotage_control_graph_without_autoincrement_translates_wrong(
-        mem_engine, monkeypatch):
-    """PERMANENT instrument control: on a 0.0.x table with the refusal bypassed, the held
+def test_sabotage_control_graph_without_autoincrement_translates_wrong(mem_engine):
+    """PERMANENT instrument control: on a node table without ``AUTOINCREMENT`` the held
     result translates to ``{('user', 'b', '...'), ('doc', 'e', 'reader')}`` -- SQLite reused
     the removed nodes' rowids (TK144: the held result also named the target's own userset
     ``doc:d#reader``, whose recycled rowid now names ``doc:e#reader``). AUTOINCREMENT is what
     t7 relies on."""
     _downgrade_node_table(mem_engine)
-    monkeypatch.setattr(store_mod, 'refuse_reusable_node_ids', lambda session: None)
     with Session(mem_engine) as s:
         store = Store(s, 'g', schema=S)
         r = _graph_reuse_sequence(store)

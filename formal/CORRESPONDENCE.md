@@ -1301,7 +1301,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
 * **The id map and the bitmap answers (added 2026-12-25, `TK-318`).** `lookup_bitmap` on every
   backend is the plain lookup's answer, with each name replaced by a number. Lean has no numbers and
   no bitmaps, so this last step is unmodelled. For the graph index the numbers are in
-  `zanzibar_index_entity`, kept by `src/zanzibar/graphindex/overlay.py::Overlay._name_entities`
+  `zanzibar_index_entity_v2`, kept by `src/zanzibar/graphindex/overlay.py::Overlay._name_entities`
   and `src/zanzibar/graphindex/id_map.py::complete_id_map`, and started afresh by
   `src/zanzibar/graphindex/id_map.py::restart_id_map` in a build. The map is written beside the
   closure and nothing in the closure, the cascade or `check` reads it, so the graph theorems do not

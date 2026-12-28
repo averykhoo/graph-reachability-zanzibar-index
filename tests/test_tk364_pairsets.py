@@ -510,11 +510,11 @@ def test_only_the_pair_tables_are_written(engine):
             sets.clear()
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
-    written.discard(('UPDATE', 'zanzibar_store'))
+    written.discard(('UPDATE', 'zanzibar_store_v2'))
     # ``clear`` also takes the sets over the residues (TK-382): they are of the set form too.
     assert {table for _, table in written} == {
-        PAIR_TABLE_PREFIX + n for n in ('out', 'in', 'family', 'where')} | {
-        'zanzibar_residue_by_subject', 'zanzibar_residue_star'}, written
+        PAIR_TABLE_PREFIX + n + '_v2' for n in ('out', 'in', 'family', 'where')} | {
+        'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2'}, written
 
 
 def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
@@ -547,7 +547,7 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
         # ``iter_pairs`` streams: the walk of the nodes gives its order, nothing is sorted.
-        streamed = [(t, p) for t, p in asked if 'JOIN zanzibar_node' in t]
+        streamed = [(t, p) for t, p in asked if 'JOIN zanzibar_node_v2' in t]
         assert len(streamed) == 1, asked
         plan = [row[-1] for row in session.connection().exec_driver_sql(
             'EXPLAIN QUERY PLAN ' + streamed[0][0], streamed[0][1])]
@@ -559,8 +559,8 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
         searches = [s for s in steps if s.startswith(('SEARCH', 'SCAN zanzibar'))]
         for s in searches:
             assert s.startswith('SEARCH'), s
-            last = {'zanzibar_reach_out': 'chunk=?', 'zanzibar_reach_in': 'chunk=?',
-                    'zanzibar_reach_where': 'block=?', 'zanzibar_reach_family': 'chunk=?',
+            last = {'zanzibar_reach_out_v2': 'chunk=?', 'zanzibar_reach_in_v2': 'chunk=?',
+                    'zanzibar_reach_where_v2': 'block=?', 'zanzibar_reach_family_v2': 'chunk=?',
                     'w': 'predicate=?'}                 # ``reached``: the whole relation
             assert last[s.split()[1]] in s, s
         assert len(searches) >= 6, steps
@@ -766,10 +766,10 @@ def test_births_and_deaths_out_of_order_are_refused(engine):
 
 
 @pytest.mark.parametrize('damage, changes', [
-    ('delete from zanzibar_reach_out', {(1, 2): (-1, -1)}),      # a removal finds no bit
-    ('delete from zanzibar_reach_in', {(1, 2): (1, 1)}),         # an addition finds its bit
-    ('delete from zanzibar_reach_where', {(1, 2): (-1, -1), (1, 3): (-1, -1)}),
-    ('delete from zanzibar_reach_in', {(1, 2): (-1, -1)}),
+    ('delete from zanzibar_reach_out_v2', {(1, 2): (-1, -1)}),      # a removal finds no bit
+    ('delete from zanzibar_reach_in_v2', {(1, 2): (1, 1)}),         # an addition finds its bit
+    ('delete from zanzibar_reach_where_v2', {(1, 2): (-1, -1), (1, 3): (-1, -1)}),
+    ('delete from zanzibar_reach_in_v2', {(1, 2): (-1, -1)}),
 ], ids=['out-lost', 'in-lost', 'where-lost', 'in-lost-removal'])
 def test_a_change_on_disagreeing_tables_raises(engine, damage, changes):
     """One table damaged behind ``apply``'s back: the next change there refuses, rather than
@@ -788,7 +788,7 @@ def test_reached_refuses_a_chunk_that_holds_nothing(engine):
         add_nodes(session, 'a', [1, 2])
         sets = PairSets(session, 'a', _test_layout=SMALL)
         sets.apply({(1, 2): (1, 1)}, [(2, 'doc', 'view')])
-        session.connection().exec_driver_sql('delete from zanzibar_reach_family')
+        session.connection().exec_driver_sql('delete from zanzibar_reach_family_v2')
         with pytest.raises(InvariantViolation, match='holds nothing'):
             sets.reached(1, 'doc', 'view')
 
@@ -841,7 +841,7 @@ def test_clear_locks_before_it_deletes(engine):
         first = next(s for s in statements
                      if s.split()[0].upper() in ('SELECT', 'UPDATE', 'DELETE')
                      and 'zanzibar_' in s)
-        assert 'zanzibar_store' in first, first
+        assert 'zanzibar_store_v2' in first, first
     finally:
         other.dispose()
 
@@ -887,11 +887,11 @@ def test_rows_of_no_node_are_listed_and_cleared(engine):
         # Ids that are no node: what a node deleted without its pairs would leave.
         a.apply({(50, 60): (1, 1)}, [(60, 'doc', 'view')])
         assert list(a.iter_pairs()) == [(1, 2, 1, 1)]
-        assert a.orphans() == {'zanzibar_reach_out': [50], 'zanzibar_reach_in': [60],
-                               'zanzibar_reach_where': [50]}
+        assert a.orphans() == {'zanzibar_reach_out_v2': [50], 'zanzibar_reach_in_v2': [60],
+                               'zanzibar_reach_where_v2': [50]}
         # ``clear`` finds what its family rows name (60), not what nothing says is its own (50).
         a.clear()
-        assert a.orphans() == {'zanzibar_reach_out': [50], 'zanzibar_reach_where': [50]}
+        assert a.orphans() == {'zanzibar_reach_out_v2': [50], 'zanzibar_reach_where_v2': [50]}
         a.clear_orphans()
         assert a.orphans() == {}
         other = Model()

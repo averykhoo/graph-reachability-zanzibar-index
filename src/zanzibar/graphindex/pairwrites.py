@@ -3,7 +3,7 @@
 from the mark it read with the store lock (``pairform.py``).
 
 Its changes go to all four ``zanzibar_reach_*`` tables through ``PairSets.apply``, each as the
-net change of a pair, and a concrete node is in ``zanzibar_reach_family`` from the statement
+net change of a pair, and a concrete node is in ``zanzibar_reach_family_v2`` from the statement
 after its insert to the one before its delete. A raise part way leaves the tables half changed:
 the overlay is then torn and the transaction refuses to commit.
 """
@@ -23,7 +23,7 @@ from .pairsets import PairSets
 
 
 def _concrete(nodes: Iterable[Node]) -> list[tuple[int, str, str]]:
-    """``(id, type, predicate)`` of the nodes that ``zanzibar_reach_family`` lists."""
+    """``(id, type, predicate)`` of the nodes that ``zanzibar_reach_family_v2`` lists."""
     return [(core.persisted_id(n), n.type, n.predicate) for n in nodes if n.wildcard == '']
 
 

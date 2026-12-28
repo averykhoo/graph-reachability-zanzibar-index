@@ -77,7 +77,7 @@ src/zanzibar/graphindex/
                          derived read path (edge + residue), lookups
   processor.py           DeltaProcessor: stratified IVM cascade for boolean relations
   blocks.py              one stratum of a cascade evaluated as blocks: the same people on many objects at once
-  id_map.py              the numbers of the index's names (zanzibar_index_entity), one
+  id_map.py              the numbers of the index's names (zanzibar_index_entity_v2), one
                          generation per build; lookup_bitmap answers in them
   cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it
   outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
@@ -147,7 +147,8 @@ each top-level name went to.
 **Tables renamed again in TK122 (2026-10-07):** every table name in the right-hand
 column above now carries a `zanzibar_` prefix (`node` -> `zanzibar_node`, ...), and so do the
 explicit constraint names (`zanzibar_node_unique_constraint`) and index names
-(`ix_zanzibar_edge_store_object`). Class names did not change. The tables no longer set
+(`ix_zanzibar_edge_store_object`). Class names did not change. Since TK-372 the graph index's
+tables, constraints and indexes also end in `_v2` (`zanzibar_node_v2`). The tables no longer set
 `extend_existing`, so a clash with a consumer's own table is a loud `InvalidRequestError`,
 never a silent merge (`tests/test_tk122_table_namespace.py`). Why:
 `docs/pypi-readiness-2026-10-07.md` sec 2 B2.

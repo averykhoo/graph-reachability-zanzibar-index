@@ -456,8 +456,8 @@ def test_the_store_is_locked_before_the_batch_reads(tmp_path):
             w.widx.processor_writes = False
         sql = [s for s, _ in seen]
         lock = next(i for i, s in enumerate(sql) if (
-            s.startswith('UPDATE zanzibar_store') or s.endswith('FOR UPDATE')))
-        assert lock < next(i for i, s in enumerate(sql) if 'zanzibar_edge' in s)
+            s.startswith('UPDATE zanzibar_store_v2') or s.endswith('FOR UPDATE')))
+        assert lock < next(i for i, s in enumerate(sql) if 'zanzibar_edge_v2' in s)
         w.session.rollback()
 
 
@@ -474,7 +474,7 @@ def test_objects_the_session_holds_follow_the_batch(tmp_path):
         w.proc._write_derived_people(people, ('folder', 'viewer', 'g'), add=True)
         assert [n.reference_count for n in people] == [c + 1 for c in counts]
         stored = w.session.connection().exec_driver_sql(
-            "select id, indirect_edge_count from zanzibar_edge where store_id = 'g'").all()
+            "select id, indirect_edge_count from zanzibar_edge_v2 where store_id = 'g'").all()
         now = w.session.exec(select(Edge).where(Edge.store_id == w.store_id)).all()
         assert {e.id: e.indirect_edge_count for e in now} == dict(stored)
         assert any(dict(stored)[e.id] == 2 for e in held)      # one of the held rows did change
@@ -483,7 +483,7 @@ def test_objects_the_session_holds_follow_the_batch(tmp_path):
         w.proc._write_derived_people(people, ('folder', 'viewer', 'g'), add=False)
         assert [n.reference_count for n in people] == counts
         left = {i for i, _ in w.session.connection().exec_driver_sql(
-            "select id, 1 from zanzibar_edge where store_id = 'g'")}
+            "select id, 1 from zanzibar_edge_v2 where store_id = 'g'")}
         assert len(held - left) == 2 and {
             k[1][0] for k in w.session.identity_map.keys() if k[0] is Edge} <= left
         w.session.commit()                                     # and paranoia finds nothing

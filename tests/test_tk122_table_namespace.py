@@ -47,7 +47,7 @@ index numbers its names in `zanzibar_index_entity`, under `zanzibar_index_genera
 index's pair sets add four `zanzibar_reach_*` tables (not wired in yet).
 
 20 -> 22, and sixteen -> eighteen for a `Store` user, on 2026-12-27 (TK-382, deliberate): the
-reverse index of a set store adds `zanzibar_residue_by_subject` and `zanzibar_residue_star`.
+reverse index of a set store adds `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`.
 """
 import inspect
 import os
@@ -120,7 +120,7 @@ def test_a_store_user_still_gets_exactly_eighteen_tables():
     assert r.stdout.startswith("18 ") and "zanzibar_bm_" not in r.stdout, r.stdout
 
 
-@pytest.mark.parametrize("table", ["zanzibar_node", "zanzibar_store", "zanzibar_tuple_log"])
+@pytest.mark.parametrize("table", ["zanzibar_node_v2", "zanzibar_store_v2", "zanzibar_tuple_log"])
 def test_a_consumer_table_declared_first_makes_our_import_fail_loudly(table):
     """The direction that USED to merge silently: consumer first, library second.
     Without `extend_existing` SQLAlchemy refuses the second declaration."""
@@ -152,7 +152,7 @@ def test_a_consumer_table_with_a_generic_name_is_left_alone():
             label: str
         import zanzibar.graphindex
         print(sorted(c.name for c in SQLModel.metadata.tables["node"].columns))
-        print("zanzibar_node" in SQLModel.metadata.tables)
+        print("zanzibar_node_v2" in SQLModel.metadata.tables)
         """)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split("\n")[:2] == ["['id', 'label']", "True"], r.stdout

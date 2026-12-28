@@ -8,14 +8,14 @@ What is pinned here beyond "it works":
 
 * D2 atomicity -- a build that fails after the schema was saved leaves NO ``SchemaRecord``
   (the hand recipe commits between the steps; adopt does not).
-* D3 refuse-before-build -- an outdated SQLite file (``TablesOutdated``) and a refused
-  isolation level (``UnsafeIsolationLevel``) leave no cursor and no schema committed.
+* D3 refuse-before-build -- a refused isolation level (``UnsafeIsolationLevel``) leaves no
+  cursor and no schema committed.
   Without D3 the SAME exception type still surfaces (from the ``Store`` open at the end), so
   the type alone would pass by PASSING; the pins read the committed state instead.
 
 Sabotage, observed 2026-10-19 (each restored green; literal output in the test docstrings):
-S1 a ``session.commit()`` after ``save_schema`` in ``Store.adopt`` (D2); S2 the
-``refuse_reusable_node_ids(session)`` call deleted from ``Store.adopt`` (D3); S3 the
+S1 a ``session.commit()`` after ``save_schema`` in ``Store.adopt`` (D2); S2 (the 0.0.x
+table refusal, gone with that guard under TK-372); S3 the
 ``assert_read_isolation(session)`` call deleted from ``Store.adopt`` (D3). After the review
 fix (same day): S4 the early ``paranoia`` / ``ops`` checks deleted (4 failed, 15 passed);
 S5 ``object_wildcard_shapes`` dropped from the ``save_schema`` call (1 failed, 18 passed).
@@ -24,8 +24,7 @@ The S1-S3 counts below were taken at 14 tests, before the review fix added five.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import text
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 import zanzibar
 import zanzibar.store._store as store_mod
@@ -33,7 +32,7 @@ import zanzibar.store.build as build_mod
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import PySets
 from zanzibar.store import (BuildReport, IndexCursor, IndexExists, SchemaRecord, Store,
-                            StoreNotFound, SchemaMismatch, TablesNotCreated, TablesOutdated,
+                            StoreNotFound, SchemaMismatch, TablesNotCreated,
                             TupleSource, UnloggedTuplesPresent, UnsafeIsolationLevel,
                             load_schema, save_schema)
 
@@ -194,42 +193,6 @@ def test_a_failed_build_leaves_no_schema_behind(tmp_path, monkeypatch):
             Store.adopt(s, 'app', schema=SCHEMA)
         assert not s.in_transaction()
     assert _committed(eng) == (False, False)
-
-
-def _downgrade_node_table(engine) -> None:
-    """The 0.0.x ``zanzibar_node`` DDL (no AUTOINCREMENT); twin of the TK154 test's helper."""
-    with engine.begin() as c:
-        ddl = c.execute(text("select sql from sqlite_master where type='table' "
-                             "and name='zanzibar_node'")).scalar()
-        indexes = [row[0] for row in c.execute(text(
-            "select sql from sqlite_master where type='index' and tbl_name='zanzibar_node' "
-            "and sql is not null"))]
-        assert 'AUTOINCREMENT' in ddl.upper()
-        c.execute(text('DROP TABLE zanzibar_node'))
-        c.execute(text(ddl.replace(' AUTOINCREMENT', '').replace(' autoincrement', '')))
-        for sql in indexes:
-            c.execute(text(sql))
-
-
-def test_an_outdated_sqlite_file_is_refused_before_anything_is_built(tmp_path):
-    """D3, SQLite only (the TK154 refusal is a no-op on other dialects).
-
-    Sabotage S2 (2026-10-19, ``refuse_reusable_node_ids(session)`` deleted from
-    ``Store.adopt``): ``TablesOutdated`` still raised -- by the ``Store`` open at the end --
-    and the pin went red on state:
-    ``E       assert (True, True) == (False, False)`` (1 failed, 13 passed)."""
-    eng = create_engine(f'sqlite:///{tmp_path / "tk157-old.db"}')
-    SQLModel.metadata.create_all(eng)
-    _downgrade_node_table(eng)
-    with Session(eng) as s:
-        SetEngine(s, 'app', SCHEMA).add_tuple(*ALICE)
-        s.commit()
-    with Session(eng) as s:
-        with pytest.raises(TablesOutdated):
-            Store.adopt(s, 'app', schema=SCHEMA)
-        assert not s.in_transaction()
-    assert _committed(eng) == (False, False)
-    eng.dispose()
 
 
 def test_a_refused_isolation_level_is_refused_before_anything_is_built(tmp_path, monkeypatch):

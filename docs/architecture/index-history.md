@@ -12,7 +12,7 @@ u to v, and the **paths** from u to v. The same arithmetic keeps them right in e
 | v2 (2024-04) | in memory | path count inside the forward dict; direct count in a dict keyed by (u, v) | forward dict `{u: {v: paths}}`, backward `{v: {u}}` | `606a648a0c1d` | `legacy/index_v2.py` |
 | v3 (2024-04) | SQLite tables | one row per pair, holding both counts | an index on each end of the row | `606a648a0c1d` | `legacy/index_v3.py` |
 | v4, row form (2026-07 on) | many stores in one database; today's default | the same: one row per pair | two indexes: (store, u, v) and (store, v) | tag `v0.1.3` (`6560444`, newest release), or `0e1bd9e` (last commit before any set-form code) | `src/zanzibar/graphindex/` (`core.py`, `models.py::Edge`) |
-| set form (2026-12 on) | the same index, pairs packed into sets | counts in `zanzibar_reach_in` only | `zanzibar_reach_out` forward, `zanzibar_reach_in` backward | work branch, not yet on `master` | `src/zanzibar/graphindex/pairsets.py`, `models.py` |
+| set form (2026-12 on) | the same index, pairs packed into sets | counts in `zanzibar_reach_in_v2` only | `zanzibar_reach_out_v2` forward, `zanzibar_reach_in_v2` backward | work branch, not yet on `master` | `src/zanzibar/graphindex/pairsets.py`, `models.py` |
 
 `606a648a0c1d` is the one commit to remember for the old ones: v1, v2, v3 (`legacy/`) and v4
 (`index_v4/`) sit side by side there. `legacy/` was deleted by the next commit, `86e329823c23`,
@@ -53,9 +53,9 @@ v1 and v2 kept a forward structure and a backward structure, separately, in memo
 folded both into one row per pair with two indexes. The set form keeps the two directions apart
 again, compressed and in the database:
 
-* `zanzibar_reach_out`: what u reaches, one row per u and chunk of ids. A plain set.
-* `zanzibar_reach_in`: who reaches v, one row per v and chunk of ids. The only home of both counts.
-* `zanzibar_reach_family` and `zanzibar_reach_where` are lookup aids, so that "which documents
+* `zanzibar_reach_out_v2`: what u reaches, one row per u and chunk of ids. A plain set.
+* `zanzibar_reach_in_v2`: who reaches v, one row per v and chunk of ids. The only home of both counts.
+* `zanzibar_reach_family_v2` and `zanzibar_reach_where_v2` are lookup aids, so that "which documents
   can u view" does not read everything u reaches.
 
 A pair is in `reach_out` and `reach_in`, or in neither.

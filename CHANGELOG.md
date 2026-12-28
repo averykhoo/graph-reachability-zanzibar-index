@@ -6,6 +6,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased]
+
+The next version, and a breaking one.
+
+### Changed (breaking)
+
+- **The graph index is kept in new tables, so it must be built again from the stored tuples.** Each
+  name is the old one plus `_v2` (`zanzibar_node_v2`, `zanzibar_index_cursor_v2` and so on), the
+  `zanzibar_reach_*` and residue set tables of 0.1.4 included. The tuples, their log, the schemas
+  and the bitmap store's tables keep their names. The library never writes, alters or drops a
+  table of 0.1.x.
+- Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
+  written.
+- `TablesOutdated` is no longer raised. The name stays importable.
+
+### Upgrading
+
+1. Stop the writers, then upgrade every process. An old and a new process must not serve the same
+   database.
+2. `SQLModel.metadata.create_all(engine)`.
+3. `zanzibar.store.build_index(session, store_id)` for each store. Where `index_store_id` differs
+   from `source_store_id` in the old `zanzibar_index_cursor`, write
+   `build_index(session, source_id, index_store_id=index_id)` instead, or you build an empty index
+   and everybody is denied.
+4. Start.
+
+On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
+
+Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
+written again. Node ids are numbered again, so a stored `node_ids` value means nothing. A reader of
+the delta outbox gets `SnapshotRequired` at its old position.
+**Alembic autogenerate will offer `drop_table` for the old tables**: remove those lines while you
+may still go back.
+
+### Going back
+
+Stop the new processes, install the old version, and run `rebuild_index` for each store
+(`build_index` for a store first built after the upgrade) before any old process serves a read.
+**Without that, an old version can allow a grant that was revoked since the upgrade.** Rebuild a
+bitmap view if you use one, and throw away copies made from the delta outbox. To upgrade again
+after going back, run `rebuild_index` for each store before serving (`build_index` for a store first
+built after going back).
+
+### Removing the old tables
+
+By hand, once you will not go back and every store's index is built:
+
+```sql
+-- the tables of 0.1.x
+DROP TABLE IF EXISTS zanzibar_residue_ref;
+DROP TABLE IF EXISTS zanzibar_residue;
+DROP TABLE IF EXISTS zanzibar_edge;
+DROP TABLE IF EXISTS zanzibar_node;
+DROP TABLE IF EXISTS zanzibar_index_entity;
+DROP TABLE IF EXISTS zanzibar_index_generation;
+DROP TABLE IF EXISTS zanzibar_delta_outbox;
+DROP TABLE IF EXISTS zanzibar_index_cursor;
+DROP TABLE IF EXISTS zanzibar_store;
+DROP TABLE IF EXISTS zanzibar_reach_out;
+DROP TABLE IF EXISTS zanzibar_reach_in;
+DROP TABLE IF EXISTS zanzibar_reach_family;
+DROP TABLE IF EXISTS zanzibar_reach_where;
+DROP TABLE IF EXISTS zanzibar_residue_by_subject;
+DROP TABLE IF EXISTS zanzibar_residue_star;
+```
+
 ## [0.1.4] - 2026-12-28
 
 **Security: fixes bugs that could answer ALLOW to a user who is blocked, or whose grant was

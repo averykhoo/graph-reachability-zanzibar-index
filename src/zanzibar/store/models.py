@@ -111,16 +111,16 @@ class TupleLog(SQLModel, table=True):
 
 class IndexCursor(SQLModel, table=True):
     """How far a graph index has applied its source store's tuple log, in table
-    ``zanzibar_index_cursor``: one row per index store id.
+    ``zanzibar_index_cursor_v2``: one row per index store id.
 
     ``applied_log_id`` is the last ``TupleLog`` id the index reflects. ``stalled_after``
     and ``stall_error`` are set when the index cannot apply the next row (see
     ``Store.index_stalled``), and cleared once a row applies again (after ``rebuild_index``,
     say).
     """
-    __tablename__ = "zanzibar_index_cursor"
+    __tablename__ = "zanzibar_index_cursor_v2"
     __table_args__ = (
-        UniqueConstraint('index_store_id', name='zanzibar_index_cursor_unique'),
+        UniqueConstraint('index_store_id', name=f'{__tablename__}_unique'),
     )
 
     id: int | None = Field(default=None, primary_key=True)

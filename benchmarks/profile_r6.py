@@ -172,9 +172,9 @@ class StmtCounter:
             s = ' '.join(statement.split())
             # word-bounded: the tables were node_v4/edge_v4 until TK120, node/edge until TK122; a
             # bare 'node' substring would also match columns like object_node_id
-            if re.search(r'\bzanzibar_node\b', s) and not re.search(r'\bzanzibar_edge\b', s):
+            if re.search(r'\bzanzibar_node_v2\b', s) and not re.search(r'\bzanzibar_edge_v2\b', s):
                 self.counts['node'] += 1
-            elif re.search(r'\bzanzibar_edge\b', s):
+            elif re.search(r'\bzanzibar_edge_v2\b', s):
                 self.counts['edge'] += 1
             elif 'residue' in s:
                 self.counts['residue'] += 1

@@ -1,7 +1,7 @@
 """Which form a graph index store's pairs are in, and how a read and a write know it.
 
 A store whose pairs are compressed sets (``pairsets.py``) carries ``SETS_FORM`` in the
-description of its ``zanzibar_store`` row; any other store keeps a row for each pair. A reader
+description of its ``zanzibar_store_v2`` row; any other store keeps a row for each pair. A reader
 only GUESSES the form: every statement on pairs looks at that row in the same statement and
 raises ``_OtherForm`` when the guess is wrong, so no answer is read from the other form's empty
 tables. A write goes by the mark it read with the store lock (``pairwrites.py``).
@@ -22,7 +22,7 @@ from .models import IndexStore, Node
 #: ``IndexStore.description`` of a store whose pairs are in the set form.
 SETS_FORM = 'zanzibar:pairs=sets2'
 #: The mark of the set form before the residues had sets of their own (TK-382): such a store has
-#: ``zanzibar_residue_ref`` rows and empty residue set tables. No release made one. A statement on
+#: ``zanzibar_residue_ref_v2`` rows and empty residue set tables. No release made one. A statement on
 #: rows finds it (``marked``) and one on sets does not, so no read of either kind answers.
 OLD_SETS_FORM = 'zanzibar:pairs=sets'
 #: Key of ``Session.info`` that moves when this session changes a store's form.
@@ -35,7 +35,7 @@ class _OtherForm(Exception):
 
 
 def marked(store_id: Any) -> tuple:
-    """The conditions on ``zanzibar_store`` that find the row of a store in the set form, the
+    """The conditions on ``zanzibar_store_v2`` that find the row of a store in the set form, the
     old one included."""
     return (_STORE.c.id == store_id, _STORE.c.description.in_((SETS_FORM, OLD_SETS_FORM)))
 

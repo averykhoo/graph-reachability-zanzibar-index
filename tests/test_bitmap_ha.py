@@ -311,7 +311,7 @@ def test_a_first_open_and_a_build_never_deadlock(db, how, first):
             assert (graph.check(*OK), graph.lag()) == (False, 0)
         return 'open'
     acts = [open_, build][::1 if first == 'the open' else -1]
-    *got, waited = race(db, acts[0], 'INSERT INTO zanzibar_store ', acts[1])
+    *got, waited = race(db, acts[0], 'INSERT INTO zanzibar_store_v2 ', acts[1])
     opened, built = got if first == 'the open' else got[::-1]
     assert waited, got
     if index == 's':
@@ -323,7 +323,7 @@ def test_a_first_open_and_a_build_never_deadlock(db, how, first):
         assert lost[0] in ('IntegrityError', 'IndexExists', 'ValueError'), got
     with Session(db) as s:
         rows = s.execute(text('select index_store_id, source_store_id, applied_log_id '
-                              'from zanzibar_index_cursor')).all()
+                              'from zanzibar_index_cursor_v2')).all()
         assert rows == [(index, 's' if opened == 'open' and index == 's' or built == 'built'
                          else index, token if 'built' == built or index == 's' else 0)]
 
@@ -375,7 +375,7 @@ def test_a_write_looks_for_a_graph_index_once_it_has_the_lock(db, how, op):
     def write(s):
         store = BitmapStore(s, 's')
         return store.add_tuple(*U_BLOCKED) if op == 'add' else store.remove_tuple(*U_VIEWS_D)
-    made, refused, waited = race(db, make, 'INSERT INTO zanzibar_index_cursor ', write)
+    made, refused, waited = race(db, make, 'INSERT INTO zanzibar_index_cursor_v2 ', write)
     assert isinstance(refused, tuple) and refused[0] == 'GraphIndexOwnsWrites', refused
     assert (made, waited) == (None, True)
     with Session(db) as s:

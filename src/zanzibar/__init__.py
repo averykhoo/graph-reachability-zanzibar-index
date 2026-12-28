@@ -74,6 +74,7 @@ _LAZY = {
     'IndexExists': 'zanzibar.store.build',
     'TablesNotCreated': 'zanzibar.store.schema_io',
     'TablesOutdated': 'zanzibar.store.schema_io',
+    'IndexNotBuilt': 'zanzibar.store.schema_io',
 }
 
 __all__ = ['__version__', *_LAZY]  # noqa: PLE0604 -- _LAZY's keys are all str
@@ -120,6 +121,7 @@ if TYPE_CHECKING:  # pragma: no cover -- for type checkers and IDEs only
                                        UnloggedTuplesPresent)
     from zanzibar.store.apply import MissingDeltaProcessor
     from zanzibar.store.build import IndexExists
-    from zanzibar.store.schema_io import StoreNotFound, TablesNotCreated, TablesOutdated
+    from zanzibar.store.schema_io import (IndexNotBuilt, StoreNotFound, TablesNotCreated,
+                                          TablesOutdated)
     from zanzibar.store.source import (ForeignToken, StaleRead, UnsafeIsolationLevel,
                                        WatermarkGap)

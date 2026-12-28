@@ -158,7 +158,7 @@ def _naming(path: Path, source: str) -> set[str]:
             if ((isinstance(child, (ast.Name, ast.Attribute)) and table(child))
                     or (isinstance(child, ast.alias) and child.name in _TABLE)
                     or (isinstance(child, ast.Constant) and isinstance(child.value, str)
-                        and 'zanzibar_edge' in child.value and id(child) not in docstrings)):
+                        and 'zanzibar_edge_v2' in child.value and id(child) not in docstrings)):
                 found.add(f'{path.as_posix()}::{inside or "<module>"}')
             walk(child, here)
     walk(tree, '')
@@ -191,9 +191,9 @@ def test_only_the_listed_functions_name_the_pair_table():
                  'E2 = models.Edge.__table__\nE3 = E2\n\n\ndef f(m):\n    return E3.c.id\n',
                  'def f(m):\n    return Edge.id\n', 'def f(m):\n    return models.Edge\n',
                  'def f(m):\n    return _edge.c.id\n', 'from .models import Edge\n',
-                 "def f(c):\n    c.execute('select * from zanzibar_edge')\n"):
+                 "def f(c):\n    c.execute('select * from zanzibar_edge_v2')\n"):
         assert _census('\n' + bare) - found, bare
-    assert not _census('\ndef f(m):\n    """Counts rows of zanzibar_edge."""\n') - found
+    assert not _census('\ndef f(m):\n    """Counts rows of zanzibar_edge_v2."""\n') - found
 
 
 #: Who may import ``pairstore``, and why. A new module that reads or writes pairs is added here.
@@ -352,7 +352,7 @@ def test_a_write_reaches_the_pair_table_only_through_the_module(tmp_path, monkey
     calls: Counter = Counter()
 
     def statement(conn, cursor, sql, *rest):
-        if 'zanzibar_edge' in sql:
+        if 'zanzibar_edge_v2' in sql:
             seen['statements'] += 1
             if not _from_the_module():
                 bad.append(sql)

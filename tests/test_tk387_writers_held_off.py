@@ -239,7 +239,7 @@ def test_server_the_same_refused_by_a_lock_timeout(tmp_path, monkeypatch):
     try:
         _contended(monkeypatch)
         with built.connect() as holder:
-            holder.exec_driver_sql("select 1 from zanzibar_store where id = 'src' for update")
+            holder.exec_driver_sql("select 1 from zanzibar_store_v2 where id = 'src' for update")
             with pytest.raises(StaleLookupIds, match='lock_timeout'):
                 store.widx.check('base', 'folder', 'f', 'a', 'page', 'p')
             assert store.check(*asked, at_least=token) is False
@@ -279,7 +279,7 @@ def test_sqlite_holds_one_state(tmp_path, journal, listener):
         with closing(sqlite3.connect(path, timeout=0.2)) as other:
             try:
                 with other:
-                    other.execute('delete from zanzibar_edge')
+                    other.execute('delete from zanzibar_edge_v2')
             except sqlite3.OperationalError as exc:
                 return str(exc)
         return 'committed'
@@ -304,14 +304,14 @@ def test_sqlite_holds_one_state(tmp_path, journal, listener):
 def _free(engine):
     """No one holds the store row: a writer's lock is had at once."""
     with engine.connect() as other:
-        other.exec_driver_sql("select 1 from zanzibar_store where id = 'src' for update nowait")
+        other.exec_driver_sql("select 1 from zanzibar_store_v2 where id = 'src' for update nowait")
         other.rollback()
 
 
 def _busy(engine):
     with engine.connect() as other:
         try:
-            other.exec_driver_sql("select 1 from zanzibar_store where id = 'src' for update nowait")
+            other.exec_driver_sql("select 1 from zanzibar_store_v2 where id = 'src' for update nowait")
         except Exception as exc:                        # noqa: BLE001 - the driver's error
             return 'could not obtain lock' in str(exc)
         finally:
@@ -329,7 +329,7 @@ def test_server_the_block_holds_off_writers_and_then_lets_go(engine):
 
 def test_server_a_caller_that_holds_the_store_lock_keeps_it(engine):
     with Session(engine) as session:
-        session.execute(text("select 1 from zanzibar_store where id = 'src' for update"))
+        session.execute(text("select 1 from zanzibar_store_v2 where id = 'src' for update"))
         with one_state(session, 'src') as why:
             assert why is None
         assert _busy(engine), 'the block gave the caller\'s own lock away'
@@ -355,7 +355,7 @@ def test_server_where_the_row_cannot_be_locked_it_says_why(engine, monkeypatch, 
     elif case == 'lock timeout':
         options = {'connect_args': {'options': '-c lock_timeout=200ms'}}
         holder = engine.connect()
-        holder.exec_driver_sql("select 1 from zanzibar_store where id = 'src' for update")
+        holder.exec_driver_sql("select 1 from zanzibar_store_v2 where id = 'src' for update")
     said = {'privilege': 'no UPDATE privilege', 'read only': 'read only',
             'lock timeout': 'lock_timeout', 'autocommit': 'autocommit'}[case]
     reads = other or (server_engine(engine.url, **options) if options else engine)
@@ -373,7 +373,7 @@ def test_server_where_the_row_cannot_be_locked_it_says_why(engine, monkeypatch, 
             _contended(monkeypatch)
             with pytest.raises(StaleLookupIds, match=said):
                 store.widx.lookup('member', 'group', 'g')
-            assert session.execute(text('select count(*) from zanzibar_node')).scalar()
+            assert session.execute(text('select count(*) from zanzibar_node_v2')).scalar()
     finally:
         if holder is not None:
             holder.close()

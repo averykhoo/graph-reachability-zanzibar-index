@@ -410,7 +410,7 @@ def _plans(engine, session, store):
 
 def _names_plan(plans):
     found = [p for q, p in plans.items()
-             if q.lstrip().lower().startswith('select zanzibar_node.type, zanzibar_node.name')]
+             if q.lstrip().lower().startswith('select zanzibar_node_v2.type, zanzibar_node_v2.name')]
     assert found, list(plans)
     return found
 
@@ -435,7 +435,7 @@ def test_every_statement_takes_an_index(tmp_path, name):
         for line in p)}
     assert not scans, scans
     for plan in _names_plan(plans):
-        assert plan == ['SEARCH zanzibar_node USING INTEGER PRIMARY KEY (rowid=?)'], plan
+        assert plan == ['SEARCH zanzibar_node_v2 USING INTEGER PRIMARY KEY (rowid=?)'], plan
 
 
 @FORMS
@@ -451,7 +451,7 @@ def test_postgres_uses_indexes(engine, name):
     scans = {q: p for q, p in plans.items() if any('Seq Scan on zanzibar' in line for line in p)}
     assert not scans, scans
     for plan in _names_plan(plans):
-        assert any('zanzibar_node_pkey' in line for line in plan), plan
+        assert any('zanzibar_node_v2_pkey' in line for line in plan), plan
 
 
 if rdbms_dsn() is None and not rdbms_required():

@@ -330,7 +330,7 @@ def test_rebuild_over_existing_data(engine, monkeypatch):
 def _drop(engine, *names) -> None:
     with engine.begin() as conn:
         for name in names:
-            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}')
+            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}_v2')
 
 
 def test_rebuild_without_the_pair_tables(engine):
@@ -356,7 +356,7 @@ def test_rebuild_with_some_of_the_pair_tables_is_refused(engine):
         was = row_pairs(s, 'x')
         s.commit()
         _drop(engine, 'where')
-        with pytest.raises(TablesNotCreated, match='zanzibar_reach_where'):
+        with pytest.raises(TablesNotCreated, match='zanzibar_reach_where_v2'):
             build(s, 'x', sets=False, how=rebuild_index)
         assert row_pairs(s, 'x') == was
 
@@ -427,7 +427,7 @@ def test_waiting_rows_are_sent_at_the_byte_cap(engine, monkeypatch):
 
     def load(session, table, columns, rows):
         rows = list(rows)
-        if table.name in ('zanzibar_reach_in', 'zanzibar_reach_out') and rows:
+        if table.name in ('zanzibar_reach_in_v2', 'zanzibar_reach_out_v2') and rows:
             sent[table.name].append([len(r[-1]) for r in rows])
         return real(session, table, columns, rows)
     monkeypatch.setattr(bulk_module, 'load_rows', load)
@@ -436,7 +436,7 @@ def test_waiting_rows_are_sent_at_the_byte_cap(engine, monkeypatch):
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
         build(s, 'x', sets=True)
-    for table in ('zanzibar_reach_in', 'zanzibar_reach_out'):
+    for table in ('zanzibar_reach_in_v2', 'zanzibar_reach_out_v2'):
         assert len(sent[table]) >= 5, table     # 5 sends of reach_out, measured 2026-12-26
         assert all(sum(bodies[:-1]) < 40 for bodies in sent[table]), table
 
@@ -649,7 +649,7 @@ def test_sabotage_a_rebuild_leaves_a_table(engine, monkeypatch, table):
                 self.session.connection().execute(pairsets._FAMILY.insert(), kept)
             self.session.expire_all()
         else:
-            name = 'zanzibar_' + table
+            name = f'zanzibar_{table}_v2'
             monkeypatch.setattr(pairsets, '_BY_NODE', tuple(
                 (t, c) for t, c in ((pairsets._OUT, pairsets._OUT.c.subject_id),
                                     (pairsets._IN, pairsets._IN.c.object_id),

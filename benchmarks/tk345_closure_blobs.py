@@ -256,13 +256,13 @@ def world_shape(con, closure: dict, blobs: dict, project_of: dict) -> dict:
     """Item 6 of section 4.2: once per world, before any write."""
     exist = [len(RoaringSets.deserialize(p)) for (_, kind, _, _), p in blobs.items() if kind == 'exist']
     exist.sort()
-    nodes = con.execute("select id, type, name, predicate from zanzibar_node where store_id = 'gidx'").fetchall()
+    nodes = con.execute("select id, type, name, predicate from zanzibar_node_v2 where store_id = 'gidx'").fetchall()
     orders = {'as_built': blobs}
     for name, ids in (('grouped', grouped_ids(nodes, project_of).__getitem__),
                       ('grouped_10pct_moved', grouped_ids(nodes, project_of, moved=0.10).__getitem__),
                       ('scattered', scatter)):
         orders[name] = build_blobs(remap(closure, ids))
-    edge_bytes = table_bytes(con, 'zanzibar_edge')
+    edge_bytes = table_bytes(con, 'zanzibar_edge_v2')
     return dict(
         nodes=len(nodes), max_node_id=max(n[0] for n in nodes), closure_rows=len(closure),
         direct_rows=sum(1 for d, _ in closure.values() if d),
@@ -282,8 +282,8 @@ def world_shape(con, closure: dict, blobs: dict, project_of: dict) -> dict:
 # Counting one write
 # ---------------------------------------------------------------------------
 
-TALLIED = {'zanzibar_edge': 'edge', 'zanzibar_delta_outbox': 'outbox', 'zanzibar_residue': 'residue',
-           'zanzibar_residue_ref': 'residue_ref'}
+TALLIED = {'zanzibar_edge_v2': 'edge', 'zanzibar_delta_outbox_v2': 'outbox', 'zanzibar_residue_v2': 'residue',
+           'zanzibar_residue_ref_v2': 'residue_ref'}
 
 
 def read_closure(path: Path) -> dict:
@@ -291,7 +291,7 @@ def read_closure(path: Path) -> dict:
     memo: dict = {}
     try:
         return {s << 32 | o: memo.setdefault((d, i), (d, i)) for s, o, d, i in con.execute(
-            "select subject_id, object_id, direct_edge_count, indirect_edge_count from zanzibar_edge where store_id = 'gidx'")}
+            "select subject_id, object_id, direct_edge_count, indirect_edge_count from zanzibar_edge_v2 where store_id = 'gidx'")}
     finally:
         con.close()
 
@@ -320,7 +320,7 @@ class Meter:
             self.statements += 1
             if not self.inside:
                 self.outside += 1
-                if statement.lstrip().split(None, 1)[0].upper() != 'SELECT' and 'zanzibar_edge' in statement:
+                if statement.lstrip().split(None, 1)[0].upper() != 'SELECT' and 'zanzibar_edge_v2' in statement:
                     self.edge_outside += 1
 
     def reset(self) -> None:

@@ -372,7 +372,7 @@ see [Lookups that make writers wait](postgresql.md#lookups-that-make-writers-wai
 
 Where writers cannot be held off, the lookup raises {py:exc}`zanzibar.StaleLookupIds` after 10
 tries and says why: on a hot standby, with a database role that has no `UPDATE` privilege on
-`zanzibar_store`, in a read-only transaction, when your `lock_timeout` runs out, or with
+`zanzibar_store_v2`, in a read-only transaction, when your `lock_timeout` runs out, or with
 autocommit on PostgreSQL. A lookup of a user, `check` and `check_many` do not raise it for this.
 
 The next lookup reads everything again. Before you act on one name of a list, `check` that

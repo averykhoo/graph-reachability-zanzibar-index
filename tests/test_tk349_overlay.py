@@ -636,7 +636,7 @@ def test_a_reader_between_two_writes_sees_the_first(worlds):
             Edge.store_id == w.store_id, Node.predicate == 'see')).scalar_one()
     assert seen == 4
     assert len(outbox_rows(w.session, w.store_id, 0)) == len(
-        w.session.execute(text('select 1 from zanzibar_delta_outbox where store_id = :s'),
+        w.session.execute(text('select 1 from zanzibar_delta_outbox_v2 where store_id = :s'),
                           {'s': w.store_id}).all())
     edges(w, LEAVE)
     assert not w.widx.check('...', 'user', 'a', 'see', 'doc', 'd3')
@@ -657,7 +657,7 @@ def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, ope
         assert len(m.changed) == 9 and m.foreign == 1 and m.sends == 0
         assert count_edges() == before + 9      # the group, and ``e`` and its leaf on 4 documents
         assert m.foreign == 2 and m.sends == 1 and not m.changed and m.by_s
-        w.session.execute(text('update zanzibar_node set implicit = implicit where 1 = 0'))
+        w.session.execute(text('update zanzibar_node_v2 set implicit = implicit where 1 = 0'))
         assert not m.by_s                           # a write of theirs: nothing read is kept
         assert w.widx.check('...', 'user', 'a', 'e', 'doc', 'd1')
     w.session.rollback()
@@ -819,12 +819,12 @@ def test_the_locks_come_first_and_in_their_order(worlds, count):
         return next(i for i, sql in enumerate(said) if all(x in sql for x in words))
     lock = ('FOR UPDATE',) if w.engine.dialect.name == 'postgresql' else ('UPDATE',)
     said = count(w, lambda: store.add_tuple('user:a', 'member', 'group:g'))
-    source, index = (first(said, *lock, f'zanzibar_{t}') for t in ('schema_record', 'store'))
-    reads = [first(said, f'zanzibar_{t}') for t in ('node', 'edge', 'residue', 'delta_outbox')]
+    source, index = (first(said, *lock, f'zanzibar_{t}') for t in ('schema_record', 'store_v2'))
+    reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'edge_v2', 'residue_v2', 'delta_outbox_v2')]
     assert source < index < min(reads), said
     w.session.commit()
     said = count(w, lambda: w.widx.idx.add_edge('...', 'user', 'a', 'member', 'group', 'g'))
-    assert first(said, *lock, 'zanzibar_store') < first(said, 'zanzibar_node'), said
+    assert first(said, *lock, 'zanzibar_store_v2') < first(said, 'zanzibar_node_v2'), said
     w.session.rollback()
 
 
@@ -980,7 +980,7 @@ def _counted_as_new(mp):
 def _old_row_stays(mp):
     real = core.delete_rows
     mp.setattr(core, 'delete_rows', lambda session, table, ids: (
-        None if table.name == 'zanzibar_edge' else real(session, table, ids)))
+        None if table.name == 'zanzibar_edge_v2' else real(session, table, ids)))
 
 
 @pytest.mark.parametrize('side', AGAIN)
@@ -1188,8 +1188,8 @@ def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, 
         w.run(('add', grant('g', 'r', 'doc:d')))
     finally:
         event.remove(w.engine, 'before_cursor_execute', hook)
-    reads = [(sql, p) for sql, p in said if sql.startswith('SELECT zanzibar_edge.subject_id, '
-                                                           'zanzibar_edge.indirect_edge_count')]
+    reads = [(sql, p) for sql, p in said if sql.startswith('SELECT zanzibar_edge_v2.subject_id, '
+                                                           'zanzibar_edge_v2.indirect_edge_count')]
     assert reads
     if w.engine.dialect.name != 'sqlite':
         w.session.rollback()
@@ -1197,7 +1197,7 @@ def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, 
     raw = w.session.connection().connection.driver_connection
     for sql, params in reads:
         plan = ' '.join(r[3] for r in raw.execute('explain query plan ' + sql, params))
-        assert 'ix_zanzibar_edge_store_object (store_id=? AND object_id=?)' in plan, plan
+        assert 'ix_zanzibar_edge_v2_store_object (store_id=? AND object_id=?)' in plan, plan
     w.session.rollback()
 
 

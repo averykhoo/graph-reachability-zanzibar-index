@@ -89,7 +89,7 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
                 _ref.c.store_id == store_id, _ref.c.object_node_id.in_(part))):
             refs.setdefault(o, set()).add(s)
     if sets and refs:
-        _fail('zanzibar_residue_ref holds rows of a store that keeps sets')
+        _fail('zanzibar_residue_ref_v2 holds rows of a store that keeps sets')
 
     said = {r.object_node_id: (json.loads(r.stars), json.loads(r.neg), json.loads(r.upos))
             for r in rows}

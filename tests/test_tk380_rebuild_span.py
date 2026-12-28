@@ -525,7 +525,7 @@ def test_a_write_with_no_outbox_row_moves_a_stores_position(w):
     def outbox_and_position():
         w.session.rollback()
         return (w.session.connection().exec_driver_sql(
-            'select max(id) from zanzibar_delta_outbox').scalar(), w.store.widx._position())
+            'select max(id) from zanzibar_delta_outbox_v2').scalar(), w.store.widx._position())
     before = outbox_and_position()
     w.change([t('user:cy', 'viewer', 'doc:3')], [], rebuild=False)     # cy has it through g
     after = outbox_and_position()
@@ -550,9 +550,9 @@ def test_the_subjects_nodes_are_found_by_name(w):
         w.store.lookup_bitmap('...', 'user', 'al', object_type='doc', relation='viewer')
     finally:
         event.remove(w.engine, 'before_cursor_execute', hear)
-    lines = [row[-1] for statement, parameters in said if 'zanzibar_node' in statement
+    lines = [row[-1] for statement, parameters in said if 'zanzibar_node_v2' in statement
              for row in w.session.connection().exec_driver_sql(
                  'explain query plan ' + statement, parameters)]
-    walks = [line for line in lines if 'zanzibar_node' in line and 'type=?' in line
+    walks = [line for line in lines if 'zanzibar_node_v2' in line and 'type=?' in line
              and 'name=?' not in line]
     assert lines and not walks, walks

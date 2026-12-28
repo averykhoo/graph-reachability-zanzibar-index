@@ -129,8 +129,8 @@ def _raw_store(tmp_path, name) -> Session:
     session.add(IndexStore(id='s'))
     session.commit()
     if not core.is_sqlite(session):
-        for key in ('zanzibar_edge_store_subject_fkey', 'zanzibar_edge_store_object_fkey'):
-            session.execute(text(f'ALTER TABLE zanzibar_edge DROP CONSTRAINT {key}'))
+        for key in ('zanzibar_edge_v2_store_subject_fkey', 'zanzibar_edge_v2_store_object_fkey'):
+            session.execute(text(f'ALTER TABLE zanzibar_edge_v2 DROP CONSTRAINT {key}'))
         session.commit()
     return session
 
@@ -412,7 +412,7 @@ def test_no_referee_reads_the_pairs_itself():
     'rows = session.exec(select(Edge).where(Edge.store_id == s)).all()',
     'rows = session.exec(select(models.Edge.subject_id))',
     'from zanzibar.graphindex.models import Edge as E',
-    "conn.exec_driver_sql('select * from zanzibar_edge')",
+    "conn.exec_driver_sql('select * from zanzibar_edge_v2')",
     'table = Edge.__table__',
     "conn.exec_driver_sql('SELECT * FROM ZANZIBAR_EDGE')",
     "conn.execute(text(f'select * from {Edge.__tablename__}'))",
@@ -433,4 +433,4 @@ def test_the_guard_passes_what_the_listeners_do():
     assert _stray_pair_reads('name = Edge.__tablename__\nisinstance(obj, Edge)\n'
                              'got = stmt.table.name == name\n'
                              'same = stmt.table.name == Edge.__tablename__\n'
-                             'def f():\n    """Reads ``zanzibar_edge``."""\n') == []
+                             'def f():\n    """Reads ``zanzibar_edge_v2``."""\n') == []
