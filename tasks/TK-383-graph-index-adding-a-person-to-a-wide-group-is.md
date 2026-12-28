@@ -3,7 +3,7 @@ type: Task
 id: TK-383
 title: 'Graph index: adding a person to a wide group is slow and takes much memory'
 brief: 39 s for a group of 26 on full-size Jira; the cascade works object by object
-pri: LATER
+pri: NEXT
 state: open
 deps: [TK-370]
 source: session 2026-12-26a
@@ -32,3 +32,4 @@ Where the time goes (profile by the TK-370 checker, Jira f=0.05, 49,918 pairs, 1
 
 - 2026-12-26a (claude-code/cloud): RUN 2026-12-28, first full-size graph cell on Confluence (600,800 pages, set form, SQLite, 0d6e78d, machine shared): one person into g56 (16 members) 798 s, out again 910 s; one new page 0.2 s in, 0.18 s out (200 each). Ten times Jira. Being measured and designed now: docs/tk383-group-joins-2026-12-28.md.
 - 2026-12-26a (claude-code/cloud): RUN 2026-12-28, same trial: a big group gets a space was killed for memory, the process at 11.7 GB. A write must be bounded in memory too. Evidence: docs/evidence/m2-confluence-graph-trial-2026-12-28/README.md
+- 2026-12-26a (claude-code/cloud): Measured and designed: docs/tk383-group-joins-2026-12-28.md. Two faults: `processor.py::DeltaProcessor._solve_scc` declares every waiting key again (quadratic, only with a recursive relation), `overlay.py::Overlay.hear` reads all own outbox rows back as objects (about 2.2 KB a pair). Decided, PROVISIONAL: B1 (outbox in pieces) first, then B2 (depth levels, whole objects, never the changed names alone: that wrongly denied a userset), then B3, B4. The space write stays minutes long at full size because it writes about 5.3 million pairs: accepted, measured and said. It goes in after 0.1.4.
