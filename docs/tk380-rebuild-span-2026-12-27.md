@@ -50,6 +50,22 @@ statement of the derived path to carry it. One statement needs neither, and is f
 Cost of the last row: under writes that never pause, a slow `lookup_reverse` or userset lookup is refused where it
 returned a possibly mixed answer before. That is the trade.
 
+## The work branch merged in (RUN, 2026-12-28)
+
+`18e50b5` merges the work branch at `181dc74` (TK-356 group reads). The statement counts below were taken again on the
+merged tree and did not change. A `check` after a write, inside the caller's transaction, is one statement too, so
+`tests/test_tk347_interrupted_write.py::STATEMENTS` went down by two on both databases. Race again on the merged tree,
+machine loaded: 6322 checks on rows and 8363 on sets, no wrong ALLOW, no wrong DENY. Red and not from this change:
+`tests/test_tk365_pairstore.py::test_the_moved_tests_read_the_pairs_through_the_reader` (`test_tk382_ref_sets` is not in
+`_MOVED`).
+
+## Time of one check (RUN, 2026-12-28, PostgreSQL 16 on this host, about 2,000 extra tuples, machine loaded)
+
+| check | before (b16f0f8) | after |
+|---|---|---|
+| plain, rows / sets | 1.21 / 1.31 ms | 0.55 / 0.59 ms |
+| derived, rows / sets | 4.49 / 2.47 ms | 0.64 / 0.55 ms |
+
 ## Statements per read (RUN, 2026-12-27, the schema of the new test module, edge rows; pair sets within one)
 
 | read | before (b16f0f8) | after |

@@ -974,11 +974,12 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
         patch.setattr('zanzibar._autoflush.run_marked',
                       lambda session, name, fn, args, kwargs: fn(*args, **kwargs))
         assert statements() == marked
-    # ... and a number of its own: 68 and 66 until TK-349 sent the rows of a call together
+    # ... and a number of its own: 68 and 66 until TK-349 sent the rows of a call together, two
+    # more until the check became one statement (TK-380)
     assert len(marked) == STATEMENTS[world.engine.dialect.name]
 
 
-STATEMENTS = {'sqlite': 29, 'postgresql': 26}
+STATEMENTS = {'sqlite': 27, 'postgresql': 24}
 
 
 def test_every_public_store_method_settles_first():
