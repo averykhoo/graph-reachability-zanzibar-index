@@ -51,6 +51,21 @@ def _raw_outbox_rows(session: Session, store_id: str, after_id: int) -> list[Del
     ).all())
 
 
+def outbox_chunk(session: Session, store_id: str, after_id: int, upto_id: int,
+                 limit: int) -> list[Any]:
+    """The first ``limit`` outbox rows with ``after_id`` < id <= ``upto_id``, in cursor order,
+    as plain rows and not ORM objects (TK-383). ``SnapshotRequired`` as ``outbox_rows``."""
+    table: Any = DeltaOutbox.__table__                 # type: ignore[attr-defined]
+    rows = list(session.connection().execute(
+        select(*table.c).where(table.c.store_id == store_id, table.c.id > after_id,
+                               table.c.id <= upto_id)
+        .order_by(table.c.id).limit(limit)))
+    for r in reversed(rows):
+        if r.action == OUTBOX_SNAPSHOT:
+            raise SnapshotRequired(store_id, after_id, r.id)
+    return rows
+
+
 def rows_since_snapshot(session: Session, store_id: str,
                         after_id: int = 0) -> tuple[list[DeltaOutbox], bool]:
     """``(rows, built)`` for a checker that can look at the whole closure: the rows with

@@ -419,6 +419,7 @@ src/zanzibar/graphindex/models.py::Node	py:class-shell	655229154d006328
 src/zanzibar/graphindex/models.py::Residue	py:class-shell	9a14108ea48fb557
 src/zanzibar/graphindex/models.py::ResidueRef	py:class-shell	4f464d63e8ffb603
 src/zanzibar/graphindex/outbox.py::drain_deltas	py:function	698465c012a62486
+src/zanzibar/graphindex/outbox.py::outbox_chunk	py:function	0844eb2e0084aacc
 src/zanzibar/graphindex/outbox.py::outbox_rows	py:function	c211c3adc4b1aba3
 src/zanzibar/graphindex/outbox.py::outbox_watermark	py:function	b1cf76ad7df43ff6
 src/zanzibar/graphindex/overlay.py::Overlay	py:class-shell	b73b452d8f98f7f1
@@ -430,7 +431,7 @@ src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	68c55eb268256340
 src/zanzibar/graphindex/overlay.py::Overlay.change_block	py:function	caa78c0228939618
 src/zanzibar/graphindex/overlay.py::Overlay.change_direct	py:function	1dd93bf76f3673fe
 src/zanzibar/graphindex/overlay.py::Overlay.closed	py:function	ed535f55d5a3d915
-src/zanzibar/graphindex/overlay.py::Overlay.hear	py:function	5e35afd8948e73e1
+src/zanzibar/graphindex/overlay.py::Overlay.hear	py:function	fec0766a5b3f4862
 src/zanzibar/graphindex/overlay.py::Overlay.kill	py:function	4b39fbb3eeb0b4e2
 src/zanzibar/graphindex/overlay.py::Overlay.listen	py:function	b98b6c55c2fff1d4
 src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4ec
@@ -473,6 +474,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._from_chain_keys	py:functio
 src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_public_node	py:function	4d74ba259311bac0
 src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node	py:function	07399801c1de6cb0
 src/zanzibar/graphindex/processor.py::DeltaProcessor._has_incoming_direct_edge	py:function	d56eea75159795b1
+src/zanzibar/graphindex/processor.py::DeltaProcessor._keys_heard	py:function	4ac3b5d4679f318e
 src/zanzibar/graphindex/processor.py::DeltaProcessor._keys_referencing	py:function	4a82ef9b4280c68c
 src/zanzibar/graphindex/processor.py::DeltaProcessor._live_keys_of	py:function	f38f0e6948257a06
 src/zanzibar/graphindex/processor.py::DeltaProcessor._map_deltas_to_keys	py:function	2a28d673b58d88db
@@ -484,7 +486,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor._reconcile_subjects	py:func
 src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers	py:function	46ffbb01669461b3
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_records_dead_id	py:function	6a5fc9207398b112
 src/zanzibar/graphindex/processor.py::DeltaProcessor._residue_references	py:function	37a9f8d66ac0c1f3
-src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade	py:function	17218d3906933939
+src/zanzibar/graphindex/processor.py::DeltaProcessor._run_cascade	py:function	b1dde99eaaec6c62
 src/zanzibar/graphindex/processor.py::DeltaProcessor._schedule	py:function	ca850e544be822aa
 src/zanzibar/graphindex/processor.py::DeltaProcessor._solve_cycle	py:function	8417d350caab8256
 src/zanzibar/graphindex/processor.py::DeltaProcessor._store_residue	py:function	53d85e46082ff93e

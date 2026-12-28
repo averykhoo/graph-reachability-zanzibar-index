@@ -46,11 +46,14 @@ from . import core, pairform, pairstore, pairwrites, residuesets
 from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
                          note_residue_writes, watches_residues)
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
-from .outbox import outbox_rows, outbox_watermark
+from .outbox import outbox_chunk, outbox_watermark
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
 #: Four times as many may be held that were only read.
 PAIRS_IN_MEMORY = 50_000
+
+#: ``Overlay.hear`` gives the flips in chunks of at most this many, and of the pair bound.
+OUTBOX_ROWS_AT_A_TIME = 5_000
 
 NodeKey = tuple[str, str, str, str]              # (predicate, type, name, wildcard)
 
@@ -1113,20 +1116,35 @@ class Overlay:
         self.unheard_rows = self.mark != start
         self.heard, self.heard_id = 0, start
 
-    def hear(self) -> list[Any]:
-        """The flips since the last ``hear``, in the order they happened: rows of the outbox,
-        then the ones that wait here."""
-        rows: list[Any] = []
-        if self.unheard_rows:
-            with self.ours():
-                rows += outbox_rows(self.session, self.store_id, cast(int, self.heard_id))
-            self.heard_id = max((core.persisted_id(r) for r in rows), default=self.heard_id)
-            self.unheard_rows = False
+    def hear(self) -> Iterator[list[Any]]:
+        """The flips since the last ``hear``, a chunk at a time: the ones that wait here, then
+        rows of the outbox. This call fixes which flips they are; the loop may send and, between
+        two chunks of rows, forget. No more than one chunk is made or read at a time (TK-383)."""
         new = self.flips[self.heard:]
-        self.know(i for s, o, _ in new for i in (s, o))
-        rows += [self._flip(*f) for f in new]
         self.heard = len(self.flips)
-        return rows
+        after = head = 0
+        if self.unheard_rows:
+            after = head = cast(int, self.heard_id)
+            with self.ours():
+                head = max(head, outbox_watermark(self.session, self.store_id))
+            self.heard_id, self.unheard_rows = head, False
+        # now, and nothing below forgets before the last of them: a node may be deleted later
+        self.know(i for s, o, _ in new for i in (s, o))
+        return self._chunks(new, after, head)
+
+    def _chunks(self, new: list[tuple[int, int, bool]], after: int,
+                head: int) -> Iterator[list[Any]]:
+        size = max(1, min(OUTBOX_ROWS_AT_A_TIME, self.bound))
+        for i in range(0, len(new), size):
+            yield [self._flip(*f) for f in new[i:i + size]]
+        while after < head:
+            self.breathe()
+            with self.ours():
+                rows = outbox_chunk(self.session, self.store_id, after, head, size)
+            if not rows:
+                return
+            after = rows[-1].id
+            yield rows
 
     # ------------------------------------------------------------------ #
     # Sending

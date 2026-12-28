@@ -1,5 +1,30 @@
 # TK-383: one person into a group, and a group onto a space, take minutes and gigabytes
 
+## Progress, dated (newest first)
+
+**2026-12-28, B1 BUILT** (branch `wt/joins`). `overlay.py::Overlay.hear` gives the flips in chunks of at most
+`OUTBOX_ROWS_AT_A_TIME` (5,000, and the pair bound), the sent ones through `outbox.py::outbox_chunk` as plain rows
+with `heard < id <= head`; `processor.py::DeltaProcessor._keys_heard` merges the maps, one object per distinct union.
+RUN: space write at 0.03, peak above the open store **325 MB before, 106 MB after** (kill line 150), CPU 14.1 / 13.4 s,
+state and outbox digest equal (`evidence/tk383-group-joins-build-2026-12-28/`). `tests/test_tk383_outbox_chunks.py`;
+The outbox, overlay, blocks, SCC and cascade modules were green on SQLite. Sabotages in that module's
+docstring. Next: B2.
+
+**2026-12-28, the "subjects no outbox row names" case of section 5 is UNDERSTOOD: a bug of the trial, not of the
+outbox rows, and not of the shipped road.** RUN: `t383plugin.py::solve` took the scopes with
+`self.__dict__.pop('_t383_scope')`, ALL of them, at the first recursive component solved. In `test_tk349_blocks` seed
+8 the first is `group.member` (stratum 0); it threw away the names of `folder:f0#v2`, which belongs to the second
+component. Among them was the userset `group:g0#member`, named by the row of its own stored grant in the first round.
+A later round parked the same key again with `{user:p4}` only, so the userset was never evaluated: no `upos` record,
+from step 0 on (the grid first asked at step 5). The twin ran the same patched solve, hence equal rows.
+With the plugin changed to take only the solved keys' names, `T383_SCOPE=named` passes `test_tk349_blocks`,
+`test_tk312_scc_cascade`, `test_tk312_scc_solve`, `test_tk349_ordered_solve` (130 pass; the 4 failures are the three
+sabotage tests that patch seams the plugin bypasses and the guard test it has no guard for); putting the `pop` back
+reproduces `seed 8 step 5`. **Shipped road (READ):** `_park_scc_keys` keeps keys only, never names, so every
+recursive key is evaluated for everyone; a stratum without recursion gets the `keys` of its round unfiltered, and no
+code takes names of one stratum away while another is evaluated. So no live wrong answer comes from this. REASONED:
+B5 (named scopes through the levels) has no known counterexample left; it is still not proved and not built.
+
 > **ACTIVE-PLAN**, 2026-12-28, row TK-383, base `0d6e78d`. Nothing in `src/` changed. Evidence and the trial code:
 > [`evidence/tk383-join-measure-2026-12-28/`](evidence/tk383-join-measure-2026-12-28/README.md).
 > Labels: **RUN** (executed here, figures in `results.txt`), **READ** (first-hand in the code), **REASONED**.

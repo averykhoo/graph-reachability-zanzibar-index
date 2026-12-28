@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
+## [Unreleased: the next, breaking version]
+
+- A write that changes what very many users can see takes far less memory: the graph index reads
+  the changes it has to work through a piece at a time, no longer all at once.
+
 ## [0.1.4] - 2026-12-28
 
 **Security: fixes bugs that could answer ALLOW to a user who is blocked, or whose grant was

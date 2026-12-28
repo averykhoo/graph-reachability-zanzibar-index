@@ -1,0 +1,3 @@
+== B1: space.py 0.03 old  (g0, 278 members, gets a view on SP0, 3824 pages; 179883 pairs)
+before (3ed2e96)  cpu 14.1 s   open rss 212 MB   extra peak 325 MB   1893 B/pair   state 2696e1b5a14a
+after  (B1)       cpu 13.4 s   open rss 212 MB   extra peak 106 MB    616 B/pair   state 2696e1b5a14a

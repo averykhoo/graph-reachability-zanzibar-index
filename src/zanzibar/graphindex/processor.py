@@ -29,7 +29,7 @@ from collections.abc import Collection, Iterable, Mapping
 from contextlib import contextmanager
 from functools import cached_property
 from itertools import groupby
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 from sqlalchemy import union_all
 from sqlmodel import col, select
@@ -1615,6 +1615,21 @@ class DeltaProcessor:
                         self._schedule(keys, (dep_t, dep_r, name), scope_there)
         return keys
 
+    def _keys_heard(self, m: Overlay) -> dict[Key, Scope]:
+        """``_map_deltas_to_keys`` of what ``Overlay.hear`` gives, a chunk at a time, merged:
+        everyone wins, names are unioned, equal unions are one object (TK-383)."""
+        keys: dict[Key, Any] = {}
+        shared: dict[frozenset, frozenset] = {}
+        for rows in m.hear():
+            for key, scope in self._map_deltas_to_keys(rows).items():
+                have = keys.get(key, frozenset())
+                if scope is None:
+                    keys[key] = None
+                elif have is not None and not have.issuperset(scope):
+                    both = have.union(scope)
+                    keys[key] = shared.setdefault(both, both)
+        return keys
+
     def _nameable(self, s: SubjectKey) -> bool:
         """Whether a change for ``s`` can be handed on under its name. Not for a STAR
         (tested by name: both of its bridge nodes emit rows), which moves people no row
@@ -1767,7 +1782,7 @@ class DeltaProcessor:
         settled: set[int] = set()
         while True:
             for _ in range(rounds):
-                keys = self._map_deltas_to_keys(m.hear())
+                keys = self._keys_heard(m)
                 self._fan_out_bumped(keys)
                 self._tier_schedule(keys)
 
@@ -1828,7 +1843,7 @@ class DeltaProcessor:
         # REPAIRS it and reports success, while this pass raises. A fix that absorbs the
         # failure it is supposed to detect is an assurance step that fails by passing.
         # Evidence and the rejected alternatives: docs/tk73-cascade-quiesce-gc-2026-09-17.md.
-        leftover = self._map_deltas_to_keys(m.hear())
+        leftover = self._keys_heard(m)
         self._fan_out_bumped(leftover)
         self._settle = None
         self._tier_schedule(leftover)
@@ -1847,7 +1862,7 @@ class DeltaProcessor:
                 f'pass CHANGED derived state at {list(changed)} -- those keys were '
                 f'genuinely stale (leftover keys: {list(settle_keys)})')
 
-        tail = self._map_deltas_to_keys(m.hear())
+        tail = self._keys_heard(m)
         self._fan_out_bumped(tail)
         if tail:
             # Unobserved in practice: a fixpoint reconcile writes nothing, so it emits
