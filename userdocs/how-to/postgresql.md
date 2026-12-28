@@ -172,6 +172,51 @@ copy from the database. Call it when an error tells you to
 ({py:exc}`zanzibar.StaleRead`, {py:exc}`zanzibar.WatermarkGap`), not on every request:
 like opening a store, it reads every tuple.
 
+## Lookups that make writers wait
+
+`lookup_reverse`, and `lookup` of a userset such as `group:eng#member`, take several statements.
+When writes keep committing in between, the third failed try is followed by one read that locks
+the store's row `FOR SHARE`, and **writes to that store wait until that read ends**. See
+[When writes land during a lookup](query-access.md#when-writes-land-during-a-lookup). A lookup of
+a user, `check` and `check_many` never do this.
+
+The library sets no time limit. Two PostgreSQL settings on the reading connection, and one on the
+writing connection, give you bounds:
+
+| setting | on | what it bounds | what you get |
+| --- | --- | --- | --- |
+| `lock_timeout` | the reader | how long the reader waits for the lock while a writer holds it | {py:exc}`zanzibar.StaleLookupIds`, if the index keeps changing |
+| `statement_timeout` | the reader | each single statement, that wait included. It does **not** bound the whole read, which is several statements | the driver's error (`sqlalchemy.exc.OperationalError`) |
+| `lock_timeout` | the writers | how long one write waits, for a reader or for another writer | the driver's error; nothing was written |
+
+```python
+# not run: needs PostgreSQL
+reader_engine = create_engine(
+    URL, connect_args={"options": "-c lock_timeout=2s -c statement_timeout=10s"})
+```
+
+The values are examples. `statement_timeout` also applies to every other statement of that
+engine, opening a store included.
+
+## A small write after a checkpoint logs much more
+
+With `full_page_writes` on (the PostgreSQL default), the first change to a table or index page
+after a checkpoint writes the whole page to the write-ahead log (WAL), not just the change. A small
+write touches a few rows in several tables and indexes, so just after a checkpoint it can log
+dozens of times as much as the same write a moment later. One measurement, on PostgreSQL 16 with a
+small store: an `add_tuple` logged 106 KB right after a `CHECKPOINT`, the next one 3 KB; with
+`wal_compression=lz4` the first logged 52 KB.
+
+If the WAL volume matters (disk, replication, archiving):
+
+- turn on `wal_compression` (`lz4` or `zstd` from PostgreSQL 15, where the server was built
+  with them). It costs some CPU;
+- raise `checkpoint_timeout` and `max_wal_size`, so that checkpoints come less often. Crash
+  recovery then takes longer.
+
+**Never turn `full_page_writes` off** to save WAL. It is what repairs a page that was only half
+written when the server crashed.
+
 ## Async instances
 
 With `Store(session, "my-app", sync=False)`, a write only goes into the tuple log, and the

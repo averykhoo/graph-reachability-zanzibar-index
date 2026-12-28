@@ -25,7 +25,8 @@ The package that holds the composed store was renamed, and so was its class:
 Everything else in `zanzibar.store` keeps its 0.0.x name: `TupleSource`, `build_index`,
 `rebuild_index`, `save_schema`, `SchemaRecord`, `TupleLog` (all documented on the
 [zanzibar.store](../reference/api/store.md) page). The database table names did not
-change either; the `IndexStore` model still uses the table `zanzibar_store`.
+change in 0.1.x either; the graph index's tables are renamed only by the
+[next version](../reference/changelog.md).
 
 Before, in 0.0.x:
 

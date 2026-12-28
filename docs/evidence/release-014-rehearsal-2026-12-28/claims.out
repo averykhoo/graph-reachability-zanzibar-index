@@ -1,0 +1,14 @@
+== WAL bytes of one add_tuple
+full_page_writes on ; server 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+wal_compression=off: first write after a checkpoint 105840, the next 3016
+wal_compression=lz4: first write after a checkpoint 51752, the next 4640
+== a group lookup while another connection holds the store row
+{'lock_timeout': '500ms'} after 0.5 s: _KeptMoving: anged the index during each of 10 attempts to read it, and they could not be held off: the lock was not had within lock_timeout; run the lookup again and translate the new result before the next write
+{'statement_timeout': '500ms'} after 0.5 s: OperationalError: (psycopg2.errors.QueryCanceled) canceling statement due to statement timeout
+== the hold itself, reader statement_timeout=500ms, two statements 1 s apart
+reader not cancelled, holding since 1 s, why_not None
+writer with lock_timeout=500ms: OperationalError (psycopg2.errors.LockNotAvailable) canceling statement due to lock timeout
+== check_residue_hygiene on a copy
+healthy copy: passes
+rows damaged: 1
+damaged copy: InvariantViolation I6: residue neg holds a dead node id 999999999 on node id=14 doc:d3#viewer implicit=False

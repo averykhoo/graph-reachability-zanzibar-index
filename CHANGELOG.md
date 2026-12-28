@@ -6,62 +6,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 may break the API. The newest version heading must equal `zanzibar.__version__`
 (`tests/test_tk122_release_metadata.py`).
 
-## [Unreleased: the next, breaking version]
+## [Unreleased]
 
-Not part of 0.1.4. The entries under `[Unreleased]` below are 0.1.4's.
+The next version, and a breaking one.
 
 ### Changed (breaking)
 
-- **The graph index keeps its data in new tables, and an index must be built again.** Each name is
-  the old one plus `_v2`: `zanzibar_store_v2`, `zanzibar_node_v2`, `zanzibar_edge_v2`,
-  `zanzibar_residue_v2`, `zanzibar_residue_ref_v2`, `zanzibar_index_entity_v2`,
-  `zanzibar_index_generation_v2`, `zanzibar_delta_outbox_v2` and `zanzibar_index_cursor_v2`, with
-  their constraints and indexes. The tables that hold your data (`zanzibar_relation_tuple`,
-  `zanzibar_tuple_log`, `zanzibar_schema_record`) and the bitmap store's keep their names. The
-  library never writes, alters or drops a table of 0.1.x, so you can go back.
-- **Opening a store that only 0.1.x built raises `IndexNotBuilt`** (new), before anything is
-  written. It would otherwise answer from an empty index.
+- **The graph index is kept in new tables, so it must be built again from the stored tuples.** Each
+  name is the old one plus `_v2` (`zanzibar_node_v2`, `zanzibar_index_cursor_v2` and so on). The
+  tuples, their log, the schemas and the bitmap store's tables keep their names. The library never
+  writes, alters or drops a table of 0.1.x.
+- Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
+  written.
 - `TablesOutdated` is no longer raised. The name stays importable.
 
-### Upgrading from 0.1.x
+### Upgrading
 
-1. Stop every process that writes to or reads from the database, `catch_up()` workers included.
-2. Upgrade, and run `SQLModel.metadata.create_all(engine)` once. It adds the new tables.
-3. Build the index of each store: `zanzibar.store.build_index(session, store_id)` (or
-   `Store.adopt`). It reads the stored tuples. An index you wrote with `WildcardIndex` or
-   `ReachabilityIndex` without stored tuples has nothing to be built from: write it again.
-4. Start the new version. Do not let an old and a new process serve the same database.
+1. Stop the writers, then upgrade every process. An old and a new process must not serve the same
+   database.
+2. `SQLModel.metadata.create_all(engine)`.
+3. `zanzibar.store.build_index(session, store_id)` for each store.
+4. Start.
 
-Whoever follows the delta outbox must throw away its copy and take a new one: the new outbox starts
-at id 1, so an old position would skip what it holds. Node ids are numbered again in the new tables:
-a `node_ids` value you stored now names another node, or none.
-
-**Alembic autogenerate will offer `drop_table` for every table of 0.1.x**, because they are no
-longer in `SQLModel.metadata`. Remove those lines from the migration until you no longer want to go
-back.
+Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
+written again. Node ids are numbered again, so a stored `node_ids` value means nothing.
+**Alembic autogenerate will offer `drop_table` for the old tables**: remove those lines while you
+may still go back.
 
 ### Going back
 
-**0.1.4 is the version to go back to.** Stop the new processes, install 0.1.4 and run
-`Store.catch_up()` for each store: its index has not followed the writes made since the upgrade.
-Until then a `sync=True` 0.1.4 store answers `check` from the stored tuples and refuses lookups, but
-a `sync=False` store reads its old index as it is, so a revoked grant can still be allowed.
+Stop the new processes, install the old version, and run `rebuild_index` for each store
+(`build_index` for a store first built after the upgrade) before any old process serves a read.
+**Without that, an old version can allow a grant that was revoked since the upgrade.** Rebuild a
+bitmap view if you use one, and throw away copies made from the delta outbox.
 
-**Going back to 0.1.3 or older: rebuild the index of each store with the old library
-(`rebuild_index`) BEFORE any old process serves a read. Those versions cannot tell that their index
-is behind, and answer from it: a revoked grant stays allowed.**
+### Removing the old tables
 
-For either: a store first built after the upgrade has no old index, so run `build_index` for it with
-the old library. Rebuild a bitmap view if you use one, throw away outbox copies, and treat stored
-node ids as in the upgrade.
-
-To compare old and new, work on a copy of the database, or stop the writers; `catch_up()` with both,
-then ask the same questions.
-
-### Removing the tables, once satisfied
-
-Run by hand; the library never does. After the upgrade, when you will not go back (build every
-store's index first):
+By hand, once you will not go back and every store's index is built:
 
 ```sql
 -- the tables of 0.1.x
@@ -76,154 +57,32 @@ DROP TABLE IF EXISTS zanzibar_index_cursor;
 DROP TABLE IF EXISTS zanzibar_store;
 ```
 
-After going back for good, the new ones: the same nine statements with `_v2` on each name, in the
-same order.
+## [0.1.4] - 2026-12-28
 
-## [Unreleased]
-
-### Fixed
-
-- **Graph index: a read that ran while `rebuild_index` committed could answer wrongly, a blocked
-  user allowed included.** `check` could let a banned user through a `user:*` grant (or refuse a
-  granted one), and `lookup` / `lookup_reverse` could silently leave grants out. Now a `check` and
-  a user's `lookup` are one statement each, so they see one state of the database. The other reads
-  (`lookup_reverse`, lookups for a group such as `group:eng#member`, which ordinary writes could
-  tear too, and the rare `check` for a group that evaluates the relation's definition) are made
-  again when another commit changed the index meanwhile. **After three such tries the read holds
-  writers off** and reads once more: on PostgreSQL it takes the store's row `FOR SHARE` for as long
-  as that read lasts, so writes to that store wait; on SQLite it reads in one snapshot. Where that
-  cannot be had (a hot standby, a role without `UPDATE` on `zanzibar_store`, a read-only
-  transaction, a `lock_timeout` that runs out, autocommit on PostgreSQL) the lookup raises
-  `StaleLookupIds` after 10 tries, with the reason. `Store.check` and `check_many` never raise it
-  for this: they answer from the set engine. An ordinary write could cause a smaller form of the same: a user created and blocked
-  between two statements of a check passed the grant to everyone made with the block. No database
-  change is needed.
-
-### Added
-
-- Two tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star`, which `create_all` adds.
-  They belong to the graph index's compressed form, which no public call uses yet: they stay empty
-  and nothing changes for an existing database.
-
-### Fixed
-
-- **0.1.3 can keep allowing a revoked grant from a stalled index.** Another instance removed the
-  grant and its `catch_up()` failed; a store whose session still held the index's cursor row did
-  not see that stall, so `index_stalled` said `False`, and on a `sync=False` store an untokened
-  `check` or lookup went on answering from the stalled index until the session's next commit,
-  rollback or `refresh()` (with `expire_on_commit=False`, until a rollback or `refresh()`). The
-  stall and the cursor position are now read from the database on each read. A `sync=False` store
-  pays one statement per read for it where it paid none before; a `sync=True` store pays no
-  more. `index_stalled` and `stall_error` now read the database, so they can open a transaction
-  on your session, as `check` always could.
-- A `sync=True` store (the default) could keep allowing what had been revoked when something
-  else had written to its tuple log without applying the write to its index: a `sync=False`
-  store, a bare `TupleSource`, or another version of this library with index tables of its own.
-  Each read now asks the database whether the log has rows the index lacks. If it has, `check`
-  and `check_many` answer from the set engine, and `lookup`, `lookup_reverse` and the bitmap
-  lookups raise `LookupNotFresh` until `catch_up()` (or the next write) applies them. This costs
-  one more statement per read. A session listener that calls a lookup in the middle of the
-  store's own write now gets `LookupNotFresh` too.
-- **0.1.3 can lose a ban or a revocation** (earlier versions were not tried). A `TupleSource` wrote on a store's own session, the
-  store then answered from its set engine (`expand`, or the fallback of a `sync=False` store),
-  and the transaction or savepoint was rolled back. The write stayed in the store's memory: a
-  grant that was never committed read as allowed, and the same write made again was taken for a
-  duplicate. `add_tuple` of a ban then returned a token and stored nothing, so the ban was lost;
-  `remove_tuple` of a revoke was refused as "not stored" while the grant stayed. The set engine now notices that a row it read is gone and rebuilds, which
-  takes as long as opening the store: once for each such rollback. A `TupleSource` opened
-  between such a write and its rollback is covered too. If you may have hit this on an older
-  version, compare the stored tuples with your own records of what was revoked and blocked, and
-  write again what is missing.
-
-### Changed
-
-- `paranoia="residue"` checks at each commit the wildcard and exclusion state that the
-  transaction wrote and the index rows it deleted, not the whole store, so its cost goes with
-  the size of the exclusion sets the write touches. It no longer finds damage that was already
-  stored in parts a write does not touch; `paranoia="full"` does, where the index contradicts
-  itself.
-- `build_index`, `rebuild_index` and `Store.adopt` check all the exclusion state they built
-  (and, with object wildcards, the wildcard paths), once, before they commit, when the level (`paranoia=` where the call has it, else
-  `ZANZIBAR_PARANOIA`) is `residue` or higher, with or without an open `Store`.
-- On the graph index a group as the subject (`group:eng#member`) now reads the stored answer of
-  `and` / `but not` relations, as a user does, in `check`, `lookup`, `lookup_bitmap` and
-  `lookup_reverse`. It no longer runs one `check` per object the store holds, except on the few
-  relations where a group being a member of itself can change the answer (on a schema like
-  Confluence's, what `organization#member` can see; checks of a page are not affected). Answers
-  are unchanged, except on an index already damaged by one of the 0.1.4 "Upgrading" bugs, see point 1 there. Deep parent chains no longer raise `RecursionError` for such a subject, or in
-  `lookup_reverse`, on schemas like Jira's and Confluence's; a schema where one of those few
-  relations is recursive through stored data still recurses, and raises rather than answer wrong.
-- "What can this subject see" on the graph index reads less and holds much less memory.
-  `lookup_bitmap` with the library's own integers goes from node ids to them by one join and reads
-  no name, and the unfiltered `lookup` reads only the rows that can grant. Answers are unchanged.
-  On SQLite, for a person who sees about 48,000 of 50,000 tickets: the unfiltered lookup 10 s to
-  1.4 s and 500 to 16 MB, the bitmap 1.2 s to 0.9 s and 33 to 7 MB.
-- `Store.lookup` filtered by `object_type` and/or `relation` now reads only what it answers,
-  where it read everything the subject sees and filtered afterwards, and `result_keys` and
-  `excluded_keys` read three columns instead of loading a `Node` object for each id. Answers are
-  unchanged. On full-size Jira, for one person's 930,000 visible tickets with their names, on
-  SQLite: about 96 s and 6 GB before, 7 s and 230 MB now.
-- `SetEngine.lookup` and `SetEngine.lookup_bitmap` ("what can this subject see") compute their
-  answer set by set instead of checking candidate objects one by one, and are much faster on
-  large stores, for groups as subjects too. They answer from an index of the stored tuples by
-  object, built at the first lookup after opening (or after `rebuild()`): that lookup takes
-  longer and the engine holds more memory from then on; engines that never look up pay nothing.
-  When the answer covers every object (`covers_all`), `ids` and `unmapped` can list fewer of the
-  objects it already covers. Very deep chains are slower (10,000 levels: seconds, not tenths of
-  one).
-- A `BitmapStore` lookup that goes through many parents reads their rows as one union instead of one
-  by one. Answers are unchanged. On the benchmark's Confluence site (about 190,000 to 740,000
-  tuples), lookups were 1.4 to 2 times as fast on SQLite and 1.0 to 1.3 times as fast on
-  PostgreSQL; on the Jira site, which has few parents with large rows, there is no difference.
-- The index on the residue references now covers the subject too. Without it, SQLite could read
-  every reference of the store to answer "who can see this object". A database made before keeps
-  the narrower index. On PostgreSQL, `build_index` and `rebuild_index` end by taking statistics of
-  the tables they filled (`ANALYZE`).
-- The set engine's first write after opening no longer builds its cycle-check graph from the whole
-  store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
-  own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
-  One difference: a stored tuple that the current schema does not admit (possible only when a
-  store is reopened under a changed schema, by a standalone `SetEngine` or by a `TupleSource`
-  opened by hand) is no longer reported by any write. The cycle check ignores it, and
-  `remove_tuple` removes it.
-
-### Fixed
-
-- A session that still held rows read earlier in the same transaction could be given their old
-  values after another writer had committed. With `paranoia='full'` or `'fixpoint'` the next
-  write was then refused with a false `InvariantViolation` (I13 or I6), which two concurrent
-  `Store` writers on one PostgreSQL store could hit without doing anything special. Code that
-  read index rows (`Node`, `Residue`) on the store's session itself could also get an old `check`
-  answer. Nothing wrong was stored by these. Present in 0.1.3, where it is worse for code that
-  holds `Node` rows on a writing session: a write could then store a wrong edge count on a node.
-  Removing a tuple can afterwards be refused with `IntegrityError`, so the grant stays
-  (PostgreSQL), or silently drop the node with its other tuples' effect (SQLite): a user blocked
-  by another tuple is then ALLOWED. 0.1.3 users should not query or keep
-  `zanzibar.graphindex.models` rows on a session that writes, or should call
-  `session.rollback()` before each write. `rebuild_index` repairs a damaged index.
-- On SQLite, which can give a removed tuple's id to a later one, code that held `RelationTuple`
-  rows on a session could get a removed grant back: in the set engine of a `Store` opened on that
-  session, or stored in the index by `rebuild_index(..., bulk=False)` on it (or by
-  `SetEngine.rebuild`). Present in 0.1.3. 0.1.3 users should call `session.rollback()` before
-  opening or rebuilding on a session that has read `RelationTuple` rows. PostgreSQL does not
-  reuse ids.
-
-## [0.1.4] - 2026-12-23
-
-**Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
-first: for some stores, installing 0.1.4 is not enough. It also fixes a fourth such bug that only
-code driving the graph index by hand can meet (the first item under "Fixed").
+**Security: fixes bugs that could answer ALLOW to a user who is blocked, or whose grant was
+removed.** Read "Upgrading" first: for some stores, installing 0.1.4 is not enough.
 
 This release also adds a second kind of store, `BitmapStore`, which keeps compressed bitmaps in the
 database instead of a graph index (under "Added"). **An existing database needs new tables**: run
-`create_all` once after you upgrade (under "Upgrading", 4). And a standalone `SetEngine` now refuses
-a few schemas it used to accept, and more schemas get a warning; both are under "Changed".
+`create_all` once after you upgrade ("Upgrading", 5). A standalone `SetEngine` now refuses a few
+schemas it used to accept, and many more schemas get a warning; both are under "Changed".
 
 ### Upgrading
 
-There are three groups of users with something to repair: 1, 2 and 3. If you are in none, you only
-need to upgrade, with the steps under 4 and 5; 6 is optional. All three bugs were run and confirmed in every release
-from 0.1.0 to 0.1.3. The 0.0.x releases were not run: treat them as affected.
+There are four groups of users with something to repair: 1 to 4. If you are in none, you only need
+to upgrade, with the steps under 5 and 6; 7 is optional, and 8 is about going back. The bugs behind
+1 to 3 were run and confirmed in every release from 0.1.0 to 0.1.3; the 0.0.x releases were not run,
+so treat them as affected. The other wrong answers under "Fixed" leave nothing to repair: installing
+ends them.
+
+What can behave differently even with nothing to repair:
+
+- On a `sync=True` store whose tuple log has rows its index lacks, `check` answers from the set
+  engine and the lookups raise `LookupNotFresh` until `catch_up()` or the next write.
+- A lookup of a group, or `lookup_reverse`, can raise `StaleLookupIds` where writers cannot be held
+  off, and can make writers wait (under "Fixed").
+- A standalone `SetEngine` refuses some schemas, many schemas now give `UnprovenExtensionWarning`,
+  and `TupleSource`, `Store` and the builds refuse autocommit connections (under "Changed").
 
 **1. An index was written or built through a session with autoflush off.** That is
 `Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
@@ -248,7 +107,7 @@ groups as well. Rebuild it:
 
 1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
    them. A process still on an older version can damage the index again.
-2. Create the new tables (see 4), then rebuild the index of each store. The call commits by itself.
+2. Create the new tables (see 5), then rebuild the index of each store. The call commits by itself.
    If it raises, the cause is in the message; fix it and run it again:
 
    ```python
@@ -328,9 +187,18 @@ open transaction, and what happened next decides what is wrong now:
 - **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
   that was right.
 
-**4. Everybody with an existing database: run `create_all` once.** 0.1.4 has two new tables for every
-store, `zanzibar_index_entity` and `zanzibar_index_generation`. Without them a `Store` does not open:
-it raises `TablesNotCreated`, which names them. `SQLModel.metadata.create_all(engine)`, after
+**4. Code of yours read the library's rows on a session that also writes:** the
+`zanzibar.graphindex.models` rows (`Node`, `Residue`), or, on SQLite, `RelationTuple` rows before a
+`Store` was opened or an index rebuilt on that session. 0.1.3 could then store a wrong count on a
+node, or put a removed grant back ("Fixed", the last two security items). Rebuild the index, as
+in 1.
+
+**5. Everybody with an existing database: run `create_all` once.** A `Store` cannot do without two
+new tables, `zanzibar_index_entity` and `zanzibar_index_generation`: without them it does not open,
+but raises `TablesNotCreated`. The same `create_all` adds six more, `zanzibar_reach_out`,
+`zanzibar_reach_in`, `zanzibar_reach_family`, `zanzibar_reach_where`, `zanzibar_residue_by_subject`
+and `zanzibar_residue_star`, and the error lists all eight. The six are for a compressed form of the
+graph index that no public call uses yet: they stay empty. `SQLModel.metadata.create_all(engine)`, after
 `import zanzibar.store`, creates only the missing tables and changes no other.
 
 - The first `Store` that opens on a store with an index then gives every name in the index a number,
@@ -346,7 +214,7 @@ it raises `TablesNotCreated`, which names them. `SQLModel.metadata.create_all(en
   `zanzibar_bm_obj`, belong to `BitmapStore`. They exist only if you import `zanzibar.store.bitmap`
   before `create_all`. Nothing else needs them.
 
-**5. Only if code of yours follows the change outbox** (`outbox_rows`, `drain_deltas`, or your own SQL
+**6. Only if code of yours follows the change outbox** (`outbox_rows`, `drain_deltas`, or your own SQL
 on `zanzibar_delta_outbox`): `build_index` and `rebuild_index` now write one row with the action
 `SNAPSHOT`, not one row for each pair. That is so with the default `bulk=True`. With `bulk=False` they
 still write a row for each pair. A `SNAPSHOT` row then comes before those rows if the build replaces an index or the outbox
@@ -361,12 +229,99 @@ already has rows, and a first build writes none.
   skips the row, it keeps permissions that were revoked. How to take a copy:
   [Follow the outbox yourself](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/prune-outbox.html#follow-the-outbox-yourself).
 
-**6. Optional, on PostgreSQL only: faster removals.** Without this step a database made by an earlier version works as
+**7. Optional, on PostgreSQL only: faster removals.** Without this step a database made by an earlier version works as
 before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted
 node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how long it takes are in
 `userdocs/how-to/postgresql.md`, "Speed up removals on a database made by an earlier version". SQLite needs nothing.
 
+**8. Going back to 0.1.3** needs no rebuild: 0.1.4 keeps the index in the same tables, and in a
+rehearsal on SQLite and PostgreSQL 0.1.3 read and wrote databases that 0.1.4 had written, with the
+right answers. It brings back the bugs fixed here. Stop every process first, then call `catch_up()`
+once on every store before it serves: 0.1.3 does not notice by itself that the tuple log is ahead of
+the index, as it is after `BitmapStore` or `sync=False` writes. 0.1.3 refuses to open a schema that
+recurses through `and` or the kept side of `but not`. After a `build_index` or `rebuild_index` of
+0.1.4, `paranoia="full"` on 0.1.3 refuses every write (`I10: malformed outbox action 'SNAPSHOT'`)
+until you delete those rows: `DELETE FROM zanzibar_delta_outbox WHERE action = 'SNAPSHOT';`. More in
+the [release notes](https://averykhoo.github.io/graph-reachability-zanzibar-index/reference/changelog.html).
+
+
 ### Fixed
+
+- **Security: a graph index read that ran while `rebuild_index` committed could answer wrongly, a
+  blocked user allowed included.** 0.1.3 does this (run on PostgreSQL, beside repeated rebuilds).
+  `check` could let a banned user through a `user:*` grant (or refuse a
+  granted one), and `lookup` / `lookup_reverse` could silently leave grants out. Now a `check` and
+  a user's `lookup` read the index in one statement each, so they see one state of the database. The other reads
+  (`lookup_reverse`, lookups for a group such as `group:eng#member`, which ordinary writes could
+  tear too, and the rare `check` for a group that evaluates the relation's definition) are made
+  again when another commit changed the index meanwhile. **After three such tries the read holds
+  writers off** and reads once more: on PostgreSQL it takes the store's row `FOR SHARE` for as long
+  as that read lasts, so writes to that store wait; on SQLite it reads in one snapshot. Where that
+  cannot be had (a hot standby, a role without `UPDATE` on `zanzibar_store`, a read-only
+  transaction, a `lock_timeout` that runs out, autocommit on PostgreSQL) the lookup raises
+  `StaleLookupIds` after 10 tries, with the reason. `Store.check` and `check_many` never raise it
+  for this: they answer from the set engine. An ordinary write could cause a smaller form of the same: a user created and blocked
+  between two statements of a check passed the grant to everyone made with the block.
+- **Security: 0.1.3 can keep allowing a revoked grant from a stalled index.** Another instance removed the
+  grant and its `catch_up()` failed; a store whose session still held the index's cursor row did
+  not see that stall, so `index_stalled` said `False`, and on a `sync=False` store an untokened
+  `check` or lookup went on answering from the stalled index until the session's next commit,
+  rollback or `refresh()` (with `expire_on_commit=False`, until a rollback or `refresh()`). The
+  stall and the cursor position are now read from the database on each read. `index_stalled` and `stall_error` now read the database, so they can open a transaction
+  on your session, as `check` always could.
+- **Security:** a `sync=True` store (the default) could keep allowing what had been revoked when something
+  else had written to its tuple log without applying the write to its index: a `sync=False`
+  store, a bare `TupleSource`, or another version of this library with index tables of its own.
+  Each read now asks the database whether the log has rows the index lacks. If it has, `check`
+  and `check_many` answer from the set engine, and `lookup`, `lookup_reverse` and the bitmap
+  lookups raise `LookupNotFresh` until `catch_up()` (or the next write) applies them. A session listener that calls a lookup in the middle of the
+  store's own write now gets `LookupNotFresh` too.
+- **Security: a rolled-back write stayed in memory, so a ban or a revocation could be lost**
+  (Upgrading, 2). It now leaves the memory of a `SetEngine`, a `TupleSource` or a `Store` too, for a
+  full rollback, a savepoint rollback and a closed session. One form of it, run on 0.1.3: A `TupleSource` wrote on a store's own session, the
+  store then answered from its set engine (`expand`, or the fallback of a `sync=False` store),
+  and the transaction or savepoint was rolled back. The write stayed in the store's memory: a
+  grant that was never committed read as allowed, and the same write made again was taken for a
+  duplicate. `add_tuple` of a ban then returned a token and stored nothing, so the ban was lost;
+  `remove_tuple` of a revoke was refused as "not stored" while the grant stayed. The set engine now notices that a row it read is gone and rebuilds, which
+  takes as long as opening the store: once for each such rollback. A `TupleSource` opened
+  between such a write and its rollback is covered too. If you may have hit this on an older
+  version, compare the stored tuples with your own records of what was revoked and blocked, and
+  write again what is missing.
+  `refresh_evaluator()` is no longer needed after a rollback. If taking a write out of memory ever
+  fails, the engine refuses every read and write with the new `SetEngineStateLost` until it is
+  rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
+- **Security: the graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
+  autoflush off, writes could also fail with an `IntegrityError` and lookups with `StaleLookupIds`.
+  Every call that writes, builds or verifies now runs with autoflush on and then puts your setting back.
+  This covers `Store`, `Store.adopt`, `build_index`, `rebuild_index`, `prune_outbox` and the graph
+  index classes.
+  - One side effect, only on a session with autoflush off that also holds rows of your own: opening
+    a `TupleSource` or a set engine on an existing store, `refresh_evaluator()`, and a `TupleSource`
+    write (a refused or duplicate one too) now send your pending rows. A half-built row raises its
+    `IntegrityError` there. Finish and flush such a row before the call, or add it to the session
+    after. To recover, call `session.rollback()` and redo the whole transaction, your tuple writes
+    included: a block added in it is gone until you repeat it. `check` and the lookups still do not
+    send your pending rows.
+- **Security: an interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
+  SQLite, below. An interrupt still reaches
+  you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,
+  `build_index` and `rebuild_index`. If the interrupt came after the commit had landed, the write is
+  stored, and the `Store` knows it. If the rollback is interrupted too, or a failed write could not
+  recover because the database was down, the next call on that `Store` finishes it first.
+  - A `TupleSource`, a `SetEngine`, the graph index classes, `DeltaProcessor` and `advance_index`
+    leave the transaction to you. After an interrupt inside one, `session.commit()` and every further
+    write there raise the new `InterruptedWrite` until you call `session.rollback()`. After that a
+    `SetEngine` or `TupleSource` that was cut off in the middle of a change of its memory raises
+    `SetEngineStateLost` until you rebuild it. A commit that you send on the `Connection` instead of
+    the `Session` is not seen.
+  - On SQLite, after an interrupt in the middle of a statement, another connection can see "database is
+    locked" until Python has freed that statement. The next write on the same `Store` frees it.
+  - The exception, on SQLite with your own transaction: a `with session.begin_nested():` block that is the first thing in
+    the transaction, and an interrupt that you catch *inside* the block. Leaving the block already
+    stores the half, before `session.commit()` raises `InterruptedWrite`, and `rollback()` does not take
+    it back, so a user you were blocking can stay allowed. Let the interrupt leave the block and nothing is stored. If it
+    has happened, rebuild the index.
 - **Security, for code that drives the graph index itself: after a failed cascade, "run it again and
   commit" could leave a revoked user allowed.** `DeltaProcessor.run_cascade` that raised part way
   (`ClosureFanoutExceeded`, for one), then `run_cascade` again, then
@@ -391,92 +346,35 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   - Not covered: a tuple refused for another reason (`AdmissionRejected`, a cycle) on a later edge.
     Roll back before you commit.
   - If you committed after such an error, or by the route just above: rebuild the index (`rebuild_index`).
-- **An interrupted call is no longer committed half done** (Upgrading, 3), with one exception on
-  SQLite, below. An interrupt still reaches
-  you, but it rolls the write back first: a `Store` write, `catch_up()`, `refresh()`, `Store.adopt`,
-  `build_index` and `rebuild_index`. If the interrupt came after the commit had landed, the write is
-  stored, and the `Store` knows it. If the rollback is interrupted too, or a failed write could not
-  recover because the database was down, the next call on that `Store` finishes it first. An
-  uninterrupted write sends the same statements as before.
-  - A `TupleSource`, a `SetEngine`, the graph index classes, `DeltaProcessor` and `advance_index`
-    leave the transaction to you. After an interrupt inside one, `session.commit()` and every further
-    write there raise the new `InterruptedWrite` until you call `session.rollback()`. After that a
-    `SetEngine` or `TupleSource` that was cut off in the middle of a change of its memory raises
-    `SetEngineStateLost` until you rebuild it. A commit that you send on the `Connection` instead of
-    the `Session` is not seen.
-  - On SQLite, after an interrupt in the middle of a statement, another connection can see "database is
-    locked" until Python has freed that statement. The next write on the same `Store` frees it.
-  - The exception, on SQLite with your own transaction: a `with session.begin_nested():` block that is the first thing in
-    the transaction, and an interrupt that you catch *inside* the block. Leaving the block already
-    stores the half, before `session.commit()` raises `InterruptedWrite`, and `rollback()` does not take
-    it back, so a user you were blocking can stay allowed. Let the interrupt leave the block and nothing is stored. If it
-    has happened, rebuild the index.
-- **The graph index no longer depends on the session's autoflush setting** (Upgrading, 1). With
-  autoflush off, writes could also fail with an `IntegrityError` and lookups with `StaleLookupIds`.
-  Every call that writes, builds or verifies now runs with autoflush on and then puts your setting back.
-  This covers `Store`, `Store.adopt`, `build_index`, `rebuild_index`, `prune_outbox` and the graph
-  index classes. A session with autoflush on sends the same statements as before.
-  - One side effect, only on a session with autoflush off that also holds rows of your own: opening
-    a `TupleSource` or a set engine on an existing store, `refresh_evaluator()`, and a `TupleSource`
-    write (a refused or duplicate one too) now send your pending rows. A half-built row raises its
-    `IntegrityError` there. Finish and flush such a row before the call, or add it to the session
-    after. To recover, call `session.rollback()` and redo the whole transaction, your tuple writes
-    included: a block added in it is gone until you repeat it. `check` and the lookups still do not
-    send your pending rows.
-- **A rolled-back write leaves the memory of a `SetEngine`, a `TupleSource` or a `Store` too**
-  (Upgrading, 2), for a full rollback, a savepoint rollback and a closed session, so the retry is
-  stored. When a `Store` was affected is described there.
-  `refresh_evaluator()` is no longer needed after a rollback. If taking a write out of memory ever
-  fails, the engine refuses every read and write with the new `SetEngineStateLost` until it is
-  rebuilt (`SetEngine.rebuild()`, `TupleSource.refresh_evaluator()` or `Store.refresh()`).
+- **Security (Upgrading, 4):** a session that still held rows read earlier in the same transaction could be given their old
+  values after another writer had committed. With `paranoia='full'` or `'fixpoint'` the next
+  write was then refused with a false `InvariantViolation` (I13 or I6), which two concurrent
+  `Store` writers on one PostgreSQL store could hit without doing anything special. Code that
+  read index rows (`Node`, `Residue`) on the store's session itself could also get an old `check`
+  answer. Nothing wrong was stored by these. Present in 0.1.3, where it is worse for code that
+  holds `Node` rows on a writing session: a write could then store a wrong edge count on a node.
+  Removing a tuple can afterwards be refused with `IntegrityError`, so the grant stays
+  (PostgreSQL), or silently drop the node with its other tuples' effect (SQLite): a user blocked
+  by another tuple is then ALLOWED. 0.1.3 users should not query or keep
+  `zanzibar.graphindex.models` rows on a session that writes, or should call
+  `session.rollback()` before each write. `rebuild_index` repairs a damaged index.
+- **Security (Upgrading, 4):** on SQLite, which can give a removed tuple's id to a later one, code that held `RelationTuple`
+  rows on a session could get a removed grant back: in the set engine of a `Store` opened on that
+  session, or stored in the index by `rebuild_index(..., bulk=False)` on it (or by
+  `SetEngine.rebuild`). Present in 0.1.3. 0.1.3 users should call `session.rollback()` before
+  opening or rebuilding on a session that has read `RelationTuple` rows. PostgreSQL does not
+  reuse ids.
 - `SetEngine.remove_tuple` and `TupleSource.remove` on a session with autoflush off no longer raise
   `UnmappedInstanceError` for a tuple added in the same transaction.
 - On PostgreSQL, opening a `Store` for the first time while `build_index` or `Store.adopt` runs on the
   same id no longer ends in a deadlock, and several first opens at the same moment all succeed.
 
 ### Changed
-- **A build of the index in one step writes one outbox row** (Upgrading, 5). Building an index of
-  182,030 pairs used to leave an outbox of 26.7 MB on PostgreSQL and 15.6 MB on SQLite; it is now
-  49 KB and 8 KB. `outbox_rows` and `drain_deltas` raise the new `SnapshotRequired` when a build lies
-  after the position they read from, and `DeltaProcessor.run_cascade(0)` does so on every store that
-  was built this way. `prune_outbox` keeps the newest `SNAPSHOT` row.
-- **Writes on a schema with `and` / `but not` do less work.** A change is worked out again only for the
-  people it can affect, not for everyone on each object it reaches; they are evaluated together, and the
-  index rows one object gains or loses are written together. Same answers and same index rows.
-- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
-  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
-  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
-  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
-- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
-  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
-  same. A write that commits during such a lookup makes it start again, twice at most. The third attempt is not checked:
-  if writes commit during all three, the answer can mix their moments and list someone who never had access. In earlier versions
-  writes during the one attempt were enough. See "When writes land during a lookup" in `userdocs/how-to/query-access.md`.
-- **A write to the graph index is worked out in memory and sent to the database once, at the end of the call**, in a few
-  statements instead of some for each tuple and each index row. Same answers and same rows; within one step of a cascade
-  the rows of `zanzibar_delta_outbox` can come in another order. What you may notice:
-  - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
-    `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
-    rows; one on the raw `Connection` may not.
-  - A write holds at most about 50,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
-  - If a write to the index is cut off half way (a database error, Ctrl-C), a commit on that session raises `InterruptedWrite` until you
-    roll back. This now also holds for `WildcardIndex`, `ReachabilityIndex` and `DeltaProcessor` used without a `Store`.
-  - The new `UndeclaredRead` (an `InvariantViolation`, exported from `zanzibar`) says that the library missed a row while it worked out a
-    permission. It is a bug report: the write is refused, nothing wrong is stored.
-- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
-  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
-  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
-  (Upgrading, 6).
-- **`build_index`, `rebuild_index` and `Store.adopt` have a new builder** (`bulk=True`, the default). It
-  works the index out as compressed sets, one object at a time, and then writes the rows, on PostgreSQL
-  with `COPY` inside the same transaction. The rows are the same as before, but for their ids. It is
-  faster, and its memory grows with the tuples and names, no longer with the pairs of the index.
-  Measured on generated Jira data on SQLite: an index of 4.8 million pairs took 24 seconds and 73 MB
-  instead of 265 seconds and 2.3 GB. On PostgreSQL the database does most of the work: 32 seconds
-  instead of 76 for 1.5 million pairs. It needs room for a temporary file while it runs. It takes
-  recursive schemas too.
-- `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
-  failing when one of them writes meanwhile.
+
+- **Statements per read.** Every read of a `Store` asks the database where its index stands against
+  the tuple log. Counted on a small SQLite store, 0.1.3 and now: a `check` 2 and 2 (3 and 2 through
+  `but not`), a lookup of a user 5 and 2, of a group 8 and 6, `lookup_reverse` 6 and 9. `sync=False`
+  stores send the same.
 - **Breaking for a standalone `SetEngine`: it refuses the schemas a `Store` always refused.** A
   wildcard feature that reaches a relation using `and` / `but not` now raises
   `UnsupportedByGraphIndex` when the engine is built. The features are a `[group:*#member]`
@@ -500,15 +398,100 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
   `WriteLockUnsafe`**, and `Store.adopt` refuses it before it writes anything. On such a connection
   a failed rebuild left an empty index. Some calls did work there before, and are now refused: on
   SQLite, and on PostgreSQL with `bulk=False`. Open the engine without autocommit for them.
+- `paranoia="residue"` checks at each commit the wildcard and exclusion state that the
+  transaction wrote and the index rows it deleted, not the whole store, so its cost goes with
+  the size of the exclusion sets the write touches. It no longer finds damage that was already
+  stored in parts a write does not touch; `paranoia="full"` does, where the index contradicts
+  itself.
+- `build_index`, `rebuild_index` and `Store.adopt` check all the exclusion state they built
+  (and, with object wildcards, the wildcard paths), once, before they commit, when the level (`paranoia=` where the call has it, else
+  `ZANZIBAR_PARANOIA`) is `residue` or higher, with or without an open `Store`.
 - The `full` and `fixpoint` levels of `ZANZIBAR_PARANOIA` check more: the index rows a commit
   inserted or deleted, and the whole store after a bulk build. A `prune_outbox` call that deletes
   rows its own transaction wrote can fail the commit at these levels. `off` and `residue` are
   unchanged.
+- **A build of the index in one step writes one outbox row** (Upgrading, 6). Building an index of
+  182,030 pairs used to leave an outbox of 26.7 MB on PostgreSQL and 15.6 MB on SQLite; it is now
+  49 KB and 8 KB. `outbox_rows` and `drain_deltas` raise the new `SnapshotRequired` when a build lies
+  after the position they read from, and `DeltaProcessor.run_cascade(0)` does so on every store that
+  was built this way. `prune_outbox` keeps the newest `SNAPSHOT` row.
+- **`build_index`, `rebuild_index` and `Store.adopt` have a new builder** (`bulk=True`, the default). It
+  works the index out as compressed sets, one object at a time, and then writes the rows, on PostgreSQL
+  with `COPY` inside the same transaction. The rows are the same as before, but for their ids. It is
+  faster, and its memory grows with the tuples and names, no longer with the pairs of the index.
+  Measured on generated Jira data on SQLite: an index of 4.8 million pairs took 24 seconds and 73 MB
+  instead of 265 seconds and 2.3 GB. On PostgreSQL the database does most of the work: 32 seconds
+  instead of 76 for 1.5 million pairs. It needs room for a temporary file while it runs. It takes
+  recursive schemas too.
+- `build_index` and `Store.adopt` make other writers of the store wait until they are done, instead of
+  failing when one of them writes meanwhile.
+- **A write to the graph index is worked out in memory and sent to the database once, at the end of the call**, in a few
+  statements instead of some for each tuple and each index row. Same answers and same rows; within one step of a cascade
+  the rows of `zanzibar_delta_outbox` can come in another order. What you may notice:
+  - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
+    `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
+    rows; one on the raw `Connection` may not.
+  - A write holds at most about 50,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
+  - If a write to the index is cut off half way (a database error, Ctrl-C), a commit on that session raises `InterruptedWrite` until you
+    roll back. This now also holds for `WildcardIndex`, `ReachabilityIndex` and `DeltaProcessor` used without a `Store`.
+  - The new `UndeclaredRead` (an `InvariantViolation`, exported from `zanzibar`) says that the library missed a row while it worked out a
+    permission. It is a bug report: the write is refused, nothing wrong is stored.
+- **Writes on a schema with `and` / `but not` do less work.** A change is worked out again only for the
+  people it can affect, not for everyone on each object it reaches; they are evaluated together, and the
+  index rows one object gains or loses are written together. Same answers and same index rows.
+- A write under a recursive permission (`view from parent` on nested pages, nested groups behind `and`) no longer deletes and
+  writes again everything below the changed object. It works downwards from the change and stops where nobody's access changed; only
+  objects that are really each other's parent are derived again from empty. Same answers and same rows. `zanzibar_delta_outbox`
+  gets fewer rows: it no longer reports a pair as removed and added again when it did not change.
+- On the graph index a group as the subject (`group:eng#member`) now reads the stored answer of
+  `and` / `but not` relations, as a user does, in `check`, `lookup`, `lookup_bitmap` and
+  `lookup_reverse`. It no longer runs one `check` per object the store holds, except on the few
+  relations where a group being a member of itself can change the answer (on a schema like
+  Confluence's, what `organization#member` can see; checks of a page are not affected). Answers
+  are unchanged, except on an index already damaged by one of the bugs under "Upgrading", see point 1 there. Deep parent chains no longer raise `RecursionError` for such a subject, or in
+  `lookup_reverse`, on schemas like Jira's and Confluence's; a schema where one of those few
+  relations is recursive through stored data still recurses, and raises rather than answer wrong.
+- "What can this subject see" on the graph index reads less and holds much less memory.
+  `lookup_bitmap` with the library's own integers goes from node ids to them by one join and reads
+  no name, and the unfiltered `lookup` reads only the rows that can grant. Answers are unchanged.
+  On SQLite, for a person who sees about 48,000 of 50,000 tickets: the unfiltered lookup 10 s to
+  1.4 s and 500 to 16 MB, the bitmap 1.2 s to 0.9 s and 33 to 7 MB.
+- `Store.lookup` filtered by `object_type` and/or `relation` now reads only what it answers,
+  where it read everything the subject sees and filtered afterwards, and `result_keys` and
+  `excluded_keys` read three columns instead of loading a `Node` object for each id. Answers are
+  unchanged. On full-size Jira, for one person's 930,000 visible tickets with their names, on
+  SQLite: about 96 s and 6 GB before, 7 s and 230 MB now.
+- `lookup_reverse` on a relation with `and` / `but not`, and `lookup` of a userset such as `group:eng#member`, read each
+  row once instead of once per candidate: 38 to 49 statements where a test site needed 747 to 2,253. Answers are the
+  same. What writes landing during such a lookup do
+  is under "Fixed"; see also "When writes land during a lookup" in `userdocs/how-to/query-access.md`.
+- `SetEngine.lookup` and `SetEngine.lookup_bitmap` ("what can this subject see") compute their
+  answer set by set instead of checking candidate objects one by one, and are much faster on
+  large stores, for groups as subjects too. They answer from an index of the stored tuples by
+  object, built at the first lookup after opening (or after `rebuild()`): that lookup takes
+  longer and the engine holds more memory from then on; engines that never look up pay nothing.
+  When the answer covers every object (`covers_all`), `ids` and `unmapped` can list fewer of the
+  objects it already covers. Very deep chains are slower (10,000 levels: seconds, not tenths of
+  one).
+- The set engine's first write after opening no longer builds its cycle-check graph from the whole
+  store. It keeps only edges that the schema lets lie on a loop (group nesting, a `from` over its
+  own type), and a write with no such edge builds nothing. Which writes are refused is unchanged.
+  One difference: a stored tuple that the current schema does not admit (possible only when a
+  store is reopened under a changed schema, by a standalone `SetEngine` or by a `TupleSource`
+  opened by hand) is no longer reported by any write. The cycle check ignores it, and
+  `remove_tuple` removes it.
+- The index on the residue references now covers the subject too. Without it, SQLite could read
+  every reference of the store to answer "who can see this object". A database made by an earlier version keeps the narrower index. On PostgreSQL, `build_index` and `rebuild_index` end by taking statistics of
+  the tables they filled (`ANALYZE`).
+- The two foreign keys from `zanzibar_edge` to `zanzibar_node` are now on `(store_id, subject_id)` and
+  `(store_id, object_id)`, so an index serves them. The unique index `ix_zanzibar_node_store_id_id` replaces
+  `ix_zanzibar_node_store_id`. This is for tables created from now on; `create_all` does not change existing ones
+  (Upgrading, 7).
 - The refusals of OpenFGA conditions and of unsupported wildcard combinations say why and, for
-  conditions, what to write instead. `SetEngine.lookup` repeats less work on nested groups and
-  folders; its answers are unchanged.
+  conditions, what to write instead.
 
 ### Added
+
 - **`BitmapStore`, a store without a graph index** (`from zanzibar.store.bitmap import BitmapStore`). It
   writes, checks and looks up with the same calls as a `Store` and gives the same answers. `Store.adopt`
   (use `build_bitmap_view`), `index_stalled` and `stall_error` are missing. It keeps your tuples as compressed bitmaps
@@ -529,8 +512,8 @@ node reads the whole `zanzibar_edge` table twice. The SQL, what it locks and how
     `StaleCursor`.
   - Both kinds of store can share one id. The `Store` must then do the writing: a `BitmapStore` refuses
     with the new `GraphIndexOwnsWrites`. To add a graph index to a store of bitmaps, run `build_index`
-    first and open the `Store` after it. A `Store` opened earlier denies everybody until its
-    `catch_up()` or its next write.
+    first and open the `Store` after it. A `Store` opened earlier answers `check` from the set engine and refuses its lookups with
+    `LookupNotFresh` until its `catch_up()` or its next write.
   - The formal proofs do not cover it. It is tested against both other backends and the independent
     reference. It gives the same `UnprovenExtensionWarning`.
   - How to use it: [Keep permissions as bitmaps in the database](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/bitmap-store.html).

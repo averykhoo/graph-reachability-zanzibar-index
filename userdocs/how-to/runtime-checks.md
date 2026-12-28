@@ -70,6 +70,30 @@ on your own schema and data before choosing.
 The checks run when a store commits a write, and when an index is built or rebuilt. A read (`check`, `lookup`, `lookup_reverse`,
 `expand`) is never checked and never slowed down.
 
+## Check a copy regularly
+
+`"residue"` judges what each write touches. Run a whole check of those records from time to time
+as well, on a **copy** of the database (a restored backup, or a copy of the SQLite file), so that
+it costs the live store nothing:
+
+```python
+from zanzibar.graphindex.invariants import check_residue_hygiene
+
+store.session.commit()      # ends the read transaction, so the file can be copied
+Path("copy.db").write_bytes(Path("checks.db").read_bytes())
+
+copy_engine = create_engine("sqlite:///copy.db")
+with Session(copy_engine) as session:
+    copy = Store(session, "my-app")
+    check_residue_hygiene(session, "my-app", copy.widx.schema_info)
+    print("no damage found")
+```
+
+It raises {py:exc}`zanzibar.InvariantViolation` when a record behind an `and` or `but not` relation
+is damaged, for example when it names an index row that no longer exists. It looks only at those
+records: it does not prove the rest of the index right. To look further, open the copy with
+`paranoia="full"` and make one write on it, which checks the whole index.
+
 ## Which setting wins
 
 1. The `paranoia=` argument, when you pass one.

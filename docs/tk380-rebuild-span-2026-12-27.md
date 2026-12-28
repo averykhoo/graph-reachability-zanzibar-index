@@ -1,3 +1,5 @@
+FROZEN 2026-12-28 (session 2026-12-26a): TK-380, TK-387 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, rows TK-380 and TK-387. Freeze when they close.
 
 # A read of the graph index answers from one moment, or refuses

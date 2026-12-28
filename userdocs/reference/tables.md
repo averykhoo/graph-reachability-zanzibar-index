@@ -1,7 +1,7 @@
 # Database tables
 
-The library stores everything in twenty tables, all named `zanzibar_*`, with every explicit
-index named `ix_zanzibar_*`. Sixteen of them belong to every {py:class}`~zanzibar.Store`. The other
+The library stores everything in twenty-two tables, all named `zanzibar_*`, with every explicit
+index named `ix_zanzibar_*`. Eighteen of them belong to every {py:class}`~zanzibar.Store`. The other
 four exist only if you import the [bitmap store](../how-to/bitmap-store.md). Many stores share one set of tables: each row carries its store
 id.
 
@@ -14,7 +14,7 @@ are imported. `import zanzibar` on its own imports no models; touching
 another subpackage registers only some: after `import zanzibar.setengine` alone,
 `SQLModel.metadata` holds only `zanzibar_relation_tuple`, so `create_all` would create one
 table and the first {py:class}`~zanzibar.Store` would raise
-{py:exc}`zanzibar.TablesNotCreated` naming the other fifteen.
+{py:exc}`zanzibar.TablesNotCreated` naming the other seventeen.
 
 ```python
 from pathlib import Path
@@ -37,15 +37,21 @@ SQLModel.metadata.create_all(engine)  # adds the missing ones
 print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")))  # -> ['zanzibar_bm_entity', 'zanzibar_bm_obj', 'zanzibar_bm_store', 'zanzibar_bm_subj']
 ```
 
+**Version 0.1.4 added twelve tables**, these four among them. A database from an older version
+needs `create_all` once after you upgrade. It creates only the missing tables and leaves the others
+as they are.
+
+- A `Store` cannot do without `zanzibar_index_entity` and `zanzibar_index_generation`.
+- The four `zanzibar_reach_*` tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star` are
+  for a compressed form of the graph index that no public call uses yet: they stay empty.
+  `create_all` adds them, and the error for a database without the two above lists them too.
+- The four `zanzibar_bm_*` tables are needed only by a `BitmapStore`.
+
 The graph index's tables end in `_v2` since the next, breaking version. 0.1.x used the same names
 without the suffix (`zanzibar_node`, `zanzibar_edge` and so on), and a database that has them keeps
-them: the library never writes, alters or drops them, so you can go back to 0.1.4. See the
+them: the library never writes, alters or drops them, so you can go back to the old version. See the
 [changelog](changelog.md) for the upgrade steps. Opening a store that only 0.1.x built raises
 {py:exc}`zanzibar.IndexNotBuilt`.
-
-The four `zanzibar_reach_*` tables and `zanzibar_residue_by_subject` and `zanzibar_residue_star`
-will hold the graph index's data in a compressed form, and no public call makes an index that uses
-them yet: they stay empty.
 
 Import `zanzibar.store` (or `from zanzibar import Store`) *before* calling `create_all`.
 Calling it after a bare `import zanzibar` creates none of the library's tables, and the

@@ -99,7 +99,8 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
@@ -1205,8 +1206,7 @@ class ParanoiaGuard:
         # is to fail closed on the write path -- does not pay for it.
         if not paranoia_at_least(self.level, PARANOIA_FULL):
             return
-        with Session(sess.get_bind()) as fresh:
-            _read_one_state(fresh)
+        with _read_one_state(sess.get_bind()) as fresh:
             try:
                 with _violations_tagged(self.store_id, 'post-commit'):
                     check_invariants(fresh, self.store_id, self.schema_info,
@@ -1324,14 +1324,25 @@ def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node], *,
                     guard.i14_types.add(n.type)
 
 
-def _read_one_state(session: Session) -> None:
-    """Make the session's next transaction read one state of the database (PostgreSQL). The
-    post-commit check holds no store lock and takes several statements: a writer that commits
-    between two of them would have a healthy store reported. A session on a ``Connection``
-    keeps that connection's level."""
-    from .core import is_sqlite                  # here: ``core.py`` imports this module
-    if isinstance(session.get_bind(), Engine) and not is_sqlite(session):
-        session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
+@contextmanager
+def _read_one_state(bind: Any) -> Iterator[Session]:
+    """A session of its own on ``bind`` whose transaction reads one state of the database
+    (PostgreSQL): the post-commit check holds no store lock and takes several statements. The
+    level is set for that transaction only, so an interrupt cannot leave it on the pooled
+    connection (TK-394). A ``Connection`` bind keeps its level; nothing is committed."""
+    if not isinstance(bind, Engine) or bind.dialect.name == 'sqlite':
+        with Session(bind) as session:
+            yield session
+        return
+    with bind.connect() as conn:
+        # Ahead of the engine's own ``begin`` listeners: after their first query the server
+        # refuses the level.
+        @event.listens_for(conn, 'begin')
+        def pin(_conn: Any) -> None:
+            conn.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        conn.begin()                                    # closing ``conn`` rolls it back
+        with Session(bind=conn) as session:
+            yield session
 
 
 class _violations_tagged:

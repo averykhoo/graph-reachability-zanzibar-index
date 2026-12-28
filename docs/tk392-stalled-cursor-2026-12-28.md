@@ -1,5 +1,7 @@
 # TK-392: an untokened read served a stalled index from a held cursor row
 
+FROZEN 2026-12-28 (session 2026-12-26a): TK-392 closed; below, the plan as it stood
+
 **ACTIVE-PLAN** (see `docs/README.md` §3). Row: `TK-392`. Labels: **RUN** (executed), **READ** (in the code),
 **REASONED** (argued, not run). 2026-12-28, PostgreSQL 16 and SQLite, base `164a6da`.
 

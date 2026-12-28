@@ -7,30 +7,40 @@ Read it before you upgrade: any 0.x release may change the API, including a patc
 
 ## Next version (not released)
 
-**Breaking: the graph index keeps its data in new tables (their names end in `_v2`), so each index
-must be built again.** The tables of 0.1.x are left as they are.
+**Breaking: the graph index is kept in new tables (their names end in `_v2`), so build it again from
+your tuples.** The tables of 0.1.x are left as they are.
 
-1. Stop every process that uses the database.
-2. Upgrade, run `SQLModel.metadata.create_all(engine)`, then
-   {py:func}`zanzibar.store.build_index` for each store. Opening a store that is not built raises
-   {py:exc}`zanzibar.IndexNotBuilt`.
-3. Start the new version. Do not let old and new processes serve the same database.
+1. Stop the writers, then upgrade every process.
+2. Run `SQLModel.metadata.create_all(engine)`, then {py:func}`zanzibar.store.build_index` for each
+   store. Opening a store that is not built raises {py:exc}`zanzibar.IndexNotBuilt`.
+3. Start.
 
-To go back, use **0.1.4** and run `catch_up()` for each store. **Going back to 0.1.3 or older,
-rebuild each index with the old library before any old process serves**, or a revoked grant stays
-allowed. Throw away copies made from the delta outbox. Alembic autogenerate will offer to drop the
-old tables: do not let it while you may go back. The
+To go back, install the old version and run {py:func}`zanzibar.store.rebuild_index` for each store
+before any old process serves, or a revoked grant can stay allowed. Once you will not go back, you
+may drop the old tables by hand: the
 [CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
-has the full steps and the SQL that removes tables by hand.
+has the statements. Alembic autogenerate will offer to drop them too: do not let it before then.
 
-## 0.1.4 (2026-12-23)
+## 0.1.4 (2026-12-28)
 
-**Security: this release fixes three bugs that could answer ALLOW to a user who is blocked.**
-For some stores, installing it is not enough. All three were confirmed in every
-release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as affected.
+**Security: this release fixes bugs that could answer ALLOW to a user who is blocked, or whose
+grant was removed.** For some stores, installing it is not enough: see the three histories below.
+All three were confirmed in every release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so
+treat them as affected.
 
-It also fixes a fourth such bug that only code driving the graph index by hand can meet, not a
-`Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
+Installing 0.1.4 is enough for these, which 0.1.3 has too:
+
+- A graph index read that ran while `rebuild_index` committed could allow a blocked user.
+- A `Store` could go on answering from a stalled index, or from one that lacks rows of the tuple
+  log, and so keep allowing a removed grant. It now asks on every read; where it is behind, `check`
+  answers from the set engine and the lookups raise {py:exc}`zanzibar.LookupNotFresh`.
+
+Two more need action only if code of yours read the library's rows (`zanzibar.graphindex.models`,
+or `RelationTuple` on SQLite) on a session that also writes: 0.1.3 could then damage the index or
+put a removed grant back. If it did, rebuild the index.
+
+A fourth history that can leave a wrong ALLOW stored is only for code driving the graph index by
+hand, not a `Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
 a revoked user allowed; `advance_index` called again after it raised could too. Now the commit
 raises {py:exc}`zanzibar.InterruptedWrite` until `session.rollback()`. If you committed after such
 an error, rebuild the index.
@@ -191,6 +201,39 @@ open transaction, and what happened next decides what is wrong now:
 - With autoflush off, opening or writing through a `TupleSource` or a set engine sends your own
   pending rows; see
   [Recover when an unfinished row of yours fails](../how-to/errors.md#recover-when-an-unfinished-row-of-yours-fails-in-a-zanzibar-call).
+
+(go-back-from-0-1-4)=
+### Go back to an older version
+
+0.1.4 keeps the index in the same tables as 0.1.3, so going back needs **no rebuild**. In a
+rehearsal, 0.1.3 opened databases that 0.1.4 had written and rebuilt, on SQLite and PostgreSQL,
+went on writing, and gave the right answers. Going back brings back the bugs that 0.1.4 fixes,
+the wrong ALLOWs included, so do it only if you must. 0.0.x was not tried.
+
+1. Stop every process that uses the store, and install the old version on all of them. Running
+   both versions at once was not tried.
+2. Call `catch_up()` once on every store before it serves. If anything wrote only to the tuple log
+   (a `sync=False` store, or a `BitmapStore`), 0.1.3 does not notice by itself, and can answer from
+   an index that lags: a store kept only as a `BitmapStore` denied everybody until `catch_up()`.
+
+What can stop you:
+
+- A schema that recurses through `and`, or through the kept side of `but not`: 0.1.3 refuses to
+  open the store (`CyclicDerivedDependency`).
+- `paranoia="full"` or `"fixpoint"` (the `ZANZIBAR_PARANOIA` variable included), after 0.1.4 ran
+  `build_index` or `rebuild_index`: 0.1.3 refuses every write with
+  `I10: malformed outbox action 'SNAPSHOT'`. A rebuild with 0.1.3 does not help. With everything
+  stopped, delete those rows:
+  `DELETE FROM zanzibar_delta_outbox WHERE action = 'SNAPSHOT';`
+  The other levels wrote normally.
+- Code of yours that follows the outbox must take a new copy of the index after that `DELETE`.
+- `BitmapStore` and every other new call do not exist in 0.1.3.
+
+The tables that 0.1.4 added can stay; 0.1.3 ignores them.
+
+To compare two versions before you switch, copy the database, open one copy with each, and ask
+both the same questions with no writes in between, so both answer for the same point of the tuple
+log. A copy needs no pause of the live store.
 
 ## 0.1.3 (2026-11-20)
 

@@ -1289,8 +1289,9 @@ class Store:
         are made while index writers wait (PostgreSQL: the store row ``FOR SHARE``; SQLite: one
         snapshot). Where they cannot be held off (a hot standby, a role without UPDATE on
         ``zanzibar_store_v2``, autocommit) it raises ``StaleLookupIds``: call it again. That wait and
-        that hold have no bound of their own (DEC-47): set ``lock_timeout`` (refused as above) or
-        ``statement_timeout`` (the database's own error) to bound them.
+        that hold have no bound of their own (DEC-47): the reader's ``lock_timeout`` bounds the wait
+        (refused as above), its ``statement_timeout`` each statement (the database's own error),
+        not the whole hold.
 
         ``at_least`` demands the index reflect the log through that token. It is
         ENFORCED, not fulfilled by fallback: satisfied demands are served normally,
