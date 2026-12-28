@@ -777,7 +777,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=8315
+MIN_TESTS_ALL=8321
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -831,11 +831,11 @@ MAX_TESTS_XFAILED=0
 # DSN tiles split the four between them, so no tile need ever have gone over it.
 MAX_TESTS_SKIPPED_ON_RDBMS=4
 
-# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 69 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353, TK-357, TK-364, TK-365, TK-367, TK-360, TK-361, TK-366, TK-368, TK-369, TK-378, TK-370, TK-381, TK-371, TK-363, TK-386, TK-356, TK-372, TK-382):
-#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (2732, with the lookup, builder and overlay tests). MIN_TESTS_ALL
+# The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 70 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353, TK-357, TK-364, TK-365, TK-367, TK-360, TK-361, TK-366, TK-368, TK-369, TK-378, TK-370, TK-381, TK-371, TK-363, TK-386, TK-356, TK-372, TK-382, TK-391):
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (2738, with the lookup, builder and overlay tests). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (2184). The rest are SQLite-only skips, sqlite3-driver tests and
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (2190). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
 # RAISED 2026-12-25 (TK-28) by the new tests/test_tk28_streaming_build.py: 158 collected (1492 in
@@ -877,8 +877,9 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # RAISED 2026-12-27 (TK-372) by tests/test_tk372_count_referee.py (16 collected, 14 held a connection) and 1 more, on the
 #   server, in tests/test_tk368_pair_facts.py (each file alone, PostgreSQL 16.16).
 # RAISED 2026-12-27 (TK-382) by tests/test_tk382_ref_sets.py (90, all of which held a connection; PostgreSQL 16.16).
-MIN_PG_ALL=2732
-MIN_PG_ON_SERVER=2184
+# RAISED 2026-12-28 (TK-391) by tests/test_tk391_held_rows_read_current.py (6, all of which held a connection; PostgreSQL 16.16).
+MIN_PG_ALL=2738
+MIN_PG_ON_SERVER=2190
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
