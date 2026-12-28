@@ -321,7 +321,8 @@ _MOVED = (
     'test_reg17_closure_fanout_cap', 'test_reg_tk69_entity_crossing',
     'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
     'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk366_pair_path',
-    'test_tk368_pair_facts', 'test_tk382_ref_sets', 'test_tk79_outbox_replica',
+    'test_tk368_pair_facts', 'test_tk369_pair_reads', 'test_tk372_count_referee',
+    'test_tk382_ref_sets', 'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
 )
 
@@ -360,6 +361,10 @@ _ALLOWED = {
     ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
         (1, _CENSUS),
     ('test_tk368_pair_facts', '<module>'): (1, 'the table the test writes the row form to'),
+    ('test_tk368_pair_facts', 'test_the_referee_comparison_needs_no_edge_rows'): (1, _CENSUS),
+    ('test_tk369_pair_reads', '_edges_of'): (1, 'asks that a set store has no edge row'),
+    ('test_tk369_pair_reads', 'test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer'):
+        (2, _ROWS),
 }
 
 

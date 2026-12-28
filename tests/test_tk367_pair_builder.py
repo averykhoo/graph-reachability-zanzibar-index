@@ -2,10 +2,11 @@
 bulk build into edge rows, pair by pair BY NAME, on random worlds, on both databases. A pair
 under the wrong subject or object would be a stale ALLOW once checks read these tables.
 
-The row writer is the referee; ``tests/test_tk28_streaming_build.py`` pins it to the
-tuple-by-tuple load. All four tables are compared, each with what the referee's pairs and the
-new index's own nodes say it must hold. The ``derived`` flag is not stored in the new form: it
-is checked to be a property of the object in the referee's rows.
+The row writer is one referee and ``count_referee.py`` the other (the closure of the stored direct
+counts, and a node's reference count against them). The row writer is pinned to the tuple-by-tuple
+load by ``tests/test_tk28_streaming_build.py``. All four tables are compared, each with what the
+referee's pairs and the new index's own nodes say it must hold. The ``derived`` flag is not stored
+in the new form: it is checked to be a property of the object in the referee's rows.
 
 Rows are cut small (8 objects, 16 subjects, 3 chunks) in the small layouts, so that worlds of a
 few hundred nodes cross every border. Runs on SQLite, and on PostgreSQL with
@@ -31,6 +32,9 @@ Sabotage (2026-12-26), each edit applied to the source alone and the file restor
     check does not compare the directions   AssertionError: [] (3 damaged builds)
     check does not ask the oracle           AssertionError: [] (rows under the next object)
     compare never refuses                   DID NOT RAISE SystemExit
+
+``count_referee.closure`` giving ``(1, 1)`` for every pair (``test_random_worlds and 0``):
+``assert [('referee', ..., (1, 1))})")] == []``; 5 failed.
 """
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from tests import count_referee
 from tests.dbengine import shared_engine
 from tests.test_bulk_build import _nodes_proj, _residues_proj, _seed_source
 from tests.test_tk28_streaming_build import DEEP, FAMILIES, page_graph, refs_proj, world
@@ -174,6 +179,10 @@ def differences(s: Session, want: str, got: str, layout) -> list:
     by_name = {(key_of(nodes[x]), key_of(nodes[o])): (d, p) for x, o, d, p in sets.iter_pairs()}
     if by_name != pairs:
         out.append(('iter_pairs', len(by_name), len(pairs)))
+    try:
+        count_referee.check(by_name, {key_of(n): n.reference_count for n in nodes.values()})
+    except AssertionError as exc:
+        out.append(('referee', str(exc)))
     if sets.orphans():
         out.append(('orphans', sets.orphans()))
     return out
