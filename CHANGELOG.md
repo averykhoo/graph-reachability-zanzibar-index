@@ -16,6 +16,13 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ### Fixed
 
+- **0.1.3 can keep allowing a revoked grant from a stalled index.** Another instance removed the
+  grant and its `catch_up()` failed; a store whose session still held the index's cursor row did
+  not see that stall, so `index_stalled` said `False`, and on a `sync=False` store an untokened
+  `check` or lookup went on answering from the stalled index until the session's next commit,
+  rollback or `refresh()` (with `expire_on_commit=False`, until a rollback or `refresh()`). The
+  stall and the cursor position are now read from the database on each read. A `sync=False` store
+  pays one statement per read for it where it paid none before; a `sync=True` store pays no more.
 - A `sync=True` store (the default) could keep allowing what had been revoked when something
   else had written to its tuple log without applying the write to its index: a `sync=False`
   store, a bare `TupleSource`, or another version of this library with index tables of its own.

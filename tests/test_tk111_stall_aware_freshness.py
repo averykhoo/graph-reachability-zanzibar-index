@@ -181,8 +181,10 @@ def test_transient_failure_stalls_until_the_next_good_batch(session, monkeypatch
     # stall counts only while it sits AT the cursor: any advance invalidates it even
     # if nothing cleared it.
     cs.cursor.stalled_after = cs.cursor.applied_log_id - 1
+    session.flush()                     # the store reads the row as stored (TK-392)
     assert not cs.index_stalled and cs.stall_error is None
     cs.cursor.stalled_after = cs.cursor.applied_log_id
+    session.flush()                     # the store reads the row as stored (TK-392)
     assert cs.index_stalled
     session.rollback()
 

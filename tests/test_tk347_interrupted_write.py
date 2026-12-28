@@ -978,8 +978,9 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
     assert len(marked) == STATEMENTS[world.engine.dialect.name]
 
 
-# One more for the check since TK-390: whether the index is at the log head.
-STATEMENTS = {'sqlite': 30, 'postgresql': 27}
+# One more for the check since TK-390: whether the index is at the log head. One less since TK-392:
+# the same statement reads the cursor, so the row is not reloaded after the write's commit.
+STATEMENTS = {'sqlite': 29, 'postgresql': 26}
 
 
 def test_every_public_store_method_settles_first():

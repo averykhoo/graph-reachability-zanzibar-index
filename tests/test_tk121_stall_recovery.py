@@ -305,7 +305,7 @@ def test_replica_reader_sees_the_recovery_after_refresh(tmp_path, monkeypatch):
         worker.remove_tuple(*poison)
         rebuild_index(ws, 'st')
 
-        assert reader.index_stalled                   # its snapshot predates the rebuild
+        assert not reader.index_stalled               # the row is read as stored (TK-392)
         reader.refresh()
         assert not reader.index_stalled and reader.lag() == 0
         assert reader.widx.check(*MALLORY) is False
