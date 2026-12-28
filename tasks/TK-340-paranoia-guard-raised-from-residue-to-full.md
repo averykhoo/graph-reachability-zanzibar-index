@@ -26,7 +26,7 @@ First step: a minimal repro as a red test. Then advance or reset `wm` correctly 
 
 ## Read first
 
-- src/zanzibar/graphindex/invariants.py::ParanoiaGuard; .scratch/tk339/lead.md (gitignored); docs/sabotage-procedure.md
+- src/zanzibar/graphindex/invariants.py::ParanoiaGuard; docs/evidence/tk340-raise-repro-2026-12-23/ (the repro); docs/evidence/tk339-verification-2026-12-23/lead.md; docs/sabotage-procedure.md
 
 ## Log
 
