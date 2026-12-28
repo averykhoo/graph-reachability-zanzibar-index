@@ -22,6 +22,10 @@ Each in its own virtual environment, run with `python -I` from outside the check
 | `statements.py` | SQL statements per read, SQLite | `statements.out` |
 | the quickstart of `PYPI_README.md` | run verbatim under the new wheel (it also prints `UnprovenExtensionWarning`, left out of the file) | `quickstart.out` |
 
+`run.out` and `race.out` were made again, from the committed scripts, after the check's fixes. `run.out`
+leaves out server notices and SQL detail lines. It does not show the answers themselves, only what
+differs from the oracle.
+
 The schema has groups in groups, a `from` over folders, `user:*`, `but not` and `and`. The writes are
 seeded and random; about one in three takes a tuple away.
 
@@ -39,10 +43,27 @@ seeded and random; about one in three takes a tuple away.
   outbox row, also after a 0.1.3 rebuild; deleting the row ends it (C3, F). A schema recursing through
   `and` does not open (D). A store kept only as a `BitmapStore` denies all until `catch_up()` (H).
 - **The six tables of the unused compressed form** can be absent: a `Store` writes, reads and rebuilds (E).
-- **0.1.3 beside a rebuild** allowed a banned user by `check`; 0.1.4 did not (`race.out`). The 0.1.4
-  errors counted there are `StaleLookupIds` from translating ids after a rebuild.
+- **0.1.3 beside a rebuild** allowed a banned user by `check`; 0.1.4 did not (`race.out`). Every error
+  counted there, on both, is `StaleLookupIds` from translating ids after a rebuild.
+
+### The upgrade procedure against the damage of 0.1.3 (`repair/`)
+
+The scripts are the release check's, with their repair halves replaced by the changelog's procedure
+taken literally: rebuild every store, then write again what should be there, then remove again what
+should be gone. 0.1.3 did the damage (`break`), the 0.1.4 wheel repaired it (`repair`).
+
+- `hist_new.py`, `hist2_new.py`, output `repair/repair.out`: every history ends right. After the
+  rebuild alone some are still wrong: a ban made again was never stored, and a removal tried again
+  left the tuple stored. Writing again cures the first, only removing again the second.
+- `g4_new.py` (held `RelationTuple` rows, SQLite): the ban made again on 0.1.3 was never stored; the
+  rebuild leaves the user allowed, writing the ban again denies.
+- `n4.py` (held `Node` rows, SQLite and PostgreSQL): the rebuild repairs it, and a full audit passes.
+- `dup.py`: writing a tuple that is already stored changes no tuple, log row, index row, answer or
+  token, with `sync` on or off and at paranoia `full`.
+
+A store kept only as a `BitmapStore`: 0.1.3's `rebuild_index` refuses it (there is no index yet), and
+`build_index` then serves it.
 
 ### Not covered
 
-0.0.x; processes of both versions running at once; the changelog's repair histories for retried or
-interrupted writes and for held rows (groups 2 to 4); MySQL; a large store (the grid is small).
+0.0.x; processes of both versions running at once; MySQL; a large store (the grid is small).

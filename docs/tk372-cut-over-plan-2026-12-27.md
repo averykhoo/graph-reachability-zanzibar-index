@@ -1,5 +1,16 @@
 > **ACTIVE-PLAN**, 2026-12-27, rows TK-372 (G9) and TK-373 (G10). Freeze when both close.
 
+## What differs, 2026-12-28 (S7, S8 and the fixes from the check of S1 and S6; READ and RUN, branch `wt/tablesv2`)
+
+- **S7 built:** `BitmapStore._refuse_beside_a_graph_index` also asks the old cursor, on every write, per source store.
+- **S8 built, on one path:** `store/build.py::_materialise` writes a `SNAPSHOT` marker above the highest id of the whole old
+  outbox (`core.py::next_id_past`; SQLite writes that row with its id, PostgreSQL moves the sequence with `setval` only
+  forward, so two builds at once can give a duplicate key error, never a low id: REASONED). The ordinary write path is
+  untouched. Old outbox rows all deleted by hand: nothing is known of the old head.
+- **Six tables of 0.1.4 renamed too** (`reach_*`, `residue_by_subject`, `residue_star`): the table below said "never
+  released", and 0.1.4 released them.
+- **DEC-48:** the upgrade notes are "build again from the tuples"; "Still open" is now S11 only.
+
 ## What differs, 2026-12-28 (step S1, rechecked on the tree at 99d3604 by grep; READ and RUN)
 
 - **Built:** S1 as planned. Names are the old ones plus `_v2`; constraint and index names follow `__tablename__`.
@@ -22,8 +33,7 @@
   row (`open_graph_index`), so a built store opens with no extra statement; `ensure_cursor` itself does not ask (it is
   internal and `build_index` calls it first); on an old database `rebuild_index` now says to use `build_index`, and no
   longer works, since the refused open leaves no cursor. A raw `ReachabilityIndex` on an old database is not judged.
-- **Still open for the breaking version:** S7 (a new `BitmapStore` still writes beside an old graph index: RUN case D),
-  S8 (the new outbox starts at id 1), S11.
+- **Still open for the breaking version** (at that time): S7, S8, S11.
 
 # Cut-over of the graph index to the set form
 

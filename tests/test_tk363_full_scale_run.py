@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import inspect
 import json
 import os
 import re
@@ -346,6 +347,7 @@ def test_a_cell_told_to_stop_ends_its_statements_before_it_drops_anything(keep_d
                                  spec=dict(args={}), emit=lambda phase, **kw: did.append('interrupted') if phase == 'interrupted' else None, readable=told,
                                  end_statements=lambda: did.append('end'), clean_up=lambda: did.append('clean up'), dir=tmp_path,
                                  opens=None, throughputs=None, memories=None)
+    stub.finish = types.MethodType(fs.Cell.finish, stub)
     for name in ('build_cap', 'run_signature', 'code_signature'):
         monkeypatch.setattr(fs, name, lambda *a, **kw: 0)
     monkeypatch.setitem(fs.SIDES, 'set', types.SimpleNamespace(tables=list))
@@ -654,9 +656,9 @@ def test_the_stand_in_for_subprocess_has_every_name_the_tool_takes_from_it():
     """Where the server is elsewhere ``server_elsewhere.Processes`` is ``subprocess`` to the tool and its runner. A name it
     lacks shows only there, so it is held here, everywhere.
 
-    SABOTAGE, seen red: ``run`` left out: ``assert ['run'] == []``."""
+    SABOTAGE, seen red: ``TimeoutExpired`` left out: ``assert ['TimeoutExpired'] == []``."""
     used = {name for module in (fs, runner) for name in re.findall(r'\bsubprocess\.(\w+)', Path(module.__file__).read_text())}
-    assert {'Popen', 'run', 'TimeoutExpired'} <= used                      # the reading itself finds them
+    assert {'Popen', 'TimeoutExpired'} <= used                      # the reading itself finds them
     assert sorted(x for x in used if not hasattr(server_elsewhere.Processes, x)) == []
 
 
@@ -1011,3 +1013,130 @@ def test_the_answer_by_name_is_as_long_as_the_bitmap(covers_all, n, differs):
     stage = types.SimpleNamespace(sizes={'what can X see, names': {'u1': n}}, expect=lambda ok, what, **_: ok or said.append(what))
     fs.Stage.same_sizes(stage, 'what can X see, names', {'u1': got})
     assert said == (['the call by name and the bitmap call differ in size'] if differs else [])
+
+
+# -- a cell that is told to stop ------------------------------------------------------ #
+
+def _stop_after_the_acquire(method) -> tuple:
+    """A trace that sends SIGTERM to this process at the line of ``method`` of ``Popen`` that follows its acquire of the wait
+    lock, where the lock is held and nothing yet releases it; ``(trace, what it did)``."""
+    lines, first = inspect.getsourcelines(method)
+    at = first + next(n for n, x in enumerate(lines) if x.strip() == 'try:')
+    sent: list = []
+
+    def local(frame, event, arg):
+        if event == 'line' and frame.f_lineno == at and not sent:
+            sent.append(at)
+            signal.raise_signal(signal.SIGTERM)
+        return local
+    return (lambda frame, event, arg: local if frame.f_code is method.__code__ else None), sent
+
+
+def _cut_in_popen(method, call) -> None:
+    """``call`` under ``stoppable``, stopped at the worst line of ``method``. A clean-up that waits for the lock the stop left
+    held is ended by ``fs.limit``, and the test fails on ``Cut`` and not on a hang."""
+    trace, sent = _stop_after_the_acquire(method)
+    was = sys.gettrace()
+    with fs.stoppable(), fs.limit(20):
+        sys.settrace(trace)
+        try:
+            with pytest.raises(fs.Interrupted):
+                call()
+        finally:
+            sys.settrace(was)
+    assert sent, 'the stop was never sent: this test no longer finds the place'
+
+
+@pytest.mark.parametrize('method', [subprocess.Popen._internal_poll, subprocess.Popen._wait], ids=['poll', 'wait'])
+def test_a_stop_inside_popens_wait_lock_does_not_hang_the_clean_up_of_a_stage(method, tmp_path, monkeypatch):
+    """A stop raised while ``subprocess`` holds the lock it waits for a child under: the clean-up of the stage still ends the
+    child and returns. Seen as a cell alive 13 hours, its child a zombie.
+
+    SABOTAGE, seen red: ``popen`` leaves the lock as ``subprocess`` made it: ``benchmarks.full_scale.Cut``, raised over the
+    ``Interrupted``, both."""
+    children: list = []
+
+    def spawn(stage, **more):
+        children.append(fs.popen([sys.executable, '-c', 'import time; time.sleep(60)']))
+        return children[-1]
+
+    def breach(pids, deadline):
+        if method is subprocess.Popen._wait:        # the other wait: with a time limit, as ``Cell.drop``'s
+            children[-1].wait(timeout=30)
+    cell_ = types.SimpleNamespace(spec=dict(progress=str(tmp_path / 'progress')), spawn=spawn, breach=breach, a=types.SimpleNamespace(rss_cap_mb=1e9))
+    try:
+        _cut_in_popen(method, lambda: fs.Cell.run_stage(cell_, 'reads', 100.0))
+        assert children[0].returncode == -signal.SIGKILL
+    finally:
+        for child in children:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child.pid, signal.SIGKILL)
+
+
+def test_every_process_of_the_tool_is_started_through_popen():
+    """``popen`` gives the lock that a stop cannot leave held against its own thread; ``subprocess.run`` and the like make a
+    ``Popen`` of their own.
+
+    SABOTAGE, seen red: the stages started with ``subprocess.Popen``: ``assert ['Popen', 'Popen'] == ['Popen']``."""
+    source = Path(fs.__file__).read_text()
+    assert re.findall(r'\bsubprocess\.(Popen|run|call|check_call|check_output)\(', source) == ['Popen']
+
+
+def test_a_stop_during_the_clean_up_of_a_cell_is_not_heeded():
+    """SABOTAGE, seen red: heeded: ``benchmarks.full_scale.Interrupted: stopped by SIGTERM``."""
+    done: list = []
+
+    def clean_up():
+        signal.raise_signal(signal.SIGTERM)
+        done.append(True)
+    cell_ = types.SimpleNamespace(boot=types.SimpleNamespace(dispose=lambda: None), a=types.SimpleNamespace(keep_db=False), clean_up=clean_up)
+    with fs.stoppable():
+        fs.Cell.finish(cell_)
+        assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_IGN, signal.SIG_DFL), 'the stop is not heeded afterwards either'
+    assert done
+
+
+@pytest.mark.parametrize('kept', [False, True], ids=['removed', 'keep-db'])
+def test_the_runner_kills_a_stopped_cell_that_does_not_end_and_removes_what_it_left(kept, tmp_path, monkeypatch, capsys):
+    """A cell that hangs, and ignores SIGTERM, is killed after ``--stop-wait``; its directory and copy of the seed are
+    removed for it, unless it was told to keep them. It said ``done``: it hung while it cleaned up.
+
+    SABOTAGES, seen red: never killed: ``AssertionError`` with ``ended: exit 0 after 60 s`` in what the runner said; what it
+    left not removed, or its ``done`` looked at: ``assert True is False`` on the directory, ``removed``; ``--keep-db`` not looked
+    at: ``removed what it left: .../full-hung`` in the ``keep-db`` case."""
+    monkeypatch.setattr(fs, 'LOCK', tmp_path / 'lock')
+    ready, out = tmp_path / 'ready', tmp_path / 'o.jsonl'
+    codes: list = []
+
+    def command(self, argv):
+        a = runner.parsed(argv)
+        where = Path(a.dbdir) / 'full-hung'
+        where.mkdir()
+        key = dict(out=a.out, key=dict(run='hung'))
+        fs.emit(key, 'start', sig=fs.run_signature(a), cell_dir=str(where), keep_db=kept)
+        fs.emit(key, 'done', rc=0)
+        code = f'import signal, time, pathlib; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(ready)!r}).touch(); time.sleep(60)'
+        return [sys.executable, '-c', code]
+    whole = runner.Runner.cell
+
+    def cell_(self, argv):
+        codes.append(whole(self, argv))
+        return codes[-1]
+    monkeypatch.setattr(runner.Runner, 'command', command)
+    monkeypatch.setattr(runner.Runner, 'cell', cell_)
+
+    def stop_it():
+        until = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        if ready.exists():          # or the runner has ended, and nothing of it would catch the signal
+            os.kill(os.getpid(), signal.SIGTERM)
+    thread = threading.Thread(target=stop_it)
+    thread.start()
+    t0 = time.monotonic()
+    rc = runner.main(['--out', str(out), '--dbdir', str(tmp_path / 'db'), '--only', 'jira set', '--busy-cores', '1000', '--busy-window', '0.05',
+                      '--need-free-mb', '1', '--need-disk-mb', '1', '--again', '--stop-wait', '1', *(['--keep-db'] if kept else [])])
+    thread.join()
+    said = capsys.readouterr().out
+    assert rc == 130 and -9 in codes and time.monotonic() - t0 < 40 and 'did not end within 1 s of SIGTERM: killed' in said, said
+    assert (tmp_path / 'db' / 'full-hung').exists() is kept, said

@@ -75,7 +75,6 @@ class Processes:
     """In the place of ``subprocess`` in the tool and in its runner: the reader is ours, and so is what a cell or a stage
     is started with. Every other name the two take from ``subprocess`` is here as it is (a test holds that)."""
     PIPE, DEVNULL, TimeoutExpired = subprocess.PIPE, subprocess.DEVNULL, subprocess.TimeoutExpired
-    run = staticmethod(subprocess.run)          # ``git``, of the facts of the host: no process of the tool's
     INSTEAD = {READER: __file__, 'benchmarks.full_scale': 'tests.server_elsewhere', 'benchmarks.atlassian_scale_bench': 'tests.server_elsewhere'}
 
     @classmethod

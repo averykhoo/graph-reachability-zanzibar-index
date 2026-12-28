@@ -48,7 +48,11 @@ differences in all: 0
 0.1.4: rebuild_index
 0.1.4: dumped 286 checks (70 ALLOW), 11 lookups, 26 reverse, 41 tuples, lag 0
 0.1.3, autoflush off               (0.1.3): 0 of 286 checks differ from the oracle (0 of them ALLOW), 6 of 11 lookups, 0 of 26 reverse lookups
+       user:u0 extra ['raised StaleLookupIds'] missing ['blocked doc:d0', 'blocked doc:d2', 'blocked doc:d3', 'viewer doc:d0']
+       user:u1 extra ['raised StaleLookupIds'] missing ['blocked doc:d2', 'member group:g1', 'member group:g3', 'viewer doc:d2']
 upgraded, create_all only          (0.1.4): 0 of 286 checks differ from the oracle (0 of them ALLOW), 2 of 11 lookups, 0 of 26 reverse lookups
+       group:g0#member extra ['raised StaleLookupIds'] missing ['can_view doc:d2', 'member group:g0', 'viewer doc:d2']
+       group:g1#member extra ['raised StaleLookupIds'] missing ['blocked doc:d2', 'member group:g1']
 after the rebuild                  (0.1.4): 0 of 286 checks differ from the oracle (0 of them ALLOW), 0 of 11 lookups, 0 of 26 reverse lookups
 differences in all: 8
 ---- A. upgrade (seed 2)
@@ -152,7 +156,11 @@ differences in all: 0
 0.1.4: rebuild_index
 0.1.4: dumped 286 checks (95 ALLOW), 11 lookups, 26 reverse, 38 tuples, lag 0
 0.1.3, autoflush off               (0.1.3): 0 of 286 checks differ from the oracle (0 of them ALLOW), 7 of 11 lookups, 0 of 26 reverse lookups
+       user:u0 extra ['raised StaleLookupIds'] missing ['blocked doc:d0', 'blocked doc:d3', 'can_edit doc:d2', 'can_view doc:d1']
+       user:u1 extra ['raised StaleLookupIds'] missing ['blocked doc:d3', 'can_edit doc:d0', 'can_view doc:d0', 'can_view doc:d1']
 upgraded, create_all only          (0.1.4): 0 of 286 checks differ from the oracle (0 of them ALLOW), 2 of 11 lookups, 0 of 26 reverse lookups
+       group:g0#member extra ['raised StaleLookupIds'] missing ['can_view doc:d2', 'member group:g0', 'viewer doc:d2']
+       group:g2#member extra ['raised StaleLookupIds'] missing ['blocked doc:d3', 'editor doc:d3', 'member group:g2']
 after the rebuild                  (0.1.4): 0 of 286 checks differ from the oracle (0 of them ALLOW), 0 of 11 lookups, 0 of 26 reverse lookups
 differences in all: 9
 ---- D. a schema only 0.1.4 accepts, then back

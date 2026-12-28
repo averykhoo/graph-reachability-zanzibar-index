@@ -30,6 +30,7 @@ with Session(engine) as s:
     store.add_tuple('user:*', 'viewer', 'doc:1')
     store.add_tuple('user:al', 'banned', 'doc:1')
 stop = False
+kinds = {}
 count = {'checks': 0, 'banned user allowed by check': 0, 'lookups': 0,
          'banned user listed as allowed by lookup': 0, 'rebuilds': 0, 'errors': 0}
 
@@ -47,8 +48,9 @@ def reader():
                 count['banned user listed as allowed by lookup'] += any(
                     tuple(k) == ('doc', '1', 'viewer') for k in yes) and not any(
                     tuple(k) == ('doc', '1', 'viewer') for k in no)
-            except Exception:
+            except Exception as exc:
                 count['errors'] += 1
+                kinds[type(exc).__name__] = kinds.get(type(exc).__name__, 0) + 1
             s.rollback()
 
 
@@ -58,8 +60,9 @@ def rebuilder():
             try:
                 rebuild_index(s, 'my-app')
                 count['rebuilds'] += 1
-            except Exception:
+            except Exception as exc:
                 count['errors'] += 1
+                kinds[type(exc).__name__] = kinds.get(type(exc).__name__, 0) + 1
                 s.rollback()
             time.sleep(0.02)
 
@@ -71,4 +74,4 @@ time.sleep(float(sys.argv[2]))
 stop = True
 for t in threads:
     t.join()
-print(zanzibar.__version__, count)
+print(zanzibar.__version__, count, 'errors by type:', kinds)

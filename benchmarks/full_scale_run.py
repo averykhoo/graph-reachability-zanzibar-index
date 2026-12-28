@@ -6,7 +6,8 @@
 
 A FINISHED cell (it ended, with this code and these options) is skipped. One that only STARTED is run again, after what its
 run left behind is removed. Nothing starts on a busy machine or without the memory and disk a cell is expected to need. On
-SIGTERM the running cell is stopped and removes its database (``--keep-db``: leaves it). Each cell is a process of
+SIGTERM the running cell is stopped and removes its database (``--keep-db``: leaves it); one that does not end within
+``--stop-wait`` is killed, and the runner removes what it left. Each cell is a process of
 ``benchmarks/full_scale.py``, with the library's cap on the closure fan-out off (``KNOBS``). Exit: 0 all done, 1 a check failed, 2 refused or a cell had no room, 3 a limit, 130 stopped.
 """
 from __future__ import annotations
@@ -39,6 +40,8 @@ ENGINES = {'set': ['--opens', '0'], 'bitmap': ['--opens', '1'], 'graph': ['--ope
 #: From loads of about 11 GB and a graph build beside its temporary files (docs/tk363-benchmark-runner-2026-12-27.md).
 NEEDS = {'set': (12_000, 8_000), 'bitmap': (3_000, 10_000), 'graph': (12_000, 25_000)}
 LEAST = (500, 1_000)
+#: Seconds a cell that was told to stop has to clean up (the drop of a full-size database is part of it) before it is killed.
+STOP_WAIT = 300.0
 #: The library's settings of every cell, in place of the environment's: the figures of a wide write are of the write made,
 #: not of its refusal at the default cap. Recorded in each run and part of its signature (``full_scale.knobs``).
 KNOBS = {'ZANZIBAR_MAX_CLOSURE_FANOUT': '0'}
@@ -86,13 +89,14 @@ def status(a) -> tuple:
     return 'new', ''
 
 
-def remove_left(a) -> list:
+def remove_left(a, ended_too: bool = False) -> list:
     """Removes what runs of this cell that did not end left behind, unless they were told to keep it. Only what those
-    runs made: their directory under ``--dbdir``, their copy of the seed, their unfinished seed."""
+    runs made: their directory under ``--dbdir``, their copy of the seed, their unfinished seed. ``ended_too``: also of
+    runs that said they ended, for a cell that was killed while it cleaned up."""
     gone: list = []
     for recs in runs_of(a):
         start = next(r for r in recs if r['phase'] == 'start')
-        if any(r['phase'] == 'done' for r in recs) or start.get('keep_db'):
+        if not ended_too and any(r['phase'] == 'done' for r in recs) or start.get('keep_db'):
             continue
         run, where = start['run'], Path(start.get('cell_dir') or '/')
         if where.name.startswith('full-') and where.parent == Path(a.dbdir) and where.is_dir():
@@ -175,16 +179,35 @@ class Runner:
         self.run, self.cells, self.extra = run, cells, extra
         self.child: subprocess.Popen | None = None
         self.stopped: str | None = None
+        self.since = 0.0                        # when the first stop arrived
+        self.killed = False                     # the last cell had to be killed
 
     def stop(self, signum, _frame) -> None:
+        if not self.stopped:
+            self.since = time.monotonic()
         self.stopped = signal.Signals(signum).name
         if self.child and self.child.poll() is None:
             self.child.send_signal(signal.SIGTERM)
 
+    def command(self, argv: list) -> list:
+        return [sys.executable, '-m', 'benchmarks.atlassian_scale_bench', *argv]
+
     def cell(self, argv: list) -> int:
+        """Runs one cell. One that does not end within ``--stop-wait`` of being told to stop is killed: its stages, and the
+        processes under them, ask the kernel to die with their parent."""
         env = dict(os.environ, PYTHONPATH=f"{base.ROOT}{os.pathsep}{base.ROOT / 'src'}")
-        self.child = subprocess.Popen([sys.executable, '-m', 'benchmarks.atlassian_scale_bench', *argv], cwd=base.ROOT, env=env, preexec_fn=die_with_us)
-        return self.child.wait()
+        self.killed = False
+        self.child = subprocess.Popen(self.command(argv), cwd=base.ROOT, env=env, preexec_fn=die_with_us)
+        if self.stopped:                        # it arrived before there was a child to tell
+            self.child.send_signal(signal.SIGTERM)
+        while True:
+            try:
+                return self.child.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                if self.stopped and not self.killed and time.monotonic() - self.since > self.run.stop_wait:
+                    print(f'[the cell (pid {self.child.pid}) did not end within {self.run.stop_wait:g} s of {self.stopped}: killed]', flush=True)
+                    self.child.kill()
+                    self.killed = True
 
     def go(self) -> int:
         codes: list = []
@@ -223,6 +246,9 @@ class Runner:
             t0 = time.monotonic()
             codes.append(self.cell(argv))
             print(f'{say} ended: exit {codes[-1]} after {time.monotonic() - t0:.0f} s', flush=True)
+            if self.killed:                     # it could not clean up after itself
+                for left in remove_left(a, ended_too=True):
+                    print(f'{say} removed what it left: {left}', flush=True)
         if self.stopped:
             print(f'[stopped by {self.stopped}] run the same command again to go on', flush=True)
             return 130
@@ -248,6 +274,7 @@ def main(argv: list | None = None) -> int:
     p.add_argument('--busy-cores', type=float, default=fs.OTHERS_MAX)
     p.add_argument('--busy-window', type=float, default=10.0)
     p.add_argument('--busy-wait', type=float, default=600.0, help='seconds to wait for a quiet machine before refusing')
+    p.add_argument('--stop-wait', type=float, default=STOP_WAIT, help='seconds a stopped cell has to clean up before it is killed')
     p.add_argument('--need-free-mb', type=int, default=None, help='memory a cell needs, in the place of the estimate')
     p.add_argument('--need-disk-mb', type=int, default=None, help='disk a cell needs, in the place of the estimate')
     argv = sys.argv[1:] if argv is None else argv

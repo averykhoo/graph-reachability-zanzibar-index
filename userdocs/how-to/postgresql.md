@@ -177,8 +177,8 @@ like opening a store, it reads every tuple.
 `lookup_reverse`, and `lookup` of a userset such as `group:eng#member`, take several statements.
 When writes keep committing in between, the third failed try is followed by one read that locks
 the store's row `FOR SHARE`, and **writes to that store wait until that read ends**. See
-[When writes land during a lookup](query-access.md#when-writes-land-during-a-lookup). A lookup of
-a user, `check` and `check_many` never do this.
+[When writes land during a lookup](query-access.md#when-writes-land-during-a-lookup). A lookup or a `check` of a user never does this. A `check` or `check_many` of a userset
+can, in the rare case where the relation's definition has to be evaluated for it.
 
 The library sets no time limit. Two PostgreSQL settings on the reading connection, and one on the
 writing connection, give you bounds:

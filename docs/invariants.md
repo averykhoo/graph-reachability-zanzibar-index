@@ -327,3 +327,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** that session has never been told which relations are derived
 - **control:** reduce: documented and pinned by a test; Store, WildcardIndex and the processor all refuse
 - **from:** TK-388, session 2026-12-26a
+
+## RISK-47: at paranoia full or fixpoint, beside a pool listener that leaves a transaction open, the check waits for another writer without end unless lock_timeout is set
+
+- **affects:** consumers on PostgreSQL
+- **why not eliminated:** an optional debug level and an unusual listener
+- **control:** individual: CHANGELOG 0.1.4 names it and lock_timeout
+- **from:** TK-394, session 2026-12-26a

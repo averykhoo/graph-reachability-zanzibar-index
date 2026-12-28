@@ -25,57 +25,19 @@ has the statements. Alembic autogenerate will offer to drop them too: do not let
 ## 0.1.4 (2026-12-28)
 
 **Security: this release fixes bugs that could answer ALLOW to a user who is blocked, or whose
-grant was removed.** For some stores, installing it is not enough: see the three histories below.
-All three were confirmed in every release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so
-treat them as affected.
-
-Installing 0.1.4 is enough for these, which 0.1.3 has too:
-
-- A graph index read that ran while `rebuild_index` committed could allow a blocked user.
-- A `Store` could go on answering from a stalled index, or from one that lacks rows of the tuple
-  log, and so keep allowing a removed grant. It now asks on every read; where it is behind, `check`
-  answers from the set engine and the lookups raise {py:exc}`zanzibar.LookupNotFresh`.
-
-Two more need action only if code of yours read the library's rows (`zanzibar.graphindex.models`,
-or `RelationTuple` on SQLite) on a session that also writes: 0.1.3 could then damage the index or
-put a removed grant back. If it did, rebuild the index.
-
-A fourth history that can leave a wrong ALLOW stored is only for code driving the graph index by
-hand, not a `Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
-a revoked user allowed; `advance_index` called again after it raised could too. Now the commit
-raises {py:exc}`zanzibar.InterruptedWrite` until `session.rollback()`. If you committed after such
-an error, rebuild the index.
+grant was removed.** Installing it is not enough: every index has to be rebuilt. The bugs are in the
+[CHANGELOG.md](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md).
 
 (upgrade-0-1-4)=
-### Do you have something to repair?
+### Upgrade: rebuild the index
 
-**An index was written or built through a session with autoflush off.** That is
-`Session(autoflush=False)`, `sessionmaker(autoflush=False)`, or a call made inside
-`with session.no_autoflush:`. SQLAlchemy's default is on. What counts is the session of the call
-that writes the *index*, which is not always the session you add tuples with:
+Until 1.0, an upgrade may ask you to rebuild the index from the stored tuples, which are the source
+of truth. This one does, from any earlier version:
 
-- `Store.add_tuple` and `remove_tuple` on a normal (`sync=True`) store;
-- `Store.catch_up()`, for a `sync=False` store: the session of the **worker**. Autoflush off in the
-  worker alone is enough, even if every tuple was added with it on;
-- `build_index`, `rebuild_index` and `Store.adopt` **with `bulk=False`**;
-- anything you did yourself with `WildcardIndex`, `ReachabilityIndex` or `DeltaProcessor`.
-
-If all of those ran with autoflush on, you are not in this group. The other calls wrote no wrong
-index when we ran them on 0.1.3 with autoflush off: opening a store, `refresh()`, the three build
-calls with the default `bulk=True`, and `add_tuple` on a `sync=False` store or a `TupleSource`.
-
-The stored index can be wrong: mostly it denies someone who has access, and on a schema with
-`but not` it can also allow someone who is blocked. Upgrading stops new damage, but the index must
-be rebuilt:
-
-1. Stop everything that writes to the store and every `catch_up()` worker, and upgrade all of
-   them. A process still on an older version can damage the index again.
-2. Rebuild the index of each store with {py:func}`zanzibar.store.rebuild_index`, using the code
-   below. The call commits by itself. If it raises, the cause is in the message; fix it and run
-   it again.
-3. Start your processes again. One that stayed open must call `store.refresh()`.
-
-The code for step 2:
+1. Stop everything that writes to the store, and every `catch_up()` worker.
+2. Upgrade every process. One still on an older version can damage the index again.
+3. Create the new tables and rebuild the index of **every** store. The call commits by itself. If it
+   raises, the cause is in the message; fix it and run it again:
 
 ```python
 # not run: it rebuilds the index in your own database
@@ -88,66 +50,23 @@ with Session(engine) as session:       # a new session, with nothing pending
     rebuild_index(session, "my-app")   # your store id
 ```
 
-If your application opens its engine in autocommit mode, open another one without it for this.
-0.1.4 refuses an autocommit connection here with {py:exc}`zanzibar.WriteLockUnsafe`, before it
-changes anything. 0.1.0 to 0.1.3 did not: on PostgreSQL the default rebuild emptied the index and
-then failed, so if you tried that, rebuild now.
+Open the engine without `isolation_level="AUTOCOMMIT"`: 0.1.4 refuses one with
+{py:exc}`zanzibar.WriteLockUnsafe` before it changes anything, while on PostgreSQL the default rebuild of 0.1.0 to
+0.1.3 emptied the index and then failed. The store ids are in the `source_store_id` column of the
+table `zanzibar_index_cursor`; where `index_store_id` differs from it, pass that too
+(`rebuild_index(session, source_id, index_store_id=index_id)`). If you drive a `WildcardIndex`
+yourself, `rebuild_index` does not know it: load your tuples into a new one.
 
-The rebuild reads your stored tuples, which this bug does not touch. If you no longer know whether
-autoflush was off, rebuild: a correct index comes back with the same answers. The store ids are in the
-`source_store_id` column of the table `zanzibar_index_cursor`; where `index_store_id` differs
-from it, pass that too, as `index_store_id=`.
+4. Start your processes again. One that stayed open must call `store.refresh()`.
 
-**A write was rolled back or cut off, and then retried on the same object.** The retry was
-dropped as a duplicate: the call looked successful and the tuple was **never stored**. If it was a
-block, the blocked user is allowed, at the latest when the process restarts. A rebuild cannot bring
-the tuple back. You must write it again. This happened to:
-
-- a `TupleSource` or a `SetEngine`, after any rollback of a write it had made, unless you rebuilt
-  it before the retry (`refresh_evaluator()` or `rebuild()`);
-- a `Store`. The rule: **a write that raised anything but a refusal** ({py:exc}`zanzibar.AdmissionRejected`, or an
-  {py:exc}`zanzibar.IndexResourceLimit`), **or whose transaction was rolled back
-  afterwards, and that you then retried on the same `Store`, may be missing.** Most of these retries
-  were stored. The ones we ran that were not: the write was cut off by an interrupt (see below) and you
-  rolled the session back; the write failed and the `Store` could not get a working connection at
-  once to recover (a restart, a failover, or a connection pool that was exhausted at that moment); and a
-  session bound to a `Connection` whose outer transaction was rolled back after the write returned.
-  Do not rely on that list being complete. A `Store` you opened again, or called `refresh()` on
-  successfully, before the retry is not affected.
-
-What to do:
-
-- The database has no trace of the lost write. Compare the table `zanzibar_relation_tuple` with
-  your own record of what should be there, or, with 0.1.4, add every tuple that should be there
-  again and commit. One that is already stored is left alone, and `SetEngine.add_tuple` returns
-  `True` for each one that was missing (a `Store` returns its token either way).
-- A retried removal failed with {py:exc}`zanzibar.AdmissionRejected` ("is not stored"), but the
-  tuple is still stored. Remove it again.
-- 0.1.4 stores such a retry. A few unusual cases remain; the one you are most likely to meet is a
-  session bound to a `Connection` whose transaction you began yourself (`Session(connection)`, as
-  test fixtures do). If you roll *that* back after the write committed, the object is not told: open
-  a new one, or call `store.refresh()`.
-
-**A write, a `catch_up()` worker, or a build was interrupted.** This covers a write through a
-`Store`, a `TupleSource` or a `SetEngine`, and through `WildcardIndex`, `ReachabilityIndex` or
-`DeltaProcessor` if you drive them yourself. Interrupted means that the call ended in
-`KeyboardInterrupt` (Ctrl-C), `SystemExit`, `asyncio.CancelledError`, or an exception that a signal
-handler or a worker's timeout raised and that is not an `Exception`. The half-done call stayed in the session's
-open transaction, and what happened next decides what is wrong now:
-
-- **You did not roll back, and the same session was used again.** The next call that committed (a
-  retry, another write, the next `catch_up()`) stored the half with it. The **index can be wrong**, and
-  can allow someone who is blocked, although the retry looked successful and `lag()` is 0. Rebuild
-  the index, as above. Your own
-  `session.commit()` counts as such a call. After a `TupleSource` write the rebuild is the only
-  repair: the tuple is stored but missing from the log that feeds the index, so writing it again
-  changes nothing. The same goes for an interrupted `TupleSource.remove`.
-- **You rolled the session back** (or left a `with Session(...)` block) and then retried the write on
-  the same object. The index is right, but the **tuple was never stored**. Write it again, as above.
-- **The process ended, or you opened a new session and a new `Store`.** The database dropped the half.
-  Nothing is wrong; the interrupted write was not made.
-- **You are not sure.** Do both: write the tuples again, then rebuild the index. Neither harms a store
-  that was right.
+**One thing a rebuild cannot repair: writes that never reached the stored tuples.** 0.1.0 to 0.1.3
+(0.0.x was not run) could drop a write that you made again after an earlier try was rolled back,
+cut off by an interrupt (Ctrl-C, a signal or a worker's timeout) or failed part way; and, on SQLite,
+a write on a session that had read `RelationTuple` rows. The call looked successful, and the database
+has no trace of it. If that may have happened, **write again every ban and grant that should be
+there** (writing one that is already stored changes nothing), **and remove again every one that
+should be gone**: a removal tried again could be refused as "not stored" while the tuple stayed.
+After the rebuild on 0.1.4 that refusal is true: the tuple is gone.
 
 ### What else changed
 
@@ -206,29 +125,17 @@ open transaction, and what happened next decides what is wrong now:
 (go-back-from-0-1-4)=
 ### Go back to an older version
 
-0.1.4 keeps the index in the same tables as 0.1.3, so going back needs **no rebuild**. In a
-rehearsal, 0.1.3 opened databases that 0.1.4 had written and rebuilt, on SQLite and PostgreSQL,
-went on writing, and gave the right answers. Going back brings back the bugs that 0.1.4 fixes,
-the wrong ALLOWs included, so do it only if you must. 0.0.x was not tried.
+Going back brings back the bugs that 0.1.4 fixes, so do it only if you must. Stop every process,
+install the old version everywhere, and before it serves rebuild the index of every store with it
+({py:func}`zanzibar.store.rebuild_index`; a store that only a `BitmapStore` wrote has no index yet:
+use {py:func}`zanzibar.store.build_index`). 0.0.x was not tried. A rebuild does not cure these:
 
-1. Stop every process that uses the store, and install the old version on all of them. Running
-   both versions at once was not tried.
-2. Call `catch_up()` once on every store before it serves. If anything wrote only to the tuple log
-   (a `sync=False` store, or a `BitmapStore`), 0.1.3 does not notice by itself, and can answer from
-   an index that lags: a store kept only as a `BitmapStore` denied everybody until `catch_up()`.
-
-What can stop you:
-
-- A schema that recurses through `and`, or through the kept side of `but not`: 0.1.3 refuses to
-  open the store (`CyclicDerivedDependency`).
-- `paranoia="full"` or `"fixpoint"` (the `ZANZIBAR_PARANOIA` variable included), after 0.1.4 ran
-  `build_index` or `rebuild_index`: 0.1.3 refuses every write with
-  `I10: malformed outbox action 'SNAPSHOT'`. A rebuild with 0.1.3 does not help. With everything
-  stopped, delete those rows:
-  `DELETE FROM zanzibar_delta_outbox WHERE action = 'SNAPSHOT';`
-  The other levels wrote normally.
-- Code of yours that follows the outbox must take a new copy of the index after that `DELETE`.
-- `BitmapStore` and every other new call do not exist in 0.1.3.
+- After a build of 0.1.4, `paranoia="full"` or `"fixpoint"` on 0.1.3 refuses every write
+  (`I10: malformed outbox action 'SNAPSHOT'`). Run
+  `DELETE FROM zanzibar_delta_outbox WHERE action = 'SNAPSHOT';`. Code of yours that follows the
+  outbox must then take a new copy of the index (on SQLite a deleted row's id is used again).
+- A schema that recurses through `and`, or through the kept side of `but not`: 0.1.3 does not open
+  the store (`CyclicDerivedDependency`).
 
 The tables that 0.1.4 added can stay; 0.1.3 ignores them.
 

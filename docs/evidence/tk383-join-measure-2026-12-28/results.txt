@@ -1,0 +1,41 @@
+CPU seconds; add / remove unless said. All RUN 2026-12-28.
+
+== shipped road, one person into g56 (16 members), bound 50000 (measure.py)
+scale  pairs  can_view keys (per key)  block keys  statements  CPU
+0.01     297        113                    341         320     0.47 / 0.56
+0.03     514        169                    524         265     0.78 / 0.62
+0.1     1682        541                   2127         440     2.41 / 2.33     (changed: can_view 215, can_edit 206, view_listed 283, blogpost 97 objects)
+
+== shipped road, bound lowered (bound.py): keys asked of _declare / CPU
+0.03 bound 5000 : 3074 asked for 169 keys     1.29 / 1.60
+0.1  bound 50000:  541 asked for 541 keys     1.58 / 3.20
+0.1  bound 20000: 18489 (58 refusals)         7.94 / 6.76
+0.1  bound 10000: 50202 (214)                11.44 / 9.84
+0.1  bound 5000 : 56381 (283)                 9.21..11.26 / 10.99..13.94      (phase.py: declare reads 10.4 of 12.5)
+0.1  bound 5000, window 50 keys              3.22 / 2.52   same state digest; window 200 did not help (13.5 / 11.5)
+
+== trial: depth levels + chunked outbox (levels.py newchunk), state digest and outbox multiset EQUAL to shipped
+                     whole-object scope (T383_SCOPE=all)   named scope (NOT SOUND, see below)
+0.01                        0.34 / 0.42                     0.29 / 0.27
+0.03                        0.60 / 0.78                     0.35 / 0.35
+0.1                         1.76 / 1.81                     1.13 / 1.66
+0.1 bound 5000              1.60 / 2.09                     1.12 / 1.49
+
+== a big group (g0, 278) gets a space (space.py): pairs, CPU, peak MB above the open store
+0.01   50106 pairs   old  4.9 s  +127 MB
+0.03  179883 pairs   old 14.9 s  +324 MB | chunk 11.4 s +105 | levchunk(all) 16.5 s +110
+0.1   533207 pairs   old 100.9 s +1149 MB| levchunk(all) 43.0 s +99 MB (named: 39.2 s +104)
+all roads: same state digest.   tracemalloc at 0.01: the live memory is outbox_rows' ORM objects (cursor rows 22 MB,
+ORM loading/state about 80 MB for 50k rows); overlay Pair objects 9 MB (bounded by send).
+
+== full size, read only (full.py): g0 278 members, 256 without a grant on SP0 yet; SP0 91,687 pages, 49,127 open.
+
+== referees
+fuzz.py 0 8, T383_CHUNK=3: 648 writes, 558 allows, 35730 denies, 0 oracle differences, rows equal (both scopes).
+T383_SAB=nopass : AssertionError seed 0 step 18 (got False, oracle True).   nounion: seed 0 step 58.
+tests with -p t383plugin, scope all: test_tk349_blocks + test_tk312_scc_* : 106 passed, 1 failed
+  (test_solve_refuses_a_key_outside_the_scc: the trial has no such guard).
+scope named: ALSO test_random_histories_leave_what_one_object_at_a_time_leaves[1] fails, "seed 8 step 5 two side down
+  bound 300": userset member:group:g0 v2 folder f0 wrongly denied. Rows equal the twin's, which runs the same solve.
+with chunked too, test_tk349_ordered_solve / named_scopes: 6 sabotage tests fail because they patch seams the trial
+  bypasses (_scc_told, _scc_parts order, the rows argument of _map_deltas_to_keys).
