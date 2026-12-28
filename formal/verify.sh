@@ -1630,8 +1630,9 @@ run_conf() {
     echo "  zcli binary: $ZCLI_BIN"
   fi
   # Capture pytest output, echo it through, then gate on the summary line.
+  # The slowest tests are printed before it: a tile that took 48 minutes in place of 12 said nothing about why.
   local CONF_OUT CONF_RC CONF_SUMMARY CONF_PASSED CONF_ACCOUNTED word n
-  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "$@" -q 2>&1 )
+  CONF_OUT=$( cd "$REPO_ROOT" && "$PY" -m pytest -p no:cacheprovider "${PYTEST_CFG[@]}" "$@" -q --durations=12 --durations-min=5 2>&1 )
   CONF_RC=$?
   echo "$CONF_OUT"
   [ "$CONF_RC" = "0" ] || { echo "FAIL: ${SUITE_KIND:-conf} (pytest rc=$CONF_RC)"; exit 1; }
