@@ -16,9 +16,11 @@ failed, 30 passed: ``assert False is True`` (a rolled-back ban still in the set 
 ``AdmissionRejected: non-existent tuple cannot be removed``, ``RuntimeError: log ADD of an
 already-present tuple`` (the listener) and ``assert 2200 < 10`` (the question walking the log).
 
-Red before ``_no_transaction_left`` and its neighbours: the plants m, r, s and q below.
+Red before the third reader's fixes (78fafa9's parent src, SQLite): ``assert False``
+(``outer.is_active``), ``assert None is not None`` (another session's row lost) and ``no such
+table: zanzibar_tuple_log`` (a bind per table).
 
-Planted faults (2026-12-28, each alone, then restored; failed of 66 SQLite / 67 PostgreSQL):
+Planted faults (2026-12-28, each alone, then restored; failed of 70 SQLite / 71 PostgreSQL):
     question dropped from ``_fresh_enough``                                   36 / 36
     cursor compared with the set engine's watermark in memory                 34 / 34
     set engine not caught up under a token the index covers                    4 / 4
@@ -42,15 +44,19 @@ Planted faults (2026-12-28, each alone, then restored; failed of 66 SQLite / 67 
     the mid-write flag never cleared                                          33 / 33
     SQLite asked with the row comparison (the test is SQLite's on both)        1 / 1
     PostgreSQL asked with the plain comparison                                 0 / 1
-    a check leaves the transaction it began                                   17 / 16
-    it commits it instead of closing it                                       12 / 12
-    it rolls it back instead of closing it                                    14 / 14
+    a check leaves the transaction it began                                   14 / 13
+    it commits it instead of closing it                                        8 / 8
+    it rolls it back instead of closing it                                    10 / 10
     it ends a transaction the caller already had                              11 / 11
-    a tokened check left out                                                   2 / 2
-    a shared connection not minded (both pools)                                2 / 2
-    ``StaticPool`` not minded                                                  1 / 1
+    a tokened check closes too                                                 4 / 4
+    a shared connection not minded (both pools)                                4 / 4
+    ``StaticPool`` not minded                                                  2 / 2
     ``SingletonThreadPool`` not minded                                         1 / 1
     a ``Connection``'s open transaction not watched                            1 / 1
+    a ``control_fully`` transaction on a ``Connection`` not minded             1 / 1
+    the pool asked of the bind, not of its engine                              1 / 1
+    the session's default bind asked, not the log's                            1 / 1
+    the lookup names no table                                                  1 / 1
 """
 from __future__ import annotations
 
@@ -632,6 +638,22 @@ def test_a_source_on_a_session_with_a_bind_per_table(tmp_path):
         source.add(*BLOCK)
         session.commit()
         assert source.check(ALICE, 'can', 'doc:1') is False
+    default.dispose()
+
+
+def test_a_bind_per_table_is_followed_into_its_connections_transaction(tmp_path):
+    """The note is kept by what the LOG's bind has open, not the session's default bind."""
+    default = create_engine('sqlite://')
+    with world(tmp_path) as w, w.engine.connect() as conn:
+        outer = conn.begin()
+        with Session(default, binds={SQLModel: conn}) as session:
+            source = TupleSource(session, S)
+            TupleSource(session, S).add(*BLOCK)
+            source.catch_up_evaluator()
+            session.commit()                            # into the outer transaction
+            assert source.check(ALICE, 'can', 'doc:1') is False
+            outer.rollback()
+            assert source.check(ALICE, 'can', 'doc:1') is True
     default.dispose()
 
 
