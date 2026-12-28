@@ -1,5 +1,7 @@
 # TK-388: set stores refuse a stray derived edge, and audit one store at a time
 
+FROZEN 2026-12-28 (session 2026-12-26a): below, the doc as it stood
+
 Status: ACTIVE-PLAN (2026-12-28). Row S9 of [`tk372-cut-over-plan-2026-12-27.md`](tk372-cut-over-plan-2026-12-27.md) needs it.
 Provenance: READ = first-hand in the code, MEASURED = run by the building agent, REASONED otherwise.
 
