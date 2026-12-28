@@ -29,3 +29,5 @@ every write figure with its pairs; each refusal expected and named. Decides whet
 - docs/tk334-breakdown-2026-12-26.md, sections 2, 3 and 5
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Full Confluence BUILT on the graph index in the set form, SQLite (2026-12-28, RUN, busy machine): 453 s, 629 MB, 1.8 GB, 87.4 million pairs; about 51,700 answers against the oracle, none wrong. Opening a Store took 94 to 112 s because it loads the set engine. Evidence: docs/evidence/confluence-full-build-2026-12-28/README.md. Left here: writes at full size.
