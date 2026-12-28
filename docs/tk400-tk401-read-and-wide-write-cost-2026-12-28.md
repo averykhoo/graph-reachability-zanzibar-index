@@ -1,5 +1,42 @@
 # ACTIVE-PLAN: read and wide-write cost of the graph index (sets) - 2026-12-28
 
+**Update 2026-12-28: built (TK-400, TK-401), branch wt/readcost.** RUN, Confluence scale 0.1,
+SQLite, 372,514 tuples, before (0b0e64e) and after:
+
+| | before | after |
+|---|---|---|
+| open | 8.2 to 8.9 s | 3.9 to 4.9 s |
+| peak RSS at open | 1,145 MB | 543 MB |
+| identity map after open | 20,971,600 bytes | 224 |
+| check + rollback, CPU p50 | 0.64 to 0.66 ms | 0.30 to 0.32 ms |
+| "a big group gets a space" add, CPU / statements | 33 to 35 s / 19,404 | 32 to 34 s / 9,257 |
+| its remove, CPU / statements | 35 s / 18,263 | 33 to 39 s / 7,860 |
+| extra memory of the add / remove | 66 / 19 MB | 89 to 90 / 18 to 20 MB |
+| identity map after add / add and remove | 21 MB / 21 MB | 295 KB / 1.3 MB |
+
+The extra memory of the add is measured from the RSS left after the open, which was higher before.
+The wide write's CPU did not move: it is Python per changed pair (steps 4 to 6 below).
+
+Census of ORM loads (READ, and by the instance counts of `tests/test_tk400_no_orm_bulk_loads.py`).
+Now columns: `SetEngine.rebuild`, `store/source.py::log_rows`, `store/build.py::_materialise`,
+`graphindex/outbox.py::drain_deltas`, `graphindex/core.py::ReachabilityIndex._node_facts` (the
+lookups) and `::_stored_node_ids` (`resolve_node_ids` outside a write). Still objects, on purpose:
+
+- `graphindex/overlay.py::Overlay._select_nodes` and `::create`: the `Node` objects of a write.
+  They are what the write works with and what `ReachabilityIndex.node` hands to a caller. Bounded
+  by the write's nodes (the 1.3 MB above).
+- `resolve_node_ids` on a `_read_once` copy: the usersets one object reads, held for one moment.
+- `graphindex/invariants.py::_load`, the `full` residue check, `_check_outbox_sanity`,
+  `rows_since_snapshot`: paranoia `full` / `fixpoint` and `check_invariants`, opt-in, and O(store)
+  at each commit anyway.
+- `graphindex/outbox.py::outbox_rows`: public, returns the objects. The cascade does not use it.
+- The error path of `store/_store.py::Store._node_keys` (builds `StaleLookupIds`).
+- One row, or one entity's rows: `Store` cursor, `SchemaRecord`, `IndexStore`, `SetEngine._row`,
+  `WildcardIndex._residue_state`, `::_entity_nodes`, `ReachabilityIndex._db_node`.
+
+Step 3 (no second name check) is done in `WildcardIndex._write_people`, its only clean site: the
+stored people are not checked again, the object is checked once. No gain was measured on its own.
+
 **ACTIVE-PLAN** for TK-400 and TK-401. Branch claude/festive-lovelace-90qtk0 at cf2f281. Measurement and plan only; nothing committed.
 Provenance labels: RUN (measured here), READ, REASONED, UNVERIFIED. Machine shared with a full-size Jira
 benchmark, so times are upper bounds. SQLite, Python 3.13, confluence-50, 1,000 people, seed 20261206.

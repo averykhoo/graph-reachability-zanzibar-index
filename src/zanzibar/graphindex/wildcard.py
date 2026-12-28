@@ -793,7 +793,9 @@ class WildcardIndex:
         if o_type in crossable or any(n.wildcard != '' or n.predicate != '...'
                                       or n.type in crossable for n in people):
             return False
-        for n in people:
+        # The people are stored nodes, so their names were checked when they were written
+        # (TK-401). The object's names may be a caller's: checked once, with the first of them.
+        for n in people[:1]:
             validate_write_identifiers(n.predicate, n.type, n.name, relation, o_type, o_name)
         self._assert_derived_exclusivity(relation, o_type)
         with self.idx._write_call() as m:

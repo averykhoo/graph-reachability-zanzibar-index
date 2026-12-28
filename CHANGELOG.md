@@ -34,6 +34,9 @@ The next version, and a breaking one.
   later commit or rollback was slower (about 9 ms of each at 3.7 million tuples). Opening now takes
   about half the time and memory, too. Lookups, `catch_up` and the outbox drain leave nothing
   behind either. `zanzibar.store.log_rows` returns plain rows, not `TupleLog` objects.
+- A write that changes what many objects show, under a permission that is inherited down a tree,
+  sends far fewer statements to the graph index: what depends on the changed objects is read for
+  many of them at once.
 
 ### Upgrading
 
