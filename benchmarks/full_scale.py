@@ -158,7 +158,7 @@ class Meter:
             self.conn = eng.connect()
             pid = self.conn.connection.dbapi_connection.get_backend_pid()
             self.meter = {pid}
-            self.watch = subprocess.Popen([sys.executable, '-I', server_cpu.__file__, str(pid)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            self.watch = popen([sys.executable, '-I', server_cpu.__file__, str(pid)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             try:
                 if (said := self.watch.stdout.readline().strip()) != 'ready':
                     raise Unreadable(f'the CPU of the server cannot be read: {said}')
@@ -313,7 +313,7 @@ class ServerPeak:
         if postmaster is None:
             self.why = "the server's processes are not on this machine" if mine else 'no backend of ours is known'
             return
-        self.child = subprocess.Popen([sys.executable, '-I', server_mem.__file__, postmaster], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.child = popen([sys.executable, '-I', server_mem.__file__, postmaster], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.child.stdout.readline()
 
     def say(self, word: str) -> str:
@@ -751,6 +751,24 @@ def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, 
 # ---------------------------------------------------------------------------
 # The stages, each in a process of its own
 # ---------------------------------------------------------------------------
+
+def popen(command: list, **kw) -> subprocess.Popen:
+    """``subprocess.Popen`` whose wait lock is re-entrant. A stop raised by a signal handler between subprocess's acquire of
+    that lock and its release leaves it held; the clean-up of the same thread takes it again and does not hang (TK-363)."""
+    child = subprocess.Popen(command, **kw)
+    child._waitpid_lock = threading.RLock()     # type: ignore[attr-defined]
+    return child
+
+
+def git(*args: str) -> str:
+    """What ``git`` says in the repository of the benchmark, through ``popen``: a cell asks while it can be stopped."""
+    with popen(['git', *args], cwd=base.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as child:
+        try:
+            return child.communicate(timeout=30)[0].strip()
+        except BaseException:
+            child.kill()
+            raise
+
 
 class Cut(BaseException):
     """One call ran into its limit."""
@@ -2143,7 +2161,7 @@ class Cell:
         pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE) if stage == 'client' else dict(stdin=subprocess.DEVNULL)
         err = self.dir / f'err-{stage}-{n}.txt'
         with err.open('w') as fh:
-            child = subprocess.Popen([sys.executable, '-m', 'benchmarks.full_scale', stage, str(path)], cwd=base.ROOT, env=env, text=True, stderr=fh, **pipes)
+            child = popen([sys.executable, '-m', 'benchmarks.full_scale', stage, str(path)], cwd=base.ROOT, env=env, text=True, stderr=fh, **pipes)
         child.err = err
         return child
 
@@ -2348,7 +2366,7 @@ class Cell:
         if getattr(a, 'no_throughput', False):
             stages = [x for x in stages if x[0] != 'throughput']
         try:
-            self.emit('start', rev=base.git_rev(), python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
+            self.emit('start', rev=git('rev-parse', '--short', 'HEAD') or '?', python=sys.version.split()[0], cpus=os.cpu_count(), memory_mb=round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**20),
                       options=self.spec['args'], knobs=knobs(), sig=run_signature(a), code=code_signature(a), build_cap_s=build_cap(a, 'build'), **self.target.info, tables=SIDES[a.backend].tables(),
                       cell_dir=str(self.dir), keep_db=bool(a.keep_db), **host_facts(self.dir))
             ok = self.readable() and (self.seeded() if a.seed_cache else self.run_stage('seed', build_cap(a, 'seed')))
@@ -2366,8 +2384,13 @@ class Cell:
                 self.end_statements()           # before the drop of the schema, which would wait for their locks
             raise
         finally:
+            self.finish()
+
+    def finish(self) -> None:
+        """The clean-up of a cell. A stop that arrives during it is not heeded: it would leave what is being removed."""
+        with unheeded():
             self.boot.dispose()
-            if not a.keep_db:
+            if not self.a.keep_db:
                 self.clean_up()
 
     def readable(self) -> bool:
@@ -2687,10 +2710,21 @@ def stoppable():
             signal.signal(s, was)
 
 
+@contextlib.contextmanager
+def unheeded():
+    """SIGTERM and SIGHUP are ignored meanwhile."""
+    old = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for s, was in old.items():
+            signal.signal(s, was)
+
+
 def host_facts(where: Path) -> dict:
     """The machine and the code a cell ran on."""
-    cpu = next((x.split(':', 1)[1].strip() for x in Path('/proc/cpuinfo').read_text().splitlines() if x.startswith('model name')), platform.processor())
-    git = lambda *args: subprocess.run(['git', *args], cwd=base.ROOT, capture_output=True, text=True, timeout=30).stdout.strip()  # noqa: E731
+    cpu = next((x.split(':', 1)[1].strip() for x in Path('/proc/cpuinfo').read_text().splitlines() if x.startswith('model name')), None)
+    cpu = cpu or platform.processor()          # only then: it starts a process of its own, outside ``popen``
     return dict(host=platform.node(), kernel=platform.release(), cpu=cpu, load_at_start=base.load1(), free_memory_mb=base.free_mb(),
                 free_disk_mb=round(shutil.disk_usage(where).free / 2**20), commit=git('rev-parse', 'HEAD') or '?',
                 uncommitted=bool(git('status', '--porcelain', '--untracked-files=no')))
