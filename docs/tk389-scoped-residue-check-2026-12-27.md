@@ -1,5 +1,7 @@
 # TK-389: the `residue` paranoia tier checks what the write touched
 
+FROZEN 2026-12-28 (session 2026-12-26a): TK-389 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-389. Freeze when it closes.
 
 **2026-12-28, the independent check (verdict: fix) and what was changed.**

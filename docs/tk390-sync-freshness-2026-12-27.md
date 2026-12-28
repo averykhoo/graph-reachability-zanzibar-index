@@ -1,5 +1,7 @@
 # TK-390: a sync read must not answer from an index behind its log
 
+FROZEN 2026-12-28 (session 2026-12-26a): TK-390 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-390. Freeze when it closes.
 
 Labels: **RUN** (executed, literal numbers), **READ** (first-hand in the code), **REASONED** (argued, not run).
@@ -97,6 +99,9 @@ bind per table, on 141d64a either (RUN: `WriteLockUnsafe`).
 - A pool of one connection, already lent out: a bare check that owes a lookup gets `TimeoutError`.
 - An own write of a bare `TupleSource`, committed into an outer `Connection` transaction that is then rolled back,
   still answers ALLOW. As before TK-390.
+- Two sessions on ONE shared connection (`StaticPool`; REASONED also for `create_engine("sqlite://")` in one thread):
+  A reads B's uncommitted grant through a tokened check or `refresh_evaluator()`, B rolls back, and A's bare check
+  says ALLOW until A's own transaction ends (`_drop_undone_tail` returns early). Before TK-390 it never healed.
 
 **The fallback does not newly flush the caller's pending rows (RUN, 181dc74 against this tree).** `check`, tokened
 `check` and `expand`, sync and async, behind and not: each flushed a pending object before the change and does now.
