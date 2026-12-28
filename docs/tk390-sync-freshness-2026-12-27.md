@@ -64,26 +64,39 @@ tuples, 218 ms at 10,000, 1.8 s at 100,000.
 One hole was left and is closed: a `TupleSource` opened in the middle of the other writer's transaction read the
 row in its first load, which nothing noted. `source.py::TupleSource._watch_newest` notes it after every full load.
 
-**A check that found no transaction open leaves none open (2026-12-28, RUN).** The lookup above first left a
+**A bare check that found no transaction open leaves none open (2026-12-28, RUN).** The lookup above first left a
 bare source's session in a transaction: `with session.begin():` then raised `InvalidRequestError`, and on SQLite WAL
 with a `BEGIN` listener a later write after another writer's commit gave `database is locked` (second reader, RUN).
 `source.py::TupleSource._no_transaction_left` begins the transaction itself and CLOSES it. Why close: a commit would
 run the caller's commit listeners, a rollback its rollback listeners. Nothing of the caller's can be lost: adding,
 changing or deleting an object begins a session transaction (RUN, SQLAlchemy 2.1), so "no transaction" means
-nothing is pending, and with a transaction open the check ends nothing. Two exceptions found and handled:
-- A shared connection (`StaticPool`, and `SingletonThreadPool`, the in-memory SQLite default): closing rolled back
-  another session's flushed row. `::_shared_connection_is_busy` leaves the transaction open then. With a `BEGIN`
-  listener as well, the lookup itself raises ("cannot start a transaction within a transaction"), as any second
-  session's statement does there.
-- A session bound to a `Connection` inside the caller's transaction: what the session committed can still be rolled
-  back, and the note was dropped (a ghost row, RUN). It is kept while the `Connection` is in a transaction.
+nothing is pending, and with a transaction open the check ends nothing.
+**A tokened check is left as it was before TK-390:** it leaves its transaction open, and a caller pins a snapshot with
+it (`tests/test_tk315_check_many.py::test_check_many_stale_read_on_a_pinned_snapshot_both_surfaces`, red when tokened
+checks closed theirs). Where ending the transaction would reach further than what the check began, it is left open:
+- A shared connection (`StaticPool`, and `SingletonThreadPool`, the in-memory SQLite default) that is busy: closing
+  rolled back another session's flushed row. Asked of the bind of the log table, through its engine, so a session
+  bound to a `Connection` is covered (third reader).
+- `join_transaction_mode='control_fully'` on a `Connection` in a transaction: the close rolled the caller's back
+  (third reader).
+A session bound to a `Connection` inside the caller's transaction also keeps the note: what the session committed can
+still be rolled back (a ghost row, RUN). The lookup names the log table, so a session with a bind per table reads the
+right database; before, `TupleSource()` raised "no such table" there (third reader). `Store` does not support a
+bind per table, on 141d64a either (RUN: `WriteLockUnsafe`).
 
-**Known leftovers (second reader, RUN, not fixed).**
+**Known leftovers (RUN, not fixed).**
 - SQLite gives a rolled-back id out again. If two or more noted rows are rolled back and the newest is then written
   again with the same id, content AND `created_at`, an earlier differing row stays in memory. Reproduced only with
-  `created_at` frozen by hand.
+  `created_at` frozen by hand (second reader).
 - `source.engine.rebuild()` called directly in the middle of another writer's transaction reads its row and nothing
   notes it; after the rollback a ban added again is lost. `refresh_evaluator()` is the documented call, and notes it.
+- A shared connection AND a `BEGIN` listener AND a second session mid-write: a check that owes a lookup is refused
+  (`OperationalError`, "cannot start a transaction within a transaction"), and the refusal also ROLLS BACK the other
+  session's write, whose `commit()` then reports success. A tokened check did that before TK-390; a bare check is
+  new in doing it (it answered from memory). Not reachable from the documented setups (third reader).
+- A pool of one connection, already lent out: a bare check that owes a lookup gets `TimeoutError`.
+- An own write of a bare `TupleSource`, committed into an outer `Connection` transaction that is then rolled back,
+  still answers ALLOW. As before TK-390.
 
 **The fallback does not newly flush the caller's pending rows (RUN, 181dc74 against this tree).** `check`, tokened
 `check` and `expand`, sync and async, behind and not: each flushed a pending object before the change and does now.

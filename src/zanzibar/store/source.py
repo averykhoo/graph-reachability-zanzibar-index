@@ -647,14 +647,17 @@ class TupleSource:
 
     @contextmanager
     def _no_transaction_left(self, reads: bool) -> Iterator[None]:
-        """For a check on a session with no transaction open: whatever it ``reads``, it leaves
+        """For a bare check on a session with no transaction open: if it ``reads``, it leaves
         none open (TK-390). The transaction is closed, not committed or rolled back: nothing
         is written, no commit listener runs, and a session with a change pending already has
         a transaction, so there is nothing of the caller's to lose."""
         if not reads or self.session.in_transaction():
             yield
             return
-        theirs = self._shared_connection_is_busy()      # then ending ours would roll it back
+        # Then ending ours would roll it back.
+        theirs = self._shared_connection_is_busy() or (
+            self.session.join_transaction_mode == 'control_fully'
+            and self._in_a_connections_transaction())
         txn = self.session.begin()
         try:
             yield
@@ -665,7 +668,7 @@ class TupleSource:
     def _shared_connection_is_busy(self) -> bool:
         """These two pools lend one connection to several sessions (SQLite in memory). Whether
         it is in a database transaction now, before ours begins: then it is another's."""
-        pool = getattr(self.session.get_bind(), 'pool', None)
+        pool = self._log_bind().engine.pool     # ``engine``: the bind may be a ``Connection``
         if isinstance(pool, StaticPool):        # its ``connect`` would roll back on return
             return bool(in_database_transaction(pool.connection.dbapi_connection))
         if isinstance(pool, SingletonThreadPool):   # counted: a return while lent does nothing
@@ -678,8 +681,11 @@ class TupleSource:
 
     def _in_a_connections_transaction(self) -> bool:
         # A session bound to a ``Connection``: its commit may leave the caller's still open.
-        bind = self.session.get_bind()
+        bind = self._log_bind()
         return isinstance(bind, Connection) and bind.in_transaction()
+
+    def _log_bind(self) -> Any:
+        return self.session.get_bind(TupleLog)  # a session can have a bind per table
 
     def _watch_newest(self) -> None:
         """After a full load: note the row at the watermark, which the load may have read
@@ -693,7 +699,7 @@ class TupleSource:
     def _stored_log_row(self, log_id: int) -> tuple[Any, ...] | None:
         # On the connection, so that nothing of the caller's is flushed. All of the row: SQLite
         # gives the id of a rolled-back row out again.
-        found = self.session.connection().execute(
+        found = self.session.connection(bind_arguments={'mapper': TupleLog}).execute(
             _sa_select(*_LOG_COLUMNS).where(_LOG_COLUMNS[0] == log_id)).first()
         return None if found is None else tuple(found)
 
@@ -972,7 +978,8 @@ class TupleSource:
     def _reach(self, at_least: int | None) -> None:
         """Make the set engine fit to answer a check: no rolled-back row in it, and the log
         applied through ``at_least``."""
-        with self._no_transaction_left(at_least is not None or self._tail is not None):
+        # A tokened check leaves its transaction open: the caller's pinned snapshot (TK-315).
+        with self._no_transaction_left(at_least is None and self._tail is not None):
             refuse_foreign_token(self.session, self.store_id, at_least)      # TK166
             if not self._mid_write:
                 self._drop_undone_tail()

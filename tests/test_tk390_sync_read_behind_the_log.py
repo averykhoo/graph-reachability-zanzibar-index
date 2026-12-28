@@ -447,7 +447,7 @@ def test_committed_writes_of_others_never_cost_a_rebuild(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# A bare check that found no transaction open leaves none open
+# A bare check that found no transaction open leaves none open; a tokened one leaves its own
 # --------------------------------------------------------------------------- #
 
 def _state(source, way):
@@ -466,7 +466,11 @@ def _state(source, way):
 CHECKS = {
     'check': lambda src: src.check(ALICE, 'can', 'doc:1'),
     'check_many': lambda src: src.check_many([(ALICE, 'can', 'doc:1')])[0],
-    'tokened': lambda src: src.check(ALICE, 'can', 'doc:1', at_least=1),
+}
+
+TOKENED = {
+    'check': lambda src: src.check(ALICE, 'can', 'doc:1', at_least=1),
+    'check_many': lambda src: src.check_many([(ALICE, 'can', 'doc:1')], at_least=1)[0],
 }
 
 
@@ -489,6 +493,19 @@ def test_a_check_leaves_no_transaction_open(tmp_path, check, way, autoflush):
             assert not session.in_transaction() and not fired, fired
         with session.begin():                           # was: "already begun"
             assert CHECKS[check](source) is True
+
+
+@pytest.mark.parametrize('way', ['commit', 'rollback'])
+@pytest.mark.parametrize('check', list(TOKENED))
+def test_a_tokened_check_leaves_its_transaction_open(tmp_path, check, way):
+    """As before TK-390: a caller pins its snapshot with one."""
+    with world(tmp_path) as w:
+        source = TupleSource(w.session(), S)
+        _state(source, way)
+        for _ in range(2):
+            assert TOKENED[check](source) is True
+            assert source.session.in_transaction()
+            source.session.commit()
 
 
 def test_a_write_after_a_check_and_another_writers_commit(tmp_path):
@@ -573,6 +590,49 @@ def test_a_check_on_a_shared_connection(others, pool):
         else:
             assert not session.in_transaction()
     engine.dispose()
+
+
+def test_a_check_never_ends_a_transaction_begun_on_a_connection(tmp_path):
+    """``control_fully``: the session would end the caller's transaction with its own."""
+    with world(tmp_path) as w, w.engine.connect() as conn:
+        session = Session(bind=conn, join_transaction_mode='control_fully')
+        source = TupleSource(session, S)
+        session.commit()
+        outer = conn.begin()
+        conn.execute(SchemaRecord.__table__.insert().values(store_id='mine', schema_text='x'))
+        assert source.check(ALICE, 'can', 'doc:1') is True
+        assert outer.is_active
+        outer.commit()
+        assert w.session().get(SchemaRecord, 'mine') is not None
+
+
+def test_a_check_on_a_shared_connection_bound_as_a_connection():
+    engine = create_engine('sqlite://', poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    with engine.connect() as conn, Session(bind=conn) as session, Session(engine) as other:
+        Store(session, S, schema=SCHEMA).add_tuple(*CHANGE)
+        source = TupleSource(session, S)
+        session.commit()
+        other.add(SchemaRecord(store_id='mine', schema_text='x'))
+        other.flush()
+        assert source.check(*CHANGE) is True
+        other.commit()
+        assert other.get(SchemaRecord, 'mine') is not None
+    engine.dispose()
+
+
+def test_a_source_on_a_session_with_a_bind_per_table(tmp_path):
+    """The package's tables on one database, the session's default bind another."""
+    default = create_engine('sqlite://')
+    with world(tmp_path) as w, Session(default, binds={SQLModel: w.engine}) as session:
+        source = TupleSource(session, S)
+        session.commit()
+        assert source.check(ALICE, 'can', 'doc:1') is True
+        assert not session.in_transaction()
+        source.add(*BLOCK)
+        session.commit()
+        assert source.check(ALICE, 'can', 'doc:1') is False
+    default.dispose()
 
 
 # --------------------------------------------------------------------------- #
