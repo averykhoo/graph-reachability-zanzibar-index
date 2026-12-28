@@ -1,10 +1,10 @@
 """The graph index's pairs as compressed sets in rows updated in place.
 
-``zanzibar_reach_out`` (subject, chunk of object ids) is the set of objects the subject
-reaches; ``zanzibar_reach_in`` (object, chunk of subject ids) is the set of subjects that
+``zanzibar_reach_out_v2`` (subject, chunk of object ids) is the set of objects the subject
+reaches; ``zanzibar_reach_in_v2`` (object, chunk of subject ids) is the set of subjects that
 reach the object, with the direct and path counts. A pair is in both or in neither.
-``zanzibar_reach_family`` says which ids of an object chunk are concrete nodes of one
-``(type, predicate)``, and ``zanzibar_reach_where`` in which chunks a subject reaches one.
+``zanzibar_reach_family_v2`` says which ids of an object chunk are concrete nodes of one
+``(type, predicate)``, and ``zanzibar_reach_where_v2`` in which chunks a subject reaches one.
 No row holds nothing. ``PairSets`` changes the tables (``apply``, ``clear``,
 ``clear_orphans``), and the bulk build fills them (``bulk_build.py::PairSetRows``).
 

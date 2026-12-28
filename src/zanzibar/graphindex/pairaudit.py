@@ -1,5 +1,5 @@
 """The audit of a graph index store whose pairs are compressed sets (``pairsets.py``): every
-pair, read from ``zanzibar_reach_in``, after and while the four tables are checked against each
+pair, read from ``zanzibar_reach_in_v2``, after and while the four tables are checked against each
 other, the nodes and the direct edges. ``pairstore.py::iter_pairs`` reads a set store through it,
 so no audit sees such a store without these checks; a fault raises ``InvariantViolation``.
 

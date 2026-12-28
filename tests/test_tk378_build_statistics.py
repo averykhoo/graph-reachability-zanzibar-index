@@ -47,8 +47,8 @@ FACTS = [('...', 'user', '*', 'viewer', 'doc', f'd{i}') for i in range(DOCS)] \
 #: The tables a build of this world fills, in each form.
 FILLED = {'zanzibar_node_v2', 'zanzibar_residue_v2', 'zanzibar_index_entity_v2'}
 PAIRS = {False: {'zanzibar_edge_v2', 'zanzibar_residue_ref_v2'},
-         True: {'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_family',
-                'zanzibar_reach_where', 'zanzibar_residue_by_subject', 'zanzibar_residue_star'}}
+         True: {'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_family_v2',
+                'zanzibar_reach_where_v2', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2'}}
 
 
 @pytest.fixture

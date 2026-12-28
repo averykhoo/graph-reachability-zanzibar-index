@@ -255,8 +255,8 @@ class IndexGeneration(SQLModel, table=True):
 # The graph index's pairs as compressed sets (TK-364, docs/tk350-full-size-plan-2026-12-25.md
 # sections 3 and 4). Only ``pairsets.py`` writes these four tables; it and ``pairreads.py``
 # (checks and lookups) read them, and no write of the index reaches them yet. No foreign keys; a row that would hold nothing is deleted.
-# Their names are new (no released version has them), so the tables of an older form are left
-# as they are beside them: it can be rolled back to and compared on the same tuples.
+# The names end in _v2 because 0.1.4 made tables without it, and its rebuild deletes from them by
+# node id, which means another node here (TK-372). The residue set tables below likewise.
 
 #: The start of every pair-set table name.
 PAIR_TABLE_PREFIX = "zanzibar_reach_"
@@ -266,8 +266,8 @@ def _wide_key() -> Any:
 
 
 class ReachOut(SQLModel, table=True):
-    """``zanzibar_reach_out``: the objects one subject reaches among one chunk of object ids."""
-    __tablename__ = PAIR_TABLE_PREFIX + "out"
+    """``zanzibar_reach_out_v2``: the objects one subject reaches among one chunk of object ids."""
+    __tablename__ = PAIR_TABLE_PREFIX + "out_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     subject_id: int = _wide_key()
@@ -276,9 +276,9 @@ class ReachOut(SQLModel, table=True):
 
 
 class ReachIn(SQLModel, table=True):
-    """``zanzibar_reach_in``: the subjects of one chunk of subject ids that reach one object,
+    """``zanzibar_reach_in_v2``: the subjects of one chunk of subject ids that reach one object,
     with their direct and path counts. The only home of the counts."""
-    __tablename__ = PAIR_TABLE_PREFIX + "in"
+    __tablename__ = PAIR_TABLE_PREFIX + "in_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     object_id: int = _wide_key()
@@ -287,9 +287,9 @@ class ReachIn(SQLModel, table=True):
 
 
 class ReachFamily(SQLModel, table=True):
-    """``zanzibar_reach_family``: which ids of a chunk are concrete nodes of one
+    """``zanzibar_reach_family_v2``: which ids of a chunk are concrete nodes of one
     ``(type, predicate)``."""
-    __tablename__ = PAIR_TABLE_PREFIX + "family"
+    __tablename__ = PAIR_TABLE_PREFIX + "family_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     store_id: str = Field(primary_key=True)
@@ -300,9 +300,9 @@ class ReachFamily(SQLModel, table=True):
 
 
 class ReachWhere(SQLModel, table=True):
-    """``zanzibar_reach_where``: one bit for each chunk of a block in which the subject reaches
+    """``zanzibar_reach_where_v2``: one bit for each chunk of a block in which the subject reaches
     a concrete node of ``(type, predicate)``."""
-    __tablename__ = PAIR_TABLE_PREFIX + "where"
+    __tablename__ = PAIR_TABLE_PREFIX + "where_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     subject_id: int = _wide_key()
@@ -360,10 +360,10 @@ class DeltaOutbox(SQLModel, table=True):
 # these two tables and not in ``zanzibar_residue_ref_v2`` (TK-382, docs/tk382-ref-sets-2026-12-27.md).
 # ``residuesets.py`` writes them. No foreign keys; a row that would hold nothing is deleted.
 class ResidueBySubject(SQLModel, table=True):
-    """``zanzibar_residue_by_subject``: which objects of one ``(type, predicate)``, among one
+    """``zanzibar_residue_by_subject_v2``: which objects of one ``(type, predicate)``, among one
     chunk of object ids, record the subject in their residue's ``neg`` and in its ``upos``.
     No store column: every read asks for the owner of the subject."""
-    __tablename__ = "zanzibar_residue_by_subject"
+    __tablename__ = "zanzibar_residue_by_subject_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     subject_id: int = _wide_key()
@@ -375,10 +375,10 @@ class ResidueBySubject(SQLModel, table=True):
 
 
 class ResidueStar(SQLModel, table=True):
-    """``zanzibar_residue_star``: which objects of one ``(type, predicate)``, among one chunk of
+    """``zanzibar_residue_star_v2``: which objects of one ``(type, predicate)``, among one chunk of
     object ids, have the subject shape ``(star_type, star_predicate)`` among their residue's
     ``stars``."""
-    __tablename__ = "zanzibar_residue_star"
+    __tablename__ = "zanzibar_residue_star_v2"
     __table_args__ = {'sqlite_with_rowid': False}
 
     store_id: str = Field(primary_key=True)

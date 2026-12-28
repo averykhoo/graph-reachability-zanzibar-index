@@ -492,9 +492,9 @@ FAULTS = {
                                       r'path count of .* is \d+, the direct edges'),
     'every pair lost': (_every_pair_lost, r'no pair is stored, though \d+ nodes'),
     'rows of a dead id': (_rows_of_a_dead_id, 'keeps rows for dead node ids'),
-    'reach_in row of a dead id': (_in_row_of_a_dead_id, 'reach_in keeps rows for dead node ids'),
+    'reach_in row of a dead id': (_in_row_of_a_dead_id, 'reach_in_v2 keeps rows for dead node ids'),
     'reach_where row of a dead id': (_where_row_of_a_dead_id,
-                                     'reach_where keeps rows for dead node ids'),
+                                     'reach_where_v2 keeps rows for dead node ids'),
     'reach_where bit past the block': (_where_bit_past_the_block,
                                        'an empty or damaged reach_where row'),
     'dead id in reach_out': (_dead_id_in_out, 'reach_out of .* names the dead or foreign'),
@@ -614,13 +614,13 @@ def test_a_rows_store_without_the_pair_tables_is_audited(engine):
     """A database that was never given ``create_all`` for them.
 
     SABOTAGE, 2026-12-27, the table not looked for first:
-    ``sqlite3.OperationalError: no such table: zanzibar_reach_family``."""
+    ``sqlite3.OperationalError: no such table: zanzibar_reach_family_v2``."""
     with Session(engine) as s:
         _world(s)
         s.commit()
     with engine.begin() as conn:
         for name in ('out', 'in', 'family', 'where'):
-            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}')
+            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}_v2')
     with Session(engine) as s:
         assert len(list(pairstore.iter_pairs(s, 'rows'))) > 20
 

@@ -193,12 +193,12 @@ def build(a) -> None:
     after = sizes(a.db, eng, a.at)
     with eng.connect() as c:
         rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t in (
-            'zanzibar_node_v2', 'zanzibar_edge_v2', 'zanzibar_reach_in', 'zanzibar_reach_out',
-            'zanzibar_reach_family', 'zanzibar_reach_where', 'zanzibar_residue_v2')}
+            'zanzibar_node_v2', 'zanzibar_edge_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2',
+            'zanzibar_reach_family_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_v2')}
         pairs = rows['zanzibar_edge_v2']
         if a.form == 'sets':        # the members of every reach_in row
             pairs = sum(len(pairsets.decode_in(body).members) for body, in c.execution_options(
-                yield_per=1000).execute(text('select body from zanzibar_reach_in')))
+                yield_per=1000).execute(text('select body from zanzibar_reach_in_v2')))
     print(json.dumps(dict(
         db=a.db, form=a.form, at=a.at, wall_s=round(wall, 1), client_cpu_s=round(cpu, 1),
         phase_s={k: round(v, 1) for k, v in spent.items()}, peak_rss_mb=round(peak),
@@ -233,7 +233,7 @@ def totals(connection) -> dict:
     into, out = [0, 0, 0, 0], [0, 0, 0, 0]
     seen: dict = {}
     for obj, chunk, body in streamed.execute(
-            text('select object_id, chunk, body from zanzibar_reach_in')):
+            text('select object_id, chunk, body from zanzibar_reach_in_v2')):
         body = bytes(body)
         got = seen.get(body)
         if got is None:
@@ -246,7 +246,7 @@ def totals(connection) -> dict:
         for i, v in enumerate((n, subjects, n * obj, obj * subjects)):
             into[i] += v
     for subject, chunk, body in streamed.execute(
-            text('select subject_id, chunk, body from zanzibar_reach_out')):
+            text('select subject_id, chunk, body from zanzibar_reach_out_v2')):
         mask = pairsets.decode_bits(body)
         n = mask.bit_count()
         objects = sum((mask & m).bit_count() << k for k, m in enumerate(masks))

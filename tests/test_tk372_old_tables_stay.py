@@ -60,6 +60,13 @@ OLD_INDEX = ('zanzibar_store', 'zanzibar_node', 'zanzibar_edge', 'zanzibar_resid
              'zanzibar_residue_ref', 'zanzibar_delta_outbox', 'zanzibar_index_cursor')
 
 
+#: What 0.1.4 added to the index; the dumps are of 0.1.3.
+NEW_IN_014 = ('zanzibar_index_entity', 'zanzibar_index_entity_ordinal_unique',
+              'zanzibar_index_generation', 'zanzibar_reach_out', 'zanzibar_reach_in',
+              'zanzibar_reach_family', 'zanzibar_reach_where', 'zanzibar_residue_by_subject',
+              'zanzibar_residue_star')
+
+
 def old_database(tmp_path):
     """An engine on the 0.1.3 database, before anything of this version has touched it."""
     if SERVER:
@@ -174,8 +181,9 @@ def test_the_old_index_tables_stay_as_they_were(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def old_names() -> set[str]:
-    """Every table, constraint, index and sequence name 0.1.3 gave its index, from both dumps."""
-    names = set(OLD_INDEX)
+    """Every table, constraint, index and sequence name 0.1.3 gave its index, from both dumps,
+    and the names 0.1.4 added."""
+    names = set(OLD_INDEX) | set(NEW_IN_014)
     for dump in ('sqlite.sql', 'postgresql.sql'):
         sql = (DUMPS / dump).read_text(encoding='utf-8')
         names |= set(re.findall(r'\b((?:ix_)?zanzibar_[a-z_]+)\b',

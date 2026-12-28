@@ -47,7 +47,7 @@ index numbers its names in `zanzibar_index_entity`, under `zanzibar_index_genera
 index's pair sets add four `zanzibar_reach_*` tables (not wired in yet).
 
 20 -> 22, and sixteen -> eighteen for a `Store` user, on 2026-12-27 (TK-382, deliberate): the
-reverse index of a set store adds `zanzibar_residue_by_subject` and `zanzibar_residue_star`.
+reverse index of a set store adds `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`.
 """
 import inspect
 import os

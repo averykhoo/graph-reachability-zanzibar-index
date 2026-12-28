@@ -75,27 +75,32 @@ class TablesNotCreated(ZanzibarError, RuntimeError):
 class IndexNotBuilt(ZanzibarError, RuntimeError):
     """zanzibar-index 0.1.x built a graph index for this store id, in its own tables, and this
     version's tables hold none, so opening it would answer from an empty index. Build it with
-    ``zanzibar.store.build_index``. ``store_id`` is the store id. Nothing was written."""
+    ``zanzibar.store.build_index``. ``store_id`` is the index's store id, ``source_store_id`` the
+    id whose tuples to build it from. Nothing was written."""
     # Provenance: TK-372 step S6, docs/tk372-cut-over-plan-2026-12-27.md.
 
-    def __init__(self, store_id: str):
+    def __init__(self, store_id: str, source_store_id: str | None = None):
         self.store_id = store_id
+        self.source_store_id = source = source_store_id or store_id
+        call = f"zanzibar.store.build_index(session, {source!r}"
+        call += ')' if source == store_id else f', index_store_id={store_id!r})'
         super().__init__(
             f"store {store_id!r} has a graph index made by zanzibar-index 0.1.x, and this "
             f"version keeps its index in other tables, where it has none: it would answer from "
             f"an empty index. Stop the writers of the store and build the index first, with "
-            f"zanzibar.store.build_index(session, {store_id!r}) (save_schema first if the store "
+            f"{call} (save_schema first if the store "
             f"has no saved schema). It reads the stored tuples: what you wrote to the graph "
             f"index directly, without stored tuples, you must write again afterwards. The 0.1.x "
             f"tables are left as they are. Nothing was written by this refused open.")
 
     def __reduce__(self):
-        return (self.__class__, (self.store_id,))
+        return (self.__class__, (self.store_id, self.source_store_id))
 
 
-#: ``(table, column that holds the store id)`` of what 0.1.x kept only for a built index. The
-#: one place that names tables of 0.1.x: they are read, never written.
-_OLD_INDEX = (('zanzibar_index_cursor', 'index_store_id'), ('zanzibar_node', 'store_id'))
+#: ``(table, column of the index's id, column of its source's id)`` of what 0.1.x kept only for
+#: a built index. The one place that names tables of 0.1.x: they are read, never written.
+_OLD_INDEX = (('zanzibar_index_cursor', 'index_store_id', 'source_store_id'),
+              ('zanzibar_node', 'store_id', 'store_id'))
 
 
 def _refuse_unbuilt_index(session: Session, store_id: str) -> None:
@@ -104,16 +109,18 @@ def _refuse_unbuilt_index(session: Session, store_id: str) -> None:
     of this version means it was judged already."""
     conn = session.connection()
     insp = sa_inspect(conn)
-    for table, column in _OLD_INDEX:
-        if insp.has_table(table) and conn.execute(
-                text(f'select 1 from {table} where {column} = :s limit 1'),
-                {'s': store_id}).first() is not None:
+    old = None
+    for table, column, source in _OLD_INDEX:
+        if insp.has_table(table):
+            old = conn.execute(text(f'select {source} from {table} where {column} = :s limit 1'),
+                               {'s': store_id}).first()
+        if old is not None:
             break
-    else:
+    if old is None:
         return
     if session.exec(select(IndexCursor.index_store_id)
                     .where(IndexCursor.index_store_id == store_id).limit(1)).first() is None:
-        raise IndexNotBuilt(store_id)
+        raise IndexNotBuilt(store_id, old[0])
 
 
 def _old_graph_index_of(session: Session, source_store_id: str) -> str | None:

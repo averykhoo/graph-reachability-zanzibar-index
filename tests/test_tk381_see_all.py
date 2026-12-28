@@ -591,7 +591,7 @@ def test_the_markers_and_no_leaf(engine, monkeypatch, name):
         pairs = t369._on_pairs(seen)
         assert len(pairs) == 1, seen
         if name == 'sets':
-            assert all('zanzibar_reach_where' in q for q in pairs), pairs
+            assert all('zanzibar_reach_where_v2' in q for q in pairs), pairs
 
 
 @pytest.mark.parametrize('name', ['rows', 'sets'])
@@ -657,13 +657,13 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
         assert any('SEARCH zanzibar_residue_v2 USING INDEX ix_zanzibar_residue_v2_store_id (store_id=?)'
                    in line for p in plan_of('from zanzibar_residue_v2 join') for line in p)
     else:       # the residue rows are not read: the sets over them are (TK-382), by their key
-        for marker in ('from zanzibar_residue_star', 'from zanzibar_residue_by_subject'):
+        for marker in ('from zanzibar_residue_star_v2', 'from zanzibar_residue_by_subject_v2'):
             for plan in plan_of(marker):
                 assert any('SEARCH r USING PRIMARY KEY' in p for p in plan), plan
         assert not [q for q in plans if 'from zanzibar_residue_v2 ' in q.lower() + ' ']
     if name == 'sets':
         assert any('SEARCH w USING PRIMARY KEY (subject_id=?)' in p
-                   for p in plan_of('from zanzibar_reach_where'))
+                   for p in plan_of('from zanzibar_reach_where_v2'))
     else:
         assert any(line.startswith('SEARCH zanzibar_edge_v2 USING INDEX '
                                    'sqlite_autoindex_zanzibar_edge_v2_1 (store_id=? AND subject_id=?)')

@@ -1,9 +1,9 @@
 """The reverse index over the residues of a store that keeps its pairs as compressed sets, in
 two tables that stand in for ``zanzibar_residue_ref_v2``.
 
-``zanzibar_residue_by_subject`` says which objects record a subject in ``neg`` and in ``upos``,
-``zanzibar_residue_star`` which objects have a subject shape among their ``stars``. Both hold
-object ids as bits of a chunk, as ``zanzibar_reach_out`` does, so "what can X see" is set
+``zanzibar_residue_by_subject_v2`` says which objects record a subject in ``neg`` and in ``upos``,
+``zanzibar_residue_star_v2`` which objects have a subject shape among their ``stars``. Both hold
+object ids as bits of a chunk, as ``zanzibar_reach_out_v2`` does, so "what can X see" is set
 algebra: ``(reach | upos | (star - neg)) & family``. The invariant: in every committed state they
 say exactly what the store's ``zanzibar_residue_v2`` rows say (``pairaudit.py`` checks it). Whoever
 writes a residue row of such a store writes them in the same transaction, under the store lock.
@@ -205,7 +205,7 @@ def _first_named(session: Session, store_id: str, ids: Sequence[int]) -> dict[in
         if store == store_id and chunk is not None:
             mask = decode(neg) | decode(upos)
             if not mask:
-                raise InvariantViolation(f'an empty row of zanzibar_residue_by_subject for {i}')
+                raise InvariantViolation(f'an empty row of zanzibar_residue_by_subject_v2 for {i}')
             out[i] = next(ids_of(chunk, mask))
     return out
 

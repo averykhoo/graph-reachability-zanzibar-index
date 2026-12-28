@@ -674,7 +674,7 @@ src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	f3eaf2ef017252ce
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
-src/zanzibar/store/build.py::_materialise	py:function	550bf6a12e1752ad
+src/zanzibar/store/build.py::_materialise	py:function	153409be8ddc98a0
 src/zanzibar/store/build.py::rebuild_index	py:function	d5156e72751f2436
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	264cac2fa76eb80e

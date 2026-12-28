@@ -701,7 +701,7 @@ UNDECORATED = {
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table one_state',
-        LOAD: 'reserve_node_ids load_rows',
+        LOAD: 'reserve_node_ids load_rows next_id_past',
         STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
                    'delete_rows rows_by_key upsert_rows delete_by_key',
         MEMORY: 'side_engine', OWN: 'side_session'},

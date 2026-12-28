@@ -220,3 +220,17 @@ def test_a_consumer_of_the_old_outbox_is_told_to_take_a_snapshot(tmp_path, bulk)
         rebuild_index(s, 'a', bulk=bulk)        # ids go on from where they are
         assert outbox_watermark(s, 'a') > rows[-1].id
     engine.dispose()
+
+
+def test_the_refusal_of_a_separate_index_id_names_its_source(tmp_path):
+    """Followed as printed for the index id alone, the advice would build an empty index."""
+    engine = old_database(tmp_path)
+    SQLModel.metadata.create_all(engine)
+    with engine.begin() as c:
+        c.execute(text("update zanzibar_index_cursor set source_store_id = 'src', "
+                       "index_store_id = 'idx' where index_store_id = 'a'"))
+    with Session(engine) as s:
+        with pytest.raises(IndexNotBuilt, match=r"build_index\(session, 'src', index_store_id='idx'\)") as got:
+            Store(s, 'idx', schema=SCHEMA)
+        assert (got.value.store_id, got.value.source_store_id) == ('idx', 'src')
+    engine.dispose()

@@ -16,7 +16,8 @@ your tuples.** The tables of 0.1.x are left as they are.
 3. Start.
 
 To go back, install the old version and run {py:func}`zanzibar.store.rebuild_index` for each store
-before any old process serves, or a revoked grant can stay allowed. Once you will not go back, you
+before any old process serves, or a revoked grant can stay allowed. To upgrade again after that,
+run `rebuild_index` for each store first. Once you will not go back, you
 may drop the old tables by hand: the
 [CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
 has the statements. Alembic autogenerate will offer to drop them too: do not let it before then.

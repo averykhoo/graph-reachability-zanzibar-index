@@ -58,7 +58,7 @@ Short paths are under `src/zanzibar/`.
 | `zanzibar_index_generation` | `::IndexGeneration` | rebuilt | `zanzibar_index_generation_v2` |
 | `zanzibar_delta_outbox` | `::DeltaOutbox` | rebuilt, names node ids | `zanzibar_delta_outbox_v2` |
 | `zanzibar_index_cursor` | `store/models.py::IndexCursor` | says what one index's tables hold | `zanzibar_index_cursor_v2` |
-| `zanzibar_reach_out/_in/_family/_where`, `zanzibar_residue_by_subject`, `zanzibar_residue_star`, TK-384's table | `::Reach*`, `::Residue*` | new, never released | unchanged |
+| `zanzibar_reach_out/_in/_family/_where`, `zanzibar_residue_by_subject`, `zanzibar_residue_star` | `::Reach*`, `::Residue*` | in 0.1.4 (dated 2026-12-28): its rebuild deletes from them by node id | the same names with `_v2` |
 
 ### 1.2 Constraints and indexes
 

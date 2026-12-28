@@ -669,7 +669,13 @@ print(missing_id)  # -> 'no-such-store'
    .. py:attribute:: store_id
       :type: str
 
-      The store id.
+      The index's store id.
+
+   .. py:attribute:: source_store_id
+      :type: str
+
+      The store whose tuples to build it from. Where it differs from ``store_id``, call
+      ``build_index(session, source_store_id, index_store_id=store_id)``.
 
 .. py:exception:: zanzibar.UnsafeIsolationLevel
 
