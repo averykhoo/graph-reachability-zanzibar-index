@@ -9,7 +9,7 @@ deps: []
 source: session 2026-12-22a
 created: 2026-12-23
 moved: 2026-12-22a
-updated: 2026-12-22a
+updated: 2026-12-28a
 ---
 
 Paranoia guard raised from `residue` to `full` after `rebuild_index` refuses every later commit.
@@ -29,3 +29,5 @@ First step: a minimal repro as a red test. Then advance or reset `wm` correctly 
 - src/zanzibar/graphindex/invariants.py::ParanoiaGuard; .scratch/tk339/lead.md (gitignored); docs/sabotage-procedure.md
 
 ## Log
+
+- 2026-12-28a (claude-code/claude-sonnet-5-6): Repro saved in docs/evidence/tk340-raise-repro-2026-12-23/ (p6_head.py; a second verifier saw the refusal then). 2026-12-28, tree ce72a8a, SQLite: p6_head.py prints ok, with bulk True and False. READ in src/zanzibar/graphindex/invariants.py::verify_outbox_deltas: a SNAPSHOT outbox row voids the claims below it and sets verify_all; the ParanoiaGuard docstring no longer lists this case. Looks fixed; left open, no pinning test looked for. p5_new.py no longer runs (stubs the removed _flush_outbox).

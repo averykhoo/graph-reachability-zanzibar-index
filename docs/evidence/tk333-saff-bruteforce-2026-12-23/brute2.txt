@@ -1,0 +1,2 @@
+confluence clean {'writes': 1500, 'changing': 16, 'changed': 30, 'viol': 0, 'evaldiff': 0, 'table_diff': 0, 'over': 3465} kind:[writes,changing,viol] {'userset': [342, 0, 0], 'star': [379, 1, 0], 'entity': [392, 2, 0], 'tupleset': [387, 13, 0]} first None
+jira clean {'writes': 1500, 'changing': 33, 'changed': 144, 'viol': 0, 'evaldiff': 0, 'table_diff': 0, 'over': 4603} kind:[writes,changing,viol] {'userset': [400, 0, 0], 'tupleset': [387, 25, 0], 'entity': [351, 0, 0], 'star': [362, 8, 0]} first None
