@@ -213,6 +213,16 @@ In the two large example schemas in the repository, the Jira one has no such sha
 Confluence one has one: what `organization#member` can see on spaces and on page restrictions.
 Checks of pages, and groups as subjects, are not affected there.
 
+## A lookup that keeps losing to writers holds them off
+
+`lookup_reverse` and lookups of a userset such as `group:eng#member` read in several statements,
+and start again when a write lands in between. After three tries, on PostgreSQL, the read takes
+the store's row lock in shared mode, and every write to that store waits until the read ends.
+The wait is about as long as that one lookup takes, so a slow lookup, asked often, on a busy
+store lowers write throughput. See
+[When writes land during a lookup](../how-to/query-access.md#when-writes-land-during-a-lookup)
+for where the lock cannot be taken.
+
 ## Storage that only grows
 
 - **The tuple log is permanent.** Every write adds a row, removals included, and nothing

@@ -927,7 +927,9 @@ def test_a_set_store_from_before_the_residue_sets_is_refused(engine):
     SABOTAGE, 2026-12-27, each alone: ``pairform.marked`` without the old mark --
     ``DID NOT RAISE InvariantViolation``; ``is_sets`` without its refusal -- ``the pair form of
     store 'sets' keeps changing`` for the message; ``rebuild_index`` without
-    ``forget_old_form`` -- ``store 'sets' keeps its pairs as sets and its residues as rows``."""
+    ``forget_old_form`` -- ``store 'sets' keeps its pairs as sets and its residues as rows``.
+    2026-12-28: the one-statement check's sets marker found by ``pairform.marked`` -- ``DID NOT
+    RAISE InvariantViolation``."""
     from zanzibar.graphindex.pairform import OLD_SETS_FORM
     from zanzibar.graphindex.models import IndexStore
     with Session(engine) as s:

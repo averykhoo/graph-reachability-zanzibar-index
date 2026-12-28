@@ -2,6 +2,10 @@
 
 # A read of the graph index answers from one moment, or refuses
 
+**Correction 2026-12-28 (fix round after the independent check).** "Refused after `LOOKUP_TRIES`" below now holds only
+where writers cannot be held off: after `TRIES_BEFORE_LOCK` (3) discarded tries one read is made under
+`core.one_state`. See "The fix round" at the end; where the two differ, that section is right.
+
 Labels: **RUN** (executed, literal output), **READ** (first-hand in the code), **REASONED** (argued, not run).
 
 ## The fault (READ)
@@ -111,3 +115,53 @@ Listed with the literal output in the docstring of `tests/test_tk380_rebuild_spa
 - Low-level `ReachabilityIndex.lookup_reachable` / `lookup_reverse` take ids from an earlier statement of the caller.
 - The deterministic strikes commit once per read attempt; commits during every attempt are pinned only as the refusal.
 - A read inside the caller's own `REPEATABLE`-like transaction is not a case: a `Store` refuses that level.
+
+## The fix round (2026-12-28)
+
+The independent check found no wrong answer, and refusals under steady writes: a 48 ms group lookup was refused 20 of 20
+times at the highest write rate (its run, not repeated here).
+
+- **After 3 discarded tries, one read that cannot be torn** (`graphindex/core.py::one_state`, READ). PostgreSQL:
+  `SAVEPOINT`, the store row `FOR SHARE`, the read, `ROLLBACK TO` (only that gives the lock back; `RELEASE` keeps it),
+  `RELEASE`. Plain statements on the connection, under `no_autoflush`: `session.begin_nested()` flushes the caller's
+  pending objects, and a flush inside would be rolled back while the session took the row for stored (RUN, sabotage).
+  Writers take the same row `FOR UPDATE` after the source row, and a reader takes only the store row, so no new lock order.
+  A caller that already holds the lock keeps it. SQLite: the savepoint alone is one state.
+- **SQLite, probed (RUN, Python 3.13.18).** Two reads with a commit between them, outside and inside a savepoint: in
+  rollback-journal mode without a `BEGIN` listener the plain pair sees the commit and the pair in the savepoint does not
+  (the writer gets `database is locked`); in WAL the writer commits and the pair in the savepoint still reads one state;
+  with a `BEGIN` listener both are one state already.
+- **Where the lock cannot be had** (SQLSTATE 42501 no `UPDATE` privilege, 25006 hot standby or read-only transaction,
+  55P03 `lock_timeout`; autocommit, not tried at all) the ten tries remain and `StaleLookupIds` says why. Another error,
+  a deadlock included, is raised as it is.
+- **`Store.check` / `check_many` answer from the set engine** when the index refuses for this
+  (`setengine/engine.py::_KeptMoving`).
+- **`Store` no longer wraps its bitmap lookups itself**: `WildcardIndex.lookup_bitmap` / `lookup_reverse_bitmap` wrap
+  every case of several statements (RUN: removing either of theirs turns the caller's-ids reads red).
+- **`Store`'s cursor stays in the position.** An outbox row is written for every change of who reaches what; a write that
+  only adds a second path writes none. The cursor moves for it, and comparing it saves arguing that no read can see such
+  a write (RUN, `test_a_write_with_no_outbox_row_moves_a_stores_position`).
+- **A subject's node is asked by name**, `name IN (name, '*')`: without it SQLite walked every node of the subject's type
+  (the plan pin in `tests/test_tk380_rebuild_span.py`).
+
+Starvation (REASONED, not run): a shared row lock can keep a `FOR UPDATE` waiting while new readers keep taking it. A
+reader takes it only after three discards, and discards stop while the writers wait, so new readers stop asking.
+
+### Refusals before and after (RUN, 2026-12-28, PostgreSQL 16, READ COMMITTED, machine loaded)
+
+`Store.lookup` of a group (`member`, one group, unfiltered) while one other process writes a tuple it does not depend on,
+60 s a case, one run each, `before` = 4ca7514. The "25 ms" and "50 ms" groups take about that long with no writes on an
+idle machine (25 and 40 ms at 1 write/s, load 1.6); other agents' load rose during the runs and was not the same for the
+two versions, so compare the refusals, not the times.
+
+| case | writes | before: refused | before: median / mean | after: refused | after: median / mean |
+|---|---|---|---|---|---|
+| 25 ms | 20/s | 0 of 1153 | 44 / 41 ms (load 2.6) | 0 of 815 | 48 / 62 ms (load 6.6) |
+| 50 ms | 20/s | 13 of 320 (4%) | 129 / 178 ms (load 4.2) | 0 of 273 | 208 / 208 ms (load 6.9) |
+| 25 ms | maximum | 28 of 381 (7%) | 99 / 146 ms (load 6.1) | 0 of 454 | 106 / 121 ms (load 7.2) |
+| 50 ms | maximum | 79 of 135 (59%) | 427 / 432 ms (load 6.6) | 0 of 218 | 278 / 263 ms (load 6.5) |
+
+The writer at its maximum, over both cases of a run: 29.8 commits/s before, 22.8 after (the second run was also under more
+load, so the two causes are not separated). At 20/s it held 20.0 in both.
+
+Not covered: the lock on a hot standby was not run (read-only transactions stand in for it, same SQLSTATE).

@@ -22,6 +22,7 @@ Transaction semantics: ``write`` commits on success and rolls back on rejection
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import json
@@ -46,7 +47,7 @@ from zanzibar.graphindex.invariants import (PARANOIA_OFF,
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import LookupResult
-from zanzibar.setengine.engine import StaleLookupIds
+from zanzibar.setengine.engine import StaleLookupIds, _KeptMoving
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
 from zanzibar.schema.argcheck import require_bool, require_instance, require_shapes, require_str
 from zanzibar.schema import AdmissionRejected, IndexResourceLimit, validate_store_id
@@ -1121,7 +1122,11 @@ class Store:
         ``"group:eng#nosuch"``) raises ``UndeclaredTypeOrRelation`` before anything is
         read; an unknown NAME (``"doc:999"``) is not refused and answers ``False``. A token
         another store's write returned raises ``ForeignToken`` on every tokened read
-        (``check``, ``lookup``, ``lookup_reverse``, ``expand``)."""
+        (``check``, ``lookup``, ``lookup_reverse``, ``expand``).
+
+        Writers that keep committing do not make it raise ``StaleLookupIds``: a userset check
+        read by several statements holds them off for one read, or is answered by the set
+        engine."""
         self._settle()
         (subject_predicate, s_type, s_name,
          relation, o_type, o_name) = tuple_args('check', args, kwargs)
@@ -1135,15 +1140,14 @@ class Store:
         refuse_undeclared_object(declared, 'check', o_type, relation)
         validate_token(at_least)                                            # TK123 item 11
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        if self._fresh_enough(at_least):
-            return self.widx.check(subject_predicate, s_type, s_name,
-                                   relation, o_type, o_name)
         # the in-memory cursor may simply be behind another session's catch-up:
         # re-read it once before paying for a fallback
-        self.session.refresh(self.cursor)
+        if not self._fresh_enough(at_least):
+            self.session.refresh(self.cursor)
         if self._fresh_enough(at_least):
-            return self.widx.check(subject_predicate, s_type, s_name,
-                                   relation, o_type, o_name)
+            with contextlib.suppress(_KeptMoving):   # as for a lagging index, below
+                return self.widx.check(subject_predicate, s_type, s_name,
+                                       relation, o_type, o_name)
 
         # Index lags the token: fall back to the set engine -- but its state is an
         # in-memory cache, only as fresh as its own watermark. Catch up on demand if
@@ -1175,7 +1179,9 @@ class Store:
         once, then the freshness ladder runs ONCE for the batch: a fresh index serves every
         element from the graph; a lagging or stalled one serves every element from the set
         engine, caught up once, exactly as ``check`` falls back. Nothing is returned for a
-        batch that raises, and an empty batch returns ``[]`` (a bad token still raises)."""
+        batch that raises, and an empty batch returns ``[]`` (a bad token still raises).
+
+        As ``check``, it does not raise ``StaleLookupIds`` for writers that keep committing."""
         self._settle()
         qs = check_many_args('check_many', requests)
         declared = self.source.engine._declared
@@ -1189,7 +1195,8 @@ class Store:
         if not self._fresh_enough(at_least):
             self.session.refresh(self.cursor)
         if self._fresh_enough(at_least):
-            return self.widx.check_many(qs)
+            with contextlib.suppress(_KeptMoving):
+                return self.widx.check_many(qs)
         if at_least is None:
             self.source.catch_up_evaluator()
         elif self.source.evaluator_watermark < at_least:
@@ -1221,8 +1228,12 @@ class Store:
         reads only the objects it keeps.
 
         The answer is the state of one moment. A user's lookup is one statement; one for a
-        userset takes several, and raises ``StaleLookupIds`` when other writes kept changing
-        the index under it: call it again.
+        userset takes several, and if writers keep changing the index under it the last of them
+        are made while index writers wait (PostgreSQL: the store row ``FOR SHARE``; SQLite: one
+        snapshot). Where they cannot be held off (a hot standby, a role without UPDATE on
+        ``zanzibar_store``, autocommit) it raises ``StaleLookupIds``: call it again. That wait and
+        that hold have no bound of their own (DEC-47): set ``lock_timeout`` (refused as above) or
+        ``statement_timeout`` (the database's own error) to bound them.
 
         ``at_least`` demands the index reflect the log through that token. It is
         ENFORCED, not fulfilled by fallback: satisfied demands are served normally,
@@ -1274,8 +1285,8 @@ class Store:
         the userset itself is allowed; never expand it to its members, which would
         re-admit a member a ``but not`` refuses.
 
-        It takes several statements, and raises ``StaleLookupIds`` when other writes kept
-        changing the index under it: call it again."""
+        It takes several statements; writers that keep committing are handled as in
+        ``lookup``."""
         self._settle()
         relation, o_type, o_name = lookup_reverse_args('lookup_reverse', args, kwargs)
         shape_filter('lookup_reverse', subject_type, subject_predicate,       # TK156
@@ -1323,8 +1334,8 @@ class Store:
         ``lookup``. The answer's ``watermark`` is a log id it is at least as new as. A store
         opened only through a read-only connection since this version was installed has no
         numbers yet, and is refused with a ``ValueError`` until a writer opens it. A lookup for
-        a userset raises ``StaleLookupIds`` when other writes kept changing the index under it:
-        call it again."""
+        a userset takes several statements; writers that keep committing are handled as in
+        ``lookup``."""
         self._settle()
         subject_predicate, s_type, s_name = lookup_args('lookup_bitmap', args, kwargs)
         reject_ellipsis_predicate(subject_predicate, 'lookup_bitmap', write=False)
@@ -1337,9 +1348,9 @@ class Store:
         self._require_index_freshness(at_least, 'lookup_bitmap')
         # Read before the answer, so the answer is never older than it.
         watermark = self.cursor.applied_log_id
-        return self._of_userset(subject_predicate, lambda: self.widx.lookup_bitmap(
+        return self.widx.lookup_bitmap(
             subject_predicate, s_type, s_name, object_type=object_type, relation=relation,
-            ids=ids, ops=self.source.engine.ops, watermark=watermark))
+            ids=ids, ops=self.source.engine.ops, watermark=watermark)
 
     @overload
     def lookup_reverse_bitmap(self, relation: str, object: str, *, subject_type: str,
@@ -1373,18 +1384,10 @@ class Store:
                                  'subject_predicate', subject_predicate, bare=True)
         self._require_index_freshness(at_least, 'lookup_reverse_bitmap')
         watermark = self.cursor.applied_log_id
-        return self._of_userset(subject_predicate, lambda: self.widx.lookup_reverse_bitmap(
+        return self.widx.lookup_reverse_bitmap(
             relation, o_type, o_name, subject_type=subject_type,
             subject_predicate=subject_predicate, ids=ids, ops=self.source.engine.ops,
-            watermark=watermark))
-
-    def _of_userset(self, subject_predicate: str | None,
-                    read: Callable[[], BitmapLookup]) -> BitmapLookup:
-        """A bitmap lookup: for a userset it takes several statements, so ``read`` is made
-        again until no commit came in between (``WildcardIndex._at_one_moment``)."""
-        if subject_predicate in (None, '...'):
-            return read()
-        return self.widx._at_one_moment(read)
+            watermark=watermark)
 
     @overload
     def expand(self, relation: str, object: str, *,

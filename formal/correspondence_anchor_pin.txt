@@ -404,6 +404,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reachable	py:function	
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reverse	py:function	0fd4eda6e0e820e3
 src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs	py:function	64b624b4027aa1f8
 src/zanzibar/graphindex/core.py::ReachabilityIndex.remove_node	py:function	7ecf2382d26d4bea
+src/zanzibar/graphindex/core.py::one_state	py:function	69265d8c0d275dc5
 src/zanzibar/graphindex/id_map.py::complete_id_map	py:function	cf0170246992d6aa
 src/zanzibar/graphindex/id_map.py::numbers_of	py:function	78783bd9b19122dc
 src/zanzibar/graphindex/id_map.py::restart_id_map	py:function	96bc030e6f7d0b66
@@ -512,7 +513,7 @@ src/zanzibar/graphindex/residuesets.py::apply	py:function	e1c51a0864b02be8
 src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	e4acb85d48d71e24
 src/zanzibar/graphindex/residuesets.py::recorders	py:function	2737271f4454178f
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:function	520890fa22657d40
-src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	14ae158c23970205
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	fcda4888ec373986
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._bridge_degree	py:function	c98ba27f77c4b093
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived	py:function	ee4bf2d99847b8c0
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal	py:function	193756912489a17c

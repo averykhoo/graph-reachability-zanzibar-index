@@ -12,8 +12,12 @@ failed, 3 passed`` of the four index-row tests):
   ``test_a_commit_check_counts_current_node_rows``;
 * ``invariants._check_derived_invariants``: ``I6: residue_ref index disagrees with neg|upos``
   in ``test_a_commit_check_reads_current_residue_rows``;
-* ``wildcard._entity_nodes``: ``assert False`` in ``test_a_check_counts_current_node_rows``;
-* ``wildcard._residue_state``: ``assert not True`` in ``test_a_check_reads_the_current_residue``.
+* ``wildcard._entity_nodes``: ``assert False`` in ``test_a_lookup_counts_current_node_rows``;
+* ``wildcard._residue_state``: ``assert set() == {('user', 'u', '...')}`` in
+  ``test_a_reverse_lookup_reads_the_current_residue``.
+
+The last two ask a lookup and not a ``check``, which reads no held row since TK-380
+(re-aimed and run again 2026-12-28, SQLite).
 
 The two ``RelationTuple`` sites, each removed alone on SQLite, each time ``1 failed, 5 passed``,
 in ``test_a_removed_tuple_does_not_come_back_from_a_held_row``:
@@ -92,15 +96,18 @@ def test_a_commit_check_reads_current_residue_rows(tmp_path):
         assert held
 
 
-def test_a_check_reads_the_current_residue(tmp_path):
-    """Without the fix the last ``check`` still ALLOWS the banned user."""
+def test_a_reverse_lookup_reads_the_current_residue(tmp_path):
+    """Without the fix the last ``lookup_reverse`` does not exclude the banned user. (A
+    ``check`` outside a write reads no rows the session holds: TK-380.)"""
     first, second, a, b = _two_stores(tmp_path)
     with first, second:
         a.add_tuple('user:*', 'viewer', 'doc:1')
         held = _held(first, Residue)
-        assert held and a.check('user:u', 'can', 'doc:1')
+        def excluded():
+            return a.excluded_keys(a.lookup_reverse('can', 'doc', '1'))
+        assert held and not excluded()
         b.add_tuple('user:u', 'banned', 'doc:1')
-        assert not a.check('user:u', 'can', 'doc:1')
+        assert excluded() == {('user', 'u', '...')}
 
 
 # ``folder#viewer`` is bridged in (the ``[folder:*]`` tupleset of ``doc``) and out (object
@@ -124,11 +131,13 @@ type doc
 '''
 
 
-def test_a_check_counts_current_node_rows(tmp_path):
-    """Without the fix the last ``check`` of ``a`` DENIES: the held ``viewer`` node of
-    ``folder:f`` still counts only its two bridges, so no node seems to make ``folder:f``
-    exist."""
-    query = ('folder:f#member', 'reader', 'doc:1')
+def test_a_lookup_counts_current_node_rows(tmp_path):
+    """Without the fix the last ``lookup`` of ``a`` leaves ``doc:1`` out: the held ``viewer``
+    node of ``folder:f`` still counts only its two bridges, so no node seems to make
+    ``folder:f`` exist."""
+    def reads(store):
+        found = store.lookup('member', 'folder', 'f', object_type='doc', relation='reader')
+        return ('doc', '1', 'reader') in store.result_keys(found)
     with pytest.warns(UnprovenExtensionWarning):
         first, second, a, b = _two_stores(
             tmp_path, CROSSING, object_wildcard_shapes=frozenset({('folder', 'viewer')}))
@@ -136,11 +145,11 @@ def test_a_check_counts_current_node_rows(tmp_path):
         a.add_tuple('folder:*#seer', 'reader', 'doc:1')
         a.add_tuple('user:u', 'memo', 'folder:f')
         held = _held(first, Node)
-        assert held and a.check(*query)
+        assert held and reads(a)
         b.add_tuple('user:v', 'viewer', 'folder:f')       # the held node gets a third edge
         b.remove_tuple('user:u', 'memo', 'folder:f')      # the other node of folder:f goes
-        assert b.check(*query)
-        assert a.check(*query)
+        assert reads(b)
+        assert reads(a)
 
 
 @pytest.mark.parametrize('rebuild', [False, True])

@@ -81,7 +81,7 @@ def _set_branch(kind: int, s: int, o: int, witnessed: bool) -> Any:
 def _set_marker() -> Any:
     return _select(literal_column('-1'), _nothing(Integer), _nothing(String), _nothing(String),
                    _nothing(String), _nothing(LargeBinary)
-                   ).where(*pairform.marked(bindparam('store')))
+                   ).where(*pairform.marked_sets(bindparam('store')))
 
 
 @functools.lru_cache(maxsize=256)

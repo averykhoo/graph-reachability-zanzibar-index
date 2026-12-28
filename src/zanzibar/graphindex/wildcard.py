@@ -31,7 +31,7 @@ from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
 from . import checkreads, pairform, pairreads
-from .core import ReachabilityIndex, _ThreadFlag, persisted_id
+from .core import ReachabilityIndex, _ThreadFlag, one_state, persisted_id
 from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from .overlay import Overlay, opened
@@ -103,6 +103,8 @@ _ANY_ROW: Any = union_all(
 NAMING_ATTEMPTS = 3
 #: Times a read of several statements is made again when a commit moved the index under it.
 LOOKUP_TRIES = 10
+#: After so many of them, one read that no commit can tear (``core.one_state``).
+TRIES_BEFORE_LOCK = 3
 #: One lookup keeps at most this many rows of a kind to use again, then starts over.
 ROWS_KEPT = 20_000
 
@@ -1800,16 +1802,22 @@ class WildcardIndex:
 
     def _at_one_moment(self, read: Callable[[], Any]) -> Any:
         """``read()`` of several statements, answered from one moment: made again when a
-        commit moved the index meanwhile, and refused (``StaleLookupIds``) after
-        ``LOOKUP_TRIES``. Never returns an unverified answer. Inside a write (the store is
-        locked) or inside another such call it is just ``read()``."""
-        # Provenance: TK-318, TK-380, TK-387; a retry, not a snapshot, because READ COMMITTED
-        # is the only level a Store accepts.
+        commit moved the index meanwhile and, after ``TRIES_BEFORE_LOCK`` of those, made once
+        where none can (``core.one_state``: index writers wait for it). Where that cannot be
+        had, refused (``StaleLookupIds``) after ``LOOKUP_TRIES``. Never returns an unverified
+        answer. Inside a write (the store is locked) or inside another such call it is just
+        ``read()``."""
+        # Provenance: TK-318, TK-380, TK-387; a retry first, so a quiet read takes no lock.
         if self._guarded.on or opened(self.idx.session, self.idx.store_id) is not None:
             return read()
         self._guarded.on = True
+        why_not = None
         try:
-            for _ in range(LOOKUP_TRIES):
+            for tried in range(LOOKUP_TRIES):
+                if tried == TRIES_BEFORE_LOCK:
+                    with one_state(self.idx.session, self.idx.store_id) as why_not:
+                        if why_not is None:
+                            return read()
                 before = self._position()
                 try:
                     answer = read()
@@ -1823,9 +1831,10 @@ class WildcardIndex:
                     return answer
         finally:
             self._guarded.on = False
-        from zanzibar.setengine.engine import StaleLookupIds
-        raise StaleLookupIds('node_ids', [], f'other writes changed the index during each of '
-                             f'{LOOKUP_TRIES} attempts to read it')
+        from zanzibar.setengine.engine import _KeptMoving
+        raise _KeptMoving('node_ids', [], f'other writes changed the index during each of '
+                          f'{LOOKUP_TRIES} attempts to read it, and they could not be held '
+                          f'off: {why_not}')
 
     def _read_once(self, answer: Callable[[WildcardIndex], LookupResult]) -> LookupResult:
         """``_at_one_moment`` for a lookup that decides many usersets by a ``check`` each,
@@ -1853,8 +1862,9 @@ class WildcardIndex:
 
     def _position(self) -> tuple[Any, ...]:
         """Moves with every commit that changes who reaches what: the newest outbox row (each
-        such change writes one, and so does a rebuild), the generation (a rebuild starts a new
-        one) and whatever ``_also_moves`` adds."""
+        such change writes one, and so does a rebuild) and the generation (a rebuild starts a new
+        one; either alone shows a rebuild). ``_also_moves`` adds ``Store``'s cursor, which moves
+        with every write applied, one that left no outbox row too."""
         store = self.idx.store_id
         newest = _select(func.max(col(DeltaOutbox.id))).where(
             col(DeltaOutbox.store_id) == store).scalar_subquery()
@@ -2147,9 +2157,12 @@ class WildcardIndex:
         which = [and_(col(Node.name) == name, col(Node.wildcard) == '')] if name != '*' else []
         if star is not None:
             which.append(and_(col(Node.name) == '*', col(Node.wildcard) == star))
+        # The names in a list of their own: under the ``or`` alone SQLite reads every node of
+        # the type to find these two.
+        names = sorted({name, '*'} if star is not None else {name})
         return _select(col(Node.id)).where(
             col(Node.store_id) == self.idx.store_id, col(Node.type) == entity_type,
-            col(Node.predicate) == predicate, or_(*which))
+            col(Node.predicate) == predicate, col(Node.name).in_(names), or_(*which))
 
     def _reads_self_relation(self, s_pred: str, s_type: str, s_name: str) -> bool:
         """Whether a lookup for this subject applies the userset self-relation (TK144)."""

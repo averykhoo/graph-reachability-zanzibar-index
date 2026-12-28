@@ -110,7 +110,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.MissingDeltaProcessor` | the index's apply step is driven by hand without a delta processor, on a schema with `and` / `but not`. |
 | {py:exc}`~zanzibar.IndexExists` | {py:func}`~zanzibar.store.build_index` or {py:meth}`Store.adopt <zanzibar.Store.adopt>` targets an index that already exists. |
 | {py:exc}`~zanzibar.StoreNotFound` | `Store(session, store_id)` without `schema=` names a store id that has no stored schema in this database. |
-| {py:exc}`~zanzibar.StaleLookupIds` | ids from a lookup result are translated after they may have been reused (after a write, a rebuild, or on another instance). Run the lookup again. |
+| {py:exc}`~zanzibar.StaleLookupIds` | ids from a lookup result are translated after they may have been reused (after a write, a rebuild, or on another instance), or writes kept changing the index during a lookup and could not be held off (the message says why). Run the lookup again. |
 | {py:exc}`~zanzibar.StaleRead` | a read carrying an `at_least` token cannot be satisfied. Call `refresh()` and retry once; if that fails the same way, the token is wrong. |
 | {py:exc}`~zanzibar.ForeignToken` | a tokened read (`check`, `lookup`, `lookup_reverse`, `expand`) was passed a token that a write to *another* store returned. Not retryable: pass a token from this store's own writes. |
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |

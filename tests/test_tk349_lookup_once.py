@@ -308,9 +308,15 @@ def test_a_write_in_the_middle_never_mixes_two_moments(tmp_path, ask, never, fir
     assert at > 4, 'the strikes did not reach into the lookup'
 
 
+@contextmanager
+def cannot_hold(_session, _store_id):
+    yield 'held off by this test'
+
+
 def test_an_index_that_never_stands_still_is_refused(tmp_path, monkeypatch):
-    """A commit during every attempt: each keeps rows on its own copy, and after
-    ``LOOKUP_TRIES`` the lookup refuses; none is returned unverified (TK-380)."""
+    """A commit during every attempt, and writers that cannot be held off: each keeps rows on
+    its own copy, and after ``LOOKUP_TRIES`` the lookup refuses; none is returned unverified
+    (TK-380, TK-387)."""
     with closing(world(engine_for(tmp_path), *tree(3))) as w:
         moves, readers = iter(range(999)), []
 
@@ -322,6 +328,7 @@ def test_an_index_that_never_stands_still_is_refused(tmp_path, monkeypatch):
         for name in ('_derived_reverse', '_lookup'):
             monkeypatch.setattr(WildcardIndex, name, spied(getattr(WildcardIndex, name)))
         monkeypatch.setattr(WildcardIndex, '_position', lambda _self: next(moves))
+        monkeypatch.setattr(wildcard, 'one_state', cannot_hold)
         for ask in (lambda: who(w), lambda: what(w, 'g1')):
             del readers[:]
             with pytest.raises(StaleLookupIds, match='attempts'):

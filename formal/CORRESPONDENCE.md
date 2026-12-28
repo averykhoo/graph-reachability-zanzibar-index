@@ -1570,9 +1570,12 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. Since `TK-380` / `TK-387` no attempt is returned untested: every
   read of several statements goes through `src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment`
-  and is refused after `LOOKUP_TRIES`; a person's `lookup` is one statement
-  (`::WildcardIndex._lookup_matching`). The model reads one state, which is what the code now does or
-  refuses. Net: `tests/test_tk349_lookup_once.py`, `tests/test_tk380_rebuild_span.py`.
+  and after `TRIES_BEFORE_LOCK` discards is made where no commit can move the index
+  (`src/zanzibar/graphindex/core.py::one_state`: PostgreSQL's store row `FOR SHARE`, SQLite's snapshot),
+  or, where that cannot be had, refused after `LOOKUP_TRIES`; a person's `lookup` is one statement
+  (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_matching`). The model reads one state, which is what the code now does or
+  refuses. Net: `tests/test_tk349_lookup_once.py`, `tests/test_tk380_rebuild_span.py`,
+  `tests/test_tk387_writers_held_off.py`.
   **`TK-381` (2026-12-27):** what can X see reads only what can grant.
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_rows`
   and `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
