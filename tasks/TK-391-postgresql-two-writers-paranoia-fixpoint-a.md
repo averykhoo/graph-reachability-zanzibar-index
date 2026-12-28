@@ -4,12 +4,14 @@ id: TK-391
 title: 'PostgreSQL, two writers, paranoia=fixpoint: a write fails with I13 reference_count != degree'
 brief: 'False alarm or a count that drifts: find out first'
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-28
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 ## Why
@@ -25,3 +27,8 @@ while edges still name it.
 - If wrong: the lost update is found and fixed, with a test that is red without the fix, on
   PostgreSQL. If right: the checker reads current rows, with such a test.
 - Whether 0.1.3 (`6560444`) has it is stated.
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): closed: False alarm on this tree, a real fault in 0.1.3: six reads now take rows as stored and not as the session held them; checked by an agent that did not write it
+  residual risk: RISK-42

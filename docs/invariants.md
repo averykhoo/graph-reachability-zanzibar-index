@@ -292,3 +292,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the set form is not the default before TK-372
 - **control:** individual: the census of TK-372 step S5, repeated at S9
 - **from:** TK-382, session 2026-12-26a
+
+## RISK-42: a read of index or tuple rows added later without populate_existing gives a caller that holds rows an old answer
+
+- **affects:** code that keeps library rows on the store session
+- **why not eliminated:** nothing refuses such a select
+- **control:** individual: tests/test_tk391_held_rows_read_current.py for the six known sites, a census of the rest on 2026-12-28
+- **from:** TK-391, session 2026-12-26a
