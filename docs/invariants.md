@@ -313,3 +313,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** seeing it needs the whole store read at every commit
 - **control:** reduce: check_residue_hygiene, full or fixpoint on a copy; the injector table in docs/tk389-scoped-residue-check-2026-12-27.md
 - **from:** TK-389, session 2026-12-26a
+
+## RISK-45: A long lookup for a group can hold the writers of its store off (PostgreSQL, FOR SHARE after three discarded tries)
+
+- **affects:** graphindex/core.py::one_state
+- **why not eliminated:** DEC-47 accepts it as the default without a bound
+- **control:** reduce: lock_timeout and statement_timeout on the reader, in the user docs; TK-393 looks at a snapshot instead
+- **from:** TK-380, session 2026-12-26a
