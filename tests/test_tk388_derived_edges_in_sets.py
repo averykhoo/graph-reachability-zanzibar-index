@@ -7,22 +7,29 @@ Row: TK-388. Design and what is not found: docs/tk388-derived-edges-in-sets-2026
 SABOTAGES, run 2026-12-28 on SQLite against this module, each guard broken alone in a copy of the
 tree; literal summaries:
 
-  the funnel of single edges asks nothing  6 failed, 41 passed
-  the block asks nothing                   6 failed, 41 passed
-  add_edge asks only at the funnel         6 failed, 41 passed
-  the processor window not looked at       45 failed, 2 passed
-  rows refused too                         2 failed, 45 passed
-  the core never told the families         23 failed, 24 passed
-  no window on a single remove             1 failed, 46 passed
-  no window on a block remove              7 failed, 40 passed
-  audit: an implicit node accepted         1 failed, 46 passed
-  audit: a second direct edge accepted     1 failed, 46 passed
-  every store dead ids are everybody's     12 failed, 35 passed
-  ids nothing speaks for are passed        1 failed, 46 passed
-  families not asked                       2 failed, 45 passed
-  reach_out bodies not asked               2 failed, 45 passed
-  reach_in bodies not asked                2 failed, 45 passed
-  residue_by_subject bodies not asked      2 failed, 45 passed
+  the funnel of single edges asks nothing    9 failed, 44 passed
+  the block asks nothing                     6 failed, 47 passed
+  add_edge asks only at the funnel           6 failed, 47 passed
+  the processor window not looked at         50 failed, 3 passed
+  rows refused too                           2 failed, 51 passed
+  the core never told the families           29 failed, 24 passed
+  no window on a single remove               1 failed, 52 passed
+  no window on a block remove                8 failed, 45 passed
+  audit: an implicit node accepted           1 failed, 52 passed
+  audit: a second direct edge accepted       1 failed, 52 passed
+  every store dead ids are everybody's       12 failed, 41 passed
+  ids nothing speaks for are passed          1 failed, 52 passed
+  families not asked                         2 failed, 51 passed
+  reach_out bodies not asked                 2 failed, 51 passed
+  reach_in bodies not asked                  2 failed, 51 passed
+  residue_by_subject bodies not asked        2 failed, 51 passed
+  an index without a facade asks no session  4 failed, 49 passed
+  the facade leaves nothing on the session   4 failed, 49 passed
+  the first facade wins                      1 failed, 52 passed
+  the session asked before the own facade    4 failed, 49 passed
+  a block remove leaves the window open      1 failed, 52 passed
+  a block add leaves the window open         1 failed, 52 passed
+  the object type not looked at              1 failed, 52 passed
 """
 from __future__ import annotations
 
@@ -42,6 +49,8 @@ from zanzibar.graphindex import pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere
 from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
+from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
 from zanzibar.store import Store, build_index, open_graph_index
 
@@ -178,6 +187,113 @@ def test_the_processors_window_adds_and_removes_one_edge_at_a_time(engine):
         assert not store.widx.check('...', 'user', 'u0', 'can_view', 'doc', '1')
         with pytest.raises(InvariantViolation, match=REFUSED):     # and it is shut again
             store.widx.idx.add_edge('...', 'user', 'u1', 'can_view', 'doc', '1')
+
+
+@pytest.mark.parametrize('level', ['off', 'residue', 'full'])
+def test_an_index_without_a_facade_on_the_same_session_is_refused(engine, level):
+    """``ReachabilityIndex`` is public: one built beside an open store takes the families that
+    the store's facade left on the session."""
+    with Session(engine) as s:
+        store = _store(s, 'a', paranoia=level)
+        bare = ReachabilityIndex(s, 'a')
+        with pytest.raises(InvariantViolation, match=REFUSED):
+            bare.add_edge('...', 'user', 'evil', 'can_view', 'doc', '1')
+        with pytest.raises(InvariantViolation, match=REFUSED):
+            bare.remove_edge_by_id(_id(s, 'a', '...', 'user', 'u0'),
+                                   _id(s, 'a', 'can_view', 'doc', '1'))
+        s.commit()
+        assert not store.widx.check('...', 'user', 'evil', 'can_view', 'doc', '1')
+        assert store.widx.check('...', 'user', 'u0', 'can_view', 'doc', '1')
+
+
+def test_whose_families_an_index_without_a_facade_takes(engine):
+    """By store id, the last facade's: a store made again under an id takes its new schema, and
+    an index with its own facade keeps its own. A session that never had a facade knows none:
+    there the write commits, and the answer is True (the known limit)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        plain = parse_openfga_schema('type user\ntype doc\n  relations\n'
+                                     '    define can_view: [user]\n').schema_info
+    with Session(engine) as s:
+        store = _store(s, 'a')
+        _store(s, 'b', tuples=())
+        assert ReachabilityIndex(s, 'other')._derived_of_store() == frozenset()
+        WildcardIndex(ReachabilityIndex(s, 'a'), plain)          # the id under another schema
+        assert ReachabilityIndex(s, 'a')._derived_of_store() == frozenset()
+        assert ReachabilityIndex(s, 'b')._derived_of_store() == store.widx.idx.derived_families
+        with pytest.raises(InvariantViolation, match=REFUSED):  # the first facade's own index
+            store.widx.idx.add_edge('...', 'user', 'evil', 'can_view', 'doc', '1')
+        s.commit()
+    with Session(engine) as s:
+        ReachabilityIndex(s, 'a').add_edge('...', 'user', 'evil', 'can_view', 'doc', '1')
+        s.commit()
+        assert ReachabilityIndex(s, 'a').check_reachable('...', 'user', 'evil',
+                                                         'can_view', 'doc', '1')
+
+
+def test_the_window_is_shut_after_a_block_of_adds_and_of_removes(engine, monkeypatch):
+    """A grant and a revoke that reach several subjects at once go as one block each."""
+    blocks = []
+    real = ReachabilityIndex._change_edges_from_unreached
+
+    def seen(self, subject_ids, object_id, count):
+        blocks.append((len(subject_ids), count))
+        return real(self, subject_ids, object_id, count)
+    monkeypatch.setattr(ReachabilityIndex, '_change_edges_from_unreached', seen)
+    with Session(engine) as s:
+        store = _store(s, 'a', paranoia='residue')
+        for u in ('u0', 'u1', 'u2'):
+            store.add_tuple(f'user:{u}', 'member', 'group:a')
+        for change, count in ((store.add_tuple, 1), (store.remove_tuple, -1)):
+            del blocks[:]
+            change('group:a#member', 'viewer', 'doc:3')
+            assert blocks and blocks[-1][0] > 1 and blocks[-1][1] == count, blocks
+            with pytest.raises(InvariantViolation, match=REFUSED):
+                store.widx.idx.add_edge('...', 'user', 'evil', 'can_view', 'doc', '1')
+            s.rollback()
+
+
+#: ``can_view`` is derived on ``doc`` and plain on ``note``
+SHARED_NAME = '''
+model
+  schema 1.1
+type user
+type doc
+  relations
+    define viewer: [user]
+    define banned: [user]
+    define can_view: viewer but not banned
+type note
+  relations
+    define can_view: [user]
+'''
+
+
+def test_a_plain_relation_named_like_a_derived_one_takes_writes(engine):
+    with Session(engine) as s:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            Store(s, 'a', schema=SHARED_NAME, paranoia='off')
+            start_in_set_form(s, 'a')
+            s.commit()
+            store = Store(s, 'a', paranoia='full')
+        idx = store.widx.idx
+        idx.add_edge('...', 'user', 'u', 'can_view', 'note', '1')
+        u, note = _id(s, 'a', '...', 'user', 'u'), _id(s, 'a', 'can_view', 'note', '1')
+        idx.remove_edge_by_id(u, note)
+        idx.add_edge('...', 'user', 'u', 'can_view', 'note', '2')
+        note = _id(s, 'a', 'can_view', 'note', '2')
+        idx.remove_edge('...', 'user', 'u', 'can_view', 'note', '2')
+        idx.add_edge('...', 'user', 'w', 'can_view', 'note', '3')
+        note = _id(s, 'a', 'can_view', 'note', '3')
+        idx.add_edge('...', 'user', 'u', 'can_view', 'note', '4')
+        u = _id(s, 'a', '...', 'user', 'u')
+        _block(idx, [u], note, 1)
+        _block(idx, [u], note, -1)
+        s.commit()
+        assert store.widx.check('...', 'user', 'w', 'can_view', 'note', '3')
+        with pytest.raises(InvariantViolation, match=REFUSED):
+            idx.add_edge('...', 'user', 'u', 'can_view', 'doc', '1')
 
 
 def test_a_set_build_passes_and_is_guarded(engine):

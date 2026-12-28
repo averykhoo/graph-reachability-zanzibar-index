@@ -19,7 +19,14 @@ Provenance: READ = first-hand in the code, MEASURED = run by the building agent,
   node with a direct edge into it that is `implicit` (the processor pins it first), and a direct count above 1
   (it adds only what is not held). A stray edge onto an already explicit node, from a subject not yet held, is NOT
   found.
-- Not covered: a `ReachabilityIndex` built without a `WildcardIndex` knows no schema; `remove_node` (its own guard
+- `ReachabilityIndex` is public (`graphindex.__all__`). One without a facade takes the families the last
+  `WildcardIndex` built on the same `Session` left in `Session.info` for its store id (`core.py::DERIVED_FAMILIES`).
+  It has no window, so it is refused. A store made again under an id takes the new facade's families.
+- **Known limit: on a session where no `WildcardIndex` was ever built for the store, such an index knows no schema,
+  the write commits and `check` answers True** (pinned:
+  `tests/test_tk388_derived_edges_in_sets.py::test_whose_families_an_index_without_a_facade_takes`). Rows catch it
+  at `full` by I5; on sets `full` finds only the two cases above.
+- Not covered: `remove_node` (its own guard
   is in `WildcardIndex`; rows do not flag a removal either).
 
 ## (2) Rows of dead ids are judged by the store they were of
@@ -31,9 +38,13 @@ store can be told). Silent when they are all other stores'. An id of another sto
 node is this store's damage, as before (`names the dead or foreign node id`). SQLite gives a dead id out again:
 then the row is keyed by a live node, and that node's store's audit refuses it.
 
+Known, no code (from the independent check of TK-388): in a database that holds both forms, a dead
+`reach_out` / `reach_in` row that names only a ROW store's node is reported by neither store (it is the row store's
+by the rule, and the row form's audit reads no sets). It goes away with the rows form (row S10 of the plan).
+
 ## Checked (MEASURED, 2026-12-28)
 
-- Sabotage: each of 16 guards broken alone in a copy of the tree turns a test of
+- Sabotage: each of 23 guards broken alone in a copy of the tree turns a test of
   `tests/test_tk388_derived_edges_in_sets.py` red (literal summaries in its docstring).
 - Statements of a small write on a set store at `residue` (add, remove, a direct `add_edge`): 39/36/67/58/53/32/32/11,
   the same before and after.

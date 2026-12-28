@@ -872,6 +872,10 @@ def _pieces(subjects: list[tuple[int, int]], objects: list[tuple[int, int]], bou
             yield subjects[i:i + size], objects[j:j + bound]
 
 
+#: Key of ``Session.info``: ``{store id: derived relations}`` of the facades built on it.
+DERIVED_FAMILIES = 'zanzibar.derived_families'
+
+
 class ReachabilityIndex:
     """
     Stateful interface to interact with the transitive closure DAG.
@@ -906,7 +910,8 @@ class ReachabilityIndex:
         self._writing_derived_flag = _ThreadFlag()
         #: ``(object type, relation)`` of the schema's derived relations, set by the
         #: ``WildcardIndex`` over this index; a set store refuses other writes into them (TK-388).
-        self.derived_families: frozenset[tuple[str, str]] = frozenset()
+        #: ``None``: no facade here, ``_derived_of_store`` asks the session.
+        self.derived_families: frozenset[tuple[str, str]] | None = None
         # TK112 (2026-10-03b): the fan-out cap is a SYNC-ADMISSION bound. The async apply
         # step and the non-bulk ``build_index`` replay rows that are already committed
         # truth, so they open this window and an over-cap edge is materialised with a
@@ -1240,12 +1245,19 @@ class ReachabilityIndex:
                 m.room(len(some) * len(others))
                 m.change_block(some, others, sign)
 
+    def _derived_of_store(self) -> frozenset[tuple[str, str]]:
+        """This index's derived relations, else those of the last ``WildcardIndex`` built on
+        this session for this store id, so that an index without one refuses too (TK-388)."""
+        if self.derived_families is not None:
+            return self.derived_families
+        return self.session.info.get(DERIVED_FAMILIES, {}).get(self.store_id, frozenset())
+
     def _refuse_stray_family(self, m: Overlay, object_type: str, relation: str) -> None:
         """Only the delta processor writes a direct edge into a derived relation. On a set
         store, which keeps no flag for an audit to check, this refusal is what holds that
         (TK-388); on rows it is I5 (``invariants.py``) and nothing is refused here."""
         if (m.sets and not self._writing_derived
-                and (object_type, relation) in self.derived_families):
+                and (object_type, relation) in self._derived_of_store()):
             raise InvariantViolation(
                 f'I5: store {self.store_id!r}: {relation!r} on {object_type} is a derived '
                 f'relation, and only the delta processor writes a direct edge into it (write '
@@ -1254,7 +1266,7 @@ class ReachabilityIndex:
     def _refuse_stray_edge(self, m: Overlay, object_id: int) -> None:
         """``_refuse_stray_family`` of the node an edge ends on; a wildcard node is no
         derived relation's node."""
-        if m.sets and self.derived_families and not self._writing_derived:
+        if m.sets and not self._writing_derived and self._derived_of_store():
             node = m.load_nodes((object_id,)).get(object_id)
             if node is not None and node.wildcard == '':
                 self._refuse_stray_family(m, node.type, node.predicate)

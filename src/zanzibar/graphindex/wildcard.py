@@ -30,7 +30,7 @@ from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
 from . import pairform, pairreads
-from .core import ReachabilityIndex, _ThreadFlag, persisted_id
+from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, persisted_id
 from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from .overlay import Overlay, opened
@@ -140,6 +140,7 @@ class WildcardIndex:
         self.idx = idx
         self.schema_info = schema_info
         idx.derived_families = frozenset(schema_info.derived_families)
+        idx.session.info.setdefault(DERIVED_FAMILIES, {})[idx.store_id] = idx.derived_families
         # Mirror-side belt (F1/F2, 2026-07-17): a doubly-bridged shape -- a LITERAL
         # wildcard-userset restriction (T:*#p) that is also an object-wildcard shape --
         # admits wildcard writes whose materialized bridges form a latent w_any->w_all
