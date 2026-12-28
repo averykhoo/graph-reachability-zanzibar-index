@@ -40,6 +40,43 @@ primary key with `store_id` as a filter: for a store whose last write is older t
 it walked all of them, 40 ms. The row comparison `(store_id, id) > (source, cursor) ORDER BY store_id, id LIMIT 1`
 is an index-only seek on `ix_zanzibar_tuple_log_store_id_id`: 0.02 to 0.07 ms in every case tried.
 
+SQLite does the opposite: for a row comparison it seeks the store alone and walks the store's whole log (33 us with
+one row, 14 ms with 200,000: verifier, RUN). `graphindex/core.py::rows_past` picks the form by database; on SQLite
+the plain one, about 55 us at every size up to 200,000 rows (RUN twice).
+
+## A write of this session's that is rolled back (RUN, verifier)
+
+The fallback tails uncommitted rows of a bare `TupleSource` on the same session. After a rollback they stayed in the set
+engine: a false ALLOW at the next fallback, and a retried write taken for a duplicate, a lost block included.
+`store/source.py::TupleSource._drop_undone_tail` looks the newest tailed row up once the transaction or savepoint has
+changed, and rebuilds if it is gone. A listener that reads during the store's own write is answered from the engine as is.
+
+**The reader's pass over that guard (2026-12-28, RUN, SQLite default and `BEGIN` listener, PostgreSQL).** No wrong
+answer with one noted row in: several foreign rows of which some committed; nested savepoints; a released savepoint
+whose outer transaction rolls back; an id reissued by the same or another writer (`created_at` differs); another
+writer's commit after a rollback; own and foreign rows mixed; two sources on one session; a session closed and
+reused; `sync=False` and `sync=True`; a store write failing after admission. `add` / `remove` look before their
+duplicate and revoke decisions (through `catch_up_evaluator`, under the source lock). A lookup from a listener in
+the middle of a store write raises `LookupNotFresh`; `check` and `expand` answer. Committed writes of others never
+cost a rebuild; each rollback of tailed rows costs one. A rebuild on SQLite, loaded machine: 11 ms at 1,000
+tuples, 218 ms at 10,000, 1.8 s at 100,000.
+
+One hole was left and is closed: a `TupleSource` opened in the middle of the other writer's transaction read the
+row in its first load, which nothing noted. `source.py::TupleSource._watch_newest` notes it after every full load.
+
+A new effect (READ): a bare `TupleSource.check` with no token, the first after its transaction ended with rows
+noted, now runs one query, so it autobegins a transaction on the session.
+
+**The fallback does not newly flush the caller's pending rows (RUN, 181dc74 against this tree).** `check`, tokened
+`check` and `expand`, sync and async, behind and not: each flushed a pending object before the change and does now.
+
+## Released 0.1.3 (RUN, a clone of tag v0.1.3 = 6560444)
+
+It has the fault through `expand` and through the fallback of a `sync=False` store: after the rollback a grant never
+committed reads as allowed and granting it again stores nothing; a ban added again returns a token and stores
+nothing; a removal made again raises `AdmissionRejected` and the grant stays. A fresh `Store` confirms each. The
+CHANGELOG says so.
+
 ## Cost (RUN, medians; a store of 600 tuples beside another of 600 log rows)
 
 Statements on a current index: direct `check` 2 to 3, derived `check` 3 to 4, filtered `lookup` 1 to 2.
@@ -73,9 +110,8 @@ expected the old answers and were changed, none of them a golden or oracle resul
 
 ## Not covered
 
-- A bare `TupleSource` on the SAME session as the store, with an uncommitted write: a fallback tails that row
-  into the set engine, and a rollback does not take it out (`store/source.py::TupleSource.catch_up_evaluator`
-  states this limit; `expand` already had it). Call `refresh()` after such a rollback.
+- A write from a session listener in the middle of the source's own write: SQLAlchemy refuses its flush, and the
+  mid-write flag is cleared early (REASONED).
 - Writes that skip the log (a standalone `SetEngine` on the store's id) are invisible to this question.
 - `result_keys` / `excluded_keys` translate ids of a result already obtained and do not ask.
 - Direct use of `WildcardIndex` / `open_graph_index`, without a `Store`, does not ask.

@@ -11,18 +11,34 @@ Red before the fix (2026-12-27, ``store/_store.py`` as of cbc00d0; SQLite and Po
     [old-check]``: ``assert True is False``. The 4 green are the two "own write" and "async"
     pins and the ``expand`` fallbacks, which caught the set engine up already.
 
-Planted faults (2026-12-27, SQLite, each alone, then restored; failed of 29):
-    question dropped from ``_fresh_enough``                                   24
-    cursor compared with the set engine's watermark in memory                 22
-    set engine not caught up under a token the index covers                    4 (``[old-check*]``)
-    set engine never caught up in the fallback                                18
-    question asked after the index read                                       23
-    (that one 24 on PostgreSQL: SQLite's read snapshot hides the applier from
-    ``lookup_reverse``)
-    another store's log rows counted                                           1
-    no cursor row read as current                                              1
-    an async store asks too                                                    1
-    a stalled index behind the log raises plain ``LookupNotFresh``             1
+Red on the first fix (186f4bb, before the rolled-back-write guard; SQLite, 2026-12-28): 13
+failed, 30 passed: ``assert False is True`` (a rolled-back ban still in the set engine),
+``AdmissionRejected: non-existent tuple cannot be removed``, ``RuntimeError: log ADD of an
+already-present tuple`` (the listener) and ``assert 2200 < 10`` (the question walking the log).
+
+Planted faults (2026-12-28, each alone, then restored; failed of 43, SQLite / PostgreSQL):
+    question dropped from ``_fresh_enough``                                   36 / 36
+    cursor compared with the set engine's watermark in memory                 34 / 34
+    set engine not caught up under a token the index covers                    4 / 4
+    set engine never caught up in the fallback                                29 / 29
+    question asked after the index read                                       35 / 36
+    (SQLite's read snapshot hides the applier from ``lookup_reverse``)
+    another store's log rows counted                                           6 / 6
+    no cursor row read as current                                              1 / 1
+    an async store asks too                                                    1 / 1
+    a stalled index behind the log raises plain ``LookupNotFresh``             1 / 1
+    the noted row never looked up again                                        4 / 10
+    a change of savepoint ignored                                              4 / 4
+    the noted row dropped when a savepoint ends                                1 / 1
+    only the row's id compared (SQLite reissues ids; PostgreSQL never)         6 / 0
+    any change of transaction rebuilds                                         1 / 1
+    a rebuild and an open not noted                                            2 / 2
+    an open not noted                                                          1 / 1
+    a rebuild not noted                                                        1 / 1
+    ``check`` does not look the row up                                         1 / 1
+    a read in the middle of an own write catches up                            1 / 1
+    the mid-write flag never cleared                                          33 / 33
+    SQLite asked with the row comparison (the test is SQLite's on both)        1 / 1
 """
 from __future__ import annotations
 
@@ -32,7 +48,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlmodel import Session
 
-from tests.dbengine import another_engine, shared_engine
+from tests.dbengine import _sqlite_file_engine, another_engine, shared_engine
 from zanzibar.store import IndexStalled, LookupNotFresh, Store, TupleSource
 from zanzibar.store.apply import advance_index, ensure_cursor
 from zanzibar.store.schema_io import open_graph_index, save_schema
@@ -291,11 +307,128 @@ def test_a_read_inside_an_open_write_transaction_and_under_paranoia(tmp_path):
         with pytest.raises(LookupNotFresh):
             reader.lookup(ALICE)
         reader.session.rollback()
-        reader.refresh()        # catch_up_evaluator's limit: another object's row was tailed
         assert reader.check(*CHANGE) is True
         with reader.session.begin_nested():
             assert reader.check(*CHANGE) is True
             assert INDEX_ONLY['lookup'](reader) is True
+
+
+# --------------------------------------------------------------------------- #
+# The fallback read a write of this session's that is then rolled back
+# --------------------------------------------------------------------------- #
+
+BLOCK = (ALICE, 'banned', 'doc:1')
+
+
+@pytest.mark.parametrize('scope', ['transaction', 'savepoint'])
+@pytest.mark.parametrize('op, t', [('add', (BOB, 'viewer', 'doc:1')), ('add', BLOCK),
+                                   ('remove', CHANGE)])
+def test_a_rolled_back_write_leaves_the_set_engine(tmp_path, scope, op, t):
+    """Without ``TupleSource._drop_undone_tail`` the row stays in memory: a never committed grant
+    is allowed at the next fallback, and the same write made again is a "duplicate" (or "not
+    stored") that changes nothing, so a retried block is lost for good."""
+    with world(tmp_path) as w:
+        reader, inner = w.reader, TupleSource(w.reader.session, S)
+        begun = reader.session if scope == 'transaction' else reader.session.begin_nested()
+        getattr(inner, op)(*t)
+        assert reader.check(*t) is (op == 'add')            # its own transaction's view
+        begun.rollback()
+        if scope == 'savepoint':
+            inner.add(BOB, 'viewer', 'doc:9')               # behind again, same transaction
+            assert reader.check(*t) is (op == 'remove')
+            reader.session.commit()
+        else:
+            BareSource(w.session()).write('add', (BOB, 'viewer', 'doc:9'))
+            w.new_snapshot()
+            # SQLite gives the rolled-back log id out again: this is the row's new content
+            assert reader.check(BOB, 'viewer', 'doc:9') is True
+            assert reader.check(*t) is (op == 'remove')
+        getattr(reader, f'{op}_tuple')(*t)                  # made again, and it counts
+        assert reader.check(*t) is (op == 'add')
+        assert Store(w.session(), S).check(*t) is (op == 'add')
+
+
+@pytest.mark.parametrize('op, t', [('add', BLOCK), ('remove', CHANGE)])
+def test_the_write_made_again_at_once_counts(tmp_path, op, t):
+    """No read between the rollback and the retry."""
+    with world(tmp_path) as w:
+        getattr(TupleSource(w.reader.session, S), op)(*t)
+        assert w.reader.check(*t) is (op == 'add')
+        w.reader.session.rollback()
+        getattr(w.reader, f'{op}_tuple')(*t)
+        assert w.reader.check(*t) is (op == 'add')
+        assert w.reader.check(ALICE, 'can', 'doc:1') is False
+
+
+@pytest.mark.parametrize('inner_end', ['commit', 'rollback'])
+def test_a_savepoint_ends_and_then_the_whole_transaction_is_rolled_back(tmp_path, inner_end):
+    """The rows stay watched after the savepoint is over, and after a rebuild that read them."""
+    with world(tmp_path) as w:
+        reader, inner = w.reader, TupleSource(w.reader.session, S)
+        inner.add(BOB, 'viewer', 'doc:1')
+        with_savepoint = reader.session.begin_nested()
+        inner.add(BOB, 'viewer', 'doc:3')
+        assert reader.check(BOB, 'viewer', 'doc:3') is True
+        getattr(with_savepoint, inner_end)()
+        assert reader.check(BOB, 'viewer', 'doc:3') is (inner_end == 'commit')
+        assert reader.check(BOB, 'viewer', 'doc:1') is True
+        reader.session.rollback()
+        assert ('user', 'bob', '...') not in reader.expand('viewer', 'doc:1').keys
+        assert ('user', 'bob', '...') not in reader.expand('viewer', 'doc:3').keys
+
+
+def test_a_session_listener_reads_during_the_stores_own_write(tmp_path):
+    """``check`` and ``expand`` answer with the write in them. A lookup asked while the row is
+    logged and not yet applied is refused; the listener gets ``LookupNotFresh``."""
+    with world(tmp_path) as w:
+        seen, lookups = [], []
+
+        def listen(*_):
+            seen.append((w.reader.check(BOB, 'viewer', 'doc:1'),
+                         len(w.reader.expand('viewer', 'doc:1').keys)))
+            try:
+                lookups.append(INDEX_ONLY['lookup'](w.reader))
+            except LookupNotFresh:
+                lookups.append(None)
+        event.listen(w.reader.session, 'after_flush_postexec', listen)
+        w.reader.add_tuple(BOB, 'viewer', 'doc:1')
+        event.remove(w.reader.session, 'after_flush_postexec', listen)
+        assert seen and set(seen) == {(True, 3)}       # alice, bob, doc:1#viewer itself
+        assert None in lookups and w.reader.source._mid_write is False
+        assert INDEX_ONLY['lookup'](w.reader) is True
+
+
+def test_a_source_opened_in_the_middle_of_a_write_that_is_rolled_back(tmp_path):
+    """Its first load read the uncommitted row. Left there, the same write made again through
+    it was a "duplicate" that stored nothing."""
+    with world(tmp_path) as w:
+        TupleSource(w.reader.session, S).add(*BLOCK)
+        late = TupleSource(w.reader.session, S)
+        assert late.check(ALICE, 'can', 'doc:1') is False
+        w.reader.session.rollback()
+        assert late.check(ALICE, 'can', 'doc:1') is True
+        late.add(*BLOCK)
+        late.session.commit()
+        assert TupleSource(w.session(), S).check(ALICE, 'can', 'doc:1') is False
+
+
+def test_committed_writes_of_others_never_cost_a_rebuild(tmp_path, monkeypatch):
+    with world(tmp_path) as w:
+        foreign, inner = BareSource(w.session()), TupleSource(w.reader.session, S)
+        rebuilt = []
+        monkeypatch.setattr(w.reader.source, 'refresh_evaluator', lambda: rebuilt.append(1))
+        for i in range(3):
+            foreign.write('add', (BOB, 'viewer', f'doc:f{i}'))
+            w.new_snapshot()
+            assert w.reader.check(BOB, 'viewer', f'doc:f{i}') is True
+            w.reader.add_tuple(BOB, 'viewer', f'doc:o{i}')
+            inner.add(BOB, 'viewer', f'doc:s{i}')
+            with w.reader.session.begin_nested():
+                assert w.reader.check(BOB, 'viewer', f'doc:s{i}') is True
+            w.reader.session.commit()
+            assert ('user', 'bob', '...') in w.reader.expand('viewer', f'doc:s{i}').keys
+            w.reader.session.rollback()
+        assert not rebuilt
 
 
 # --------------------------------------------------------------------------- #
@@ -376,6 +509,30 @@ def test_a_current_index_costs_one_statement_more(tmp_path, name):
         asked = [q for q in seen if _is_question(q)]
         assert len(asked) == 1 and _is_question(seen[0]), seen
         assert len(seen) == PINNED[name], seen
+
+
+def test_the_question_does_not_grow_with_the_stores_own_log(tmp_path):
+    """SQLite counts its steps: the row comparison alone walked every log row of the store."""
+    engine = _sqlite_file_engine(tmp_path / 'long.db')          # on the server leg too
+    with Session(engine) as session:
+        reader = Store(session, S, schema=SCHEMA)
+        conn = session.connection()
+        conn.exec_driver_sql(
+            "WITH RECURSIVE c(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM c WHERE g < 20000) "
+            "INSERT INTO zanzibar_tuple_log (store_id, op, subject_predicate, subject_type, "
+            "subject_name, relation, object_type, object_name, created_at) "
+            f"SELECT '{S}', 'ADD', '...', 'user', 'u', 'viewer', 'doc', 'd', 0 FROM c")
+        conn.exec_driver_sql('UPDATE zanzibar_index_cursor SET applied_log_id = '
+                             '(SELECT max(id) FROM zanzibar_tuple_log)')
+        steps = []
+        raw = conn.connection.driver_connection
+        raw.set_progress_handler(lambda: steps.append(1), 100)
+        try:
+            assert reader._at_log_head()
+        finally:
+            raw.set_progress_handler(None, 0)
+        assert len(steps) < 10
+    engine.dispose()
 
 
 def test_an_async_store_does_not_ask(tmp_path):

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, overload
 
-from sqlalchemy import bindparam, func, select as _sa_select, tuple_
+from sqlalchemy import bindparam, func, select as _sa_select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, select
 
@@ -37,7 +37,8 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import (MARK_KEY, Mark, abandon, abandon_quietly, commit_owned, ours,
                                  run_owned, settle)
 from zanzibar.bitmap_lookup import BitmapLookup, IdSource, require_id_source
-from zanzibar.graphindex.core import IDS_PER_STATEMENT, probe_store_write_lock
+from zanzibar.graphindex.core import (IDS_PER_STATEMENT, is_sqlite, probe_store_write_lock,
+                                      rows_past)
 from zanzibar.graphindex.id_map import open_id_map
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
@@ -74,17 +75,21 @@ _NODE: Any = Node.__table__            # type: ignore[attr-defined]
 _CURSOR: Any = IndexCursor.__table__   # type: ignore[attr-defined]
 _LOG: Any = TupleLog.__table__         # type: ignore[attr-defined]
 
-# TK-390: true when this index's cursor covers its source's log: the first log row after
-# (source, cursor) is not the source's. One seek of (store_id, id) on both databases; the row
-# comparison is what keeps PostgreSQL from walking other stores' newer rows. No cursor row
-# gives no row, which reads as behind.
-_AT_LOG_HEAD = _sa_select(_CURSOR.c.source_store_id.is_distinct_from(
-    _sa_select(_LOG.c.store_id)
-    .where(tuple_(_LOG.c.store_id, _LOG.c.id)
-           > tuple_(_CURSOR.c.source_store_id, _CURSOR.c.applied_log_id))
-    .order_by(_LOG.c.store_id, _LOG.c.id).limit(1)
-    .correlate(_CURSOR).scalar_subquery()
-)).where(_CURSOR.c.index_store_id == bindparam('index_store_id'))
+
+def _at_log_head_query(sqlite: bool) -> Any:
+    """TK-390: does this index's cursor cover its source's log? One seek of (store_id, id). No
+    cursor row gives no row, which reads as behind."""
+    first_past = (_sa_select(_LOG.c.store_id)
+                  .where(rows_past(sqlite, _LOG.c.store_id, _LOG.c.id,
+                                   _CURSOR.c.source_store_id, _CURSOR.c.applied_log_id))
+                  .order_by(_LOG.c.store_id, _LOG.c.id).limit(1)
+                  .correlate(_CURSOR).scalar_subquery())
+    return _sa_select(_CURSOR.c.source_store_id.is_distinct_from(first_past)).where(
+        _CURSOR.c.index_store_id == bindparam('index_store_id'))
+
+
+#: By ``is_sqlite``.
+_AT_LOG_HEAD = {sqlite: _at_log_head_query(sqlite) for sqlite in (False, True)}
 
 
 #: How often a userset's bitmap lookup is read again when writes keep changing the index.
@@ -1070,7 +1075,8 @@ class Store:
         """Does the database hold no log row the index lacks, as of this statement?"""
         # On the connection, so that nothing of the caller's is flushed.
         return bool(self.session.connection().execute(
-            _AT_LOG_HEAD, dict(index_store_id=self.store_id)).scalar())
+            _AT_LOG_HEAD[is_sqlite(self.session)],
+            dict(index_store_id=self.store_id)).scalar())
 
     def _fresh_enough(self, at_least: int | None) -> bool:
         # ``at_least is None`` -> True is the DESIGN, not a fail-open default (called

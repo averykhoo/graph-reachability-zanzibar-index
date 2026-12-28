@@ -50,7 +50,7 @@ from contextlib import contextmanager
 from typing import Any, overload
 from weakref import ref
 
-from sqlalchemy import event, update
+from sqlalchemy import event, select as _sa_select, update
 from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, select
 
@@ -460,6 +460,8 @@ def _require_clean_session(session: Session, surface: str) -> None:
             f'(commit or roll back your own changes first)')
 
 
+_LOG_COLUMNS: Any = tuple(TupleLog.__table__.c)     # type: ignore[attr-defined]  # ``id`` first
+
 #: ``(root, savepoint)`` transaction a lock was taken in.
 LockMemo = tuple[SessionTransaction | None, SessionTransaction | None]
 
@@ -592,8 +594,14 @@ class TupleSource:
         # TK158 / TK-341: whether a rollback has taken the most recent ``add`` / ``remove``
         # back out of the engine, for ``undo_last_admission``.
         self._last_write_undone = False
+        # TK-390: the newest log row read into the engine, and the transaction it was read in,
+        # until that row is known to be committed. See ``_drop_undone_tail``.
+        self._tail: tuple[LockMemo, tuple[Any, ...]] | None = None
+        # TK-390: ``add`` / ``remove`` has changed the engine and not yet moved the watermark.
+        self._mid_write = False
         # Weak: the engine must not keep its source alive.
         self.engine._owner = ref(self)
+        self._watch_newest()                    # the load read what this session has pending
 
     def _on_writes_undone(self, watermark: int) -> None:
         """The engine has taken this instance's rolled-back writes out of memory:
@@ -613,6 +621,43 @@ class TupleSource:
         self.evaluator_watermark = 0
         self._pending_row = None                # it was rolled back: never hand it to the index
         self._last_write_undone = False         # ``undo_last_admission`` must rebuild
+
+    def _drop_undone_tail(self) -> None:
+        """Rebuild the engine if a row it tailed was rolled back since.
+
+        Another ``TupleSource`` on this session may write, be tailed here, and be rolled back:
+        its row would stay in memory, answer checks, and make a retried write a "duplicate"
+        that stores nothing. Uncommitted rows are the newest of the store's log (their writer
+        holds its lock), so the newest row tailed stands for all. One lookup by primary key,
+        only after rows were tailed and the transaction or savepoint has changed since."""
+        if self._tail is None:
+            return
+        (root, savepoint), row = self._tail
+        now = self.session.get_transaction(), self.session.get_nested_transaction()
+        if now[0] is not None and now == (root, savepoint):
+            return
+        if self._stored_log_row(row[0]) != row:
+            self.refresh_evaluator()                    # sets ``_tail`` anew
+        elif now[0] is root:
+            self._tail = now, row                       # a savepoint ended or began: watch on
+        else:
+            self._tail = None                           # it outlived its transaction: committed
+
+    def _watch_newest(self) -> None:
+        """After a full load: note the row at the watermark, which the load may have read
+        uncommitted (see ``_drop_undone_tail``)."""
+        self._tail = None
+        row = self._stored_log_row(self.evaluator_watermark)
+        if row is not None:
+            self._tail = ((self.session.get_transaction(),
+                           self.session.get_nested_transaction()), row)
+
+    def _stored_log_row(self, log_id: int) -> tuple[Any, ...] | None:
+        # On the connection, so that nothing of the caller's is flushed. All of the row: SQLite
+        # gives the id of a rolled-back row out again.
+        found = self.session.connection().execute(
+            _sa_select(*_LOG_COLUMNS).where(_LOG_COLUMNS[0] == log_id)).first()
+        return None if found is None else tuple(found)
 
     @property
     def engine(self) -> SetEngine:
@@ -766,14 +811,18 @@ class TupleSource:
         # sanctioned writer -- the ``_append`` two lines down is the log row that
         # earns the bypass, in this same transaction.
         self._last_write_undone = False
-        if not self.engine._add_tuple_direct(s_pred, s_type, s_name,
-                                             relation, o_type, o_name,
-                                             mark=self.evaluator_watermark):
-            # duplicate: idempotent no-op, no log row; the current watermark
-            # trivially satisfies the token contract
-            return log_watermark(self.session, self.store_id)
-        token = self._append('ADD', s_pred, s_type, s_name, relation, o_type, o_name)
-        self._advance_watermark(token)
+        self._mid_write = True
+        try:
+            if not self.engine._add_tuple_direct(s_pred, s_type, s_name,
+                                                 relation, o_type, o_name,
+                                                 mark=self.evaluator_watermark):
+                # duplicate: idempotent no-op, no log row; the current watermark
+                # trivially satisfies the token contract
+                return log_watermark(self.session, self.store_id)
+            token = self._append('ADD', s_pred, s_type, s_name, relation, o_type, o_name)
+            self._advance_watermark(token)
+        finally:
+            self._mid_write = False
         return token
 
     @overload
@@ -796,11 +845,15 @@ class TupleSource:
         s_pred = subject_predicate
         # ``_remove_tuple_direct``: see the note in ``add`` (ZT-P1-8a).
         self._last_write_undone = False
-        self.engine._remove_tuple_direct(s_pred, s_type, s_name,
-                                         relation, o_type, o_name,
-                                         mark=self.evaluator_watermark)
-        token = self._append('REMOVE', s_pred, s_type, s_name, relation, o_type, o_name)
-        self._advance_watermark(token)
+        self._mid_write = True
+        try:
+            self.engine._remove_tuple_direct(s_pred, s_type, s_name,
+                                             relation, o_type, o_name,
+                                             mark=self.evaluator_watermark)
+            token = self._append('REMOVE', s_pred, s_type, s_name, relation, o_type, o_name)
+            self._advance_watermark(token)
+        finally:
+            self._mid_write = False
         return token
 
     def _advance_watermark(self, token: int) -> None:
@@ -876,6 +929,8 @@ class TupleSource:
         q = tuple_args('check', args, kwargs)
         validate_token(at_least)
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
+        if not self._mid_write:
+            self._drop_undone_tail()
         if at_least is not None and self.evaluator_watermark < at_least:
             self.catch_up_evaluator()
             if self.evaluator_watermark < at_least:
@@ -897,6 +952,8 @@ class TupleSource:
         qs = check_many_args('check_many', requests)
         validate_token(at_least)
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
+        if not self._mid_write:
+            self._drop_undone_tail()
         if at_least is not None and self.evaluator_watermark < at_least:
             self.catch_up_evaluator()
             if self.evaluator_watermark < at_least:
@@ -921,9 +978,9 @@ class TupleSource:
         so log ids commit in id order per store and ``id > watermark`` tailing never
         skips a row. A rollback of this instance's OWN uncommitted writes takes them out of
         the set engine and restores the watermark, so nothing is owed after it.
-        LIMIT: rows another ``TupleSource`` wrote on this same session and has not
-        committed are tailed like any other; if they are then rolled back, call
-        ``refresh_evaluator()``.
+        Rows another ``TupleSource`` wrote on this same session and has not committed are
+        tailed like any other; if they are then rolled back, the next call of this method (every
+        write and every ``Store`` read of the set engine makes one) or of ``check`` rebuilds.
 
         ``apply_logged``'s ``RuntimeError`` propagates: a presence mismatch during
         trusted replay means the watermark is corrupt, and the loud failure is the
@@ -931,11 +988,19 @@ class TupleSource:
         require_int('catch_up_evaluator', 'batch', batch, minimum=1, optional=True)  # TK179
         # Provenance (moved out of the docstring, TK123 item 14): blind-audit X2.
         total = 0
+        # A session listener reading in the middle of this instance's own write: ``add`` has just
+        # caught up, under the lock, and the one row past the watermark is in memory already.
+        if self._mid_write:
+            return total
+        self._drop_undone_tail()
         while True:
             rows = log_rows(self.session, self.store_id,
                             self.evaluator_watermark, limit=batch)
             if not rows:
                 return total
+            # Before the first row is applied, so that an interrupt leaves it noted.
+            self._tail = ((self.session.get_transaction(), self.session.get_nested_transaction()),
+                          tuple(getattr(rows[-1], c.key) for c in _LOG_COLUMNS))
             for row in rows:
                 assert row.id is not None
                 try:
@@ -994,6 +1059,7 @@ class TupleSource:
         # path, so any failed write could enter it.
         try:
             self.evaluator_watermark = self._consistent_rebuild(self.engine.rebuild)
+            self._watch_newest()
         except Exception:
             raise
         except BaseException:               # rebuilt, but the watermark is the old one (TK-347)

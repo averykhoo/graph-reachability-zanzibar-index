@@ -16,7 +16,18 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   Each read now asks the database whether the log has rows the index lacks. If it has, `check`
   and `check_many` answer from the set engine, and `lookup`, `lookup_reverse` and the bitmap
   lookups raise `LookupNotFresh` until `catch_up()` (or the next write) applies them. This costs
-  one more statement per read.
+  one more statement per read. A session listener that calls a lookup in the middle of the
+  store's own write now gets `LookupNotFresh` too.
+- **0.1.3 can lose a ban or a revocation** (earlier versions were not tried). A `TupleSource` wrote on a store's own session, the
+  store then answered from its set engine (`expand`, or the fallback of a `sync=False` store),
+  and the transaction or savepoint was rolled back. The write stayed in the store's memory: a
+  grant that was never committed read as allowed, and the same write made again was taken for a
+  duplicate. `add_tuple` of a ban then returned a token and stored nothing, so the ban was lost;
+  `remove_tuple` of a revoke was refused as "not stored" while the grant stayed. The set engine now notices that a row it read is gone and rebuilds, which
+  takes as long as opening the store: once for each such rollback. A `TupleSource` opened
+  between such a write and its rollback is covered too. If you may have hit this on an older
+  version, compare the stored tuples with your own records of what was revoked and blocked, and
+  write again what is missing.
 
 ### Changed
 
