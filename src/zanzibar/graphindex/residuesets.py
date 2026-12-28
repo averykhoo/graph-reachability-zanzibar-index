@@ -11,7 +11,9 @@ writes a residue row of such a store writes them in the same transaction, under 
 # TK-382 (part 2 of TK-379): docs/tk382-ref-sets-2026-12-27.md.
 from __future__ import annotations
 
+import functools
 import itertools
+import operator
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from typing import Any
 
@@ -33,6 +35,8 @@ _STAR_KEY = ('store_id', 'star_type', 'star_predicate', 'type', 'predicate', 'ch
 #: What a residue records: ``(stars, neg, upos)``, ``stars`` as ``(type, predicate)`` shapes.
 Residual = tuple[Collection[tuple[str, str]], Collection[int], Collection[int]]
 NOTHING: Residual = ((), (), ())
+#: Rows of a set table that a write changed: key -> (bits to change, the bodies held before).
+Written = dict[tuple, tuple[int, tuple[bytes, ...]]]
 
 
 def masks(ids: Iterable[int]) -> Iterator[tuple[int, int]]:
@@ -103,10 +107,13 @@ class Collected:
 
 
 def apply(session: Session, store_id: str,
-          changes: Iterable[tuple[int, str, str, Residual, Residual]]) -> None:
+          changes: Iterable[tuple[int, str, str, Residual, Residual]]
+          ) -> tuple[Written, Written]:
     """Change the sets for residues that changed: ``(object id, type, predicate, what the
     database held, what it is to hold)``. Only the rows of a subject or a shape that a residue
-    gained or lost are read and written. Under the store lock."""
+    gained or lost are read and written. Under the store lock. Returns, for each row of the two
+    tables that it wrote, the bits it was to change and what the row held before, so that
+    ``residuecheck.py`` can check those bits and that no other bit moved."""
     # key of a row -> [neg bits to set, neg to clear, upos to set, upos to clear]
     subjects: dict[tuple, list[int]] = {}
     stars: dict[tuple, list[int]] = {}
@@ -122,16 +129,21 @@ def apply(session: Session, store_id: str,
         for shape in was_stars ^ now_stars:
             row = stars.setdefault((store_id, *shape, type_, predicate, chunk), [0, 0])
             row[shape not in now_stars] |= bit
-    _change(session, BY_SUBJECT, _SUBJECT_KEY, ('neg', 'upos'), subjects)
-    _change(session, STAR, _STAR_KEY, ('body',), stars)
+    held = (_change(session, BY_SUBJECT, _SUBJECT_KEY, ('neg', 'upos'), subjects),
+            _change(session, STAR, _STAR_KEY, ('body',), stars))
+    return tuple({k: (functools.reduce(operator.or_, v), was.get(k, ())) for k, v in rows.items()}
+                 for rows, was in zip((subjects, stars), held, strict=True))    # type: ignore[return-value]
 
 
 def _change(session: Session, table: Any, names: Sequence[str], bodies: Sequence[str],
-            changes: dict[tuple, list[int]]) -> None:
+            changes: dict[tuple, list[int]]) -> dict[tuple, tuple[bytes, ...]]:
+    """Returns the bodies that the rows held before; a row that was not there is left out."""
+    before: dict[tuple, tuple[bytes, ...]] = {}
     key = tuple(table.c[n] for n in names)
     for batch in itertools.batched(sorted(changes), pairsets.ROWS_PER_BATCH, strict=False):
         old = {tuple(row[:len(names)]): row[len(names):] for row in core.rows_by_key(
             session, (*key, *(table.c[n] for n in bodies)), key, batch)}
+        before.update((k, tuple(bytes(b) for b in bodies_)) for k, bodies_ in old.items())
         kept, gone = [], []
         for k in batch:
             was = ([decode(b) for b in old[k]] if k in old
@@ -144,6 +156,7 @@ def _change(session: Session, table: Any, names: Sequence[str], bodies: Sequence
                 gone.append(k)
         core.upsert_rows(session, table, (*names, *bodies), names, kept)
         core.delete_by_key(session, table, names, gone)
+    return before
 
 
 # --------------------------------------------------------------------------- #

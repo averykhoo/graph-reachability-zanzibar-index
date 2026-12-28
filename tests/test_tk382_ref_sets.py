@@ -30,7 +30,7 @@ from tests.dbengine import (another_engine, rdbms_dsn, rdbms_required,
                             requires_rdbms, shared_engine)
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import pairaudit, pairreads, pairsets, residuesets
-from zanzibar.graphindex.invariants import InvariantViolation
+from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
 from zanzibar.graphindex.models import (Node, Residue, ResidueBySubject, ResidueRef,
                                         ResidueStar)
 from zanzibar.graphindex.pairform import start_in_set_form
@@ -331,27 +331,49 @@ FAULTS = {
 }
 
 
-@pytest.mark.parametrize('tier', ['residue', 'full'])
-@pytest.mark.parametrize('fault', sorted(FAULTS))
-def test_the_checks_refuse_a_planted_fault(engine, monkeypatch, fault, tier):
-    """Each way the set tables can differ from the residue rows, at both paranoia tiers that
-    check them: the commit of the transaction that holds the fault is refused.
+#: The faults the ``residue`` tier still sees (TK-389): it looks only where the committing write
+#: went, so the write here goes to the damaged object. The others are bits, rows or residues no
+#: write has to do with: the whole check (``full``, or by hand) is what sees them.
+_BAN_ON_DOC1 = ('user:u2', 'banned', 'doc:1')
+TOUCHING = {
+    'a damaged body': _BAN_ON_DOC1,
+    'a star not written': _BAN_ON_DOC1,
+    'an exclusion not written': _BAN_ON_DOC1,
+    'an exclusion written as a member': _BAN_ON_DOC1,
+    'rows of residue_ref': _BAN_ON_DOC1,
+    'the last star of a shape not written': _BAN_ON_DOC1,
+    'a userset member not written': ('group:c#member', 'viewer', 'doc:2'),
+}
 
-    SABOTAGE, 2026-12-27: ``check_invariants_cheap_residue`` without its call of
-    ``check_residue_sets`` -- every ``[..-residue]`` case ``DID NOT RAISE InvariantViolation``;
-    ``pairaudit.audited_pairs`` without it -- every ``[..-full]`` case the same."""
+
+@pytest.mark.parametrize('fault, tier', [
+    *((f, 'residue') for f in sorted(TOUCHING)),
+    *((f, tier) for f in sorted(FAULTS) for tier in ('full', 'by hand'))])
+def test_the_checks_refuse_a_planted_fault(engine, monkeypatch, fault, tier):
+    """Each way the set tables can differ from the residue rows, at the commit of the ``full``
+    tier and by the whole check called by hand; and at the ``residue`` tier those a write to the
+    damaged object comes across.
+
+    SABOTAGE, 2026-12-27: ``residuecheck.check_residue_touched`` without
+    ``_check_touched_sets`` -- every ``[..-residue]`` case
+    ``DID NOT RAISE InvariantViolation``; ``check_residue_hygiene`` without its call of
+    ``check_residue_sets`` -- every ``[..-by hand]`` case the same; ``pairaudit.audited_pairs`` without it -- every
+    ``[..-full]`` case ``DID NOT RAISE InvariantViolation``."""
     t370._small(monkeypatch, bound=3)
     plant, says = FAULTS[fault]
     with Session(engine) as s:
         _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
         w = _world(s)
-        store = _quiet(Store, s, 'sets', paranoia=tier)
+        store = _quiet(Store, s, 'sets', paranoia='off' if tier == 'by hand' else tier)
         store.add_tuple('user:u2', 'reader', 'note:7')                     # the control
         s.connection()
         plant(s, w)
-        # a write that recomputes no residue commits the transaction that holds the fault
         with pytest.raises(InvariantViolation, match=says):
-            store.add_tuple('user:u0', 'reader', 'note:7')
+            if tier == 'by hand':
+                check_residue_hygiene(s, 'sets')
+            else:       # the write commits the transaction that holds the fault
+                store.add_tuple(*(TOUCHING[fault] if tier == 'residue'
+                                  else ('user:u0', 'reader', 'note:7')))
 
 
 def test_a_dead_subject_left_in_a_set_is_an_orphan(engine):
@@ -394,7 +416,7 @@ def _without(side: int, *, clearing: bool):
             kept = list(new)
             kept[side] = (now | was) if clearing else (now & was)
             out.append((o, t, p, old, tuple(kept)))
-        real(session, store_id, out)
+        return real(session, store_id, out)
     return lost
 
 

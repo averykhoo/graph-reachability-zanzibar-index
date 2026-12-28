@@ -28,7 +28,7 @@ from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
-from zanzibar.graphindex import Edge, Node, WildcardIndex, pairform
+from zanzibar.graphindex import Edge, Node, WildcardIndex, invariants, pairform
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
@@ -171,8 +171,28 @@ def build_index(session: Session, source_store_id: str, *,
     return _build_index(session, source_store_id, index_store_id=index_store_id, bulk=bulk)
 
 
+def _whole_check_due(session: Session, index_store_id: str, paranoia: str | None) -> bool:
+    """Arrange ONE whole residue check of a build before its commit (TK-389). A paranoia guard
+    on the session makes its own at that commit; True: there is none and the level asks."""
+    level = invariants.resolve_paranoia_level(paranoia, default=invariants.PARANOIA_OFF)
+    if index_store_id in session.info.get('paranoia_guards', {}):
+        invariants.note_bulk_load(session, index_store_id)
+        return False
+    return level != invariants.PARANOIA_OFF
+
+
+def _check_built(session: Session, index_store_id: str, ruleset: RuleSet) -> None:
+    session.flush()
+    info = ruleset.schema_info
+    invariants.check_residue_hygiene(session, index_store_id, info)
+    if info is not None:                # as a guard told of a bulk load does
+        invariants.check_i14_delta(session, index_store_id, info, set(),
+                                   {t for t, _p in info.crossable_shapes})
+
+
 def _build_index(session: Session, source_store_id: str, *,
-                 index_store_id: str | None = None, bulk: bool = True) -> BuildReport:
+                 index_store_id: str | None = None, bulk: bool = True,
+                 paranoia: str | None = None) -> BuildReport:
     """``build_index`` for a caller already under ``run_owned`` (``Store.adopt``)."""
     _check_build_args('build_index', session, source_store_id, index_store_id, bulk)
     index_store_id = index_store_id or source_store_id
@@ -213,9 +233,12 @@ def _build_index(session: Session, source_store_id: str, *,
         # Before the index's own row: LOCK ORDER in ``lock_source``.
         cursor = ensure_cursor(session, index_store_id, source_store_id)
         widx, ruleset = open_graph_index(session, index_store_id, ruleset=boot_ruleset)
+        due = _whole_check_due(session, index_store_id, paranoia)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
                                    ruleset, bulk=bulk, replaces=False)
         _require_quiescent(session, source_store_id, watermark, 'build_index')
+        if due:
+            _check_built(session, index_store_id, ruleset)
 
         cursor.applied_log_id = watermark
         session.add(cursor)
@@ -314,9 +337,12 @@ def rebuild_index(session: Session, source_store_id: str, *,
             session.execute(delete(model).where(col(model.store_id) == index_store_id))
         session.flush()
 
+        due = _whole_check_due(session, index_store_id, None)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
                                    ruleset, bulk=bulk, replaces=True)
         _require_quiescent(session, source_store_id, watermark, 'rebuild_index')
+        if due:
+            _check_built(session, index_store_id, ruleset)
 
         cursor.applied_log_id = watermark
         cursor.stalled_after = None

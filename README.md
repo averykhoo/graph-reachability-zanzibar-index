@@ -652,15 +652,16 @@ read; symbolic (`'*'`) queries read the residue intensionally; ghosts ride the s
   benchmarks or when a test corrupts state deliberately) and **OFF by default in
   `Store`**, which is the deployment-facing class.
 
-  **If you are deploying this, turn it on: `ZANZIBAR_PARANOIA=residue`.** That tier is
-  the runtime detector for the one authorization-escalation class this project has
-  actually shipped and caught (`ZT-P0-1`: a residue entry vouching for a recycled node
-  rowid — I6 catches it, and nothing else does). It costs **+4.3% / +5.7%** of the write
-  path in the measured A/B (162 / 478 writes) versus **+124% / +303%** for the full
-  checker, and its scan grows with the number of objects carrying derived state. The
-  default is OFF because a silent 5%-and-rising write regression should not be imposed
-  on everyone without consent — not because the checking is optional for
-  security-sensitive use. See `Store.DEFAULT_PARANOIA` for the numbers.
+  **If you are deploying this, turn it on: `ZANZIBAR_PARANOIA=residue`.** At each commit that
+  tier checks what the transaction wrote and deleted of the extra state behind `and` /
+  `but not`, to refuse a write that would leave such a record naming a deleted index row
+  (`ZT-P0-1`: a residue entry vouching for a recycled node rowid, an authorization
+  escalation this project has shipped). It does not find damage already stored in
+  rows a write does not touch, damage made past the library, or every faulty write. `full`
+  reads everything, but it checks that the index is consistent, not that its answers are
+  right. The cost of `residue` goes with the size of the exclusion sets the write touches, not
+  with the size of the store. The default is OFF so that no write cost is imposed without
+  consent, not because the checking is optional for security-sensitive use.
 
 Scope hooks (loud compile errors, `UnsupportedByGraphIndex`): object wildcards on
 derived relations, and wildcard userset restrictions over derived relations (both need

@@ -79,7 +79,8 @@ print(store.check("user:u2", "viewer", "doc:handbook"))  # -> False
 `report.constructor` names the build that ran: `"bulk"` (the default: the whole index is
 worked out first, then written) or `"incremental"` (with `bulk=False`, the tuples replayed one at a
 time). The two produce the same index. `Store.adopt` also takes `sync`, `paranoia` and
-`ops`, and passes them to the `Store` it opens.
+`ops`, and passes them to the `Store` it opens; `paranoia` also
+decides whether the build is checked before it commits.
 
 From now on, write through the `Store`. The loaded tuples have no tuple-log rows, so the
 store's freshness tokens start after them:
