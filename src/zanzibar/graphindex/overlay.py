@@ -46,7 +46,7 @@ from . import core, pairform, pairstore, pairwrites, residuesets
 from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
                          note_residue_writes, watches_residues)
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
-from .outbox import outbox_chunk, outbox_watermark
+from .outbox import _outbox_chunk, outbox_watermark
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
 #: Four times as many may be held that were only read.
@@ -1140,7 +1140,7 @@ class Overlay:
         while after < head:
             self.breathe()
             with self.ours():
-                rows = outbox_chunk(self.session, self.store_id, after, head, size)
+                rows = _outbox_chunk(self.session, self.store_id, after, head, size)
             if not rows:
                 return
             after = rows[-1].id

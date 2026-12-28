@@ -418,8 +418,8 @@ src/zanzibar/graphindex/models.py::Edge	py:class-shell	417c90c078503fac
 src/zanzibar/graphindex/models.py::Node	py:class-shell	655229154d006328
 src/zanzibar/graphindex/models.py::Residue	py:class-shell	9a14108ea48fb557
 src/zanzibar/graphindex/models.py::ResidueRef	py:class-shell	4f464d63e8ffb603
+src/zanzibar/graphindex/outbox.py::_outbox_chunk	py:function	179d3f78dcd0ce4c
 src/zanzibar/graphindex/outbox.py::drain_deltas	py:function	698465c012a62486
-src/zanzibar/graphindex/outbox.py::outbox_chunk	py:function	0844eb2e0084aacc
 src/zanzibar/graphindex/outbox.py::outbox_rows	py:function	c211c3adc4b1aba3
 src/zanzibar/graphindex/outbox.py::outbox_watermark	py:function	b1cf76ad7df43ff6
 src/zanzibar/graphindex/overlay.py::Overlay	py:class-shell	b73b452d8f98f7f1

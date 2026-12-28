@@ -51,7 +51,7 @@ def _raw_outbox_rows(session: Session, store_id: str, after_id: int) -> list[Del
     ).all())
 
 
-def outbox_chunk(session: Session, store_id: str, after_id: int, upto_id: int,
+def _outbox_chunk(session: Session, store_id: str, after_id: int, upto_id: int,
                  limit: int) -> list[Any]:
     """The first ``limit`` outbox rows with ``after_id`` < id <= ``upto_id``, in cursor order,
     as plain rows and not ORM objects (TK-383). ``SnapshotRequired`` as ``outbox_rows``."""

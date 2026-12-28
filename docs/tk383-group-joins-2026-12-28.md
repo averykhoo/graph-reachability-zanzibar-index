@@ -19,7 +19,7 @@ add, and `test_tk349_set_evaluation.py::_dispatched` now records the rounds' key
 
 
 **2026-12-28, B1 BUILT** (branch `wt/joins`). `overlay.py::Overlay.hear` gives the flips in chunks of at most
-`OUTBOX_ROWS_AT_A_TIME` (5,000, and the pair bound), the sent ones through `outbox.py::outbox_chunk` as plain rows
+`OUTBOX_ROWS_AT_A_TIME` (5,000, and the pair bound), the sent ones through `outbox.py::_outbox_chunk` as plain rows
 with `heard < id <= head`; `processor.py::DeltaProcessor._keys_heard` merges the maps, one object per distinct union.
 RUN: space write at 0.03, peak above the open store **325 MB before, 106 MB after** (kill line 150), CPU 14.1 / 13.4 s,
 state and outbox digest equal (`evidence/tk383-group-joins-build-2026-12-28/`). `tests/test_tk383_outbox_chunks.py`;
