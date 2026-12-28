@@ -366,8 +366,10 @@ Module map and pointers: `docs/architecture/overview.md`.
 - **Supported backends: SQLite (dev/test) and PostgreSQL (the server). MySQL is NOT
   supported** — don't reason about it, and don't leave InnoDB facts in comments (one was half
   the justification for a live fail-open, `docs/spec-deviations.md` 2026-07-27). **`READ
-  COMMITTED` is the only accepted isolation level** — `TupleSource`/`Store` raise
-  `UnsafeIsolationLevel` at construction for anything else, SERIALIZABLE included. The
+  COMMITTED` is the only isolation level a caller's session may have** —
+  `TupleSource`/`Store` raise `UnsafeIsolationLevel` at construction for anything else,
+  SERIALIZABLE included. Only the library's own read-only side sessions use REPEATABLE READ:
+  `src/zanzibar/store/source.py::snapshot_read`, `invariants.py::_read_one_state`. The
   dialect-specific surface is deliberately tiny and must stay that way:
   `src/zanzibar/graphindex/core.py::is_sqlite` + `take_row_write_lock`, and
   `src/zanzibar/store/source.py::assert_read_isolation`. New dialect branching goes
