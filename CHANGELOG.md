@@ -52,6 +52,19 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   opened by hand) is no longer reported by any write. The cycle check ignores it, and
   `remove_tuple` removes it.
 
+### Fixed
+
+- A session that still held index rows read earlier in the same transaction could be given their
+  old values after another writer had committed. With `paranoia='full'` or `'fixpoint'` the next
+  write was then refused with a false `InvariantViolation` (I13 or I6), which two concurrent
+  `Store` writers on one PostgreSQL store could hit without doing anything special. Code that
+  read index rows (`Node`, `Residue`) on the store's session itself could also get an old `check`
+  answer. Nothing wrong was stored by these. Present in 0.1.3, where it is worse for code that
+  holds `Node` rows on a writing session: a write could then store a wrong edge count on a node,
+  after which removing a tuple can be refused with `IntegrityError`, so the grant stays. 0.1.3
+  users should not query or keep `zanzibar.graphindex.models` rows on a session that writes, or
+  should call `session.rollback()` before each write.
+
 ## [0.1.4] - 2026-12-23
 
 **Security: fixes three bugs that could answer ALLOW to a user who is blocked.** Read "Upgrading"
