@@ -1300,7 +1300,7 @@ class ReachabilityIndex:
         if (m.sets and not self._writing_derived
                 and (object_type, relation) in self._derived_of_store()):
             raise InvariantViolation(
-                f'I5: store {self.store_id!r}: {relation!r} on {object_type} is a derived '
+                f'store {self.store_id!r}: {relation!r} on {object_type} is a derived '
                 f'relation, and only the delta processor writes a direct edge into it (write '
                 f'the tuple through RuleSet.apply and run the cascade)')
 
