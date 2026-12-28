@@ -33,13 +33,18 @@ def outbox_watermark(session: Session, store_id: str) -> int:
     return rows or 0
 
 
-def write_snapshot_marker(session: Session, store_id: str) -> None:
+def write_snapshot_marker(session: Session, store_id: str, *, past: int = 0) -> None:
     """Append the one row that stands for a whole build of ``store_id``'s closure. A Core
-    insert, like every other outbox row: never pending in the session."""
-    session.execute(insert(DeltaOutbox), [dict(
-        store_id=store_id, subject_node_id=0, object_node_id=0, action=OUTBOX_SNAPSHOT,
-        subject_type='', subject_name='', subject_predicate='',
-        object_type='', object_name='', object_predicate='')])
+    insert, like every other outbox row: never pending in the session. ``past``: this row and
+    every later one get ids above it."""
+    row = dict(store_id=store_id, subject_node_id=0, object_node_id=0, action=OUTBOX_SNAPSHOT,
+               subject_type='', subject_name='', subject_predicate='',
+               object_type='', object_name='', object_predicate='')
+    if past:
+        from .core import next_id_past      # core imports this module's importers
+        if (at := next_id_past(session, str(DeltaOutbox.__tablename__), past)) is not None:
+            row['id'] = at
+    session.execute(insert(DeltaOutbox), [row])
 
 
 def _raw_outbox_rows(session: Session, store_id: str, after_id: int) -> list[DeltaOutbox]:

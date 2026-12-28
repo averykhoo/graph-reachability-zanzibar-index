@@ -204,6 +204,8 @@ MAY_NAME = {
         '_refuse_unbuilt_index reads it: an index 0.1.x made (TK-372 S6)',
     ('src/zanzibar/store/schema_io.py', 'zanzibar_node'):
         '_refuse_unbuilt_index reads it, and TablesOutdated, which 0.1.x raised for it',
+    ('src/zanzibar/store/schema_io.py', 'zanzibar_delta_outbox'):
+        '_old_outbox_head reads its highest id (TK-372 S8)',
 }
 
 
