@@ -391,7 +391,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._check_path_counts	py:functio
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_region_counts	py:function	53ccd951cd108a1f
 src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	2c35aed131f99287
 src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	103b7d016c523421
-src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family	py:function	dd96a8b8a4e86600
+src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family	py:function	0a4d0396468e29e3
 src/zanzibar/graphindex/core.py::ReachabilityIndex._region	py:function	e9b1be211b677b27
 src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:function	3b09ad7533980d81
 src/zanzibar/graphindex/core.py::ReachabilityIndex._require_live_nodes	py:function	4495819c438991f8

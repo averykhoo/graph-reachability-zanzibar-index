@@ -320,7 +320,9 @@ _MOVED = (
     'cascade_world', 'test_bulk_build', 'test_outbox', 'test_outbox_snapshot', 'test_processor',
     'test_reg17_closure_fanout_cap', 'test_reg_tk69_entity_crossing',
     'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
-    'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk366_pair_path',
+    'test_tk28_streaming_build',
+    'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk349_edge_batch_guards',
+    'test_tk366_pair_path',
     'test_tk368_pair_facts', 'test_tk369_pair_reads', 'test_tk372_count_referee',
     'test_tk382_ref_sets', 'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
@@ -347,6 +349,8 @@ _ALLOWED = {
     ('test_tk158_cheap_refusal', 'test_region_counts_are_scoped_to_the_store'): (3, _PLANTS),
     ('test_tk158_cheap_refusal', 'test_count_load_mismatch_guard_fires_on_a_zero_count_row'):
         (1, _PLANTS),
+    ('test_tk28_streaming_build', 'test_two_builders_beside_a_writer'):
+        (2, 'asks that no edge row ends at a node of another store'),
     ('test_tk339_paranoia_worklist', '_ghost'): (1, _PLANTS),
     ('test_tk339_paranoia_worklist', 'test_ungated_schema_removed_row_is_verified'):
         (2, 'loads one row to delete it through the ORM'),
@@ -356,6 +360,8 @@ _ALLOWED = {
     ('test_tk339_paranoia_worklist', 'test_bulk_build_under_a_full_guard_is_verified'):
         (3, _WRITES_ROWS),
     ('test_tk342_autoflush_off', 'test_the_checkers_see_a_row_staged_by_hand'): (1, _PLANTS),
+    ('test_tk349_edge_batch_guards', 'test_a_closure_row_without_a_path_is_not_built_on'):
+        (2, _PLANTS),
     ('test_tk366_pair_path', '_naming'): (1, _CENSUS),
     ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (2, _CENSUS),
     ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
