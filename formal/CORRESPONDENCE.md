@@ -1322,6 +1322,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   untokened read is served by which backend) have NO Lean model. They are pinned
   Python-to-Python by `tests/test_tk111_stall_aware_freshness.py`, whose mutation sweep
   is in `docs/tk111-stall-aware-freshness-2026-10-02.md` sec 5.
+  **TK-390:** on a `sync=True` store `Store._fresh_enough` also asks the database whether the
+  log has rows past the cursor, before the index is read (`Store._at_log_head`). Also
+  unmodelled; pinned by `tests/test_tk390_sync_read_behind_the_log.py`.
   **TK165 (2026-10-26):** `Store.catch_up` now ALSO clears the marker itself on a
   zero-row batch when the stall sits at `applied_log_id` and a head probe under the
   same lock finds no `TupleLog` id past it (a lag-0 stall; a poison row past the cursor
@@ -2065,7 +2068,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   instance-local set engines synced by tailing the log — locks
   (`src/zanzibar/store/source.py::TupleSource._lock_source`), per-`Session` state, and
   catch-up cadence (`::TupleSource.catch_up_evaluator` /
-  `src/zanzibar/setengine/engine.py::SetEngine.apply_logged`). **No Lean change needed**, for
+  `src/zanzibar/setengine/engine.py::SetEngine.apply_logged`). Since TK-390 (re-read 2026-12-28)
+  the catch-up first rebuilds when a row it tailed was rolled back; the replay is unchanged.
+  **No Lean change needed**, for
   three reasons. (a) The set-engine Lean layer (§2) models the evaluator as a
   **pure function of a store**, and a lagging replica's state is the fold of an
   admission-validated log **PREFIX**; every such prefix is itself a valid store,

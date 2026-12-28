@@ -670,7 +670,7 @@ src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
 src/zanzibar/store/build.py::_materialise	py:function	550bf6a12e1752ad
 src/zanzibar/store/build.py::rebuild_index	py:function	50fc3feffa94c743
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
-src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c
+src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	264cac2fa76eb80e
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50
 tests/oracle.py::OComputed	py:class-shell	e791a0d1e07ba253
 tests/oracle.py::ODirect	py:class-shell	7845a682b1b90b60

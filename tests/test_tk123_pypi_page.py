@@ -248,7 +248,11 @@ def test_sync_is_per_instance_and_a_reopen_does_not_apply_the_backlog(engine):
         reader = Store(s2, "a")
         assert reader.sync is True
         assert reader.lag() == 1
-        assert reader.check("user:carol", "viewer", "doc:d1") is False
+        # TK-390: a sync reader does not serve the lagging index; it applies nothing either
+        assert reader.check("user:carol", "viewer", "doc:d1") is True
+        with pytest.raises(LookupNotFresh):
+            reader.lookup("user:carol")
+        assert reader.lag() == 1
         reader.catch_up()
         assert reader.check("user:carol", "viewer", "doc:d1") is True
 
