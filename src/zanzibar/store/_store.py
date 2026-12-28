@@ -1568,8 +1568,9 @@ class Store:
             raise StaleLookupIds(
                 field, sorted(i for i in ids if i not in nodes),
                 f'they name no node in store {self.store_id!r}: the lookup result '
-                f'predates a write that removed them, or it came from another store (if this '
-                f'persists with no writer, the index is damaged: rebuild it)')
+                f'predates a write that removed them, or it came from another store (if a '
+                f'new lookup raises this again while nothing writes, the index is damaged: '
+                f'rebuild it)')
         return keys
 
     def watermark(self) -> int:

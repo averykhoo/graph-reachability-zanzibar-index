@@ -237,8 +237,11 @@ that only a `BitmapStore` wrote has no index yet: `build_index`). A rebuild does
 - **A PostgreSQL engine whose pool `connect` or `checkout` listener runs a query and leaves its
   transaction open:** opening or reading a `BitmapStore` can raise `UnsafeIsolationLevel`, which says what
   to change (commit in the listener, or use a `begin` event listener for `SET LOCAL`). A `Store` works
-  as on 0.1.3; at `paranoia="full"` or `"fixpoint"` its check after the commit holds other writers of
-  the store off while it reads.
+  as on 0.1.3, except at `paranoia="full"` or `"fixpoint"`: there its check after each commit waits for
+  a transaction that is writing to the store, and holds other writers off while it reads. Do not commit
+  on such a session while another session of the same thread has an open write on that store. Set
+  `lock_timeout` to bound the wait: the check then runs without holding writers off. If
+  `statement_timeout` ends the wait, the call raises although the write is stored.
 - **Statements per read.** Every read of a `Store` asks the database where its index stands against
   the tuple log. Counted on a small SQLite store, 0.1.3 and now: a `check` 2 and 2 (3 and 2 through
   `but not`), a lookup of a user 5 and 2, of a group 8 and 6, `lookup_reverse` 6 and 9. `sync=False`

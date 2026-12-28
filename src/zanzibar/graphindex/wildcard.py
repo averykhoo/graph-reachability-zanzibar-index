@@ -1401,8 +1401,9 @@ class WildcardIndex:
                 raise StaleLookupIds(
                     field_name, missing,
                     f'they name no node in store {self.idx.store_id!r}: the lookup result '
-                    f'predates a write that removed them, or it came from another store (if this '
-                    f'persists with no writer, the index is damaged: rebuild it)')
+                    f'predates a write that removed them, or it came from another store (if a '
+                    f'new lookup raises this again while nothing writes, the index is damaged: '
+                    f'rebuild it)')
 
         def keep(ids):
             return {i for i in ids if matches(nodes[i].type, nodes[i].predicate)}
