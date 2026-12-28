@@ -374,7 +374,7 @@ def _rows_of_a_dead_id(p):
 
 def _in_row_of_a_dead_id(p):
     row = pairsets.InRow()
-    row.put(1, 1, 1)
+    row.put(p.id(*U0), 1, 1)          # a node of THIS store: whose the row was (TK-388)
     p.run(insert(IN).values(object_id=10_000_000, chunk=0, body=pairsets.encode_in(row)))
 
 

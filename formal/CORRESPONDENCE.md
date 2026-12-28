@@ -1625,9 +1625,12 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   and the conformance extractor read a marked store through `src/zanzibar/graphindex/pairstore.py::iter_pairs`,
   which takes its pairs from `src/zanzibar/graphindex/pairaudit.py::audited_pairs`. That audit also checks what
   only the storage form can get wrong: both directions hold the same pairs, each path count is the one the direct
-  edges give, the family and `reach_where` sets, dead ids, empty rows. The form keeps no `derived` flag, so I5
-  has nothing to check on it and the extractor records `None`. No Lean definition changes (REASONED: the
-  modeled state is the pairs, not their storage).
+  edges give, the family and `reach_where` sets, dead ids, empty rows. The form keeps no `derived` flag, so the
+  extractor records `None`, and I5 is held elsewhere (`TK-388`, 2026-12-28): a set store refuses at the write a
+  direct edge into a derived relation from anything but the processor
+  (`src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family`), and of one already stored
+  `check_invariants` tells only two cases (an implicit node, a second direct edge). No Lean definition changes
+  (REASONED: the modeled state is the pairs, not their storage, and the refusal admits every modeled write).
 * **Node GC + flag lifecycle AS AN ALGORITHM.** The 2026-07-17 note below
   declares the `implicit`-flag *rule*; the *collection algorithm* is separate and
   unmodeled: `src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node`,

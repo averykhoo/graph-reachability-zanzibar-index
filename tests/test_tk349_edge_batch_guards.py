@@ -29,6 +29,8 @@ from zanzibar.graphindex import core
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge
 from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import PathCountExceeded
 
 PLAIN = """model
@@ -71,10 +73,13 @@ def _write(w, together, names, group, add):
         return f'{type(e).__name__}: {e}'.replace(repr(w.store_id), 'STORE')
 
 
-def _pair(tmp_path, *before):
+def _pair(tmp_path, *before, form='rows'):
     engine = engine_for(tmp_path)
     worlds = [World(engine, PLAIN, store_id=i, paranoia='full') for i in ('new', 'old')]
     for w in worlds:
+        if form == 'sets':
+            start_in_set_form(w.session, w.store_id)
+            w.session.commit()
         assert _run(w, *adds(*DIAMOND, *HERE, *before)) == 'ok'
     return worlds
 
@@ -132,31 +137,64 @@ def test_a_removal_is_never_refused_by_the_path_limit(tmp_path, monkeypatch):
             new.widx._write_people(_people(new, 'abc'), 'member', 'group', 'left', True)
 
 
-def test_a_row_that_keeps_a_path_is_no_longer_derived(tmp_path):
+def _write_and_remove(w, form, one_by_one):
+    """A processor's block of edges from ``a, b, c`` to ``end``, then its removal."""
+    idx = w.widx.idx
+    ids = [n.id for n in _people(w, 'abc')]
+    end = idx.node('member', 'group', 'end', create_if_missing=False).id
+
+    def pairs():
+        return [e for e in iter_pairs(w.session, w.store_id)
+                if e.object_id == end and e.subject_id in ids]
+
+    def refused(count):
+        if form == 'rows':
+            return
+        before = pairs()
+        for write in (lambda: idx._change_edges_from_unreached(ids, end, count),
+                      lambda: (idx.add_edge_by_id if count > 0
+                               else idx.remove_edge_by_id)(ids[0], end)):
+            with pytest.raises(InvariantViolation, match='only the delta processor'):
+                write()
+        assert pairs() == before
+
+    idx.derived_families = frozenset({('group', 'member')}) if form == 'sets' else (
+        idx.derived_families)
+    idx._lock_store()
+    refused(1)
+    idx._writing_derived = True
+    try:
+        idx._change_edges_from_unreached(ids, end, 1)
+    finally:
+        idx._writing_derived = False
+    assert [e.derived for e in pairs()] == [True if form == 'rows' else None] * 3
+    refused(-1)
+    idx._writing_derived = form == 'sets'              # rows: a removal needs none
+    try:
+        for n, i in enumerate(ids):
+            if one_by_one:
+                idx.remove_edge_by_id(i, end)
+            elif not n:
+                idx._change_edges_from_unreached(ids, end, -1)
+    finally:
+        idx._writing_derived = False
+    kept = pairs()
+    assert [e.derived for e in kept] == [False if form == 'rows' else None] * 3
+    assert [e.direct_edge_count for e in kept] == [0] * 3
+    assert all(e.indirect_edge_count > 0 for e in kept)
+    refused(1)
+
+
+@pytest.mark.parametrize('form', ['rows', 'sets'])
+def test_a_row_that_keeps_a_path_is_no_longer_derived(tmp_path, form):
     """The flag marks the processor's DIRECT edge; when that goes and a path stays, so does the
-    row, without the flag."""
-    new, old = worlds = _pair(tmp_path, *[bare(x, 'member', 'group:top') for x in 'abc'])
+    row, without the flag. Sets keep no flag: with ``group#member`` taken as derived, every one
+    of these writes is refused outside the processor's window, before and after (TK-388)."""
+    new, old = worlds = _pair(tmp_path, *[bare(x, 'member', 'group:top') for x in 'abc'],
+                              form=form)
     with closing(new), closing(old):
         for w in worlds:                                       # what a processor's write leaves
-            w.widx.idx._writing_derived = True
-            try:
-                ids = [n.id for n in _people(w, 'abc')]
-                end = w.widx.idx.node('member', 'group', 'end', create_if_missing=False).id
-                w.widx.idx._lock_store()
-                w.widx.idx._change_edges_from_unreached(ids, end, 1)
-            finally:
-                w.widx.idx._writing_derived = False
-            flags = [e.derived for e in w.session.exec(select(Edge).where(
-                Edge.store_id == w.store_id).where(Edge.object_id == end)) if e.subject_id in ids]
-            assert flags == [True] * 3
-            for n, i in enumerate(ids):
-                if w is old:
-                    w.widx.idx.remove_edge_by_id(i, end)
-                elif not n:
-                    w.widx.idx._change_edges_from_unreached(ids, end, -1)
-            flags = [e.derived for e in w.session.exec(select(Edge).where(
-                Edge.store_id == w.store_id).where(Edge.object_id == end)) if e.subject_id in ids]
-            assert flags == [False] * 3
+            _write_and_remove(w, form, w is old)
         assert new.rows() == old.rows()
         for w in worlds:
             w.session.rollback()
