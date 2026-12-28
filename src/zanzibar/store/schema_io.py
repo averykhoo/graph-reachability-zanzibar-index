@@ -116,6 +116,15 @@ def _refuse_unbuilt_index(session: Session, store_id: str) -> None:
         raise IndexNotBuilt(store_id)
 
 
+def _old_graph_index_of(session: Session, source_store_id: str) -> str | None:
+    """The store id of a 0.1.x graph index that follows ``source_store_id``, or ``None``."""
+    conn = session.connection()
+    if not sa_inspect(conn).has_table('zanzibar_index_cursor'):
+        return None
+    return conn.execute(text('select index_store_id from zanzibar_index_cursor '
+                             'where source_store_id = :s limit 1'), {'s': source_store_id}).scalar()
+
+
 class TablesOutdated(ZanzibarError, RuntimeError):
     """Not raised by this version. 0.1.x raised it for a SQLite ``zanzibar_node`` table made by
     0.0.x without ``AUTOINCREMENT``, which can reuse a deleted node's id. The graph index's node

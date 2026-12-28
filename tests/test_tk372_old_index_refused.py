@@ -13,6 +13,10 @@ Sabotage (2026-12-28, SQLite, each alone, then restored; failed of 8):
   from ``build_index`` itself and from stores already built.
 * asked at every ``Store`` open: 1, ``assert not ['PRAGMA main.table_info("zanzibar_index_cursor")
   ()', "select 1 from zanzibar_index_cursor where index_store_id = ? limit 1 ('a',)"]``.
+
+Step S7, the bitmap test alone (2026-12-28): the old cursor not asked,
+``Failed: DID NOT RAISE GraphIndexOwnsWrites``; asked without the store id, ``GraphIndexOwnsWrites:
+store 'src' has a graph index ('a') ...``.
 """
 from __future__ import annotations
 
@@ -26,8 +30,9 @@ from sqlmodel import Session, SQLModel
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.test_tk372_old_tables_stay import (DUMPS, SCHEMA, TUPLES, answers, old_database,
                                               old_index_as_stored, old_names)
-from zanzibar import IndexNotBuilt, TablesNotCreated
+from zanzibar import GraphIndexOwnsWrites, IndexNotBuilt, TablesNotCreated
 from zanzibar.store import Store, build_index
+from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 from zanzibar.store.schema_io import open_graph_index
 
 
@@ -162,4 +167,22 @@ def test_the_drop_statements_of_the_changelog(tmp_path):
     for name in ('a', 'b'):
         with Session(engine) as s:
             answers(Store(s, name), set(TUPLES))
+    engine.dispose()
+
+
+def test_a_bitmap_store_refuses_beside_an_old_index(tmp_path):
+    """Step S7: a 0.1.x process could still serve that index, and would not see the write."""
+    engine = old_database(tmp_path)
+    SQLModel.metadata.create_all(engine)
+    for name in ('a', 'src'):
+        with Session(engine) as s:
+            build_bitmap_view(s, name)
+    with Session(engine) as s:
+        before = everything(engine)
+        with pytest.raises(GraphIndexOwnsWrites) as got:
+            BitmapStore(s, 'a').add_tuple('user:zed', 'member', 'group:eng')
+        assert (got.value.store_id, got.value.index_store_id) == ('a', 'a')
+    assert everything(engine) == before
+    with Session(engine) as s:
+        BitmapStore(s, 'src').add_tuple('user:zed', 'member', 'group:eng')    # no index
     engine.dispose()
