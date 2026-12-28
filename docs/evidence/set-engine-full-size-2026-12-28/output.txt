@@ -1,0 +1,19 @@
+plan [(3, 0, 61, 'SEARCH zanzibar_relation_tuple USING INDEX ix_zanzibar_tk367_check (object_type=? AND object_name=?)')]
+confluence open s 78.2 rss_mb 10108
+people 1000 sampled objects 3527
+sees n, lookup s, with names s, bitmap s (25199, 9.0, 10.7, 0.1)
+sees n, lookup s, with names s, bitmap s (23239, 2.8, 4.5, 0.1)
+sees n, lookup s, with names s, bitmap s (23238, 2.8, 4.5, 0.1)
+sees n, lookup s, with names s, bitmap s (25692, 2.9, 4.6, 0.1)
+sees n, lookup s, with names s, bitmap s (20704, 2.8, 4.4, 0.1)
+{"world": "confluence", "allow": 268, "deny": 2133, "wrong": 0, "first": [], "instrument": true, "check_ms_median": 0.23, "check_ms_max": 0.4, "who_s_median": 0.019, "who_s_max": 0.036, "rss_mb": 10108}
+CONF rc=0
+plan [(3, 0, 61, 'SEARCH zanzibar_relation_tuple USING INDEX ix_zanzibar_tk367_check (object_type=? AND object_name=?)')]
+jira open s 75.5 rss_mb 9537
+people 1000 sampled objects 3070
+sees n, lookup s, with names s, bitmap s (900817, 12.2, 14.7, 4.7)
+sees n, lookup s, with names s, bitmap s (917136, 5.8, 8.7, 5.4)
+sees n, lookup s, with names s, bitmap s (907371, 6.0, 9.3, 5.9)
+sees n, lookup s, with names s, bitmap s (911784, 6.6, 10.4, 6.7)
+{"world": "jira", "allow": 1974, "deny": 347, "wrong": 0, "first": [], "instrument": true, "check_ms_median": 0.09, "check_ms_max": 0.3, "who_s_median": 0.005, "who_s_max": 0.12, "rss_mb": 9537}
+JIRA rc=0
