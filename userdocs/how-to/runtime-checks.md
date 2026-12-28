@@ -58,15 +58,16 @@ on your own schema and data before choosing.
   the exclusion sets the write touches, not with the size of the store. It does not find
   damage that was stored before the write in parts the write does not touch, and a faulty
   write that changes records it does not name, or misreads the record it changes, can pass
-  it: run `"full"` for those, for example on a copy after a restore.
+  it. Run `"full"` to look for stored damage, for example on a copy after a restore.
 - **`"full"`** reads the whole index on every commit, recomputes what the write changed,
-  and checks again after the commit. Use it in tests and before a release, not under
+  and checks again after the commit. It finds an index that contradicts itself, not one that is
+  consistent and gives a wrong answer. Use it in tests and before a release, not under
   production write load.
 - **`"fixpoint"`** adds a re-check of the `and` / `but not` updates each write made. It is
   for diagnosing a suspected bug in how those relations are updated. Nothing turns it on
   unless you name it.
 
-The checks run when a store commits a write. A read (`check`, `lookup`, `lookup_reverse`,
+The checks run when a store commits a write, and when an index is built or rebuilt. A read (`check`, `lookup`, `lookup_reverse`,
 `expand`) is never checked and never slowed down.
 
 ## Which setting wins

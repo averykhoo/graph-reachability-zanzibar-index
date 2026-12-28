@@ -391,9 +391,9 @@ class Store:
     #: ``graphindex/residuecheck.py``). The default is off so that no write cost is added
     #: without consent.
     #:
-    #: **Operators: turn it on.** ``ZANZIBAR_PARANOIA=residue`` refuses a write that would
-    #: leave a residue naming a deleted node (the ZT-P0-1 escalation class). It does not
-    #: find damage already stored where a write does not look.
+    #: **Operators: turn it on.** ``ZANZIBAR_PARANOIA=residue`` is there to catch a write
+    #: that leaves a residue naming a deleted node (the ZT-P0-1 escalation class). Some
+    #: faulty writes pass it, and it does not find damage stored where a write does not look.
     DEFAULT_PARANOIA = PARANOIA_OFF
 
     #: The write, catch-up or refresh under way, or one that was cut off and still needs
@@ -429,14 +429,15 @@ class Store:
         into this store's commits. Levels:
 
         * ``'off'`` / ``False`` -- no checking. **The default** -- see
-          ``DEFAULT_PARANOIA`` for the measurement behind that choice.
+          ``DEFAULT_PARANOIA`` for why.
         * ``'residue'`` -- **the recommended production setting.** Before each commit, the
-          residue-hygiene invariants over what the transaction wrote and deleted: it
-          refuses a write that would leave a dangling ``upos``/``neg`` id (an
-          authorization escalation -- a residue vouching for a recycled rowid). It does
-          not see damage already stored in rows the transaction does not touch, or every
-          faulty write. Its cost goes with the size of the exclusion sets touched; reads
-          are untouched. A build or rebuild of the index is checked whole.
+          residue-hygiene invariants over what the transaction wrote and deleted. They
+          are there to catch a dangling ``upos``/``neg`` id (an authorization escalation
+          -- a residue vouching for a recycled rowid), and refuse the write where they
+          find one. Some faulty writes pass, and damage already stored in rows the
+          transaction does not touch is not seen. Its cost goes with the size of the
+          exclusion sets touched; reads are untouched. A build or rebuild of the index is
+          checked whole.
         * ``'full'`` / ``True`` -- every state invariant in that module plus the delta-scoped
           BFS verifier, pre- and post-commit. O(store) per commit -- measured
           +124%/+303% on the same two workloads (and 4.8-10x on

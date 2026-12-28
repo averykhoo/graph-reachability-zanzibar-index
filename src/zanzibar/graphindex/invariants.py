@@ -45,7 +45,8 @@ too expensive for production, while a cheaper tier can still run there:
                  the transaction does not touch, or made past the library's writes, rows of
                  other objects that a faulty write changed without naming, or a stored
                  residue the writer itself misreads; ``check_residue_hygiene`` (the whole
-                 store, by hand) and ``full`` do. A build or rebuild is checked whole.
+                 store, by hand) and ``full`` do where the stored rows disagree (a
+                 consistent wrong residue only ``fixpoint`` can see). A build or rebuild is checked whole.
                  PLUS I14 crossing-middle completeness, DELTA-SCOPED to the entities
                  the transaction touched (``check_i14_delta``): a missing crossing
                  middle is a fail-OPEN under a negated consumer.
@@ -82,7 +83,8 @@ too expensive for production, while a cheaper tier can still run there:
 explicit argument beats the ``ZANZIBAR_PARANOIA`` environment variable, which beats
 the caller's default. ``Store`` defaults to ``'off'`` so that no write cost is imposed
 silently; see ``Store.DEFAULT_PARANOIA``. ``'residue'`` is nonetheless the RECOMMENDED
-production setting: it refuses a write that would leave a dangling residue id.
+production setting, against a write that leaves a dangling residue id (not every one
+is caught; see the tier above).
 """
 # Provenance (moved out of the docstring, TK123 item 14): numbering from boolean spec sec 8.2;
 # tiers from ZT-P1-3 (2026-07-26), the fourth by TK82 (2026-09-19); the 4.8x-10x figure is
@@ -772,8 +774,8 @@ def check_residue_hygiene(session: Session, store_id: str,
 
     Cost: one indexed ``Residue`` scan for the store, plus one batched
     ``Node WHERE id IN (...)`` fetch of exactly the ids those rows name --
-    O(residue rows + referenced ids). No node scan, no edge scan, no BFS, so it
-    does no node or edge scan, unlike ``check_invariants``.
+    O(residue rows + referenced ids), and for a set store all of its two residue tables. No
+    edge scan and no BFS, unlike ``check_invariants``.
 
     I7 (version monotonicity) is deliberately excluded: it needs a baseline carried
     across commits, it is not security-relevant, and the cheap tier runs pre-commit

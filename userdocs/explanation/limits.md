@@ -84,8 +84,9 @@ Read the table as follows:
   object with a very large exclusion list reads that list: 24 to 100 ms with 3,000 excluded. Measured 2026-12-27 on
   a store built from a full Jira sample (SQLite, a compressed storage form of the index that tests use, a shared cloud
   machine): 2 to 30 ms of a write for a new issue, about half a second of a 40 s write that
-  added a person to a project group. It does not find damage stored earlier in rows the
-  write does not touch; see [Turn on runtime checks in production](../how-to/runtime-checks.md).
+  added a person to a project group. Building or rebuilding an index at this level
+  reads all such records once, which takes longer the larger the store. It does not find damage
+  stored earlier in rows the write does not touch; see [Turn on runtime checks in production](../how-to/runtime-checks.md).
 - **`"full"` grows with the size of the whole store.** It reads the entire index on every
   commit, which is why its overhead rose from +124% to +303% as the same workload's store
   grew. Do not run it under production write load.

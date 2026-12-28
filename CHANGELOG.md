@@ -19,9 +19,10 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 - `paranoia="residue"` checks at each commit the wildcard and exclusion state that the
   transaction wrote and the index rows it deleted, not the whole store, so its cost goes with
   the size of the exclusion sets the write touches. It no longer finds damage that was already
-  stored in parts a write does not touch; `paranoia="full"` does.
-- `build_index`, `rebuild_index` and `Store.adopt` check all the exclusion state they built,
-  once, before they commit, when the level (`paranoia=` where the call has it, else
+  stored in parts a write does not touch; `paranoia="full"` does, where the index contradicts
+  itself.
+- `build_index`, `rebuild_index` and `Store.adopt` check all the exclusion state they built
+  (and, with object wildcards, the wildcard paths), once, before they commit, when the level (`paranoia=` where the call has it, else
   `ZANZIBAR_PARANOIA`) is `residue` or higher, with or without an open `Store`.
 - On the graph index a group as the subject (`group:eng#member`) now reads the stored answer of
   `and` / `but not` relations, as a user does, in `check`, `lookup`, `lookup_bitmap` and

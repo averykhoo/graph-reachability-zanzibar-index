@@ -39,12 +39,13 @@ already stored in a part of the index the write does not touch: a fault made by 
 version or by a write with the checks off, a change made to the database past the library (your
 own SQL, a partial restore), or a write made in the same transaction before the store was
 opened. Nor does it catch every faulty write: one that also changes records it does not say it
-changed, or that misreads the record it is changing, can pass. `"full"` sees all of these, at
-its next commit.
+changed, or that misreads the record it is changing, can pass. `"full"` reads the whole index at
+its next commit, so it sees each of these that leaves the index contradicting itself. A wrong
+answer stored consistently passes it; `"fixpoint"` works the answers of a write out again.
 
 A build or rebuild of the index ({py:func}`zanzibar.build_index`,
-{py:func}`zanzibar.rebuild_index`, `Store.adopt`) checks all the exclusion state it built,
-once, before it commits, when the level is `residue` or higher: the `paranoia=` argument where
+{py:func}`zanzibar.rebuild_index`, `Store.adopt`) checks all the exclusion state it built, and on
+a schema with object wildcards the wildcard paths, once, before it commits, when the level is `residue` or higher: the `paranoia=` argument where
 the call has one, else `ZANZIBAR_PARANOIA`.
 
 A failed check raises {py:exc}`zanzibar.InvariantViolation`. When the check that fails is

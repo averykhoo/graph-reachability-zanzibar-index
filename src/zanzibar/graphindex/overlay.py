@@ -1249,8 +1249,13 @@ class Overlay:
 
     def _note_residues(self, was: dict[int, residuesets.Residual], now: dict[int, Record],
                        written: tuple[residuesets.Written, residuesets.Written]) -> None:
-        """Tell the guard what this send wrote: each object with its family and every subject
-        and star shape recorded on it before or after."""
+        """Refuse a send whose two reads of the residue rows disagree, then tell the guard what
+        it wrote: each object with its family and the subjects and star shapes before or after."""
+        # Two reads of one row: taken for new, a residue leaves its old bits in the sets.
+        there = {o for o, r in now.items() if r.stored} | set(self.reborn)
+        if there != was.keys():
+            raise InvariantViolation(f'residue rows of the objects '
+                                     f'{sorted(there ^ was.keys())[:5]} were misread')
         family = self._families(now)
         touched = []
         for o, r in now.items():

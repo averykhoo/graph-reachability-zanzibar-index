@@ -183,7 +183,11 @@ def _whole_check_due(session: Session, index_store_id: str, paranoia: str | None
 
 def _check_built(session: Session, index_store_id: str, ruleset: RuleSet) -> None:
     session.flush()
-    invariants.check_residue_hygiene(session, index_store_id, ruleset.schema_info)
+    info = ruleset.schema_info
+    invariants.check_residue_hygiene(session, index_store_id, info)
+    if info is not None:                # as a guard told of a bulk load does
+        invariants.check_i14_delta(session, index_store_id, info, set(),
+                                   {t for t, _p in info.crossable_shapes})
 
 
 def _build_index(session: Session, source_store_id: str, *,

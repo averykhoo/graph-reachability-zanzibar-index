@@ -102,7 +102,8 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
         subject_shapes=None if schema_info is None else schema_info.subject_wildcard_shapes,
         residue_refs=None if sets else refs)
     if sets:
-        _check_touched_sets(session, store_id, touched)
+        _check_touched_sets(session, store_id, touched,
+                            () if schema_info is None else schema_info.subject_wildcard_shapes)
 
 
 def _held(session: Session, table, names, bodies, keys) -> dict:
@@ -142,9 +143,11 @@ def _wrong(stored: bool, o: int) -> str:
     return f'lacks objects {[] if stored else [o]} and has too many {[o] if stored else []}'
 
 
-def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> None:
+def _check_touched_sets(session: Session, store_id: str, touched: Touched, declared) -> None:
     """Each stored bit the transaction had to do with says what the residue rows say: set exactly
-    when the object is a node of the row's family whose residue holds it."""
+    when the object is a node of the row's family whose residue holds it. A written object is
+    looked up under every ``declared`` star shape: there are few, and a star bit left behind
+    grants to everyone."""
     bits = pairsets.LAYOUT.out_bits
     # row key -> the objects to look at in it
     subjects: dict[tuple, set[int]] = {}
@@ -167,7 +170,7 @@ def _check_touched_sets(session: Session, store_id: str, touched: Touched) -> No
             continue
         for s in who:
             subjects.setdefault((s, *family, o >> bits), set()).add(o)
-        for shape in shapes:
+        for shape in {*shapes, *declared}:
             stars.setdefault((store_id, *shape, *family, o >> bits), set()).add(o)
     for written, into in ((touched.by_subject, subjects), (touched.stars, stars)):
         for key, (mask, _was) in written.items():

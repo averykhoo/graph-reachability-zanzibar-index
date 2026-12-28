@@ -7,18 +7,19 @@ write does not look."""
 import json
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlmodel import Session, select as sm_select
 
+from tests import test_i14_crossing_middles as i14
 from tests import test_tk370_pair_writes as t370
 from tests import test_tk382_ref_sets as t382
 from tests.dbengine import shared_engine
 from zanzibar.graphindex import bulk_build, invariants, overlay, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
-from zanzibar.graphindex.models import Node, Residue, ResidueRef
+from zanzibar.graphindex.models import Edge, Node, Residue, ResidueRef
 from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.setengine import SetEngine
-from zanzibar.store import Store, build_index, rebuild_index
+from zanzibar.store import Store, build, build_index, rebuild_index
 from zanzibar.store.models import IndexCursor
 from zanzibar.store.schema_io import save_schema
 
@@ -492,3 +493,49 @@ def test_an_id_another_store_has_now_is_not_dead(engine, sets):
             left.note(w['doc1'], ('doc', 'can_view'), {w['u1']}, ())
             left.by_subject[key] = (bit, ())
         other.add_tuple('user:u0', 'reader', 'note:7')
+
+
+def test_a_build_without_a_store_checks_the_crossing_nodes(engine, monkeypatch):
+    """I14, as the guard of a ``Store`` on the session does after a bulk load.
+
+    SABOTAGE, 2026-12-28, ``build._check_built`` with the residue check alone:
+    ``DID NOT RAISE InvariantViolation``."""
+    with Session(engine) as s:
+        store = t382._quiet(Store, s, STORE, schema=i14._SCHEMA,
+                            object_wildcard_shapes=i14._SHAPES, paranoia='off')
+        for tup in (i14._OWC_GRANT, i14._STAR_PARENT, i14._WITNESS):
+            store.add_tuple(*tup)
+    monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
+    real = build._materialise
+
+    def without_a_bridge(session, *args, **kw):
+        out = real(session, *args, **kw)
+        middle = select(Node.id).where(Node.store_id == STORE, Node.type == 'folder',
+                                       Node.name == 'f1', Node.predicate == 'viewer')
+        session.connection().execute(delete(Edge).where(Edge.subject_id.in_(middle)))
+        return out
+    with Session(engine) as s:
+        rebuild_index(s, STORE)
+        monkeypatch.setattr(build, '_materialise', without_a_bridge)
+        with pytest.raises(InvariantViolation, match='I14: crossing middle folder:f1#viewer'):
+            rebuild_index(s, STORE)
+
+
+@pytest.mark.parametrize('lost', ['the star', 'the row'])
+def test_a_residue_misread_before_its_sets_change_is_refused(engine, monkeypatch, lost):
+    """The star bit left behind would grant ``doc:1`` to every user.
+
+    SABOTAGE, 2026-12-28, ``the star`` without the ``declared`` shapes in
+    ``residuecheck._check_touched_sets``, ``the row`` without the comparison in
+    ``Overlay._note_residues``: each ``DID NOT RAISE InvariantViolation``."""
+    with Session(engine) as s:
+        _filled(s, True)
+        store = _store(s, True, paranoia='residue')
+        store.add_tuple('user:u2', 'viewer', 'doc:1')      # the object stays when the star goes
+        real = overlay.Overlay._stored_residues
+        monkeypatch.setattr(overlay.Overlay, '_stored_residues', lambda self, objects: {} if
+                            lost == 'the row' else {o: ([], n, u) for o, (_, n, u) in
+                                                    real(self, objects).items()})
+        with pytest.raises(InvariantViolation,
+                           match='were misread' if lost == 'the row' else 'the star set'):
+            store.remove_tuple(*t370._user(t382.RICH[0]))

@@ -25,7 +25,13 @@
      under other keys) passes: the check reads only what the transaction named.
   5. A writer that misreads the stored residue it is changing passes where the check's note comes from the same
      read.
-  `full` sees both.
+  `full` sees both where the stored rows then disagree. RUN: a writer that misreads its own record
+  (`Overlay.read_records` losing one `neg` id) stores a consistent wrong residue, which `full` passes (16 fired, 0 refused, 1 wrong answer) and `fixpoint` refuses (8).
+- RUN, the second check, 2026-12-28. A build with no guard ran the residue clauses but not I14, which a guard
+  runs after a bulk load: a rebuild that lost a crossing middle's bridge was refused with a `Store` on the
+  session and committed without one. Fixed (`build.py::_check_built`). Two of the misreads of finding 5 now
+  are refused: a stale star bit (M28b; every declared shape is looked up for a written object) and a stored
+  row taken for new (M28c; `Overlay._note_residues` compares its two reads). The table below is from before.
 
 Labels: **RUN** (executed), **READ** (code read), **REASONED**.
 
@@ -53,7 +59,8 @@ the writer was to change.
 2. **Changes past the library's write path**: SQL by hand, a restore, another process writing with checks
    off. The same clauses as 1.
 3. **Set form: a wrong bit of a subject or shape that the write neither recorded nor was to change**, even
-   on an object it rewrote. The check is by key, not by scanning a row's bits.
+   on an object it rewrote. A bit that MOVED in a row it wrote is refused (`_others_unmoved`); one
+   that was wrong before is not.
 4. **Writes made in the transaction before the guard was installed** on the session.
 
 So the tier now says "this write broke nothing it touched", not "the store is sound". The second needs
