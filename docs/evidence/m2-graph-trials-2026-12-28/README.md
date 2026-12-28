@@ -3,6 +3,11 @@
 > FROZEN as of 2026-12-28. Trial runs on a shared machine: times are upper bounds. The final, idle-machine numbers are
 > TK-375's. Commit 8c0d97a (reachability stored as sets, with TK-383's group changes in blocks), SQLite, seed 20261206.
 
+> **Corrected 2026-12-28 (TK-402).** Jira and Confluence 5% were NOT stopped by the memory of the write. The write was
+> still running at the 900 s cap of one call and was cut; the tool then opened a second store while the first was held,
+> and the two passed 13,000 MB. Reproduced at a small scale. What is true: that write takes over 900 s in both.
+> See `docs/tk402-tk403-wide-write-memory-and-time-2026-12-28.md`.
+
 ## Confluence, 50% restricted
 
 **Confluence, 600,800 pages, 1,000 people, 50% of pages restricted** (`confluence-50.jsonl.gz`,
