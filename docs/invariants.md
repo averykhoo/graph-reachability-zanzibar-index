@@ -299,3 +299,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** nothing refuses such a select
 - **control:** individual: tests/test_tk391_held_rows_read_current.py for the six known sites, a census of the rest on 2026-12-28
 - **from:** TK-391, session 2026-12-26a
+
+## RISK-43: two sessions on one shared SQLite connection can read a write of the other that is then rolled back, until their own transaction ends
+
+- **affects:** StaticPool and in-memory SQLite with several sessions
+- **why not eliminated:** the connection has one database state for both
+- **control:** individual: the documented setups open one session per connection; listed in docs/tk390-sync-freshness-2026-12-27.md
+- **from:** TK-390, session 2026-12-26a
