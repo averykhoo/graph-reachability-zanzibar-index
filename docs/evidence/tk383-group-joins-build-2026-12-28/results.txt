@@ -35,3 +35,19 @@ add     cpu 2.37  select_nodes 0.47  plain rows 0.31
 remove  cpu 2.14  select_nodes 0.39  plain rows 0.27
 add     cpu 1.51  select_nodes 0.30  plain rows 0.21
 remove  cpu 1.70  select_nodes 0.29  plain rows 0.20
+
+== space write at the end of B2: space.py <scale> old, before (3ed2e96) and after, same state digest on both sides
+base 0.03 old g0, 278 members, SP0 with 3824 pages pairs 179883 cpu 13.2 open rss MB 212 extra peak MB 325 B/pair 1892 largest heard batch 175785
+base state 2696e1b5a14a
+joins 0.03 old g0, 278 members, SP0 with 3824 pages pairs 179883 cpu 15.9 open rss MB 213 extra peak MB 97 B/pair 567 largest heard batch 0
+joins state 2696e1b5a14a
+base 0.1 old g0, 278 members, SP0 with 11179 pages pairs 533207 cpu 132.8 open rss MB 567 extra peak MB 1149 B/pair 2259 largest heard batch 525269
+base state 2a4942b27268
+joins 0.1 old g0, 278 members, SP0 with 11179 pages pairs 533207 cpu 46.2 open rss MB 566 extra peak MB 69 B/pair 135 largest heard batch 0
+joins state 2a4942b27268
+
+== the whole of tests/ and formal/conformance on the branch, SQLite, before the reader was renamed private
+tests/, two halves: 8618 passed, 25 skipped (need a server), 6 failed: 5 of tests/test_tasktool.py (this clone is
+shallow, commit 4826a01 is not in it) and tests/test_tk342_autoflush_off.py (the new reader was a public entry
+point; renamed, then green)
+formal/conformance: 558 passed, 739 skipped (no Lean binary here)

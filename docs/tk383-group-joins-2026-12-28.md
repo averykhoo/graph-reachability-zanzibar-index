@@ -2,6 +2,12 @@
 
 ## Progress, dated (newest first)
 
+**2026-12-28, B1 to B3 are done; the branch is ready to be merged.** RUN, space write before / after (same state):
+scale 0.03, peak above the open store 325 / 97 MB, CPU 13.2 / 15.9 s; scale 0.1, 1,149 / 69 MB, CPU 133 / 46 s.
+`tests/` green on SQLite but for the live cases of `tests/test_tasktool.py` that need a commit a shallow clone does not
+have; `formal/conformance/` green, the Lean-binary tests skipped. **Not run:** the Lean gate, the whole PostgreSQL
+leg (the changed modules and most of the overlay, blocks and SCC ones were), full size (B4).
+
 **2026-12-28, B3 (C3) DROPPED by its kill line.** RUN, scale 0.1, three runs of the join: `_select_nodes` takes
 0.29 to 0.47 s of 1.5 to 2.4 s, and reading the same rows as plain Core rows takes 0.20 to 0.31 s, so plain
 tuples save at most 0.08 to 0.16 s, **6 to 8%** (under 15%). Skipping SQLAlchemy altogether was not tried.
