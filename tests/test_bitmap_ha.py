@@ -712,6 +712,11 @@ def test_rebuilds_under_readers(db, instance):
             # the first name of the order goes, or comes back as the last
             (writer.add_tuple if i % 2 else writer.remove_tuple)(*user('x', 'viewer', 'gone'))
             writer.rebuild(group_by=[None, {'doc': 'viewer'}, {'group': 'member'}][i % 3])
+        # Between two rebuilds a listing of two pages gets through by luck only (GitHub, 2026-12-28:
+        # ten for one reader, none for the other). Now that the numbers rest, each owes one.
+        until = time.monotonic() + 60
+        while not all(whole) and not stop.is_set() and time.monotonic() < until:
+            time.sleep(0.01)
 
     def read(k):
         def work(stop):
