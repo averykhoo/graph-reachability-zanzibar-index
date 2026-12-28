@@ -1,0 +1,540 @@
+How to read it. Latency is p50 / p95 / p99 in ms per operation; "-" where there were too few calls for that percentile. **The figures of reads are WARM: the same questions again, in the same process**, and the throughput clients too go round and round one list. `first pass`: p50 and maximum of asking each question for the first time in that process. That is the nearest thing here to a cold read, and not really one: the disk cache is not emptied. `st`: statements sent (p50). `mean`: the mean time per operation, for comparison with `cpu a + b` beside it, which is a mean over all calls too, as is WAL: CPU of the client and of the server processes that served it, ms per operation. "-" on SQLite, which works inside the client. Autovacuum and the other processes of the server are not in it. Throughput: `cores` is CPU used per second by clients + server; `people`: how many different ones the lookups asked for; `n of m checks`: how many different ones of the list were asked. `repeats stopped`: the time box cut the repeats short, so the figure is of the `n` calls before that, and not every question has the same weight in it. **`~` marks a figure that is NOT CLEAN**: the machine was not idle before it, or others used more than 0.5 cores meanwhile.
+
+**What is asked** (TK-363). Lookups are sampled by the size their answer should have, `heavy`, `typical` and `small`, ranked from the answers of a roaring view of the same tuples; `size` is what the engine answered, and is to be read beside the class: `small` is the smallest that sees anything, which in open Jira is still most of the site. `names` / `the benchmark's naming`: the part of a lookup's time spent in this benchmark's own mapping of names to the app's numbers, the same code for every engine. A `group` question has a group as its subject, on a relation groups do have answers on (Jira `ticket level_member`, team `project role_developers`, Confluence `page view_listed`), and once on `can_view`, which is empty for every group here. A `group` row marked ALL ANSWERS EMPTY measures the cost of finding nothing. An engine that refuses one is recorded as refusing it, and the refusal is not compared. A lookup over `--slow-s` is made once for its class, `n=` says how many calls a figure is of. "What can X see" is timed by two public calls, three ways. `bitmap`: `lookup_bitmap` (`Store`, `BitmapStore`, `SetEngine`). `names`: `Store.lookup` / `BitmapStore.lookup` with `object_type` and `relation`, then `result_keys` and `excluded_keys`; `SetEngine.lookup` takes no filter, so it looks up and names everything and the benchmark keeps the one type and relation. `names of the bitmap`: `lookup_bitmap` with a `BitmapIds` that numbers the names as they come, read back as names, the same call for all three. The throughput lookups are the bitmap call. The answers of the set and roaring engines are held against the graph index's where it has them: those two share one evaluator, so their agreeing alone is no independent witness. The set engine's first lookup after opening builds its view by object; it is a row of its own and no other lookup pays it. The team site's checks also have answers fixed by construction.
+
+**Peak memory** is in MB as `base + extra`: what the client process held just before, and how far above that its peak went (VmHWM, reset before). **Of one call**: after everything timed, the store is loaded once and a fork of that process makes each call and ends. Garbage is collected and the free memory of the allocator handed back before the call. The set engine's lookups leave cyclic garbage that a running process keeps until Python collects it, so a process that serves many reads holds more than one call shows: the summary row "peak of the process over many reads" is that, of the reads stage, with no collection of ours between the calls but before the calls whose memory it takes (below). **The set engine's figure of that row keeps growing with the number of lookups** (printed beside it) until Python's own collector keeps up: a process that serves more lookups than the stage made holds more. Memory that Python keeps in part-used blocks is in `base` and is used again without showing, so `extra` can be low. The fork first maps the code and file pages the loading process had; what a call maps beyond them is in its `extra` (a few tenths of a MB). Pages the fork writes to are copied, which takes physical memory and is not growth of its resident size: it is not counted. Reads: each call is the first of its question in its fork (what the engine builds at first use is in `extra`); the same questions for every engine (a heavy, a typical and a small person; two kinds of object; two kinds of check of each answer). Writes: forked after one write has warmed the loading process, so they are not first writes; the delete's fork catches up on the insert as part of its call. **First write after opening**: the first write of the timed writes stage, a newly loaded process, not a fork, with nothing collected before it; its time and memory are of that one call. `server`: private memory (RssAnon) of our PostgreSQL backend and its parallel workers, SAMPLED every 5 ms (every 50 ms during a timed call, which sampling more often slowed by 13 to 19%): at each look those alive are added up and the largest sum is kept, so a peak between two looks is missed. The fork's connection is new, so what the server builds at first use is in it. Shared buffers touched: by the one process that touched most. Summary: p50 and p95 are of the timed stages (the warm repeats of reads; every repetition of a write), the reads in the app's own numbers. The set engine's check does not see other processes' writes until it catches up. **A slow action** (a call over `--slow-s`): a lookup is not asked again after its first slow call. The heavy person or the first object comes first, so `n=1` when that call was slow: its p50 is that one call's time, says nothing of spread or of other people, and includes whatever the process builds at its first such call. `n=2` when the first was under the limit and the second over it: p50 is then the lower of the two. A check, and a write, are asked twice at most. When only a REPEAT turns slow, the repeats stop and the figures are those of the first pass (`FIRST PASS ONLY`). **Memory of a slow lookup** is taken from that timed call itself (`in its timed call`; garbage collected and the peak reset just before, outside the time), and the memory stage does not call it again. It is a process that has already opened, checked and expanded, and for the roaring engine and the graph index has made the plain lookups of the same people too (the timed call in the app's numbers comes after them): what all that built is in `base`, not in `extra`, so `extra` can be lower than a fresh fork's (at f=0.02, 6.7 MB where a fork showed 8.2), and the server's connection is not new. No other engine is measured on it: the memory stage measures the fast ones, in forks. **The graph index's build is stopped after `--build-cap` seconds (600 unless given)**: "not built" then means not built within that time, and nothing about what it would have cost.
+
+**The cap on the closure fan-out was OFF** (`ZANZIBAR_MAX_CLOSURE_FANOUT=0`). With the library's default of 100,000 pairs the graph index REFUSES a wide add such as `a big group gets a project` (`ClosureFanoutExceeded`): its figure here is what the write costs when it is allowed, not what a default installation does.
+
+## Checks
+
+- No check of a recorded cell failed, and no compared answer differs.
+- Not checked: Jira, f=1: set engine, sqlite: what can X see: each question asked again gives the same answer: it is slow, so not every question was asked again
+- Not checked: Jira, f=1: set engine, sqlite: what can X see, names: each question asked again gives the same answer: it is slow, so not every question was asked again
+- Not checked: Jira, f=1: set engine, sqlite: what can X see, names of the bitmap: each question asked again gives the same answer: it is slow, so not every question was asked again
+- Not checked: Jira, f=1: set engine, sqlite: what can X see: a copy of the memory stage answers as the reads did: it is slow, so no copy was made
+- Not checked: Jira, f=1: set engine, sqlite: what can X see, names: a copy of the memory stage answers as the reads did: it is slow, so no copy was made
+- Not checked: Jira, f=1: set engine, sqlite: what can X see, names of the bitmap: a copy of the memory stage answers as the reads did: it is slow, so no copy was made
+- Not checked: Confluence, 5% restricted, f=1: set engine, sqlite: what can X see, names: each question asked again gives the same answer: it is slow, so not every question was asked again
+- Not checked: Confluence, 5% restricted, f=1: set engine, sqlite: what can X see, names: a copy of the memory stage answers as the reads did: it is slow, so no copy was made
+- Not checked: Confluence, 50% restricted, f=1: set engine, sqlite: what can X see, names: each question asked again gives the same answer: it is slow, so not every question was asked again
+- Not checked: Confluence, 50% restricted, f=1: set engine, sqlite: what can X see, names: a copy of the memory stage answers as the reads did: it is slow, so no copy was made
+
+## Summary
+
+### Jira (open), f=1: 1,000,000 issues, 1,000 people, SQLite
+
+| operation | set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra | roaring engine: p50 ms | roaring engine: p95 ms | roaring engine: peak MB, base + extra | graph index: p50 ms | graph index: p95 ms | graph index: peak MB, base + extra |
+|---|---|---|---|---|---|---|---|---|---|
+| check (allowed) | ~0.125 | ~0.235 | 4,833 + 0.2 (reporter: ... user u398 can_view ticket T826610) | not run | not run | not run | not run | not run | not run |
+| check (refused) | ~0.237 | ~0.399 | 4,833 + 0.2 (reporter: ... user u468 can_view ticket T85286) | not run | not run | not run | not run | not run | not run |
+| what can X see, heavy answer (a person, bitmap: lookup_bitmap) | ~5,114 (names 670 ms, size 947,941, n=1, slow, FIRST PASS ONLY) | - (~max 5,114, n=1) (names 670 ms, size 947,941, n=1, slow, FIRST PASS ONLY) | 4,839 + 183 (heavy: u618, in its timed call, size 947,941) | not run | not run | not run | not run | not run | not run |
+| what can X see, typical answer (a person, bitmap: lookup_bitmap) | ~4,836 (names 648 ms, size 896,333, n=1, slow, FIRST PASS ONLY) | - (~max 4,836, n=1) (names 648 ms, size 896,333, n=1, slow, FIRST PASS ONLY) | 4,839 + 182 (typical: u530, in its timed call, size 896,333) | not run | not run | not run | not run | not run | not run |
+| what can X see, small answer (a person, bitmap: lookup_bitmap) | ~4,933 (names 643 ms, size 877,373, n=1, slow, FIRST PASS ONLY) | - (~max 4,933, n=1) (names 643 ms, size 877,373, n=1, slow, FIRST PASS ONLY) | 4,839 + 181 (small: u346, in its timed call, size 877,373) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, heavy answer (a person, names: lookup) | ~9,697 (size 947,941, n=1, slow, FIRST PASS ONLY) | - (~max 9,697, n=1) (size 947,941, n=1, slow, FIRST PASS ONLY) | 4,839 + 439 (heavy: u618, in its timed call, size 947,941) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, typical answer (a person, names: lookup) | ~11,093 (size 896,333, n=1, slow, FIRST PASS ONLY) | - (~max 11,093, n=1) (size 896,333, n=1, slow, FIRST PASS ONLY) | 4,872 + 302 (typical: u530, in its timed call, size 896,333) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, small answer (a person, names: lookup) | ~7,683 (size 877,373, n=1, slow, FIRST PASS ONLY) | - (~max 7,683, n=1) (size 877,373, n=1, slow, FIRST PASS ONLY) | 4,872 + 302 (small: u346, in its timed call, size 877,373) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy answer (a person, names: lookup_bitmap) | ~5,166 (size 947,941, n=1, slow, FIRST PASS ONLY) | - (~max 5,166, n=1) (size 947,941, n=1, slow, FIRST PASS ONLY) | 4,840 + 191 (heavy: u618, in its timed call, size 947,941) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical answer (a person, names: lookup_bitmap) | ~7,270 (size 896,333, n=1, slow, FIRST PASS ONLY) | - (~max 7,270, n=1) (size 896,333, n=1, slow, FIRST PASS ONLY) | 4,872 + 190 (typical: u530, in its timed call, size 896,333) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small answer (a person, names: lookup_bitmap) | ~4,501 (size 877,373, n=1, slow, FIRST PASS ONLY) | - (~max 4,501, n=1) (size 877,373, n=1, slow, FIRST PASS ONLY) | 4,872 + 175 (small: u346, in its timed call, size 877,373) | not run | not run | not run | not run | not run | not run |
+| who can see Y, heavy answer (a page or task) | ~6.95 (names 0.675 ms, size 1,000, n=165) | ~8.95 (names 0.675 ms, size 1,000, n=165) | 4,833 + 0.3 (heavy: T997960, size 1,000) | not run | not run | not run | not run | not run | not run |
+| who can see Y, typical answer (a page or task) | ~7.01 (names 0.675 ms, size 1,000, n=170) | ~8.57 (names 0.675 ms, size 1,000, n=170) | 4,833 + 0.1 (typical: T426865, size 0) | not run | not run | not run | not run | not run | not run |
+| who can see Y, small answer (a page or task) | ~4.96 (names 0.023 ms, size 16, n=165) | ~5.98 (names 0.023 ms, size 16, n=165) | 4,833 + 0.1 (small: T165399, size 2) | not run | not run | not run | not run | not run | not run |
+| check, a group, heavy group | ~0.082 (size 0, n=18) | - (~max 0.149, n=18) (size 0, n=18) | 4,833 + 0.2 (heavy: member group g38 level_member ticket T428) | not run | not run | not run | not run | not run | not run |
+| check, a group, typical group | ~0.0757 (size 0, n=18) | - (~max 0.388, n=18) (size 0, n=18) | 4,833 + 0.2 (heavy: member group g38 level_member ticket T428) | not run | not run | not run | not run | not run | not run |
+| check, a group, small group | ~0.0723 (size 0, n=18) | - (~max 0.166, n=18) (size 0, n=18) | 4,833 + 0.2 (heavy: member group g38 level_member ticket T428) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, bitmap: lookup_bitmap | ~4.8 (names 1.06 ms, size 1,485, n=5) | - (~max 5.37, n=5) (names 1.06 ms, size 1,485, n=5) | 4,833 + 0.6 (heavy: g38, size 1,485) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, bitmap: lookup_bitmap | ~2.17 (names 0.41 ms, size 605, n=5) | - (~max 2.52, n=5) (names 0.41 ms, size 605, n=5) | 4,833 + 0.2 (typical: g11, size 605) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, bitmap: lookup_bitmap | ~1.88 (names 0.136 ms, size 193, n=5) | - (~max 2.06, n=5) (names 0.136 ms, size 193, n=5) | 4,833 + 0.4 (small: g1, size 193) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup | ~6.3 (size 1,485, n=5) | - (~max 7.37, n=5) (size 1,485, n=5) | 4,833 + 0.4 (heavy: g38, size 1,485) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup | ~3.28 (size 605, n=5) | - (~max 5.01, n=5) (size 605, n=5) | 4,833 + 0.2 (typical: g11, size 605) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup | ~4.17 (size 193, n=5) | - (~max 4.78, n=5) (size 193, n=5) | 4,833 + 0.4 (small: g1, size 193) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup_bitmap | ~4 (size 1,485, n=5) | - (~max 6.21, n=5) (size 1,485, n=5) | 4,833 + 0.6 (heavy: g38, size 1,485) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup_bitmap | ~1.97 (size 605, n=5) | - (~max 2.45, n=5) (size 605, n=5) | 4,833 + 0.2 (typical: g11, size 605) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup_bitmap | ~1.81 (size 193, n=5) | - (~max 2.13, n=5) (size 193, n=5) | 4,833 + 0.4 (small: g1, size 193) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, can_view (always empty on this site) | ~2.06 (ALL ANSWERS EMPTY) | - (~max 2.96, n=5) (ALL ANSWERS EMPTY) | 4,833 + 0.2 (any: g38) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, cheap: one person joins a small group | ~10 | ~11.7 | 4,833 + 0 (insert) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, expensive: a big group gets a project | ~9.87 | - (~max 10.5, n=5) | 4,833 + 0 (insert) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, cheap: one person joins a small group | ~10.3 | ~12 | 4,833 + 0 (delete) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, expensive: a big group gets a project | ~9.84 | - (~max 11.9, n=5) | 4,833 + 0 (delete) | not run | not run | not run | not run | not run | not run |
+| first write after opening: one new issue (3 tuples) | ~40.4 | - (n=1) | 4,797 + 0.2 | not run | not run | not run | not run | not run | not run |
+| peak of the process over many reads | - | - | 4,798 + 481 (41,229 reads; lookups among them: 600 who can see Y, 70 what can X see) | not run | not run | not run | not run | not run | not run |
+| first lookup after opening (set engine: builds the view) | ~12,267 | - (n=1) | 4,775 + 263 | not run | not run | not run | not run | not run | not run |
+
+### Jira (team), f=1: 240,397 issues, 1,000 people, SQLite
+
+| operation | set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra | roaring engine: p50 ms | roaring engine: p95 ms | roaring engine: peak MB, base + extra | graph index: p50 ms | graph index: p95 ms | graph index: peak MB, base + extra |
+|---|---|---|---|---|---|---|---|---|---|
+| check (allowed) | ~0.154 | ~0.279 | 1,170 + 0.2 (member: ... user u343 can_view ticket T183791) | not run | not run | not run | not run | not run | not run |
+| check (refused) | ~0.132 | ~0.243 | 1,170 + 0.2 (outsider: ... user u149 can_view ticket T59275) | not run | not run | not run | not run | not run | not run |
+| what can X see, heavy answer (a person, bitmap: lookup_bitmap) | ~49.5 (names 12.2 ms, size 14,048, n=25) | ~99.6 (names 12.2 ms, size 14,048, n=25) | 1,170 + 7.2 (heavy: u292, size 23,110) | not run | not run | not run | not run | not run | not run |
+| what can X see, typical answer (a person, bitmap: lookup_bitmap) | ~17 (names 4.04 ms, size 5,482, n=50) | ~26.3 (names 4.04 ms, size 5,482, n=50) | 1,170 + 1.6 (typical: u142, size 5,105) | not run | not run | not run | not run | not run | not run |
+| what can X see, small answer (a person, bitmap: lookup_bitmap) | ~11.1 (names 2.72 ms, size 3,485, n=25) | ~17.8 (names 2.72 ms, size 3,485, n=25) | 1,170 + 0.9 (small: u991, size 3,132) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, heavy answer (a person, names: lookup) | ~186 (size 14,048, n=25) | ~289 (size 14,048, n=25) | 1,170 + 17.9 (heavy: u292, size 23,110) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, typical answer (a person, names: lookup) | ~56.8 (size 5,482, n=50) | ~77.5 (size 5,482, n=50) | 1,170 + 5.6 (typical: u142, size 5,105) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, small answer (a person, names: lookup) | ~30.2 (size 3,485, n=25) | ~41.8 (size 3,485, n=25) | 1,170 + 2.5 (small: u991, size 3,132) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy answer (a person, names: lookup_bitmap) | ~45.7 (size 14,048, n=25) | ~90.5 (size 14,048, n=25) | 1,170 + 8.1 (heavy: u292, size 23,110) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical answer (a person, names: lookup_bitmap) | ~14.9 (size 5,482, n=50) | ~19.8 (size 5,482, n=50) | 1,170 + 1.6 (typical: u142, size 5,105) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small answer (a person, names: lookup_bitmap) | ~10.3 (size 3,485, n=25) | ~15.7 (size 3,485, n=25) | 1,170 + 0.9 (small: u991, size 3,132) | not run | not run | not run | not run | not run | not run |
+| who can see Y, heavy answer (a page or task) | ~5.87 (names 0.705 ms, size 1,000, n=165) | ~8.39 (names 0.705 ms, size 1,000, n=165) | 1,170 + 0.3 (heavy: T240349, size 1,000) | not run | not run | not run | not run | not run | not run |
+| who can see Y, typical answer (a page or task) | ~3.46 (names 0.023 ms, size 12, n=170) | ~5.25 (names 0.023 ms, size 12, n=170) | 1,170 + 0.1 (typical: T208186, size 12) | not run | not run | not run | not run | not run | not run |
+| who can see Y, small answer (a page or task) | ~3.49 (names 0.018 ms, size 5, n=165) | ~5.35 (names 0.018 ms, size 5, n=165) | 1,170 + 0.1 (small: T103077, size 5) | not run | not run | not run | not run | not run | not run |
+| check, a group, heavy group | ~0.077 (size 0, n=18) | - (~max 0.221, n=18) (size 0, n=18) | 1,170 + 0.2 (heavy: member group team122 role_developers project P32) | not run | not run | not run | not run | not run | not run |
+| check, a group, typical group | ~0.0901 (size 0, n=15) | - (~max 0.182, n=15) (size 0, n=15) | 1,170 + 0.2 (heavy: member group team122 role_developers project P32) | not run | not run | not run | not run | not run | not run |
+| check, a group, small group | ~0.086 (size 0, n=12) | - (~max 0.443, n=12) (size 0, n=12) | 1,170 + 0.2 (heavy: member group team122 role_developers project P32) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, bitmap: lookup_bitmap | ~0.373 (names 0.016 ms, size 5, n=5) | - (~max 0.479, n=5) (names 0.016 ms, size 5, n=5) | 1,170 + 0 (heavy: team122, size 5) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, bitmap: lookup_bitmap | ~0.316 (names 0.01 ms, size 2, n=5) | - (~max 0.521, n=5) (names 0.01 ms, size 2, n=5) | 1,170 + 0 (typical: team108, size 2) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, bitmap: lookup_bitmap | ~0.352 (names 0.008 ms, size 1, n=5) | - (~max 0.445, n=5) (names 0.008 ms, size 1, n=5) | 1,170 + 0 (small: team10, size 1) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup | ~1.5 (size 5, n=5) | - (~max 1.73, n=5) (size 5, n=5) | 1,170 + 0.1 (heavy: team122, size 5) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup | ~1.36 (size 2, n=5) | - (~max 1.76, n=5) (size 2, n=5) | 1,170 + 0.1 (typical: team108, size 2) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup | ~1.72 (size 1, n=5) | - (~max 1.99, n=5) (size 1, n=5) | 1,170 + 0 (small: team10, size 1) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup_bitmap | ~0.36 (size 5, n=5) | - (~max 0.518, n=5) (size 5, n=5) | 1,170 + 0 (heavy: team122, size 5) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup_bitmap | ~0.382 (size 2, n=5) | - (~max 0.548, n=5) (size 2, n=5) | 1,170 + 0 (typical: team108, size 2) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup_bitmap | ~0.337 (size 1, n=5) | - (~max 0.461, n=5) (size 1, n=5) | 1,170 + 0 (small: team10, size 1) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, can_view (always empty on this site) | ~1.06 (ALL ANSWERS EMPTY) | - (~max 1.35, n=5) (ALL ANSWERS EMPTY) | 1,170 + 0.1 (any: team122) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, cheap: one person joins a small group | ~5.19 | ~6.37 | 1,170 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, expensive: a big group gets a project | ~6 | - (~max 6.51, n=5) | 1,170 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, cheap: one person joins a small group | ~5.59 | ~6.66 | 1,170 + 0 (delete) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, expensive: a big group gets a project | ~6.31 | - (~max 6.98, n=5) | 1,170 + 0 (delete) | not run | not run | not run | not run | not run | not run |
+| first write after opening: one new issue (3 tuples) | ~22.7 | - (n=1) | 1,163 + 0 | not run | not run | not run | not run | not run | not run |
+| peak of the process over many reads | - | - | 1,164 + 27.1 (41,568 reads; lookups among them: 600 who can see Y, 421 what can X see) | not run | not run | not run | not run | not run | not run |
+| first lookup after opening (set engine: builds the view) | ~1,329 | - (n=1) | 1,159 + 18 | not run | not run | not run | not run | not run | not run |
+
+### Confluence (open), f=1: 600,800 pages, 1,000 people, 5% of pages restricted, SQLite
+
+| operation | set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra | roaring engine: p50 ms | roaring engine: p95 ms | roaring engine: peak MB, base + extra | graph index: p50 ms | graph index: p95 ms | graph index: peak MB, base + extra |
+|---|---|---|---|---|---|---|---|---|---|
+| check (allowed) | ~0.268 | ~0.617 | 4,454 + 0.3 (listed: ... user u703 can_view page PG93025) | not run | not run | not run | not run | not run | not run |
+| check (refused) | ~0.304 | ~0.661 | 4,454 + 0.3 (listed: ... user u355 can_view page PG15928) | not run | not run | not run | not run | not run | not run |
+| what can X see, heavy answer (a person, bitmap: lookup_bitmap) | ~964 (names 136 ms, size 134,218, n=25) | ~1,620 (names 136 ms, size 134,218, n=25) | 4,454 + 51.9 (heavy: u274, size 192,712) | not run | not run | not run | not run | not run | not run |
+| what can X see, typical answer (a person, bitmap: lookup_bitmap) | ~652 (names 88.8 ms, size 97,720, n=50) | ~901 (names 88.8 ms, size 97,720, n=50) | 4,454 + 28.1 (typical: u503, size 94,417) | not run | not run | not run | not run | not run | not run |
+| what can X see, small answer (a person, bitmap: lookup_bitmap) | ~490 (names 66.7 ms, size 83,837, n=25) | ~578 (names 66.7 ms, size 83,837, n=25) | 4,454 + 15.2 (small: u983, size 83,791) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, heavy answer (a person, names: lookup) | ~8,522 (size 192,712, n=1, slow, FIRST PASS ONLY) | - (~max 8,522, n=1) (size 192,712, n=1, slow, FIRST PASS ONLY) | 4,460 + 449 (heavy: u274, in its timed call, size 192,712) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, typical answer (a person, names: lookup) | ~8,667 (size 94,417, n=1, slow, FIRST PASS ONLY) | - (~max 8,667, n=1) (size 94,417, n=1, slow, FIRST PASS ONLY) | 4,468 + 449 (typical: u503, in its timed call, size 94,417) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, small answer (a person, names: lookup) | ~8,371 (size 83,791, n=1, slow, FIRST PASS ONLY) | - (~max 8,371, n=1) (size 83,791, n=1, slow, FIRST PASS ONLY) | 4,464 + 442 (small: u983, in its timed call, size 83,791) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy answer (a person, names: lookup_bitmap) | ~1,309 (size 134,218, n=25) | ~1,737 (size 134,218, n=25) | 4,454 + 51.9 (heavy: u274, size 192,712) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical answer (a person, names: lookup_bitmap) | ~897 (size 97,720, n=50) | ~1,042 (size 97,720, n=50) | 4,454 + 27.1 (typical: u503, size 94,417) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small answer (a person, names: lookup_bitmap) | ~757 (size 83,837, n=25) | ~832 (size 83,837, n=25) | 4,454 + 16.9 (small: u983, size 83,791) | not run | not run | not run | not run | not run | not run |
+| who can see Y, heavy answer (a page or task) | ~14 (names 0.839 ms, size 1,000, n=165) | ~32.9 (names 0.839 ms, size 1,000, n=165) | 4,454 + 0.3 (heavy: PG97511, size 1,000) | not run | not run | not run | not run | not run | not run |
+| who can see Y, typical answer (a page or task) | ~10.9 (names 0.096 ms, size 74, n=170) | ~35.9 (names 0.096 ms, size 74, n=170) | 4,454 + 0.1 (typical: PG597707, size 68) | not run | not run | not run | not run | not run | not run |
+| who can see Y, small answer (a page or task) | ~23.5 (names 0.015 ms, size 1, n=165) | ~42.4 (names 0.015 ms, size 1, n=165) | 4,454 + 0.1 (small: PG119187, size 1) | not run | not run | not run | not run | not run | not run |
+| check, a group, heavy group | ~0.0746 (size 0, n=18) | - (~max 0.119, n=18) (size 0, n=18) | 4,454 + 0.2 (heavy: member group g45 view_listed page PG440) | not run | not run | not run | not run | not run | not run |
+| check, a group, typical group | ~0.0767 (size 0, n=18) | - (~max 0.25, n=18) (size 0, n=18) | 4,454 + 0.2 (heavy: member group g45 view_listed page PG440) | not run | not run | not run | not run | not run | not run |
+| check, a group, small group | ~0.0729 (size 0, n=18) | - (~max 0.513, n=18) (size 0, n=18) | 4,454 + 0.2 (heavy: member group g45 view_listed page PG440) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, bitmap: lookup_bitmap | ~1.87 (names 0.353 ms, size 413, n=5) | - (~max 2.64, n=5) (names 0.353 ms, size 413, n=5) | 4,454 + 0.2 (heavy: g45, size 413) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, bitmap: lookup_bitmap | ~2.01 (names 0.44 ms, size 376, n=5) | - (~max 2.53, n=5) (names 0.44 ms, size 376, n=5) | 4,454 + 0.2 (typical: g5, size 376) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, bitmap: lookup_bitmap | ~1.66 (names 0.45 ms, size 324, n=5) | - (~max 1.91, n=5) (names 0.45 ms, size 324, n=5) | 4,454 + 0.1 (small: g57, size 324) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup | ~4.94 (size 413, n=5) | - (~max 5.31, n=5) (size 413, n=5) | 4,454 + 0.4 (heavy: g45, size 413) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup | ~4.66 (size 376, n=5) | - (~max 5.37, n=5) (size 376, n=5) | 4,454 + 0.3 (typical: g5, size 376) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup | ~4.14 (size 324, n=5) | - (~max 4.98, n=5) (size 324, n=5) | 4,454 + 0.2 (small: g57, size 324) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup_bitmap | ~1.36 (size 413, n=5) | - (~max 1.96, n=5) (size 413, n=5) | 4,454 + 0.2 (heavy: g45, size 413) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup_bitmap | ~1.78 (size 376, n=5) | - (~max 2, n=5) (size 376, n=5) | 4,454 + 0.2 (typical: g5, size 376) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup_bitmap | ~1.52 (size 324, n=5) | - (~max 1.66, n=5) (size 324, n=5) | 4,454 + 0.1 (small: g57, size 324) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, can_view (always empty on this site) | ~0.958 (ALL ANSWERS EMPTY) | - (~max 1.1, n=5) (ALL ANSWERS EMPTY) | 4,454 + 0.1 (any: g45) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, cheap: one person joins a small group | ~14 | ~17.4 | 4,454 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, expensive: a big group gets a space | ~15 | - (~max 22.8, n=5) | 4,454 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, cheap: one person joins a small group | ~14.5 | ~17.4 | 4,454 + 0.1 (delete) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, expensive: a big group gets a space | ~19.5 | - (~max 21.5, n=5) | 4,454 + 0.1 (delete) | not run | not run | not run | not run | not run | not run |
+| first write after opening: one new page (6 tuples) | ~96.6 | - (n=1) | 4,393 + 0.4 | not run | not run | not run | not run | not run | not run |
+| peak of the process over many reads | - | - | 4,392 + 524 (40,951 reads; lookups among them: 600 who can see Y, 304 what can X see) | not run | not run | not run | not run | not run | not run |
+| first lookup after opening (set engine: builds the view) | ~10,153 | - (n=1) | 4,393 + 89.8 | not run | not run | not run | not run | not run | not run |
+
+### Confluence (open), f=1: 600,800 pages, 1,000 people, 50% of pages restricted, SQLite
+
+| operation | set engine: p50 ms | set engine: p95 ms | set engine: peak MB, base + extra | roaring engine: p50 ms | roaring engine: p95 ms | roaring engine: peak MB, base + extra | graph index: p50 ms | graph index: p95 ms | graph index: peak MB, base + extra |
+|---|---|---|---|---|---|---|---|---|---|
+| check (allowed) | ~0.15 | ~0.313 | 4,485 + 0.2 (listed: ... user u274 can_view page PG354666) | not run | not run | not run | not run | not run | not run |
+| check (refused) | ~0.299 | ~0.621 | 4,485 + 0.2 (listed: ... user u7 can_view page PG28379) | not run | not run | not run | not run | not run | not run |
+| what can X see, heavy answer (a person, bitmap: lookup_bitmap) | ~197 (names 27.9 ms, size 36,798, n=25) | ~286 (names 27.9 ms, size 36,798, n=25) | 4,485 + 14.7 (heavy: u274, size 54,067) | not run | not run | not run | not run | not run | not run |
+| what can X see, typical answer (a person, bitmap: lookup_bitmap) | ~135 (names 19.6 ms, size 26,016, n=50) | ~172 (names 19.6 ms, size 26,016, n=50) | 4,485 + 8 (typical: u470, size 23,914) | not run | not run | not run | not run | not run | not run |
+| what can X see, small answer (a person, bitmap: lookup_bitmap) | ~103 (names 15.5 ms, size 20,679, n=25) | ~110 (names 15.5 ms, size 20,679, n=25) | 4,485 + 5.4 (small: u979, size 20,667) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, heavy answer (a person, names: lookup) | ~5,750 (size 54,067, n=1, slow, FIRST PASS ONLY) | - (~max 5,750, n=1) (size 54,067, n=1, slow, FIRST PASS ONLY) | 4,488 + 246 (heavy: u274, in its timed call, size 54,067) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, typical answer (a person, names: lookup) | ~4,661 (size 23,914, n=1, slow, FIRST PASS ONLY) | - (~max 4,661, n=1) (size 23,914, n=1, slow, FIRST PASS ONLY) | 4,490 + 252 (typical: u470, in its timed call, size 23,914) | not run | not run | not run | not run | not run | not run |
+| what can X see, names, small answer (a person, names: lookup) | ~4,675 (size 20,667, n=1, slow, FIRST PASS ONLY) | - (~max 4,675, n=1) (size 20,667, n=1, slow, FIRST PASS ONLY) | 4,490 + 251 (small: u979, in its timed call, size 20,667) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy answer (a person, names: lookup_bitmap) | ~186 (size 36,798, n=25) | ~293 (size 36,798, n=25) | 4,485 + 15.1 (heavy: u274, size 54,067) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical answer (a person, names: lookup_bitmap) | ~131 (size 26,016, n=50) | ~160 (size 26,016, n=50) | 4,485 + 8.4 (typical: u470, size 23,914) | not run | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small answer (a person, names: lookup_bitmap) | ~104 (size 20,679, n=25) | ~122 (size 20,679, n=25) | 4,485 + 5.7 (small: u979, size 20,667) | not run | not run | not run | not run | not run | not run |
+| who can see Y, heavy answer (a page or task) | ~7.69 (names 0.693 ms, size 1,000, n=165) | ~21.8 (names 0.693 ms, size 1,000, n=165) | 4,485 + 0.3 (heavy: PG96073, size 1,000) | not run | not run | not run | not run | not run | not run |
+| who can see Y, typical answer (a page or task) | ~6.52 (names 0.025 ms, size 19, n=170) | ~20.7 (names 0.025 ms, size 19, n=170) | 4,485 + 0 (typical: PG286191, size 17) | not run | not run | not run | not run | not run | not run |
+| who can see Y, small answer (a page or task) | ~7.83 (names 0.012 ms, size 1, n=165) | ~19.8 (names 0.012 ms, size 1, n=165) | 4,485 + 0 (small: PG101753, size 1) | not run | not run | not run | not run | not run | not run |
+| check, a group, heavy group | ~0.0563 (size 0, n=18) | - (~max 0.183, n=18) (size 0, n=18) | 4,485 + 0.2 (heavy: member group g43 view_listed page PG62) | not run | not run | not run | not run | not run | not run |
+| check, a group, typical group | ~0.0435 (size 0, n=18) | - (~max 0.174, n=18) (size 0, n=18) | 4,485 + 0.2 (heavy: member group g43 view_listed page PG62) | not run | not run | not run | not run | not run | not run |
+| check, a group, small group | ~0.044 (size 0, n=18) | - (~max 0.509, n=18) (size 0, n=18) | 4,485 + 0.2 (heavy: member group g43 view_listed page PG62) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, bitmap: lookup_bitmap | ~8.87 (names 2.39 ms, size 3,288, n=5) | - (~max 10, n=5) (names 2.39 ms, size 3,288, n=5) | 4,485 + 1 (heavy: g43, size 3,288) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, bitmap: lookup_bitmap | ~8.09 (names 2.11 ms, size 2,949, n=5) | - (~max 16.3, n=5) (names 2.11 ms, size 2,949, n=5) | 4,485 + 1 (typical: g8, size 2,949) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, bitmap: lookup_bitmap | ~8.64 (names 2.31 ms, size 2,756, n=5) | - (~max 12.1, n=5) (names 2.31 ms, size 2,756, n=5) | 4,485 + 1 (small: g21, size 2,756) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup | ~29.2 (size 3,288, n=5) | - (~max 32.9, n=5) (size 3,288, n=5) | 4,485 + 2.1 (heavy: g43, size 3,288) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup | ~28.5 (size 2,949, n=5) | - (~max 29.4, n=5) (size 2,949, n=5) | 4,485 + 1.8 (typical: g8, size 2,949) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup | ~21.8 (size 2,756, n=5) | - (~max 36.5, n=5) (size 2,756, n=5) | 4,485 + 1.8 (small: g21, size 2,756) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, heavy group, names: lookup_bitmap | ~8.2 (size 3,288, n=5) | - (~max 9.82, n=5) (size 3,288, n=5) | 4,485 + 1 (heavy: g43, size 3,288) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, typical group, names: lookup_bitmap | ~6.75 (size 2,949, n=5) | - (~max 7.8, n=5) (size 2,949, n=5) | 4,485 + 1 (typical: g8, size 2,949) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, small group, names: lookup_bitmap | ~6.3 (size 2,756, n=5) | - (~max 12.7, n=5) (size 2,756, n=5) | 4,485 + 1 (small: g21, size 2,756) | not run | not run | not run | not run | not run | not run |
+| what can X see, a group, can_view (always empty on this site) | 0.562 (ALL ANSWERS EMPTY) | - (max 0.701, n=5) (ALL ANSWERS EMPTY) | 4,485 + 0 (any: g43) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, cheap: one person joins a small group | ~11 | ~13.1 | 4,485 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| add ONE tuple, expensive: a big group gets a space | ~11.7 | - (~max 14.9, n=5) | 4,485 + 0.1 (insert) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, cheap: one person joins a small group | ~11.3 | ~13.1 | 4,485 + 0.1 (delete) | not run | not run | not run | not run | not run | not run |
+| remove ONE tuple, expensive: a big group gets a space | ~12.5 | - (~max 14, n=5) | 4,485 + 0.1 (delete) | not run | not run | not run | not run | not run | not run |
+| first write after opening: one new page (6 tuples) | ~73.7 | - (n=1) | 4,419 + 0.5 | not run | not run | not run | not run | not run | not run |
+| peak of the process over many reads | - | - | 4,419 + 323 (41,143 reads; lookups among them: 600 who can see Y, 304 what can X see) | not run | not run | not run | not run | not run | not run |
+| first lookup after opening (set engine: builds the view) | ~7,479 | - (n=1) | 4,420 + 74.6 | not run | not run | not run | not run | not run | not run |
+
+## Detail
+
+### Jira (open), f=1: 1,000,000 issues, 1,000 people
+
+| | set engine, SQLite | roaring engine, SQLite | graph index, SQLite | set engine, PostgreSQL | roaring engine, PostgreSQL | graph index, PostgreSQL |
+|---|---|---|---|---|---|---|
+| state | done | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run |
+| first bulk build | none: it loads at every open | not run | not run | not run | not run | not run |
+| build: memory, peak MB | 68.4 | not run | not run | not run | not run | not run |
+| open in a new process | ~103 s (median of 3) (python and imports 0.842 s) | not run | not run | not run | not run | not run |
+| open: memory settled / peak MB | 4,797 / 9,682 | not run | not run | not run | not run | not run |
+| disk before the writes, MB | tables 174 + indexes 200 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after them, not vacuumed | tables 174 + indexes 200 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after vacuum | tables 174 + indexes 179 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| first lookup after opening (builds the view by object) | ~12,267 ms, size 896,333; 4,775 + 263 MB | not run | not run | not run | not run | not run |
+| check, allowed | ~0.125 / 0.235 / 0.658; first pass 0.0891 (max 0.999); st 0; mean 0.135, cpu 0.134 + - | not run | not run | not run | not run | not run |
+| check, refused | ~0.237 / 0.399 / 0.867; first pass 0.148 (max 1.34); st 0; mean 0.25, cpu 0.248 + - | not run | not run | not run | not run | not run |
+| check, caught up first, allowed | ~8.05 / 9.35 / 10.1; first pass 8.09 (max 17.6); st 1; mean 8.24, cpu 8.22 + - | not run | not run | not run | not run | not run |
+| check, caught up first, refused | ~7.88 / 8.96 / 9.83; first pass 7.99 (max 12.4); st 1; mean 7.98, cpu 7.97 + - | not run | not run | not run | not run | not run |
+| expand, heavy | ~4.49 / 5.33 / 7.72; first pass 4.47 (max 5.15); st 0; mean 4.51, cpu 4.5 + -; size 1,005 (max 1,005) | not run | not run | not run | not run | not run |
+| expand, typical | ~4.76 / 6.06 / 7.78; first pass 4.56 (max 5.88); st 0; mean 4.89, cpu 4.88 + -; size 1,005 (max 1,005) | not run | not run | not run | not run | not run |
+| expand, small | ~4.78 / 5.84 / 7.03; first pass 4.74 (max 6.39); st 0; mean 4.87, cpu 4.86 + -; size 20 (max 34) | not run | not run | not run | not run | not run |
+| who can see Y, heavy | ~6.95 / 8.95 / 9.76; first pass 6.91 (max 8.94); st 0; mean 6.93, cpu 6.93 + -; size 1,000 (max 1,000); of it 0.675 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, typical | ~7.01 / 8.57 / 9.99; first pass 6.99 (max 10.5); st 0; mean 7.09, cpu 7.09 + -; size 1,000 (max 1,000); of it 0.675 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, small | ~4.96 / 5.98 / 6.25; first pass 5.41 (max 7.76); st 0; mean 4.96, cpu 4.96 + -; size 16 (max 29); of it 0.023 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, heavy | ~5,114 / - / - (max 5,114, n=1); FIRST PASS ONLY; st 0; mean 5,114, cpu 5,103 + -; size 947,941 (max 947,941); of it 670 ms the benchmark's naming; stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, typical | ~4,836 / - / - (max 4,836, n=1); FIRST PASS ONLY; st 0; mean 4,836, cpu 4,824 + -; size 896,333 (max 896,333); of it 648 ms the benchmark's naming; stopped after 1 of 10: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, small | ~4,933 / - / - (max 4,933, n=1); FIRST PASS ONLY; st 0; mean 4,933, cpu 4,920 + -; size 877,373 (max 877,373); of it 643 ms the benchmark's naming; stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, heavy | ~9,697 / - / - (max 9,697, n=1); FIRST PASS ONLY; st 0; mean 9,697, cpu 9,669 + -; size 947,941 (max 947,941); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, typical | ~11,093 / - / - (max 11,093, n=1); FIRST PASS ONLY; st 0; mean 11,093, cpu 11,057 + -; size 896,333 (max 896,333); stopped after 1 of 10: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, small | ~7,683 / - / - (max 7,683, n=1); FIRST PASS ONLY; st 0; mean 7,683, cpu 7,670 + -; size 877,373 (max 877,373); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy | ~5,166 / - / - (max 5,166, n=1); FIRST PASS ONLY; st 0; mean 5,166, cpu 5,163 + -; size 947,941 (max 947,941); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical | ~7,270 / - / - (max 7,270, n=1); FIRST PASS ONLY; st 0; mean 7,270, cpu 7,245 + -; size 896,333 (max 896,333); stopped after 1 of 10: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small | ~4,501 / - / - (max 4,501, n=1); FIRST PASS ONLY; st 0; mean 4,501, cpu 4,499 + -; size 877,373 (max 877,373); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| check, group, heavy | ~0.082 / - / - (max 0.149, n=18); first pass 0.16 (max 0.344); st 0; mean 0.0873, cpu 0.0866 + - | not run | not run | not run | not run | not run |
+| check, group, typical | ~0.0757 / - / - (max 0.388, n=18); first pass 0.0954 (max 0.125); st 0; mean 0.0986, cpu 0.0981 + - | not run | not run | not run | not run | not run |
+| check, group, small | ~0.0723 / - / - (max 0.166, n=18); first pass 0.0913 (max 0.118); st 0; mean 0.0732, cpu 0.0727 + - | not run | not run | not run | not run | not run |
+| what can X see, group, heavy | ~4.8 / - / - (max 5.37, n=5); first pass 5.14 (max 5.14); st 0; mean 4.88, cpu 4.88 + -; size 1,485 (max 1,485); of it 1.06 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, typical | ~2.17 / - / - (max 2.52, n=5); first pass 2.53 (max 2.53); st 0; mean 2.24, cpu 2.23 + -; size 605 (max 605); of it 0.41 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, small | ~1.88 / - / - (max 2.06, n=5); first pass 2.14 (max 2.14); st 0; mean 1.87, cpu 1.87 + -; size 193 (max 193); of it 0.136 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, names, heavy | ~6.3 / - / - (max 7.37, n=5); first pass 6.53 (max 6.53); st 0; mean 6.13, cpu 6.12 + -; size 1,485 (max 1,485) | not run | not run | not run | not run | not run |
+| what can X see, group, names, typical | ~3.28 / - / - (max 5.01, n=5); first pass 3.72 (max 3.72); st 0; mean 3.8, cpu 3.8 + -; size 605 (max 605) | not run | not run | not run | not run | not run |
+| what can X see, group, names, small | ~4.17 / - / - (max 4.78, n=5); first pass 3.35 (max 3.35); st 0; mean 4.2, cpu 4.2 + -; size 193 (max 193) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, heavy | ~4 / - / - (max 6.21, n=5); first pass 8.1 (max 8.1); st 0; mean 4.49, cpu 4.49 + -; size 1,485 (max 1,485) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, typical | ~1.97 / - / - (max 2.45, n=5); first pass 2.89 (max 2.89); st 0; mean 2.06, cpu 2.06 + -; size 605 (max 605) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, small | ~1.81 / - / - (max 2.13, n=5); first pass 2.06 (max 2.06); st 0; mean 1.85, cpu 1.85 + -; size 193 (max 193) | not run | not run | not run | not run | not run |
+| what can X see, group, can_view | ~2.06 / - / - (max 2.96, n=5); first pass 2.31 (max 2.31); st 0; mean 2.23, cpu 2.13 + -; size 0 (max 0); ALL ANSWERS EMPTY | not run | not run | not run | not run | not run |
+| insert: one new issue | ~30.2 / 35 / 40.4; 3 tuples a time; st 12; mean 30.8, cpu 30.6 + - | not run | not run | not run | not run | not run |
+| delete: one new issue | ~30.7 / 35.5 / 39.4; 3 tuples a time; st 15; mean 31.4, cpu 31.3 + - | not run | not run | not run | not run | not run |
+| insert: one person joins a small group | ~10 / 11.7 / 14.5; 1 tuple a time; st 4; mean 10.3, cpu 10.2 + - | not run | not run | not run | not run | not run |
+| delete: one person joins a small group | ~10.3 / 12 / 12.8; 1 tuple a time; st 5; mean 10.5, cpu 10.4 + - | not run | not run | not run | not run | not run |
+| insert: a big group gets a project | ~9.87 / - / - (max 10.5, n=5); 1 tuple a time; st 4; mean 9.97, cpu 9.97 + - | not run | not run | not run | not run | not run |
+| delete: a big group gets a project | ~9.84 / - / - (max 11.9, n=5); 1 tuple a time; st 5; mean 10.3, cpu 10.3 + - | not run | not run | not run | not run | not run |
+| memory of one call: what can X see | 4,839 + 183 MB (heavy: u618, in its timed call, size 947,941, ~5,114 ms); 4,839 + 182 MB (typical: u530, in its timed call, size 896,333, ~4,836 ms); 4,839 + 181 MB (small: u346, in its timed call, size 877,373, ~4,933 ms) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names | 4,839 + 439 MB (heavy: u618, in its timed call, size 947,941, ~9,697 ms); 4,872 + 302 MB (typical: u530, in its timed call, size 896,333, ~11,093 ms); 4,872 + 302 MB (small: u346, in its timed call, size 877,373, ~7,683 ms) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names of the bitmap | 4,840 + 191 MB (heavy: u618, in its timed call, size 947,941, ~5,166 ms); 4,872 + 190 MB (typical: u530, in its timed call, size 896,333, ~7,270 ms); 4,872 + 175 MB (small: u346, in its timed call, size 877,373, ~4,501 ms) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one new issue | 4,797 + 0.2 MB (first write after opening, 3 tuples, ~40.4 ms); 4,833 + 0.1 MB (insert, 3 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: check | 4,833 + 0.2 MB (reporter: ... user u398 can_view ticket T826610, allowed); 4,833 + 0.2 MB (role_group: ... user u451 can_view ticket T731171, allowed); 4,833 + 0.2 MB (reporter: ... user u468 can_view ticket T85286, refused); 4,833 + 0.2 MB (level_reporter: ... user u831 can_view ticket T407775, refused) | not run | not run | not run | not run | not run |
+| memory of one call: expand | 4,833 + 0.1 MB (heavy: T997960, size 1,005); 4,833 + 0.1 MB (typical: T426865, size 5); 4,833 + 0.1 MB (small: T165399, size 7) | not run | not run | not run | not run | not run |
+| memory of one call: who can see Y | 4,833 + 0.3 MB (heavy: T997960, size 1,000); 4,833 + 0.1 MB (typical: T426865, size 0); 4,833 + 0.1 MB (small: T165399, size 2) | not run | not run | not run | not run | not run |
+| memory of one call: check, group | 4,833 + 0.2 MB (heavy: member group g38 level_member ticket T428, allowed); 4,833 + 0.2 MB (heavy: member group g38 level_member ticket T252334, refused) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group | 4,833 + 0.6 MB (heavy: g38, size 1,485); 4,833 + 0.4 MB (small: g1, size 193); 4,833 + 0.2 MB (typical: g11, size 605) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names | 4,833 + 0.4 MB (heavy: g38, size 1,485); 4,833 + 0.4 MB (small: g1, size 193); 4,833 + 0.2 MB (typical: g11, size 605) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names of the bitmap | 4,833 + 0.6 MB (heavy: g38, size 1,485); 4,833 + 0.4 MB (small: g1, size 193); 4,833 + 0.2 MB (typical: g11, size 605) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, can_view | 4,833 + 0.2 MB (any: g38, size 0) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one new issue | 4,833 + 0.1 MB (delete, 3 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one person joins a small group | 4,833 + 0 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one person joins a small group | 4,833 + 0 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a big group gets a project | 4,833 + 0 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a big group gets a project | 4,833 + 0 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| one process after the reads: memory settled / peak MB | 4,872 / 9,684 | not run | not run | not run | not run | not run |
+| server CPU beside the writes, s | - | not run | not run | not run | not run | not run |
+
+- Answers, check: 4986 answers; compared with the first column that has them: nobody else has any.
+- Answers, expand: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, who can see Y: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names of the bitmap: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, check, group: 18 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names of the bitmap: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, can_view: 1 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one new issue: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one person joins a small group: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a big group gets a project: 5 answers; compared with the first column that has them: nobody else has any.
+- Revisions 2f5de5c; from 2026-12-28T15:55:42; servers SQLite 3.55.0; shared buffers -.
+
+### Jira (team), f=1: 240,397 issues, 1,000 people
+
+| | set engine, SQLite | roaring engine, SQLite | graph index, SQLite | set engine, PostgreSQL | roaring engine, PostgreSQL | graph index, PostgreSQL |
+|---|---|---|---|---|---|---|
+| state | done | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run |
+| first bulk build | none: it loads at every open | not run | not run | not run | not run | not run |
+| build: memory, peak MB | 68.6 | not run | not run | not run | not run | not run |
+| open in a new process | ~27.5 s (median of 3) (python and imports 0.872 s) | not run | not run | not run | not run | not run |
+| open: memory settled / peak MB | 1,164 / 2,294 | not run | not run | not run | not run | not run |
+| disk before the writes, MB | tables 40 + indexes 46.7 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after them, not vacuumed | tables 40.1 + indexes 46.8 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after vacuum | tables 40.1 + indexes 41.2 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| first lookup after opening (builds the view by object) | ~1,329 ms, size 5,105; 1,159 + 18 MB | not run | not run | not run | not run | not run |
+| check, allowed | ~0.154 / 0.279 / 0.709; first pass 0.123 (max 1.18); st 0; mean 0.168, cpu 0.167 + - | not run | not run | not run | not run | not run |
+| check, refused | ~0.132 / 0.243 / 0.789; first pass 0.13 (max 1.29); st 0; mean 0.159, cpu 0.157 + - | not run | not run | not run | not run | not run |
+| check, caught up first, allowed | ~2.98 / 4 / 4.64; first pass 3.06 (max 6.58); st 1; mean 3.1, cpu 3.09 + - | not run | not run | not run | not run | not run |
+| check, caught up first, refused | ~2.93 / 3.68 / 4.15; first pass 3.08 (max 5.33); st 1; mean 2.95, cpu 2.94 + - | not run | not run | not run | not run | not run |
+| expand, heavy | ~3.31 / 5.09 / 6.27; first pass 4.57 (max 6.7); st 0; mean 3.45, cpu 3.45 + -; size 1,005 (max 1,005) | not run | not run | not run | not run | not run |
+| expand, typical | ~3.1 / 5.27 / 6.22; first pass 3.15 (max 5.15); st 0; mean 3.36, cpu 3.36 + -; size 16 (max 16) | not run | not run | not run | not run | not run |
+| expand, small | ~3.09 / 4.7 / 5.66; first pass 3.18 (max 5.49); st 0; mean 3.22, cpu 3.2 + -; size 9 (max 9) | not run | not run | not run | not run | not run |
+| who can see Y, heavy | ~5.87 / 8.39 / 10.1; first pass 6.3 (max 10.2); st 0; mean 6.2, cpu 6.15 + -; size 1,000 (max 1,000); of it 0.705 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, typical | ~3.46 / 5.25 / 6.92; first pass 2.86 (max 4.62); st 0; mean 3.68, cpu 3.67 + -; size 12 (max 12); of it 0.023 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, small | ~3.49 / 5.35 / 6.09; first pass 3.49 (max 9.57); st 0; mean 3.64, cpu 3.63 + -; size 5 (max 5); of it 0.018 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, heavy | ~49.5 / 99.6 / - (max 134, n=25); first pass 57.4 (max 85); st 0; mean 60.1, cpu 60 + -; size 14,048 (max 23,110); of it 12.2 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, typical | ~17 / 26.3 / - (max 32.7, n=50); first pass 16.5 (max 23); st 0; mean 18.5, cpu 18.5 + -; size 5,482 (max 5,654); of it 4.04 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, small | ~11.1 / 17.8 / - (max 18.1, n=25); first pass 14.2 (max 14.7); st 0; mean 11.9, cpu 11.8 + -; size 3,485 (max 3,572); of it 2.72 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, names, heavy | ~186 / 289 / - (max 290, n=25); first pass 141 (max 210); st 0; mean 190, cpu 190 + -; size 14,048 (max 23,110) | not run | not run | not run | not run | not run |
+| what can X see, names, typical | ~56.8 / 77.5 / - (max 78.9, n=50); first pass 43.3 (max 53.5); st 0; mean 58.8, cpu 58.5 + -; size 5,482 (max 5,654) | not run | not run | not run | not run | not run |
+| what can X see, names, small | ~30.2 / 41.8 / - (max 42.6, n=25); first pass 25 (max 31.6); st 0; mean 31.7, cpu 31.6 + -; size 3,485 (max 3,572) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy | ~45.7 / 90.5 / - (max 123, n=25); first pass 70.7 (max 84); st 0; mean 55.3, cpu 55.3 + -; size 14,048 (max 23,110) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical | ~14.9 / 19.8 / - (max 20.3, n=50); first pass 18.9 (max 25.8); st 0; mean 15.4, cpu 15.4 + -; size 5,482 (max 5,654) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small | ~10.3 / 15.7 / - (max 16.7, n=25); first pass 12.5 (max 16.3); st 0; mean 11.3, cpu 11 + -; size 3,485 (max 3,572) | not run | not run | not run | not run | not run |
+| check, group, heavy | ~0.077 / - / - (max 0.221, n=18); first pass 0.133 (max 0.219); st 0; mean 0.0847, cpu 0.084 + - | not run | not run | not run | not run | not run |
+| check, group, typical | ~0.0901 / - / - (max 0.182, n=15); first pass 0.0619 (max 0.0637); st 0; mean 0.1, cpu 0.0992 + - | not run | not run | not run | not run | not run |
+| check, group, small | ~0.086 / - / - (max 0.443, n=12); first pass 0.097 (max 0.146); st 0; mean 0.122, cpu 0.121 + - | not run | not run | not run | not run | not run |
+| what can X see, group, heavy | ~0.373 / - / - (max 0.479, n=5); first pass 0.507 (max 0.507); st 0; mean 0.37, cpu 0.368 + -; size 5 (max 5); of it 0.016 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, typical | ~0.316 / - / - (max 0.521, n=5); first pass 0.348 (max 0.348); st 0; mean 0.38, cpu 0.369 + -; size 2 (max 2); of it 0.01 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, small | ~0.352 / - / - (max 0.445, n=5); first pass 0.402 (max 0.402); st 0; mean 0.352, cpu 0.351 + -; size 1 (max 1); of it 0.008 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, names, heavy | ~1.5 / - / - (max 1.73, n=5); first pass 1.88 (max 1.88); st 0; mean 1.39, cpu 1.39 + -; size 5 (max 5) | not run | not run | not run | not run | not run |
+| what can X see, group, names, typical | ~1.36 / - / - (max 1.76, n=5); first pass 1.6 (max 1.6); st 0; mean 1.47, cpu 1.46 + -; size 2 (max 2) | not run | not run | not run | not run | not run |
+| what can X see, group, names, small | ~1.72 / - / - (max 1.99, n=5); first pass 1.34 (max 1.34); st 0; mean 1.57, cpu 1.57 + -; size 1 (max 1) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, heavy | ~0.36 / - / - (max 0.518, n=5); first pass 0.465 (max 0.465); st 0; mean 0.387, cpu 0.384 + -; size 5 (max 5) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, typical | ~0.382 / - / - (max 0.548, n=5); first pass 0.483 (max 0.483); st 0; mean 0.411, cpu 0.409 + -; size 2 (max 2) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, small | ~0.337 / - / - (max 0.461, n=5); first pass 0.419 (max 0.419); st 0; mean 0.36, cpu 0.358 + -; size 1 (max 1) | not run | not run | not run | not run | not run |
+| what can X see, group, can_view | ~1.06 / - / - (max 1.35, n=5); first pass 0.838 (max 0.838); st 0; mean 1.09, cpu 1.06 + -; size 0 (max 0); ALL ANSWERS EMPTY | not run | not run | not run | not run | not run |
+| insert: one new issue | ~15.3 / 19.3 / 23.2; 3 tuples a time; st 12; mean 15.7, cpu 15.4 + - | not run | not run | not run | not run | not run |
+| delete: one new issue | ~16 / 19.4 / 20.9; 3 tuples a time; st 15; mean 16.2, cpu 16.1 + - | not run | not run | not run | not run | not run |
+| insert: one person joins a small group | ~5.19 / 6.37 / 7.43; 1 tuple a time; st 4; mean 5.27, cpu 5.23 + - | not run | not run | not run | not run | not run |
+| delete: one person joins a small group | ~5.59 / 6.66 / 7.04; 1 tuple a time; st 5; mean 5.59, cpu 5.55 + - | not run | not run | not run | not run | not run |
+| insert: a big group gets a project | ~6 / - / - (max 6.51, n=5); 1 tuple a time; st 4; mean 5.85, cpu 5.85 + - | not run | not run | not run | not run | not run |
+| delete: a big group gets a project | ~6.31 / - / - (max 6.98, n=5); 1 tuple a time; st 5; mean 6.4, cpu 6.4 + - | not run | not run | not run | not run | not run |
+| memory of one call: insert: one new issue | 1,170 + 0.2 MB (insert, 3 tuples); 1,163 + 0 MB (first write after opening, 3 tuples, ~22.7 ms) | not run | not run | not run | not run | not run |
+| memory of one call: check | 1,170 + 0.2 MB (member: ... user u343 can_view ticket T183791, allowed); 1,170 + 0.2 MB (reporter: ... user u558 can_view ticket T231155, allowed); 1,170 + 0.2 MB (outsider: ... user u149 can_view ticket T59275, refused); 1,170 + 0.2 MB (hd_outsider: ... user u355 can_view ticket T235550, refused) | not run | not run | not run | not run | not run |
+| memory of one call: expand | 1,170 + 0.1 MB (heavy: T240349, size 1,005); 1,170 + 0.1 MB (typical: T208186, size 16); 1,170 + 0.1 MB (small: T103077, size 9) | not run | not run | not run | not run | not run |
+| memory of one call: who can see Y | 1,170 + 0.3 MB (heavy: T240349, size 1,000); 1,170 + 0.1 MB (typical: T208186, size 12); 1,170 + 0.1 MB (small: T103077, size 5) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see | 1,170 + 7.2 MB (heavy: u292, size 23,110); 1,170 + 1.6 MB (typical: u142, size 5,105); 1,170 + 0.9 MB (small: u991, size 3,132) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names | 1,170 + 17.9 MB (heavy: u292, size 23,110); 1,170 + 5.6 MB (typical: u142, size 5,105); 1,170 + 2.5 MB (small: u991, size 3,132) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names of the bitmap | 1,170 + 8.1 MB (heavy: u292, size 23,110); 1,170 + 1.6 MB (typical: u142, size 5,105); 1,170 + 0.9 MB (small: u991, size 3,132) | not run | not run | not run | not run | not run |
+| memory of one call: check, group | 1,170 + 0.2 MB (heavy: member group team122 role_developers project P32, allowed); 1,170 + 0.2 MB (heavy: member group team122 role_developers project P98, refused) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group | 1,170 + 0 MB (heavy: team122, size 5); 1,170 + 0 MB (typical: team108, size 2); 1,170 + 0 MB (small: team10, size 1) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names | 1,170 + 0.1 MB (heavy: team122, size 5); 1,170 + 0.1 MB (typical: team108, size 2); 1,170 + 0 MB (small: team10, size 1) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names of the bitmap | 1,170 + 0 MB (heavy: team122, size 5); 1,170 + 0 MB (typical: team108, size 2); 1,170 + 0 MB (small: team10, size 1) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, can_view | 1,170 + 0.1 MB (any: team122, size 0) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one new issue | 1,170 + 0.1 MB (delete, 3 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one person joins a small group | 1,170 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one person joins a small group | 1,170 + 0 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a big group gets a project | 1,170 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a big group gets a project | 1,170 + 0 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| one process after the reads: memory settled / peak MB | 1,175 / 2,295 | not run | not run | not run | not run | not run |
+| server CPU beside the writes, s | - | not run | not run | not run | not run | not run |
+
+- Answers, check: 4986 answers; compared with the first column that has them: nobody else has any.
+- Answers, expand: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, who can see Y: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names of the bitmap: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, check, group: 15 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names of the bitmap: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, can_view: 1 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one new issue: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one person joins a small group: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a big group gets a project: 5 answers; compared with the first column that has them: nobody else has any.
+- Revisions 2f5de5c; from 2026-12-28T16:07:40; servers SQLite 3.55.0; shared buffers -.
+
+### Confluence (open), f=1: 600,800 pages, 1,000 people, 5% of pages restricted
+
+| | set engine, SQLite | roaring engine, SQLite | graph index, SQLite | set engine, PostgreSQL | roaring engine, PostgreSQL | graph index, PostgreSQL |
+|---|---|---|---|---|---|---|
+| state | done | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run |
+| first bulk build | none: it loads at every open | not run | not run | not run | not run | not run |
+| build: memory, peak MB | 68.6 | not run | not run | not run | not run | not run |
+| open in a new process | ~130 s (median of 3) (python and imports 1.11 s) | not run | not run | not run | not run | not run |
+| open: memory settled / peak MB | 4,393 / 10,398 | not run | not run | not run | not run | not run |
+| disk before the writes, MB | tables 213 + indexes 241 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after them, not vacuumed | tables 213 + indexes 241 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after vacuum | tables 213 + indexes 217 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| first lookup after opening (builds the view by object) | ~10,153 ms, size 94,417; 4,393 + 89.8 MB | not run | not run | not run | not run | not run |
+| check, allowed | ~0.268 / 0.617 / 2.04; first pass 0.228 (max 4.54); st 0; mean 0.339, cpu 0.306 + - | not run | not run | not run | not run | not run |
+| check, refused | ~0.304 / 0.661 / 1.79; first pass 0.27 (max 6.96); st 0; mean 0.373, cpu 0.349 + - | not run | not run | not run | not run | not run |
+| check, caught up first, allowed | ~12.7 / 23.8 / 29.1; first pass 11.1 (max 26.2); st 1; mean 13.9, cpu 12 + - | not run | not run | not run | not run | not run |
+| check, caught up first, refused | ~11.5 / 14.3 / 18.1; first pass 11.1 (max 28.9); st 1; mean 11.8, cpu 11.7 + - | not run | not run | not run | not run | not run |
+| expand, heavy | ~8.16 / 25.2 / 39; first pass 9.63 (max 33.7); st 0; mean 10.6, cpu 10.6 + -; size 1,003 (max 1,003) | not run | not run | not run | not run | not run |
+| expand, typical | ~8.79 / 23.4 / 35.9; first pass 8.47 (max 32.9); st 0; mean 10.9, cpu 10.9 + -; size 77 (max 87) | not run | not run | not run | not run | not run |
+| expand, small | ~17.5 / 33.3 / 40.5; first pass 15.6 (max 40.5); st 0; mean 17.4, cpu 17.3 + -; size 4 (max 4) | not run | not run | not run | not run | not run |
+| who can see Y, heavy | ~14 / 32.9 / 56.5; first pass 10.9 (max 41.3); st 0; mean 16.6, cpu 16.6 + -; size 1,000 (max 1,000); of it 0.839 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, typical | ~10.9 / 35.9 / 42.1; first pass 12.5 (max 37.3); st 0; mean 14.4, cpu 14.4 + -; size 74 (max 84); of it 0.096 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, small | ~23.5 / 42.4 / 45.9; first pass 19.1 (max 40.9); st 0; mean 22.8, cpu 22.6 + -; size 1 (max 1); of it 0.015 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, heavy | ~964 / 1,620 / - (max 1,988, n=25); first pass 1,204 (max 1,727); st 0; mean 1,058, cpu 1,057 + -; size 134,218 (max 192,712); of it 136 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, typical | ~652 / 901 / - (max 1,228, n=50); first pass 766 (max 946); st 0; mean 679, cpu 678 + -; size 97,720 (max 103,591); of it 88.8 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, small | ~490 / 578 / - (max 686, n=25); first pass 580 (max 709); st 0; mean 504, cpu 503 + -; size 83,837 (max 83,871); of it 66.7 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, names, heavy | ~8,522 / - / - (max 8,522, n=1); FIRST PASS ONLY; st 0; mean 8,522, cpu 8,497 + -; size 192,712 (max 192,712); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, typical | ~8,667 / - / - (max 8,667, n=1); FIRST PASS ONLY; st 0; mean 8,667, cpu 8,645 + -; size 94,417 (max 94,417); stopped after 1 of 10: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, small | ~8,371 / - / - (max 8,371, n=1); FIRST PASS ONLY; st 0; mean 8,371, cpu 8,365 + -; size 83,791 (max 83,791); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy | ~1,309 / 1,737 / - (max 1,901, n=25); first pass 1,219 (max 1,313); st 0; mean 1,362, cpu 1,360 + -; size 134,218 (max 192,712) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical | ~897 / 1,042 / - (max 1,092, n=50); first pass 684 (max 948); st 0; mean 890, cpu 883 + -; size 97,720 (max 103,591) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small | ~757 / 832 / - (max 855, n=25); first pass 599 (max 657); st 0; mean 761, cpu 759 + -; size 83,837 (max 83,871) | not run | not run | not run | not run | not run |
+| check, group, heavy | ~0.0746 / - / - (max 0.119, n=18); first pass 0.103 (max 0.242); st 0; mean 0.0822, cpu 0.0814 + - | not run | not run | not run | not run | not run |
+| check, group, typical | ~0.0767 / - / - (max 0.25, n=18); first pass 0.0441 (max 0.0512); st 0; mean 0.0959, cpu 0.0949 + - | not run | not run | not run | not run | not run |
+| check, group, small | ~0.0729 / - / - (max 0.513, n=18); first pass 0.0729 (max 0.138); st 0; mean 0.115, cpu 0.114 + - | not run | not run | not run | not run | not run |
+| what can X see, group, heavy | ~1.87 / - / - (max 2.64, n=5); first pass 2.59 (max 2.59); st 0; mean 1.94, cpu 1.94 + -; size 413 (max 413); of it 0.353 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, typical | ~2.01 / - / - (max 2.53, n=5); first pass 2.05 (max 2.05); st 0; mean 2.06, cpu 2.05 + -; size 376 (max 376); of it 0.44 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, small | ~1.66 / - / - (max 1.91, n=5); first pass 2.08 (max 2.08); st 0; mean 1.65, cpu 1.65 + -; size 324 (max 324); of it 0.45 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, names, heavy | ~4.94 / - / - (max 5.31, n=5); first pass 5.01 (max 5.01); st 0; mean 4.93, cpu 4.93 + -; size 413 (max 413) | not run | not run | not run | not run | not run |
+| what can X see, group, names, typical | ~4.66 / - / - (max 5.37, n=5); first pass 5.07 (max 5.07); st 0; mean 4.68, cpu 4.68 + -; size 376 (max 376) | not run | not run | not run | not run | not run |
+| what can X see, group, names, small | ~4.14 / - / - (max 4.98, n=5); first pass 3.44 (max 3.44); st 0; mean 4.26, cpu 4.24 + -; size 324 (max 324) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, heavy | ~1.36 / - / - (max 1.96, n=5); first pass 1.65 (max 1.65); st 0; mean 1.53, cpu 1.52 + -; size 413 (max 413) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, typical | ~1.78 / - / - (max 2, n=5); first pass 1.81 (max 1.81); st 0; mean 1.6, cpu 1.6 + -; size 376 (max 376) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, small | ~1.52 / - / - (max 1.66, n=5); first pass 1.1 (max 1.1); st 0; mean 1.55, cpu 1.54 + -; size 324 (max 324) | not run | not run | not run | not run | not run |
+| what can X see, group, can_view | ~0.958 / - / - (max 1.1, n=5); first pass 1.01 (max 1.01); st 0; mean 0.996, cpu 0.951 + -; size 0 (max 0); ALL ANSWERS EMPTY | not run | not run | not run | not run | not run |
+| insert: one new page | ~87.1 / 109 / 123; 6 tuples a time; st 24; mean 87.8, cpu 85.4 + - | not run | not run | not run | not run | not run |
+| delete: one new page | ~87.1 / 110 / 134; 6 tuples a time; st 30; mean 89.6, cpu 87.1 + - | not run | not run | not run | not run | not run |
+| insert: one person joins a small group | ~14 / 17.4 / 20.5; 1 tuple a time; st 4; mean 14.3, cpu 14.1 + - | not run | not run | not run | not run | not run |
+| delete: one person joins a small group | ~14.5 / 17.4 / 18.7; 1 tuple a time; st 5; mean 14.7, cpu 14.5 + - | not run | not run | not run | not run | not run |
+| insert: a big group gets a space | ~15 / - / - (max 22.8, n=5); 1 tuple a time; st 4; mean 16.9, cpu 14.6 + - | not run | not run | not run | not run | not run |
+| delete: a big group gets a space | ~19.5 / - / - (max 21.5, n=5); 1 tuple a time; st 5; mean 19.1, cpu 15.9 + - | not run | not run | not run | not run | not run |
+| insert: a page is restricted | ~72.4 / - / - (max 78.8, n=5); 4 tuples a time; st 18; mean 70.6, cpu 63.6 + - | not run | not run | not run | not run | not run |
+| delete: a page is restricted | ~70.5 / - / - (max 81.9, n=5); 4 tuples a time; st 18; mean 69, cpu 62.6 + - | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names | 4,460 + 449 MB (heavy: u274, in its timed call, size 192,712, ~8,522 ms); 4,468 + 449 MB (typical: u503, in its timed call, size 94,417, ~8,667 ms); 4,464 + 442 MB (small: u983, in its timed call, size 83,791, ~8,371 ms) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one new page | 4,393 + 0.4 MB (first write after opening, 6 tuples, ~96.6 ms); 4,454 + 0.3 MB (insert, 6 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: check | 4,454 + 0.3 MB (listed: ... user u703 can_view page PG93025, allowed); 4,454 + 0.3 MB (intersection: ... user u517 can_view page PG333618, allowed); 4,454 + 0.3 MB (listed: ... user u355 can_view page PG15928, refused); 4,454 + 0.3 MB (intersection: ... user u53 can_view page PG600148, refused) | not run | not run | not run | not run | not run |
+| memory of one call: expand | 4,454 + 0.2 MB (heavy: PG97511, size 1,003); 4,454 + 0.1 MB (typical: PG597707, size 71); 4,454 + 0.1 MB (small: PG119187, size 4) | not run | not run | not run | not run | not run |
+| memory of one call: who can see Y | 4,454 + 0.3 MB (heavy: PG97511, size 1,000); 4,454 + 0.1 MB (typical: PG597707, size 68); 4,454 + 0.1 MB (small: PG119187, size 1) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see | 4,454 + 51.9 MB (heavy: u274, size 192,712); 4,454 + 28.1 MB (typical: u503, size 94,417); 4,454 + 15.2 MB (small: u983, size 83,791) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names of the bitmap | 4,454 + 51.9 MB (heavy: u274, size 192,712); 4,454 + 27.1 MB (typical: u503, size 94,417); 4,454 + 16.9 MB (small: u983, size 83,791) | not run | not run | not run | not run | not run |
+| memory of one call: check, group | 4,454 + 0.2 MB (heavy: member group g45 view_listed page PG440, allowed); 4,454 + 0.2 MB (heavy: member group g45 view_listed page PG7608, refused) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group | 4,454 + 0.2 MB (heavy: g45, size 413); 4,454 + 0.2 MB (typical: g5, size 376); 4,454 + 0.1 MB (small: g57, size 324) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names | 4,454 + 0.4 MB (heavy: g45, size 413); 4,454 + 0.3 MB (typical: g5, size 376); 4,454 + 0.2 MB (small: g57, size 324) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names of the bitmap | 4,454 + 0.2 MB (heavy: g45, size 413); 4,454 + 0.2 MB (typical: g5, size 376); 4,454 + 0.1 MB (small: g57, size 324) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, can_view | 4,454 + 0.1 MB (any: g45, size 0) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one new page | 4,454 + 0.2 MB (delete, 6 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one person joins a small group | 4,454 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one person joins a small group | 4,454 + 0.1 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a big group gets a space | 4,454 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a big group gets a space | 4,454 + 0.1 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a page is restricted | 4,454 + 0.2 MB (insert, 4 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a page is restricted | 4,454 + 0.2 MB (delete, 4 tuples) | not run | not run | not run | not run | not run |
+| one process after the reads: memory settled / peak MB | 4,463 / 10,400 | not run | not run | not run | not run | not run |
+| server CPU beside the writes, s | - | not run | not run | not run | not run | not run |
+
+- Answers, check: 4922 answers; compared with the first column that has them: nobody else has any.
+- Answers, expand: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, who can see Y: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names of the bitmap: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, check, group: 18 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names of the bitmap: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, can_view: 1 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one new page: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one person joins a small group: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a big group gets a space: 5 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a page is restricted: 5 answers; compared with the first column that has them: nobody else has any.
+- Revisions 2f5de5c; from 2026-12-28T16:11:50; servers SQLite 3.55.0; shared buffers -.
+
+### Confluence (open), f=1: 600,800 pages, 1,000 people, 50% of pages restricted
+
+| | set engine, SQLite | roaring engine, SQLite | graph index, SQLite | set engine, PostgreSQL | roaring engine, PostgreSQL | graph index, PostgreSQL |
+|---|---|---|---|---|---|---|
+| state | done | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run | NO RECORD: this cell was not run |
+| first bulk build | none: it loads at every open | not run | not run | not run | not run | not run |
+| build: memory, peak MB | 68.4 | not run | not run | not run | not run | not run |
+| open in a new process | ~96.4 s (median of 3) (python and imports 0.637 s) | not run | not run | not run | not run | not run |
+| open: memory settled / peak MB | 4,420 / 10,282 | not run | not run | not run | not run | not run |
+| disk before the writes, MB | tables 213 + indexes 243 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after them, not vacuumed | tables 213 + indexes 243 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| disk after vacuum | tables 213 + indexes 218 (the engine's own 0 + 0) | not run | not run | not run | not run | not run |
+| first lookup after opening (builds the view by object) | ~7,479 ms, size 23,914; 4,420 + 74.6 MB | not run | not run | not run | not run | not run |
+| check, allowed | ~0.15 / 0.313 / 1.04; first pass 0.157 (max 1.01); st 0; mean 0.177, cpu 0.176 + - | not run | not run | not run | not run | not run |
+| check, refused | ~0.299 / 0.621 / 1.35; first pass 0.262 (max 2.89); st 0; mean 0.354, cpu 0.352 + - | not run | not run | not run | not run | not run |
+| check, caught up first, allowed | ~10.3 / 12.8 / 13.7; first pass 11.2 (max 26.2); st 1; mean 10.7, cpu 10.6 + - | not run | not run | not run | not run | not run |
+| check, caught up first, refused | ~9.72 / 11.9 / 13.1; first pass 11.2 (max 27.1); st 1; mean 10, cpu 10 + - | not run | not run | not run | not run | not run |
+| expand, heavy | ~5.47 / 20.8 / 21.9; first pass 5.89 (max 21.8); st 0; mean 7.21, cpu 7.18 + -; size 1,003 (max 1,003) | not run | not run | not run | not run | not run |
+| expand, typical | ~6.44 / 20.7 / 21.9; first pass 6.11 (max 21.6); st 0; mean 8.25, cpu 8.22 + -; size 22 (max 28) | not run | not run | not run | not run | not run |
+| expand, small | ~8.13 / 20 / 22.7; first pass 7.97 (max 21.1); st 0; mean 9.75, cpu 9.73 + -; size 4 (max 4) | not run | not run | not run | not run | not run |
+| who can see Y, heavy | ~7.69 / 21.8 / 24.2; first pass 8.16 (max 22.8); st 0; mean 8.91, cpu 8.88 + -; size 1,000 (max 1,000); of it 0.693 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, typical | ~6.52 / 20.7 / 23; first pass 6.35 (max 20.1); st 0; mean 8.17, cpu 8.16 + -; size 19 (max 25); of it 0.025 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| who can see Y, small | ~7.83 / 19.8 / 20.9; first pass 8.33 (max 38.2); st 0; mean 9.51, cpu 9.5 + -; size 1 (max 1); of it 0.012 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, heavy | ~197 / 286 / - (max 442, n=25); first pass 206 (max 288); st 0; mean 216, cpu 216 + -; size 36,798 (max 54,067); of it 27.9 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, typical | ~135 / 172 / - (max 219, n=50); first pass 134 (max 143); st 0; mean 137, cpu 137 + -; size 26,016 (max 27,102); of it 19.6 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, small | ~103 / 110 / - (max 161, n=25); first pass 104 (max 108); st 0; mean 105, cpu 105 + -; size 20,679 (max 20,692); of it 15.5 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, names, heavy | ~5,750 / - / - (max 5,750, n=1); FIRST PASS ONLY; st 0; mean 5,750, cpu 5,748 + -; size 54,067 (max 54,067); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, typical | ~4,661 / - / - (max 4,661, n=1); FIRST PASS ONLY; st 0; mean 4,661, cpu 4,659 + -; size 23,914 (max 23,914); stopped after 1 of 10: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names, small | ~4,675 / - / - (max 4,675, n=1); FIRST PASS ONLY; st 0; mean 4,675, cpu 4,674 + -; size 20,667 (max 20,667); stopped after 1 of 5: a call took over 2 s, so one is made at most | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, heavy | ~186 / 293 / - (max 382, n=25); first pass 174 (max 265); st 0; mean 212, cpu 212 + -; size 36,798 (max 54,067) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, typical | ~131 / 160 / - (max 182, n=50); first pass 124 (max 139); st 0; mean 134, cpu 134 + -; size 26,016 (max 27,102) | not run | not run | not run | not run | not run |
+| what can X see, names of the bitmap, small | ~104 / 122 / - (max 155, n=25); first pass 98.4 (max 159); st 0; mean 107, cpu 107 + -; size 20,679 (max 20,692) | not run | not run | not run | not run | not run |
+| check, group, heavy | ~0.0563 / - / - (max 0.183, n=18); first pass 0.115 (max 0.198); st 0; mean 0.0687, cpu 0.068 + - | not run | not run | not run | not run | not run |
+| check, group, typical | ~0.0435 / - / - (max 0.174, n=18); first pass 0.0445 (max 0.07); st 0; mean 0.058, cpu 0.0573 + - | not run | not run | not run | not run | not run |
+| check, group, small | ~0.044 / - / - (max 0.509, n=18); first pass 0.0435 (max 0.0546); st 0; mean 0.077, cpu 0.0764 + - | not run | not run | not run | not run | not run |
+| what can X see, group, heavy | ~8.87 / - / - (max 10, n=5); first pass 10.2 (max 10.2); st 0; mean 9.08, cpu 9.08 + -; size 3,288 (max 3,288); of it 2.39 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, typical | ~8.09 / - / - (max 16.3, n=5); first pass 9.3 (max 9.3); st 0; mean 9.92, cpu 9.92 + -; size 2,949 (max 2,949); of it 2.11 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, small | ~8.64 / - / - (max 12.1, n=5); first pass 8.35 (max 8.35); st 0; mean 9.29, cpu 9.23 + -; size 2,756 (max 2,756); of it 2.31 ms the benchmark's naming | not run | not run | not run | not run | not run |
+| what can X see, group, names, heavy | ~29.2 / - / - (max 32.9, n=5); first pass 31.6 (max 31.6); st 0; mean 30.1, cpu 30 + -; size 3,288 (max 3,288) | not run | not run | not run | not run | not run |
+| what can X see, group, names, typical | ~28.5 / - / - (max 29.4, n=5); first pass 34.1 (max 34.1); st 0; mean 28, cpu 28 + -; size 2,949 (max 2,949) | not run | not run | not run | not run | not run |
+| what can X see, group, names, small | ~21.8 / - / - (max 36.5, n=5); first pass 25 (max 25); st 0; mean 24.3, cpu 24.3 + -; size 2,756 (max 2,756) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, heavy | ~8.2 / - / - (max 9.82, n=5); first pass 13.5 (max 13.5); st 0; mean 8.66, cpu 8.66 + -; size 3,288 (max 3,288) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, typical | ~6.75 / - / - (max 7.8, n=5); first pass 12.6 (max 12.6); st 0; mean 6.98, cpu 6.95 + -; size 2,949 (max 2,949) | not run | not run | not run | not run | not run |
+| what can X see, group, names of the bitmap, small | ~6.3 / - / - (max 12.7, n=5); first pass 7.21 (max 7.21); st 0; mean 7.68, cpu 7.66 + -; size 2,756 (max 2,756) | not run | not run | not run | not run | not run |
+| what can X see, group, can_view | 0.562 / - / - (max 0.701, n=5); first pass 0.791 (max 0.791); st 0; mean 0.575, cpu 0.573 + -; size 0 (max 0); ALL ANSWERS EMPTY | not run | not run | not run | not run | not run |
+| insert: one new page | ~65.9 / 76.2 / 82.5; 6 tuples a time; st 24; mean 67.3, cpu 67.1 + - | not run | not run | not run | not run | not run |
+| delete: one new page | ~67.3 / 80.1 / 84.5; 6 tuples a time; st 30; mean 68.7, cpu 68.5 + - | not run | not run | not run | not run | not run |
+| insert: one person joins a small group | ~11 / 13.1 / 16.4; 1 tuple a time; st 4; mean 11.3, cpu 11.3 + - | not run | not run | not run | not run | not run |
+| delete: one person joins a small group | ~11.3 / 13.1 / 14.7; 1 tuple a time; st 5; mean 11.4, cpu 11.4 + - | not run | not run | not run | not run | not run |
+| insert: a big group gets a space | ~11.7 / - / - (max 14.9, n=5); 1 tuple a time; st 4; mean 12.2, cpu 12.2 + - | not run | not run | not run | not run | not run |
+| delete: a big group gets a space | ~12.5 / - / - (max 14, n=5); 1 tuple a time; st 5; mean 12.7, cpu 12.7 + - | not run | not run | not run | not run | not run |
+| insert: a page is restricted | ~44.8 / - / - (max 46.1, n=5); 4 tuples a time; st 18; mean 44.9, cpu 44.9 + - | not run | not run | not run | not run | not run |
+| delete: a page is restricted | ~44.6 / - / - (max 45.3, n=5); 4 tuples a time; st 18; mean 44.7, cpu 44.7 + - | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names | 4,490 + 252 MB (typical: u470, in its timed call, size 23,914, ~4,661 ms); 4,490 + 251 MB (small: u979, in its timed call, size 20,667, ~4,675 ms); 4,488 + 246 MB (heavy: u274, in its timed call, size 54,067, ~5,750 ms) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one new page | 4,419 + 0.5 MB (first write after opening, 6 tuples, ~73.7 ms); 4,485 + 0.3 MB (insert, 6 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: check | 4,485 + 0.2 MB (listed: ... user u274 can_view page PG354666, allowed); 4,485 + 0.2 MB (intersection: ... user u329 can_view page PG118253, allowed); 4,485 + 0.2 MB (listed: ... user u7 can_view page PG28379, refused); 4,485 + 0.2 MB (space_member: ... user u603 can_view page PG491568, refused) | not run | not run | not run | not run | not run |
+| memory of one call: expand | 4,485 + 0.1 MB (heavy: PG96073, size 1,003); 4,485 + 0 MB (typical: PG286191, size 20); 4,485 + 0 MB (small: PG101753, size 4) | not run | not run | not run | not run | not run |
+| memory of one call: who can see Y | 4,485 + 0.3 MB (heavy: PG96073, size 1,000); 4,485 + 0 MB (typical: PG286191, size 17); 4,485 + 0 MB (small: PG101753, size 1) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see | 4,485 + 14.7 MB (heavy: u274, size 54,067); 4,485 + 8 MB (typical: u470, size 23,914); 4,485 + 5.4 MB (small: u979, size 20,667) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, names of the bitmap | 4,485 + 15.1 MB (heavy: u274, size 54,067); 4,485 + 8.4 MB (typical: u470, size 23,914); 4,485 + 5.7 MB (small: u979, size 20,667) | not run | not run | not run | not run | not run |
+| memory of one call: check, group | 4,485 + 0.2 MB (heavy: member group g43 view_listed page PG62, allowed); 4,485 + 0.2 MB (heavy: member group g43 view_listed page PG7608, refused) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group | 4,485 + 1 MB (heavy: g43, size 3,288); 4,485 + 1 MB (typical: g8, size 2,949); 4,485 + 1 MB (small: g21, size 2,756) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names | 4,485 + 2.1 MB (heavy: g43, size 3,288); 4,485 + 1.8 MB (typical: g8, size 2,949); 4,485 + 1.8 MB (small: g21, size 2,756) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, names of the bitmap | 4,485 + 1 MB (heavy: g43, size 3,288); 4,485 + 1 MB (typical: g8, size 2,949); 4,485 + 1 MB (small: g21, size 2,756) | not run | not run | not run | not run | not run |
+| memory of one call: what can X see, group, can_view | 4,485 + 0 MB (any: g43, size 0) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one new page | 4,485 + 0.2 MB (delete, 6 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: insert: one person joins a small group | 4,485 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: one person joins a small group | 4,485 + 0.1 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a big group gets a space | 4,485 + 0.1 MB (insert, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a big group gets a space | 4,485 + 0.1 MB (delete, 1 tuple) | not run | not run | not run | not run | not run |
+| memory of one call: insert: a page is restricted | 4,485 + 0.3 MB (insert, 4 tuples) | not run | not run | not run | not run | not run |
+| memory of one call: delete: a page is restricted | 4,485 + 0.2 MB (delete, 4 tuples) | not run | not run | not run | not run | not run |
+| one process after the reads: memory settled / peak MB | 4,490 / 10,283 | not run | not run | not run | not run | not run |
+| server CPU beside the writes, s | - | not run | not run | not run | not run | not run |
+
+- Answers, check: 4946 answers; compared with the first column that has them: nobody else has any.
+- Answers, expand: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, who can see Y: 100 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, names of the bitmap: 20 answers; compared with the first column that has them: nobody else has any.
+- Answers, check, group: 18 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, names of the bitmap: 3 answers; compared with the first column that has them: nobody else has any.
+- Answers, what can X see, group, can_view: 1 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one new page: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: one person joins a small group: 200 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a big group gets a space: 5 answers; compared with the first column that has them: nobody else has any.
+- Answers, insert: a page is restricted: 5 answers; compared with the first column that has them: nobody else has any.
+- Revisions 2f5de5c; from 2026-12-28T15:43:59; servers SQLite 3.55.0; shared buffers -.
+
