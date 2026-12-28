@@ -373,7 +373,7 @@ def test_late_gc_rows_are_load_bearing():
         primary = _primary_pairs(g.session, 'g')
         assert replica.pairs == primary
         assert g.session.get(Node, gc_node) is None, (
-            f'id {gc_node} was re-handed to a new node: zanzibar_node lost AUTOINCREMENT, '
+            f'id {gc_node} was re-handed to a new node: zanzibar_node_v2 lost AUTOINCREMENT, '
             f'so a stale id can name a DIFFERENT live node again (TK154)')
         u9 = g.widx._get_concrete('...', 'user', 'u9')
         assert u9 is not None and u9.id > gc_node, (u9, gc_node)

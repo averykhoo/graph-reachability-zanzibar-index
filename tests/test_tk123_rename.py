@@ -76,7 +76,7 @@ def test_old_names_do_not_import(old):
     assert not hasattr(gi, 'Store') and not hasattr(gm, 'Store')
     assert 'Store' not in gi.__all__ and 'IndexStore' in gi.__all__
     assert gi.IndexStore is gm.IndexStore
-    assert gi.IndexStore.__tablename__ == 'zanzibar_store'
+    assert gi.IndexStore.__tablename__ == 'zanzibar_store_v2'
     assert st.Store.__module__ == 'zanzibar.store._store'
     assert 'Store' in st.__all__ and 'ConnectedStore' not in st.__all__
 

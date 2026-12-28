@@ -512,7 +512,7 @@ def test_a_staged_update_or_delete_is_flushed_too(session, how):
 
     stage(session)
     stored = session.connection().exec_driver_sql(
-        'SELECT reference_count FROM zanzibar_node').scalars().all()
+        'SELECT reference_count FROM zanzibar_node_v2').scalars().all()
     assert stored == ([7] if how == 'dirty' else [])
 
 
@@ -775,7 +775,7 @@ UNDECORATED = {
             'check check_many lookup lookup_reverse expand result_keys excluded_keys '
             'lookup_bitmap lookup_reverse_bitmap lookup_page watermark lag verify'},
     'store.schema_io': {
-        CORE: 'refuse_reusable_node_ids missing_tables', READS: 'load_schema'},
+        CORE: 'missing_tables', READS: 'load_schema'},
     'store.source': {
         CORE: 'assert_read_isolation refuse_autocommit lock_source', OWN: 'snapshot_read',
         'log rows are flushed where they are appended':
@@ -899,7 +899,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('any_pair', ['zanzibar_node']) in unflushed_reads
+        assert ('any_pair', ['zanzibar_node_v2']) in unflushed_reads
         s.rollback()
 
 

@@ -66,7 +66,7 @@ from .apply import advance_index, ensure_cursor
 from .build import BuildReport, IndexExists, _build_index
 from .models import IndexCursor, TupleLog
 from .schema_io import (TablesNotCreated, ensure_schema, missing_tables,
-                        open_graph_index, refuse_reusable_node_ids, save_schema)
+                        open_graph_index, save_schema)
 # StaleRead lives with the evaluator that raises it first (TupleSource.check);
 # re-exported here for backward compatibility.
 from .source import (StaleRead, TupleSource, _require_clean_session, assert_read_isolation,
@@ -544,13 +544,6 @@ class Store:
             # transaction on purpose (see ``probe_store_write_lock``); released by this
             # constructor's own bootstrap commit below.
             probe_store_write_lock(session, store_id)
-            # TK154: a 0.0.x SQLite file's zanzibar_node reuses deleted ids; refuse it.
-            # Inside this transaction on purpose: the bootstrap commit (or the rollback
-            # below) ends the read, whereas a read AFTER the commit left the session holding
-            # a stale WAL snapshot, so the next write raised "database is locked"
-            # (tests/test_zt_p1_hardening.py::test_no_false_gap_when_log_ids_interleave_across_stores,
-            # PROBE 2026-10-16). A missing table is left to the TablesNotCreated path.
-            refuse_reusable_node_ids(session)
             # TK140 (0.0.4 trial BROKEN-3): refuse to be BORN over tuples the log cannot
             # replay, before anything (the SchemaRecord included) is written.
             _reject_unlogged_adoption(session, store_id)
@@ -634,7 +627,7 @@ class Store:
         already has an index (``IndexExists``; open it with ``Store(session, id)``),
         SQL of your own that changes the store while the index is built (a ``RuntimeError``;
         other writers wait), an isolation level other than READ COMMITTED
-        (``UnsafeIsolationLevel``), an outdated SQLite database (``TablesOutdated``),
+        (``UnsafeIsolationLevel``),
         missing tables (``TablesNotCreated``), and a stored object-wildcard tuple
         (``doc:*``) whose shape is not declared in ``object_wildcard_shapes``
         (``ValueError`` with ``bulk=True``, ``AdmissionRejected`` with ``bulk=False``).
@@ -659,7 +652,6 @@ class Store:
                 assert_read_isolation(session)
                 # First: once a transaction has read, SQLite does not wait for another writer.
                 lock_source(session, store_id)
-                refuse_reusable_node_ids(session)
                 if schema is not None:
                     # D2: flushed, not committed. build_index's clean-session guard ignores a
                     # flushed row, so its one commit lands schema + index together and its
@@ -1295,7 +1287,7 @@ class Store:
         userset takes several, and if writers keep changing the index under it the last of them
         are made while index writers wait (PostgreSQL: the store row ``FOR SHARE``; SQLite: one
         snapshot). Where they cannot be held off (a hot standby, a role without UPDATE on
-        ``zanzibar_store``, autocommit) it raises ``StaleLookupIds``: call it again. That wait and
+        ``zanzibar_store_v2``, autocommit) it raises ``StaleLookupIds``: call it again. That wait and
         that hold have no bound of their own (DEC-47): set ``lock_timeout`` (refused as above) or
         ``statement_timeout`` (the database's own error) to bound them.
 

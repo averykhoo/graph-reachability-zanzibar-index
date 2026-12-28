@@ -48,6 +48,7 @@ from benchmarks import atlassian_scale_bench as base
 from benchmarks import atlassian_scale_gen as gen
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import closure_stream, pairsets
+from zanzibar.graphindex.models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue
 from zanzibar.store import build as store_build
 from zanzibar.store import build_index
 
@@ -192,9 +193,9 @@ def build(a) -> None:
     after = sizes(a.db, eng, a.at)
     with eng.connect() as c:
         rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t in (
-            'zanzibar_node', 'zanzibar_edge', 'zanzibar_reach_in', 'zanzibar_reach_out',
-            'zanzibar_reach_family', 'zanzibar_reach_where', 'zanzibar_residue')}
-        pairs = rows['zanzibar_edge']
+            'zanzibar_node_v2', 'zanzibar_edge_v2', 'zanzibar_reach_in', 'zanzibar_reach_out',
+            'zanzibar_reach_family', 'zanzibar_reach_where', 'zanzibar_residue_v2')}
+        pairs = rows['zanzibar_edge_v2']
         if a.form == 'sets':        # the members of every reach_in row
             pairs = sum(len(pairsets.decode_in(body).members) for body, in c.execution_options(
                 yield_per=1000).execute(text('select body from zanzibar_reach_in')))
@@ -268,7 +269,7 @@ def sample(session, store: str, tickets: int, users: int, seed_: int = 3) -> dic
                                     f"where store_id = :s and object_type = 'ticket' and {where}"))
 
     def node(predicate: str, type_: str, name: str) -> int | None:
-        got = q('select id from zanzibar_node where store_id = :s and predicate = :p and '
+        got = q('select id from zanzibar_node_v2 where store_id = :s and predicate = :p and '
                 "type = :t and name = :n and wildcard = ''", p=predicate, t=type_, n=name)
         return got[0][0] if got else None
 
@@ -302,7 +303,7 @@ def sample(session, store: str, tickets: int, users: int, seed_: int = 3) -> dic
         seen['tickets'] += 1
         for relation in ('can_view', 'can_edit', 'browse'):
             obj = node(relation, 'ticket', ticket)
-            found = q('select stars, neg, upos from zanzibar_residue where object_node_id = :o',
+            found = q('select stars, neg, upos from zanzibar_residue_v2 where object_node_id = :o',
                       o=obj) if obj else []
             stars, neg, upos = map(json.loads, found[0]) if found else ([], [], [])
             for user in sorted({*r.sample(people, min(users, len(people))), *named}):
@@ -331,8 +332,9 @@ def check_store(session, store: str, tickets: int, users: int) -> dict:
         out['problems'].append(f'the two directions differ: {both}')
     if not out['allow'] or not out['deny']:
         out['problems'].append('the sample has no ALLOW or no DENY: it says nothing')
-    rows = {t: session.execute(text(f'select count(*) from zanzibar_{t}')).scalar_one() for t in
-            ('node', 'residue', 'reach_in', 'reach_out', 'reach_family', 'reach_where')}
+    rows = {m.__tablename__.removeprefix('zanzibar_').removesuffix('_v2'):
+            session.execute(text(f'select count(*) from {m.__tablename__}')).scalar_one() for m in
+            (Node, Residue, ReachIn, ReachOut, ReachFamily, ReachWhere)}
     out['counts'] = dict(rows, pairs=both['reach_in'][0])
     return out
 

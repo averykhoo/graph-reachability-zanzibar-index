@@ -382,7 +382,7 @@ _FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, Ind
 def _count_tables(session: Session) -> None:
     """Statistics for what a build filled, on PostgreSQL only (TK-378). Called last: it holds
     its locks to the commit. NOT on SQLite: nothing there renews them, so those of a store
-    built small would make every check read all of ``zanzibar_edge`` once it has grown."""
+    built small would make every check read all of ``zanzibar_edge_v2`` once it has grown."""
     absent = set(missing_tables(session))
     for table in _FILLED:
         if table not in absent:

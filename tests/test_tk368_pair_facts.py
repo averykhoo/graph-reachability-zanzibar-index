@@ -297,7 +297,7 @@ def test_the_referee_comparison_needs_no_edge_rows(engine):
     finally:
         event.remove(engine, 'before_cursor_execute', note)
     assert seen['compared'] > 50 and seen['direct'] > 1 and seen['paths'] > 1000, seen
-    named = [q for q in sent if 'zanzibar_edge' in q and not q.lstrip().startswith(
+    named = [q for q in sent if 'zanzibar_edge_v2' in q and not q.lstrip().startswith(
         ('create', 'drop', 'pragma'))]
     assert any('zanzibar_reach_in' in q for q in sent) and not named, named[:2]
 

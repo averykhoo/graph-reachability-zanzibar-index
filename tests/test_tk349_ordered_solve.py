@@ -430,7 +430,7 @@ def _move_cost(engine, below, name):
     rows = sum(w.outbox(top).values())
     assert w.diffs(grid(GATED, ('m', *pages), ('alice', 'bob'))[:40]) == ([], [])
     w.close()
-    return len(sent), rows, [s for s in sent if 'count(' in s.lower() and 'zanzibar_node' in s]
+    return len(sent), rows, [s for s in sent if 'count(' in s.lower() and 'zanzibar_node_v2' in s]
 
 
 def test_a_move_costs_the_same_whatever_hangs_below_the_page(tmp_path):

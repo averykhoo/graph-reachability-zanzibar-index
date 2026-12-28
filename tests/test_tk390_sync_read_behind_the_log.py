@@ -296,7 +296,7 @@ def test_an_index_nobody_built_yet_is_not_served(tmp_path):
         st.catch_up()
         assert INDEX_ONLY['lookup'](st) is True
         # no cursor row at all reads as behind, never as current
-        s.execute(text('DELETE FROM zanzibar_index_cursor'))
+        s.execute(text('DELETE FROM zanzibar_index_cursor_v2'))
         assert st._at_log_head() is False
         s.rollback()
     engine.dispose()
@@ -308,7 +308,7 @@ def test_a_stalled_index_behind_the_log_says_stalled(tmp_path):
         BareSource(w.session()).write('remove', CHANGE)
         w.new_snapshot()
         w.reader.session.execute(text(
-            "UPDATE zanzibar_index_cursor SET stalled_after = applied_log_id, "
+            "UPDATE zanzibar_index_cursor_v2 SET stalled_after = applied_log_id, "
             "stall_error = 'planted'"))
         w.reader.session.commit()
         for k in ({}, {'at_least': old}):
@@ -749,7 +749,7 @@ def test_the_question_does_not_grow_with_the_stores_own_log(tmp_path):
             "INSERT INTO zanzibar_tuple_log (store_id, op, subject_predicate, subject_type, "
             "subject_name, relation, object_type, object_name, created_at) "
             f"SELECT '{S}', 'ADD', '...', 'user', 'u', 'viewer', 'doc', 'd', 0 FROM c")
-        conn.exec_driver_sql('UPDATE zanzibar_index_cursor SET applied_log_id = '
+        conn.exec_driver_sql('UPDATE zanzibar_index_cursor_v2 SET applied_log_id = '
                              '(SELECT max(id) FROM zanzibar_tuple_log)')
         steps = []
         raw = conn.connection.driver_connection
@@ -772,7 +772,7 @@ def test_postgresql_seeks_the_log_by_store_and_id(tmp_path):
             "subject_name, relation, object_type, object_name, created_at) "
             "SELECT 'other', 'ADD', '...', 'user', 'u', 'viewer', 'doc', 'd', 0 "
             "FROM generate_series(1, 20000)")
-        conn.exec_driver_sql('ANALYZE zanzibar_tuple_log, zanzibar_index_cursor')
+        conn.exec_driver_sql('ANALYZE zanzibar_tuple_log, zanzibar_index_cursor_v2')
         asked = []
 
         def listen(c, cursor, statement, parameters, context, executemany):

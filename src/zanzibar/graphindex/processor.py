@@ -1201,9 +1201,8 @@ class DeltaProcessor:
             # ``sqlite_autoincrement``; a PostgreSQL identity column does not go back;
             # pinned by tests/test_tk154_stale_lookup_ids.py). If a later node could get
             # the dead id, the id would look live here and a stranger would inherit the
-            # exclusion or the membership. ``Store`` refuses an old SQLite table without
-            # AUTOINCREMENT (``TablesOutdated``); a bare ``WildcardIndex`` over one is not
-            # covered. Docs: docs/tk349-changed-subjects-plan-2026-12-24.md section 5.
+            # exclusion or the membership. The node table is made by ``create_all`` with
+            # AUTOINCREMENT under a name no older release used (TK-372). Docs: docs/tk349-changed-subjects-plan-2026-12-24.md section 5.
             return self._reconcile(object_type, rel, obj_name)
         return self._record_answers((object_type, rel, obj_name), ctx, None)
 

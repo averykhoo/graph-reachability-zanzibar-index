@@ -174,7 +174,7 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 
 ## Outbox retention
 
-Every change in reachability writes a row to the `zanzibar_delta_outbox` table, which the
+Every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, which the
 delta processor reads. Nothing deletes those rows for you. A build of the whole index in one
 step writes one `SNAPSHOT` row instead.
 
@@ -203,18 +203,18 @@ The tables these row classes map are listed on the [Database tables](../tables.m
 ```{eval-rst}
 .. py:class:: IndexStore
 
-   A row of the ``zanzibar_store`` table: one per graph index store id. Columns: ``id``,
+   A row of the ``zanzibar_store_v2`` table: one per graph index store id. Columns: ``id``,
    ``description``, ``created_at``.
 
 .. py:class:: Node
 
-   A row of the ``zanzibar_node`` table: an entity, a userset or a relation on an object.
+   A row of the ``zanzibar_node_v2`` table: an entity, a userset or a relation on an object.
    Columns: ``id``, ``store_id``, ``predicate``, ``type``, ``name``, ``wildcard``,
    ``implicit``, ``reference_count``.
 
 .. py:class:: Edge
 
-   A row of the ``zanzibar_edge`` table: one pair in the precomputed closure, with its
+   A row of the ``zanzibar_edge_v2`` table: one pair in the precomputed closure, with its
    reference counts. Columns: ``id``, ``store_id``, ``subject_id``, ``object_id``,
    ``direct_edge_count``, ``indirect_edge_count``, ``derived``.
 ```

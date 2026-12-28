@@ -1,11 +1,11 @@
 """The reverse index over the residues of a store that keeps its pairs as compressed sets, in
-two tables that stand in for ``zanzibar_residue_ref``.
+two tables that stand in for ``zanzibar_residue_ref_v2``.
 
 ``zanzibar_residue_by_subject`` says which objects record a subject in ``neg`` and in ``upos``,
 ``zanzibar_residue_star`` which objects have a subject shape among their ``stars``. Both hold
 object ids as bits of a chunk, as ``zanzibar_reach_out`` does, so "what can X see" is set
 algebra: ``(reach | upos | (star - neg)) & family``. The invariant: in every committed state they
-say exactly what the store's ``zanzibar_residue`` rows say (``pairaudit.py`` checks it). Whoever
+say exactly what the store's ``zanzibar_residue_v2`` rows say (``pairaudit.py`` checks it). Whoever
 writes a residue row of such a store writes them in the same transaction, under the store lock.
 """
 # TK-382 (part 2 of TK-379): docs/tk382-ref-sets-2026-12-27.md.

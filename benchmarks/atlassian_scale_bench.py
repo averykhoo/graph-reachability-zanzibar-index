@@ -928,7 +928,7 @@ def build_cell(w: gen.World, backend: str, dbdir: Path, log: Log, wd: Watchdog, 
         if ruleset.compiled is not None and ruleset.compiled.plans:
             proc = DeltaProcessor(be, ruleset.compiled)
         counts = {t: sess.execute(text(f'select count(*) from {t}')).one()[0]
-                  for t in ('zanzibar_edge',)}
+                  for t in ('zanzibar_edge_v2',)}
         info2 = dict(build_s=round(build_s, 2), **{f'{k}_rows': v for k, v in counts.items()})
     else:
         wd.set_phase('set_open', 3600)

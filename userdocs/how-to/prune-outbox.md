@@ -1,6 +1,6 @@
 # Prune the change outbox
 
-Every write that changes the graph index adds rows to the `zanzibar_delta_outbox` table,
+Every write that changes the graph index adds rows to the `zanzibar_delta_outbox_v2` table,
 one for each pair of things whose connection appeared or disappeared. A build of the whole
 index in one step (`build_index`, `rebuild_index`) adds a single `SNAPSHOT` row. The library
 never deletes any of them. This guide shows how to delete the ones that are no longer needed, so that
@@ -43,7 +43,7 @@ store.add_tuple("user:bob", "member", "group:eng")
 
 def outbox_rows(session):
     return session.exec(text(
-        "SELECT count(*) FROM zanzibar_delta_outbox WHERE store_id = 'my-app'")).one()[0]
+        "SELECT count(*) FROM zanzibar_delta_outbox_v2 WHERE store_id = 'my-app'")).one()[0]
 
 with Session(engine) as session:
     print(outbox_rows(session))  # -> 5

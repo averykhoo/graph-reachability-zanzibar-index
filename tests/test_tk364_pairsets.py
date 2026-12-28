@@ -510,7 +510,7 @@ def test_only_the_pair_tables_are_written(engine):
             sets.clear()
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
-    written.discard(('UPDATE', 'zanzibar_store'))
+    written.discard(('UPDATE', 'zanzibar_store_v2'))
     # ``clear`` also takes the sets over the residues (TK-382): they are of the set form too.
     assert {table for _, table in written} == {
         PAIR_TABLE_PREFIX + n for n in ('out', 'in', 'family', 'where')} | {
@@ -547,7 +547,7 @@ def test_reads_search_by_the_whole_key_with_statistics(tmp_path):
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
         # ``iter_pairs`` streams: the walk of the nodes gives its order, nothing is sorted.
-        streamed = [(t, p) for t, p in asked if 'JOIN zanzibar_node' in t]
+        streamed = [(t, p) for t, p in asked if 'JOIN zanzibar_node_v2' in t]
         assert len(streamed) == 1, asked
         plan = [row[-1] for row in session.connection().exec_driver_sql(
             'EXPLAIN QUERY PLAN ' + streamed[0][0], streamed[0][1])]
@@ -841,7 +841,7 @@ def test_clear_locks_before_it_deletes(engine):
         first = next(s for s in statements
                      if s.split()[0].upper() in ('SELECT', 'UPDATE', 'DELETE')
                      and 'zanzibar_' in s)
-        assert 'zanzibar_store' in first, first
+        assert 'zanzibar_store_v2' in first, first
     finally:
         other.dispose()
 

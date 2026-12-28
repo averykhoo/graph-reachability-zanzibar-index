@@ -1,5 +1,24 @@
 > **ACTIVE-PLAN**, 2026-12-27, rows TK-372 (G9) and TK-373 (G10). Freeze when both close.
 
+## What differs, 2026-12-28 (step S1, rechecked on the tree at 99d3604 by grep; READ and RUN)
+
+- **Built:** S1 as planned. Names are the old ones plus `_v2`; constraint and index names follow `__tablename__`.
+  Raw SQL takes the model's name (`core.py::reserve_node_ids`, `pairreads.py`, `id_map.py`).
+- **The TK-380 one-statement reads** are in `pairreads.py`; **TK-390's freshness statement** (`store/_store.py::_at_log_head_query`),
+  the cursor column select, `residuecheck.py`, `pairform.py`'s marks and `invariants.py`'s `Edge` watcher go through the models:
+  nothing to do beyond messages. Scripts name no table. Benchmarks with raw names: `profile_r6`, `pair_build`,
+  `pair_reads`, `stmt_bench`, `atlassian_scale_bench`, `tk345_closure_blobs`.
+- **The 0.0.x guard** `refuse_reusable_node_ids` is removed with its two calls (a `_v2` node table is always made with
+  AUTOINCREMENT). `TablesOutdated` stays importable and is never raised.
+- **Done in S1, not S10** (they alter tables the library no longer uses): the userdocs PostgreSQL edge-key upgrade and its four
+  server tests, `test_a_database_with_the_0_1_keys_keeps_working_without_the_upgrade`, and the TK-157 outdated-file test.
+  The other TK-353 tests stay, on `zanzibar_edge_v2`.
+- **A rename narrows a test filter** that matched by prefix: `'zanzibar_residue' in sql` also matched the residue set tables.
+  Those four filters keep the prefix.
+- S1's own test: `tests/test_tk372_old_tables_stay.py`, dumps in `tests/data/tk372_old_index/`.
+- **Base red, not from this step:** `tests/test_tk365_pairstore.py::test_the_moved_tests_read_the_pairs_through_the_reader`
+  failed at 99d3604 (two modules missing from `_MOVED`).
+
 # Cut-over of the graph index to the set form
 
 Tree read: `wt/refsets` at `5bdc713`. Labels: **READ** (`file::symbol`), **RUN** (executed 2026-12-27), **REASONED**.

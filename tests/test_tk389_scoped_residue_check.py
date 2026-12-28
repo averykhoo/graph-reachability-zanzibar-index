@@ -191,7 +191,7 @@ def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
             store = t382._quiet(Store, s, name, paranoia='residue')
             reads = _residue_reads(engine, lambda st=store: st.add_tuple('user:u2', 'banned', 'doc:0'))
             whole = [q for q in reads if q.split('WHERE')[-1].strip()
-                     in ('zanzibar_residue.store_id = ?', 'zanzibar_residue_ref.store_id = ?')]
+                     in ('zanzibar_residue_v2.store_id = ?', 'zanzibar_residue_ref_v2.store_id = ?')]
             assert not whole, whole
             seen.append(len(reads))
     assert seen[0] == seen[1], seen
@@ -378,7 +378,7 @@ def _losing_refs(monkeypatch) -> None:
     """A bulk builder that loses ``residue_ref``: the reverse index is empty."""
     real = bulk_build.load_rows
     monkeypatch.setattr(bulk_build, 'load_rows', lambda s, t, c, rows: None
-                        if t.name == 'zanzibar_residue_ref' else real(s, t, c, rows))
+                        if t.name == 'zanzibar_residue_ref_v2' else real(s, t, c, rows))
 
 
 def _spied(monkeypatch) -> list:

@@ -114,7 +114,7 @@ def numbers_of(session: Session, store_id: str, ids: BitMap, type_: str, predica
     if not ids:
         return None, array('I'), [], 0
     columns = ('select g.generation, n.id, e.ordinal, '
-               'case when e.ordinal is null then n.name end from zanzibar_node as n '
+               f'case when e.ordinal is null then n.name end from {_NODE.name} as n '
                f'cross join {_GENERATION.name} as g left join {_ENTITY.name} as e on '
                'e.store_id = :store and e.type = :t and e.name = n.name '
                'where g.store_id = :store and ')

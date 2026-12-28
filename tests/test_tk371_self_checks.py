@@ -514,7 +514,7 @@ FAULTS = {
     'wildcard in a family': (_wildcard_in_family, 'lists the wildcard node'),
     'reach_where bit missing': (_where_bit_missing, r'reach_where of .* missing chunks \[\d'),
     'reach_where bit extra': (_where_bit_extra, r'reach_where of .* extra chunks \['),
-    'edge row under the mark': (_edge_row_under_the_mark, 'has rows in zanzibar_edge'),
+    'edge row under the mark': (_edge_row_under_the_mark, 'has rows in zanzibar_edge_v2'),
     'the mark taken away': (_mark_taken_away, 'is not marked .* has rows in zanzibar_reach_'),
 }
 

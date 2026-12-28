@@ -54,7 +54,7 @@ def test_the_postgresql_form_of_reached_names_has_no_unjoined_table(monkeypatch)
         warnings.simplefilter('always')
         sql = str(statement.compile(dialect=postgresql.dialect(), linting=compiler.WARN_LINTING
                                     | compiler.COLLECT_CARTESIAN_PRODUCTS))
-    assert 'LATERAL' in sql and 'zanzibar_node' in sql, sql     # the form that warned
+    assert 'LATERAL' in sql and 'zanzibar_node_v2' in sql, sql     # the form that warned
     assert [str(w.message) for w in seen] == []
 
 

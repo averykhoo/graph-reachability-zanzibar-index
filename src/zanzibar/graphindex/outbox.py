@@ -77,7 +77,7 @@ def outbox_rows(session: Session, store_id: str, after_id: int = 0) -> list[Delt
 def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
     """Delete this store's DRAINED outbox rows; return how many were removed.
 
-    Nothing deletes outbox rows (table ``zanzibar_delta_outbox``) automatically:
+    Nothing deletes outbox rows (table ``zanzibar_delta_outbox_v2``) automatically:
     every reachability flip stays for the life of the store unless pruned here, even
     though the cascade reads a row exactly once, in the transaction that wrote it.
 

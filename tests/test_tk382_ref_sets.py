@@ -327,7 +327,7 @@ FAULTS = {
     'rows of residue_ref': (
         lambda s, w: _run(s, insert(ResidueRef.__table__).values(
             store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1'])),
-        'zanzibar_residue_ref holds rows of a store that keeps sets'),
+        'zanzibar_residue_ref_v2 holds rows of a store that keeps sets'),
 }
 
 
@@ -593,7 +593,7 @@ def test_a_small_write_rewrites_only_the_rows_that_change(engine, monkeypatch):
         assert len(heard.of('zanzibar_residue_by_subject', 'INSERT')) == 1
         assert not heard.of('zanzibar_residue_star', 'INSERT')
         assert not heard.of('zanzibar_residue_star', 'DELETE')
-        assert not heard.of('zanzibar_residue_ref', '')
+        assert not heard.of('zanzibar_residue_ref_v2', '')
 
 
 def test_a_forward_read_takes_one_statement_and_little_memory(engine):
@@ -609,7 +609,7 @@ def test_a_forward_read_takes_one_statement_and_little_memory(engine):
             ids, _ = store.widx._forward_ids(*ask, 'doc', 'can_view')
         assert len(ids) == 1500
         assert len([q for q, _, _ in heard.said if q != 'BEGIN']) == 1, heard.said
-        assert not heard.of('zanzibar_residue', 'SELECT')
+        assert not heard.of('zanzibar_residue_v2', 'SELECT')
         tracemalloc.start()
         store.widx._forward_ids(*ask, 'doc', 'can_view')
         _, peak = tracemalloc.get_traced_memory()
@@ -620,7 +620,7 @@ def test_a_forward_read_takes_one_statement_and_little_memory(engine):
             with _Heard(engine) as heard:
                 store.widx._lookup_filtered(*ask, kw.get('object_type'), kw.get('relation')) \
                     if kw else store.widx.lookup(*ask)
-            assert not heard.of('zanzibar_residue', 'SELECT'), kw
+            assert not heard.of('zanzibar_residue_v2', 'SELECT'), kw
             on_sets = [x for x in heard.said if 'zanzibar_residue_star' in x[0]]
             assert len(on_sets) == 1, (kw, heard.said)
 

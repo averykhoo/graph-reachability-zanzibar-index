@@ -255,7 +255,7 @@ def test_a_graph_cell_of_the_pair_sets_says_so_and_measures_its_writes(cell, tmp
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     build, = [r for r in recs if r['phase'] == 'build']
     assert build['form'] == 'sets' and build['settings']
-    assert not build['rows'].get('zanzibar_edge') and any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
+    assert not build['rows'].get('zanzibar_edge_v2') and any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
     writes = [r for r in recs if r['phase'] == 'op' and r['op'].startswith(('insert: ', 'delete: '))]
     assert writes and all(r['count'] > 0 and not r['refused'] and r['flips'] > 0 for r in writes), writes
     mem = [r for r in recs if r['phase'] == 'mem' and r['op'].startswith(('insert: ', 'delete: ')) and not r['first']]

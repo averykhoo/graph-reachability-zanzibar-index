@@ -175,8 +175,8 @@ def old_forward(widx, subject, o_type, relation) -> tuple[set[str], bool]:
     if (o_type, relation) in info.derived_families:
         sid = _subject_id(widx, s_pred, s_type, s_name)
         rows = widx.idx.session.execute(text(
-            'select n.name, r.stars, r.neg, r.upos from zanzibar_residue as r join '
-            'zanzibar_node as n on n.id = r.object_node_id where n.store_id = :store and '
+            'select n.name, r.stars, r.neg, r.upos from zanzibar_residue_v2 as r join '
+            'zanzibar_node_v2 as n on n.id = r.object_node_id where n.store_id = :store and '
             'n.type = :t and n.predicate = :p and r.store_id = :store and '
             "(r.stars != '[]' or r.upos != '[]')"),
             dict(store=widx.idx.store_id, t=o_type, p=relation))
@@ -224,7 +224,7 @@ def _self_read(widx, subject) -> bool:
 def compare_forward(w: World, side, seen: Counter, *, oracle: bool) -> None:
     ordinal = {}
     for ot, name, number in side.idx.session.execute(text(
-            'select type, name, ordinal from zanzibar_index_entity where store_id = :s'),
+            'select type, name, ordinal from zanzibar_index_entity_v2 where store_id = :s'),
             dict(s=side.idx.store_id)):
         ordinal[ot, name] = number
     for subject in w.subjects:
@@ -316,7 +316,7 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
                                  t369._nth_world('mixed parents', 1)]):
             w = World(s, one, n, src=f'src{n}', rows=f'rows{n}', sets=f'sets{n}')
             for stars, neg, upos in s.execute(text(
-                    'select stars, neg, upos from zanzibar_residue where store_id = :s'),
+                    'select stars, neg, upos from zanzibar_residue_v2 where store_id = :s'),
                     dict(s=f'sets{n}')):
                 seen['with stars'] += stars != '[]'
                 seen['with neg'] += neg != '[]'
@@ -336,10 +336,10 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
 def _upos_holders(session, store: str) -> Counter:
     """The predicate of every node a residue's ``upos`` records."""
     predicate = dict(session.execute(text(
-        'select id, predicate from zanzibar_node where store_id = :s'), dict(s=store)).all())
+        'select id, predicate from zanzibar_node_v2 where store_id = :s'), dict(s=store)).all())
     found: Counter = Counter()
     for upos, in session.execute(text(
-            'select upos from zanzibar_residue where store_id = :s'), dict(s=store)):
+            'select upos from zanzibar_residue_v2 where store_id = :s'), dict(s=store)):
         found.update(predicate.get(i, 'no node') for i in json.loads(upos))
     return found
 
@@ -403,9 +403,9 @@ def test_a_bare_subject_reads_only_rows_with_a_star(engine, name):
                     read(*args)
                 residue = [q for q in seen if 'zanzibar_residue' in q.lower()]
                 assert len(residue) == 1, seen
-                assert bool(re.search(r'(zanzibar_residue|\br)\.upos', residue[0])) is not bare, residue
+                assert bool(re.search(r'(zanzibar_residue_v2|\br)\.upos', residue[0])) is not bare, residue
         stars_only = {o for o, in s.execute(text(
-            'select object_node_id from zanzibar_residue where store_id = :s and '
+            'select object_node_id from zanzibar_residue_v2 where store_id = :s and '
             "stars = '[]' and upos != '[]'"), dict(s=side.idx.store_id))}
         got = side.lookup('member', 'group', 'g1').node_ids
         assert stars_only & got, (stars_only, got)
@@ -443,13 +443,13 @@ def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dens
         same_bitmap(got, old_bitmap(side, subject, 'doc', 'can_view'), name)
         assert len(got.bitmap()) > 3 and got.unmapped == ()
         assert len(t369._on_pairs(seen)) == 1, seen
-        assert not [q for q in seen if re.search(r'select (id, )?name from zanzibar_node', q)], seen
-        numbering = [q for q in seen if 'zanzibar_index_entity' in q]
-        assert numbering and all('zanzibar_index_generation' in q for q in numbering), seen
+        assert not [q for q in seen if re.search(r'select (id, )?name from zanzibar_node_v2', q)], seen
+        numbering = [q for q in seen if 'zanzibar_index_entity_v2' in q]
+        assert numbering and all('zanzibar_index_generation_v2' in q for q in numbering), seen
         assert (len(numbering) == 1) if dense else (len(numbering) > 1), seen
 
         lost = sorted(side._forward_names(*subject, 'doc', 'can_view')[0])[0]
-        s.execute(text("delete from zanzibar_index_entity where store_id = :s and type = 'doc' "
+        s.execute(text("delete from zanzibar_index_entity_v2 where store_id = :s and type = 'doc' "
                        'and name = :n'), dict(s=side.idx.store_id, n=lost))
         got = _ask(side)
         assert got.unmapped == (lost,)
@@ -462,7 +462,7 @@ def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dens
         same_bitmap(nothing, old_bitmap(side, ('...', 'user', 'nobody'), 'doc', 'can_edit'), name)
         assert not nothing.bitmap() and nothing.scope.generation == got.scope.generation
 
-        s.execute(text('delete from zanzibar_index_generation where store_id = :s'),
+        s.execute(text('delete from zanzibar_index_generation_v2 where store_id = :s'),
                   dict(s=side.idx.store_id))
         for subject in (('...', 'user', 'u0'), ('...', 'user', 'nobody')):
             with pytest.raises(ValueError, match='has no id map'):
@@ -649,25 +649,25 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
         return found
 
     for plan in plan_of('case when e.ordinal is null'):
-        assert plan[0] == ('SEARCH n USING COVERING INDEX sqlite_autoindex_zanzibar_node_1 '
+        assert plan[0] == ('SEARCH n USING COVERING INDEX sqlite_autoindex_zanzibar_node_v2_1 '
                            '(store_id=? AND predicate=? AND type=?)' if dense else
                            'SEARCH n USING INTEGER PRIMARY KEY (rowid=?)'), plan
     if name == 'rows':
         # The unfiltered lookup's one statement: the store's residues lead (TK-380).
-        assert any('SEARCH zanzibar_residue USING INDEX ix_zanzibar_residue_store_id (store_id=?)'
-                   in line for p in plan_of('from zanzibar_residue join') for line in p)
+        assert any('SEARCH zanzibar_residue_v2 USING INDEX ix_zanzibar_residue_v2_store_id (store_id=?)'
+                   in line for p in plan_of('from zanzibar_residue_v2 join') for line in p)
     else:       # the residue rows are not read: the sets over them are (TK-382), by their key
         for marker in ('from zanzibar_residue_star', 'from zanzibar_residue_by_subject'):
             for plan in plan_of(marker):
                 assert any('SEARCH r USING PRIMARY KEY' in p for p in plan), plan
-        assert not [q for q in plans if 'from zanzibar_residue ' in q.lower() + ' ']
+        assert not [q for q in plans if 'from zanzibar_residue_v2 ' in q.lower() + ' ']
     if name == 'sets':
         assert any('SEARCH w USING PRIMARY KEY (subject_id=?)' in p
                    for p in plan_of('from zanzibar_reach_where'))
     else:
-        assert any(line.startswith('SEARCH zanzibar_edge USING INDEX '
-                                   'sqlite_autoindex_zanzibar_edge_1 (store_id=? AND subject_id=?)')
-                   for p in plan_of('select zanzibar_node.id, zanzibar_node.wildcard')
+        assert any(line.startswith('SEARCH zanzibar_edge_v2 USING INDEX '
+                                   'sqlite_autoindex_zanzibar_edge_v2_1 (store_id=? AND subject_id=?)')
+                   for p in plan_of('select zanzibar_node_v2.id, zanzibar_node_v2.wildcard')
                    for line in p)
 
 
@@ -742,7 +742,7 @@ def test_ordinals_of_two_generations_are_not_mixed(engine, monkeypatch):
                 asked.append(True)
                 if len(asked) == 1:
                     s.connection().exec_driver_sql(
-                        'update zanzibar_index_generation set generation = generation - 1 '
+                        'update zanzibar_index_generation_v2 set generation = generation - 1 '
                         "where store_id = 'rows'")
         event.listen(engine, 'after_cursor_execute', renumber)
         try:

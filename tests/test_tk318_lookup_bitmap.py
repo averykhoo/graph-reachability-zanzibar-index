@@ -529,12 +529,12 @@ def test_a_database_without_the_tables_is_refused_then_filled(engine):
         store.add_tuple('user:amy', 'viewer', 'doc:1')
         Store(session, 'empty', schema=PLAIN)
     with engine.begin() as c:
-        c.execute(text('DROP TABLE zanzibar_index_entity'))
-        c.execute(text('DROP TABLE zanzibar_index_generation'))
+        c.execute(text('DROP TABLE zanzibar_index_entity_v2'))
+        c.execute(text('DROP TABLE zanzibar_index_generation_v2'))
     with Session(engine) as session:
         with pytest.raises(TablesNotCreated) as refused:
             Store(session, 's')
-        assert refused.value.missing == ['zanzibar_index_entity', 'zanzibar_index_generation']
+        assert refused.value.missing == ['zanzibar_index_entity_v2', 'zanzibar_index_generation_v2']
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
         for store_id in ('s', 'empty'):
@@ -798,5 +798,5 @@ if rdbms_dsn():
                 store.add_tuple('user:amy', 'viewer', f'doc:{i}')
             rebuild_index(session, 's')
             assert session.execute(text(
-                "SELECT reltuples FROM pg_class WHERE relname = 'zanzibar_index_entity'"
+                "SELECT reltuples FROM pg_class WHERE relname = 'zanzibar_index_entity_v2'"
             )).scalar() == 51

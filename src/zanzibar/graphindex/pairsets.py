@@ -315,7 +315,7 @@ class PairSets:
     def lock(self) -> None:
         """The store's write lock, until the transaction ends (the one every graph write takes).
         A read that a later write rests on must come after it. A store with no row in
-        ``zanzibar_store`` has nothing to lock and is refused."""
+        ``zanzibar_store_v2`` has nothing to lock and is refused."""
         core.take_row_write_lock(self.session, *core.store_lock_statements(self.store_id))
         if self.session.connection().execute(
                 sa_select(_STORE.c.id).where(_STORE.c.id == self.store_id)).first() is None:
@@ -405,7 +405,7 @@ class PairSets:
         """``(subject, object, direct count, path count)`` of the store's pairs, streamed from
         ``reach_in`` by object id, then subject. For audits: it reads the whole store.
 
-        A row whose object has no row in ``zanzibar_node`` belongs to no store and is NOT
+        A row whose object has no row in ``zanzibar_node_v2`` belongs to no store and is NOT
         listed: an audit asks ``orphans`` too."""
         query = (sa_select(_IN.c.object_id, _IN.c.chunk, _IN.c.body)
                  .select_from(_IN.join(_NODE, _NODE.c.id == _IN.c.object_id))
@@ -422,7 +422,7 @@ class PairSets:
                 yield (base + x, object_id, *row.get(x))
 
     def orphans(self) -> dict[str, list[int]]:
-        """``{table: ids}`` of the rows kept for a node id that ``zanzibar_node`` does not
+        """``{table: ids}`` of the rows kept for a node id that ``zanzibar_node_v2`` does not
         hold, in ANY store (such a row no longer says whose it was). Reads whole tables."""
         out = {}
         for table, column in _BY_NODE:
@@ -623,7 +623,7 @@ class PairSets:
 
     def clear(self) -> None:
         """Delete every row of the store (before a rebuild), the sets over its residues too
-        (``residuesets.py``). Call it while the store's rows of ``zanzibar_node`` are still
+        (``residuesets.py``). Call it while the store's rows of ``zanzibar_node_v2`` are still
         there: four of the tables know a store only by its nodes.
 
         It touches no row of another store: the ids it deletes for are the store's nodes and the

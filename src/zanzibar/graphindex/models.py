@@ -16,7 +16,7 @@ class PermissionDelta(NamedTuple):
 
 
 class IndexStore(SQLModel, table=True):
-    """One row per graph index store id, in table ``zanzibar_store``.
+    """One row per graph index store id, in table ``zanzibar_store_v2``.
 
     Represents a discrete graph index environment (e.g., a specific Tenant or App)
     and allows attaching arbitrary metadata to the graph boundary. Its ``id`` is the
@@ -24,7 +24,7 @@ class IndexStore(SQLModel, table=True):
     index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class; the
     table name is kept from 0.0.x so existing databases still open.
     """
-    __tablename__ = "zanzibar_store"
+    __tablename__ = "zanzibar_store_v2"
 
     id: str = Field(primary_key=True)
     description: str = Field(default="")
@@ -32,7 +32,7 @@ class IndexStore(SQLModel, table=True):
 
 
 class Node(SQLModel, table=True):
-    """One node of the graph index, in table ``zanzibar_node``: an entity, a userset or a
+    """One node of the graph index, in table ``zanzibar_node_v2``: an entity, a userset or a
     relation on an object, written ``(type, name, predicate)``.
 
     ``predicate`` is the relation (``doc:d1#viewer`` is ``("doc", "d1", "viewer")``) or
@@ -43,13 +43,13 @@ class Node(SQLModel, table=True):
     read them, never write them. Ids are never reused: a ``LookupResult`` id whose node
     was removed raises ``StaleLookupIds`` from ``Store.result_keys``.
     """
-    __tablename__ = "zanzibar_node"
+    __tablename__ = "zanzibar_node_v2"
     __table_args__ = (
         UniqueConstraint('store_id', 'predicate', 'type', 'name', 'wildcard',
-                         name='zanzibar_node_unique_constraint'),
+                         name=f'{__tablename__}_unique_constraint'),
         # The key `Edge`'s two foreign keys point at (TK-353). It also serves the `store_id`
         # foreign key as a prefix, so it replaces the old index on `store_id` alone.
-        Index('ix_zanzibar_node_store_id_id', 'store_id', 'id', unique=True),
+        Index(f'ix_{__tablename__}_store_id_id', 'store_id', 'id', unique=True),
         # TK154: SQLite must never re-hand a deleted node's id (rowid = max+1 reuses it), so
         # a stale LookupResult id can only go MISSING (loud) and never name another node.
         # PostgreSQL's identity column already behaves this way.
@@ -57,7 +57,7 @@ class Node(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
-    store_id: str = Field(foreign_key="zanzibar_store.id")
+    store_id: str = Field(foreign_key=f"{IndexStore.__tablename__}.id")
     # The per-column indexes were dropped (N5 audit 2026-07-14): every Node query
     # filters a `(store_id, predicate, type[, name][, wildcard])` leftmost prefix or by
     # id, all served by `zanzibar_node_unique_constraint`.
@@ -82,29 +82,31 @@ class Node(SQLModel, table=True):
 
 class Edge(SQLModel, table=True):
     """One edge of the graph index's materialized transitive closure, in table
-    ``zanzibar_edge``: ``subject_id`` reaches ``object_id`` (both ``Node`` ids).
+    ``zanzibar_edge_v2``: ``subject_id`` reaches ``object_id`` (both ``Node`` ids).
 
     The counts record how many direct tuples and how many derivation paths support the
     edge, so a removal knows when the edge goes; ``derived`` marks an edge the
     ``and`` / ``but not`` processor wrote. Maintained by the library: read, never write.
     """
-    __tablename__ = "zanzibar_edge"
+    __tablename__ = "zanzibar_edge_v2"
     __table_args__ = (
-        UniqueConstraint('store_id', 'subject_id', 'object_id', name='zanzibar_edge_unique_constraint'),
+        UniqueConstraint('store_id', 'subject_id', 'object_id', name=f'{__tablename__}_unique_constraint'),
         # Object-keyed scans (`core.py:320,617`, `processor.py:260`) filter
         # `(store_id, object_id)` without `subject_id`, so the unique constraint's
         # prefix cannot serve them; this composite does (N5 audit 2026-07-14).
-        Index('ix_zanzibar_edge_store_object', 'store_id', 'object_id'),
+        Index(f'ix_{__tablename__}_store_object', 'store_id', 'object_id'),
         # `store_id` is part of both keys on purpose (TK-353). When a node is deleted the
         # database looks for edges that still name it, once per key. On `subject_id` or
         # `object_id` alone no index serves that and PostgreSQL reads the whole table per
         # deleted node; with `store_id` first the two indexes above serve it. Databases made
         # before keep their old keys and give the same answers: `create_all` never alters a
         # table. The PostgreSQL step for them: docs/tk353-edge-foreign-keys-2026-12-25.md.
-        ForeignKeyConstraint(['store_id', 'subject_id'], ['zanzibar_node.store_id', 'zanzibar_node.id'],
-                             name='zanzibar_edge_store_subject_fkey'),
-        ForeignKeyConstraint(['store_id', 'object_id'], ['zanzibar_node.store_id', 'zanzibar_node.id'],
-                             name='zanzibar_edge_store_object_fkey'),
+        ForeignKeyConstraint(['store_id', 'subject_id'],
+                             [f'{Node.__tablename__}.store_id', f'{Node.__tablename__}.id'],
+                             name=f'{__tablename__}_store_subject_fkey'),
+        ForeignKeyConstraint(['store_id', 'object_id'],
+                             [f'{Node.__tablename__}.store_id', f'{Node.__tablename__}.id'],
+                             name=f'{__tablename__}_store_object_fkey'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -113,7 +115,7 @@ class Edge(SQLModel, table=True):
     # `(store_id, subject_id, ...)` unique-constraint prefix; object-keyed scans use
     # the composite above -- a real per-insert win on both supported backends
     # (SQLite, PostgreSQL), neither of which conjures an index back for an FK column.
-    store_id: str = Field(foreign_key="zanzibar_store.id")
+    store_id: str = Field(foreign_key=f"{IndexStore.__tablename__}.id")
     subject_id: int
     object_id: int
     direct_edge_count: int = Field(default=0)
@@ -145,14 +147,14 @@ class Residue(SQLModel, table=True):
     """
     # Provenance (moved out of the docstring, TK123 item 14): spec sec 4.
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4.
-    __tablename__ = "zanzibar_residue"
+    __tablename__ = "zanzibar_residue_v2"
     __table_args__ = (
-        UniqueConstraint('store_id', 'object_node_id', name='zanzibar_residue_unique'),
+        UniqueConstraint('store_id', 'object_node_id', name=f'{__tablename__}_unique'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
     store_id: str = Field(index=True)
-    object_node_id: int = Field(foreign_key="zanzibar_node.id", index=True)
+    object_node_id: int = Field(foreign_key=f"{Node.__tablename__}.id", index=True)
     relation: str  # unindexed: denormalized for inspection only (N5 audit 2026-07-14)
     stars: str = Field(default='[]')     # JSON: [[type, predicate], ...]
     neg: str = Field(default='[]')       # JSON: [subject_node_id, ...]
@@ -191,18 +193,18 @@ class ResidueRef(SQLModel, table=True):
     # family; the mirror instrument is docs/sabotage-procedure.md; ZT-P0-1 corruption class.
     # Provenance (moved out of the docstring, TK123 item 14): docs/spec-deviations.md
     # 2026-07-29b.
-    __tablename__ = "zanzibar_residue_ref"
+    __tablename__ = "zanzibar_residue_ref_v2"
     __table_args__ = (
         # Serves the subject-keyed lookup (`store_id AND subject_node_id`) as a
         # leftmost prefix, which is the whole point of the table; no separate
         # single-column index is added, per the N5 audit 2026-07-14 house rule.
         UniqueConstraint('store_id', 'subject_node_id', 'object_node_id',
-                         name='zanzibar_residue_ref_unique'),
+                         name=f'{__tablename__}_unique'),
         # Object-keyed maintenance (`Overlay._send_records` rewrites one residue's rows)
         # filters `(store_id, object_node_id)`, which the unique constraint's prefix
         # cannot serve -- same shape as `ix_zanzibar_edge_store_object` above.
         # Covering, so SQLite takes it with no statistics too (TK-378).
-        Index('ix_zanzibar_residue_ref_store_object', 'store_id', 'object_node_id',
+        Index(f'ix_{__tablename__}_store_object', 'store_id', 'object_node_id',
               'subject_node_id'),
     )
 
@@ -213,7 +215,7 @@ class ResidueRef(SQLModel, table=True):
 
 
 class IndexEntity(SQLModel, table=True):
-    """An integer for one entity name, in table ``zanzibar_index_entity``: the ``ordinal`` that
+    """An integer for one entity name, in table ``zanzibar_index_entity_v2``: the ``ordinal`` that
     stands for ``type:name`` in the bitmaps of ``Store.lookup_bitmap``.
 
     Ordinals count from 0 within one store and type. A name keeps its row and its ordinal when
@@ -225,10 +227,10 @@ class IndexEntity(SQLModel, table=True):
     # Provenance: docs/roaring-build-plan-2026-12-23.md stage G1 (the map contract is
     # bitmap_lookup.py::IdMapTable's); written by overlay.py::Overlay._name_entities and
     # id_map.py, nothing else.
-    __tablename__ = "zanzibar_index_entity"
+    __tablename__ = "zanzibar_index_entity_v2"
     __table_args__ = (
         UniqueConstraint('store_id', 'type', 'ordinal',
-                         name='zanzibar_index_entity_ordinal_unique'),
+                         name=f'{__tablename__}_ordinal_unique'),
     )
 
     store_id: str = Field(primary_key=True)
@@ -239,12 +241,12 @@ class IndexEntity(SQLModel, table=True):
 
 class IndexGeneration(SQLModel, table=True):
     """The current numbering of a store's ``IndexEntity`` rows, in table
-    ``zanzibar_index_generation``: one row per graph index store id.
+    ``zanzibar_index_generation_v2``: one row per graph index store id.
 
     ``generation`` is a random number. A bitmap made under another one is out of date, and
     ``join_allowed`` then matches no row.
     """
-    __tablename__ = "zanzibar_index_generation"
+    __tablename__ = "zanzibar_index_generation_v2"
 
     store_id: str = Field(primary_key=True)
     generation: int = Field(sa_column=Column(BigInteger, nullable=False))
@@ -332,12 +334,12 @@ class DeltaOutbox(SQLModel, table=True):
     """
     # Provenance (moved out of the docstring, TK123 item 14): see docs/spec-deviations.md P4.
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4/§5.1; spec §13.
-    __tablename__ = "zanzibar_delta_outbox"
+    __tablename__ = "zanzibar_delta_outbox_v2"
     __table_args__ = (
         # Composite replaces the single `store_id` index (N5 audit 2026-07-14): serves
         # both the keyset drain (`store_id AND id > ? ORDER BY id`) and the watermark
         # (`store_id ... ORDER BY id DESC LIMIT 1`) as index-only seeks.
-        Index('ix_zanzibar_delta_outbox_store_id_id', 'store_id', 'id'),
+        Index(f'ix_{__tablename__}_store_id_id', 'store_id', 'id'),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -355,7 +357,7 @@ class DeltaOutbox(SQLModel, table=True):
 
 
 # A store that keeps its pairs as sets keeps the reverse index over its residues as sets too, in
-# these two tables and not in ``zanzibar_residue_ref`` (TK-382, docs/tk382-ref-sets-2026-12-27.md).
+# these two tables and not in ``zanzibar_residue_ref_v2`` (TK-382, docs/tk382-ref-sets-2026-12-27.md).
 # ``residuesets.py`` writes them. No foreign keys; a row that would hold nothing is deleted.
 class ResidueBySubject(SQLModel, table=True):
     """``zanzibar_residue_by_subject``: which objects of one ``(type, predicate)``, among one

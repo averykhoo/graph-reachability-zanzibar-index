@@ -45,8 +45,8 @@ type doc
 FACTS = [('...', 'user', '*', 'viewer', 'doc', f'd{i}') for i in range(DOCS)] \
     + [('...', 'user', f'u{u}', 'banned', 'doc', f'd{i}') for i in range(DOCS) for u in range(5)]
 #: The tables a build of this world fills, in each form.
-FILLED = {'zanzibar_node', 'zanzibar_residue', 'zanzibar_index_entity'}
-PAIRS = {False: {'zanzibar_edge', 'zanzibar_residue_ref'},
+FILLED = {'zanzibar_node_v2', 'zanzibar_residue_v2', 'zanzibar_index_entity_v2'}
+PAIRS = {False: {'zanzibar_edge_v2', 'zanzibar_residue_ref_v2'},
          True: {'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_family',
                 'zanzibar_reach_where', 'zanzibar_residue_by_subject', 'zanzibar_residue_star'}}
 
@@ -123,7 +123,7 @@ def test_a_store_built_small_still_checks_by_the_index(tmp_path):
     seen: list = []
 
     def heard(conn, cursor, statement, parameters, *_):
-        if 'zanzibar_edge' in statement:
+        if 'zanzibar_edge_v2' in statement:
             seen.append((statement, parameters))
 
     with Session(engine) as s:
@@ -136,7 +136,7 @@ def test_a_store_built_small_still_checks_by_the_index(tmp_path):
         for statement, parameters in seen:
             plan = [row[-1] for row in s.connection().exec_driver_sql(
                 'explain query plan ' + statement, parameters)]
-            assert not [step for step in plan if step.startswith('SCAN zanzibar_edge')], plan
+            assert not [step for step in plan if step.startswith('SCAN zanzibar_edge_v2')], plan
     engine.dispose()
 
 
@@ -148,7 +148,7 @@ def _plan_of_the_refs(session, *, sets: bool) -> str:
     seen: list = []
 
     def heard(conn, cursor, statement, parameters, *_):
-        if 'zanzibar_residue_ref' in statement:
+        if 'zanzibar_residue_ref_v2' in statement:
             seen.append((statement, parameters))
 
     event.listen(session.get_bind(), 'before_cursor_execute', heard)
@@ -164,7 +164,7 @@ def _plan_of_the_refs(session, *, sets: bool) -> str:
 
 
 #: The refs of one object, found by store AND object.
-BY_OBJECT = 'ix_zanzibar_residue_ref_store_object (store_id=? AND object_node_id=?)'
+BY_OBJECT = 'ix_zanzibar_residue_ref_v2_store_object (store_id=? AND object_node_id=?)'
 
 
 @pytest.mark.parametrize('sets', [False, True])
@@ -178,9 +178,9 @@ def test_the_refs_of_one_object_are_read_by_the_object(tmp_path, monkeypatch, se
         return                                      # the server's planner is not at issue
     with Session(engine) as s:
         if index != 'as created':
-            s.execute(text('drop index ix_zanzibar_residue_ref_store_object'))
-            s.execute(text('create index ix_zanzibar_residue_ref_store_object on '
-                           'zanzibar_residue_ref (store_id, object_node_id)'))
+            s.execute(text('drop index ix_zanzibar_residue_ref_v2_store_object'))
+            s.execute(text('create index ix_zanzibar_residue_ref_v2_store_object on '
+                           'zanzibar_residue_ref_v2 (store_id, object_node_id)'))
             s.commit()
         _build(s, monkeypatch, sets=sets)
     engine.dispose()                                # a new connection: no plan is left over
