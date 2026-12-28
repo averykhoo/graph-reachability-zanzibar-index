@@ -1,0 +1,2 @@
+0.1.3 {'checks': 6567, 'banned user allowed by check': 250, 'lookups': 5696, 'banned user listed as allowed by lookup': 0, 'rebuilds': 1237, 'errors': 1019}
+0.1.4 {'checks': 11312, 'banned user allowed by check': 0, 'lookups': 11312, 'banned user listed as allowed by lookup': 0, 'rebuilds': 462, 'errors': 222}

@@ -367,8 +367,8 @@ read is made in one snapshot.
 A writer that holds the store's lock and then wants a row of your own tables that the reading
 transaction has locked deadlocks with it; PostgreSQL cancels one of the two.
 
-The library sets no limit on that wait; set `lock_timeout` or `statement_timeout` on the
-reading connection if you need one.
+The library sets no limit on that wait, or on how long the writers are then held. To bound them,
+see [Lookups that make writers wait](postgresql.md#lookups-that-make-writers-wait).
 
 Where writers cannot be held off, the lookup raises {py:exc}`zanzibar.StaleLookupIds` after 10
 tries and says why: on a hot standby, with a database role that has no `UPDATE` privilege on

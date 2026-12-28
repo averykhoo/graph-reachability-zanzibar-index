@@ -273,7 +273,8 @@ delete the index's rows: run only the statements under `-- the graph index` in
 ### Add a graph index to a store of bitmaps
 
 **Build the index first, then open the `Store`.** A `Store` that is opened before the index is
-built has an empty index, and denies everybody until its `catch_up()` or its next write.
+built has an empty index: it answers `check` from its set engine and refuses the lookups with
+{py:exc}`zanzibar.LookupNotFresh` until its `catch_up()` or its next write.
 
 ```python
 from zanzibar.store import build_index

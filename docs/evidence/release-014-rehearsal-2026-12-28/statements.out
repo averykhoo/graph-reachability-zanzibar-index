@@ -1,0 +1,4 @@
+0.1.3 sync=True: check, plain 2, check, but not 3, lookup of a user 5, lookup of a group 8, lookup_reverse 6
+0.1.3 sync=False: check, plain 2, check, but not 3, lookup of a user 5, lookup of a group 8, lookup_reverse 6
+0.1.4 sync=True: check, plain 2, check, but not 2, lookup of a user 2, lookup of a group 6, lookup_reverse 9
+0.1.4 sync=False: check, plain 2, check, but not 2, lookup of a user 2, lookup of a group 6, lookup_reverse 9
