@@ -724,13 +724,19 @@ UNDECORATED = {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
-    'graphindex.pairaudit': {READS: 'audited_pairs'},
-    'graphindex.pairform': {STATEMENT: 'set_form',
+    'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
+    'graphindex.pairform': {STATEMENT: 'set_form forget_old_form',
                             'tests and benchmarks: an UPDATE, then asks for a node, which '
                             'is never pending outside a decorated call': 'start_in_set_form'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
-               'families_of forward reached reached_of reverse is_dense names_of'},
+               'families_of forward reached reached_of reverse is_dense names_of residue_grants'},
+    'graphindex.residuesets': {
+        READS: 'objects_naming recorders',
+        'its rows are Core statements, so never pending; called only inside a write call':
+            'apply'},
+    'graphindex.residuesets.Collected': {
+        MEMORY: '__init__ add of_subject subject_rows star_rows', LOAD: 'write'},
     'graphindex.pairsets.PairSets': {
         MEMORY: '__init__',
         UNWIRED: 'lock has counts objects_of subjects_of reached iter_pairs orphans apply '

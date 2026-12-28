@@ -79,12 +79,12 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
 from zanzibar.graphindex import bulk_build as bulk_module
-from zanzibar.graphindex import pairfacts, pairsets, pairstore
+from zanzibar.graphindex import pairaudit, pairfacts, pairsets, pairstore, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_i14_delta
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node,
                                         ReachFamily, ReachIn, ReachOut, ReachWhere, Residue,
-                                        ResidueRef)
+                                        ResidueBySubject, ResidueRef)
 from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
@@ -245,6 +245,22 @@ def consistent(session, store_id) -> dict[tuple[int, int], tuple[int, int]]:
 DEAD = ('', '', 'dead', '')
 
 
+def _recorded(session, store_id, nodes) -> set[tuple[int, int]]:
+    """``(subject, object)`` of the reverse index over the residues, in the store's form."""
+    refs = {(r.subject_node_id, r.object_node_id) for r in session.execute(
+        select(ResidueRef).where(ResidueRef.store_id == store_id)).scalars()}
+    if not _is_sets(session, store_id):
+        return refs
+    assert not refs, 'a set store writes no residue_ref row'
+    pairaudit.check_residue_sets(session, store_id)        # stars, and ``neg`` apart from ``upos``
+    out = set()
+    for row in session.connection().execute(select(ResidueBySubject.__table__)):
+        mask = pairsets.decode_bits(row.neg) | pairsets.decode_bits(row.upos)
+        out |= {(row.subject_id, o) for o in residuesets.ids_of(row.chunk, mask)
+                if o in nodes or row.subject_id in nodes}
+    return out
+
+
 def state(session, store_id) -> dict:
     """Pairs with both counts, nodes, residues, their references and the entity ordinals."""
     nodes = _nodes(session, store_id)
@@ -267,9 +283,8 @@ def state(session, store_id) -> dict:
         'pairs': named,
         'nodes': {_key(n): (n.reference_count, n.implicit) for n in nodes.values()},
         'residues': residues,
-        'refs': sorted((name.get(r.subject_node_id, DEAD), name.get(r.object_node_id, DEAD))
-                       for r in session.execute(
-            select(ResidueRef).where(ResidueRef.store_id == store_id)).scalars()),
+        'refs': sorted((name.get(s, DEAD), name.get(o, DEAD))
+                       for s, o in _recorded(session, store_id, nodes)),
         'entities': sorted((e.type, e.name) for e in session.execute(
             select(IndexEntity).where(IndexEntity.store_id == store_id)).scalars()),
     }

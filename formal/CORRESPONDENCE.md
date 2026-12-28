@@ -1586,6 +1586,20 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `src/zanzibar/graphindex/pairreads.py::reached_of`), for a plain subject in one statement.
   `lookup` itself is unchanged. Unmodeled; compared with `filter_result(lookup())` and the oracle
   by `tests/test_tk386_filtered_lookup.py`.
+  **`TK-382` (2026-12-27):** a store in the set form keeps no `ResidueRef` rows. Its reverse
+  index over `neg`, `upos` and `stars` is two tables of sets, written from each residue's change
+  by `src/zanzibar/graphindex/residuesets.py::apply` (bulk: `::Collected`), asked by
+  `::objects_naming` and `::recorders`, read for a subject by
+  `src/zanzibar/graphindex/pairreads.py::residue_grants` and `::forward`
+  (`upos | (stars - neg)`, the combination the row "derived read path" of §3 names, from the
+  sets and not from the `neg` list), and compared with the residue rows both ways by
+  `src/zanzibar/graphindex/pairaudit.py::check_residue_sets`. Unmodeled: the model has one
+  residue map and no reverse index, so no Lean definition changes (REASONED), and nothing there
+  says the sets equal the residues. That is checked, not proved, by
+  `tests/test_tk382_ref_sets.py`. A set store marked as before these tables is refused
+  by every read and write (`src/zanzibar/graphindex/pairform.py::is_sets`, asked by
+  `ReachabilityIndex.read_pairs` and under the store lock), and `rebuild_index` takes the mark
+  off first; no release made one.
 * **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
   `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through

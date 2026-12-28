@@ -35,7 +35,7 @@ from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
 from zanzibar.graphindex.models import IndexEntity, ResidueRef, Residue
 from zanzibar.graphindex.pairsets import PairSets
-from zanzibar.graphindex.models import PAIR_TABLE_PREFIX
+from zanzibar.graphindex.models import PAIR_TABLE_PREFIX, RESIDUE_SET_TABLES
 from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.setengine.models import RelationTuple
@@ -297,6 +297,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
         widx, ruleset = open_graph_index(session, index_store_id)
         # The same store lock every applier takes first (``advance_index``): a
         # concurrent catch_up cannot interleave with the delete-and-rebuild.
+        pairform.forget_old_form(session, index_store_id)      # or the lock refuses it
         widx.idx._lock_store()
         session.refresh(cursor)
         watermark = log_watermark(session, source_store_id)
@@ -331,20 +332,25 @@ def rebuild_index(session: Session, source_store_id: str, *,
 
 
 def _clear_pair_sets(session: Session, index_store_id: str) -> None:
-    """``PairSets.clear``, or nothing on a database that has none of its four tables: no table
-    holds no pair, and ``rebuild_index`` is the recovery tool there too. Some but not all of
-    them is refused (``TablesNotCreated``): a half-made set could hide pairs that are kept."""
-    missing = [t for t in missing_tables(session) if t.startswith(PAIR_TABLE_PREFIX)]
-    if not missing:
-        PairSets(session, index_store_id).clear()
-    elif len(missing) != 4:
-        raise TablesNotCreated(missing)
+    """``PairSets.clear``, or nothing on a database that has none of the four pair tables: no
+    table holds no pair, and ``rebuild_index`` is the recovery tool there too. Some but not all
+    of them is refused (``TablesNotCreated``): a half-made set could hide pairs that are kept.
+    So are the pair tables without the two over the residues."""
+    missing = missing_tables(session)
+    pairs = [t for t in missing if t.startswith(PAIR_TABLE_PREFIX)]
+    if len(pairs) == 4:
+        return
+    lacking = [*pairs, *(t for t in missing if t in RESIDUE_SET_TABLES)]
+    if lacking:
+        raise TablesNotCreated(lacking)
+    PairSets(session, index_store_id).clear()
 
 
 #: The tables a build fills, in the one order every build counts them (``IndexEntity`` is
 #: counted by ``complete_id_map`` first, on PostgreSQL).
 _FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, IndexEntity)),
-           *sorted(t for t in SQLModel.metadata.tables if t.startswith(PAIR_TABLE_PREFIX)))
+           *sorted(t for t in SQLModel.metadata.tables if t.startswith(PAIR_TABLE_PREFIX)),
+          *RESIDUE_SET_TABLES)
 
 
 def _count_tables(session: Session) -> None:

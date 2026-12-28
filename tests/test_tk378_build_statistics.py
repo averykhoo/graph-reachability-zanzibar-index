@@ -45,10 +45,10 @@ type doc
 FACTS = [('...', 'user', '*', 'viewer', 'doc', f'd{i}') for i in range(DOCS)] \
     + [('...', 'user', f'u{u}', 'banned', 'doc', f'd{i}') for i in range(DOCS) for u in range(5)]
 #: The tables a build of this world fills, in each form.
-FILLED = {'zanzibar_node', 'zanzibar_residue', 'zanzibar_residue_ref', 'zanzibar_index_entity'}
-PAIRS = {False: {'zanzibar_edge'},
+FILLED = {'zanzibar_node', 'zanzibar_residue', 'zanzibar_index_entity'}
+PAIRS = {False: {'zanzibar_edge', 'zanzibar_residue_ref'},
          True: {'zanzibar_reach_in', 'zanzibar_reach_out', 'zanzibar_reach_family',
-                'zanzibar_reach_where'}}
+                'zanzibar_reach_where', 'zanzibar_residue_by_subject', 'zanzibar_residue_star'}}
 
 
 @pytest.fixture
@@ -104,8 +104,8 @@ def test_a_build_and_a_rebuild_leave_statistics(engine, monkeypatch, sets):
                 assert not _counted(s) & want
             _build(s, monkeypatch, sets=sets, bulk=bulk)
             assert _counted(s) & filled == want, bulk
-        assert {t for t in FILLED if s.execute(text(f'select count(*) from {t}')).scalar_one()
-                } == FILLED                                    # the list is of filled tables
+        assert {t for t in filled if s.execute(text(f'select count(*) from {t}')).scalar_one()
+                } == filled                                    # the list is of filled tables
     assert filled <= set(SQLModel.metadata.tables)
 
 
@@ -155,6 +155,9 @@ def _plan_of_the_refs(session, *, sets: bool) -> str:
     names, everyone, excluded = widx._reverse_names('can_view', 'doc', 'd7', 'user', '...')
     event.remove(session.get_bind(), 'before_cursor_execute', heard)
     assert everyone and excluded == {f'u{u}' for u in range(5)}
+    if sets:                        # no refs are kept: the residue's own ids are named (TK-382)
+        assert not seen
+        return ''
     ((statement, parameters),) = seen
     return '\n'.join(row[-1] for row in session.connection().exec_driver_sql(
         'explain query plan ' + statement, parameters))
@@ -183,5 +186,5 @@ def test_the_refs_of_one_object_are_read_by_the_object(tmp_path, monkeypatch, se
     engine.dispose()                                # a new connection: no plan is left over
     with Session(engine) as s:
         plan = _plan_of_the_refs(s, sets=sets)
-        assert (BY_OBJECT in plan) is (index == 'as created'), plan
+        assert (BY_OBJECT in plan) is (index == 'as created' and not sets), plan
     engine.dispose()

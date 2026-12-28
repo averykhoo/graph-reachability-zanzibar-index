@@ -101,7 +101,7 @@ from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
 
-from sqlalchemy import Engine, event, tuple_
+from sqlalchemy import Engine, event, tuple_, union_all
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
@@ -587,18 +587,23 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
                         residue_versions=residue_versions)
 
 
-def _load_residue_refs(session: Session, store_id: str) -> dict[int, set[int]]:
-    """The ``ResidueRef`` reverse index as ``object_node_id -> {subject_node_id}``.
+def _load_residue_refs(session: Session, store_id: str) -> dict[int, set[int]] | None:
+    """The ``ResidueRef`` reverse index as ``object_node_id -> {subject_node_id}``; ``None``
+    for a store in the set form, which has no such rows (``pairaudit.check_residue_sets``).
 
     A COLUMN select, not an entity select: this runs inside every commit under the
     cheap ``residue`` tier, where ORM instance bookkeeping is the bulk of the cost.
     """
+    from . import pairform                      # here: it imports this module
+    query = select(ResidueRef.object_node_id, ResidueRef.subject_node_id).where(
+        ResidueRef.store_id == store_id)
+    # One statement: the second branch says whether the store is in the set form.
+    both = union_all(query, pairform.rows_guard(
+        store_id, pairform.minus_one(), pairform.minus_one()))
     out: dict[int, set[int]] = {}
-    for object_node_id, subject_node_id in session.exec(
-            select(ResidueRef.object_node_id, ResidueRef.subject_node_id)
-            .where(ResidueRef.store_id == store_id)).all():
+    for object_node_id, subject_node_id in session.execute(both).all():
         out.setdefault(object_node_id, set()).add(subject_node_id)
-    return out
+    return None if out.pop(-1, None) else out
 
 
 def _check_residue_rows(rows, node_of, *,
@@ -783,6 +788,9 @@ def check_residue_hygiene(session: Session, store_id: str,
                Residue.stars, Residue.neg, Residue.upos)
         .where(Residue.store_id == store_id)).all()]
     refs = _load_residue_refs(session, store_id)
+    if refs is None:                    # a set store: its index is the two residue set tables
+        from . import pairaudit         # here: it imports this module
+        pairaudit.check_residue_sets(session, store_id)
     if not rows:
         # The orphan clause is still owed here, and this is exactly where it matters:
         # "residue rows all gone, index rows left behind" is the state a broken delete

@@ -53,7 +53,7 @@ from tests.dbengine import shared_engine
 from tests.test_bulk_build import _nodes_proj, _residues_proj, _seed_source
 from tests.test_tk28_streaming_build import DEEP, FAMILIES, page_graph, refs_proj, world
 from tests.test_tk364_pairsets import SMALL, stored_tables
-from zanzibar.graphindex import bulk_build as bulk_module
+from zanzibar.graphindex import pairaudit, residuesets, bulk_build as bulk_module
 from zanzibar.graphindex import pairsets
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
@@ -145,12 +145,26 @@ def tables_of(s: Session, index: str, layout):
             {k: v for k, v in where.items() if k[0] in mine})
 
 
+def set_refs(s: Session, index: str) -> set:
+    """``refs_proj`` of a set store: who its residue sets name (TK-382), checked against its
+    residue rows on the way."""
+    pairaudit.check_residue_sets(s, index)
+    name = {i: (n.predicate, n.type, n.name, n.wildcard) for i, n in nodes_of(s, index).items()}
+    return {(name[row.subject_id], name[o])
+            for row in s.connection().execute(select(residuesets.BY_SUBJECT))
+            if row.subject_id in name
+            for o in residuesets.ids_of(row.chunk, residuesets.decode(row.neg)
+                                        | residuesets.decode(row.upos))}
+
+
 def differences(s: Session, want: str, got: str, layout) -> list:
     """What the index ``got`` (pair sets) holds otherwise than the index ``want`` (rows)."""
     out = []
-    for name, of in (('nodes', _nodes_proj), ('residues', _residues_proj), ('refs', refs_proj)):
+    for name, of in (('nodes', _nodes_proj), ('residues', _residues_proj)):
         if of(s, want) != of(s, got):
             out.append((name,))
+    if set(refs_proj(s, want)) != set_refs(s, got) or refs_proj(s, got):
+        out.append(('refs',))
     if list(s.exec(select(Edge).where(Edge.store_id == got))):
         out.append(('edge rows written',))
     pairs = row_pairs(s, want)

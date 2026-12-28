@@ -32,7 +32,8 @@ from sqlmodel import Session
 
 from . import core        # a module, not its names: ``core.py`` imports this one on its way
 from .invariants import InvariantViolation
-from .models import IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere
+from .models import (IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere,
+                     ResidueBySubject, ResidueStar)
 
 _IN: Any = ReachIn.__table__              # type: ignore[attr-defined]
 _OUT: Any = ReachOut.__table__            # type: ignore[attr-defined]
@@ -40,6 +41,9 @@ _FAMILY: Any = ReachFamily.__table__      # type: ignore[attr-defined]
 _WHERE: Any = ReachWhere.__table__        # type: ignore[attr-defined]
 _NODE: Any = Node.__table__               # type: ignore[attr-defined]
 _STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
+# the reverse index over the residues (``residuesets.py``): cleared and audited with the pairs
+_REF_SUBJECT: Any = ResidueBySubject.__table__  # type: ignore[attr-defined]
+_REF_STAR: Any = ResidueStar.__table__          # type: ignore[attr-defined]
 
 #: Rows of one table that ``apply`` reads, changes and writes back at a time.
 ROWS_PER_BATCH = 500
@@ -290,7 +294,8 @@ def _is_leaf(predicate: str) -> bool:
 
 #: The tables that hold rows for a node id, with the column of that id.
 _BY_NODE: tuple[tuple[Any, Any], ...] = ((_OUT, _OUT.c.subject_id), (_IN, _IN.c.object_id),
-                                         (_WHERE, _WHERE.c.subject_id))
+                                         (_WHERE, _WHERE.c.subject_id),
+                                         (_REF_SUBJECT, _REF_SUBJECT.c.subject_id))
 
 
 def _no_node(column: Any) -> Any:
@@ -617,8 +622,9 @@ class PairSets:
             core.delete_by_key(self.session, _FAMILY, names, gone)
 
     def clear(self) -> None:
-        """Delete every row of the store (before a rebuild). Call it while the store's rows of
-        ``zanzibar_node`` are still there: three of the tables know a store only by its nodes.
+        """Delete every row of the store (before a rebuild), the sets over its residues too
+        (``residuesets.py``). Call it while the store's rows of ``zanzibar_node`` are still
+        there: four of the tables know a store only by its nodes.
 
         It touches no row of another store: the ids it deletes for are the store's nodes and the
         ids its family rows name. Rows of other ids are ``clear_orphans``'s."""
@@ -626,8 +632,9 @@ class PairSets:
         for ids in self._own_ids():
             for table, column in _BY_NODE:
                 self._delete_of(table, column, ids)
-        self.session.connection().execute(
-            delete(_FAMILY).where(_FAMILY.c.store_id == self.store_id))
+        for table in (_FAMILY, _REF_STAR):
+            self.session.connection().execute(
+                delete(table).where(table.c.store_id == self.store_id))
 
     def clear_orphans(self) -> None:
         """Delete the rows of ids that are no node at all (``orphans``), WHOEVER wrote them:

@@ -352,3 +352,41 @@ class DeltaOutbox(SQLModel, table=True):
     object_name: str = Field(default='')
     object_predicate: str = Field(default='')
 
+
+
+# A store that keeps its pairs as sets keeps the reverse index over its residues as sets too, in
+# these two tables and not in ``zanzibar_residue_ref`` (TK-382, docs/tk382-ref-sets-2026-12-27.md).
+# ``residuesets.py`` writes them. No foreign keys; a row that would hold nothing is deleted.
+class ResidueBySubject(SQLModel, table=True):
+    """``zanzibar_residue_by_subject``: which objects of one ``(type, predicate)``, among one
+    chunk of object ids, record the subject in their residue's ``neg`` and in its ``upos``.
+    No store column: every read asks for the owner of the subject."""
+    __tablename__ = "zanzibar_residue_by_subject"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    subject_id: int = _wide_key()
+    type: str = Field(primary_key=True)
+    predicate: str = Field(primary_key=True)
+    chunk: int = _wide_key()
+    neg: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    upos: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+class ResidueStar(SQLModel, table=True):
+    """``zanzibar_residue_star``: which objects of one ``(type, predicate)``, among one chunk of
+    object ids, have the subject shape ``(star_type, star_predicate)`` among their residue's
+    ``stars``."""
+    __tablename__ = "zanzibar_residue_star"
+    __table_args__ = {'sqlite_with_rowid': False}
+
+    store_id: str = Field(primary_key=True)
+    star_type: str = Field(primary_key=True)
+    star_predicate: str = Field(primary_key=True)
+    type: str = Field(primary_key=True)
+    predicate: str = Field(primary_key=True)
+    chunk: int = _wide_key()
+    body: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+#: The tables of the reverse index over residues in the set form.
+RESIDUE_SET_TABLES = (str(ResidueBySubject.__tablename__), str(ResidueStar.__tablename__))

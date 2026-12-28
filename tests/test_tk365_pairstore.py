@@ -322,7 +322,7 @@ _MOVED = (
     'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
     'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk366_pair_path',
     'test_tk368_pair_facts', 'test_tk369_pair_reads', 'test_tk372_count_referee',
-    'test_tk79_outbox_replica',
+    'test_tk382_ref_sets', 'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
 )
 
