@@ -526,7 +526,7 @@ def _ensure_sqlite_busy_timeout(session: Session) -> None:
 
 
 #: SQLSTATEs by which the server refuses the store row's lock, and what each one means.
-_NO_LOCK = {'42501': 'the database role has no UPDATE privilege on zanzibar_store',
+_NO_LOCK = {'42501': f'the database role has no UPDATE privilege on {IndexStore.__tablename__}',
             '25006': 'the transaction is read only (a hot standby)',
             '55P03': 'the lock was not had within lock_timeout'}
 
@@ -710,8 +710,23 @@ def analyze_table(session: Session, table: str) -> None:
 BULK_ROWS = 20_000
 
 
+def next_id_past(session: Session, table: str, floor: int) -> int | None:
+    """Make this and every later row of ``table`` take an id above ``floor``. Returns the id to
+    write the next row with, or ``None`` where the sequence was moved and gives it itself. Never
+    lands an id at or below ``floor`` (TK-372)."""
+    conn = session.connection()
+    if is_sqlite(session):
+        # The rowid follows the highest row there is, so one row written high is enough.
+        last = conn.exec_driver_sql(f'select coalesce(max(id), 0) from {table}').scalar_one()
+        return max(floor, last) + 1
+    seq = f"pg_get_serial_sequence('{table}', 'id')"
+    conn.exec_driver_sql(f'select setval({seq}, {int(floor)}) where '
+                         f'coalesce(pg_sequence_last_value({seq}::regclass), 0) < {int(floor)}')
+    return None
+
+
 def reserve_node_ids(session: Session, count: int) -> list[tuple[int, int]]:
-    """``count`` ids for new rows of ``zanzibar_node``, as ascending runs ``(first, last)``.
+    """``count`` ids for new rows of ``zanzibar_node_v2``, as ascending runs ``(first, last)``.
 
     They come from where the table takes its own, so no id is handed out twice: not to another
     store of the database, not to a writer beside this one, not after a rebuild deleted the
@@ -726,18 +741,18 @@ def reserve_node_ids(session: Session, count: int) -> list[tuple[int, int]]:
         return []
     conn = session.connection()
     if is_sqlite(session):
-        last = conn.exec_driver_sql('select coalesce(max(id), 0) from zanzibar_node').scalar_one()
+        last = conn.exec_driver_sql(f'select coalesce(max(id), 0) from {Node.__tablename__}').scalar_one()
         # The counter's table is there once any table has AUTOINCREMENT. A file whose
-        # ``zanzibar_node`` is older than that has only the highest id, for inserts too.
+        # ``zanzibar_node_v2`` is older than that has only the highest id, for inserts too.
         if conn.exec_driver_sql("select 1 from sqlite_master where name = 'sqlite_sequence'").first():
             last = max(last, conn.exec_driver_sql(
-                "select coalesce(max(seq), 0) from sqlite_sequence where name = 'zanzibar_node'"
+                f"select coalesce(max(seq), 0) from sqlite_sequence where name = '{Node.__tablename__}'"
             ).scalar_one())
         return [(last + 1, last + count)]
     runs: list[tuple[int, int]] = []
     for start in range(0, count, BULK_ROWS):
         drawn = conn.exec_driver_sql(
-            "select nextval(pg_get_serial_sequence('zanzibar_node', 'id')) "
+            f"select nextval(pg_get_serial_sequence('{Node.__tablename__}', 'id')) "
             f'from generate_series(1, {min(BULK_ROWS, count - start)})').scalars()
         for v in sorted(drawn):
             if runs and runs[-1][1] + 1 == v:

@@ -83,7 +83,7 @@ def test_untainted_check_is_one_edge_statement(load_fga_schema):
     ]:
         with _count_statements(session) as stmts:
             assert widx.check(*q) is expected, q
-        edge_probes = [s for s in stmts if _mentions_table('zanzibar_edge', s)]
+        edge_probes = [s for s in stmts if _mentions_table('zanzibar_edge_v2', s)]
         assert len(edge_probes) <= 1, \
             f'{q}: expected at most one edge-probe statement, got {len(edge_probes)}:\n' \
             + '\n'.join(edge_probes)
@@ -193,7 +193,7 @@ def _r66_index(store_id='r66'):
 
 
 def _node_statements(stmts):
-    return [s for s in stmts if _mentions_table('zanzibar_node', s) and not _mentions_table('zanzibar_edge', s)]
+    return [s for s in stmts if _mentions_table('zanzibar_node_v2', s) and not _mentions_table('zanzibar_edge_v2', s)]
 
 
 def test_untainted_check_resolves_its_node_ids_in_one_statement():
@@ -216,7 +216,7 @@ def test_untainted_check_resolves_its_node_ids_in_one_statement():
     ]:
         with _count_statements(session) as stmts:
             assert widx.check(*q) is expected, q
-        assert len(stmts) == 1 and _mentions_table('zanzibar_node', stmts[0]), (
+        assert len(stmts) == 1 and _mentions_table('zanzibar_node_v2', stmts[0]), (
             f'{q}: expected exactly ONE statement, got {len(stmts)}:\n' + '\n'.join(stmts))
     session.close()
 

@@ -5,6 +5,28 @@ reworded message and every fixed edge case, is the project's
 [CHANGELOG.md](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md).
 Read it before you upgrade: any 0.x release may change the API, including a patch release.
 
+## Next version (not released)
+
+**Breaking: the graph index is kept in new tables (their names end in `_v2`), so build it again from
+your tuples.** The tables of 0.1.x are left as they are.
+
+1. Stop the writers, then upgrade every process.
+2. Run `SQLModel.metadata.create_all(engine)`, then {py:func}`zanzibar.store.build_index` for each
+   store. Opening a store that is not built raises {py:exc}`zanzibar.IndexNotBuilt`. Where
+   `index_store_id` differs from `source_store_id` in the old `zanzibar_index_cursor`, write
+   `build_index(session, source_id, index_store_id=index_id)` instead, or you build an empty index
+   and everybody is denied. On PostgreSQL the role that builds needs `UPDATE` on the sequence of
+   `zanzibar_delta_outbox_v2`.
+3. Start.
+
+To go back, install the old version and run {py:func}`zanzibar.store.rebuild_index` for each store
+before any old process serves, or a revoked grant can stay allowed. To upgrade again after that,
+run `rebuild_index` for each store first (`build_index` for a store first built after going back).
+Once you will not go back, you
+may drop the old tables by hand: the
+[CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
+has the statements. Alembic autogenerate will offer to drop them too: do not let it before then.
+
 ## 0.1.4 (2026-12-28)
 
 **Security: this release fixes bugs that could answer ALLOW to a user who is blocked, or whose

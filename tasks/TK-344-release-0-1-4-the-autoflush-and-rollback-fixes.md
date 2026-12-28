@@ -3,12 +3,14 @@ type: Task
 id: TK-344
 title: 'Release 0.1.4: the autoflush and rollback fixes for wrong ALLOWs'
 pri: NEXT
-state: open
+state: closed
 deps: []
 source: session 2026-12-23a
 created: 2026-12-23
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Prepare and publish 0.1.4, so users get the fixes for wrong ALLOWs in 0.1.1 to 0.1.3 (TK-342, TK-341).
@@ -39,3 +41,9 @@ Owner, 2026-12-23 (verbatim): "okay sure", to making this the current task and p
 - 2026-12-26a (claude-code/cloud): 02489e0: TK-344: re-read the map row for rebuild_index, regenerate its pin
 - 2026-12-26a (claude-code/cloud): Held by TK-357: a cascade that failed part way, run again and committed, leaves a stale ALLOW through the lower-layer API. In every published 0.1.x, so its fix goes into 0.1.4.
 - 2026-12-26a (claude-code/cloud): 2026-12-28: 0.1.4 should carry TK-391 (merged) and TK-390 (in its last fix round): both can ALLOW a banned user in released 0.1.3 (TK-391: a caller that holds index rows, silent on SQLite; TK-390: a rolled-back write followed by expand or a tokened check on a sync=False store). RUN on the PyPI wheel. The tag stays the owner's.
+- 2026-12-26a (claude-code/cloud): READY for the owner 2026-12-28: 0.1.4 is commit ce72a8a. RUN: its gate green 21 of 21; package built from it, twine check passed, quickstart ran from the wheel in a clean venv; independent check RELEASABLE. fuzz.yml dispatched on it. The dry run of publish.yml is NOT run: it would sign the build in the public log. Left for the owner: master to ce72a8a, then the tag v0.1.4.
+- 2026-12-26a (claude-code/cloud): RUN 2026-12-28: fuzz.yml on ce72a8a is green, 5 of 5 (run 52296395545). Nothing is left before the owner tags.
+- 2026-12-26a (claude-code/cloud): Owner, 2026-12-28, verbatim: "Push when you're ready then ask the Zanzibar helper agent to push a tag since you can't do it from here". DONE: master moved a44417f..ce72a8a; the tag v0.1.4 on ce72a8a asked of the session "Zanzibar helper".
+- 2026-12-26a (claude-code/cloud): HELD 2026-12-28: the tag is not pushed; it waits for the gate and fuzz of master on ce72a8a, and for the owner to confirm in the session "Zanzibar helper". The canary of master is red (run 52309098957, demorgans lookup, ratio 7.70, limit 4). RUN: no slowdown. CI, a44417f to ce72a8a: graph 82 to 34 ms, set engine 23 to 4 ms; the ratio rose because the set engine gained more. OWED after the release: measure and reset the lookup limit in benchmarks/canary.py.
+- 2026-12-26a (claude-code/cloud): closed: Released 2026-12-28: tag v0.1.4 on ce72a8a, publish run 52319395911 green, 28 of 28 jobs; PyPI lists 0.1.4.
+  residual risk: none

@@ -155,7 +155,7 @@ def test_the_post_commit_read_keeps_what_a_pool_listener_set_and_holds_writers_o
     with _read_one_state(engine, 's') as side:
         assert side.exec(text("SELECT current_setting('app.tenant', true)")).scalar_one() == '7'
         with other.connect() as writer, pytest.raises(OperationalError, match='could not obtain'):
-            writer.exec_driver_sql("SELECT 1 FROM zanzibar_store WHERE id = 's' FOR UPDATE NOWAIT")
+            writer.exec_driver_sql("SELECT 1 FROM zanzibar_store_v2 WHERE id = 's' FOR UPDATE NOWAIT")
     engine.dispose()
     other.dispose()
 

@@ -16,7 +16,8 @@ import contextlib
 import json
 from typing import cast
 
-from sqlmodel import Session
+from sqlalchemy import inspect as sa_inspect, text
+from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
@@ -34,7 +35,7 @@ from zanzibar.schema.compiler import _validate_object_wildcard_shapes
 from zanzibar.schema.errors import (PersistedSchemaRefused, SchemaMismatch,  # noqa: F401
                                     ShapeNoLongerAccepted, ZanzibarError)
 
-from .models import SchemaRecord
+from .models import IndexCursor, SchemaRecord
 
 
 class StoreNotFound(ZanzibarError, KeyError):
@@ -71,14 +72,80 @@ class TablesNotCreated(ZanzibarError, RuntimeError):
             f"zanzibar.store, before opening a Store")
 
 
+class IndexNotBuilt(ZanzibarError, RuntimeError):
+    """zanzibar-index 0.1.x built a graph index for this store id, in its own tables, and this
+    version's tables hold none, so opening it would answer from an empty index. Build it with
+    ``zanzibar.store.build_index``. ``store_id`` is the index's store id, ``source_store_id`` the
+    id whose tuples to build it from. Nothing was written."""
+    # Provenance: TK-372 step S6, docs/tk372-cut-over-plan-2026-12-27.md.
+
+    def __init__(self, store_id: str, source_store_id: str | None = None):
+        self.store_id = store_id
+        self.source_store_id = source = source_store_id or store_id
+        call = f"zanzibar.store.build_index(session, {source!r}"
+        call += ')' if source == store_id else f', index_store_id={store_id!r})'
+        super().__init__(
+            f"store {store_id!r} has a graph index made by zanzibar-index 0.1.x, and this "
+            f"version keeps its index in other tables, where it has none: it would answer from "
+            f"an empty index. Stop the writers of the store and build the index first, with "
+            f"{call} (save_schema first if the store "
+            f"has no saved schema). It reads the stored tuples: what you wrote to the graph "
+            f"index directly, without stored tuples, you must write again afterwards. The 0.1.x "
+            f"tables are left as they are. Nothing was written by this refused open.")
+
+    def __reduce__(self):
+        return (self.__class__, (self.store_id, self.source_store_id))
+
+
+#: ``(table, column of the index's id, column of its source's id)`` of what 0.1.x kept only for
+#: a built index. The one place that names tables of 0.1.x: they are read, never written.
+_OLD_INDEX = (('zanzibar_index_cursor', 'index_store_id', 'source_store_id'),
+              ('zanzibar_node', 'store_id', 'store_id'))
+
+
+def _refuse_unbuilt_index(session: Session, store_id: str) -> None:
+    """Raise ``IndexNotBuilt`` when 0.1.x kept an index for ``store_id`` and this version has no
+    cursor for it. Reads only. Call it before anything makes the index: a cursor or a store row
+    of this version means it was judged already."""
+    conn = session.connection()
+    insp = sa_inspect(conn)
+    old = None
+    for table, column, source in _OLD_INDEX:
+        if insp.has_table(table):
+            old = conn.execute(text(f'select {source} from {table} where {column} = :s limit 1'),
+                               {'s': store_id}).first()
+        if old is not None:
+            break
+    if old is None:
+        return
+    if session.exec(select(IndexCursor.index_store_id)
+                    .where(IndexCursor.index_store_id == store_id).limit(1)).first() is None:
+        raise IndexNotBuilt(store_id, old[0])
+
+
+def _old_graph_index_of(session: Session, source_store_id: str) -> str | None:
+    """The store id of a 0.1.x graph index that follows ``source_store_id``, or ``None``."""
+    conn = session.connection()
+    if not sa_inspect(conn).has_table('zanzibar_index_cursor'):
+        return None
+    return conn.execute(text('select index_store_id from zanzibar_index_cursor '
+                             'where source_store_id = :s limit 1'), {'s': source_store_id}).scalar()
+
+
+def _old_outbox_head(session: Session) -> int:
+    """The highest id of the 0.1.x delta outbox, of any store; 0 without one."""
+    conn = session.connection()
+    if not sa_inspect(conn).has_table('zanzibar_delta_outbox'):
+        return 0
+    return conn.execute(text('select max(id) from zanzibar_delta_outbox')).scalar() or 0
+
+
 class TablesOutdated(ZanzibarError, RuntimeError):
-    """The ``zanzibar_node`` table in this SQLite database was created by zanzibar-index
-    0.0.x without ``AUTOINCREMENT``, so SQLite can reuse a deleted node's id and a
-    ``LookupResult`` held across a write could name the wrong node. ``table`` is the
-    table name. 0.1.0 does not migrate 0.0.x files: create the zanzibar tables in a new
-    database file (``SQLModel.metadata.create_all(engine)`` after importing
-    ``zanzibar.store``) and write the tuples again."""
-    # Provenance: TK154 (docs/tk154-stale-lookup-ids-2026-10-16.md).
+    """Not raised by this version. 0.1.x raised it for a SQLite ``zanzibar_node`` table made by
+    0.0.x without ``AUTOINCREMENT``, which can reuse a deleted node's id. The graph index's node
+    table has a new name and is always made with ``AUTOINCREMENT``, so no open can meet one.
+    Kept so that code which names it still imports. ``table`` is the table name."""
+    # Provenance: TK154 (docs/tk154-stale-lookup-ids-2026-10-16.md); the rename is TK-372.
 
     def __init__(self, table: str = 'zanzibar_node'):
         self.table = table
@@ -94,25 +161,6 @@ class TablesOutdated(ZanzibarError, RuntimeError):
         # args holds only the message; without this, unpickling/copying would call
         # __init__(message) and set .table to the whole message.
         return (self.__class__, (self.table,))
-
-
-def refuse_reusable_node_ids(session: Session) -> None:
-    """On SQLite, refuse a ``zanzibar_node`` table created without AUTOINCREMENT (raises
-    ``TablesOutdated``): such a table re-hands a removed node's id, so a held lookup result
-    could name a different node. A no-op on other dialects, and when the table does not
-    exist (``TablesNotCreated`` covers that)."""
-    # TK154. Dialect gate is graphindex/core.py::is_sqlite, the one dialect seam.
-    from sqlalchemy import text
-    from zanzibar.graphindex.core import is_sqlite
-    if not is_sqlite(session):
-        return
-    ddl = session.connection().execute(
-        text("select sql from sqlite_master where type='table' and name='zanzibar_node'")
-    ).scalar()
-    if ddl is None:
-        return          # no table at all: the caller's TablesNotCreated path reports it
-    if 'AUTOINCREMENT' not in ddl.upper():
-        raise TablesOutdated('zanzibar_node')
 
 
 def missing_tables(session: Session) -> list[str]:
@@ -307,8 +355,11 @@ def open_graph_index(session: Session, store_id: str,
     if create_store_row:
         row = session.get(IndexStore, store_id)
         if row is None:
+            _refuse_unbuilt_index(session, store_id)     # before the row is made
             session.add(IndexStore(id=store_id))
             session.flush()
+    elif session.get(IndexStore, store_id) is None:
+        _refuse_unbuilt_index(session, store_id)
     idx = ReachabilityIndex(session, store_id=store_id)
     # A first guess at the form its pairs are in, from the row at hand; every read checks it.
     idx.sets_form = row is not None and row.description == SETS_FORM

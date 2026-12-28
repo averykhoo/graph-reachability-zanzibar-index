@@ -17,6 +17,7 @@ from sqlmodel import Session
 
 from . import pairsets, residuesets
 from .invariants import InvariantViolation
+from .models import IndexStore, Node, Residue
 from .pairform import SETS_FORM, _OtherForm
 
 #: Ids named by one statement.
@@ -26,7 +27,9 @@ KEYS_PER_STATEMENT = 300
 #: An answer of more ids than this may be named by one read of the whole relation.
 DENSE_ANSWER = 5000
 
-_STORE_TABLE = 'zanzibar_store'
+_STORE_TABLE = str(IndexStore.__tablename__)
+_NODE_TABLE = str(Node.__tablename__)
+_RESIDUE_TABLE = str(Residue.__tablename__)
 
 
 # --------------------------------------------------------------------------- #
@@ -67,7 +70,7 @@ def _tables() -> tuple[str, str, str, str]:
 def _own(node_id: str) -> str:
     """That a node belongs to the asking store. The pair tables have no store column, so every
     read by an id asks this in the same statement (TK-369)."""
-    return f'exists (select 1 from zanzibar_node as n where n.id = {node_id} and n.store_id = :store)'
+    return f'exists (select 1 from {_NODE_TABLE} as n where n.id = {node_id} and n.store_id = :store)'
 
 
 def has(session: Session, store_id: str, pairs: Collection[tuple[int, int]]) -> bool:
@@ -204,7 +207,7 @@ def _ids_where(prefix: str, name: str, star: str | None) -> str:
         raise InvariantViolation('a star endpoint without its wildcard variant')
     # The names in a list of their own: under the ``or`` alone SQLite reads every node of the type.
     names = ', '.join(([f':{prefix}n'] if name != '*' else []) + (["'*'"] if star else []))
-    return (f'select id from zanzibar_node where store_id = :store and type = :{prefix}t '
+    return (f'select id from {_NODE_TABLE} where store_id = :store and type = :{prefix}t '
             f"and predicate = :{prefix}p and name in ({names}) and ({' or '.join(which)})")
 
 
@@ -306,7 +309,7 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
         f'w.block * {width} + i.column1 as chunk from {where} as w cross join (values {bits}) as i'
         f' where w.subject_id in ({me}) and w.type = :ot and w.predicate = :op'
         ' and (w.chunks >> i.column1) & 1 = 1) as c',
-        f'select 1, n.id, o.body, null, {_NO_BLOB} from zanzibar_node as n join {out} as o on '
+        f'select 1, n.id, o.body, null, {_NO_BLOB} from {_NODE_TABLE} as n join {out} as o on '
         f'o.chunk = n.id / :out_size and o.subject_id in ({me}) where n.store_id = :store and '
         "n.type = :ot and n.predicate = :op and n.name = '*' and n.wildcard = 'all'"]
     values: dict[str, Any] = dict(st=s_type, sp=s_pred, sn=s_name, ot=o_type, op=relation,
@@ -364,7 +367,7 @@ def reached(session: Session, store_id: str, subject_id: int,
             values.update({f't{n}': type_, f'p{n}': predicate, f'w{n}': variant})
             branches.append(
                 f'select 1, n.id, o.body, null, n.type, n.predicate, n.wildcard from '
-                f'zanzibar_node as n join {out} as o on o.subject_id = :s and '
+                f'{_NODE_TABLE} as n join {out} as o on o.subject_id = :s and '
                 f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
                 f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n} "
                 f'and {_own(":s")}')
@@ -426,7 +429,7 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
             more.update({f't{n}': type_, f'p{n}': predicate, f'w{n}': variant})
             branches.append(
                 f'select 1, n.id, o.body, null, {_NO_BLOB}, n.type, n.predicate, n.wildcard '
-                f'from zanzibar_node as n join {out} as o on o.subject_id in ({me}) and '
+                f'from {_NODE_TABLE} as n join {out} as o on o.subject_id in ({me}) and '
                 f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
                 f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n}")
         rows = _run(session, store_id, ' union all '.join(
@@ -464,12 +467,12 @@ def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name:
         f'select 1, f.chunk, f.body, {empty} from {reach_in} as i join {family} as f on '
         f'f.store_id = :store and f.type = :st and f.predicate = :sp and {_family_range()} '
         f'where i.object_id in ({targets})',
-        f'select 2, id, null, {empty} from zanzibar_node where store_id = :store and '
+        f'select 2, id, null, {empty} from {_NODE_TABLE} where store_id = :store and '
         "type = :st and predicate = :sp and name = '*' and wildcard = 'any'"]
     if derived:
         target = _ids_where('o', o_name, None)
         branches.append(
-            'select 3, 0, null, stars, neg, upos from zanzibar_residue where '
+            f'select 3, 0, null, stars, neg, upos from {_RESIDUE_TABLE} where '
             f'store_id = :store and object_node_id in ({target})')
     rows = _run(session, store_id,
                 ' union all '.join(branches + [_marker('0', 'null', empty)]),
@@ -497,7 +500,7 @@ def _nodes_of(session: Session, store_id: str, ids: Sequence[int]
               ) -> dict[int, tuple[str, str, str]]:
     """``(type, name, predicate)`` of those ids that are nodes of the store. An id never gets
     a second name, so this may follow the statement that read the ids."""
-    query = text('select id, type, name, predicate, store_id from zanzibar_node where id in :ids'
+    query = text(f'select id, type, name, predicate, store_id from {_NODE_TABLE} where id in :ids'
                  ).bindparams(bindparam('ids', expanding=True))
     wanted = sorted(set(ids))
     # The store is compared here: beside a list of ids SQLite would walk the store's index.
@@ -512,7 +515,7 @@ def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate
     of it beats reading them id by id. The relation is counted no further than three times the
     answer, so the cost still follows the answer."""
     return len(ids) > DENSE_ANSWER and session.execute(text(
-        "select count(*) from (select 1 from zanzibar_node where store_id = :store and "
+        f"select count(*) from (select 1 from {_NODE_TABLE} where store_id = :store and "
         "predicate = :p and type = :t and wildcard = '' limit :n) as x"),
         dict(store=store_id, t=type_, p=predicate, n=3 * len(ids) + 1)
         ).scalar_one() <= 3 * len(ids)
@@ -530,10 +533,10 @@ def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate
     # Most of a relation is read once, not name by name.
     if is_dense(session, store_id, ids, type_, predicate):
         # No server-side cursor: a session in AUTOCOMMIT has none.
-        rows = session.execute(text(f'select id, name from zanzibar_node where {shape}'), values)
+        rows = session.execute(text(f'select id, name from {_NODE_TABLE} where {shape}'), values)
         found = [name for i, name in rows if i in ids]
     else:
-        query = text('select name from zanzibar_node where id in :ids'
+        query = text(f'select name from {_NODE_TABLE} where id in :ids'
                      ).bindparams(bindparam('ids', expanding=True))
         wanted = iter(ids)
         for _ in range(0, len(ids), IDS_PER_STATEMENT):

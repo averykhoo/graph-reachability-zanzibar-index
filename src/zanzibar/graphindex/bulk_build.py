@@ -19,7 +19,7 @@ ends, however it ends.
 counter (``core.py::reserve_node_ids``), so an id is never given to a second name.
 
 **Two writers of pairs.** Each takes what the builder said, a batch of objects at a time, and
-``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge`` and is the default.
+``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge_v2`` and is the default.
 ``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), for a store that
 is marked so or for ``bulk_build(pair_sets=True)``, and writes no edge row.
 
@@ -133,7 +133,7 @@ class _WaitingClosure:
 
 
 class PairRows:
-    """Writes pairs as rows of ``zanzibar_edge``. ``ids`` turns the builder's node numbers into
+    """Writes pairs as rows of ``zanzibar_edge_v2``. ``ids`` turns the builder's node numbers into
     node ids."""
 
     COLUMNS = ('store_id', 'subject_id', 'object_id', 'direct_edge_count', 'indirect_edge_count',

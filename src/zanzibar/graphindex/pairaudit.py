@@ -1,5 +1,5 @@
 """The audit of a graph index store whose pairs are compressed sets (``pairsets.py``): every
-pair, read from ``zanzibar_reach_in``, after and while the four tables are checked against each
+pair, read from ``zanzibar_reach_in_v2``, after and while the four tables are checked against each
 other, the nodes and the direct edges. ``pairstore.py::iter_pairs`` reads a set store through it,
 so no audit sees such a store without these checks; a fault raises ``InvariantViolation``.
 
@@ -324,12 +324,12 @@ def audited_pairs(session: Session, store_id: str) -> Iterator[tuple[int, int, i
 
 def check_residue_sets(session: Session, store_id: str) -> None:
     """The two residue set tables of a set store (``residuesets.py``) say exactly what its
-    ``zanzibar_residue`` rows say, both ways, and it has no ``zanzibar_residue_ref`` row. A bit
+    ``zanzibar_residue_v2`` rows say, both ways, and it has no ``zanzibar_residue_ref_v2`` row. A bit
     too many in either table is a wrong ALLOW. Reads every residue of the store."""
     residue, ref = Residue.__table__, ResidueRef.__table__     # type: ignore[attr-defined]
     conn = session.connection()
     if session.execute(sa_select(ref.c.id).where(ref.c.store_id == store_id).limit(1)).first():
-        _fail('zanzibar_residue_ref holds rows of a store that keeps sets')
+        _fail('zanzibar_residue_ref_v2 holds rows of a store that keeps sets')
     query = sa_select(residue.c.object_node_id, residue.c.stars, residue.c.neg, residue.c.upos,
                       _NODE.c.type, _NODE.c.predicate).select_from(residue.outerjoin(
                           _NODE, (_NODE.c.id == residue.c.object_node_id)

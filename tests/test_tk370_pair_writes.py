@@ -1231,8 +1231,8 @@ def test_no_statement_of_a_write_walks_a_table_without_statistics(tmp_path, monk
     # Two that are not of the set form, and the same on rows: the outbox's newest row, which
     # the plan reads from the end of the index; and every node of one name
     # (``Overlay.nodes_of``), which walks the store's nodes without statistics (docs, row TK-370).
-    known = ('ORDER BY zanzibar_delta_outbox.id DESC LIMIT ? OFFSET ?',
-             'zanzibar_node.type = ? AND zanzibar_node.name = ? AND zanzibar_node.wildcard = ?')
+    known = ('ORDER BY zanzibar_delta_outbox_v2.id DESC LIMIT ? OFFSET ?',
+             'zanzibar_node_v2.type = ? AND zanzibar_node_v2.name = ? AND zanzibar_node_v2.wildcard = ?')
     assert not {q: how for q, how in walks.items() if not q.endswith(known)}, walks
 
 
@@ -1258,11 +1258,11 @@ def test_a_set_store_names_nodes_by_id_and_finds_them_by_whole_keys(engine):
             finally:
                 event.remove(engine, 'before_cursor_execute', heard)
         s.rollback()
-        reads = [q for q in said if 'FROM zanzibar_node' in q]
+        reads = [q for q in said if 'FROM zanzibar_node_v2' in q]
         assert reads
-        assert not [q for q in reads if 'zanzibar_node.predicate IN' in q], reads
-        assert not [q for q in reads if 'zanzibar_node.store_id =' in q
-                    and '(zanzibar_node.predicate,' not in q], reads
+        assert not [q for q in reads if 'zanzibar_node_v2.predicate IN' in q], reads
+        assert not [q for q in reads if 'zanzibar_node_v2.store_id =' in q
+                    and '(zanzibar_node_v2.predicate,' not in q], reads
 
 
 # --------------------------------------------------------------------------- #

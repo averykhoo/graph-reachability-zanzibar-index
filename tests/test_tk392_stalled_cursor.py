@@ -192,7 +192,7 @@ def test_a_token_another_instance_applied_is_served_from_the_index(tmp_path, mon
 def test_the_sessions_own_uncommitted_stall_counts(tmp_path, sync):
     with world(tmp_path, sync=sync, expire=False) as (a, _b, _old, x):
         x.connection().execute(text(
-            'UPDATE zanzibar_index_cursor SET stalled_after = applied_log_id'))
+            'UPDATE zanzibar_index_cursor_v2 SET stalled_after = applied_log_id'))
         assert a.index_stalled is True
         with pytest.raises(IndexStalled):
             a.lookup('user:u')
@@ -219,7 +219,7 @@ def test_a_read_keeps_the_callers_unsaved_change_of_the_cursor(tmp_path, read):
 def test_no_cursor_row_is_never_served(tmp_path, sync):
     with world(tmp_path, sync=sync, expire=False) as (a, b, _old, x):
         _revoke(b)
-        x.connection().execute(text('DELETE FROM zanzibar_index_cursor'))
+        x.connection().execute(text('DELETE FROM zanzibar_index_cursor_v2'))
         assert a.check(*ASK) is False
         assert a.index_stalled is False and a.stall_error is None
         with pytest.raises(LookupNotFresh, match='no index cursor row'):
@@ -256,8 +256,8 @@ def test_one_read_asks_for_the_cursor_once(tmp_path, sync, behind):
                 answer = _ask(read, a)
             refused = behind and sync and name in INDEX
             assert (answer is LookupNotFresh) is refused, name
-            cursor = [q for q in seen if 'zanzibar_index_cursor' in q]
-            asked = [q for q in cursor if 'zanzibar_delta_outbox' not in q]
+            cursor = [q for q in seen if 'zanzibar_index_cursor_v2' in q]
+            asked = [q for q in cursor if 'zanzibar_delta_outbox_v2' not in q]
             several = name == 'lookup_reverse' and not refused
             assert len(cursor) - len(asked) == (2 if several else 0), (name, seen)
             # a refusal also asks for the lag, to say it

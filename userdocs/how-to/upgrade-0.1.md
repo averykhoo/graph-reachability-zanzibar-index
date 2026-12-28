@@ -4,7 +4,7 @@ Version 0.1.0 breaks the public API of 0.0.x on purpose, and there are no compat
 aliases: code written for 0.0.5 stops importing until you rename a few things. It also
 changes some answers on models that use `and` / `but not` with userset subjects. This page
 walks through the upgrade in the order the problems will show up: imports, call
-signatures, database files, then answers.
+signatures, database tables, then answers.
 
 The full list of changes is in the [changelog](../reference/changelog.md). This page covers
 what a 0.0.x caller has to change, and its last steps list the smaller changes and what
@@ -25,7 +25,8 @@ The package that holds the composed store was renamed, and so was its class:
 Everything else in `zanzibar.store` keeps its 0.0.x name: `TupleSource`, `build_index`,
 `rebuild_index`, `save_schema`, `SchemaRecord`, `TupleLog` (all documented on the
 [zanzibar.store](../reference/api/store.md) page). The database table names did not
-change either; the `IndexStore` model still uses the table `zanzibar_store`.
+change in 0.1.x either; the graph index's tables are renamed only by the
+[next version](../reference/changelog.md).
 
 Before, in 0.0.x:
 
@@ -228,64 +229,18 @@ except zanzibar.StoreNotFound as e:
 print(isinstance(caught, KeyError) and isinstance(caught, zanzibar.ZanzibarError))  # -> True
 ```
 
-## 5. Recreate SQLite database files
+## 5. Build the graph index again
 
-A `Store` refuses a SQLite file whose tables 0.0.x created, with
-{py:exc}`zanzibar.TablesOutdated`. In those files SQLite could hand a deleted node's id to a
-new node, so a lookup result held across a write could name the wrong entity. 0.1 does not
-migrate the file in place: create the tables in a new file and write the tuples again.
+A database that 0.0.x wrote needs no new file. The current version keeps the graph index in new
+tables, so run `SQLModel.metadata.create_all(engine)` and then
+{py:func}`zanzibar.store.build_index` once for each store. Until then, opening the store raises
+{py:exc}`zanzibar.IndexNotBuilt`. The [changelog](../reference/changelog.md) has the steps.
+Discard any stored node ids.
 
-The tuples and the schema are plain rows in the old file, so you can read them with the
-standard `sqlite3` module and replay them through the public API. Replace `"app"` with your
-store id, and run this once per store id:
-
-```python
-# not run: needs a SQLite file written by 0.0.x
-from pathlib import Path
-import json
-import sqlite3
-
-from sqlmodel import SQLModel, Session, create_engine
-import zanzibar.store
-from zanzibar import Store
-
-old = sqlite3.connect("old.db")
-schema_text, wildcard_shapes = old.execute(
-    "select schema_text, object_wildcard_shapes from zanzibar_schema_record"
-    " where store_id = ?", ("app",)).fetchone()
-tuples = old.execute(
-    "select subject_predicate, subject_type, subject_name,"
-    "       relation, object_type, object_name"
-    " from zanzibar_relation_tuple where store_id = ? order by id", ("app",)).fetchall()
-old.close()
-
-Path("new.db").unlink(missing_ok=True)   # start from an empty database each run
-engine = create_engine("sqlite:///new.db")
-SQLModel.metadata.create_all(engine)
-with Session(engine) as session:
-    store = Store(session, "app", schema=schema_text,
-                  object_wildcard_shapes=frozenset(tuple(s) for s in json.loads(wildcard_shapes)))
-    for t in tuples:
-        store.add_tuple(*t)
-```
-
-`zanzibar_relation_tuple` holds the tuples that are stored now; the old file's tuple log is
-history and is not copied. Every replayed tuple gets a new log id, so **discard any
-freshness tokens (`at_least` values) your app saved against the old file**: they mean
-nothing in the new one, and one past the new log's head is refused.
-
-The new file has no stored schema yet, so `Store(...)` parses the text you pass it. If the
-old schema uses a shape this version refuses, that line raises
+If a saved schema uses a shape this version refuses, the build raises
 {py:exc}`zanzibar.ShapeNoLongerAccepted` (a {py:exc}`zanzibar.SchemaError`); its message,
 and its `instead` attribute, give the rewrite to use. See
 [Rewrite a refused schema shape](rewrite-refused-shape.md).
-
-The loop above commits once per tuple. For a large store, write the tuples with a
-standalone `SetEngine` in a few large transactions and then call `Store.adopt`, which
-builds the graph index in bulk; see [Bulk-load or adopt an existing store](bulk-load-adopt.md).
-
-The check is made only on SQLite, where the old tables let a deleted id be handed out again.
-On PostgreSQL a `Store` opens the 0.0.x tables as they are.
 
 ## 6. Check answers for userset subjects on `and` / `but not` models
 

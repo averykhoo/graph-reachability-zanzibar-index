@@ -39,3 +39,4 @@ kill the runner in cell 2 of 3 and restart: three whole columns. Break: count a 
 - 2026-12-26a (claude-code/cloud): Being built (session 2026-12-26a), the memory part on wt/benchmem.
 - 2026-12-26a (claude-code/cloud): closed: The full-size benchmark runner: 12 cells, resumable, every answer checked across engines
   residual risk: none
+- 2026-12-26a (claude-code/cloud): A stopped cell could hang for ever (a stop inside the lock of subprocess): fixed, with a test that makes the bad moment certain; the runner kills a cell that does not end.

@@ -382,7 +382,7 @@ def _statements(session):
 
 def _on_pairs(statements):
     return [q for q in statements
-            if re.search(r'zanzibar_(edge|reach_out|reach_in|reach_where)\b', q)]
+            if re.search(r'zanzibar_(edge|reach_out|reach_in|reach_where)_v2\b', q)]
 
 
 @pytest.mark.parametrize('name', ['rows', 'sets'])
@@ -668,7 +668,7 @@ def test_a_dense_answer_is_named_without_a_transaction(engine, monkeypatch):
         side = w.index('sets')
         with _statements(s) as seen:
             assert side._forward_names('...', 'user', 'al', 'doc', 'viewer') == want
-        assert any(q.startswith('select id, name from zanzibar_node') for q in seen), seen
+        assert any(q.startswith('select id, name from zanzibar_node_v2') for q in seen), seen
 
 
 def test_an_audit_of_the_outbox_reads_the_set_form(engine):
@@ -703,6 +703,6 @@ def test_a_chunk_that_holds_nothing_is_refused(engine):
         w = docs(s)
         al = w.sets.idx.resolve_node_ids([('...', 'user', 'al', '')])[('...', 'user', 'al', '')]
         assert w.sets._forward_names('...', 'user', 'al', 'doc', 'viewer')[0]
-        s.execute(text('delete from zanzibar_reach_out where subject_id = :s'), {'s': al})
+        s.execute(text('delete from zanzibar_reach_out_v2 where subject_id = :s'), {'s': al})
         with pytest.raises(InvariantViolation, match='holds nothing'):
             w.sets._forward_names('...', 'user', 'al', 'doc', 'viewer')

@@ -59,8 +59,6 @@ See [Run on PostgreSQL](../how-to/postgresql.md).
   be released the moment it was taken. Opening a store on such a connection raises
   {py:exc}`zanzibar.WriteLockUnsafe`, whose message names the fix. The Python `sqlite3`
   default, which is what `create_engine("sqlite://...")` gives you, is fine.
-- A file whose tables were created by a 0.0.x release is refused with
-  {py:exc}`zanzibar.TablesOutdated`; see [Database tables](tables.md).
 
 ```python
 from sqlmodel import SQLModel, Session, create_engine

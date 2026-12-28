@@ -270,6 +270,10 @@ To give up the graph index and write through the `BitmapStore`, close every `Sto
 delete the index's rows: run only the statements under `-- the graph index` in
 [Deleting a store](../reference/tables.md#deleting-a-store).
 
+On a database that 0.1.x wrote, the `BitmapStore` goes on refusing while the old tables hold the
+index. Run the same statements without `_v2` too, skipping tables you do not have. If you later go
+back to 0.1.x, run its `build_index` before you open a `Store`.
+
 ### Add a graph index to a store of bitmaps
 
 **Build the index first, then open the `Store`.** A `Store` that is opened before the index is

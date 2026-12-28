@@ -122,6 +122,59 @@ ungated — `formal/conformance/test_conformance_nary_strata.py::test_multi_stra
 drives the real cascade at 3 strata. The gap is
 Lean-only, and quoting the wider version is how it gets re-filed as a Python coverage hole.
 
+### The scale generator's Jira grants and people fields are unpinned
+
+**Filed by:** `TK-314` (closed); no open task.
+
+`tests/test_atlassian_scale_gen.py` compares several emitted fields with the generator's Index, but not the Jira
+`scoped` profile's `browse_grant`, the security-level `member` tuples, `lead` or `assignee`. Changing any of the
+four in the emitter alone changes the shape of the benchmarked world with the file still green.
+
+**What would close it:** a pin for each of the four that goes red when the emitter alone is perturbed.
+
+### The engine-lint test searches the whole workflow
+
+**Filed by:** `TK-301` (closed); no open task.
+
+`tests/test_tk301_engine_ref_pin.py::test_gate_yml_runs_engine_lint` matches the `engine-lint:` job header and the
+`context_engine lint` run line anywhere in `.github/workflows/gate.yml`, separately. A run line moved into another
+job, with an empty `engine-lint` job left behind, still passes.
+
+**What would close it:** the run line is looked for inside the `engine-lint` job's own block.
+
+### The strict-scope path table omits `Store.adopt`
+
+**Filed by:** `TK-313` (closed); no open task.
+
+`tests/test_out_of_fragment_warning.py::PATHS` lists the construction paths that must warn, or refuse under strict
+mode. `src/zanzibar/store/_store.py::Store.adopt` is not one of them. It goes through `build_index` and the `Store`
+constructor, which are listed, so this is a missing pin and no observed hole.
+
+**What would close it:** a `Store.adopt` row in `PATHS`.
+
+### Heartbeat tests still have 20 s waits
+
+**Filed by:** `TK-338` (closed); no open task.
+
+In `tests/test_gate_lock.py` the wait for the first heartbeat was raised because it flaked on a loaded machine.
+The waits for the owner and the heartbeat to exit (`::_stop`,
+`::test_the_heartbeat_keeps_a_live_lock_and_dies_with_its_owner`,
+`::test_the_heartbeat_stops_once_the_lock_is_no_longer_its_own`) are still 20 s and may flake the same way; no
+such flake has been observed.
+
+**What would close it:** the same generous deadline on those waits, or a measured reason they cannot need it.
+
+### The paranoia recorder's "deleted first" order is unpinned
+
+**Filed by:** `TK-339` (closed); no open task.
+
+`src/zanzibar/graphindex/invariants.py::ParanoiaGuard._record_edge_flips` reads `sess.deleted` before `sess.new`,
+so that a row deleted and re-inserted in one flush counts as "was present". With the two swapped,
+`tests/test_tk339_paranoia_worklist.py` and `tests/test_outbox.py` still pass (other test files were not run
+against the swap). The report that found it is in `docs/evidence/tk339-verification-2026-12-23/`.
+
+**What would close it:** a test that deletes and re-inserts one pair in a single flush and goes red under the swap.
+
 ---
 
 ## Latent, but owned by another doc

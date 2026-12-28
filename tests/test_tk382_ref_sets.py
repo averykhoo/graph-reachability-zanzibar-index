@@ -1,5 +1,5 @@
 """A set store keeps the reverse index over its residues as sets (``graphindex/residuesets.py``),
-not as ``zanzibar_residue_ref`` rows: the two set tables say what the ``zanzibar_residue`` rows
+not as ``zanzibar_residue_ref_v2`` rows: the two set tables say what the ``zanzibar_residue_v2`` rows
 say after every write and build, the self-checks refuse every way they can differ, and every
 read that uses them answers as the rows store and ``tests/oracle.py`` do.
 
@@ -323,11 +323,11 @@ FAULTS = {
         'an empty residue_star row'),
     'a damaged body': (
         lambda s, w: _run(s, update(STAR).values(body=b'Z\x01')),
-        'residue_star row .* damaged body'),
+        'residue_star(?:_v2)? row .* damaged body'),
     'rows of residue_ref': (
         lambda s, w: _run(s, insert(ResidueRef.__table__).values(
             store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1'])),
-        'zanzibar_residue_ref holds rows of a store that keeps sets'),
+        'zanzibar_residue_ref_v2 holds rows of a store that keeps sets'),
 }
 
 
@@ -385,7 +385,7 @@ def test_a_dead_subject_left_in_a_set_is_an_orphan(engine):
         _world(s)
         _run(s, insert(BY_SUBJECT).values(chunk=0, neg=b'L\x01\x05\x00', upos=b'L\x00',
                                           **_by(10 ** 9)))
-        with pytest.raises(InvariantViolation, match='residue_by_subject keeps rows for dead'):
+        with pytest.raises(InvariantViolation, match='residue_by_subject_v2 keeps rows for dead'):
             list(pairaudit.audited_pairs(s, 'sets'))
 
 
@@ -400,7 +400,7 @@ def test_a_rows_store_with_set_rows_is_refused(engine):
         _run(s, insert(STAR).values(store_id='rows', chunk=0, body=b'L\x01\x05\x00',
                                     star_type='user', star_predicate='...', type='doc',
                                     predicate='can_view'))
-        with pytest.raises(InvariantViolation, match='has rows in zanzibar_residue_star'):
+        with pytest.raises(InvariantViolation, match='has rows in zanzibar_residue_star_v2'):
             list(pairstore.iter_pairs(s, 'rows'))
 
 
@@ -587,13 +587,13 @@ def test_a_small_write_rewrites_only_the_rows_that_change(engine, monkeypatch):
         store.add_tuple('user:late', 'banned', 'doc:0')
         with _Heard(engine) as heard:
             store.catch_up()
-        reads = heard.of('zanzibar_residue_by_subject', 'SELECT')
+        reads = heard.of('zanzibar_residue_by_subject_v2', 'SELECT')
         assert len(reads) <= 2, reads
-        assert _rows_written(heard, engine, 'zanzibar_residue_by_subject') == 1
-        assert len(heard.of('zanzibar_residue_by_subject', 'INSERT')) == 1
-        assert not heard.of('zanzibar_residue_star', 'INSERT')
-        assert not heard.of('zanzibar_residue_star', 'DELETE')
-        assert not heard.of('zanzibar_residue_ref', '')
+        assert _rows_written(heard, engine, 'zanzibar_residue_by_subject_v2') == 1
+        assert len(heard.of('zanzibar_residue_by_subject_v2', 'INSERT')) == 1
+        assert not heard.of('zanzibar_residue_star_v2', 'INSERT')
+        assert not heard.of('zanzibar_residue_star_v2', 'DELETE')
+        assert not heard.of('zanzibar_residue_ref_v2', '')
 
 
 def test_a_forward_read_takes_one_statement_and_little_memory(engine):
@@ -601,7 +601,7 @@ def test_a_forward_read_takes_one_statement_and_little_memory(engine):
     residue table, and no memory that goes with the number of residues.
 
     SABOTAGE, 2026-12-27, ``_set_ids`` reading the residue rows too: ``assert 2 == 1``, the
-    statement on ``zanzibar_residue`` printed first."""
+    statement on ``zanzibar_residue_v2`` printed first."""
     with Session(engine) as s:
         store = _many(s, 1, docs=1500)
         ask = ('...', 'user', 'somebody')
@@ -609,7 +609,7 @@ def test_a_forward_read_takes_one_statement_and_little_memory(engine):
             ids, _ = store.widx._forward_ids(*ask, 'doc', 'can_view')
         assert len(ids) == 1500
         assert len([q for q, _, _ in heard.said if q != 'BEGIN']) == 1, heard.said
-        assert not heard.of('zanzibar_residue', 'SELECT')
+        assert not heard.of('zanzibar_residue_v2', 'SELECT')
         tracemalloc.start()
         store.widx._forward_ids(*ask, 'doc', 'can_view')
         _, peak = tracemalloc.get_traced_memory()
@@ -620,8 +620,8 @@ def test_a_forward_read_takes_one_statement_and_little_memory(engine):
             with _Heard(engine) as heard:
                 store.widx._lookup_filtered(*ask, kw.get('object_type'), kw.get('relation')) \
                     if kw else store.widx.lookup(*ask)
-            assert not heard.of('zanzibar_residue', 'SELECT'), kw
-            on_sets = [x for x in heard.said if 'zanzibar_residue_star' in x[0]]
+            assert not heard.of('zanzibar_residue_v2', 'SELECT'), kw
+            on_sets = [x for x in heard.said if 'zanzibar_residue_star_v2' in x[0]]
             assert len(on_sets) == 1, (kw, heard.said)
 
 
@@ -647,7 +647,7 @@ def test_every_statement_on_the_set_tables_takes_their_key(engine):
             store.remove_tuple('user:p4', 'banned', 'doc:2')
             store.catch_up()
         said = [(q, p) for q, p, rows in heard.said
-                if re.search(r'zanzibar_residue_(by_subject|star)\b', q)
+                if re.search(r'zanzibar_residue_(by_subject|star)_v2\b', q)
                 and not q.upper().startswith('INSERT')]
         assert len(said) > 5
         conn = s.connection()
@@ -657,7 +657,7 @@ def test_every_statement_on_the_set_tables_takes_their_key(engine):
             if engine.dialect.name == 'sqlite':
                 plan = [r[-1] for r in conn.exec_driver_sql(
                     f'EXPLAIN QUERY PLAN {sql}', parameters)]
-                aliases = {'zanzibar_residue_by_subject', 'zanzibar_residue_star', 'r'}
+                aliases = {'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'r'}
                 bad = [p for p in plan if p.startswith('SCAN') and p.split()[1] in aliases]
                 assert not bad, (sql, plan)
             else:
@@ -912,7 +912,7 @@ def test_a_reverse_read_asks_again_when_a_recorded_node_is_gone(engine, monkeypa
 @pytest.mark.parametrize('table', [BY_SUBJECT, STAR])
 def test_a_rebuild_without_a_residue_set_table_is_refused(engine, table):
     """SABOTAGE, 2026-12-27, ``build._clear_pair_sets`` does not ask for the two tables: ``no such
-    table: zanzibar_residue_by_subject``."""
+    table: zanzibar_residue_by_subject_v2``."""
     from zanzibar.store.schema_io import TablesNotCreated
     with Session(engine) as s:
         _world(s)
@@ -1137,7 +1137,7 @@ def test_a_node_id_is_not_used_again(engine, monkeypatch):
     """What the reverse index rests on: a committed node id names one node for ever, in every
     store of the database, so a row left for a gone id never comes to mean somebody else. A
     rolled back transaction gives SQLite its ids back, with every row that named them. (An
-    SQLite ``zanzibar_node`` table without AUTOINCREMENT would break this; ``Store`` refuses
+    SQLite ``zanzibar_node_v2`` table without AUTOINCREMENT would break this; ``Store`` refuses
     one, ``tests/test_tk154_stale_lookup_ids.py``.)
 
     SABOTAGE, 2026-12-27, ``Node`` without ``sqlite_autoincrement``: ``TablesOutdated``; with

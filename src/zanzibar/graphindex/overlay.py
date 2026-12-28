@@ -1310,7 +1310,7 @@ class Overlay:
                                  ((o, *family[o], old, new) for o, old, new in changes))
 
     def _send_record_refs(self, objects: list[int], now: dict[int, Record]) -> None:
-        """The reverse index of a rows store, ``zanzibar_residue_ref``."""
+        """The reverse index of a rows store, ``zanzibar_residue_ref_v2``."""
         # It follows the rows as they ARE, not as they should have been, so a row that went
         # missing is put back.
         old = [o for o in objects if o not in self.made]

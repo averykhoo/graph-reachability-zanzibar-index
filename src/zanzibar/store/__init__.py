@@ -9,7 +9,7 @@ inlined into the write transaction.
 # Provenance (moved out of the docstring, TK123 item 14): spec §1/§4.
 
 from .models import IndexCursor, SchemaRecord, TupleLog
-from .schema_io import (PersistedSchemaRefused, SchemaMismatch, StoreNotFound, TablesNotCreated,
+from .schema_io import (IndexNotBuilt, PersistedSchemaRefused, SchemaMismatch, StoreNotFound, TablesNotCreated,
                         TablesOutdated, ensure_schema, load_schema,
                         open_graph_index, open_set_engine, save_schema)
 from .source import (ForeignToken, StaleRead, TupleSource, UnsafeIsolationLevel, WatermarkGap,

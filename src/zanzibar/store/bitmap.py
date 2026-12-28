@@ -86,8 +86,8 @@ from zanzibar.setengine.write_journal import driver_connection
 from ._store import ExpandResult, IndexStalled, LookupNotFresh, _schema_text
 from .apply import _attach_failing_row
 from .models import IndexCursor, TupleLog
-from .schema_io import (StoreNotFound, TablesNotCreated, _persisted_schema_parse, ensure_schema,
-                        load_schema, missing_tables)
+from .schema_io import (StoreNotFound, TablesNotCreated, _old_graph_index_of,
+                        _persisted_schema_parse, ensure_schema, load_schema, missing_tables)
 from .source import (WatermarkGap, _require_clean_session, assert_read_isolation, lock_source,
                      log_gap, log_rows, log_watermark, refuse_foreign_token, snapshot_read,
                      token_diagnosis, validate_token)
@@ -398,10 +398,13 @@ class BitmapStore:
     def _refuse_beside_a_graph_index(self) -> None:
         """Asked on EVERY write, under the source lock, which whoever creates a graph index for
         the id takes as well (``build_index``, a first ``Store`` open, ``ensure_cursor``). So this
-        write is committed before that index reads the log, or it finds the index here."""
+        write is committed before that index reads the log, or it finds the index here. An index
+        only 0.1.x built counts too (TK-372)."""
         index = self.session.execute(
             sa_select(_CURSOR.c.index_store_id)
             .where(_CURSOR.c.source_store_id == self.store_id).limit(1)).scalar()
+        if index is None:
+            index = _old_graph_index_of(self.session, self.store_id)
         if index is not None:
             raise GraphIndexOwnsWrites(self.store_id, index)
 

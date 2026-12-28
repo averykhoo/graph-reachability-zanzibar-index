@@ -186,7 +186,7 @@ _DROPPED_EXCEPTIONS = {
         'StaleRead', 'LookupNotFresh', 'ForeignToken', 'IndexStalled', 'UnloggedTuplesPresent',
         'WatermarkGap', 'UnsafeIsolationLevel', 'MissingDeltaProcessor', 'SchemaMismatch',
         'PersistedSchemaRefused', 'SchemaError', 'StoreNotFound', 'TablesNotCreated',
-        'TablesOutdated', 'StaleLookupIds', 'IndexExists', 'CyclicDerivedDependency',
+        'TablesOutdated', 'IndexNotBuilt', 'StaleLookupIds', 'IndexExists', 'CyclicDerivedDependency',
         'AdmissionRejected', 'IndexResourceLimit', 'ClosureFanoutExceeded',
         'PathCountExceeded', 'WriteLockUnsafe', 'MalformedTupleString'},
 }
@@ -247,6 +247,7 @@ _BUILTIN_BASE = {
     'SetEngineStateLost': RuntimeError,   # TK-341
     'InterruptedWrite': RuntimeError,     # TK-347
     'ForeignToken': RuntimeError,    # TK166 (a StaleRead)
+    'IndexNotBuilt': RuntimeError,   # TK-372
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
     'GraphIndexOwnsWrites': RuntimeError,   # TK-332
     'StaleCursor': ValueError,              # TK-332

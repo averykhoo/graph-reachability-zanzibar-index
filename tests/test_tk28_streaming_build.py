@@ -660,9 +660,9 @@ def test_a_sqlite_file_without_a_counter():
     """No table with AUTOINCREMENT, so no ``sqlite_sequence``: a node table of long ago."""
     engine = create_engine('sqlite://')
     with Session(engine) as s:
-        s.connection().exec_driver_sql('create table zanzibar_node (id integer primary key)')
+        s.connection().exec_driver_sql('create table zanzibar_node_v2 (id integer primary key)')
         assert core.reserve_node_ids(s, 2) == [(1, 2)]
-        s.connection().exec_driver_sql('insert into zanzibar_node values (41)')
+        s.connection().exec_driver_sql('insert into zanzibar_node_v2 values (41)')
         assert core.reserve_node_ids(s, 3) == [(42, 44)]
 
 

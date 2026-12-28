@@ -732,7 +732,7 @@ def test_a_moved_key_is_evaluated_and_reads_the_closure_once(engine):
         heard: list = []
 
         def note(_c, _cur, sql, *_rest):
-            if 'zanzibar_edge' in sql and 'LIMIT' in sql:       # a probe of one check
+            if 'zanzibar_edge_v2' in sql and 'LIMIT' in sql:       # a probe of one check
                 heard.append(sql)
         event.listen(engine, 'before_cursor_execute', note)
         try:

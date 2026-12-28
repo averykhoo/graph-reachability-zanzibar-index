@@ -66,7 +66,7 @@ def choose(session, widx) -> dict:
         "object_type = 'group' group by subject_name order by n, subject_name")
     r = random.Random(5)
     tickets = sorted(n for n, in rows(
-        session, "select name from zanzibar_node where store_id = :s and type = 'ticket' and "
+        session, "select name from zanzibar_node_v2 where store_id = :s and type = 'ticket' and "
         "predicate = :p and wildcard = ''", p=VIEW))
     sampled = []
     for t in r.sample(tickets, 40):
@@ -145,7 +145,7 @@ def one(session, widx, schema: str, case: str, picked: dict) -> dict:
         if listed is not None:
             r = random.Random(7)
             all_names = [n for n, in rows(
-                session, "select name from zanzibar_node where store_id = :s and type = "
+                session, "select name from zanzibar_node_v2 where store_id = :s and type = "
                 "'ticket' and predicate = :p and wildcard = '' and id % 97 = 0", p=VIEW)]
             inside = r.sample(sorted(listed), min(25, len(listed)))
             outside = [n for n in r.sample(all_names, min(400, len(all_names)))
@@ -160,7 +160,7 @@ def one(session, widx, schema: str, case: str, picked: dict) -> dict:
             out['everyone'], out['excluded'] = everyone, len(excluded)
             r = random.Random(7)
             people = [n for n, in rows(
-                session, "select name from zanzibar_node where store_id = :s and type = 'user' "
+                session, "select name from zanzibar_node_v2 where store_id = :s and type = 'user' "
                 "and predicate = '...' and wildcard = ''")]
             inside = r.sample(sorted(names), min(25, len(names)))
             inside += r.sample(sorted(excluded), min(10, len(excluded)))
@@ -192,7 +192,7 @@ def checks(session, widx, schema: str) -> dict:
         session, 'select object_name from zanzibar_relation_tuple where store_id = :s and '
         "object_type = 'ticket' and relation = 'security_level'")]
     people = [n for n, in rows(
-        session, "select name from zanzibar_node where store_id = :s and type = 'user' and "
+        session, "select name from zanzibar_node_v2 where store_id = :s and type = 'user' and "
         "predicate = '...' and wildcard = ''")]
     asked = []
     # half of them tickets with a security level, where refusals are
@@ -243,7 +243,7 @@ def main(argv=None) -> None:
     warnings.simplefilter('ignore')
     eng = engine_of('sqlite', a.db)
     with eng.begin() as c:
-        c.execute(text('update zanzibar_store set description = :form where id = :s '
+        c.execute(text('update zanzibar_store_v2 set description = :form where id = :s '
                        'and description <> :form'), {'form': SETS_FORM, 's': STORE})
     schema = gen.schema_text('jira')
     with Session(eng) as s:

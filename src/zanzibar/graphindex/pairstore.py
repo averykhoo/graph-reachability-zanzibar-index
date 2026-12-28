@@ -52,7 +52,7 @@ def iter_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
         if session.connection().execute(
                 sa_select(_edge.c.id).where(_edge.c.store_id == store_id).limit(1)).first():
             raise InvariantViolation(f'store {store_id!r} is marked as keeping its pairs as '
-                                     f'sets and has rows in zanzibar_edge')
+                                     f'sets and has rows in zanzibar_edge_v2')
         for s, o, direct, paths in pairaudit.audited_pairs(session, store_id):
             yield StoredPair(s, o, direct, paths, None)
         return
@@ -129,7 +129,7 @@ def direct_pairs_of_sets(session: Session, store_id: str, ids: Sequence[int],
 
 
 class RowPairs:
-    """What one write reads and changes of a store's pairs, as rows of ``zanzibar_edge``.
+    """What one write reads and changes of a store's pairs, as rows of ``zanzibar_edge_v2``.
 
     A pair row is ``(key, subject_id, object_id, direct count, path count, derived)``. ``key``
     is never ``None`` for a stored pair and gives pairs an order, oldest first. The reads do

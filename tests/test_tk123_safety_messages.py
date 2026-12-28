@@ -379,7 +379,7 @@ def test_missing_create_all_is_named(tmp_path):
         with Session(eng) as s:
             with pytest.raises(TablesNotCreated, match=r'SQLModel\.metadata\.create_all') as ei:
                 Store(s, 'st', schema=SCHEMA)
-            assert 'zanzibar_store' in ei.value.missing
+            assert 'zanzibar_store_v2' in ei.value.missing
             assert not s.in_transaction()
     finally:
         eng.dispose()
