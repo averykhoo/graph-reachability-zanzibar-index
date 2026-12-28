@@ -320,3 +320,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** DEC-47 accepts it as the default without a bound
 - **control:** reduce: lock_timeout and statement_timeout on the reader, in the user docs; TK-393 looks at a snapshot instead
 - **from:** TK-380, session 2026-12-26a
+
+## RISK-46: A bare ReachabilityIndex on a session where no WildcardIndex or Store was ever opened still commits such an edge on a set store
+
+- **affects:** graphindex/core.py::ReachabilityIndex._derived_of_store
+- **why not eliminated:** that session has never been told which relations are derived
+- **control:** reduce: documented and pinned by a test; Store, WildcardIndex and the processor all refuse
+- **from:** TK-388, session 2026-12-26a
