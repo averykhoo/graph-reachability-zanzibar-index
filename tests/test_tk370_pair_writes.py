@@ -5,7 +5,8 @@ it; and no commit can follow a write that was cut off part way.
 Two stores, ``rows`` and ``sets``, live in one database and get the same writes. After each one
 this module compares their pairs with both counts, nodes, residues and new outbox rows by NAME
 (ids differ), asks every question of both and of ``tests/oracle.py``, and reads the four pair
-tables against each other. Rows of ids are cut small and few pairs may wait, so that one write is
+tables against each other. Each form's stored counts are also held to ``count_referee.py``: the
+closure of its direct counts, and one reference of a node for each direct edge at it. Rows of ids are cut small and few pairs may wait, so that one write is
 sent in many pieces and crosses borders. Runs on SQLite, and on PostgreSQL with
 ``ZANZIBAR_TEST_DSN``.
 
@@ -43,6 +44,17 @@ printed, shortened only at ``...``):
   ``test_another_stores_ids_are_refused...``
 * ``know`` asking by store and id, under the plan test: ``assert not {'SELECT zanzibar_node.id,
   ... 'SEARCH zanzibar_node USING ... (store_id=?)'``
+
+The ``count_referee.py`` check in ``state``, each fault alone:
+
+* ``closure`` gives ``(1, 1)`` for every pair (``one_history and residue``): ``AssertionError:
+  ('referee: pair -> (stored, computed)', {(..., ('can_view.0', 'doc', '1', '')): ((0, 2),
+  (1, 1)), ...``; 2 failed
+* ``InRow.put`` keeps a path count above the direct count one too low (same selection):
+  ``... ((0, 1), (0, 2)), ...``; 2 failed
+* ``InRow.put`` keeps a direct count above 1 one too low (``pair_born_with_two or
+  one_history``): ``('referee: pair -> (stored, computed)', {(('...', 'user', 'al', ''),
+  ('viewer', 'doc', '1', '')): ((1, 2), (1, 1))})``; 1 failed
 """
 from __future__ import annotations
 
@@ -59,6 +71,7 @@ import pytest
 from sqlalchemy import event, select
 from sqlmodel import Session
 
+from tests import count_referee
 from tests import test_tk366_pair_path as tk366
 from tests.dbengine import (_sqlite_file_engine, another_engine, rdbms_dsn, rdbms_required,
                             requires_rdbms, shared_engine)
@@ -264,8 +277,10 @@ def state(session, store_id) -> dict:
             r.relation, sorted(map(tuple, json.loads(r.stars))),
             sorted(name.get(i, DEAD) for i in json.loads(r.neg)),
             sorted(name.get(i, DEAD) for i in json.loads(r.upos)))
+    named = {(name[s], name[o]): c for (s, o), c in pairs.items()}
+    count_referee.check(named, {_key(n): n.reference_count for n in nodes.values()})
     return {
-        'pairs': {(name[s], name[o]): c for (s, o), c in pairs.items()},
+        'pairs': named,
         'nodes': {_key(n): (n.reference_count, n.implicit) for n in nodes.values()},
         'residues': residues,
         'refs': sorted((name.get(s, DEAD), name.get(o, DEAD))

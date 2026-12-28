@@ -519,12 +519,14 @@ class WildcardIndex:
         m = opened(self.idx.session, self.idx.store_id)
         if m is not None:
             return m.entity_nodes(entity_type, name)
+        # As stored now: callers read the counts, which a held row keeps old (TK-391).
         return list(self.idx.session.exec(
             select(Node)
             .where(Node.store_id == self.idx.store_id)
             .where(Node.type == entity_type)
             .where(Node.name == name)
             .where(Node.wildcard == '')
+            .execution_options(populate_existing=True)
         ).all())
 
     def _entity_has_witness(self, entity_type: str, name: str) -> bool:
@@ -1170,6 +1172,7 @@ class WildcardIndex:
             select(Residue)
             .where(Residue.store_id == self.idx.store_id)
             .where(Residue.object_node_id == node.id)
+            .execution_options(populate_existing=True)   # a held row is old (TK-391)
         ).first()
         if row is None:
             return frozenset(), set(), set()

@@ -4,7 +4,10 @@
 
 WHO: ``typical`` (u121), ``heavy`` (u652) or ``group`` (group:g19#member). QUESTION: ``names``
 (ticket can_view), ``bitmap``, ``filtered`` (object type ticket), ``whole`` (unfiltered).
-Prints seconds, peak extra memory, statements, the size and a digest of the answer."""
+Prints seconds, peak extra memory, statements, the size and a digest of the answer. Nothing is
+written: the mark of the set form is put on a TEMP table that shadows ``zanzibar_store`` on this
+connection, so an unmarked file (``jira.sets`` has no mark) is read as it is, with the mark of
+whichever code runs."""
 import hashlib
 import os
 import sys
@@ -15,6 +18,7 @@ from pathlib import Path
 from sqlalchemy import create_engine, event, text
 from sqlmodel import Session
 
+from zanzibar.graphindex.pairform import SETS_FORM
 from zanzibar.store.schema_io import open_graph_index
 
 WHO = {'typical': ('...', 'user', 'u121'), 'heavy': ('...', 'user', 'u652'),
@@ -38,10 +42,12 @@ def main():
     path, who, question = sys.argv[1:4]
     warnings.simplefilter('ignore')
     engine = create_engine(f'sqlite:///{path}')
+    def shadow(connection, record):
+        connection.execute('create temp table zanzibar_store as select * from main.zanzibar_store')
+        connection.execute('update temp.zanzibar_store set description = ?', (SETS_FORM,))
+        connection.commit()
+    event.listen(engine, 'connect', shadow)
     with Session(engine) as s:
-        s.execute(text("update zanzibar_store set description='zanzibar:pairs=sets' "
-                       "where id='s' and description!='zanzibar:pairs=sets'"))
-        s.commit()
         widx, _ = open_graph_index(s, 's')
         widx.idx.sets_form = True
         sp, st, sn = WHO[who]

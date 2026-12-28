@@ -271,3 +271,31 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the live evaluation of a shape that moves follows the data
 - **control:** reduce: it is an error, never an answer; TK-384 stores these answers
 - **from:** TK-356, session 2026-12-26a
+
+## RISK-39: Lines deleted from a stage that a time limit killed cannot be told from lines never written, and someone who edits the closing counts too can still pass
+
+- **affects:** readers of the benchmark figures
+- **why not eliminated:** the record is a plain file written by the cell itself
+- **control:** individual: such a run exits 3, never 0, and wrong answers still exit 1; the final figures are published with the exit code
+- **from:** TK-362, session 2026-12-26a
+
+## RISK-40: a set store written before the dead-id fix may keep rows of gone node ids after rebuild_index
+
+- **affects:** set-form stores made before 2026-12-28
+- **why not eliminated:** only tests and benchmarks make set stores
+- **control:** individual: PairSets.clear_orphans removes them
+- **from:** TK-382, session 2026-12-26a
+
+## RISK-41: the regular gate does not run the whole suite in the set form, so a fault only the wider suite sees can pass
+
+- **affects:** set-form stores
+- **why not eliminated:** the set form is not the default before TK-372
+- **control:** individual: the census of TK-372 step S5, repeated at S9
+- **from:** TK-382, session 2026-12-26a
+
+## RISK-42: a read of index or tuple rows added later without populate_existing gives a caller that holds rows an old answer
+
+- **affects:** code that keeps library rows on the store session
+- **why not eliminated:** nothing refuses such a select
+- **control:** individual: tests/test_tk391_held_rows_read_current.py for the six known sites, a census of the rest on 2026-12-28
+- **from:** TK-391, session 2026-12-26a

@@ -402,12 +402,12 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable	py:function	c
 src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable_by_id	py:function	ee51ec56dabf7335
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reachable	py:function	62e00d4763cf601b
 src/zanzibar/graphindex/core.py::ReachabilityIndex.lookup_reverse	py:function	0fd4eda6e0e820e3
-src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs	py:function	c8aa7e352686986e
+src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs	py:function	64b624b4027aa1f8
 src/zanzibar/graphindex/core.py::ReachabilityIndex.remove_node	py:function	7ecf2382d26d4bea
 src/zanzibar/graphindex/id_map.py::complete_id_map	py:function	cf0170246992d6aa
 src/zanzibar/graphindex/id_map.py::numbers_of	py:function	78783bd9b19122dc
 src/zanzibar/graphindex/id_map.py::restart_id_map	py:function	96bc030e6f7d0b66
-src/zanzibar/graphindex/invariants.py::_check_derived_invariants	py:function	d1dc0cfdfe959a79
+src/zanzibar/graphindex/invariants.py::_check_derived_invariants	py:function	a6ac8dbd59d61a1b
 src/zanzibar/graphindex/invariants.py::_check_outbox_sanity	py:function	bc27417a96d51667
 src/zanzibar/graphindex/invariants.py::_check_residue_rows	py:function	98e5fc9fde041bcf
 src/zanzibar/graphindex/invariants.py::check_invariants	py:function	a7db3b34c7e17b59
@@ -442,6 +442,7 @@ src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2ed398a0d39b18
 src/zanzibar/graphindex/overlay.py::write_call	py:function	cbc86b3325b199df
 src/zanzibar/graphindex/pairaudit.py::audited_pairs	py:function	73465056855ad3ee
 src/zanzibar/graphindex/pairaudit.py::check_residue_sets	py:function	09e5365398527170
+src/zanzibar/graphindex/pairform.py::is_sets	py:function	b370351ed704b3c3
 src/zanzibar/graphindex/pairform.py::set_form	py:function	8e46358e24889594
 src/zanzibar/graphindex/pairreads.py::direct_count	py:function	72d5d01ee5a39c8f
 src/zanzibar/graphindex/pairreads.py::direct_subjects_of	py:function	5b22a7a4261056a1
@@ -508,7 +509,7 @@ src/zanzibar/graphindex/processor.py::_EvalContext.leaf_stars	py:function	1d604e
 src/zanzibar/graphindex/processor.py::_SetContext	py:class-shell	7fedbaa84db72915
 src/zanzibar/graphindex/residuesets.py::Collected	py:class-shell	dfe4615bec58808f
 src/zanzibar/graphindex/residuesets.py::apply	py:function	e1c51a0864b02be8
-src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	28b98a0dfef3a5df
+src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	e4acb85d48d71e24
 src/zanzibar/graphindex/residuesets.py::recorders	py:function	2737271f4454178f
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:function	520890fa22657d40
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	14ae158c23970205
@@ -534,7 +535,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once	py:function	120422
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._reject_latent_star_cycle	py:function	5a4111bac26ee36a
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._reject_star_self_edge	py:function	ed342dcf336e676c
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._remove_tuple_trusted	py:function	ff3175db899cedc9
-src/zanzibar/graphindex/wildcard.py::WildcardIndex._residue_state	py:function	34353a41a69d5868
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._residue_state	py:function	09bd445fe3f0860a
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._residues_that_can_grant	py:function	d45c93d9f8c2626d
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._self_lookup	py:function	a0a9e22ca22d1bba
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._strip_bridges	py:function	38f2b6915d91da34
@@ -651,7 +652,7 @@ src/zanzibar/setengine/engine.py::SetEngine.expand.do_expr	py:function	917ceff20
 src/zanzibar/setengine/engine.py::SetEngine.expand.ttu_expand	py:function	70740a3ccd92c91b
 src/zanzibar/setengine/engine.py::SetEngine.lookup	py:function	527608b44c4d2717
 src/zanzibar/setengine/engine.py::SetEngine.lookup_reverse	py:function	b9182a4158f8d60f
-src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	71af800e5e1348d0
+src/zanzibar/setengine/engine.py::SetEngine.rebuild	py:function	1decef117ce06571
 src/zanzibar/setengine/engine.py::_long_form_only	py:function	0116cf46bd094dee
 src/zanzibar/setengine/engine.py::_loop_shapes	py:function	e4d12f7ba6dcba0f
 src/zanzibar/setengine/evaluator.py::Evaluator.lookup	py:function	70c14fdbcb8d81e6
@@ -671,8 +672,8 @@ src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	f3eaf2ef017252ce
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
-src/zanzibar/store/build.py::_materialise	py:function	ee4cbb31b8e2cb78
-src/zanzibar/store/build.py::rebuild_index	py:function	b64e1c052272c7ac
+src/zanzibar/store/build.py::_materialise	py:function	550bf6a12e1752ad
+src/zanzibar/store/build.py::rebuild_index	py:function	50fc3feffa94c743
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	a98a344e294e2b5c
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50

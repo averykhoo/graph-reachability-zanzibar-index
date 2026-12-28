@@ -297,6 +297,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
         widx, ruleset = open_graph_index(session, index_store_id)
         # The same store lock every applier takes first (``advance_index``): a
         # concurrent catch_up cannot interleave with the delete-and-rebuild.
+        pairform.forget_old_form(session, index_store_id)      # or the lock refuses it
         widx.idx._lock_store()
         session.refresh(cursor)
         watermark = log_watermark(session, source_store_id)
@@ -391,6 +392,8 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         rows = session.exec(
             select(RelationTuple).where(RelationTuple.store_id == source_store_id)
             .order_by(RelationTuple.id)  # type: ignore[arg-type]
+            # As stored now: SQLite can give a removed tuple's id to a later one (TK-391).
+            .execution_options(populate_existing=True)
         ).all()
         # The fan-out cap is suspended for the whole replay (TK112, 2026-10-03b):
         # these rows are committed truth, and the bulk path above was never capped,

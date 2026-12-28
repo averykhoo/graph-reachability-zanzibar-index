@@ -150,10 +150,12 @@ def _change(session: Session, table: Any, names: Sequence[str], bodies: Sequence
 # What the write path asks before it lets go of a node
 # --------------------------------------------------------------------------- #
 
-def _owned(session: Session, store_id: str, ids: Iterable[int]) -> list[int]:
-    """The ids that are nodes of this store: the rows by subject say no store."""
-    return sorted(i for i, store in core.rows_by_id(
-        session, (_NODE.c.id, _NODE.c.store_id), _NODE.c.id, sorted(ids)) if store == store_id)
+def _not_foreign(session: Session, store_id: str, ids: Iterable[int]) -> list[int]:
+    """The ids that are not another store's nodes. An id whose node is GONE stays: the cascade
+    asks who names a dead subject (TK-382)."""
+    ids = set(ids)
+    return sorted(ids - {i for i, store in core.rows_by_id(
+        session, (_NODE.c.id, _NODE.c.store_id), _NODE.c.id, sorted(ids)) if store != store_id})
 
 
 def _existing(session: Session, ids: Iterable[int]) -> set[int]:
@@ -163,12 +165,14 @@ def _existing(session: Session, ids: Iterable[int]) -> set[int]:
 def objects_naming(session: Session, store_id: str, subject_ids: Iterable[int]
                    ) -> dict[int, BitMap]:
     """``{subject: ids of the objects whose residue names it}``, of the subjects named at all.
-    The objects may be gone."""
+    Subjects and objects may be gone. The rows by subject say no store; a node id is never used
+    again in a database, so the rows of a gone id are those its own store left, and the caller
+    keeps the objects of its store."""
     out: dict[int, BitMap] = {}
     for s, chunk, neg, upos in core.rows_by_id(
             session, (BY_SUBJECT.c.subject_id, BY_SUBJECT.c.chunk, BY_SUBJECT.c.neg,
                       BY_SUBJECT.c.upos), BY_SUBJECT.c.subject_id,
-            _owned(session, store_id, subject_ids)):
+            _not_foreign(session, store_id, subject_ids)):
         mask = decode(neg) | decode(upos)
         out.setdefault(s, BitMap()).update(ids_of(chunk, mask))
     return out
