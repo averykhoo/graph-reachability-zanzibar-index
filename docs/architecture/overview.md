@@ -16,6 +16,7 @@ reference oracle and a validation matrix.
 | [`correctness.md`](./correctness.md) | the correctness argument: what's by-construction vs empirically pinned, the redundancy structure, known gaps |
 | [`system.md`](./system.md) | the composed system: source-of-truth tuple store + log, the apply step, sync/async schedules, freshness tokens, bootstrap |
 | [`graph-index.md`](./graph-index.md) | closure maintenance, path counts, wildcard split-node model, the ≤4-probe check |
+| [`index-history.md`](./index-history.md) | how the graph index has stored its pairs, v1 to the set form, and the commit to read each at |
 | [`derived-predicates.md`](./derived-predicates.md) | boolean operators in the graph index: taint, leaf routing, the delta processor, residues |
 | [`verification.md`](./verification.md) | oracle contract, validation matrix, ParityEngine, paranoia/invariants, hypothesis campaign |
 | [`../../formal/ARCHITECTURE.md`](../../formal/ARCHITECTURE.md) | the **Lean formal layer**: a machine-checked proof that both backend algorithms compute `sem` (hence are equivalent), pinned to Python by a conformance harness. Scope is asymmetric — set engine at full scope, graph index only at a documented fragment — which since 2026-08-05 includes `Direct`-arm boolean stores for every graph theorem **except T2a `graph_reached_inv`, still vacuous there**. The exact claim is [`../../formal/FINAL_REVIEW.md`](../../formal/FINAL_REVIEW.md) (§3.0 for the Direct-arm history), and nothing anywhere may claim more than it |
@@ -128,7 +129,7 @@ old names on purpose. There are no compatibility shims: the old names do not imp
 | `zanzibar_utils_v1.py` / `zanzibar_utils_v1` | `src/zanzibar/schema/` / `zanzibar.schema` (split into submodules, see the map above) |
 | `index_v4/` / `index_v4` | `src/zanzibar/graphindex/` / `zanzibar.graphindex` |
 | `setengine/`, `connectedstore/` | `src/zanzibar/setengine/`, `src/zanzibar/connectedstore/` |
-| `legacy/` (v1-v3 indexes) | deleted; `MultiSet` -> `zanzibar.graphindex.multiset`, itself deleted 2026-12-25 |
+| `legacy/` (v1-v3 indexes) | deleted; `MultiSet` -> `zanzibar.graphindex.multiset`, itself deleted 2026-12-25. Where to read v1-v3: [`index-history.md`](./index-history.md) |
 | `StoreV4` / `NodeV4` / `EdgeV4` (table `store_v4` / `node_v4` / `edge_v4`) | `Store` / `Node` / `Edge` (`store` / `node` / `edge`) |
 | `ResidueV1` / `ResidueRefV1` (`residue_v1` / `residue_ref_v1`) | `Residue` / `ResidueRef` (`residue` / `residue_ref`) |
 | `DeltaOutboxV1` (`delta_outbox_v1`) | `DeltaOutbox` (`delta_outbox`) |
