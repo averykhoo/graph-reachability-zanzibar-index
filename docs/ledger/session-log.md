@@ -4,9 +4,28 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-28a · kind: open
+## 2026-12-28a · kind: close
 
-- **opened:** 2026-12-28T21:41:39+08:00 by claude-code/claude-opus-5-6
+- **rows:** TK-340 (open; repro saved, looks fixed on SQLite, unconfirmed by a test); TK-43 (open;
+  draft now tracked); TK-410 (filed LATER); TK-411 (filed LATER)
+- **receipts:**
+  - guards: gate run 52318647746 green on db84db8f; the full gate was not run locally; lint and
+    handoff_lint clean at close
+  - read: orient, CLAUDE.md, docs/runbooks/procedures.md, docs/runbooks/release.md
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: kept 2026-12-23a
+- **summary** (the owner digest):
+  - Swept .scratch: findings saved to docs/evidence/ and docs/latent-gaps.md (index:
+    docs/evidence/scratch-sweep-2026-12-28.md), the rest moved to the Recycle Bin.
+  - Removed three merged worktrees with their local branches, and three merged remote branches;
+    claude/* branches kept.
+  - Tag v0.1.4 pushed on ce72a8a on the owner word after rechecks; publish run 52319395911 green,
+    live on PyPI.
+  - Fresh-user install trial of 0.1.4: nothing broken, three doc gaps (TK-410).
+- **Still owed:**
+  - the gate run of the close commit, then master moves to it
+  - the owner picks a README wording from docs/tk43-readme-todo-drafts-2026-11-25.md (TK-43)
+  - canary red on demorgans/lookup: a ratio limit, not a slowdown (both engines got faster)
 - **start head:** a44417f368da620e5a517ea2f038991be4f074e8
 
 ---
