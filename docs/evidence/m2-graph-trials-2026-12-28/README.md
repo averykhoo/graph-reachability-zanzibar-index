@@ -31,3 +31,15 @@ in "a big group gets a project", so that write has no figure.
 - Writes, p50: a new issue 317 ms in, 433 ms out. Made once: a person into a 16-member group 28.4 s, out 29.0 s
   (65,170 pairs, 4,156 / 4,498 statements, 225 / 227 MB extra).
 - Build 1,429 s at a peak of 1,187 MB. A store open: 4.8 GB held, 9.7 GB peak, 93 s.
+
+## Confluence, 600,800 pages, 5% restricted: NOT whole
+
+`confluence-5.jsonl.gz`, `confluence-5-table.txt`. Exit 3 after 4,066 s: stopped by the same limit in "a big group gets
+a space", so that write and "a page is restricted" have no time.
+
+- **Referee**: total: 15025 right, 0 WRONG ALLOW, 0 WRONG DENY, 313 not refereed; INCOMPLETE, 16 gaps.
+- Reads, p50: check 9.2 ms; who can see a page 11 to 18 ms; what a person can see 0.62 to 0.74 s as a bitmap (3.5 s for
+  one heavy sample), 0.34 to 0.56 s as names; what a group can see 29 to 46 ms.
+- Writes, p50: a new page 277 ms in, 207 ms out. Made once: a person into a 16-member group 36.8 s, out 27.3 s
+  (21,814 pairs, 13,410 / 17,742 statements, 52 / 49 MB extra).
+- Build 393 s at a peak of 677 MB. A store open: 4.4 GB held, 10.4 GB peak, 98 s.
