@@ -54,16 +54,20 @@ on your own schema and data before choosing.
 - **`"residue"`** looks for the corruption that matters most for security: a record behind
   an `and` or `but not` relation that refers to an index row that no longer exists. That
   kind of fault can grant access that should be denied. It also checks the wildcard paths
-  that the write touched. It does not look for every kind of corruption: some faults are
-  found only by `"full"`.
+  that the write touched. It checks what the write changes, so its cost goes with the size of
+  the exclusion sets the write touches, not with the size of the store. It does not find
+  damage that was stored before the write in parts the write does not touch, and a faulty
+  write that changes records it does not name, or misreads the record it changes, can pass
+  it. Run `"full"` to look for stored damage, for example on a copy after a restore.
 - **`"full"`** reads the whole index on every commit, recomputes what the write changed,
-  and checks again after the commit. Use it in tests and before a release, not under
+  and checks again after the commit. It finds an index that contradicts itself, not one that is
+  consistent and gives a wrong answer. Use it in tests and before a release, not under
   production write load.
 - **`"fixpoint"`** adds a re-check of the `and` / `but not` updates each write made. It is
   for diagnosing a suspected bug in how those relations are updated. Nothing turns it on
   unless you name it.
 
-The checks run when a store commits a write. A read (`check`, `lookup`, `lookup_reverse`,
+The checks run when a store commits a write, and when an index is built or rebuilt. A read (`check`, `lookup`, `lookup_reverse`,
 `expand`) is never checked and never slowed down.
 
 ## Which setting wins

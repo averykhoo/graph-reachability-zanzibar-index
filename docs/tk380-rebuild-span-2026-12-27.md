@@ -164,4 +164,12 @@ two versions, so compare the refusals, not the times.
 The writer at its maximum, over both cases of a run: 29.8 commits/s before, 22.8 after (the second run was also under more
 load, so the two causes are not separated). At 20/s it held 20.0 in both.
 
+### TK-390 merged in (2026-12-28)
+
+`Store` now asks the database whether the index is at the log head before it reads the index. It asks before the first
+attempt; repeats and the locked read come after, and the index only moves forward, so the answer finally given is of a
+state at least as fresh as that question (REASONED). `check` and `check_many` ask once when the answer is yes: the first
+form of the merge asked twice (RUN, `tests/test_tk347_interrupted_write.py`: 29 statements on SQLite, 28 after).
+The question is one statement more on every `Store` read than the table of statement counts below says.
+
 Not covered: the lock on a hot standby was not run (read-only transactions stand in for it, same SQLSTATE).

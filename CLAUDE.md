@@ -344,9 +344,10 @@ Module map and pointers: `docs/architecture/overview.md`.
 - **Set-engine ids** are recycled int32 (roaring is uint32); the `(type, name, predicate)`
   key is the stable surrogate. State is in-memory — `rebuild()` replays from `RelationTuple`.
 - **Operational knobs** (all default to the historical behaviour):
-  * `ZANZIBAR_PARANOIA=residue` — recommended in production (the runtime detector for the
-    `ZT-P0-1` escalation class, and since `TK118` of an I14 regression, delta-scoped to the
-    entities a write touches; whole-store I13/I14 stay `full`/`fixpoint` only).
+  * `ZANZIBAR_PARANOIA=residue` — recommended in production: aborts a write that leaves a
+    residue naming a deleted node (`ZT-P0-1`) or an I14 regression, judged only on what that
+    write touched (`TK-389`; a build is checked whole). Damage already stored, or in rows a
+    write did not name: `check_residue_hygiene` or `full`/`fixpoint`, on a copy.
   * `ZANZIBAR_MAX_CLOSURE_FANOUT` (`0` disables) — a SYNC-ADMISSION bound only (`TK112`):
     every sync edge ADD is capped whatever it does to access, revocation-shaped adds under
     `but not` included, and the refusal (`ClosureFanoutExceeded`) is atomic across log, set
@@ -366,8 +367,10 @@ Module map and pointers: `docs/architecture/overview.md`.
 - **Supported backends: SQLite (dev/test) and PostgreSQL (the server). MySQL is NOT
   supported** — don't reason about it, and don't leave InnoDB facts in comments (one was half
   the justification for a live fail-open, `docs/spec-deviations.md` 2026-07-27). **`READ
-  COMMITTED` is the only accepted isolation level** — `TupleSource`/`Store` raise
-  `UnsafeIsolationLevel` at construction for anything else, SERIALIZABLE included. The
+  COMMITTED` is the only isolation level a caller's session may have** —
+  `TupleSource`/`Store` raise `UnsafeIsolationLevel` at construction for anything else,
+  SERIALIZABLE included. Only the library's own read-only side sessions use REPEATABLE READ:
+  `src/zanzibar/store/source.py::snapshot_read`, `invariants.py::_read_one_state`. The
   dialect-specific surface is deliberately tiny and must stay that way:
   `src/zanzibar/graphindex/core.py::is_sqlite` + `take_row_write_lock`, and
   `src/zanzibar/store/source.py::assert_read_isolation`. New dialect branching goes

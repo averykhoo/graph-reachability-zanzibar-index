@@ -254,9 +254,10 @@ PostgreSQL leg only). Paranoia mode (invariants inside
 every commit) is ON by default **in tests only** (`tests/wildcard_helpers.make_wildcard_index`).
 `Store` does now wire it — `ZANZIBAR_PARANOIA` or a constructor argument, tiered —
 but `DEFAULT_PARANOIA` is OFF, so a stock production deployment still runs with the I1–I13
-layer dark. That default is a measured decision (the cheap `residue` tier costs ~4–6% of the
-write path and grows with the store), not an oversight, and `ZANZIBAR_PARANOIA=residue` is
-the recommended setting for anything security-sensitive: it is the runtime detector for the
-ZT-P0-1 authorization-escalation class. The full checker costs ~2x runtime;
+layer dark. That default is a decision (no write cost is imposed without consent), not an
+oversight, and `ZANZIBAR_PARANOIA=residue` is the recommended setting for anything
+security-sensitive. It checks at commit what the write wrote and deleted (TK-389), to
+refuse the write that would leave a dangling residue id (the ZT-P0-1 escalation class); it
+does not find damage already stored elsewhere, or every faulty write. The full checker costs ~2x runtime;
 `HYPOTHESIS_PROFILE=deep`
 enables the heavy fuzzing profile locally.

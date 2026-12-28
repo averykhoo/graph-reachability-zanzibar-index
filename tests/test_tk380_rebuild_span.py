@@ -414,8 +414,8 @@ def _statements(w, read):
 
 def test_statement_counts(w):
     """One statement for every check of a stored answer, both forms, and for a person's
-    lookups; a bitmap adds the generation and the numbering. The store's own check of its
-    token is not counted: ``widx`` is asked."""
+    lookups; a bitmap adds the generation and the numbering. The checks ask ``widx``; a
+    ``Store`` lookup first asks whether the index is at the log head (TK-390), one more."""
     one = {name: read for name, read in _checks()
            if not name.startswith(('check user:*', 'check group:'))}
     counts = {name: _statements(w, read) for name, read in one.items()}
@@ -427,10 +427,10 @@ def test_statement_counts(w):
     got = {name: _statements(w, reads[name][0]) for name in (
         'lookup user:al', 'filtered lookup user:al', 'lookup_bitmap user:al',
         'lookup_reverse_bitmap can_view doc:1 user')}
-    assert got == {'lookup user:al': 1, 'filtered lookup user:al': 1,
-                   'lookup_bitmap user:al': 3,      # the generation, the pairs, the numbers
+    assert got == {'lookup user:al': 2, 'filtered lookup user:al': 2,
+                   'lookup_bitmap user:al': 4,      # and the generation, the pairs, the numbers
                    # sets name the ids by a statement of their own
-                   'lookup_reverse_bitmap can_view doc:1 user': 4 if w.sets else 3}, got
+                   'lookup_reverse_bitmap can_view doc:1 user': 5 if w.sets else 4}, got
 
 
 def test_ordinals_of_another_build_are_refused(w, monkeypatch):

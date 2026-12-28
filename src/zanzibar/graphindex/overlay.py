@@ -43,7 +43,8 @@ from sqlmodel import Session
 from zanzibar._interrupt import poison
 
 from . import core, pairform, pairstore, pairwrites, residuesets
-from .invariants import InvariantViolation, note_edge_flips, note_node_writes
+from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
+                         note_residue_writes, watches_residues)
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
 from .outbox import outbox_rows, outbox_watermark
 
@@ -1203,8 +1204,11 @@ class Overlay:
             return (json.dumps(sorted(list(s) for s in r.stars)), json.dumps(sorted(r.neg)),
                     json.dumps(sorted(r.upos)), r.version)
 
-        # On sets, what the database holds says which bits to change: read before it goes.
-        was = self._stored_residues(o for o in objects if o not in self.made) if self.sets else {}
+        # On sets, what the database holds says which bits to change, and the commit check of
+        # the ``residue`` tier asks who was recorded before (TK-389): read before it goes.
+        watched = watches_residues(self.session, self.store_id)
+        was = (self._stored_residues(o for o in objects if o not in self.made)
+               if self.sets or watched else {})
 
         size = core.IDS_PER_STATEMENT
         for i in range(0, len(dead), size):
@@ -1223,10 +1227,13 @@ class Overlay:
             if isinstance(obj, Residue):
                 self.session.expire(obj)
 
+        written: tuple[residuesets.Written, residuesets.Written] = ({}, {})
         if self.sets:
-            self._send_record_sets(was, now)
+            written = self._send_record_sets(was, now)
         else:
             self._send_record_refs(objects, now)
+        if watched:
+            self._note_residues(was, now, written)
         for r in now.values():
             r.stored = not r.empty
         self.records_changed.clear()
@@ -1240,8 +1247,35 @@ class Overlay:
                     (_residue.c.object_node_id, _residue.c.stars, _residue.c.neg,
                      _residue.c.upos), _residue.c.object_node_id, objects)}
 
+    def _note_residues(self, was: dict[int, residuesets.Residual], now: dict[int, Record],
+                       written: tuple[residuesets.Written, residuesets.Written]) -> None:
+        """Refuse a send whose two reads of the residue rows disagree, then tell the guard what
+        it wrote: each object with its family and the subjects and star shapes before or after."""
+        # Two reads of one row: taken for new, a residue leaves its old bits in the sets.
+        there = {o for o, r in now.items() if r.stored} | set(self.reborn)
+        if there != was.keys():
+            raise InvariantViolation(f'residue rows of the objects '
+                                     f'{sorted(there ^ was.keys())[:5]} were misread')
+        family = self._families(now)
+        touched = []
+        for o, r in now.items():
+            stars, neg, upos = was.get(o, residuesets.NOTHING)
+            touched.append((o, family.get(o), {*neg, *upos, *r.neg, *r.upos},
+                            {*stars, *r.stars}))
+        note_residue_writes(self.session, self.store_id, touched, written)
+
+    def _families(self, objects: Iterable[int]) -> dict[int, tuple[str, str]]:
+        """``(type, predicate)`` of these nodes, which are still there (``_send_nodes`` comes
+        after). By id alone: see ``know``."""
+        out = {i: (key[1], key[0]) for i in objects if (key := self.names.get(i)) is not None}
+        out.update((i, (t, p)) for i, t, p in core.rows_by_id(
+            self.session, (_node.c.id, _node.c.type, _node.c.predicate), _node.c.id,
+            sorted(i for i in objects if i not in out)))
+        return out
+
     def _send_record_sets(self, was: dict[int, residuesets.Residual],
-                          now: dict[int, Record]) -> None:
+                          now: dict[int, Record]
+                          ) -> tuple[residuesets.Written, residuesets.Written]:
         """The reverse index of a set store (``residuesets.py``), in the transaction that
         wrote the rows."""
         changes = []
@@ -1249,18 +1283,13 @@ class Overlay:
             old, new = was.get(o, residuesets.NOTHING), (r.stars, r.neg, r.upos)
             if any(set(a) != set(b) for a, b in zip(old, new, strict=True)):
                 changes.append((o, old, new))
-        # The object's type and predicate say where its bit is; the node is still there
-        # (``_send_nodes`` comes after). By id alone: see ``know``.
-        family = {i: (key[1], key[0])
-                  for i, _, _ in changes if (key := self.names.get(i)) is not None}
-        missing = sorted(o for o, _, _ in changes if o not in family)
-        family.update((i, (t, p)) for i, t, p in core.rows_by_id(
-            self.session, (_node.c.id, _node.c.type, _node.c.predicate), _node.c.id, missing))
+        # The object's type and predicate say where its bit is.
+        family = self._families([i for i, _, _ in changes])
         lost = sorted(o for o, _, _ in changes if o not in family)
         if lost:            # left as it is, a set could go on granting
             raise InvariantViolation(f'a residue on the node ids {lost[:5]}, which are no node')
-        residuesets.apply(self.session, self.store_id,
-                          ((o, *family[o], old, new) for o, old, new in changes))
+        return residuesets.apply(self.session, self.store_id,
+                                 ((o, *family[o], old, new) for o, old, new in changes))
 
     def _send_record_refs(self, objects: list[int], now: dict[int, Record]) -> None:
         """The reverse index of a rows store, ``zanzibar_residue_ref``."""
@@ -1288,6 +1317,8 @@ class Overlay:
                          kept)
         note_node_writes(self.session, self.store_id,
                          [n for i, *_ in kept if (n := self.nodes.get(i)) is not None])
+        note_implicit(self.session, self.store_id,        # a recorded userset must not be
+                      [i for i, _count, implicit in kept if implicit])
         self.node_was.clear()
         self.node_now.clear()
         if self.dead:

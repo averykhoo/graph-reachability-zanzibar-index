@@ -235,7 +235,7 @@ def test_replica_reads_under_async_lag(tmp_path):
         writer.sync = False
         token = writer.add_tuple('...', 'user', '*', 'public', 'doc', 'd1')
 
-        reader = Store(r_session, 's')
+        reader = Store(r_session, 's', sync=False)       # sync=True falls back (TK-390)
         q = ('...', 'user', 'ghost', 'viewer', 'doc', 'd1')
         assert reader.check(*q) is False                       # stale index, consistent
         assert reader.check(*q, at_least=token) is True        # fresh fallback
@@ -259,7 +259,7 @@ def test_token_fallback_rebuilds_stale_evaluator(tmp_path):
     with Session(engine) as w_session, Session(engine) as r_session:
         writer = Store(w_session, 's')
         writer.sync = False
-        reader = Store(r_session, 's')        # opens BEFORE the write
+        reader = Store(r_session, 's', sync=False)   # opens BEFORE the write (TK-390)
 
         token = writer.add_tuple('...', 'user', '*', 'public', 'doc', 'd1')
 

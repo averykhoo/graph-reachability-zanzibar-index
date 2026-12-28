@@ -467,6 +467,18 @@ def is_sqlite(session: Session) -> bool:
         return False
 
 
+def rows_past(sqlite: bool, key, seq, after_key, after_seq):
+    """The rows from which ``ORDER BY key, seq LIMIT 1`` tells whether ``after_key`` has a row
+    past ``after_seq``: it has one exactly when that first row is its own (on PostgreSQL the
+    first row can be a later key's). Each database seeks an index on (key, seq) with one of
+    these forms only: PostgreSQL plans the plain comparison on the primary key ``seq`` and
+    walks other keys' rows, and SQLite, where ``seq`` is the rowid, seeks a row comparison by
+    ``key`` alone and walks all of that key's rows (TK-390)."""
+    if sqlite:
+        return (key == after_key) & (seq > after_seq)
+    return tuple_(key, seq) > tuple_(after_key, after_seq)
+
+
 def blob_byte(sqlite: bool, blob, offset: int):
     """The byte at ``offset`` (from 0) of a binary column, as a SQL number. Only inside a test
     that the value is long enough: past its end PostgreSQL raises an error."""

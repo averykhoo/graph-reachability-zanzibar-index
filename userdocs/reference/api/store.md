@@ -134,8 +134,10 @@ does not maintain a graph index.
       query). It reads what this session's snapshot shows, so a long-lived session must
       ``rollback()`` first to see newer commits. Rolling back a write of your own takes it
       out of the set engine as well, so nothing needs rebuilding. If another
-      ``TupleSource`` on the same session wrote rows that were then rolled back, call
-      :py:meth:`refresh_evaluator`. A row that does not fit the engine's state raises :py:exc:`RuntimeError`; recover with :py:meth:`refresh_evaluator`.
+      ``TupleSource`` on the same session wrote rows that were then rolled back, this call
+      (every write makes it, and ``check`` looks too) rebuilds the set engine. A row that
+      does not fit the engine's state raises :py:exc:`RuntimeError`; recover with
+      :py:meth:`refresh_evaluator`.
 
    .. py:method:: refresh_evaluator() -> None
 

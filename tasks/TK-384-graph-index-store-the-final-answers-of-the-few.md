@@ -24,3 +24,4 @@ For the few userset shapes where "a group is a member of itself" changes answers
 ## Log
 
 - 2026-12-26a (claude-code/cloud): The design's claim FAILED an independent check: the schema analysis misses cross shapes, and reads built on it give wrong ALLOWs (a 3-tuple example; no shipped schema has the shape). A repaired analysis had 0 misses over 54 M queries, exhaustive and random. The stored residue itself is right (1.17 M answers, 0 wrong). Build from docs/evidence/tk356-stored-group-answers-2026-12-27/check/README.md, with the tests it lists. Recursive cross shapes still recurse through data until TK-384.
+- 2026-12-26a (claude-code/cloud): 2026-12-28, DEC-47: its brief says before the cut-over; ruled: after S10 of the cut-over plan, before the final run (TK-376) and before the breaking version is tagged.
