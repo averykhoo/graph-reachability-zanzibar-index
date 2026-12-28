@@ -1,7 +1,7 @@
 # Database tables
 
-The library stores everything in twenty tables, all named `zanzibar_*`, with every explicit
-index named `ix_zanzibar_*`. Sixteen of them belong to every {py:class}`~zanzibar.Store`. The other
+The library stores everything in twenty-two tables, all named `zanzibar_*`, with every explicit
+index named `ix_zanzibar_*`. Eighteen of them belong to every {py:class}`~zanzibar.Store`. The other
 four exist only if you import the [bitmap store](../how-to/bitmap-store.md). Many stores share one set of tables: each row carries its store
 id.
 
@@ -14,7 +14,7 @@ are imported. `import zanzibar` on its own imports no models; touching
 another subpackage registers only some: after `import zanzibar.setengine` alone,
 `SQLModel.metadata` holds only `zanzibar_relation_tuple`, so `create_all` would create one
 table and the first {py:class}`~zanzibar.Store` would raise
-{py:exc}`zanzibar.TablesNotCreated` naming the other fifteen.
+{py:exc}`zanzibar.TablesNotCreated` naming the other seventeen.
 
 ```python
 from pathlib import Path

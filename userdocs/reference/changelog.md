@@ -5,14 +5,26 @@ reworded message and every fixed edge case, is the project's
 [CHANGELOG.md](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md).
 Read it before you upgrade: any 0.x release may change the API, including a patch release.
 
-## 0.1.4 (2026-12-23)
+## 0.1.4 (2026-12-28)
 
-**Security: this release fixes three bugs that could answer ALLOW to a user who is blocked.**
-For some stores, installing it is not enough. All three were confirmed in every
-release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so treat them as affected.
+**Security: this release fixes bugs that could answer ALLOW to a user who is blocked, or whose
+grant was removed.** For some stores, installing it is not enough: see the three histories below.
+All three were confirmed in every release from 0.1.0 to 0.1.3; the 0.0.x releases were not run, so
+treat them as affected.
 
-It also fixes a fourth such bug that only code driving the graph index by hand can meet, not a
-`Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
+Installing 0.1.4 is enough for these, which 0.1.3 has too:
+
+- A graph index read that ran while `rebuild_index` committed could allow a blocked user.
+- A `Store` could go on answering from a stalled index, or from one that lacks rows of the tuple
+  log, and so keep allowing a removed grant. It now asks on every read; where it is behind, `check`
+  answers from the set engine and the lookups raise {py:exc}`zanzibar.LookupNotFresh`.
+
+Two more need action only if code of yours read the library's rows (`zanzibar.graphindex.models`,
+or `RelationTuple` on SQLite) on a session that also writes: 0.1.3 could then damage the index or
+put a removed grant back. If it did, rebuild the index.
+
+A fourth history that can leave a wrong ALLOW stored is only for code driving the graph index by
+hand, not a `Store`. A `DeltaProcessor.run_cascade` that raised part way, run again and committed, could leave
 a revoked user allowed; `advance_index` called again after it raised could too. Now the commit
 raises {py:exc}`zanzibar.InterruptedWrite` until `session.rollback()`. If you committed after such
 an error, rebuild the index.
