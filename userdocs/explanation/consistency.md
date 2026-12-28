@@ -42,6 +42,14 @@ returns, this instance's reads already see it, and so does any other instance wh
 database session can see the commit. You never need a token in this mode, as long as
 every instance writing to the store is synchronous.
 
+A synchronous store does not take that on trust. Before each read it asks the database
+whether the log has rows its index has not applied, which happens when a `sync=False`
+instance, a bare `TupleSource`, or another version of this library has written to the
+log. If it has, `check` answers from the set engine, and the lookups raise
+{py:exc}`zanzibar.LookupNotFresh`, token or not, until
+{py:meth}`~zanzibar.Store.catch_up` or this instance's next write applies those rows. The
+question is one extra statement per read.
+
 **Asynchronous** (`sync=False`). The write appends to the log, updates the writing
 instance's in-memory set engine, and commits. The graph index is left behind. It catches
 up when something calls {py:meth}`zanzibar.Store.catch_up`, which applies the log rows past
@@ -143,6 +151,10 @@ which already has the write.
 Every read surface makes the same promise when it is given a token: it answers as of that
 write or later, or it raises. They differ in what they do without one, and in what they
 fall back to.
+
+The `check` and `lookup` rows of this table are about a `sync=False` instance, or a
+synchronous one whose index has every log row. A synchronous instance whose index lacks
+rows treats `check` as fallen back to the set engine and refuses the lookups.
 
 | read | without a token | with `at_least=token` |
 | --- | --- | --- |
@@ -280,7 +292,7 @@ rules change:
 | `check(...)` without a token | answers from the set engine: correct, but slower |
 | `check(..., at_least=token)` | unchanged: the index if it has reached the token, otherwise the set engine |
 | `lookup` / `lookup_reverse` without a token | raises {py:exc}`zanzibar.IndexStalled`, a kind of `LookupNotFresh`, for the reasons in the section above |
-| `lookup` / `lookup_reverse` with a token | unchanged: served from the index if it already applied the token's write, otherwise `LookupNotFresh`. A token at or below the cursor is genuinely reflected in the index, stalled or not |
+| `lookup` / `lookup_reverse` with a token | on a `sync=False` instance, unchanged: served from the index if it already applied the token's write, otherwise `LookupNotFresh`. A token at or below the cursor is genuinely reflected in the index, stalled or not. A `sync=True` instance whose index lacks log rows raises `IndexStalled` here too |
 | `expand(...)` | unchanged: it never reads the index |
 | writes through a `sync=False` instance | unchanged: they only append to the log |
 | writes through a `sync=True` instance | such an instance applies the pending backlog as part of each write, so while the failing row is pending its writes run into it and are refused, with a message that names the row and the recovery |
@@ -321,6 +333,8 @@ with {py:func}`zanzibar.store.rebuild_index`; the
   nothing to wait for.
 - In async mode an untokened read can be stale in both directions, a revoked grant still
   allowed included. Pass the write's token to any read that must see it.
+- A sync store whose log was written past it behaves safely: `check` answers from the set
+  engine and lookups refuse until `catch_up()`.
 - With a token, `check` falls back to the set engine; lookups refuse
   (`LookupNotFresh`); `expand` never uses the index at all.
 - A stall makes the index's staleness unbounded, so untokened `check` switches to the set

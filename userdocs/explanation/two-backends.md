@@ -99,7 +99,8 @@ Reads then go to whichever backend can answer correctly:
   to the set engine. "Fresh enough" means: caught up to the token you passed, or not
   stalled when you passed none. An untokened `check` against an index that is merely
   behind reads the index as it is; [Consistency](consistency.md) explains when that
-  matters.
+  matters. A `sync=True` store is stricter: when the log has rows its index lacks, it is
+  not fresh, whatever the token.
 - `lookup` and `lookup_reverse` are served by the graph index only. With a token, they
   raise {py:exc}`zanzibar.LookupNotFresh` rather than return a list that misses that
   write. Without a token, they raise {py:exc}`zanzibar.IndexStalled` only when the index

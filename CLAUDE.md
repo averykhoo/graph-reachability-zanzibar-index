@@ -344,9 +344,10 @@ Module map and pointers: `docs/architecture/overview.md`.
 - **Set-engine ids** are recycled int32 (roaring is uint32); the `(type, name, predicate)`
   key is the stable surrogate. State is in-memory — `rebuild()` replays from `RelationTuple`.
 - **Operational knobs** (all default to the historical behaviour):
-  * `ZANZIBAR_PARANOIA=residue` — recommended in production (the runtime detector for the
-    `ZT-P0-1` escalation class, and since `TK118` of an I14 regression, delta-scoped to the
-    entities a write touches; whole-store I13/I14 stay `full`/`fixpoint` only).
+  * `ZANZIBAR_PARANOIA=residue` — recommended in production: aborts a write that leaves a
+    residue naming a deleted node (`ZT-P0-1`) or an I14 regression, judged only on what that
+    write touched (`TK-389`; a build is checked whole). Damage already stored, or in rows a
+    write did not name: `check_residue_hygiene` or `full`/`fixpoint`, on a copy.
   * `ZANZIBAR_MAX_CLOSURE_FANOUT` (`0` disables) — a SYNC-ADMISSION bound only (`TK112`):
     every sync edge ADD is capped whatever it does to access, revocation-shaped adds under
     `but not` included, and the refusal (`ClosureFanoutExceeded`) is atomic across log, set

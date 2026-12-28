@@ -37,7 +37,8 @@ from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import (MARK_KEY, Mark, abandon, abandon_quietly, commit_owned, ours,
                                  run_owned, settle)
 from zanzibar.bitmap_lookup import BitmapLookup, IdSource, require_id_source
-from zanzibar.graphindex.core import IDS_PER_STATEMENT, probe_store_write_lock
+from zanzibar.graphindex.core import (IDS_PER_STATEMENT, is_sqlite, probe_store_write_lock,
+                                      rows_past)
 from zanzibar.graphindex.id_map import open_id_map
 from zanzibar.graphindex.invariants import (PARANOIA_OFF,
                                  defer_post_commit_violations, install_paranoia,
@@ -71,6 +72,24 @@ from .source import (StaleRead, TupleSource, _require_clean_session, assert_read
                      lock_source, log_rows, refuse_foreign_token, token_diagnosis, validate_token)
 
 _NODE: Any = Node.__table__            # type: ignore[attr-defined]
+_CURSOR: Any = IndexCursor.__table__   # type: ignore[attr-defined]
+_LOG: Any = TupleLog.__table__         # type: ignore[attr-defined]
+
+
+def _at_log_head_query(sqlite: bool) -> Any:
+    """TK-390: does this index's cursor cover its source's log? One seek of (store_id, id). No
+    cursor row gives no row, which reads as behind."""
+    first_past = (_sa_select(_LOG.c.store_id)
+                  .where(rows_past(sqlite, _LOG.c.store_id, _LOG.c.id,
+                                   _CURSOR.c.source_store_id, _CURSOR.c.applied_log_id))
+                  .order_by(_LOG.c.store_id, _LOG.c.id).limit(1)
+                  .correlate(_CURSOR).scalar_subquery())
+    return _sa_select(_CURSOR.c.source_store_id.is_distinct_from(first_past)).where(
+        _CURSOR.c.index_store_id == bindparam('index_store_id'))
+
+
+#: By ``is_sqlite``.
+_AT_LOG_HEAD = {sqlite: _at_log_head_query(sqlite) for sqlite in (False, True)}
 
 
 #: How often a userset's bitmap lookup is read again when writes keep changing the index.
@@ -123,7 +142,9 @@ def _name_blocking_backlog_row(exc: BaseException, own_row_id: int | None,
 
 class LookupNotFresh(StaleRead):
     """A ``lookup`` / ``lookup_reverse`` carrying an ``at_least`` token could not be
-    served, because the index lags the token and the lookup surface has NO fallback.
+    served, because the index lags the token and the lookup surface has NO fallback. A
+    ``sync=True`` store also raises it, token or not, while its log holds rows its index
+    lacks.
 
     ``check`` can fall back to the set engine when the index lags: it returns a bool,
     so which backend answered is invisible. The lookup surfaces cannot, because the two
@@ -154,7 +175,8 @@ class LookupNotFresh(StaleRead):
 
 
 class IndexStalled(LookupNotFresh):
-    """An UNTOKENED ``lookup`` / ``lookup_reverse`` was refused because the apply step
+    """An UNTOKENED ``lookup`` / ``lookup_reverse`` (on a ``sync=True`` store, a tokened
+    one too) was refused because the apply step
     has recorded a stall: the last ``catch_up`` failed to advance past the cursor, so
     the index's staleness is no longer bounded.
 
@@ -362,7 +384,11 @@ class Store:
 
     Every write commits and returns a freshness token (an ``int``, the write's log id).
     With ``sync=True`` (the default) the write also updates the index, so this
-    instance's reads see it at once. With ``sync=False`` the index advances only when
+    instance's reads see it at once. Each read of a ``sync=True`` store also asks the
+    database whether the log holds rows the index lacks (something else wrote: a
+    ``sync=False`` store, a ``TupleSource``, another version of this library). If so,
+    ``check`` answers from the set engine and the lookups raise ``LookupNotFresh``
+    until ``catch_up()`` or a write applies them. With ``sync=False`` the index advances only when
     ``catch_up()`` runs, which the caller schedules (no worker ships). Until then an
     UNTOKENED ``check`` / ``lookup`` reads the index as it is and can be stale in both
     directions, a revoked grant still reading as allowed included. Only a ``check``
@@ -1042,6 +1068,13 @@ class Store:
     # Reads: index-served, freshness-gated (spec §2.5)
     # ------------------------------------------------------------------ #
 
+    def _at_log_head(self) -> bool:
+        """Does the database hold no log row the index lacks, as of this statement?"""
+        # On the connection, so that nothing of the caller's is flushed.
+        return bool(self.session.connection().execute(
+            _AT_LOG_HEAD[is_sqlite(self.session)],
+            dict(index_store_id=self.store_id)).scalar())
+
     def _fresh_enough(self, at_least: int | None) -> bool:
         # ``at_least is None`` -> True is the DESIGN, not a fail-open default (called
         # out because it reads like one): no token means the caller made no freshness
@@ -1056,6 +1089,14 @@ class Store:
         # index cannot apply, forever. So an untokened read is fresh enough only while
         # the index is not stalled. A TOKENED read is unaffected: a token at or below
         # the cursor is genuinely reflected, stalled or not.
+        #
+        # TK-390: a ``sync=True`` store promises its index is at the log head, and a writer
+        # that is not this index's (``sync=False``, a bare ``TupleSource``, another version)
+        # breaks that. So it asks the database, token or not, and BEFORE the index is read:
+        # the answer is then that of the log at some moment between this statement and the
+        # read, since every state of the index is a prefix of the log.
+        if self.sync and not self._at_log_head():
+            return False
         if at_least is None:
             return not self.index_stalled
         return self.cursor.applied_log_id >= at_least
@@ -1075,7 +1116,18 @@ class Store:
         self.session.refresh(self.cursor)
         if self._fresh_enough(at_least):
             return
-        if at_least is None:
+        # A sync store refused although the cursor satisfies the demand: the log has
+        # moved past it (TK-390).
+        behind = self.sync and (at_least is None or self.cursor.applied_log_id >= at_least)
+        if behind and not self.index_stalled:
+            raise LookupNotFresh(
+                f'{surface}() cannot be served: the index for store {self.store_id!r} is '
+                f'behind its tuple log (applied through {self.cursor.applied_log_id}, lag '
+                f'{self.lag()}): something wrote to the log without applying it to this '
+                f'index (a sync=False store, a TupleSource, or another version of this '
+                f'library). check() still answers, from the set engine. Run catch_up() and '
+                f'retry.')
+        if at_least is None or behind:
             # Provenance: TK111 (stall-aware freshness).
             raise IndexStalled(
                 f'{surface}() cannot be served: the index for store {self.store_id!r} '
@@ -1113,7 +1165,8 @@ class Store:
         ``check("...", "user", "alice", "viewer", "doc", "d1")``.
 
         ``at_least`` (a token from a write) demands an answer that reflects the log
-        through that write; a lagging index then falls back to the set engine.
+        through that write; a lagging index then falls back to the set engine. So does
+        every read of a ``sync=True`` store whose log holds rows its index lacks.
 
         A type, relation or subject relation the schema does not declare (``"vewer"``,
         ``"group:eng#nosuch"``) raises ``UndeclaredTypeOrRelation`` before anything is
@@ -1143,25 +1196,25 @@ class Store:
             return self.widx.check(subject_predicate, s_type, s_name,
                                    relation, o_type, o_name)
 
-        # Index lags the token: fall back to the set engine -- but its state is an
-        # in-memory cache, only as fresh as its own watermark. Catch up on demand if
-        # it predates the token (the honest cost of a tokened read against a lagging
-        # index: tailing the log delta, O(delta) not O(store)). If the token is
-        # STILL not visible, this session's read snapshot predates the write --
-        # refuse loudly rather than serve a stale answer under an explicit
-        # freshness demand.
-        if at_least is None:
-            # Untokened read on a STALLED index (TK111/TK112): there is no token to
-            # satisfy, so serve the set engine as fresh as this snapshot allows. The
-            # stall is what made the index answer unbounded-stale; this one is not.
-            self.source.catch_up_evaluator()
-            return self.source.check(subject_predicate, s_type, s_name,
-                                     relation, o_type, o_name)
-        if self.source.evaluator_watermark < at_least:
-            self.source.catch_up_evaluator()
-            self._require_evaluator_at(at_least)
+        # The index may not answer (it lags the token, is stalled, or a sync store's log
+        # has moved past it): fall back to the set engine. Its state is in memory.
+        self._catch_up_for_fallback(at_least)
         return self.source.check(subject_predicate, s_type, s_name,
                                  relation, o_type, o_name)
+
+    def _catch_up_for_fallback(self, at_least: int | None) -> None:
+        """Bring the set engine far enough to answer in the index's place, or raise
+        ``StaleRead`` for a token this session cannot see."""
+        # Untokened (a STALLED index, TK111/TK112, or a sync store behind its log): as fresh
+        # as this snapshot allows. A sync store catches up whatever the token says, or a
+        # revoke logged after the token is missed by this road too (TK-390). An async store
+        # with a token tails the log only if the engine predates it: O(delta), not O(store).
+        if at_least is None or self.sync or self.source.evaluator_watermark < at_least:
+            self.source.catch_up_evaluator()
+        # If the token is STILL not visible, this session's read snapshot predates the
+        # write: refuse loudly rather than serve a stale answer.
+        if at_least is not None:
+            self._require_evaluator_at(at_least)
 
     def check_many(self, requests, *, at_least: int | None = None) -> list[bool]:
         """Answer many checks under ONE freshness demand: ``check_many(batch, at_least=t)``
@@ -1188,11 +1241,7 @@ class Store:
             self.session.refresh(self.cursor)
         if self._fresh_enough(at_least):
             return self.widx.check_many(qs)
-        if at_least is None:
-            self.source.catch_up_evaluator()
-        elif self.source.evaluator_watermark < at_least:
-            self.source.catch_up_evaluator()
-            self._require_evaluator_at(at_least)
+        self._catch_up_for_fallback(at_least)
         return [self.source.check(*q) for q in qs]
 
     @overload
@@ -1223,7 +1272,9 @@ class Store:
         unsatisfiable ones raise ``LookupNotFresh`` (see there -- and note this is the
         revocation surface, where quietly returning the pre-revocation enumeration is
         the failure that matters). Omitting the token keeps the previous behaviour
-        exactly: an untokened, bounded-stale index read."""
+        exactly: an untokened index read, bounded-stale on a ``sync=False`` store. A
+        ``sync=True`` store whose log holds rows its index lacks refuses with
+        ``LookupNotFresh``, token or not."""
         self._settle()
         subject_predicate, s_type, s_name = lookup_args('lookup', args, kwargs)
         reject_ellipsis_predicate(subject_predicate, 'lookup', write=False)  # TK123 item 9
