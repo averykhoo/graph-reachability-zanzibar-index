@@ -92,7 +92,7 @@ with Session(copy_engine) as session:
 It raises {py:exc}`zanzibar.InvariantViolation` when a record behind an `and` or `but not` relation
 is damaged, for example when it names an index row that no longer exists. It looks only at those
 records: it does not prove the rest of the index right. To look further, open the copy with
-`paranoia="full"` and make one write on it, which checks the whole index.
+`paranoia="full"` and make one write on it, which checks the whole index for contradictions.
 
 ## Which setting wins
 

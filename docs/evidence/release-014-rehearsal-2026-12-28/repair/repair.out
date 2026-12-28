@@ -1,0 +1,33 @@
+== hist_new.py repair (PostgreSQL, interrupt at a SQL statement)
+120 Store add none before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-none-65
+116 Store add rollback before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-rollback-65
+4 Store add rollback before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-rollback-2
+102 Store remove none before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-none-59
+94 Store remove rollback before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-rollback-59
+8 Store remove rollback before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. Store-3-rollback-4
+8 TupleSource add none before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-none-4
+4 TupleSource add rollback before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-rollback-4
+4 TupleSource add rollback before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-rollback-2
+10 TupleSource remove none before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. TupleSource-3-none-5
+2 TupleSource remove rollback before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. TupleSource-3-rollback-5
+8 TupleSource remove rollback before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. TupleSource-3-rollback-4
+== hist2_new.py repair (PostgreSQL, interrupt at a Python line, every 40th)
+1 Store add none retry ValueError before:WRONG rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-none-445
+2 Store add none retry ok before:WRONG rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. Store-0-none-685
+28 Store add none retry ok before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-none-405
+9 Store add rollback retry ok before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-rollback-445
+22 Store add rollback retry ok before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. Store-1-rollback-405
+14 Store remove none retry AdmissionRejected before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-none-365
+1 Store remove none retry UnmappedInstanceError before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-none-85
+1 Store remove none retry ValueError/commit CascadeNotRun before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-none-405
+4 Store remove none retry ok before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. Store-3-none-45
+15 Store remove rollback retry AdmissionRejected before:WRONG rebuilt:WRONG added again:WRONG removal was still stored end:right tuples ok emptied, audits ok | e.g. Store-3-rollback-405
+5 Store remove rollback retry ok before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. Store-3-rollback-85
+1 TupleSource add none retry IntegrityError/commit PendingRollbackError before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-none-405
+1 TupleSource add none retry ok before:WRONG rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-0-none-405
+20 TupleSource add none retry ok before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-none-365
+1 TupleSource add rollback retry ok before:WRONG rebuilt:WRONG added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-0-rollback-405
+21 TupleSource add rollback retry ok before:right rebuilt:right added again:right end:right tuples ok emptied, audits ok | e.g. TupleSource-1-rollback-405
+4 TupleSource remove none retry ok before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. TupleSource-3-none-45
+4 TupleSource remove rollback retry ok before:right rebuilt:right added again:right removal already gone end:right tuples ok emptied, audits ok | e.g. TupleSource-3-rollback-45
+== g4_new.py, n4.py, dup.py: in README

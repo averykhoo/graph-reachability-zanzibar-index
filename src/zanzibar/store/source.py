@@ -55,7 +55,7 @@ from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlmodel import Session, col, select
 
-from zanzibar.graphindex.core import (WriteLockUnsafe, is_sqlite, side_engine,
+from zanzibar.graphindex.core import (WriteLockUnsafe, driver_in_transaction, is_sqlite, side_engine,
                                       take_row_write_lock)
 from zanzibar.schema import RuleSet, validate_store_id
 from zanzibar.schema.errors import ZanzibarError
@@ -236,7 +236,10 @@ def snapshot_read(session: Session) -> Iterator[Session]:
 
     Yields a session of our own on ``session``'s engine: ``REPEATABLE READ, READ ONLY`` on
     PostgreSQL, an explicit ``BEGIN`` on SQLite. The state is fixed by the first statement.
-    Writes are refused, and nothing is ever committed. On SQLite the refusal goes by how the
+    Writes are refused, and nothing is ever committed. On PostgreSQL an engine whose pool
+    listener leaves a transaction open with a query is refused with ``UnsafeIsolationLevel``:
+    committing it would drop what the listener set for that transaction, and the read could
+    then see fewer rows. On SQLite the refusal goes by how the
     statement starts, so raw text such as ``WITH ... INSERT`` or ``PRAGMA user_version = 1``
     gets past it: it holds the write lock until the block ends, and is then rolled back. A
     PRAGMA that sets the connection (``cache_size``) outlives the block.
@@ -282,6 +285,13 @@ def snapshot_read(session: Session) -> Iterator[Session]:
             @event.listens_for(conn, 'begin')
             def pin(_conn: Any) -> None:
                 _refuse_autocommit(conn.connection.driver_connection)
+                if driver_in_transaction(conn.connection.driver_connection):
+                    raise UnsafeIsolationLevel(
+                        'a pool listener of this engine (connect or checkout) ran a query and '
+                        'left its transaction open, so this read cannot be given one state of '
+                        'the database. Commit at the end of that listener, or set what is for '
+                        'one transaction only (SET LOCAL) in a "begin" event listener of the '
+                        'engine.')
                 conn.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         snapshot = conn.begin()                             # closing ``conn`` rolls it back
         with Session(bind=conn) as side:

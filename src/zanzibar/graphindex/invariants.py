@@ -1206,7 +1206,7 @@ class ParanoiaGuard:
         # is to fail closed on the write path -- does not pay for it.
         if not paranoia_at_least(self.level, PARANOIA_FULL):
             return
-        with _read_one_state(sess.get_bind()) as fresh:
+        with _read_one_state(sess.get_bind(), self.store_id) as fresh:
             try:
                 with _violations_tagged(self.store_id, 'post-commit'):
                     check_invariants(fresh, self.store_id, self.schema_info,
@@ -1325,24 +1325,36 @@ def note_node_writes(session: Session, store_id: str, nodes: Iterable[Node], *,
 
 
 @contextmanager
-def _read_one_state(bind: Any) -> Iterator[Session]:
-    """A session of its own on ``bind`` whose transaction reads one state of the database
+def _read_one_state(bind: Any, store_id: str) -> Iterator[Session]:
+    """A session of its own on ``bind`` whose reads see one state of the database
     (PostgreSQL): the post-commit check holds no store lock and takes several statements. The
     level is set for that transaction only, so an interrupt cannot leave it on the pooled
-    connection (TK-394). A ``Connection`` bind keeps its level; nothing is committed."""
+    connection (TK-394). Where a pool listener's query has already begun the transaction, the
+    level cannot be set and nothing is committed, which would drop what the listener set for
+    it: index writers are held off instead (``core.one_state``), where that can be had. A
+    ``Connection`` bind keeps its level; nothing is committed."""
+    from .core import driver_in_transaction, one_state   # here: ``core.py`` imports this module
     if not isinstance(bind, Engine) or bind.dialect.name == 'sqlite':
         with Session(bind) as session:
             yield session
         return
     with bind.connect() as conn:
+        pinned = []
+
         # Ahead of the engine's own ``begin`` listeners: after their first query the server
         # refuses the level.
         @event.listens_for(conn, 'begin')
         def pin(_conn: Any) -> None:
-            conn.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            if not driver_in_transaction(conn.connection.driver_connection):
+                conn.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+                pinned.append(True)
         conn.begin()                                    # closing ``conn`` rolls it back
         with Session(bind=conn) as session:
-            yield session
+            if pinned:
+                yield session
+            else:
+                with one_state(session, store_id):
+                    yield session
 
 
 class _violations_tagged:

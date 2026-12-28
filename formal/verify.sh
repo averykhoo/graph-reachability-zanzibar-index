@@ -832,10 +832,10 @@ MAX_TESTS_XFAILED=0
 MAX_TESTS_SKIPPED_ON_RDBMS=4
 
 # The `pg` phase (TK-343). Measured 2026-12-23 on PostgreSQL 16.16, now 77 modules (raised by TK-344, TK-347, TK-318, TK-332, TK-334, TK-349, TK-353, TK-357, TK-364, TK-365, TK-367, TK-360, TK-361, TK-366, TK-368, TK-369, TK-378, TK-370, TK-381, TK-371, TK-363, TK-386, TK-356, TK-372, TK-382, TK-391, TK-389, TK-390, TK-380, TK-387, TK-388, TK-392, TK-394):
-#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (3016, with the lookup, builder and overlay tests). MIN_TESTS_ALL
+#   MIN_PG_ALL        tests the server-backed modules collect WITH a DSN (3023, with the lookup, builder and overlay tests). MIN_TESTS_ALL
 #                     cannot guard them all: it is counted without a DSN, where
 #                     tests/test_postgres_ha.py is not collected.
-#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (2456). The rest are SQLite-only skips, sqlite3-driver tests and
+#   MIN_PG_ON_SERVER  tests that held a PostgreSQL connection (2463). The rest are SQLite-only skips, sqlite3-driver tests and
 #                     tests that need no database.
 # Raised by hand (doc_counts does not ratchet them); the phase prints the live numbers.
 # RAISED 2026-12-25 (TK-28) by the new tests/test_tk28_streaming_build.py: 158 collected (1492 in
@@ -882,8 +882,9 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # RAISED 2026-12-28 (TK-390) by tests/test_tk390_sync_read_behind_the_log.py: 71 collected, 65 of them held a connection (PostgreSQL 16.16).
 # RAISED 2026-12-28 (TK-380, TK-387, TK-388, TK-392) by tests/test_tk380_rebuild_span.py (61, all of which held a connection), tests/test_tk387_writers_held_off.py (20 collected, 16 held a connection), tests/test_tk388_derived_edges_in_sets.py (53, all) and tests/test_tk392_stalled_cursor.py (20, all), and by 2 more tests in tests/test_tk28_streaming_build.py (0 more on the server) and 1 more in tests/test_tk349_edge_batch_guards.py (on the server) (four modules more; PostgreSQL 16).
 # RAISED 2026-12-28 (TK-394) by tests/test_tk394_interrupted_post_commit_level.py: 3 collected, all 3 held a connection (alone, PostgreSQL 16).
-MIN_PG_ALL=3016
-MIN_PG_ON_SERVER=2456
+# RAISED 2026-12-28 (TK-394) by seven more cases there, all of which held a connection (that file alone).
+MIN_PG_ALL=3023
+MIN_PG_ON_SERVER=2463
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
