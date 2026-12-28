@@ -390,7 +390,7 @@ def test_a_damaged_store_does_not_fail_another_stores_commits(engine, left):
         viewer = next(o for o, in _run(s, select(IN.c.object_id).join(
             NODE, NODE.c.id == IN.c.object_id).where(NODE.c.store_id == 'a')))
         lost = viewer if left == 'reach_in only' else u0
-        others = {t.name for t in (IN, OUT, WHERE)} - {f'zanzibar_{left.split()[0]}'}
+        others = {t.name for t in (IN, OUT, WHERE)} - {f'zanzibar_{left.split()[0]}_v2'}
         _lose_node(s, lost, keep=() if left == 'every row' else others)
         s.commit()
     with Session(engine) as s:                  # the writer of b, with b's guard only
@@ -399,7 +399,7 @@ def test_a_damaged_store_does_not_fail_another_stores_commits(engine, left):
         _passes(s, b)
         a = Store(s, 'a', paranoia='off')
         table = 'reach_' if left == 'every row' else left.split()[0]
-        _refused(s, a, f'{table}[a-z_]* keeps rows for dead node ids \\[{lost}\\]')
+        _refused(s, a, f'{table}[a-z_]*_v2 keeps rows for dead node ids \\[{lost}\\]')
 
 
 def test_whose_dead_id_it_was(engine):
@@ -416,7 +416,7 @@ def test_whose_dead_id_it_was(engine):
         _run(s, insert(FAMILY).values(
             store_id='a', chunk=10_000_000 // width, type='user', predicate='...',
             body=pairsets.encode_bits(1 << 10_000_000 % width, layout)))
-        _refused(s, a, r'reach_where keeps rows for dead node ids \[10000000\] \(1 in all\); ')
+        _refused(s, a, r'reach_where_v2 keeps rows for dead node ids \[10000000\] \(1 in all\); ')
         _passes(s, b)
 
 
@@ -446,7 +446,7 @@ def test_a_dead_row_that_names_one_stores_node(engine, owner, table):
         a, b = _two(s)
         _dead_row(s, table, _id(s, owner, '...', 'user', 'u0'))
         mine, other = (a, b) if owner == 'a' else (b, a)
-        _refused(s, mine, rf'{table} keeps rows for dead node ids \[10000000\] \(1 in all\); ')
+        _refused(s, mine, rf'{table}_v2 keeps rows for dead node ids \[10000000\] \(1 in all\); ')
         _passes(s, other)
 
 
