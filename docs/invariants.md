@@ -278,3 +278,17 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the record is a plain file written by the cell itself
 - **control:** individual: such a run exits 3, never 0, and wrong answers still exit 1; the final figures are published with the exit code
 - **from:** TK-362, session 2026-12-26a
+
+## RISK-40: a set store written before the dead-id fix may keep rows of gone node ids after rebuild_index
+
+- **affects:** set-form stores made before 2026-12-28
+- **why not eliminated:** only tests and benchmarks make set stores
+- **control:** individual: PairSets.clear_orphans removes them
+- **from:** TK-382, session 2026-12-26a
+
+## RISK-41: the regular gate does not run the whole suite in the set form, so a fault only the wider suite sees can pass
+
+- **affects:** set-form stores
+- **why not eliminated:** the set form is not the default before TK-372
+- **control:** individual: the census of TK-372 step S5, repeated at S9
+- **from:** TK-382, session 2026-12-26a
