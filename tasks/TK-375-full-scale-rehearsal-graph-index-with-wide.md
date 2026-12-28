@@ -31,3 +31,4 @@ every write figure with its pairs; each refusal expected and named. Decides whet
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Full Confluence BUILT on the graph index in the set form, SQLite (2026-12-28, RUN, busy machine): 453 s, 629 MB, 1.8 GB, 87.4 million pairs; about 51,700 answers against the oracle, none wrong. Opening a Store took 94 to 112 s because it loads the set engine. Evidence: docs/evidence/confluence-full-build-2026-12-28/README.md. Left here: writes at full size.
+- 2026-12-26a (claude-code/cloud): Trial of the Confluence graph cell done (shared machine): loads, builds, reads; referee 14,615 right, 0 wrong. Group writes too slow and over memory: TK-383 first. Records: docs/evidence/m2-confluence-graph-trial-2026-12-28/. The roaring engine trials of both sites run now.
