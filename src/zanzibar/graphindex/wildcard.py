@@ -31,7 +31,7 @@ from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
 from . import checkreads, pairform, pairreads
-from .core import ReachabilityIndex, _ThreadFlag, one_state, persisted_id
+from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, one_state, persisted_id
 from .invariants import InvariantViolation
 from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
 from .overlay import Overlay, opened
@@ -144,6 +144,8 @@ class WildcardIndex:
     def __init__(self, idx: ReachabilityIndex, schema_info: SchemaInfo):
         self.idx = idx
         self.schema_info = schema_info
+        idx.derived_families = frozenset(schema_info.derived_families)
+        idx.session.info.setdefault(DERIVED_FAMILIES, {})[idx.store_id] = idx.derived_families
         # Mirror-side belt (F1/F2, 2026-07-17): a doubly-bridged shape -- a LITERAL
         # wildcard-userset restriction (T:*#p) that is also an object-wildcard shape --
         # admits wildcard writes whose materialized bridges form a latent w_any->w_all
@@ -808,7 +810,11 @@ class WildcardIndex:
             # A bare concrete has no bridges, and ``_reject_star_self_edge`` /
             # ``_reject_latent_star_cycle`` need a subject that is, or is reached by, a star.
             if not add:
-                self.idx._change_edges_from_unreached(ids, persisted_id(obj), -1)
+                self.idx._writing_derived = derived
+                try:
+                    self.idx._change_edges_from_unreached(ids, persisted_id(obj), -1)
+                finally:
+                    self.idx._writing_derived = False
                 self._maybe_remove_bridges(obj)
                 return True
             self._ensure_bridges(obj)
@@ -852,9 +858,14 @@ class WildcardIndex:
                 # parity): a remove of a never-seen endpoint is an admission rejection.
                 raise AdmissionRejected('Non-existent edge cannot be removed') from e
 
+            derived = self._derived_write_ctx(relation, o_type)
             _note_cascade_owed(self, 'remove_tuple',   # TK3: before the first mutation
-                               derived_write=self._derived_write_ctx(relation, o_type))
-            self.idx.remove_edge_by_id(persisted_id(subject), persisted_id(obj))
+                               derived_write=derived)
+            self.idx._writing_derived = derived
+            try:
+                self.idx.remove_edge_by_id(persisted_id(subject), persisted_id(obj))
+            finally:
+                self.idx._writing_derived = False
 
             # GC bridges for concrete endpoints whose only remaining edges are their bridges.
             self._maybe_remove_bridges(subject)

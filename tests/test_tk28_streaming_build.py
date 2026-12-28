@@ -39,10 +39,12 @@ from zanzibar.graphindex import closure_stream, core
 from zanzibar.graphindex.closure_stream import ClosureBuilder, add_planes, largest_count, times
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
 from zanzibar.graphindex.models import Edge, Node, ResidueRef
+from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema, unparse_schema_ast
 from zanzibar.schema.errors import InterruptedWrite
 from zanzibar.setengine.setops import ALL_SETOPS, PySets
-from zanzibar.store import Store, build_index, rebuild_index, save_schema
+from zanzibar.store import Store, build_index, open_graph_index, rebuild_index, save_schema
 from zanzibar.store import build as store_build
 
 U = lambda user, rel, t, o: ('...', 'user', user, rel, t, o)           # noqa: E731
@@ -903,6 +905,38 @@ def test_sabotage(referee, what):
     found = _first_difference(referee, broken.bulk_build)
     print(what, '->', found)
     assert found is not None, f'nothing above notices: {what}'
+
+
+@pytest.mark.parametrize('broken', [False, True], ids=['as it is', 'the node left implicit'])
+def test_a_set_build_has_no_derived_mark_but_a_pinned_node(broken):
+    """The set form of 'a boolean pair is not marked derived' above: sets keep no flag. What says
+    the pair is the processor's is its derived node, explicit; a build that leaves it implicit is
+    refused by the audit, and the built store refuses any other writer (TK-388)."""
+    module = _small(closure_stream, *(('self.explicit.add(node)', 'pass') if broken else ()))
+    builder = _small(bulk_module)
+    builder.ClosureBuilder = module.ClosureBuilder
+    engine = create_engine('sqlite://')
+    SQLModel.metadata.create_all(engine)
+    text = ('type user\ntype doc\n  relations\n    define banned: [user]\n'
+            '    define viewer: [user] but not banned\n')
+    with Session(engine) as s, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store_build, 'bulk_build', builder.bulk_build)
+        _seed_source(s, 'src', text, frozenset(), [U('ann', 'viewer', 'doc', 'd')])
+        s.add(core.IndexStore(id='idx'))
+        s.commit()
+        start_in_set_form(s, 'idx')
+        s.commit()
+        build_index(s, 'src', index_store_id='idx')
+        s.commit()
+        widx = open_graph_index(s, 'idx')[0]
+        assert [e.derived for e in iter_pairs(s, 'idx')]
+        if broken:
+            with pytest.raises(InvariantViolation, match='I5: a direct edge into a derived'):
+                check_invariants(s, 'idx', widx.schema_info)
+        else:
+            check_invariants(s, 'idx', widx.schema_info)
+            with pytest.raises(InvariantViolation, match='only the delta processor'):
+                widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd')
 
 
 def test_sabotage_ids_after_the_highest_in_use(engine, monkeypatch):

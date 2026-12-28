@@ -92,9 +92,69 @@ class _Audit:
         return out
 
     def check_orphans(self) -> None:
+        """Rows keyed by an id that is no node, of this store or of no store that can be
+        told. Another store's are its own audit's to report (TK-388)."""
         for table, ids in self.sets.orphans().items():
-            _fail(f'{table} keeps rows for dead node ids {ids[:5]} '
-                  f'({len(ids)} in all); PairSets.clear_orphans deletes them')
+            owners = self.owners(ids)
+            ours = [i for i in ids if not owners[i] or self.store_id in owners[i]]
+            if ours:
+                whose = ('' if all(self.store_id in owners[i] for i in ours)
+                         else ' (which store some of them were of cannot be told)')
+                _fail(f'{table} keeps rows for dead node ids {ours[:5]} '
+                      f'({len(ours)} in all){whose}; PairSets.clear_orphans deletes them')
+
+    def owners(self, ids: list[int]) -> dict[int, set[str]]:
+        """``{dead id: stores}``, as far as anything says: the ``reach_family`` rows that name
+        it, else the stores of the live nodes that the rows keyed by it name. Reads every
+        store's rows of these ids; only a damaged database gets here."""
+        width = self.layout.out_bits
+        owners: dict[int, set[str]] = {i: set() for i in ids}
+        t = _FAMILY.c
+        conn = self.session.connection()
+        for chunks in itertools.batched(sorted({i >> width for i in ids}), 500, strict=False):
+            for store, chunk, body in conn.execute(
+                    sa_select(t.store_id, t.chunk, t.body).where(t.chunk.in_(chunks))):
+                mask = self.bits_in(self.decode, body)
+                for bit in pairsets.bits_of(mask):
+                    if (chunk << width) + bit in owners:
+                        owners[(chunk << width) + bit].add(store)
+        unsaid = [i for i in ids if not owners[i]]
+        named: dict[int, set[int]] = defaultdict(set)          # named node id -> dead ids
+        for part in itertools.batched(unsaid, IDS_PER_BATCH, strict=False):
+            for i, chunk, body in self.rows((_OUT.c.subject_id, _OUT.c.chunk, _OUT.c.body),
+                                            _OUT.c.subject_id, part):
+                for bit in pairsets.bits_of(self.bits_in(self.decode, body)):
+                    named[(chunk << width) + bit].add(i)
+            for i, chunk, body in self.rows((_IN.c.object_id, _IN.c.chunk, _IN.c.body),
+                                            _IN.c.object_id, part):
+                base = chunk << self.layout.in_bits
+                try:
+                    members = pairsets.members_in(body, self.layout)
+                except InvariantViolation:
+                    continue                                    # names nothing readable
+                for x in members:
+                    named[base + x].add(i)
+            by = residuesets.BY_SUBJECT.c
+            for i, chunk, neg, upos in self.rows((by.subject_id, by.chunk, by.neg, by.upos),
+                                                 by.subject_id, part):
+                for body in (neg, upos):
+                    for o in residuesets.ids_of(chunk, self.bits_in(residuesets.decode, body)):
+                        named[o].add(i)
+        for n, store in self.rows((_NODE.c.id, _NODE.c.store_id), _NODE.c.id, sorted(named)):
+            for i in named[n]:
+                owners[i].add(store)
+        return owners
+
+    def decode(self, body: bytes) -> int:
+        return pairsets.decode_bits(body, self.layout)
+
+    @staticmethod
+    def bits_in(decode: Any, body: bytes) -> int:
+        """The mask of a row read to tell whose it was; a damaged one says nothing."""
+        try:
+            return decode(body)
+        except InvariantViolation:
+            return 0
 
     def check_families(self) -> None:
         """Every concrete node in the family of its own type and predicate, and nothing else
