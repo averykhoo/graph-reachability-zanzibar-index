@@ -22,6 +22,9 @@ Step S8, the two consumer tests on SQLite and PostgreSQL 16 (2026-12-28): the ma
 without ``past``, or only where it was before, both fail on both databases; ``setval`` not run
 fails on PostgreSQL only; SQLite's explicit id dropped fails on SQLite only. Each ``Failed: DID
 NOT RAISE SnapshotRequired``.
+
+The how-to's statements (2026-12-28, SQLite): the old cursor's ``DELETE`` dropped from tables.md,
+``assert 8 == 9``; with that count loosened too, ``GraphIndexOwnsWrites: store 'a' has ...``.
 """
 from __future__ import annotations
 
@@ -233,4 +236,30 @@ def test_the_refusal_of_a_separate_index_id_names_its_source(tmp_path):
         with pytest.raises(IndexNotBuilt, match=r"build_index\(session, 'src', index_store_id='idx'\)") as got:
             Store(s, 'idx', schema=SCHEMA)
         assert (got.value.store_id, got.value.source_store_id) == ('idx', 'src')
+    engine.dispose()
+
+
+def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
+    """The graph-index block of "Deleting a store", run without ``_v2`` as the how-to says, lets a
+    ``BitmapStore`` write and leaves 0.1.x nothing that its ``build_index`` would refuse."""
+    tables = (DUMPS.parents[2] / 'userdocs/reference/tables.md').read_text(encoding='utf-8')
+    block = tables.split('-- the graph index')[1].split('-- the next four')[0]
+    statements = [x.strip() for x in block.replace('_v2', '').split(';') if x.strip()]
+    assert len(statements) == 9, statements
+    engine = old_database(tmp_path)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as s:
+        build_bitmap_view(s, 'a')
+    with engine.begin() as c:
+        for statement in statements:
+            if c.dialect.has_table(c, statement.split()[2]):
+                c.execute(text(statement), {'id': 'a'})
+    with Session(engine) as s:
+        BitmapStore(s, 'a').add_tuple('user:zed', 'member', 'group:eng')
+    with engine.connect() as c:
+        for table, column in (('zanzibar_node', 'store_id'), ('zanzibar_edge', 'store_id'),
+                              ('zanzibar_index_cursor', 'index_store_id')):
+            count = f'select count(*) from {table} where {column} = :s'
+            assert c.execute(text(count), {'s': 'a'}).scalar() == 0, table
+            assert c.execute(text(count), {'s': 'b'}).scalar() > 0, table
     engine.dispose()

@@ -26,8 +26,13 @@ The next version, and a breaking one.
 1. Stop the writers, then upgrade every process. An old and a new process must not serve the same
    database.
 2. `SQLModel.metadata.create_all(engine)`.
-3. `zanzibar.store.build_index(session, store_id)` for each store.
+3. `zanzibar.store.build_index(session, store_id)` for each store. Where `index_store_id` differs
+   from `source_store_id` in the old `zanzibar_index_cursor`, write
+   `build_index(session, source_id, index_store_id=index_id)` instead, or you build an empty index
+   and everybody is denied.
 4. Start.
+
+On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
 
 Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
 written again. Node ids are numbered again, so a stored `node_ids` value means nothing. A reader of
@@ -41,7 +46,8 @@ Stop the new processes, install the old version, and run `rebuild_index` for eac
 (`build_index` for a store first built after the upgrade) before any old process serves a read.
 **Without that, an old version can allow a grant that was revoked since the upgrade.** Rebuild a
 bitmap view if you use one, and throw away copies made from the delta outbox. To upgrade again
-after going back, run `rebuild_index` for each store before serving.
+after going back, run `rebuild_index` for each store before serving (`build_index` for a store first
+built after going back).
 
 ### Removing the old tables
 
