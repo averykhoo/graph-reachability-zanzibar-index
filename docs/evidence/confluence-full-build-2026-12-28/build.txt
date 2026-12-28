@@ -1,0 +1,15 @@
+Mon Dec 28 05:37:17 UTC 2026
+{"seeded": "confluence", "f": 1.0, "profile": "open", "tuples": 3674054, "seconds": 47.5}
+SEED rc=0
+Mon Dec 28 05:38:06 UTC 2026
+total 455392
+-rw-r--r-- 1 root root 466313216 Dec 28 05:38 conf.sqlite
+-rw-r--r-- 1 root root       158 Dec 28 05:38 run.log
+ 05:38:06 up 1 day,  1:12,  0 user,  load average: 4.04, 3.34, 3.74
+{"db": "sqlite", "form": "sets", "at": "/var/tmp/confl_full/conf.sqlite", "wall_s": 452.8, "client_cpu_s": 437.7, "phase_s": {"closure": 143.6, "nodes": 85.5, "residues": 32.2, "pairs": 134.5}, "peak_rss_mb": 629, "server_backend_anon_mb": null, "server_temp_files": null, "server_temp_mb": null, "waiting_file_mb": 500.6, "disk_used_peak_mb": 1643, "grown_mb": 1355.8, "pairs": 87406978, "sizes_mb": {"database": 1800.5, "zanzibar_index_entity": 45.8, "zanzibar_node": 777.5, "zanzibar_reach_family": 6.0, "zanzibar_reach_in": 233.0, "zanzibar_reach_out": 100.0, "zanzibar_reach_where": 19.3, "zanzibar_relation_tuple": 444.5, "zanzibar_residue": 172.0, "zanzibar_residue_by_subject": 2.0}, "rows": {"zanzibar_node": 8287561, "zanzibar_edge": 0, "zanzibar_reach_in": 8795250, "zanzibar_reach_out": 1998197, "zanzibar_reach_family": 46357, "zanzibar_reach_where": 565231, "zanzibar_residue": 1833243}}
+BUILD rc=0
+Mon Dec 28 05:46:32 UTC 2026
+ 05:46:32 up 1 day,  1:20,  0 user,  load average: 5.31, 4.66, 4.23
+total 1843708
+-rw-r--r-- 1 root root 1887952896 Dec 28 05:45 conf.sqlite
+-rw-r--r-- 1 root root       1361 Dec 28 05:46 run.log

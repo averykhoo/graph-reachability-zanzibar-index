@@ -1,0 +1,19 @@
+# first run: the 3,772 "wrong" of "who can see" are a fault of the script (an empty set compared with False), corrected in answers.py
+{"tuples": 3674054, "pages": 600800, "people": 1000, "load_s": 13}
+/tmp/claude-0/s/568974596689/scratchpad/confcheck/answers.py:22: UnprovenExtensionWarning: UNPROVEN: this schema is outside the scope of the formal equivalence proofs (fails: computedOrDirect: a derived (and / but not) relation uses a from-clause; computedOnlyOperands: a derived relation refers to another derived relation that is not made only of plain references; twoStrata: derived relations are stacked more than two levels deep). This is not covered by the formal equivalence proofs, so agreement between the graph index and the set engine on it rests on differential tests only. Silence this with warnings.filterwarnings('ignore', category=zanzibar.UnprovenExtensionWarning).
+  t = time.time(); store = Store(s, 's'); s.rollback(); print('open s', round(time.time()-t, 2), flush=True)
+open s 94.23
+checks {'allow': 38, 'deny': 7232} wrong 0 median ms 1.67 max 10.1
+what can X see {'allow': 507, 'deny': 933} wrong 0 s [0.71, 0.23, 0.32, 0.11, 0.57, 0.18, 0.24, 0.4]
+who can see {'allow': 228, 'deny': 3772} wrong 3772 median s 0.006 max 0.052
+directions agree True 87406978
+{"count": {"allow": 773, "deny": 11937}, "wrong": 3772, "first": [["reverse", "set()", "False", "('...', 'user', 'u602', 'can_view', 'page', 'PG460658')"], ["reverse", "set()", "False", "('...', 'user', 'u396', 'can_view', 'page', 'PG460658')"], ["reverse", "set()", "False", "('...', 'user', 'u467', 'can_view', 'page', 'PG460658')"], ["reverse", "set()", "False", "('...', 'user', 'u853', 'can_view', 'page', 'PG460658')"], ["reverse", "set()", "False", "('...', 'user', 'u303', 'can_view', 'page', 'PG460658')"]], "rss_mb": 10634}
+
+# second run, script corrected
+{"tuples": 3674054, "pages": 600800, "people": 1000, "load_s": 15}
+open s 112.4
+checks {'allow': 9, 'deny': 2846} wrong 0 median ms 2.0 max 10.5
+what can X see {'allow': 61, 'deny': 119} wrong 0 s [0.26]
+who can see {'allow': 3278, 'deny': 36722} wrong 0 median s 0.007 max 0.053
+instrument caught INSTRUMENT
+FINAL wrong 0 []
