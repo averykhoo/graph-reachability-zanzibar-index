@@ -1,0 +1,19 @@
+# Full-size trials of the graph index, 2026-12-28
+
+> FROZEN as of 2026-12-28. Trial runs on a shared machine: times are upper bounds. The final, idle-machine numbers are
+> TK-375's. Commit 8c0d97a (reachability stored as sets, with TK-383's group changes in blocks), SQLite, seed 20261206.
+
+One cell so far: **Confluence, 600,800 pages, 1,000 people, 50% of pages restricted** (`confluence-50.jsonl.gz`,
+`confluence-50-table.txt`). Exit 0 after 4,466 s.
+
+- **Referee** (`benchmarks/oracle_referee.py`, run apart on the first 431 records): 14,719 right, 0 wrong, 307 not
+  refereed. The writes below that took over 2 s were made once, and their answers were not read back in this run.
+- Reads, p50: check 9.3 ms; who can see a page 10 to 18 ms; what a person can see 129 to 253 ms as names.
+- Writes, p50: a new page 207 ms in, 191 ms out.
+- Made once: a person into a 16-member group 15.1 s, out 21.5 s (55 MB extra); a page with 31,997 pages under it
+  restricted 22.1 s, undone 22.9 s (40 MB); a group of 278 given a space of 91,687 pages 398 s, taken away 359 s
+  (3,569,381 pairs, 149,491 / 135,565 statements, 77 / 79 MB).
+- Build 569 s at a peak of 633 MB. A store open: 4.4 GB held, 10.3 GB peak, about 109 to 125 s.
+- **TK-383's kill rules hold:** the join is under 30 s of CPU, and the space write is under 1 GB extra (before, it ran
+  out of memory).
+- The 9.3 ms of a check is not the index: `docs/tk400-tk401-read-and-wide-write-cost-2026-12-28.md` (TK-400).

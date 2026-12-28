@@ -1,0 +1,27 @@
+---
+type: Task
+id: TK-400
+title: Opening a store loads every tuple as an ORM object, and every later commit or rollback walks the emptied map
+brief: 'Full Confluence: 9 ms of a 9.3 ms graph check; select columns instead'
+pri: LATER
+state: open
+deps: []
+source: session 2026-12-26a
+created: 2026-12-28
+moved: 2026-12-26a
+updated: 2026-12-26a
+---
+
+Opening a store loads every tuple as an ORM object, and every later commit or rollback walks the emptied map.
+
+## Traps
+
+- none yet
+
+## Read first
+
+- none yet
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): Measured cause and plan: docs/tk400-tk401-read-and-wide-write-cost-2026-12-28.md (Q1). Tried at small scale: check flat at 0.3 ms, open twice as fast at half the peak. Next: build it with a test that pins it, on every bulk loader.
