@@ -16,29 +16,41 @@ failed, 30 passed: ``assert False is True`` (a rolled-back ban still in the set 
 ``AdmissionRejected: non-existent tuple cannot be removed``, ``RuntimeError: log ADD of an
 already-present tuple`` (the listener) and ``assert 2200 < 10`` (the question walking the log).
 
-Planted faults (2026-12-28, each alone, then restored; failed of 43, SQLite / PostgreSQL):
+Red before ``_no_transaction_left`` and its neighbours: the plants m, r, s and q below.
+
+Planted faults (2026-12-28, each alone, then restored; failed of 66 SQLite / 67 PostgreSQL):
     question dropped from ``_fresh_enough``                                   36 / 36
     cursor compared with the set engine's watermark in memory                 34 / 34
     set engine not caught up under a token the index covers                    4 / 4
     set engine never caught up in the fallback                                29 / 29
     question asked after the index read                                       35 / 36
     (SQLite's read snapshot hides the applier from ``lookup_reverse``)
-    another store's log rows counted                                           6 / 6
+    another store's log rows counted                                           6 / 7
     no cursor row read as current                                              1 / 1
     an async store asks too                                                    1 / 1
     a stalled index behind the log raises plain ``LookupNotFresh``             1 / 1
     the noted row never looked up again                                        4 / 10
     a change of savepoint ignored                                              4 / 4
-    the noted row dropped when a savepoint ends                                1 / 1
+    the noted row dropped when a savepoint ends                                2 / 2
     only the row's id compared (SQLite reissues ids; PostgreSQL never)         6 / 0
     any change of transaction rebuilds                                         1 / 1
     a rebuild and an open not noted                                            2 / 2
     an open not noted                                                          1 / 1
     a rebuild not noted                                                        1 / 1
-    ``check`` does not look the row up                                         1 / 1
+    ``check`` does not look the row up                                         2 / 2
     a read in the middle of an own write catches up                            1 / 1
     the mid-write flag never cleared                                          33 / 33
     SQLite asked with the row comparison (the test is SQLite's on both)        1 / 1
+    PostgreSQL asked with the plain comparison                                 0 / 1
+    a check leaves the transaction it began                                   17 / 16
+    it commits it instead of closing it                                       12 / 12
+    it rolls it back instead of closing it                                    14 / 14
+    it ends a transaction the caller already had                              11 / 11
+    a tokened check left out                                                   2 / 2
+    a shared connection not minded (both pools)                                2 / 2
+    ``StaticPool`` not minded                                                  1 / 1
+    ``SingletonThreadPool`` not minded                                         1 / 1
+    a ``Connection``'s open transaction not watched                            1 / 1
 """
 from __future__ import annotations
 
