@@ -71,12 +71,15 @@ def iter_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
 def _set_table_with_rows(session: Session, store_id: str) -> str | None:
     """A pair table that holds a row of the store, by its family rows or its node ids; ``None``
     without one. A database that was never given these tables holds no such row."""
-    from .models import ReachFamily, ReachIn, ReachOut, ReachWhere
+    from .models import (ReachFamily, ReachIn, ReachOut, ReachWhere, ResidueBySubject,
+                         ResidueStar)
     conn = session.connection()
     there = set(inspect(conn).get_table_names())
     node: Any = Node.__table__                  # type: ignore[attr-defined]
     models: tuple[tuple[Any, str], ...] = ((ReachFamily, 'store_id'), (ReachIn, 'object_id'),
-                                           (ReachOut, 'subject_id'), (ReachWhere, 'subject_id'))
+                                           (ReachOut, 'subject_id'), (ReachWhere, 'subject_id'),
+                                           (ResidueStar, 'store_id'),
+                                           (ResidueBySubject, 'subject_id'))
     for model, key in models:
         table = model.__table__
         if table.name not in there:

@@ -1061,7 +1061,7 @@ class ReachabilityIndex:
             row = self.session.exec(ask).first()
         if row is None:
             return False
-        return (row if isinstance(row, str) else row[0]) == pairform.SETS_FORM
+        return pairform.is_sets(self.store_id, row if isinstance(row, str) else row[0])
 
     def read_pairs(self, rows: Callable[[], _T], sets: Callable[[], _T]) -> _T:
         """One read of stored pairs, by the statement for the form the store is in: ``rows``
@@ -1071,6 +1071,8 @@ class ReachabilityIndex:
                 return sets() if self.sets_form else rows()
             except pairform._OtherForm:
                 self.sets_form = not self.sets_form
+        pairform.is_sets(self.store_id, self.session.execute(select(IndexStore.description).where(
+            IndexStore.id == self.store_id)).scalar())           # the old set form: say so
         raise InvariantViolation(f'the pair form of store {self.store_id!r} keeps changing')
 
     def _render_node(self, node_id: int) -> str:

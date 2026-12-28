@@ -511,8 +511,10 @@ def test_only_the_pair_tables_are_written(engine):
         finally:
             event.remove(engine, 'before_cursor_execute', watch)
     written.discard(('UPDATE', 'zanzibar_store'))
+    # ``clear`` also takes the sets over the residues (TK-382): they are of the set form too.
     assert {table for _, table in written} == {
-        PAIR_TABLE_PREFIX + n for n in ('out', 'in', 'family', 'where')}, written
+        PAIR_TABLE_PREFIX + n for n in ('out', 'in', 'family', 'where')} | {
+        'zanzibar_residue_by_subject', 'zanzibar_residue_star'}, written
 
 
 def test_reads_search_by_the_whole_key_with_statistics(tmp_path):

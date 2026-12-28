@@ -8,6 +8,12 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [Unreleased]
 
+### Added
+
+- Two tables, `zanzibar_residue_by_subject` and `zanzibar_residue_star`, which `create_all` adds.
+  They belong to the graph index's compressed form, which no public call uses yet: they stay empty
+  and nothing changes for an existing database.
+
 ### Fixed
 
 - A `sync=True` store (the default) could keep allowing what had been revoked when something

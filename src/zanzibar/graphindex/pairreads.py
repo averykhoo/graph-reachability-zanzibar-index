@@ -15,7 +15,7 @@ from pyroaring import BitMap
 from sqlalchemy import bindparam, text
 from sqlmodel import Session
 
-from . import pairsets
+from . import pairsets, residuesets
 from .invariants import InvariantViolation
 from .pairform import SETS_FORM, _OtherForm
 
@@ -206,29 +206,90 @@ def _ids_where(prefix: str, name: str, star: str | None) -> str:
             f"and predicate = :{prefix}p and ({' or '.join(which)})")
 
 
-# The last is an id: PostgreSQL types a union of bare nulls as text.
-_NO_RESIDUE = 'null, null, null, cast(null as integer)'
+# A typed null: PostgreSQL types a union of bare nulls as text.
+_NO_BLOB = 'cast(null as bytea)'
 
 
-def _grants(s_pred: str, s_name: str, sid: str) -> tuple[str, str]:
-    """``WildcardIndex._residues_that_can_grant`` as SQL text: ``(upos, condition)`` on
-    residue ``r``; ``sid`` selects the subject's node id."""
-    if s_pred == '...':
-        return "'[]'", "r.stars != '[]'"
-    if s_name == '*':
-        return 'r.upos', "r.stars != '[]'"
-    return 'r.upos', ("(r.stars != '[]' or r.object_node_id in (select object_node_id from "
-                      f'zanzibar_residue_ref where store_id = :store and subject_node_id in {sid}))')
+def _family_body(of: str) -> str:
+    """The family row of the chunk of row ``of``, whose ``type`` and ``predicate`` are the
+    objects'."""
+    return (f'(select body from {_tables()[2]} where store_id = :store and chunk = {of}.chunk '
+            f'and type = {of}.type and predicate = {of}.predicate)')
+
+
+def _residue_branches(s_pred: str, sid: str | None, o_type: str | None, relation: str | None,
+                      more: str) -> list[str]:
+    """The rows of the two residue set tables (``residuesets.py``) that concern the subject, as
+    ``(branch, chunk, star or neg body, family body, upos body)`` with ``more`` columns after.
+    ``sid`` selects the id of the subject's concrete node, which holds the owner check of the
+    table by subject; ``None`` for a ``'*'`` name, which no residue records."""
+    def kind(alias: str) -> str:
+        return ((f' and {alias}.type = :ot' if o_type is not None else '')
+                + (f' and {alias}.predicate = :op' if relation is not None else ''))
+    out = [f'select 2, r.chunk, r.body, {_family_body("r")}, {_NO_BLOB}{more} from '
+           f'{residuesets.STAR.name} as r where r.store_id = :store and r.star_type = :st and '
+           f'r.star_predicate = :sp{kind("r")}']
+    if sid is not None:
+        upos = _NO_BLOB if s_pred == '...' else 'r.upos'   # ``upos`` holds userset ids alone
+        out.append(f'select 3, r.chunk, r.neg, {_family_body("r")}, {upos}{more} from '
+                   f'{residuesets.BY_SUBJECT.name} as r where r.subject_id in ({sid})'
+                   f'{kind("r")}')
+    return out
+
+
+class _Grants:
+    """``upos | (star - neg)``, by chunk, within the families: what the residues give a
+    subject. An object is in one family, so one set of each serves them all."""
+
+    def __init__(self) -> None:
+        self.star: dict[int, int] = defaultdict(int)
+        self.neg: dict[int, int] = defaultdict(int)
+        self.upos: dict[int, int] = defaultdict(int)
+
+    def add(self, branch: int, chunk: int, body: bytes, family: bytes | None,
+            upos: bytes | None) -> None:
+        layout = pairsets.LAYOUT
+        there = 0 if family is None else pairsets.decode_bits(family, layout)
+        # On a star row the cut removes nothing: its bits are the nodes of this family that
+        # have a residue (I6; no residue is on a wildcard node, which no family holds).
+        if branch == 2:
+            self.star[chunk] |= pairsets.decode_bits(body, layout) & there
+        else:
+            self.neg[chunk] |= pairsets.decode_bits(body, layout)
+            if upos is not None:
+                self.upos[chunk] |= pairsets.decode_bits(upos, layout) & there
+
+    def into(self, ids: BitMap) -> None:
+        # No id is in both ``neg`` and ``upos`` (I6, ``invariants._check_residue_rows``), so
+        # which of the two is taken first makes no difference.
+        for chunk in self.star.keys() | self.upos.keys():
+            mask = self.upos.get(chunk, 0) | self.star.get(chunk, 0) & ~self.neg.get(chunk, 0)
+            if mask:
+                ids.update(_ids_of(mask, chunk << pairsets.LAYOUT.out_bits))
+
+
+def residue_grants(session: Session, store_id: str, subject: tuple[str, str, str]) -> BitMap:
+    """The ids of the objects whose residue grants the subject, in ONE statement."""
+    s_type, s_pred, s_name = subject
+    sid = _ids_where('s', s_name, None) if s_name != '*' else None
+    values: dict[str, Any] = dict(st=s_type, sp=s_pred)
+    if sid is not None:
+        values['sn'] = s_name
+    rows = _run(session, store_id, ' union all '.join(
+        _residue_branches(s_pred, sid, None, None, '')
+        + [_marker('0', 'null', 'null', 'null')]), **values)
+    grants, ids = _Grants(), BitMap()
+    for row in rows:
+        grants.add(*row)
+    grants.into(ids)
+    return ids
 
 
 def forward(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
-            o_type: str, relation: str, derived: bool
-            ) -> tuple[BitMap, bool, list[tuple]]:
+            o_type: str, relation: str, derived: bool) -> tuple[BitMap, bool]:
     """In ONE statement: the ids of the concrete ``(o_type, relation)`` nodes the subject
-    reaches, whether it reaches the shape's ``all`` node, and for a derived relation the
-    ``(object id, stars, neg, upos, subject id)`` of the residues that can grant. ``upos``
-    holds userset ids alone (TK-381), so for a bare subject only a star grants: the other
-    rows are left out and ``upos`` is given as empty."""
+    reaches or, for a derived relation, a residue grants it, and whether it reaches the shape's
+    ``all`` node."""
     layout = pairsets.LAYOUT
     out, _, family, where = _tables()
     s_type, s_pred, s_name = subject
@@ -239,31 +300,26 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
         # ``reach_where`` names the chunks; each is then fetched by its whole key.
         f'select 0, c.chunk, (select body from {out} where subject_id = c.s and chunk = c.chunk),'
         f' (select body from {family} where store_id = :store and chunk = c.chunk and type = :ot'
-        f' and predicate = :op), {_NO_RESIDUE} from (select w.subject_id as s, '
+        f' and predicate = :op), {_NO_BLOB} from (select w.subject_id as s, '
         f'w.block * {width} + i.column1 as chunk from {where} as w cross join (values {bits}) as i'
         f' where w.subject_id in ({me}) and w.type = :ot and w.predicate = :op'
         ' and (w.chunks >> i.column1) & 1 = 1) as c',
-        f'select 1, n.id, o.body, null, {_NO_RESIDUE} from zanzibar_node as n join {out} as o on '
+        f'select 1, n.id, o.body, null, {_NO_BLOB} from zanzibar_node as n join {out} as o on '
         f'o.chunk = n.id / :out_size and o.subject_id in ({me}) where n.store_id = :store and '
         "n.type = :ot and n.predicate = :op and n.name = '*' and n.wildcard = 'all'"]
     values: dict[str, Any] = dict(st=s_type, sp=s_pred, sn=s_name, ot=o_type, op=relation,
                   out_size=1 << layout.out_bits)
     if derived:
-        # The subject's id comes from this statement too: "it has no node", read earlier, would
-        # let a star through that now excludes it by that id.
-        sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
-        upos, grants = _grants(s_pred, s_name, sid)
-        branches.append(
-            f'select 2, n.id, null, null, r.stars, r.neg, {upos}, {sid} from '
-            'zanzibar_residue as r join zanzibar_node as n on n.id = r.object_node_id where '
-            'n.store_id = :store and n.type = :ot and n.predicate = :op and r.store_id = :store '
-            f'and {grants}')
+        # The subject's id comes from this statement too: "it has no node", read earlier,
+        # would let a star through that now excludes it by that id.
+        sid = _ids_where('s', s_name, None) if s_name != '*' else None
+        branches += _residue_branches(s_pred, sid, o_type, relation, '')
     rows = _run(session, store_id,
-                ' union all '.join(branches + [_marker('0', 'null', 'null', _NO_RESIDUE)]),
+                ' union all '.join(branches + [_marker('0', 'null', 'null', 'null')]),
                 **values)
-    ids, everything, residues = BitMap(), False, []
+    ids, everything, grants = BitMap(), False, _Grants()
     low = (1 << layout.out_bits) - 1
-    for branch, key, body, fam, stars, neg, upos, subject_id in rows:
+    for branch, key, body, fam, upos in rows:
         if branch == 0:
             if body is None or fam is None:
                 raise InvariantViolation(f'reach_where names chunk {key}, which holds nothing')
@@ -274,8 +330,9 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
             everything = everything or bool(
                 pairsets.decode_bits(body, layout) >> (key & low) & 1)
         else:
-            residues.append((key, stars, neg, upos, subject_id))
-    return ids, everything, residues
+            grants.add(branch, key, body, fam, upos)
+    grants.into(ids)
+    return ids, everything
 
 
 def reached(session: Session, store_id: str, subject_id: int,
@@ -326,14 +383,13 @@ def reached(session: Session, store_id: str, subject_id: int,
 
 def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], star: str | None,
                o_type: str | None, relation: str | None,
-               wildcards: Sequence[tuple[str, str, str]], derived: Sequence[tuple[str, str]]
-               ) -> tuple[BitMap, list[tuple[str, str, str]], list[tuple]]:
+               wildcards: Sequence[tuple[str, str, str]], derived: bool
+               ) -> tuple[BitMap, list[tuple[str, str, str]]]:
     """``reached`` for one object type and/or relation (``None``: any), in ONE statement: the
-    ids of the concrete nodes of those families the subject reaches, which of ``wildcards``
-    (already of that kind) it reaches, and the ``(object id, stars, neg, upos, subject id)`` of
-    the residues of the ``derived`` families (of that kind too) that can grant, as in
-    ``forward``. No row of another family of the subject is fetched (TK-386). More statements
-    only past ``KEYS_PER_STATEMENT`` wildcard shapes."""
+    ids of the concrete nodes of those families the subject reaches or, when ``derived``, a
+    residue grants it, and which of ``wildcards`` (already of that kind) it reaches. No row of
+    another family of the subject is fetched (TK-386). More statements only past
+    ``KEYS_PER_STATEMENT`` wildcard shapes."""
     layout = pairsets.LAYOUT
     out, _, family, where = _tables()
     s_type, s_pred, s_name = subject
@@ -343,11 +399,11 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
     kind = ((' and w.type = :ot' if o_type is not None else '')
             + (' and w.predicate = :op' if relation is not None else ''))
     none = 'cast(null as text)'
-    no_residue = f'{none}, {none}, {none}, cast(null as integer)'
+    no_names = f'{none}, {none}, {none}'
     concrete = (
         f'select 0, c.chunk, (select body from {out} where subject_id = c.s and chunk = c.chunk),'
         f' (select body from {family} where store_id = :store and chunk = c.chunk'
-        f' and type = c.type and predicate = c.predicate), {none}, {none}, {none}, {no_residue}'
+        f' and type = c.type and predicate = c.predicate), {_NO_BLOB}, {no_names}'
         f' from (select w.subject_id as s, w.type, w.predicate, w.block * {width} + i.column1 '
         f'as chunk from {where} as w cross join (values {bits}) as i where w.subject_id in ({me})'
         f'{kind} and (w.chunks >> i.column1) & 1 = 1) as c')
@@ -356,34 +412,24 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
         values['ot'] = o_type
     if relation is not None:
         values['op'] = relation
-    expanding: list[str] = []
-    residue_branch = []
-    if derived:
-        sid = f"({_ids_where('s', s_name, None)})" if s_name != '*' else 'null'
-        upos, grants = _grants(s_pred, s_name, sid)
-        values.update(dt=sorted({t for t, _ in derived}), dp=sorted({p for _, p in derived}))
-        expanding = ['dt', 'dp']
-        residue_branch = [
-            f'select 2, n.id, null, null, {none}, {none}, {none}, r.stars, r.neg, {upos}, {sid} '
-            'from zanzibar_node as n join zanzibar_residue as r on r.object_node_id = n.id '
-            'where n.store_id = :store and n.type in :dt and n.predicate in :dp and '
-            f'r.store_id = :store and {grants}']
-    ids, found, residues = BitMap(), [], []
+    residue_branches = [] if not derived else _residue_branches(
+        s_pred, _ids_where('s', s_name, None) if s_name != '*' else None, o_type, relation,
+        f', {no_names}')
+    ids, found, grants = BitMap(), [], _Grants()
     low = (1 << layout.out_bits) - 1
     for at in range(0, max(len(wildcards), 1), KEYS_PER_STATEMENT):
-        branches = [concrete, *residue_branch] if not at else []
+        branches = [concrete, *residue_branches] if not at else []
         more = dict(values)
         for n, (type_, predicate, variant) in enumerate(wildcards[at:at + KEYS_PER_STATEMENT]):
             more.update({f't{n}': type_, f'p{n}': predicate, f'w{n}': variant})
             branches.append(
-                f'select 1, n.id, o.body, null, n.type, n.predicate, n.wildcard, {no_residue} '
+                f'select 1, n.id, o.body, null, {_NO_BLOB}, n.type, n.predicate, n.wildcard '
                 f'from zanzibar_node as n join {out} as o on o.subject_id in ({me}) and '
                 f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
                 f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n}")
         rows = _run(session, store_id, ' union all '.join(
-            branches + [_marker('0', 'null', 'null', none, none, none, no_residue)]),
-            expanding=expanding if not at else (), **more)
-        for branch, key, body, fam, type_, predicate, variant, stars, neg, upos, sid_ in rows:
+            branches + [_marker('0', 'null', 'null', 'null', none, none, none)]), **more)
+        for branch, key, body, fam, upos, type_, predicate, variant in rows:
             if branch == 0:
                 if body is None or fam is None:
                     raise InvariantViolation(
@@ -395,21 +441,22 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
                 if pairsets.decode_bits(body, layout) >> (key & low) & 1:
                     found.append((type_, predicate, variant))
             else:
-                residues.append((key, stars, neg, upos, sid_))
-    return ids, found, residues
+                grants.add(branch, key, body, fam, upos)
+    grants.into(ids)
+    return ids, found
 
 
 def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name: str,
             star: str | None, s_type: str, s_pred: str, derived: bool
             ) -> tuple[BitMap, bool, list[int], list[int], dict[int, tuple[str, str, str]]]:
-    """In ONE statement: ``(ids, everyone, refused, granted, recorded)``: the ids of the
+    """In ONE statement, the names aside: ``(ids, everyone, refused, granted, recorded)``: the ids of the
     concrete ``(s_type, s_pred)`` nodes that reach the object, whether the shape's ``any`` node
     does or its residue has the star, the residue's ``neg`` and ``upos``, and the
     ``(type, name, predicate)`` behind their ids."""
     layout = pairsets.LAYOUT
     _, reach_in, family, _ = _tables()
     targets = _ids_where('o', o_name, star)
-    empty = 'null, null, null, null, null, null'
+    empty = 'null, null, null'
     branches = [
         f'select 0, chunk, body, {empty} from {reach_in} where object_id in ({targets})',
         f'select 1, f.chunk, f.body, {empty} from {reach_in} as i join {family} as f on '
@@ -419,21 +466,16 @@ def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name:
         "type = :st and predicate = :sp and name = '*' and wildcard = 'any'"]
     if derived:
         target = _ids_where('o', o_name, None)
-        branches += [
-            'select 3, 0, null, stars, neg, upos, null, null, null from zanzibar_residue where '
-            f'store_id = :store and object_node_id in ({target})',
-            # the names behind the ids in ``neg`` and ``upos``
-            'select 4, n.id, null, null, null, null, n.type, n.name, n.predicate from '
-            'zanzibar_residue_ref as f join zanzibar_node as n on n.id = f.subject_node_id '
-            f'where f.store_id = :store and f.object_node_id in ({target})']
+        branches.append(
+            'select 3, 0, null, stars, neg, upos from zanzibar_residue where '
+            f'store_id = :store and object_node_id in ({target})')
     rows = _run(session, store_id,
                 ' union all '.join(branches + [_marker('0', 'null', empty)]),
                 ot=o_type, op=relation, on=o_name, st=s_type, sp=s_pred, **_sizes())
     members, fam = BitMap(), BitMap()
     stars_of: list[int] = []
     everyone, refused, granted = False, [], []
-    recorded: dict[int, tuple[str, str, str]] = {}
-    for branch, key, body, stars, neg, upos, type_, name, predicate in rows:
+    for branch, key, body, stars, neg, upos in rows:
         if branch == 0:
             base = key << layout.in_bits
             members |= BitMap(base + x for x in pairsets.decode_in(body, layout).members)
@@ -441,13 +483,26 @@ def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name:
             _add_bits(fam, key, body)
         elif branch == 2:
             stars_of.append(key)
-        elif branch == 3:
+        else:
             refused, granted = json.loads(neg), json.loads(upos)
             everyone = everyone or [s_type, s_pred] in json.loads(stars)
-        else:
-            recorded[key] = (type_, name, predicate)
     everyone = everyone or any(i in members for i in stars_of)
-    return members & fam, everyone, refused, granted, recorded
+    return members & fam, everyone, refused, granted, _nodes_of(
+        session, store_id, [*refused, *granted])
+
+
+def _nodes_of(session: Session, store_id: str, ids: Sequence[int]
+              ) -> dict[int, tuple[str, str, str]]:
+    """``(type, name, predicate)`` of those ids that are nodes of the store. An id never gets
+    a second name, so this may follow the statement that read the ids."""
+    query = text('select id, type, name, predicate, store_id from zanzibar_node where id in :ids'
+                 ).bindparams(bindparam('ids', expanding=True))
+    wanted = sorted(set(ids))
+    # The store is compared here: beside a list of ids SQLite would walk the store's index.
+    return {i: (t, n, p) for at in range(0, len(wanted), IDS_PER_STATEMENT)
+            for i, t, n, p, store in session.execute(
+                query, dict(ids=wanted[at:at + IDS_PER_STATEMENT]))
+            if store == store_id}
 
 
 def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str) -> bool:

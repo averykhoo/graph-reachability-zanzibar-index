@@ -651,9 +651,15 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
         assert plan[0] == ('SEARCH n USING COVERING INDEX sqlite_autoindex_zanzibar_node_1 '
                            '(store_id=? AND predicate=? AND type=?)' if dense else
                            'SEARCH n USING INTEGER PRIMARY KEY (rowid=?)'), plan
-    residue = [p for q, p in plans.items()
-               if q.startswith('SELECT zanzibar_residue.object_node_id')]
-    assert residue and 'ix_zanzibar_residue_store_id (store_id=?)' in residue[0][0], residue
+    if name == 'rows':
+        residue = [p for q, p in plans.items()
+                   if q.startswith('SELECT zanzibar_residue.object_node_id')]
+        assert residue and 'ix_zanzibar_residue_store_id (store_id=?)' in residue[0][0], residue
+    else:       # the residue rows are not read: the sets over them are (TK-382), by their key
+        for marker in ('from zanzibar_residue_star', 'from zanzibar_residue_by_subject'):
+            for plan in plan_of(marker):
+                assert any('SEARCH r USING PRIMARY KEY' in p for p in plan), plan
+        assert not [q for q in plans if 'from zanzibar_residue ' in q.lower() + ' ']
     if name == 'sets':
         assert any('SEARCH w USING PRIMARY KEY (subject_id=?)' in p
                    for p in plan_of('from zanzibar_reach_where'))

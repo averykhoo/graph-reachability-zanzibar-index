@@ -42,7 +42,7 @@ from sqlmodel import Session
 
 from zanzibar._interrupt import poison
 
-from . import core, pairform, pairstore, pairwrites
+from . import core, pairform, pairstore, pairwrites, residuesets
 from .invariants import InvariantViolation, note_edge_flips, note_node_writes
 from .models import DeltaOutbox, IndexEntity, Node, Residue, ResidueRef
 from .outbox import outbox_rows, outbox_watermark
@@ -1012,8 +1012,9 @@ class Overlay:
             if len(self.records_changed) > core.IDS_PER_STATEMENT // 3:
                 self.send()
             ids = {node_id, *(i for i in self.alike if i not in self.recorder)} - self.made
-            for i, some, alive in core.recorders(self.session, self.store_id, sorted(ids),
-                                                 sorted(self.records_changed)):
+            ask = residuesets.recorders if self.sets else core.recorders
+            for i, some, alive in ask(self.session, self.store_id, sorted(ids),
+                                      sorted(self.records_changed)):
                 self.recorder[i] = (some, alive)
             witness = self.recorder.setdefault(node_id, (None, None))
         return witness[live] is not None
@@ -1037,6 +1038,15 @@ class Overlay:
 
     def _recorders_stored(self, ids: list[int]) -> Iterator[Any]:
         size = core.IDS_PER_STATEMENT
+        if self.sets:
+            named = residuesets.objects_naming(self.session, self.store_id, ids)
+            objects = sorted(set().union(*named.values()))
+            # by id alone: see ``know``
+            yield from (row[:4] for row in core.rows_by_id(
+                self.session, (_node.c.id, _node.c.type, _node.c.predicate, _node.c.name,
+                               _node.c.store_id), _node.c.id, objects)
+                if row[4] == self.store_id)
+            return
         for k in range(0, len(ids), size):
             yield from self.session.connection().execute(
                 select(_node.c.id, _node.c.type, _node.c.predicate, _node.c.name)
@@ -1053,6 +1063,15 @@ class Overlay:
         if object_node_id in self.records_changed:
             self.know(ids)
             return any(self.names[i] is None for i in ids)
+        if self.sets and object_node_id not in self.names_dead:
+            # No index by object: the ids are the residue's own, as read.
+            objects = {o for o in {object_node_id, *self.alike} - self.names_dead.keys()
+                       if o in self.records and o not in self.records_changed}
+            named = set().union(*(self.records[o].neg | self.records[o].upos for o in objects))
+            alive = {i for i, in core.rows_by_id(self.session, (_node.c.id,), _node.c.id,
+                                                 sorted(named))}
+            for o in objects:
+                self.names_dead[o] = not (self.records[o].neg | self.records[o].upos) <= alive
         if object_node_id not in self.names_dead:
             objects = {object_node_id, *self.alike} - self.names_dead.keys()
             self.names_dead.update(dict.fromkeys(objects, False))
@@ -1184,6 +1203,9 @@ class Overlay:
             return (json.dumps(sorted(list(s) for s in r.stars)), json.dumps(sorted(r.neg)),
                     json.dumps(sorted(r.upos)), r.version)
 
+        # On sets, what the database holds says which bits to change: read before it goes.
+        was = self._stored_residues(o for o in objects if o not in self.made) if self.sets else {}
+
         size = core.IDS_PER_STATEMENT
         for i in range(0, len(dead), size):
             conn.execute(_residue.delete().where(
@@ -1201,8 +1223,49 @@ class Overlay:
             if isinstance(obj, Residue):
                 self.session.expire(obj)
 
-        # The reverse index follows the rows as they ARE, not as they should have been, so a
-        # row that went missing is put back.
+        if self.sets:
+            self._send_record_sets(was, now)
+        else:
+            self._send_record_refs(objects, now)
+        for r in now.values():
+            r.stored = not r.empty
+        self.records_changed.clear()
+        self.reborn.clear()
+        self.recorded_now.clear()
+
+    def _stored_residues(self, objects: Iterable[int]) -> dict[int, residuesets.Residual]:
+        """``(stars, neg, upos)`` that the database holds on these object nodes."""
+        return {o: ([tuple(x) for x in json.loads(stars)], json.loads(neg), json.loads(upos))
+                for o, stars, neg, upos in self._by_id(
+                    (_residue.c.object_node_id, _residue.c.stars, _residue.c.neg,
+                     _residue.c.upos), _residue.c.object_node_id, objects)}
+
+    def _send_record_sets(self, was: dict[int, residuesets.Residual],
+                          now: dict[int, Record]) -> None:
+        """The reverse index of a set store (``residuesets.py``), in the transaction that
+        wrote the rows."""
+        changes = []
+        for o, r in now.items():
+            old, new = was.get(o, residuesets.NOTHING), (r.stars, r.neg, r.upos)
+            if any(set(a) != set(b) for a, b in zip(old, new, strict=True)):
+                changes.append((o, old, new))
+        # The object's type and predicate say where its bit is; the node is still there
+        # (``_send_nodes`` comes after). By id alone: see ``know``.
+        family = {i: (key[1], key[0])
+                  for i, _, _ in changes if (key := self.names.get(i)) is not None}
+        missing = sorted(o for o, _, _ in changes if o not in family)
+        family.update((i, (t, p)) for i, t, p in core.rows_by_id(
+            self.session, (_node.c.id, _node.c.type, _node.c.predicate), _node.c.id, missing))
+        lost = sorted(o for o, _, _ in changes if o not in family)
+        if lost:            # left as it is, a set could go on granting
+            raise InvariantViolation(f'a residue on the node ids {lost[:5]}, which are no node')
+        residuesets.apply(self.session, self.store_id,
+                          ((o, *family[o], old, new) for o, old, new in changes))
+
+    def _send_record_refs(self, objects: list[int], now: dict[int, Record]) -> None:
+        """The reverse index of a rows store, ``zanzibar_residue_ref``."""
+        # It follows the rows as they ARE, not as they should have been, so a row that went
+        # missing is put back.
         old = [o for o in objects if o not in self.made]
         have: dict[int, dict[int, int]] = {}
         for row_id, s, o in self._by_id((_ref.c.id, _ref.c.subject_node_id,
@@ -1218,11 +1281,6 @@ class Overlay:
         self._expire(ResidueRef, drop, gone=True)
         core.insert_rows(self.session, _ref, ('store_id', 'subject_node_id', 'object_node_id'),
                          add)
-        for r in now.values():
-            r.stored = not r.empty
-        self.records_changed.clear()
-        self.reborn.clear()
-        self.recorded_now.clear()
 
     def _send_nodes(self) -> None:
         kept = [(i, *now) for i, now in self.node_now.items() if now != self.node_was[i]]
