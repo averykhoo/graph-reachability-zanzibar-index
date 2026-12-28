@@ -690,11 +690,9 @@ class DeltaProcessor:
             return True
         return have is None or scope is not None and have.issuperset(scope)
 
-    def _declare(self, group: Mapping[Key, Collection[SubjectKey] | None],
-                 *, whole: bool = True) -> bool:
+    def _declare(self, group: Mapping[Key, Collection[SubjectKey] | None]) -> None:
         """Read together everything that evaluating the keys of ``group`` reads, each for its
-        scope, and most of what writing the answers does. False, and not complete, when these
-        are more closure pairs than the bound and ``whole`` is not set.
+        scope, and most of what writing the answers does.
 
         A READ THAT IS MISSING HERE is no wrong answer: the evaluation runs inside
         ``Overlay.closed`` and raises ``UndeclaredRead``. What the WRITE reads may be missing;
@@ -702,8 +700,8 @@ class DeltaProcessor:
         m = self._overlay()
         group = {k: names for k, names in group.items() if not self._was_declared(m, k, names)}
         if not group:
-            return True
-        epoch, at_most = m.epoch, None if whole else m.bound
+            return
+        epoch = m.epoch
         # -- where the operands are: raw stored parents and grants --
         self._read_structure(m, group)
         # -- the nodes, the residues, the closure pairs --
@@ -711,8 +709,7 @@ class DeltaProcessor:
         m.find(k for r in reads for k in r.node_keys())
         m.read_records(i for r in reads for i in r.records.values())
         everyone, some = [r for r in reads if r.named is None], [r for r in reads if r.named]
-        if not m.read_into({o for r in everyone for o in r.objects.values()}, at_most):
-            return False
+        m.read_into({o for r in everyone for o in r.objects.values()})
         subjects = {i for r in some for i in cast(set, r.named)}
         objects = {o for r in some for o in r.objects.values()}
         if len(subjects) * len(objects) <= m.bound:
@@ -732,7 +729,6 @@ class DeltaProcessor:
         if m.epoch == epoch:
             self._declared.update({k: None if names is None else set(names)
                                    for k, names in group.items()})
-        return True
 
     def _read_structure(self, m: Overlay, keys: Iterable[Key]) -> None:
         """Read the stored grants and parents that say where the operands of ``keys`` are."""
@@ -2035,7 +2031,7 @@ class DeltaProcessor:
         return readers
 
     @_refused_if_cut
-    def _solve_scc(self, sid: int, scheduled) -> None:
+    def _solve_scc(self, sid: int, scheduled, *, judge: bool = False) -> None:
         """Bring recursive SCC ``sid`` to its LEAST fixpoint, given that every key whose stored
         tuples or inputs OUTSIDE the SCC changed is in ``scheduled`` (DEC-25).
 
@@ -2063,7 +2059,11 @@ class DeltaProcessor:
         for every scoped pass; ``audit_fixpoint`` and ``backfill`` schedule every key.
 
         WHY NO KEY COMES TWICE. ``known`` is closed upwards, so a key found later is read by no
-        known key: it is never above one, and never on a cycle with one."""
+        known key: it is never above one, and never on a cycle with one.
+
+        ``judge`` takes one part at a time, inputs first, and ``reconcile`` for each key: no
+        depth level and no block. ``_audit_scc`` needs it, to judge what the blocks wrote
+        (TK-383)."""
         known: dict[Key, list[Key]] = {}
         waiting: set[Key] = set(scheduled)
         for k in sorted(waiting):
@@ -2092,7 +2092,8 @@ class DeltaProcessor:
                         queue.extend(i for i in found[k] if i not in known)
                 known.update(found)
                 self._reach_dependents(m, sorted(found))
-                for same_depth in self._scc_levels(found):
+                for same_depth in ([[p] for p in self._scc_parts(found)] if judge
+                                   else self._scc_levels(found)):
                     together: list[Key] = []
                     for part, cyclic in same_depth:
                         if waiting.isdisjoint(part):
@@ -2112,7 +2113,15 @@ class DeltaProcessor:
                                        for r in self._scc_told(told) if r not in inside)
                     if not together:
                         continue
-                    for k in sorted(self._evaluate_stratum(dict.fromkeys(together))):
+                    changed: set[Key] = set()
+                    if not judge:
+                        changed = self._evaluate_stratum(dict.fromkeys(together))
+                    else:
+                        for k in together:
+                            m.breathe()
+                            if self.reconcile(*k):
+                                changed.add(k)
+                    for k in sorted(changed):
                         waiting.update(self._scc_told(self._scc_dependents(k, sid)))
 
     def _solve_cycle(self, sid: int, part: list[Key], readers: dict[Key, list[Key]]) -> None:
@@ -2165,12 +2174,13 @@ class DeltaProcessor:
         return snap
 
     def _audit_scc(self, sid: int) -> None:
-        """I9 for a recursive SCC: compare its derived state with a from-scratch solve.
-        Reconciling each key cannot see a self-supporting cycle (it is a reconcile
-        fixpoint), so this comparison is the only detector. Repairs as it detects."""
+        """I9 for a recursive SCC: compare its derived state with a from-scratch solve, key
+        by key (``judge``), never through the blocks that wrote it (TK-383). Reconciling each
+        key cannot see a self-supporting cycle (it is a reconcile fixpoint), so this
+        comparison is the only detector. Repairs as it detects."""
         keys = self._scc_live_keys(sid)
         before = self._scc_snapshot(keys)
-        self._solve_scc(sid, keys)
+        self._solve_scc(sid, keys, judge=True)
         after = self._scc_snapshot(keys)
         if before != after:
             diff = sorted(k for k in set(before) | set(after)
@@ -2296,7 +2306,7 @@ class DeltaProcessor:
         A recursive SCC (TK-312) is audited differently: a self-supporting cycle ("a
         views because b views because a") IS a reconcile-fixpoint, so reconciling its
         keys cannot see it. ``_audit_scc`` snapshots the SCC's derived state, re-solves
-        it from scratch and raises when the two differ (the same repairing-mutator
+        it key by key and raises when the two differ (the same repairing-mutator
         contract: the solved state is what remains).
         """
         # Provenance (moved out of the docstring, TK123 item 14): invariant I9.

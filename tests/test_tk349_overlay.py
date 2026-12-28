@@ -393,21 +393,16 @@ def _declaring(change):
 
 def _one_object_at_a_time(mp):
     """The declarations weakened here are those of ``reconcile``; the blocks of a cascade read
-    for themselves (``test_tk349_blocks.py``). The keys of a stratum are declared together, as
-    many as fit the bound, and then evaluated one at a time."""
+    for themselves (``test_tk349_blocks.py``). The keys of a stratum are declared together and
+    then evaluated one at a time."""
     def one_at_a_time(self, scopes):
-        m, keys, at, size = self._overlay(), list(scopes), 0, len(scopes)
-        while at < len(keys):
-            m.breathe()
-            while not self._declare({k: scopes[k] for k in keys[at:at + size]},
-                                    whole=size == 1):
-                size = max(1, size // 2)
-            for key in keys[at:at + size]:
-                if scopes[key] is None:
-                    self.reconcile(*key)
-                else:
-                    self.reconcile_subjects(*key, scopes[key])
-            at += size
+        self._overlay().breathe()
+        self._declare(scopes)
+        for key, names in scopes.items():
+            if names is None:
+                self.reconcile(*key)
+            else:
+                self.reconcile_subjects(*key, names)
     mp.setattr(processor.DeltaProcessor, '_evaluate_stratum', one_at_a_time)
 
 

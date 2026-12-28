@@ -32,10 +32,10 @@ PAGES, USERS = [f'p{i}' for i in range(5)], [f'u{i}' for i in range(3)]
 class _Stored:
     """One composed store, with its pairs as rows or as sets, applied at once or later."""
 
-    def __init__(self, engine, schema, name, *, sets, sync, chunk):
+    def __init__(self, engine, schema, name, *, sets, sync, chunk, shapes=frozenset()):
         self.chunk, self.sync, self.store_id = chunk, sync, name
         self.session = Session(engine)
-        save_schema(self.session, name, schema, frozenset())
+        save_schema(self.session, name, schema, shapes)
         self.session.commit()
         build_index(self.session, name)
         if sets:

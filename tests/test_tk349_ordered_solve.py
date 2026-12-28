@@ -24,7 +24,7 @@ class RegionSolve(DeltaProcessor):
     """The solve before the ordered one: the whole region below the scheduled keys is cleared
     and derived again."""
 
-    def _solve_scc(self, sid, scheduled):
+    def _solve_scc(self, sid, scheduled, **_kwargs):
         adj, queue = {}, deque(sorted(scheduled))
         while queue:
             k = queue.popleft()

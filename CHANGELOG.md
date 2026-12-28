@@ -11,6 +11,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 - A write that changes what very many users can see is much faster where a permission is
   inherited down a tree, and takes far less memory: the graph index works through one depth of the
   tree at a time and reads its own changes back a piece at a time.
+- A recursive relation now takes all its new grants before it drops the old ones, so a write, a
+  removal included, can be refused with `PathCountExceeded` where it was not before; that needs
+  about 2^31 grants on one object.
 
 ## [0.1.4] - 2026-12-28
 

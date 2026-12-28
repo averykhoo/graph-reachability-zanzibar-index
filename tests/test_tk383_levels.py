@@ -19,6 +19,7 @@ from tests.one_at_a_time import per_key_solve_scc
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import blocks, overlay
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
+from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple
@@ -160,6 +161,65 @@ def test_each_broken_rule_of_the_levels_is_seen(tmp_path, rule):
 
 
 # --------------------------------------------------------------------------- #
+# The audit judges what the blocks wrote
+# --------------------------------------------------------------------------- #
+
+_SOLVE, _EVALUATE = DeltaProcessor._solve_scc, DeltaProcessor._evaluate_stratum
+
+
+def _stale_by_the_blocks(monkeypatch):
+    """``a`` is let in at a root two pages deep and put out again, with blocks that forget to
+    take an edge away (they stay broken for the audit)."""
+    real = DeltaProcessor._decide_piece
+
+    def forgets(self, piece):
+        changes = real(self, piece)
+        for change in changes:
+            change.remove = []
+        return changes
+
+    w = World(cw._memory_engine(None), WIDE, paranoia='off')
+    entry = bare('a', 'entry', 'page:root')
+    w.run(('add', worlds.up('c', 'root')), ('add', worlds.up('d', 'c')), ('add', entry))
+    monkeypatch.setattr(DeltaProcessor, '_decide_piece', forgets)
+    w.run(('remove', entry))
+    stale, denied = w.diffs([('...', 'user', 'a', 'view', 'page', p) for p in ('root', 'c', 'd')])
+    assert (len(stale), denied) == (3, [])
+    return w
+
+
+def test_the_audit_sees_what_the_blocks_wrote_wrong(monkeypatch):
+    """Sabotage (2026-12-28): ``_audit_scc`` calling ``_solve_scc`` without ``judge`` -> ``1
+    failed``, ``Failed: DID NOT RAISE <class '...InvariantViolation'>``."""
+    with closing(_stale_by_the_blocks(monkeypatch)) as w:
+        with pytest.raises(InvariantViolation, match='least fixpoint'):
+            w.audit()
+
+
+def test_the_audit_takes_no_depth_level(monkeypatch):
+    """Sabotage (2026-12-28): the ``judge`` walk taken by ``_scc_levels`` -> ``1 failed``,
+    ``AssertionError: the audit went by levels``."""
+    with closing(_tree(cw._memory_engine(None), 'g')) as w:
+        w.run(('add', bare('a', 'entry', 'page:root')))
+
+        def by_levels(self, graph):
+            raise AssertionError('the audit went by levels')
+
+        monkeypatch.setattr(DeltaProcessor, '_scc_levels', by_levels)
+        w.audit()
+
+
+def test_an_audit_through_the_blocks_passes_over_what_they_wrote_wrong(monkeypatch):
+    """SABOTAGE, permanent: the same store, the audit's solve made to go level by level."""
+    def through_the_blocks(self, sid, scheduled, *, judge=False):
+        _SOLVE(self, sid, scheduled)
+
+    with closing(_stale_by_the_blocks(monkeypatch)) as w:
+        monkeypatch.setattr(DeltaProcessor, '_solve_scc', through_the_blocks)
+        w.audit()
+
+
+# --------------------------------------------------------------------------- #
 # How many keys are read
 # --------------------------------------------------------------------------- #
 
@@ -175,7 +235,14 @@ type page
 '''
 
 
-def _keys_read(pages, *, per_key):
+def _every_waiting_key_again(self, scopes):
+    keys, changed = list(scopes), set()
+    for i in range(len(keys)):
+        changed |= _EVALUATE(self, dict.fromkeys(keys[i:]))
+    return changed
+
+
+def _keys_read(pages, *, quadratic):
     """A person is let in at the root of ``pages`` pages under it, at a bound of 10 pairs:
     the number of keys handed to the two readers of operands."""
     asked = []
@@ -195,20 +262,20 @@ def _keys_read(pages, *, per_key):
             mp.setattr(overlay, 'PAIRS_IN_MEMORY', 10)
             mp.setattr(blocks, '_read', read)
             mp.setattr(DeltaProcessor, '_declare', declare)
-            if per_key:
-                mp.setattr(DeltaProcessor, '_solve_scc', per_key_solve_scc)
+            if quadratic:
+                mp.setattr(DeltaProcessor, '_evaluate_stratum', _every_waiting_key_again)
             w.run(('add', bare('a', 'entry', 'page:root')))
         assert w.widx.check('...', 'user', 'a', 'view', 'page', f'c{pages - 1}')
     return sum(asked)
 
 
 def test_the_keys_read_grow_with_the_keys_and_not_with_their_square():
-    """SABOTAGE, permanent, the second assertion: the per-key solve, which declared every
-    waiting key before each part, hands over 184 keys at 20 pages and 3274 at 80, where the
-    levels hand over 21 and 81 (RUN 2026-12-28)."""
+    """SABOTAGE, permanent, the second assertion: a solve that hands the reader every key
+    still waiting before each one (``_every_waiting_key_again``) is over ten times the
+    bound at 80 pages."""
     for pages in (20, 80):
-        assert _keys_read(pages, per_key=False) <= 3 * (pages + 1), pages
-    assert _keys_read(80, per_key=True) > 10 * 81
+        assert _keys_read(pages, quadratic=False) <= 3 * (pages + 1), pages
+    assert _keys_read(80, quadratic=True) > 10 * 81
 
 
 # --------------------------------------------------------------------------- #
