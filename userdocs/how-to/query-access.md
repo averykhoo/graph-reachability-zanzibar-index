@@ -364,6 +364,9 @@ this makes writes to that store wait** until that one read ends; reads are not h
 lookup on a store that is written to all the time costs the writers some throughput. On SQLite the
 read is made in one snapshot.
 
+A writer that holds the store's lock and then wants a row of your own tables that the reading
+transaction has locked deadlocks with it; PostgreSQL cancels one of the two.
+
 The library sets no limit on that wait; set `lock_timeout` or `statement_timeout` on the
 reading connection if you need one.
 

@@ -172,4 +172,10 @@ state at least as fresh as that question (REASONED). `check` and `check_many` as
 form of the merge asked twice (RUN, `tests/test_tk347_interrupted_write.py`: 29 statements on SQLite, 28 after).
 The question is one statement more on every `Store` read than the table of statement counts below says.
 
+### The fallback of a refused read (2026-12-28, independent check of f285bad)
+
+A stale ALLOW: an async store asked with a token skipped the set engine's catch-up when the engine already covered the
+token, although the index, refused for moving writers, had applied a later revoke. `_catch_up_for_fallback` now catches
+up whenever the index was fresh enough but unreadable (RUN, `tests/test_tk387_writers_held_off.py`).
+
 Not covered: the lock on a hot standby was not run (read-only transactions stand in for it, same SQLSTATE).

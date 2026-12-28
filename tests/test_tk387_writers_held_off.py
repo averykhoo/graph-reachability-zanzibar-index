@@ -18,7 +18,9 @@ Sabotage (2026-12-28; ``core.py::one_state`` unless said; "server" on PostgreSQL
 * the refusal of the lock not caught (server): ``permission denied for table zanzibar_store``;
 * autocommit not looked for (server): ``SAVEPOINT can only be used in transaction blocks``;
 * ``Store.check`` / ``check_many`` without the fallback: ``_KeptMoving ... during each of 10
-  attempts``.
+  attempts``;
+* ``past_index`` not looked at in ``_catch_up_for_fallback`` (both): ``assert True is False``
+  (``check(..., at_least=t)`` after a revoke; async, the patched refusal and ``lock_timeout``).
 """
 from __future__ import annotations
 
@@ -186,6 +188,66 @@ def test_a_check_of_a_moved_userset_is_answered_by_the_set_engine(tmp_path, monk
             assert [store.check(*yes), store.check(*no)] == quiet
             assert store.check_many([yes, no]) == quiet
     finally:
+        built.dispose()
+
+
+def _revoked_behind_the_evaluator(engine, reading, *, sync):
+    """A store that holds a token, then another instance revokes and applies: the index is past
+    the token and this store's set engine is not."""
+    other = another_engine(engine)
+    session = Session(reading)
+    store = Store(session, 'src', schema=MOVED, sync=sync)
+    store.add_tuple('folder:f#viewer', 'a', 'page:p')
+    token = store.add_tuple('folder:f', 'parent', 'page:p')
+    store.catch_up()
+    asked = ('folder:f#base', 'a', 'page:p')
+    store.source.catch_up_evaluator()
+    assert store.check(*asked, at_least=token) is True
+    session.commit()
+    with Session(other) as s:
+        writer = Store(s, 'src', sync=sync)
+        writer.remove_tuple('folder:f#viewer', 'a', 'page:p')
+        writer.catch_up()
+        s.commit()
+    other.dispose()
+    session.rollback()
+    assert store.source.evaluator_watermark >= token
+    return session, store, asked, token
+
+
+@pytest.mark.parametrize('sync', [True, False])
+def test_the_fallback_of_a_refused_read_is_as_new_as_the_index(tmp_path, monkeypatch, sync):
+    """``check(at_least=t)`` answered by the set engine because the index could not be read
+    does not allow what the index had already applied as revoked."""
+    built = shared_engine(tmp_path, f'tk387fallback{sync}.db')
+    session, store, asked, token = _revoked_behind_the_evaluator(built, built, sync=sync)
+    try:
+        _contended(monkeypatch)
+        monkeypatch.setattr(wildcard_module, 'one_state', _cannot_hold)
+        assert store.check(*asked, at_least=token) is False
+        assert store.check_many([asked], at_least=token) == [False]
+    finally:
+        session.close()
+        built.dispose()
+
+
+def test_server_the_same_refused_by_a_lock_timeout(tmp_path, monkeypatch):
+    """The refusal by the server itself: a writer holds the store row past ``lock_timeout``."""
+    built = shared_engine(tmp_path, 'tk387timeout.db')
+    reading = server_engine(built.url, connect_args={'options': '-c lock_timeout=200ms'})
+    session, store, asked, token = _revoked_behind_the_evaluator(built, reading, sync=False)
+    try:
+        _contended(monkeypatch)
+        with built.connect() as holder:
+            holder.exec_driver_sql("select 1 from zanzibar_store where id = 'src' for update")
+            with pytest.raises(StaleLookupIds, match='lock_timeout'):
+                store.widx.check('base', 'folder', 'f', 'a', 'page', 'p')
+            assert store.check(*asked, at_least=token) is False
+            assert store.check_many([asked], at_least=token) == [False]
+            holder.rollback()
+    finally:
+        session.close()
+        reading.dispose()
         built.dispose()
 
 
@@ -389,3 +451,4 @@ if rdbms_dsn() is None and not rdbms_required():
     del test_server_a_caller_that_holds_the_store_lock_keeps_it
     del test_server_where_the_row_cannot_be_locked_it_says_why
     del test_server_a_writer_thread_cannot_tear_the_locked_read
+    del test_server_the_same_refused_by_a_lock_timeout

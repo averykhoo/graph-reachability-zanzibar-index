@@ -40,7 +40,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
   `check` or lookup went on answering from the stalled index until the session's next commit,
   rollback or `refresh()` (with `expire_on_commit=False`, until a rollback or `refresh()`). The
   stall and the cursor position are now read from the database on each read. A `sync=False` store
-  pays one statement per read for it where it paid none before; a `sync=True` store pays no more.
+  pays one statement per read for it where it paid none before; a `sync=True` store pays no
+  more. `index_stalled` and `stall_error` now read the database, so they can open a transaction
+  on your session, as `check` always could.
 - A `sync=True` store (the default) could keep allowing what had been revoked when something
   else had written to its tuple log without applying the write to its index: a `sync=False`
   store, a bare `TupleSource`, or another version of this library with index tables of its own.

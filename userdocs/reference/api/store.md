@@ -184,7 +184,7 @@ does not maintain a graph index.
    It runs in one transaction under the graph index's write lock: it deletes the index's
    state, runs the same build as :py:func:`build_index`, and moves the existing cursor
    row to the new position, clearing its stall marker. Other instances see the rebuilt
-   index after their next :py:meth:`~zanzibar.Store.refresh`. The delta outbox is
+   index on their next read, as far as their transaction can see it. The delta outbox is
    kept, and code of yours that follows it gets :py:exc:`~zanzibar.SnapshotRequired`. A rebuild that fails before its commit changes nothing: the old index and its
    stall marker remain. A connection in autocommit mode, where they could not, is refused with
    :py:exc:`~zanzibar.WriteLockUnsafe` before anything is deleted.

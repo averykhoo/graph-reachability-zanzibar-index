@@ -22,6 +22,7 @@ Planted faults (2026-12-28, each alone, then restored; failed of the module, SQL
     no ``None`` check in ``_require_index_freshness``            2 / 2    ``'NoneType' object has no attribute 'stalled_after'``
     no ``None`` check in ``index_stalled``                       2 / 2    the same
     no ``None`` check in ``stall_error``                         2 / 2    the same
+    the token compared with the held position                    1 / 1    ``LookupNotFresh``
 """
 from __future__ import annotations
 
@@ -168,6 +169,23 @@ def test_the_watermark_of_a_bitmap_is_the_stored_position(tmp_path, name):
         args = (('user:u',), dict(object_type='doc', relation='can')) \
             if name == 'lookup_bitmap' else (('can', 'doc:1'), dict(subject_type='user'))
         assert getattr(a, name)(*args[0], **args[1]).watermark == new
+
+
+def test_a_token_another_instance_applied_is_served_from_the_index(tmp_path, monkeypatch):
+    """``a`` holds the row from before the removal; with the removal's token it answers from
+    the index, not refused and not by the fallback."""
+    with world(tmp_path, sync=False, expire=False) as (a, b, old, _x):
+        new = _revoke(b)
+        b.catch_up()
+        assert a.cursor.applied_log_id == old < new         # what the object still says
+
+        def fallback(*_args, **_kwargs):
+            raise AssertionError('answered by the set engine')
+        monkeypatch.setattr(a, '_catch_up_for_fallback', fallback)
+        for name in ('lookup', 'lookup_bitmap'):
+            assert INDEX[name](a, at_least=new) is False, name
+        assert a.check(*ASK, at_least=new) is False
+        assert a.check_many([ASK], at_least=new) == [False]
 
 
 @pytest.mark.parametrize('sync', [True, False])

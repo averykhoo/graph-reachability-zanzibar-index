@@ -1209,25 +1209,29 @@ class Store:
         refuse_undeclared_object(declared, 'check', o_type, relation)
         validate_token(at_least)                                            # TK123 item 11
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        if self._fresh_enough(self._stored_cursor(), at_least):     # asked once, before the index
+        fresh = self._fresh_enough(self._stored_cursor(), at_least)  # asked once, before the index
+        if fresh:
             with contextlib.suppress(_KeptMoving):   # as for a lagging index, below
                 return self.widx.check(subject_predicate, s_type, s_name,
                                        relation, o_type, o_name)
 
         # The index may not answer (it lags the token, is stalled, or a sync store's log
         # has moved past it): fall back to the set engine. Its state is in memory.
-        self._catch_up_for_fallback(at_least)
+        self._catch_up_for_fallback(at_least, past_index=fresh)
         return self.source.check(subject_predicate, s_type, s_name,
                                  relation, o_type, o_name)
 
-    def _catch_up_for_fallback(self, at_least: int | None) -> None:
+    def _catch_up_for_fallback(self, at_least: int | None, *, past_index: bool) -> None:
         """Bring the set engine far enough to answer in the index's place, or raise
         ``StaleRead`` for a token this session cannot see."""
         # Untokened (a STALLED index, TK111/TK112, or a sync store behind its log): as fresh
         # as this snapshot allows. A sync store catches up whatever the token says, or a
         # revoke logged after the token is missed by this road too (TK-390). An async store
         # with a token tails the log only if the engine predates it: O(delta), not O(store).
-        if at_least is None or self.sync or self.source.evaluator_watermark < at_least:
+        # ``past_index``: the index satisfied the token but could not be read (TK-387). It may
+        # have applied a revoke logged after the token that this engine has not seen.
+        if (at_least is None or self.sync or past_index
+                or self.source.evaluator_watermark < at_least):
             self.source.catch_up_evaluator()
         # If the token is STILL not visible, this session's read snapshot predates the
         # write: refuse loudly rather than serve a stale answer.
@@ -1257,10 +1261,11 @@ class Store:
             refuse_undeclared_object(declared, 'check', o_type, relation)
         validate_token(at_least)
         refuse_foreign_token(self.session, self.store_id, at_least)          # TK166
-        if self._fresh_enough(self._stored_cursor(), at_least):
+        fresh = self._fresh_enough(self._stored_cursor(), at_least)
+        if fresh:
             with contextlib.suppress(_KeptMoving):
                 return self.widx.check_many(qs)
-        self._catch_up_for_fallback(at_least)
+        self._catch_up_for_fallback(at_least, past_index=fresh)
         return [self.source.check(*q) for q in qs]
 
     @overload

@@ -285,8 +285,8 @@ def test_rebuild_requires_an_existing_index_and_a_clean_session(session):
 
 
 def test_replica_reader_sees_the_recovery_after_refresh(tmp_path, monkeypatch):
-    """The cursor row is REUSED, so an instance that never ran the rebuild sees it on
-    its next ``refresh()`` and serves the index again. K=3 under a bound of 7 is the
+    """The cursor row is REUSED and read as stored (TK-392), so an instance that never ran
+    the rebuild sees it at once, and after ``refresh()`` serves the index again. K=3 under a bound of 7 is the
     same shape as the K=31 diamond (the last write is the refused one) at file-DB cost."""
     monkeypatch.setattr(core, 'MAX_PATH_COUNT', 7)
     poison = _diamond_writes(3)[-1][1]

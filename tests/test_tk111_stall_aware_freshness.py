@@ -190,8 +190,8 @@ def test_transient_failure_stalls_until_the_next_good_batch(session, monkeypatch
 
 
 def test_replica_reader_sees_a_stall_recorded_by_another_instance(tmp_path):
-    """D1 + D5: the stall is PERSISTED, so a reader instance whose own catch_up never
-    runs stops trusting the index after its next refresh()."""
+    """D1 + D5: the stall is PERSISTED and read as stored (TK-392), so a reader instance
+    whose own catch_up never runs stops trusting the index."""
     engine = create_engine(f'sqlite:///{tmp_path / "st.db"}')
     SQLModel.metadata.create_all(engine)
     with Session(engine) as ws, Session(engine) as rs:
