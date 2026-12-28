@@ -2,6 +2,22 @@
 
 ## Progress, dated (newest first)
 
+**2026-12-28, B3 (C3) DROPPED by its kill line.** RUN, scale 0.1, three runs of the join: `_select_nodes` takes
+0.29 to 0.47 s of 1.5 to 2.4 s, and reading the same rows as plain Core rows takes 0.20 to 0.31 s, so plain
+tuples save at most 0.08 to 0.16 s, **6 to 8%** (under 15%). Skipping SQLAlchemy altogether was not tried.
+
+**2026-12-28, B2 BUILT.** `processor.py::DeltaProcessor._solve_scc` walks depth levels (`_scc_levels`); the keys
+of a level that are on no data cycle go to `_evaluate_stratum` together, whole-object, which now returns the keys
+whose stored answer changed; a data cycle is solved key by key as before. The solve one key at a time lives on as
+`tests/one_at_a_time.py::per_key_solve_scc`, the twin's. RUN (`evidence/tk383-group-joins-build-2026-12-28/`):
+join at 0.1, 2,127 + 541 keys, 1.5 to 2.2 s add / 1.7 to 2.7 s remove at the shipped bound against 1.6 to 2.4 /
+2.6 to 2.9 s before; at bound 5,000, 1.6 to 2.7 / 2.2 to 3.3 s against 9.3 to 12.9 / 12.4 to 12.6 s. State and outbox equal to
+the base by id. Kill lines: under 2.5 s (yes, medians 1.6 / 1.8); bound 5,000 at most 1.5 times the shipped
+bound (medians 1.12 and 1.36; the worst run against its pair was 1.74, the machine was shared). Full size is not measured (B4).
+A rows note: `tests/test_tk349_overlay.py::STATEMENTS` "many pages below one" went from 31 to 30 statements on the
+add, and `test_tk349_set_evaluation.py::_dispatched` now records the rounds' keys only. Next: B4 (not this task).
+
+
 **2026-12-28, B1 BUILT** (branch `wt/joins`). `overlay.py::Overlay.hear` gives the flips in chunks of at most
 `OUTBOX_ROWS_AT_A_TIME` (5,000, and the pair bound), the sent ones through `outbox.py::outbox_chunk` as plain rows
 with `heard < id <= head`; `processor.py::DeltaProcessor._keys_heard` merges the maps, one object per distinct union.

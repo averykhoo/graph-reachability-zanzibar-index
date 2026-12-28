@@ -749,11 +749,12 @@ class DeltaProcessor:
             m.read_direct(ids)
             m.load_nodes(p.s for i in ids for p in m.direct(i))
 
-    def _evaluate_stratum(self, scopes: Mapping[Key, Scope]) -> None:
-        """Bring the keys of ONE stratum of a cascade round up to date, as blocks
-        (``blocks.py``). A named method: the test twin replaces it with one
-        ``reconcile_subjects`` / ``reconcile`` a key."""
-        blocks.evaluate(self, self._overlay(), scopes)
+    def _evaluate_stratum(self, scopes: Mapping[Key, Scope]) -> set[Key]:
+        """Bring keys that do not read one another up to date, as blocks (``blocks.py``): the
+        keys of one stratum of a cascade round, or of one level of a recursive component.
+        Returns the keys whose stored answer changed. A named method: the test twin replaces
+        it with one ``reconcile_subjects`` / ``reconcile`` a key."""
+        return blocks.evaluate(self, self._overlay(), scopes)
 
     def _decide_piece(self, piece: blocks._Piece) -> list[blocks._Change]:
         """Every change of one piece of blocks, decided and not yet written. A named method:
@@ -2010,6 +2011,18 @@ class DeltaProcessor:
         return [(part, len(part) > 1 or part[0] in graph[part[0]])
                 for part in _tarjan_sccs(sorted(graph), graph)]
 
+    def _scc_levels(self, graph: dict[Key, list[Key]]
+                    ) -> list[list[tuple[list[Key], bool]]]:
+        """The parts of ``_scc_parts`` by depth, lowest first: a part is one deeper than the
+        deepest part it reads."""
+        depth: dict[Key, int] = {}
+        levels: dict[int, list[tuple[list[Key], bool]]] = {}
+        for part, cyclic in self._scc_parts(graph):
+            at = 1 + max((depth[i] for k in part for i in graph[k] if i in depth), default=-1)
+            depth.update(dict.fromkeys(part, at))
+            levels.setdefault(at, []).append((part, cyclic))
+        return [levels[at] for at in sorted(levels)]
+
     def _scc_requeue(self, adj: dict, key: Key) -> list[Key]:
         """The keys of a data cycle to derive again after ``key`` changed. A named
         seam so the one-pass sabotage (``tests/test_tk312_scc_solve.py``) patches ONE
@@ -2028,19 +2041,21 @@ class DeltaProcessor:
 
         A key waits when it is scheduled or a key it reads changed. From the waiting keys the
         solve reads UP (what they read, transitively), then takes the strongly connected parts
-        of what it found, inputs first:
+        of what it found, in DEPTH LEVELS (``_scc_levels``): a part reads only parts of lower
+        levels, so those of one level do not read one another. Level by level:
 
         * a part without a waiting key is left alone;
-        * a single key that does not read itself is reconciled once, IN PLACE;
+        * the waiting keys that do not read themselves are evaluated together, as blocks, each
+          for everyone and IN PLACE (``_evaluate_stratum``; TK-383);
         * a DATA CYCLE (``a`` parent ``b``, ``b`` parent ``a``) is cleared whole and derived
-          again from empty, because a pair on a cycle can hold itself up ("a views because b
-          views because a").
+          again from empty, key by key, because a pair on a cycle can hold itself up ("a views
+          because b views because a").
 
         Only below a key that changed do its readers wait, so a moved page whose audience stays
         the same costs its ancestors, not its subtree.
 
-        WHY THAT IS THE LEAST FIXPOINT, by induction over the parts, inputs first. An evaluated
-        part reads only final keys, so its value is the only one possible. A part left alone has
+        WHY THAT IS THE LEAST FIXPOINT, by induction over the parts, level by level. An
+        evaluated part reads only final keys, so its value is the only one possible. A part left alone has
         the stored tuples it had and inputs with the values they had; the old state was the least
         fixpoint, and a least fixpoint cut down to some of its keys is the least fixpoint of
         those keys with the others held still (also when the old cycle was larger and is now
@@ -2077,28 +2092,28 @@ class DeltaProcessor:
                         queue.extend(i for i in found[k] if i not in known)
                 known.update(found)
                 self._reach_dependents(m, sorted(found))
-                for part, cyclic in self._scc_parts(found):
-                    if waiting.isdisjoint(part):
-                        continue
-                    m.breathe()
-                    if not all(self._was_declared(m, k, None) for k in part):
-                        # with every other key known to wait, or by itself when that is too much
-                        if not self._declare(dict.fromkeys(
-                                [*part, *sorted((waiting & found.keys()) - set(part))]),
-                                whole=False):
-                            self._declare(dict.fromkeys(part))
-                    waiting.difference_update(part)
-                    # who reads a key follows from stored tuples alone, so it may be asked before
-                    # or after the key is written
-                    if cyclic:
+                for same_depth in self._scc_levels(found):
+                    together: list[Key] = []
+                    for part, cyclic in same_depth:
+                        if waiting.isdisjoint(part):
+                            continue
+                        waiting.difference_update(part)
+                        if not cyclic:
+                            together += part
+                            continue
+                        m.breathe()
+                        self._declare(dict.fromkeys(part))
+                        # who reads a key follows from stored tuples alone, so it may be asked
+                        # before or after the key is written
                         readers = {k: self._scc_dependents(k, sid) for k in part}
                         self._solve_cycle(sid, part, readers)      # cleared: tell every reader
-                    else:
-                        readers = {k: self._scc_dependents(k, sid) for k in part
-                                   if self.reconcile(*k)}
-                    inside = set(part)
-                    waiting.update(r for told in readers.values() for r in self._scc_told(told)
-                                   if r not in inside)
+                        inside = set(part)
+                        waiting.update(r for told in readers.values()
+                                       for r in self._scc_told(told) if r not in inside)
+                    if not together:
+                        continue
+                    for k in sorted(self._evaluate_stratum(dict.fromkeys(together))):
+                        waiting.update(self._scc_told(self._scc_dependents(k, sid)))
 
     def _solve_cycle(self, sid: int, part: list[Key], readers: dict[Key, list[Key]]) -> None:
         """Clear the keys of one data cycle and derive them again from empty, by a worklist.

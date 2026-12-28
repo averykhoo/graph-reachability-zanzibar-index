@@ -64,12 +64,12 @@ class _Stored:
         return got
 
 
-def _history(schema, seed, steps):
+def _history(schema, seed, steps, start=worlds.start):
     """``(op, tuple)`` pairs: a start, then adds, removals and moved pages."""
     rng = random.Random(seed)
     pool = worlds.candidates(schema, PAGES, USERS)
     have: list = []
-    for t in worlds.start(schema, PAGES, USERS, rng):
+    for t in start(schema, PAGES, USERS, rng):
         have.append(t)
         yield 'add', t, have
     for _ in range(steps):

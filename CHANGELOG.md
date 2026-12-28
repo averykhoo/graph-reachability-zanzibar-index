@@ -8,8 +8,9 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 ## [Unreleased: the next, breaking version]
 
-- A write that changes what very many users can see takes far less memory: the graph index reads
-  the changes it has to work through a piece at a time, no longer all at once.
+- A write that changes what very many users can see is much faster where a permission is
+  inherited down a tree, and takes far less memory: the graph index works through one depth of the
+  tree at a time and reads its own changes back a piece at a time.
 
 ## [0.1.4] - 2026-12-28
 

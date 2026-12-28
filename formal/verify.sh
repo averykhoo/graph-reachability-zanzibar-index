@@ -777,7 +777,7 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=8600
+MIN_TESTS_ALL=8624
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -883,8 +883,10 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # RAISED 2026-12-28 (TK-380, TK-387, TK-388, TK-392) by tests/test_tk380_rebuild_span.py (61, all of which held a connection), tests/test_tk387_writers_held_off.py (20 collected, 16 held a connection), tests/test_tk388_derived_edges_in_sets.py (53, all) and tests/test_tk392_stalled_cursor.py (20, all), and by 2 more tests in tests/test_tk28_streaming_build.py (0 more on the server) and 1 more in tests/test_tk349_edge_batch_guards.py (on the server) (four modules more; PostgreSQL 16).
 # RAISED 2026-12-28 (TK-394) by tests/test_tk394_interrupted_post_commit_level.py: 3 collected, all 3 held a connection (alone, PostgreSQL 16).
 # RAISED 2026-12-28 (TK-394) by seven more cases there, all of which held a connection (that file alone).
-MIN_PG_ALL=3023
-MIN_PG_ON_SERVER=2463
+# RAISED 2026-12-28 (TK-383) by tests/test_tk383_levels.py and tests/test_tk383_outbox_chunks.py: 37 collected, 5 of them held a
+#   PostgreSQL connection (those two files alone, PostgreSQL 16).
+MIN_PG_ALL=3060
+MIN_PG_ON_SERVER=2468
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

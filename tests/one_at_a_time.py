@@ -7,19 +7,79 @@ unchanged. Do not "improve" it: its worth is that it shares only ``_EvalContext`
 subject, one read at a time) and the writers with the code it judges.
 """
 
+from collections import deque
+from types import MethodType
+
 from sqlmodel import col, select
 
 from zanzibar.graphindex.core import persisted_id
+from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.processor import DeltaProcessor, SubjectKey, _EvalContext, _shape
+from zanzibar.graphindex.processor import (DeltaProcessor, Key, SubjectKey, _EvalContext,
+                                           _refused_if_cut, _shape)
+
+
+@_refused_if_cut
+def per_key_solve_scc(self, sid: int, scheduled) -> None:
+    """The solve of a recursive component one key at a time, parts inputs first: the shipped
+    one before it took depth levels as blocks (TK-383). Kept unchanged, as the judge."""
+    known: dict[Key, list[Key]] = {}
+    waiting: set[Key] = set(scheduled)
+    for k in sorted(waiting):
+        plan = self.compiled.plans.get((k[0], k[1]))
+        if plan is None or plan.scc != sid:
+            raise InvariantViolation(f'_solve_scc({sid}): key {k} is not a member of SCC '
+                                     f'{sorted(self.compiled.sccs[sid])}')
+    read: set[Key] = set()
+    with self.idx._write_call() as m, self._stored_cache_scope():
+        while waiting:
+            again = sorted(waiting & known.keys())
+            if again:
+                raise InvariantViolation(
+                    f'_solve_scc({sid}): {again} read a key that was solved after them: '
+                    f'the readers of a key and the inputs of a key disagree')
+            found: dict[Key, list[Key]] = {}
+            queue = deque(sorted(waiting))
+            while queue:
+                k = queue.popleft()
+                if k not in found:
+                    if k not in read:                 # one level of parents at a time
+                        level = [i for i in (k, *queue) if i not in read]
+                        self._read_structure(self._overlay(), level)
+                        read.update(level)
+                    found[k] = self._scc_inputs(k, sid)
+                    queue.extend(i for i in found[k] if i not in known)
+            known.update(found)
+            self._reach_dependents(m, sorted(found))
+            for part, cyclic in self._scc_parts(found):
+                if waiting.isdisjoint(part):
+                    continue
+                m.breathe()
+                if not all(self._was_declared(m, k, None) for k in part):
+                    # with every other key known to wait, or by itself when that is too much
+                    if not self._declare(dict.fromkeys(
+                            [*part, *sorted((waiting & found.keys()) - set(part))]),
+                            whole=False):
+                        self._declare(dict.fromkeys(part))
+                waiting.difference_update(part)
+                # who reads a key follows from stored tuples alone, so it may be asked before
+                # or after the key is written
+                if cyclic:
+                    readers = {k: self._scc_dependents(k, sid) for k in part}
+                    self._solve_cycle(sid, part, readers)      # cleared: tell every reader
+                else:
+                    readers = {k: self._scc_dependents(k, sid) for k in part
+                               if self.reconcile(*k)}
+                inside = set(part)
+                waiting.update(r for told in readers.values() for r in self._scc_told(told)
+                               if r not in inside)
 
 
 def object_by_object(proc):
     """Make the cascades of ``proc`` bring keys up to date one at a time, through
     ``reconcile`` / ``reconcile_subjects`` as they are on ``proc`` at the time of the call,
-    instead of as blocks (``graphindex/blocks.py``). For tests that watch or weaken the
-    evaluation of one object, which the recursive component, the settle pass, the backfill
-    and the audit still use."""
+    instead of as blocks (``graphindex/blocks.py``), those of a recursive component too. For
+    tests that watch or weaken the evaluation of one object."""
     def one_at_a_time(scopes):
         for (object_type, rel, obj_name), subjects in scopes.items():
             if subjects is None:
@@ -27,10 +87,13 @@ def object_by_object(proc):
             else:
                 proc.reconcile_subjects(object_type, rel, obj_name, subjects)
     proc._evaluate_stratum = one_at_a_time
+    proc._solve_scc = MethodType(per_key_solve_scc, proc)
     return proc
 
 
 class OneAtATime(DeltaProcessor):
+    _solve_scc = per_key_solve_scc
+
     def _evaluate_stratum(self, scopes):
         """No blocks either: one key at a time."""
         for (object_type, rel, obj_name), subjects in scopes.items():

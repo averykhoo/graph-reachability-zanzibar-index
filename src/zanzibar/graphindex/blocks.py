@@ -8,14 +8,14 @@ compiled plan. Keys that must be decided for everyone are taken object by object
 rows.
 
 The answers and the rows are those of ``DeltaProcessor.reconcile_subjects`` and ``reconcile``,
-which stay the judge: the settle pass, the ``fixpoint`` paranoia tier, the recursive
-components, ``backfill`` and ``audit_fixpoint`` use them. Two things can differ: the order of the
+which stay the judge: the settle pass, the ``fixpoint`` paranoia tier, the data cycles of a
+recursive component and ``audit_fixpoint`` use them. Two things can differ: the order of the
 outbox rows within a stratum, and at the bound on path counts, which writes are refused.
 
 For each piece of a stratum that fits the overlay's bound: state what will be read, read it all
 together, close the overlay (``Overlay.closed``: a read of something new raises
 ``UndeclaredRead``), evaluate, then write: every record, then every edge, then the nodes nobody
-needs. Keys of one stratum do not read each other's answers, so any cut is right.
+needs. The keys given do not read each other's answers, so any cut is right.
 """
 # Provenance: docs/tk349-blocks-in-src-2026-12-26.md; section 13 of
 # docs/tk349-fastest-glue-plan-2026-12-25.md.
@@ -45,9 +45,11 @@ SIDE: str | None = None
 _EMPTY: frozenset = frozenset()
 
 
-def evaluate(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope]) -> None:
+def evaluate(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope]) -> set[Key]:
     """Bring the keys of ``scopes`` up to date, each for its scope (None: everyone). The keys
-    are of ONE stratum."""
+    do not read one another. Returns those whose stored answer changed: the ones whose readers
+    in a recursive component must be evaluated again."""
+    changed: set[Key] = set()
     keys = sorted(scopes)
     top = max(1, min(KEYS_IN_A_PIECE, m.bound))     # halved for good when a piece does not fit
     at = 0
@@ -61,8 +63,9 @@ def evaluate(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope]) -> N
             size = top = max(1, size // 2)
         with m.closed():
             changes = proc._decide_piece(piece)
-        _write(proc, m, changes)
+        changed |= _write(proc, m, changes)
         at += size
+    return changed
 
 
 # --------------------------------------------------------------------------- #
@@ -581,7 +584,7 @@ class _Piece:
 # What is written
 # --------------------------------------------------------------------------- #
 
-def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
+def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> set[Key]:
     """Every record, then every new edge, then every edge that goes, then the nodes nobody needs
     any more. The canonical form of ``DeltaProcessor._record_answers``, step by step.
 
@@ -593,6 +596,7 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
     idx, widx = proc.idx, proc.widx
     dropped: list[tuple[_Change, set[int]]] = []
     public: list[Key] = []
+    moved: set[Key] = set()
     for c in changes:
         t, rel, name = c.key
         for s, node, excluded in c.recording:
@@ -617,6 +621,8 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
         # direct edge on a derived relation): collecting and demoting it would find nothing.
         if not c.add and (changed or c.remove or c.add_gone):
             public.append(c.key)
+        if changed or c.add or c.remove or c.add_gone:
+            moved.add(c.key)
 
     for add in (True, False):
         for c in changes:
@@ -634,3 +640,4 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> None:
             proc._gc_subject_node(i)
     for key in public:
         proc._gc_public_node(*key)
+    return moved

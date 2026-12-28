@@ -46,14 +46,16 @@ from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
 
 
 def _dispatched(proc):
-    """``(key, scope)`` of everything the cascades of ``proc`` hand to evaluation from now on,
-    and the call that stops recording."""
+    """``(key, scope)`` of everything the cascade rounds of ``proc`` hand to evaluation from now
+    on, and the call that stops recording. Not the keys of a recursive component: its solve
+    hands them over itself, the twin's one key at a time (TK-383)."""
     out = []
     real = proc._evaluate_stratum
 
     def recording(scopes):
         out.extend((key, scope if scope is None else frozenset(scope))
-                   for key, scope in scopes.items())
+                   for key, scope in scopes.items()
+                   if proc.compiled.plans[key[:2]].scc is None)
         return real(scopes)
     was = proc.__dict__.get('_evaluate_stratum')
     proc._evaluate_stratum = recording

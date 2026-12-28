@@ -1,3 +1,37 @@
 == B1: space.py 0.03 old  (g0, 278 members, gets a view on SP0, 3824 pages; 179883 pairs)
 before (3ed2e96)  cpu 14.1 s   open rss 212 MB   extra peak 325 MB   1893 B/pair   state 2696e1b5a14a
 after  (B1)       cpu 13.4 s   open rss 212 MB   extra peak 106 MB    616 B/pair   state 2696e1b5a14a
+
+== B2: join.py <scale> <bound>, one person into g56 and out again; CPU s, add / remove; all eight pairs of runs
+== below left the same stored sets and the same outbox multiset (ids) on both sides
+base 0.03 50000 add_tuple cpu 0.72 {'blocks': 524, 'declare': 338} peak rss MB 389 raw 32efa20b59 outbox ('69d6f90bc2', 514)
+base 0.03 50000 remove_tuple cpu 0.63 {'blocks': 524, 'declare': 338} peak rss MB 389 raw b08a714070 outbox ('d06c220839', 1028)
+joins 0.03 50000 add_tuple cpu 0.74 {'blocks': 693} peak rss MB 390 raw 32efa20b59 outbox ('69d6f90bc2', 514)
+joins 0.03 50000 remove_tuple cpu 0.79 {'blocks': 693} peak rss MB 390 raw b08a714070 outbox ('d06c220839', 1028)
+base 0.1 50000 add_tuple cpu 1.55 {'blocks': 2127, 'declare': 1416} peak rss MB 1153 raw dd7fc785e4 outbox ('b6e7e3b805', 1682)
+base 0.1 50000 remove_tuple cpu 2.94 {'blocks': 2127, 'declare': 1416} peak rss MB 1153 raw 00a22448a8 outbox ('3be80dba64', 3364)
+joins 0.1 50000 add_tuple cpu 1.6 {'blocks': 2668} peak rss MB 1153 raw dd7fc785e4 outbox ('b6e7e3b805', 1682)
+joins 0.1 50000 remove_tuple cpu 1.71 {'blocks': 2668} peak rss MB 1153 raw 00a22448a8 outbox ('3be80dba64', 3364)
+base 0.03 5000 add_tuple cpu 1.03 {'blocks': 524, 'declare': 3243} peak rss MB 389 raw 32efa20b59 outbox ('69d6f90bc2', 514)
+base 0.03 5000 remove_tuple cpu 1.53 {'blocks': 524, 'declare': 3243} peak rss MB 389 raw b08a714070 outbox ('d06c220839', 1028)
+joins 0.03 5000 add_tuple cpu 0.58 {'blocks': 693} peak rss MB 391 raw 32efa20b59 outbox ('69d6f90bc2', 514)
+joins 0.03 5000 remove_tuple cpu 0.93 {'blocks': 693} peak rss MB 391 raw b08a714070 outbox ('d06c220839', 1028)
+base 0.1 5000 add_tuple cpu 9.26 {'blocks': 3420, 'declare': 56922} peak rss MB 1153 raw dd7fc785e4 outbox ('b6e7e3b805', 1682)
+base 0.1 5000 remove_tuple cpu 12.37 {'blocks': 3420, 'declare': 56793} peak rss MB 1153 raw 00a22448a8 outbox ('3be80dba64', 3364)
+joins 0.1 5000 add_tuple cpu 2.56 {'blocks': 4033} peak rss MB 1153 raw dd7fc785e4 outbox ('b6e7e3b805', 1682)
+joins 0.1 5000 remove_tuple cpu 2.98 {'blocks': 4033} peak rss MB 1153 raw 00a22448a8 outbox ('3be80dba64', 3364)
+
+== the same, after side only, scale 0.1, four more rounds (bound: add / remove), machine shared, load 3
+50000  2.18/2.66  1.60/1.82  1.74/2.36  1.53/1.66
+5000   2.65/2.47  1.79/2.15  1.69/3.27  1.63/2.37
+
+== join.py 0.03 50000 by NAMES (every pair read out): before and after equal in nodes, pairs (3715572 after the add,
+== 3715058 after the remove), residues (55405) and outbox (514 and 1028 rows)
+
+== B3 estimate, scale 0.1, after B2: time in overlay.py::Overlay._select_nodes and of the same statements as plain rows
+add     cpu 1.64  select_nodes 0.33  plain rows 0.22
+remove  cpu 2.32  select_nodes 0.37  plain rows 0.26
+add     cpu 2.37  select_nodes 0.47  plain rows 0.31
+remove  cpu 2.14  select_nodes 0.39  plain rows 0.27
+add     cpu 1.51  select_nodes 0.30  plain rows 0.21
+remove  cpu 1.70  select_nodes 0.29  plain rows 0.20
