@@ -46,11 +46,14 @@ from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import event, text
-from sqlmodel import Session
+from sqlalchemy.pool import SingletonThreadPool, StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
 
-from tests.dbengine import _sqlite_file_engine, another_engine, shared_engine
+from tests.dbengine import (_sqlite_file_engine, another_engine, rdbms_dsn, rdbms_required,
+                            shared_engine)
 from zanzibar.store import IndexStalled, LookupNotFresh, Store, TupleSource
 from zanzibar.store.apply import advance_index, ensure_cursor
+from zanzibar.store.models import SchemaRecord
 from zanzibar.store.schema_io import open_graph_index, save_schema
 
 SCHEMA = '''
@@ -432,6 +435,135 @@ def test_committed_writes_of_others_never_cost_a_rebuild(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# A bare check that found no transaction open leaves none open
+# --------------------------------------------------------------------------- #
+
+def _state(source, way):
+    """Bring ``source`` to a session with no transaction, a check of it still owing a lookup."""
+    if way == 'commit':
+        source.session.commit()
+    else:                                               # ``rollback``: and it must rebuild
+        source.add(*BLOCK)
+        source.catch_up_evaluator()
+        inner = TupleSource(source.session, S)
+        inner.add(ALICE, 'viewer', 'doc:7')
+        source.catch_up_evaluator()
+        source.session.rollback()
+
+
+CHECKS = {
+    'check': lambda src: src.check(ALICE, 'can', 'doc:1'),
+    'check_many': lambda src: src.check_many([(ALICE, 'can', 'doc:1')])[0],
+    'tokened': lambda src: src.check(ALICE, 'can', 'doc:1', at_least=1),
+}
+
+
+@pytest.mark.parametrize('autoflush', [True, False])
+@pytest.mark.parametrize('way', ['commit', 'rollback'])
+@pytest.mark.parametrize('check', list(CHECKS))
+def test_a_check_leaves_no_transaction_open(tmp_path, check, way, autoflush):
+    with world(tmp_path) as w:
+        session = w.session()
+        session.autoflush = autoflush
+        source = TupleSource(session, S)
+        _state(source, way)
+        assert not session.in_transaction()
+        fired = []
+        for name in ('before_commit', 'after_commit', 'after_rollback', 'after_soft_rollback',
+                     'before_flush'):
+            event.listen(session, name, lambda *_, name=name: fired.append(name))
+        for _ in range(2):                              # the second owes no lookup
+            assert CHECKS[check](source) is True
+            assert not session.in_transaction() and not fired, fired
+        with session.begin():                           # was: "already begun"
+            assert CHECKS[check](source) is True
+
+
+def test_a_write_after_a_check_and_another_writers_commit(tmp_path):
+    """SQLite WAL with real ``BEGIN``: a snapshot left open made this "database is locked"."""
+    with world(tmp_path) as w:
+        source = TupleSource(w.session(), S)
+        source.session.commit()
+        assert source.check(ALICE, 'can', 'doc:1') is True
+        BareSource(w.session()).write('add', (BOB, 'viewer', 'doc:9'))
+        source.add(*BLOCK)
+        source.session.commit()
+        assert source.check(ALICE, 'can', 'doc:1') is False
+
+
+@pytest.mark.parametrize('autoflush', [True, False])
+@pytest.mark.parametrize('way', ['commit', 'rollback'])
+def test_a_check_neither_writes_nor_loses_pending_objects(tmp_path, way, autoflush):
+    """New, changed and deleted objects of the caller's stay uncommitted, then save."""
+    def rows(session):
+        return {r.store_id: r.schema_text for r in session.exec(select(SchemaRecord))
+                if r.store_id.startswith('mine')}
+
+    with world(tmp_path) as w:
+        session = w.session()
+        session.add(SchemaRecord(store_id='mine-changed', schema_text='old'))
+        session.add(SchemaRecord(store_id='mine-deleted', schema_text='old'))
+        session.commit()
+        session.autoflush = autoflush
+        source = TupleSource(session, S)
+        _state(source, way)
+        changed = session.get(SchemaRecord, 'mine-changed')
+        changed.schema_text = 'new'
+        session.delete(session.get(SchemaRecord, 'mine-deleted'))
+        session.add(SchemaRecord(store_id='mine-new', schema_text='new'))
+        assert source.check(ALICE, 'can', 'doc:1') is True
+        assert session.in_transaction()                 # the caller's own, left alone
+        before = {'mine-changed': 'old', 'mine-deleted': 'old'}
+        assert rows(w.session()) == before
+        session.commit()
+        assert rows(w.session()) == {'mine-changed': 'new', 'mine-new': 'new'}
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback'])
+def test_a_check_leaves_an_outer_transaction_alone(tmp_path, end):
+    """A session bound to a ``Connection``: the caller's transaction on it survives, and what
+    the session committed into it can still be rolled back."""
+    with world(tmp_path) as w, w.engine.connect() as conn:
+        outer = conn.begin()
+        session = Session(bind=conn)
+        source = TupleSource(session, S)
+        TupleSource(session, S).add(*BLOCK)
+        source.catch_up_evaluator()
+        session.commit()                                # into the outer transaction
+        assert not session.in_transaction()
+        assert source.check(ALICE, 'can', 'doc:1') is False
+        assert outer.is_active and not session.in_transaction()
+        getattr(outer, end)()
+        blocked = end == 'commit'
+        assert source.check(ALICE, 'can', 'doc:1') is not blocked
+        assert TupleSource(w.session(), S).check(ALICE, 'can', 'doc:1') is not blocked
+
+
+@pytest.mark.parametrize('pool', [StaticPool, SingletonThreadPool])
+@pytest.mark.parametrize('others', [False, True])
+def test_a_check_on_a_shared_connection(others, pool):
+    """One connection for several sessions (SQLite in memory): the check ends the transaction
+    it began, and never one another session has written in."""
+    engine = create_engine('sqlite://', poolclass=pool,
+                           connect_args={'check_same_thread': False})
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session, Session(engine) as other:
+        Store(session, S, schema=SCHEMA).add_tuple(*CHANGE)
+        source = TupleSource(session, S)
+        session.commit()
+        if others:
+            other.add(SchemaRecord(store_id='mine', schema_text='x'))
+            other.flush()
+        assert source.check(*CHANGE) is True
+        if others:
+            other.commit()
+            assert other.get(SchemaRecord, 'mine') is not None
+        else:
+            assert not session.in_transaction()
+    engine.dispose()
+
+
+# --------------------------------------------------------------------------- #
 # The order: the question first, then the index
 # --------------------------------------------------------------------------- #
 
@@ -535,6 +667,31 @@ def test_the_question_does_not_grow_with_the_stores_own_log(tmp_path):
     engine.dispose()
 
 
+def test_postgresql_seeks_the_log_by_store_and_id(tmp_path):
+    """The plain comparison is planned on the primary key, ``store_id`` a filter: it walks other
+    stores' rows."""
+    with world(tmp_path) as w:
+        conn = w.reader.session.connection()
+        conn.exec_driver_sql(
+            "INSERT INTO zanzibar_tuple_log (store_id, op, subject_predicate, subject_type, "
+            "subject_name, relation, object_type, object_name, created_at) "
+            "SELECT 'other', 'ADD', '...', 'user', 'u', 'viewer', 'doc', 'd', 0 "
+            "FROM generate_series(1, 20000)")
+        conn.exec_driver_sql('ANALYZE zanzibar_tuple_log, zanzibar_index_cursor')
+        asked = []
+
+        def listen(c, cursor, statement, parameters, context, executemany):
+            asked.append((statement, parameters))
+        event.listen(conn, 'before_cursor_execute', listen)
+        assert w.reader._at_log_head()
+        event.remove(conn, 'before_cursor_execute', listen)
+        ((statement, parameters),) = asked
+        plan = '\n'.join(r[0] for r in conn.exec_driver_sql(
+            'EXPLAIN ' + statement, parameters))
+        assert 'ix_zanzibar_tuple_log_store_id_id' in plan and 'ROW(' in plan, plan
+        assert 'zanzibar_tuple_log_pkey' not in plan, plan
+
+
 def test_an_async_store_does_not_ask(tmp_path):
     """Its reads are bounded-stale by contract."""
     with world(tmp_path) as w:
@@ -548,3 +705,7 @@ def test_an_async_store_does_not_ask(tmp_path):
             assert lagging.check(*CHANGE) is True
             assert INDEX_ONLY['lookup_reverse'](lagging) is True
         assert not [q for q in seen if _is_question(q)], seen
+
+
+if rdbms_dsn() is None and not rdbms_required():
+    del test_postgresql_seeks_the_log_by_store_and_id

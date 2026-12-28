@@ -64,8 +64,26 @@ tuples, 218 ms at 10,000, 1.8 s at 100,000.
 One hole was left and is closed: a `TupleSource` opened in the middle of the other writer's transaction read the
 row in its first load, which nothing noted. `source.py::TupleSource._watch_newest` notes it after every full load.
 
-A new effect (READ): a bare `TupleSource.check` with no token, the first after its transaction ended with rows
-noted, now runs one query, so it autobegins a transaction on the session.
+**A check that found no transaction open leaves none open (2026-12-28, RUN).** The lookup above first left a
+bare source's session in a transaction: `with session.begin():` then raised `InvalidRequestError`, and on SQLite WAL
+with a `BEGIN` listener a later write after another writer's commit gave `database is locked` (second reader, RUN).
+`source.py::TupleSource._no_transaction_left` begins the transaction itself and CLOSES it. Why close: a commit would
+run the caller's commit listeners, a rollback its rollback listeners. Nothing of the caller's can be lost: adding,
+changing or deleting an object begins a session transaction (RUN, SQLAlchemy 2.1), so "no transaction" means
+nothing is pending, and with a transaction open the check ends nothing. Two exceptions found and handled:
+- A shared connection (`StaticPool`, and `SingletonThreadPool`, the in-memory SQLite default): closing rolled back
+  another session's flushed row. `::_shared_connection_is_busy` leaves the transaction open then. With a `BEGIN`
+  listener as well, the lookup itself raises ("cannot start a transaction within a transaction"), as any second
+  session's statement does there.
+- A session bound to a `Connection` inside the caller's transaction: what the session committed can still be rolled
+  back, and the note was dropped (a ghost row, RUN). It is kept while the `Connection` is in a transaction.
+
+**Known leftovers (second reader, RUN, not fixed).**
+- SQLite gives a rolled-back id out again. If two or more noted rows are rolled back and the newest is then written
+  again with the same id, content AND `created_at`, an earlier differing row stays in memory. Reproduced only with
+  `created_at` frozen by hand.
+- `source.engine.rebuild()` called directly in the middle of another writer's transaction reads its row and nothing
+  notes it; after the rollback a ban added again is lost. `refresh_evaluator()` is the documented call, and notes it.
 
 **The fallback does not newly flush the caller's pending rows (RUN, 181dc74 against this tree).** `check`, tokened
 `check` and `expand`, sync and async, behind and not: each flushed a pending object before the change and does now.
