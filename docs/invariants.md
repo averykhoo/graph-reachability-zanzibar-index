@@ -230,12 +230,13 @@ code changes. Ids are `RISK-n`, never reused.
 - **control:** reduce: tests/test_tk369_pair_reads.py::test_another_stores_ids_answer_nothing covers the read paths
 - **from:** TK-369, session 2026-12-26a
 
-## RISK-33: a SQLite database made before keeps the narrow index and the slow lookup, also after a rebuild
+## RISK-33: (retired 2026-12-26a: the table with that index is gone, TK-372 S10) a SQLite database made before keeps the narrow index and the slow lookup, also after a rebuild
 
 - **affects:** who can see Y on an old SQLite database, speed only
 - **why not eliminated:** create_all changes no existing table; TK-372 brings new tables
 - **control:** reduce: CHANGELOG names it
 - **from:** TK-378, session 2026-12-26a
+- **retired:** session 2026-12-26a (claude-code/cloud): the table with that index is gone, TK-372 S10; kept so its id is never reused
 
 ## RISK-34: Removing a node with very many pairs reads all its direct neighbours at once, about 2.2 KB of memory a pair, in both forms
 
