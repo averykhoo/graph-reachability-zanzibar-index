@@ -2274,6 +2274,10 @@ def arg_parser() -> argparse.ArgumentParser:
                    help='graph index: pairs as rows (the default until TK-372) or compressed sets, which no write changes yet')
     f.add_argument('--group-cap', type=float, default=None, dest='group_cap',
                    help='a question whose subject is a group is cut after so long (default: --call-cap)')
+    f.add_argument('--wide-call-cap', type=float, default=None, dest='wide_call_cap',
+                   help='a wide write is cut after so long (default: --call-cap); a longer one also lengthens the writes stage')
+    f.add_argument('--wide-again-s', type=float, default=600.0, dest='wide_again_s',
+                   help='the memory stage does not make a wide write again when its timed call took longer: the figure is taken from that call')
     f.add_argument('--no-throughput', action='store_true', dest='no_throughput', help='leave the throughput stage out')
     f.add_argument('--memory-alone', action='store_true', dest='memory_alone', help='also take every memory call in a process that loads for it and does not fork')
     return p

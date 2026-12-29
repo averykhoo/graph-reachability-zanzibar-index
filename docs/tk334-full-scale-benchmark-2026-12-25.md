@@ -1,6 +1,8 @@
 # The full-size comparison of the three engines (TK-334)
 
 > **ACTIVE-PLAN**, opened 2026-12-25. Row: `TK-334`. Freeze when it closes. Corrections are appended dated at the top.
+> **Changed 2026-12-29 (`TK-402`):** section 2 gives the wide write a cap of its own (`--wide-call-cap`). The hours under it do not include
+> a full-size wide write.
 > **Changed 2026-12-27 (`TK-363`):** section 2's commands are now the runner; the team site, lookups sampled by answer size and group
 > subjects are in the cells (`docs/tk363-benchmark-runner-2026-12-27.md`). The hours under section 2 are those of before. Confluence
 > no longer builds one tuple at a time (`TK-28`), and its "not run" notes that say so are out of date.
@@ -77,11 +79,21 @@ of each question, is in `docs/tk363-benchmark-runner-2026-12-27.md` (`TK-363`), 
 
 ```bash
 export PYTHONPATH=$PWD:$PWD/src
-python -m benchmarks.full_scale_run --out tk334_full_final.jsonl --dbdir /big/disk
+python -m benchmarks.full_scale_run --out tk334_full_final.jsonl --dbdir /big/disk --wide-call-cap 7200
 # The same command again after a stop or a restart: finished cells are skipped, one that only started is made again.
 python -m benchmarks.full_scale_run --out tk334_full_final.jsonl --dbdir /big/disk --list
 python -m benchmarks.atlassian_scale_bench --mode report-full --out tk334_full_final.jsonl; echo "report rc=$?"      # 1: a wrong answer or a failed check
 ```
+
+Options of a wide write (`TK-402`; give the same ones to every start and to `--list`, or finished cells are made again):
+
+| option | what it does |
+|---|---|
+| `--wide-call-cap S` | the insert of a wide write is cut after S seconds (default: `--call-cap`, 900). Longer than `--call-cap`, the writes stage gets `2 x S` more per wide kind on top of `--stage-cap` |
+| `--wide-again-s S` | default 600. A wide write whose timed call took longer is not made again by the memory stage: its figure is `taken from the timed call`. After `--`. Raised far above 600, a forked call of the memory stage can reach `--stage-cap` |
+
+No other limit cuts a long write: `--op-box` is looked at between repetitions, the runner has none, `--cell-limit` is not read by
+`--mode full`. A removal has no cap but the stage's.
 
 The graph index is run in the pair-set form (`--graph-form sets`), the only one that fits at full size. Until a version
 writes that form (`TK-370`, `TK-371`), its add and remove are recorded as refused. Throughput is left out of these cells.
