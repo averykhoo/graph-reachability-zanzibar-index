@@ -55,6 +55,8 @@ def options(cell: dict, run: argparse.Namespace, extra: list) -> list:
     out = [*COMMON, '--out', str(run.out), '--dbdir', str(run.dbdir), '--seed-cache', str(run.seed_cache)]
     if run.scale:
         out += ['--scale', str(run.scale)]
+    if getattr(run, 'wide_call_cap', None) is not None:
+        out += ['--wide-call-cap', str(run.wide_call_cap)]
     out += [*cell['args'], *extra]
     return out + ['--again'] * run.again + ['--keep-db'] * run.keep_db
 
@@ -269,6 +271,7 @@ def main(argv: list | None = None) -> int:
     p.add_argument('--only', action='append', default=[], help='a cell by its name; may be given again')
     p.add_argument('--scale', type=float, default=None, help='all cells at this size (a rehearsal)')
     p.add_argument('--list', action='store_true', help='say what each cell is, run nothing')
+    p.add_argument('--wide-call-cap', type=float, default=None, help='seconds one wide write of a cell may take (default: its --call-cap)')
     p.add_argument('--again', action='store_true', help='finished cells too')
     p.add_argument('--keep-db', action='store_true', help='a cell leaves its database, also when it is stopped')
     p.add_argument('--busy-cores', type=float, default=fs.OTHERS_MAX)

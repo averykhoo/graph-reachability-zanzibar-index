@@ -853,8 +853,8 @@ def _writes_stage(recs: list, write, stored=lambda raw: False, call_cap=0.2, **m
                               store=types.SimpleNamespace(watermark=lambda: 0))
     meter = types.SimpleNamespace(now=lambda: None, wal=lambda: None, snapshot=lambda: None, share=lambda *a: None,
                                   since=lambda _: dict(server_cpu_s=None, clean=True, load=0, others_cores=0))
-    stage = types.SimpleNamespace(a=types.SimpleNamespace(slow_s=100.0, op_box=100.0, call_cap=call_cap), side=fs.SetSide, meter=meter, stmts=types.SimpleNamespace(n=0),
-                                  at=lambda what: None, first_write=False, unmeasurable=None, missing=lambda *a: [], stored=stored,
+    stage = types.SimpleNamespace(a=types.SimpleNamespace(slow_s=100.0, op_box=100.0, call_cap=call_cap, wide_again_s=600.0), side=fs.SetSide, meter=meter, stmts=types.SimpleNamespace(n=0),
+                                  at=lambda what: None, first_write=False, arm=lambda: None, unmeasurable=None, missing=lambda *a: [], stored=stored,
                                   emit=lambda phase, **kw: recs.append(dict(kw, phase=phase)), expect=lambda ok, what, **_: ok or said.append(what), **more)
     for name in ('unmade', 'memory_write'):
         setattr(stage, name, types.MethodType(getattr(fs.Stage, name), stage))

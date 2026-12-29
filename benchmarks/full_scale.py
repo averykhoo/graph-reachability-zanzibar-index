@@ -500,8 +500,14 @@ class Engine:
         return ExpandResult(keys=named(got.bitmap()), markers=frozenset([(obj, relation)] if got.covers_all else ()), excluded_keys=named(got.excluded_bitmap()))
 
     def reopen(self) -> None:
-        """A new open, after a write was cut inside the library: what it holds in memory may be half written."""
-        self.session.rollback()
+        """A new open, after a write was cut inside the library: what it holds in memory may be half written.
+        Never two stores alive: the old one goes first, its connection closed. The caller has left its ``except``,
+        whose traceback would hold the old one (TK-402)."""
+        self.session.close()                        # rolls back
+        self.session.get_bind().dispose()
+        self.store = None
+        gc.unfreeze()                               # the memory stage froze what was loaded
+        gc.collect()
         self.store = self.open()
 
     def who_can(self, relation: str, o_type: str, name: str, ids=None):
@@ -810,6 +816,29 @@ def stored_in(eng, raw: tuple) -> bool:
                          dict(zip(cols, raw, strict=True), s=STORE)).scalar_one() > 0
 
 
+def write_cap(a, wide: bool):
+    """``--wide-call-cap`` for a wide write; ``--call-cap`` for any other, and when no wide one is given."""
+    got = getattr(a, 'wide_call_cap', None) if wide else None
+    return getattr(a, 'call_cap', None) if got is None else got
+
+
+def writes_cap(a, questions: str) -> float:
+    """The writes stage's limit: ``--stage-cap``, and with a longer ``--wide-call-cap`` that much for the insert and
+    for the delete of every wide kind (TK-402)."""
+    wide = getattr(a, 'wide_call_cap', None)
+    if wide is None or wide <= a.call_cap:
+        return a.stage_cap
+    return a.stage_cap + 2 * wide * sum(p['wide'] for p in json.loads(Path(questions).read_text())['writes'])
+
+
+def timed_calls(out: Path, run: str) -> dict:
+    """``{kind: {half: figures}}`` of the wide kinds with a timed call over ``--wide-again-s``: the memory stage takes
+    their figures from that call and does not make them again (TK-402)."""
+    recs = [r for r in read_records(out) if r['run'] == run and r['phase'] in ('so_far', 'op') and r.get('call_mem')]
+    long = {r['kind'] for r in recs if r['call_mem']['long']}
+    return {k: {r['op'].split(':')[0]: dict(r['call_mem'], clean=r['clean']) for r in recs if r['kind'] == k} for k in long}
+
+
 def unfinished_writes(out: Path, run: str, plans: list) -> dict:
     """``{kind: why}`` for the kinds that the writes stage cut, or was stopped in: no later stage runs them again."""
     recs = [r for r in read_records(out) if r['run'] == run]
@@ -817,7 +846,7 @@ def unfinished_writes(out: Path, run: str, plans: list) -> dict:
     for r in recs:
         if r['phase'] == 'stopped' and r['stage'] == 'writes':
             for plan in plans:
-                if r['where'].startswith(tuple(f"{plan['kind']} {x}" for x in ('insert', 'delete', 'taking back'))):
+                if r['where'].startswith(tuple(f"{plan['kind']} {x}" for x in ('insert', 'delete', 'taking back', 'reopen'))):
                     why[plan['kind']] = f"was stopped by {r['why']} at \"{r['where']}\""
     return why
 
@@ -1407,7 +1436,7 @@ class Stage:
     def writes(self) -> None:
         eng = self.connect()
         plans = self.questions()['writes']
-        self.unmeasurable = peak_unmeasurable()
+        self.born, self.unmeasurable = time.clock_gettime(time.CLOCK_BOOTTIME), peak_unmeasurable()
         with Session(eng) as s:
             self.at('opening')
             e = self.opened(s, collect=False)       # nothing is collected for it: the first write is a new process's
@@ -1418,15 +1447,19 @@ class Stage:
             for plan in plans:
                 token = self.write(e, plan, token)
             back = self.meter.since(whole)
+            if self.sampler:
+                self.sampler.close()
             gc.collect()
             self.emit('writes_done', background_cpu_s=None if back['server_cpu_s'] is None else {k: back['server_cpu_s'][k] for k in BACKGROUND},
-                      rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=base.proc_mb('VmHWM'), server_mb=backends_mb(self.meter.mine), **back)
+                      rss_settled_mb=base.proc_mb('VmRSS'), rss_peak_mb=max(self.high, base.proc_mb('VmHWM') or 0.0), server_mb=backends_mb(self.meter.mine), **back)
 
     def write(self, e: Engine, plan: dict, token: int) -> int:
         """One kind of write: applied, looked at, taken back, looked at, ``reps`` times. The probes ask the
         engine itself, and have to change with the write."""
         did: dict = {'insert': [], 'delete': []}
         first_done = None
+        call_mem: dict = {}             # half -> the memory of the first repetition of a wide write, from its timed call
+        cap = write_cap(self.a, plan['wide'])
         answers: dict = {}
         flips, refused, stopped, began, start = 0, None, None, time.perf_counter(), self.meter.now()
         ask = lambda probes: [e.check(*q) for q in probes]  # noqa: E731
@@ -1444,7 +1477,19 @@ class Stage:
                         statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max((r[2] for r in runs), default=None),
                         client_cpu_ms=None if cpu is None else round(cpu / 1e6, 4), server_cpu_ms=None if server is None else round(server * 1e3, 4),
                         ended_cpu_ms=None if ended is None else round(ended * 1e3, 4),
-                        wal_bytes=mean(5), flips=flips, answers=answers, load=load['load'], others_cores=load['others_cores'], clean=load['clean'])
+                        wal_bytes=mean(5), flips=flips, answers=answers, load=load['load'], others_cores=load['others_cores'], clean=load['clean'],
+                        **({'call_mem': call_mem[what]} if what in call_mem else {}))
+
+        def tell() -> None:
+            spent = self.meter.since(start)
+            if first_done:
+                self.emit('mem', **first_done, clean=spent['clean'])
+            for what, runs in did.items():
+                self.emit('op', **record(what, runs, refused or stopped, spent))
+
+        def keep(what: str, figures: dict) -> None:
+            call_mem[what] = dict({k: figures.get(k) for k in ('base_mb', 'peak_mb', 'extra_mb', 'why_not', 'ms', 'server')},
+                                  long=figures['ms'] > self.a.wide_again_s * 1e3)
 
         for i, rep in enumerate(plan['reps']):
             if slow and i >= 1:     # with the memory stage's call it is run twice
@@ -1465,29 +1510,37 @@ class Stage:
                     before = None if why else status_mb('self', 'VmRSS')
                     opening = dict(op=f"{what}: {plan['kind']}", kind=plan['kind'], tuples=len(todo), wide=plan['wide'], call='first write after opening',
                                    first=True, timed=True, size=None, server=None, base_mb=before, why_not=why)
-                outer = time.monotonic()
+                held = self.arm() if plan['wide'] and i == 0 and not first else None
+                outer, failed = time.monotonic(), None
                 c0, t0 = time.process_time_ns(), time.perf_counter_ns()
                 try:
-                    # An insert that takes over ``--call-cap`` is cut and rolled back, and the next kind goes on. Without this
-                    # only ``--stage-cap`` ended it, with every kind after it, and when it fell in the taking back the
-                    # tuple stayed in: the memory stage then wrote it again, for nothing, and published that.
-                    with limit(getattr(self.a, 'call_cap', None) if what == 'insert' else None):
+                    # An insert that takes over ``--call-cap`` (a wide one: ``--wide-call-cap``) is cut and rolled back,
+                    # and the next kind goes on. Without this only ``--stage-cap`` ended it, with every kind after it,
+                    # and when it fell in the taking back the tuple stayed in: the memory stage then wrote it again, for
+                    # nothing, and published that.
+                    with limit(cap if what == 'insert' else None):
                         tokens = [e.write(op, raw) for op, raw in todo]
                 except (Exception, Cut) as exc:     # a refusal of the library is a result
+                    failed = (isinstance(exc, Cut), type(exc).__name__, str(exc)[:160])
+                t1, c1 = time.perf_counter_ns(), time.process_time_ns()
+                if failed:                      # outside the ``except``: nothing holds the frames of the call
+                    was_cut, name, said = failed
+                    if held:
+                        self.armed(held, t0, t1, 'cut' if was_cut else 'refused')
                     if first:
-                        first_done = self.written(opening, t0, time.perf_counter_ns(), outer, 'cut' if isinstance(exc, Cut) else f'refused: {type(exc).__name__}')
+                        first_done = self.written(opening, t0, t1, outer, 'cut' if was_cut else f'refused: {name}')
                     e.session.rollback()
-                    was_cut = isinstance(exc, Cut)
-                    if was_cut:
-                        e.reopen()
-                    refused = f'cut at {self.a.call_cap:g} s and rolled back' if was_cut else f'{type(exc).__name__}: {str(exc)[:160]}'
+                    refused = f'cut at {cap:g} s and rolled back' if was_cut else f'{name}: {said}'
                     self.expect(what == 'insert', 'a write could not be taken back', kind=plan['kind'], error=refused)
                     break
-                t1, c1 = time.perf_counter_ns(), time.process_time_ns()
                 if first:                       # it is its own figure, and does not make the action slow
                     first_done = self.written(opening, t0, t1, outer, None)
+                    if plan['wide']:
+                        keep(what, first_done)
                 else:
                     slow |= t1 - t0 > self.a.slow_s * 1e9
+                    if held:
+                        keep(what, self.armed(held, t0, t1, None))
                 sent = self.stmts.n - n0
                 cpu = self.meter.share(a, self.meter.snapshot() if a else None)
                 did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), serving(cpu), None if wal is None else self.meter.wal() - wal,
@@ -1500,6 +1553,10 @@ class Stage:
                     seen = {**answers, str(i): ''.join('01'[x] for s in states for x in s)}
                     self.emit('so_far', **dict(record(what, did[what], 'its removal did not end', self.meter.since(start)), answers=seen))
             if refused:
+                if was_cut:
+                    tell()                      # before the reopen: a stop in it cannot lose the cut (TK-402)
+                    self.at(f"{plan['kind']} reopen after the cut insert {i}")
+                    e.reopen()
                 # What went in before the refusal comes out again; the figures of this kind end here.
                 self.at(f"{plan['kind']} taking back")
                 for op, raw in reversed(ops):
@@ -1511,11 +1568,8 @@ class Stage:
             answers[str(i)] = ''.join('01'[x] for s in states[:2] for x in s)
         if not refused:
             self.expect(flips > 0, 'the write changes no answer', kind=plan['kind'])
-        spent = self.meter.since(start)
-        if first_done:
-            self.emit('mem', **first_done, clean=spent['clean'])
-        for what, runs in did.items():
-            self.emit('op', **record(what, runs, refused or stopped, spent))
+        if not was_cut:
+            tell()
         return token
 
     def stored(self, raw: tuple) -> bool:
@@ -1558,16 +1612,22 @@ class Stage:
             if measured_form(self.side, action) in found.get('slow', []):
                 self.emit('not_checked', what=f'{action}: a copy of the memory stage answers as the reads did', why='it is slow, so no copy was made')
         unfinished = unfinished_writes(Path(self.spec['out']), self.spec['key']['run'], plans)
+        timed = timed_calls(Path(self.spec['out']), self.spec['key']['run'])
         jobs = [(action, i) for action in READ_ACTIONS if action not in LOOKUPS or measured_form(self.side, action) not in found.get('slow', [])
                 for i in range(len(read_calls(action, self.questions(), found)))]
-        jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete') if plans[k]['kind'] not in unfinished]
+        jobs += [(half, k) for k in range(len(plans)) for half in ('insert', 'delete') if plans[k]['kind'] not in unfinished and plans[k]['kind'] not in timed]
         Path(self.spec['jobs']).write_text(json.dumps(jobs)) if 'jobs' in self.spec else None
         only = self.spec.get('only_job')       # this process loads for one call and makes it itself, without a fork
         if only is None and not self.spec.get('from_job'):
             for plan in plans:
-                if why_not := unfinished.get(plan['kind']):
-                    for half in ('insert', 'delete'):
+                for half in ('insert', 'delete'):
+                    if figures := timed.get(plan['kind'], {}).get(half):
+                        self.emit('mem', **self.write_info(plan, half), **{k: v for k, v in figures.items() if k != 'long'},
+                                  from_timed_call=True, timed=True, cut=None, size=None)
+                    elif why_not := unfinished.get(plan['kind']):
                         self.unmade(self.write_info(plan, half), f'not run again: the writes stage {why_not}')
+                    elif plan['kind'] in timed:
+                        self.unmade(self.write_info(plan, half), 'not run again: the other call of this kind took over --wide-again-s, and this one has no figure')
         with Session(eng) as s:
             self.at('memory: opening')
             self.session = s
@@ -1606,12 +1666,18 @@ class Stage:
         if not (todo := changed()):
             return None
         self.at('memory: taking back what the writes stage left')
+        cap = write_cap(self.a, any(plan.get('wide') and any(tuple(raw) == x for rep in plan['reps'] for _, raw in rep['ops'] for _, x in todo) for plan in plans))
+        failed = None
         try:
-            with limit(self.a.call_cap):
+            with limit(cap):
                 for op, raw in todo:
                     if self.stored(raw) == (op == 'add'):       # two repetitions may share a tuple
                         e.write('remove' if op == 'add' else 'add', raw)
-        except (Exception, Cut):
+        except (Exception, Cut) as exc:
+            failed = f'cut at {cap:g} s' if isinstance(exc, Cut) else type(exc).__name__
+        if failed:
+            self.emit('not_checked', what='memory: taking back what the writes stage left', why=failed)
+            self.at('memory: reopening after the taking back failed')
             e.reopen()
         e.session.rollback()
         return ', '.join(' '.join(raw) for _, raw in changed()) or None
@@ -1619,13 +1685,18 @@ class Stage:
     def warm(self, e: Engine, plan: dict) -> None:
         """One write and its taking back, unmeasured: what a process does once, at its first write, is done."""
         ops = [(op, tuple(raw)) for op, raw in plan['reps'][0]['ops']]
+        cap, cut = write_cap(self.a, plan.get('wide')), False
         try:
-            with limit(self.a.call_cap):
+            with limit(cap):
                 for op, raw in ops:
                     e.write(op, raw)
         except Exception:
             e.session.rollback()
         except Cut:
+            cut = True
+        if cut:
+            self.emit('not_checked', what=f"memory: the first write, before the copies: {plan.get('kind')}", why=f'cut at {cap:g} s')
+            self.at('memory: reopening after the first write was cut')
             e.reopen()
         for op, raw in reversed(ops):
             if self.stored(raw) == (op == 'add'):
@@ -1797,6 +1868,7 @@ class Stage:
         back = [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)]
         todo = ops if half == 'insert' else back
         info = self.write_info(plan, half)
+        cap = write_cap(self.a, plan.get('wide'))
 
         def apply(these: list) -> list:
             return [e.write(op, raw) for op, raw in these]
@@ -1807,16 +1879,19 @@ class Stage:
                     e.write(op, raw)
             self.expect(all(self.stored(raw) == (op == 'remove') for op, raw in ops), 'a refused write is not taken back', kind=plan['kind'])
         if half == 'delete' and not all(self.stored(raw) == (op == 'add') for op, raw in ops):
+            said = None
             try:
-                with limit(self.a.call_cap):
+                with limit(cap):
                     apply(ops)
             except (Exception, Cut) as exc:
-                if isinstance(exc, Cut):
+                said = f'was cut at {cap:g} s' if isinstance(exc, Cut) else f'was refused: {type(exc).__name__}'
+            if said:
+                self.unmade(dict(info, call='nothing to delete'), f'the insert {said}')
+                if said.startswith('was cut'):
+                    self.at(f"memory: {info['op']}, reopening after the cut")
                     e.reopen()
                 e.session.rollback()
                 take_back()
-                said = f'was cut at {self.a.call_cap:g} s' if isinstance(exc, Cut) else f'was refused: {type(exc).__name__}'
-                self.unmade(dict(info, call='nothing to delete'), f'the insert {said}')
                 return
         # A write whose tuple is already there (or already gone) changes nothing: its figure would be of nothing.
         if any(self.stored(raw) == (op == 'add') for op, raw in todo):
@@ -1824,9 +1899,10 @@ class Stage:
             return
         before = e.store.watermark()
         e.session.rollback()
-        whole, tokens, rec = self.peak(info, lambda: apply(todo), why, server, self.a.call_cap, refusable=True)
+        whole, tokens, rec = self.peak(info, lambda: apply(todo), why, server, cap, refusable=True)
         if not whole:
-            if rec['cut'].startswith('cut'):
+            if rec['cut'].startswith('cut'):            # its record is written already
+                self.at(f"memory: {info['op']}, reopening after the cut")
                 e.reopen()
             take_back()
             return
@@ -2360,7 +2436,7 @@ class Cell:
         self.spec.update(schema=self.target.schema_name, path=str(self.target.path) if self.target.path else None)
         self.boot = self.target.engine()
         stages = [('build', lambda: self.timed('build', build_cap(a, 'build'))), ('disk before', lambda: self.disk('before')), ('open', self.opens),
-                  ('reads', lambda: self.timed('reads', a.stage_cap)), ('writes', lambda: self.timed('writes', a.stage_cap)),
+                  ('reads', lambda: self.timed('reads', a.stage_cap)), ('writes', lambda: self.timed('writes', writes_cap(a, self.spec['questions']))),
                   ('disk after', lambda: self.disk('after')), ('disk vacuumed', lambda: self.disk('vacuumed')), ('throughput', self.throughputs),
                   ('memory', self.memories)]
         if getattr(a, 'no_throughput', False):
@@ -3043,6 +3119,8 @@ def memory_text(r: dict) -> str:
         said.append(('allowed' if r['size'] else 'refused') if r['op'].startswith('check') else f"size {num(r['size'])}")
     if r.get('timed') and r['ms'] is not None:      # a forked copy's time is not a figure
         said.append(f"{'' if r['clean'] else '~'}{num(r['ms'])} ms")
+    if r.get('from_timed_call'):
+        said.append('taken from the timed call')
     if r['cut'] and not r['why_not']:
         said.append(r['cut'])
     return f"{mb_text(r)} MB ({', '.join(said)}){server_text(r['server'])}"
@@ -3200,7 +3278,8 @@ MEMORY_LEGEND = ('**Peak memory** is in MB as `base + extra`: what the client pr
                  'in its fork (what the engine builds at first use is in `extra`); the same questions for every engine (a heavy, a typical and a small person; two '
                  'kinds of object; two kinds of check of each answer). Writes: forked after one write has warmed the loading process, so they are not first '
                  'writes; the delete\'s fork catches up on the insert as part of its call. **First write after opening**: the first write of the timed '
-                 'writes stage, a newly loaded process, not a fork, with nothing collected before it; its time and memory are of that one call. `server`: '
+                 'writes stage, a newly loaded process, not a fork, with nothing collected before it; its time and memory are of that one call. **A wide write whose '
+                 'timed call took over `--wide-again-s`** is not made again: its figure is `taken from the timed call`, of the process that made the writes before it. `server`: '
                  'private memory (RssAnon) of our PostgreSQL backend and its parallel workers, SAMPLED every 5 ms (every 50 ms during a timed call, '
                  'which sampling more often slowed by 13 to 19%): at each look those alive are added up and '
                  'the largest sum is kept, so a peak between two looks is missed. The fork\'s connection is new, so what the server builds at first use is '
