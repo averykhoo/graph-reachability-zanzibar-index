@@ -17,8 +17,8 @@ The next version, and a breaking one.
   keeps a copy of the index from the delta outbox takes its snapshot with it, not from the
   `Edge` table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
   at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
-  On a session a `Store` uses, commit or roll back right after: on SQLite the reader ends a
-  transaction it began itself once the last pair is read, but not a part-read or an older one.
+  After reading, commit or roll back: the reader never ends your transaction, so never read on a
+  `Store`'s own session and carry on.
 
 ### Changed (breaking)
 

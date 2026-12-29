@@ -201,9 +201,9 @@ step writes one `SNAPSHOT` row instead.
 A *pair* is "u reaches v". Code that keeps a copy of the index, or wants to look into it,
 reads the pairs with `stored_pairs`, not from a table.
 
-On a session that a `Store` uses, commit or roll back right after reading pairs: PostgreSQL
-writers wait until then, and on SQLite that `Store` can otherwise keep answering from the old
-state.
+After reading, commit or roll back: the reader never ends your transaction. Never read on a
+`Store`'s own session and carry on, because that `Store` answers from the old state until then
+(PostgreSQL writers also wait).
 
 To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL: no lock is taken,
 so writers carry on, and `outbox_watermark` read in the same transaction is of the same

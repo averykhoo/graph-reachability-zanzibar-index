@@ -30,8 +30,9 @@ the first red line seen of each:
   ``assert (not True)``;
 * ``Store`` swallowing a write's error: ``AssertionError: {'theirs': None, 'mine': None}``;
 * the guide's copy not applying removals: the two sets differ.
-* the reader's own SQLite transaction never ended: ``assert True is ('whole' == 'part')``;
-* it is ended though the caller wrote in it: ``assert 2 == 1``;
+* a commit after the last pair: ``assert False is True`` (the ``Store``'s own session) and, for
+  the interleaved readers, a refusal of the other one; with the reader ending the SQLite
+  transaction it began, the interleaved readers give a mix of two states and no error;
 * no store filter, on rows and on sets: the other store's pairs are in the answer;
 * no ``ROLLBACK TO SAVEPOINT`` after a refused lock (PostgreSQL): ``LockNotAvailable``
   reaches the caller;
@@ -434,9 +435,9 @@ def test_the_hold_is_taken_again_after_a_savepoint_is_rolled_back(engine, monkey
 
 @pytest.mark.parametrize('read', ['whole', 'part'])
 def test_a_stores_own_session_after_a_read(engine, read):
-    """Pairs read on the session a ``Store`` uses. PostgreSQL holds the writers until it
-    commits. SQLite: after a whole read the ``Store`` sees a later revocation at once; after a
-    part read it answers from the old state until it commits."""
+    """The documented rule: pairs read, whole or in part, on the session a ``Store`` uses
+    leave its transaction open until the caller ends it. PostgreSQL holds the writers until
+    then; on SQLite the ``Store`` answers from the old state until then."""
     with Session(engine) as s:
         store = Store(s, 'st', schema=_GROUPS)
         store.add_tuple('user:a', 'member', 'group:g')
@@ -459,7 +460,7 @@ def test_a_stores_own_session_after_a_read(engine, read):
             thread.join(60 if sqlite else 1)
             assert thread.is_alive() == (not sqlite)
             if sqlite:
-                assert mine.check(*ask) is (read == 'part')
+                assert mine.check(*ask) is True      # revoked, and still the old state
             sa.commit()
             thread.join(60)
             assert not thread.is_alive()
@@ -577,3 +578,55 @@ def test_the_form_is_read_after_the_hold(engine, monkeypatch):
     monkeypatch.setattr(core, 'hold_one_state', a_build_first)
     with Session(engine) as s:
         assert len(list(stored_pairs(s, 'late'))) == 1
+
+
+@pytest.mark.parametrize('sessions', ['one', 'two on one connection'])
+@pytest.mark.parametrize('form', FORMS)
+def test_interleaved_readers_each_see_one_whole_state(engine, monkeypatch, form, sessions):
+    """Two reads half done in one transaction: the short one finishing ends nothing, so the
+    long one still gives the state it began in, although another writes to its store."""
+    _pages(monkeypatch, 2, 2, 1)
+    short = next(f for f in FORMS if f != form)
+    with Session(engine) as s:
+        for store, n in ((short, 2), (form, 8)):
+            idx = ReachabilityIndex(s, store_id=store)
+            for i in range(n):
+                idx.add_edge('...', 'user', f'u{i}', 'member', 'group', f'g{i}')
+        s.commit()
+        before = {store: _ids(s, store) for store in (short, form)}
+    sqlite = engine.dialect.name == 'sqlite'
+    reader = create_engine(engine.url) if sqlite else engine    # as in the test above
+    other = another_engine(engine)
+
+    def change():
+        with Session(other) as w:
+            idx = ReachabilityIndex(w, store_id=form)
+            idx.remove_edge('...', 'user', 'u7', 'member', 'group', 'g7')
+            idx.add_edge('...', 'user', 'late', 'member', 'group', 'g0')
+            w.commit()
+
+    try:
+        with Session(reader) as s:
+            first = stored_pairs(s, short)
+            got_short = [next(first)]
+            second = Session(s.connection()) if sessions != 'one' else s
+            long = stored_pairs(second, form)
+            got_long = [next(long)]
+            got_short += list(first)                    # the short one is done
+            thread = threading.Thread(target=change, daemon=True)
+            thread.start()
+            thread.join(60 if sqlite else 1)
+            assert thread.is_alive() == (not sqlite)
+            got_long += list(long)
+            assert {(p.subject_id, p.object_id) for p in got_short} == before[short]
+            assert {(p.subject_id, p.object_id) for p in got_long} == before[form]
+            assert (len(got_short), len(got_long)) == (2, 8)
+            s.commit()
+        thread.join(60)
+        assert not thread.is_alive()
+        with Session(engine) as s:
+            assert _ids(s, form) != before[form]        # the instrument: it did change
+    finally:
+        other.dispose()
+        if sqlite:
+            reader.dispose()

@@ -100,8 +100,11 @@ COMMITTED the store's index writers wait until the transaction ends. That suits 
 store, or a transaction that must see its own writes, but do not write later in it.)
 
 SQLite needs no setting. Without WAL mode, though, writers cannot commit while the copy is
-read: they wait, and may get "database is locked". Do not take the copy on a session that a
-`Store` uses, or commit or roll back that session right after.
+read: they wait, and may get "database is locked".
+
+After reading pairs, commit or roll back: the reader never ends your transaction. Never read
+on a `Store`'s own session and carry on, because that `Store` answers from the old state until
+then, and can allow what has been revoked.
 
 Apply changes so that applying one twice is harmless, and each time you read on, take the new
 `outbox_watermark` before you read the rows, not after: a write that commits between the two
