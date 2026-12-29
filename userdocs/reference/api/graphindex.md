@@ -201,6 +201,13 @@ step writes one `SNAPSHOT` row instead.
 A *pair* is "u reaches v". Code that keeps a copy of the index, or wants to look into it,
 reads the pairs with `stored_pairs`, not from a table.
 
+To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL: no lock is taken,
+so writers carry on, and `outbox_watermark` read in the same transaction is of the same
+snapshot. At READ COMMITTED the store's index writers wait until the transaction ends, so
+keep that for a small store or for reading your own writes, and do not write afterwards in the
+same transaction. [Prune the change outbox](../../how-to/prune-outbox.md) has an example that
+copies the pairs and then follows the changes.
+
 ```{eval-rst}
 .. autofunction:: zanzibar.graphindex.stored_pairs
 ```

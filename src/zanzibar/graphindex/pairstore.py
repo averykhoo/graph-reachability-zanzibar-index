@@ -55,14 +55,21 @@ def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
     A plain read, not an audit: rows come as stored (``check_invariants`` checks them). No
     order is promised. A page at a time is held in memory, not the whole store.
 
-    All of it is ONE state of the database, read in the caller's session and transaction, so
-    the session's own uncommitted writes are seen. The transaction must stay open to the last
-    pair: a commit or rollback before that raises ``WriteLockUnsafe``. On PostgreSQL, from
-    the first pair until the transaction ends, index writers of the store wait; a transaction
-    at REPEATABLE READ holds nobody up, and is the way to read on a hot standby. On SQLite a
-    read transaction is begun, and without WAL a writer's commit waits for its end. So end the
-    transaction when done, and before you write to the store through a ``Store``. A connection
-    in autocommit mode raises ``WriteLockUnsafe``."""
+    All of it is ONE state of the database, read in the caller's session and transaction. The
+    transaction, or the savepoint the read began in, must stay open to the last pair: a commit
+    or rollback before that raises ``WriteLockUnsafe``.
+
+    **To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL**, and end it
+    when the copy is done. No lock is taken then, so writers carry on, also on a hot standby,
+    and ``outbox_watermark`` read in the same transaction is of the same snapshot. On SQLite a
+    read transaction is begun; only in WAL mode can a writer commit while it is open. Do not
+    give such a session to a ``Store``, which takes READ COMMITTED only.
+
+    At READ COMMITTED on PostgreSQL the store's index writers wait, from the first pair until
+    the transaction ends. That is for a small store, or to see what this transaction has
+    written. Do not read first and write later in the same transaction: with another writer
+    at work, one of the two then gets an error (a deadlock on PostgreSQL, a locked database on
+    SQLite). A connection in autocommit mode raises ``WriteLockUnsafe``."""
     # TK-372 step S3: the reader that stays when the rows form goes (step S10).
     from . import pairform                      # here: it imports this module on its way
     if not core.hold_one_state(session, store_id):

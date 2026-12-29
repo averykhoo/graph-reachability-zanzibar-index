@@ -4,8 +4,8 @@ edges here (``count_referee.py``), across every page border; and it is one state
 
 Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
 
-SABOTAGE, 2026-12-29, each put into ``pairstore.py`` (the last four into ``core.py`` or the
-page loop), run and reverted; the first red line seen of each:
+SABOTAGE, 2026-12-29, each put into the code (the last one into the guide), run and reverted;
+the first red line seen of each:
 * a chunk dropped (``break`` after the first page of ``reach_in`` rows):
   ``AssertionError: ('sets', 'reader != audited read', [], [StoredPair(subject_id=16,
   object_id=6, direct_edge_count=1, indirect_edge_count=1, derived=None)])``;
@@ -23,18 +23,28 @@ page loop), run and reverted; the first red line seen of each:
 * no ``FOR SHARE`` (PostgreSQL): both ``READ COMMITTED`` cases, ``assert 4 == 3``;
 * no check of the transaction between pages: ``Failed: DID NOT RAISE WriteLockUnsafe``;
 * autocommit not refused on SQLite: ``Failed: DID NOT RAISE WriteLockUnsafe``.
+* the hold remembered per transaction (PostgreSQL): both ``taken_again`` cases,
+  ``assert False == not False``;
+* no savepoint clause in the check between pages: ``Failed: DID NOT RAISE WriteLockUnsafe``;
+* the lock taken at REPEATABLE READ too (PostgreSQL): the copy's writer waits,
+  ``assert (not True)``;
+* ``Store`` swallowing a write's error: ``AssertionError: {'theirs': None, 'mine': None}``;
+* the guide's copy not applying removals: the two sets differ.
 
 Row: TK-372 (step S3).
 """
 from __future__ import annotations
 
 import random
+import re
 import threading
 from collections import Counter
 from itertools import islice
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, create_engine
 
 from tests.count_referee import DirectEdges
@@ -42,8 +52,11 @@ from tests.dbengine import another_engine, shared_engine
 from tests.test_invariants_derived import _populated
 from tests.test_tk370_pair_writes import _small
 from tests.test_tk372_count_referee import FORMS, NODES, _drawn, _nodes, apply
-from zanzibar.graphindex import (ReachabilityIndex, StoredPair, pairstore, stored_pairs)
+from zanzibar import Store
+from zanzibar.graphindex import (ReachabilityIndex, StoredPair, outbox_watermark, pairstore,
+                                 stored_pairs)
 from zanzibar.graphindex.models import IndexStore
+from zanzibar.graphindex.outbox import drain_deltas
 from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema.errors import ZanzibarError
@@ -254,3 +267,156 @@ def test_autocommit_is_refused(engine, form):
                 list(stored_pairs(s, form))
     finally:
         reader.dispose()
+
+
+def _ids(session, form) -> set:
+    return {(p.subject_id, p.object_id) for p in stored_pairs(session, form)}
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_a_copy_beside_a_writer_follows_the_outbox(engine, monkeypatch, form):
+    """The documented copy: a session of its own at REPEATABLE READ. A writer commits while
+    the pairs are half read and does not wait; the copy is the state before it, and the
+    outbox from the copied position gives the state after it."""
+    _pages(monkeypatch, 1, 1, 1)
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        for u, g in (('a', 'g1'), ('b', 'g2'), ('c', 'g3')):
+            idx.add_edge('...', 'user', u, 'member', 'group', g)
+        s.commit()
+        before = _ids(s, form)
+    copying = engine
+    if engine.dialect.name == 'postgresql':
+        copying = engine.execution_options(isolation_level='REPEATABLE READ')
+    with Session(copying) as s:
+        position = outbox_watermark(s, form)
+        reading = stored_pairs(s, form)
+        first = next(reading)
+        thread, failed = _write_beside(engine, form)
+        thread.join(60)
+        assert not thread.is_alive() and failed == []       # it committed beside the copy
+        copy = {(p.subject_id, p.object_id) for p in (first, *islice(reading, 10))}
+    assert copy == before and len(copy) == 3
+    with Session(engine) as s:
+        changes = drain_deltas(s, form, position)
+        for change in changes:
+            pair = (change.subject_id, change.object_id)
+            copy.add(pair) if change.action == 'ADDED' else copy.discard(pair)
+        assert changes and copy == _ids(s, form) and len(copy) == 4
+
+
+def test_the_guide_copy_example_runs_here(engine):
+    """The copy-and-follow example of the user docs, on this run's database (the docs' own
+    runner has SQLite only)."""
+    root = Path(__file__).resolve().parents[1]
+    page = (root / 'userdocs/how-to/prune-outbox.md').read_text(encoding='utf-8')
+    blocks = [b for b in re.findall(r'^```python\n(.*?)^```', page, re.M | re.S)
+              if 'stored_pairs' in b]
+    assert len(blocks) == 1
+    schema = re.search(r'SCHEMA = """(.*?)"""', page, re.S).group(1)
+    with Session(engine) as s:
+        store = Store(s, 'my-app', schema=schema)
+        for user in ('alice', 'bob', 'carol'):
+            store.add_tuple(f'user:{user}', 'member', 'group:eng')
+        names = {'engine': engine, 'store': store, 'Session': Session,
+                 'outbox_watermark': outbox_watermark}
+        exec(compile(blocks[0], 'prune-outbox.md', 'exec'), names)
+    assert names['copy'] == names['now'] and len(names['copy']) >= 3
+
+
+_GROUPS = """
+model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+"""
+
+
+def test_reading_first_then_writing_beside_a_writer_is_an_error_not_a_wrong_answer(engine):
+    """What the docstring says not to do: read pairs, then write through a ``Store`` in the
+    same transaction, while another writes. PostgreSQL ends one of the two (deadlock), SQLite
+    refuses the reader's write; the other write is whole, and the refused one can be retried."""
+    with Session(engine) as s:
+        Store(s, 'st', schema=_GROUPS).add_tuple('user:a', 'member', 'group:g')
+    other = another_engine(engine)
+    outcome: dict = {}
+
+    def add(store, who):
+        try:
+            store.add_tuple(f'user:{who}', 'member', 'group:g')
+            outcome[who] = None
+        except Exception as exc:                    # noqa: BLE001 - judged below
+            outcome[who] = exc
+
+    try:
+        with Session(engine) as sa, Session(other) as sb:
+            mine, theirs = Store(sa, 'st'), Store(sb, 'st')
+            sa.commit()
+            sb.commit()
+            assert len(list(stored_pairs(sa, 'st'))) == 1
+            thread = threading.Thread(target=add, args=(theirs, 'theirs'), daemon=True)
+            thread.start()
+            thread.join(2)
+            add(mine, 'mine')
+            thread.join(60)
+            assert not thread.is_alive()
+        lost = [who for who, exc in outcome.items() if exc is not None]
+        assert len(outcome) == 2 and len(lost) == 1, outcome
+        assert isinstance(outcome[lost[0]], OperationalError), outcome
+        with Session(engine) as s:
+            store = Store(s, 'st')
+            for who in ('mine', 'theirs'):
+                assert store.check(f'user:{who}', 'member', 'group:g') == (who not in lost)
+            assert store.lag() == 0
+            add(store, lost[0])                     # the retry
+            assert outcome[lost[0]] is None
+            assert store.check(f'user:{lost[0]}', 'member', 'group:g')
+            assert len(list(stored_pairs(s, 'st'))) == 3
+    finally:
+        other.dispose()
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback'])
+@pytest.mark.parametrize('form', FORMS)
+def test_a_savepoint_ended_mid_read_is_refused(engine, monkeypatch, form, end):
+    """The read began in a savepoint: rolling that back gives up the lock it took."""
+    _pages(monkeypatch, 1, 1, 1)
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        for u, g in (('a', 'g1'), ('b', 'g2'), ('c', 'g3')):
+            idx.add_edge('...', 'user', u, 'member', 'group', g)
+        s.commit()
+        nested = s.begin_nested()
+        reading = stored_pairs(s, form)
+        next(reading)
+        getattr(nested, end)()
+        with pytest.raises(WriteLockUnsafe, match='the transaction ended'):
+            list(reading)
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_the_hold_is_taken_again_after_a_savepoint_is_rolled_back(engine, monkeypatch, form):
+    """PostgreSQL releases the lock with the savepoint, so the next read of the same
+    transaction must take it anew: a writer waits for it again."""
+    _pages(monkeypatch, 1, 1, 1)
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        for u, g in (('a', 'g1'), ('b', 'g2'), ('c', 'g3')):
+            idx.add_edge('...', 'user', u, 'member', 'group', g)
+        s.commit()
+    sqlite = engine.dialect.name == 'sqlite'        # no row lock there: the writer commits
+    with Session(engine) as s:
+        nested = s.begin_nested()
+        assert len(list(stored_pairs(s, form))) == 3
+        nested.rollback()
+        reading = stored_pairs(s, form)
+        first = next(reading)
+        thread, failed = _write_beside(engine, form)
+        thread.join(60 if sqlite else 1)
+        assert thread.is_alive() == (not sqlite)
+        assert len([first, *islice(reading, 10)]) == 3
+        s.commit()
+    thread.join(60)
+    assert not thread.is_alive() and failed == []

@@ -15,7 +15,8 @@ The next version, and a breaking one.
 - `zanzibar.graphindex.stored_pairs(session, store_id)`: every pair the graph index holds, with
   its counts, as `StoredPair` rows, a page at a time and in one state of the database. Code that
   keeps a copy of the index from the delta outbox takes its snapshot with it, not from the
-  `Edge` table. `SnapshotRequired` names it.
+  `Edge` table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
+  at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
 
 ### Changed (breaking)
 
