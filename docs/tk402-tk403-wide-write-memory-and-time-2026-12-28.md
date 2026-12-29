@@ -110,7 +110,7 @@ Reopen after a cut, Jira 0.05, `cut.py`, peak MB (first open 561 as is, 311 with
 2. **TK-400** (`setengine/engine.py::SetEngine.rebuild`, ~6 lines; `trial.diff`). Halves the open's
    peak and every reopen or `refresh_evaluator` after a failed write (the library's own error path,
    `store/source.py::TupleSource.refresh_evaluator`, loads rows while the old state is held: READ).
-   Risk: low; 906 tests of the touched modules passed with this edit in the earlier task's worktree
+   Risk: low; the tests of the touched modules passed with this edit in the earlier task's worktree
    (RUN, then).
 3. **Re-run the two cells** with `--call-cap` raised for the wide writes (at least 5,400 s Jira (70 min a call),
    2,000 s Confluence 5%), or accept "cut at 900 s" as the published result. An owner-facing choice

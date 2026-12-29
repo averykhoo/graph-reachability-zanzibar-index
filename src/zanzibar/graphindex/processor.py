@@ -46,7 +46,7 @@ from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
-from . import pairform, pairreads
+from . import core, pairform, pairreads
 from .models import Edge, Node
 from .overlay import Overlay, Record, UndeclaredRead, opened, rows_changed
 from .wildcard import WildcardIndex
@@ -2029,6 +2029,18 @@ class DeltaProcessor:
         ``_scc_requeue``: a reader missing here is a stale ALLOW."""
         return readers
 
+    def _scc_wake(self, m: Overlay, sid: int, changed: list[Key], waiting: set[Key]) -> None:
+        """Add to ``waiting`` what reads each key of ``changed`` inside SCC ``sid``. The
+        dependents are read a chunk of keys at a time, not key by key (TK-401); the answers
+        are those of ``_scc_dependents`` alone, which reads what is missing."""
+        size = core.IDS_PER_STATEMENT
+        for at in range(0, len(changed), size):
+            m.breathe()
+            part = changed[at:at + size]
+            self._reach_dependents(m, part)
+            for k in part:
+                waiting.update(self._scc_told(self._scc_dependents(k, sid)))
+
     @_refused_if_cut
     def _solve_scc(self, sid: int, scheduled, *, judge: bool = False) -> None:
         """Bring recursive SCC ``sid`` to its LEAST fixpoint, given that every key whose stored
@@ -2120,8 +2132,7 @@ class DeltaProcessor:
                             m.breathe()
                             if self.reconcile(*k):
                                 changed.add(k)
-                    for k in sorted(changed):
-                        waiting.update(self._scc_told(self._scc_dependents(k, sid)))
+                    self._scc_wake(m, sid, sorted(changed), waiting)
 
     def _solve_cycle(self, sid: int, part: list[Key], readers: dict[Key, list[Key]]) -> None:
         """Clear the keys of one data cycle and derive them again from empty, by a worklist.

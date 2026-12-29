@@ -19,8 +19,9 @@ failed, 3 passed`` of the four index-row tests):
 The last two ask a lookup and not a ``check``, which reads no held row since TK-380
 (re-aimed and run again 2026-12-28, SQLite).
 
-The two ``RelationTuple`` sites, each removed alone on SQLite, each time ``1 failed, 5 passed``,
-in ``test_a_removed_tuple_does_not_come_back_from_a_held_row``:
+The two ``RelationTuple`` sites read columns since TK-400, which are read as stored. Each put
+back to a read of objects without ``populate_existing``, alone on SQLite, each time ``1 failed,
+5 passed``, in ``test_a_removed_tuple_does_not_come_back_from_a_held_row``:
 
 * ``SetEngine.rebuild``: ``assert not True`` in ``[False]``;
 * ``build._materialise``: ``assert not True`` in ``[True]``.

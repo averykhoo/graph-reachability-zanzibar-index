@@ -324,6 +324,9 @@ def _private_memory(session: Session) -> bool:
     return (main_file is None or not main_file[2]) and 'cache=shared' not in str(conn.engine.url)
 
 
+_LOG_COLUMNS: Any = tuple(TupleLog.__table__.c)     # type: ignore[attr-defined]  # ``id`` first
+
+
 def log_gap(session: Session, store_id: str, after_id: int, head_id: int,
             applied_ids) -> int | None:
     """The lowest COMMITTED log id in ``(after_id, head_id]`` for the store that is not
@@ -384,9 +387,11 @@ def log_watermark(session: Session, store_id: str) -> int:
 
 
 def log_rows(session: Session, store_id: str, after_id: int = 0,
-             limit: int | None = None) -> list[TupleLog]:
-    """Log rows with id > after_id, in cursor order (optionally capped for batching)."""
-    stmt = (select(TupleLog)
+             limit: int | None = None) -> list[Any]:
+    """Log rows with id > after_id, in cursor order (optionally capped for batching).
+    Plain rows with the names of ``TupleLog``, not ORM objects: a long tail would leave the
+    session's identity map large for good (TK-400)."""
+    stmt = (select(*(getattr(TupleLog, c.key) for c in _LOG_COLUMNS))
             .where(TupleLog.store_id == store_id)
             .where(col(TupleLog.id) > after_id)
             .order_by(col(TupleLog.id)))
@@ -471,8 +476,6 @@ def _require_clean_session(session: Session, surface: str) -> None:
             f'failure): call it on a clean session, not one with pending changes '
             f'(commit or roll back your own changes first)')
 
-
-_LOG_COLUMNS: Any = tuple(TupleLog.__table__.c)     # type: ignore[attr-defined]  # ``id`` first
 
 #: ``(root, savepoint)`` transaction a lock was taken in.
 LockMemo = tuple[SessionTransaction | None, SessionTransaction | None]

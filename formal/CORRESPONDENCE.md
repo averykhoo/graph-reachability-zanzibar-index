@@ -2274,6 +2274,18 @@ still describes the algorithm the Python actually runs. So, when optimizing:
 
 ### 8.1 Logged changes with no Lean impact (each with its reason)
 
+* **The dependents of a changed block are read together (`TK-401`, 2026-12-28). No Lean change.**
+  `src/zanzibar/graphindex/processor.py::DeltaProcessor._scc_wake` reads ahead, a chunk of keys
+  at a time, what `::DeltaProcessor._scc_dependents` then answers from; the keys that wait are
+  the same. It is in the solve of a recursive component, which has no Lean model (7.3, `TK-312`).
+  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._write_people` checks the names of one of
+  the stored subjects it writes, not of each: the model has no name charset. Net:
+  `tests/test_tk401_batched_dependents.py`.
+* **Stored rows are read as columns, not ORM objects (`TK-400`, 2026-12-28). No Lean change.**
+  `src/zanzibar/setengine/engine.py::SetEngine.rebuild`, `src/zanzibar/store/source.py::log_rows`,
+  `src/zanzibar/store/build.py::_materialise`, `src/zanzibar/graphindex/outbox.py::drain_deltas`,
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._node_facts` and `::ReachabilityIndex._stored_node_ids`
+  select the same rows in the same order; only the Python object that carries them differs.
 * **★ `ZT-P0-1` — the N3 `_keys_referencing` elision WITHDRAWN as unsound
   (`src/zanzibar/graphindex/processor.py`, 2026-07-26). A correctness fix that REDUCES model
   divergence.** The processor used to short-circuit
