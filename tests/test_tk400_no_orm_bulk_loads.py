@@ -31,9 +31,12 @@ from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from tests.dbengine import shared_engine
+from tests.oracle import Oracle, OracleTuple
+from zanzibar.graphindex import core
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import drain_deltas
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import Store, build, build_index, open_set_engine, rebuild_index, save_schema
@@ -217,6 +220,91 @@ def test_the_bitmap_store(tmp_path):
 
     small, large = _both(tmp_path, measure)
     assert small == large
+
+
+def _chunked_world(n: int) -> list[tuple[str, str, str]]:
+    """``n`` docs for ``user:u``, ``n`` users on ``doc:x`` and ``n`` usersets on ``doc:y``."""
+    return ([('user:u', 'viewer', f'doc:{i}') for i in range(n)]
+            + [(f'user:p{i}', 'viewer', 'doc:x') for i in range(n)]
+            + [(f'group:h{i}#member', 'viewer', 'doc:y') for i in range(n)])
+
+
+def _split(subject: str) -> tuple[str, str, str]:
+    """``type:name#predicate`` as ``(predicate, type, name)``."""
+    head, _, predicate = subject.partition('#')
+    kind, name = head.split(':')
+    return predicate or '...', kind, name
+
+
+def _is_the_answer(store: Store, nodes, result, expected, what) -> None:
+    """``result`` lists ``expected``, and every name that has a node by that node's id."""
+    assert not result.markers and not result.implicit_keys & nodes.keys(), what
+    assert store.result_keys(result) == expected, what
+
+
+@pytest.mark.parametrize('form', ['rows', 'sets'])
+def test_answers_longer_than_one_statement(tmp_path, monkeypatch, form):
+    """With 8 ids to a statement, answers of 7, 8, 9 and 17 names are the oracle's, and each
+    name that has a node is answered by its id.
+
+    Sabotage (``graphindex/core.py``, one loop at a time, on SQLite; both forms failed):
+
+    * ``_stored_node_ids`` stepping ``size + 1``: ``AssertionError: (7, 'resolve_node_ids')``,
+      ``Right contains 14 more items``;
+    * ``_node_facts`` taking ``IDS_PER_STATEMENT - 1`` ids of each chunk: ``StaleLookupIds:
+      node_ids [31] of this lookup result cannot be translated`` (``[57]`` in the other form).
+    """
+    for n in (7, 8, 9, 17):
+        tuples = _chunked_world(n)
+        engine = shared_engine(tmp_path, f'tk400_chunks_{n}.db')
+        with Session(engine) as session:
+            store = Store(session, 's', schema=SCHEMA)
+            for t in tuples:
+                store.add_tuple(*t)
+        if form == 'sets':
+            with Session(engine) as session, monkeypatch.context() as patched:
+                patched.setattr(build, 'bulk_build',
+                                functools.partial(build.bulk_build, pair_sets=True))
+                rebuild_index(session, 's')
+
+        oracle = Oracle(SCHEMA, [OracleTuple(*_split(s), relation, *obj.split(':'))
+                                 for s, relation, obj in tuples])
+        docs = [str(i) for i in range(n)] + ['x', 'y']
+        groups = [f'h{i}' for i in range(n)]
+        objects = ([('doc', d, r) for d in docs for r in ('viewer', 'banned', 'can')]
+                   + [('group', g, 'member') for g in groups])
+        subjects = ([('user', u, '...') for u in ['u'] + [f'p{i}' for i in range(n)]]
+                    + [('group', g, 'member') for g in groups]
+                    + [('doc', d, r) for d in docs for r in ('viewer', 'banned', 'can')])
+
+        with Session(engine) as session, monkeypatch.context() as patched:
+            store = Store(session, 's')
+            index = store.widx.idx
+            assert index.sets_form is (form == 'sets')
+            nodes = {(node.type, node.name, node.predicate): node.id
+                     for node in session.exec(select(Node).where(Node.store_id == 's'))}
+            patched.setattr(core, 'IDS_PER_STATEMENT', 8)
+
+            keys = [(p, t, name, '') for t, name, p in subjects]
+            want = {(p, t, name, ''): nodes[t, name, p]
+                    for t, name, p in subjects if (t, name, p) in nodes}
+            assert len(want) > n
+            assert index.resolve_node_ids(keys) == want, (n, 'resolve_node_ids')
+
+            allowed = {(t, name, r) for t, name, r in objects
+                       if oracle.check('...', 'user', 'u', r, t, name)}
+            assert len(allowed) == 2 * n                        # viewer and can of each doc
+            _is_the_answer(store, nodes, store.lookup('user:u'), allowed, (n, 'lookup'))
+            for relation in ('viewer', 'can'):
+                _is_the_answer(store, nodes,
+                               store.lookup('user:u', object_type='doc', relation=relation),
+                               {k for k in allowed if k[2] == relation}, (n, relation))
+            for relation, doc in (('viewer', 'x'), ('can', 'x'), ('viewer', 'y')):
+                expected = {(t, name, p) for t, name, p in subjects
+                            if oracle.check(p, t, name, relation, 'doc', doc)}
+                assert len(expected) >= n
+                _is_the_answer(store, nodes, store.lookup_reverse(relation, f'doc:{doc}'),
+                               expected, (n, relation, doc))
 
 
 @pytest.mark.parametrize('autoflush', [True, False])

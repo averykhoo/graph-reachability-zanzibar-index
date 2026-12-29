@@ -301,7 +301,10 @@ def _statements(n, *, sets):
 
 
 @pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
-def test_statements_do_not_grow_with_the_changed_pages(monkeypatch, sets):
+def test_dependents_are_not_read_page_by_page_after_a_send(monkeypatch, sets):
+    """Ten times the changed pages, in a write under the overlay's bound and the chunk size:
+    about the same statements. It does not show that of a larger write, whose statements do
+    grow with its pages."""
     # A large write sends its changes while the cascade is under way, and then forgets what it
     # had read of who is reached. Do that after every block, on a small one.
     evaluate = DeltaProcessor._evaluate_stratum
