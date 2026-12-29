@@ -90,10 +90,53 @@ still a write, so run it in its own transaction, not inside a store's session.
 ## Follow the outbox yourself
 
 If code of yours keeps a copy of the index by reading the outbox, start it from a snapshot:
-read `outbox_watermark` first, then every {py:class}`zanzibar.graphindex.Edge` row of the
-store, then the outbox from that position on. Applying a change twice must be harmless,
-because a write that commits between the two reads is seen in both. For the same reason,
-each time you read on, take the new `outbox_watermark` before you read the rows, not after.
+the outbox position, {py:func}`zanzibar.graphindex.outbox_watermark`, and then every pair of
+{py:func}`zanzibar.graphindex.stored_pairs`. After that, read the outbox from that position on.
+
+Take the snapshot in a session of its own and close it when the copy is done. On PostgreSQL
+give that session REPEATABLE READ, as below: the position and the pairs are then of one
+snapshot, and no lock is taken, so writers carry on however large the store is. (At READ
+COMMITTED the store's index writers wait until the transaction ends. That suits a small
+store, or a transaction that must see its own writes, but do not write later in it.)
+
+SQLite needs no setting. Without WAL mode, though, writers cannot commit while the copy is
+read: they wait, and may get "database is locked".
+
+After reading pairs, commit or roll back: the reader never ends your transaction. Never read
+on a `Store`'s own session and carry on, because that `Store` answers from the old state until
+then, and can allow what has been revoked.
+
+Apply changes so that applying one twice is harmless, and each time you read on, take the new
+`outbox_watermark` before you read the rows, not after: a write that commits between the two
+reads is then seen again, not missed.
+
+```python
+from zanzibar.graphindex import stored_pairs
+from zanzibar.graphindex.outbox import drain_deltas
+
+copying = engine                                              # SQLite needs no setting
+if engine.dialect.name == "postgresql":
+    copying = engine.execution_options(isolation_level="REPEATABLE READ")
+
+with Session(copying) as session:                             # for the copy only
+    position = outbox_watermark(session, "my-app")            # the position first
+    copy = {(p.subject_id, p.object_id) for p in stored_pairs(session, "my-app")}
+
+store.add_tuple("user:dan", "member", "group:eng")
+store.remove_tuple("user:carol", "member", "group:eng")
+
+with Session(engine) as session:
+    head = outbox_watermark(session, "my-app")                # before the rows, again
+    for change in drain_deltas(session, "my-app", position):
+        pair = (change.subject_id, change.object_id)
+        if change.action == "ADDED":
+            copy.add(pair)
+        else:
+            copy.discard(pair)
+    position = head
+    now = {(p.subject_id, p.object_id) for p in stored_pairs(session, "my-app")}
+    print(copy == now)  # -> True
+```
 
 A build of the whole index in one step does not list its pairs. `drain_deltas` and
 `outbox_rows` in `zanzibar.graphindex.outbox` raise {py:exc}`zanzibar.SnapshotRequired` when

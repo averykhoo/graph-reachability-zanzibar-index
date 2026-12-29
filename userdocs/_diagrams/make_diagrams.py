@@ -216,7 +216,7 @@ def graph_tuples() -> Fig:
 
 def graph_two_paths() -> Fig:
     """The closure rows of the same example. Counts observed 2026-10-23 by reading the
-    ``Edge`` table after the page's four ``add_tuple`` calls, then again after removing
+    index's pairs after the page's four ``add_tuple`` calls, then again after removing
     tuple 3 (``indirect_edge_count``)."""
     f = Fig("graph-index-paths", 920, 330)
     f.text(24, 34, "two paths from alice to doc:1#viewer", bold=True)

@@ -90,14 +90,13 @@ product, computed without the edge. A pair whose count reaches zero is no longer
 and its row is deleted. Nothing has to be searched or recomputed from scratch: a removal is
 local arithmetic over the rows that touch the edge's two ends.
 
-You can see the counts in the index's tables. The table layout is an implementation detail
-and may change; it is shown here only to make the idea concrete. Alice is in `eng`, `eng`
-is inside `staff`, and both groups are granted `doc:1`, so alice has two paths to it:
+Alice is in `eng`, `eng` is inside `staff`, and both groups are granted `doc:1`, so alice
+has two paths to it (to read the stored counts, see
+{py:func}`zanzibar.graphindex.stored_pairs`):
 
 ```python
-from sqlmodel import SQLModel, Session, create_engine, select
+from sqlmodel import SQLModel, Session, create_engine
 from zanzibar import Store
-from zanzibar.graphindex import Edge, Node
 
 SCHEMA = """
 model
@@ -113,32 +112,13 @@ type doc
 
 engine = create_engine("sqlite://")
 SQLModel.metadata.create_all(engine)
-session = Session(engine)
-store = Store(session, "counting", schema=SCHEMA)
+store = Store(Session(engine), "counting", schema=SCHEMA)
 
 store.add_tuple("user:alice", "member", "group:eng")
 store.add_tuple("group:eng#member", "member", "group:staff")
 store.add_tuple("group:eng#member", "viewer", "doc:1")
 store.add_tuple("group:staff#member", "viewer", "doc:1")
-
-
-def path_count(subject, obj):
-    """Number of paths the index has recorded between two nodes."""
-    def node_id(type_, name, predicate):
-        node = session.exec(select(Node).where(
-            Node.store_id == "counting", Node.type == type_, Node.name == name,
-            Node.predicate == predicate, Node.wildcard == "")).one()
-        return node.id
-    row = session.exec(select(Edge).where(
-        Edge.store_id == "counting",
-        Edge.subject_id == node_id(*subject),
-        Edge.object_id == node_id(*obj))).first()
-    return 0 if row is None else row.indirect_edge_count
-
-
-alice = ("user", "alice", "...")
-doc_viewer = ("doc", "1", "viewer")
-print(path_count(alice, doc_viewer))  # -> 2
+print(store.check("user:alice", "viewer", "doc:1"))  # -> True
 ```
 
 The two paths are alice → `eng` → `doc:1`, and alice → `eng` → `staff` → `doc:1`. Here
@@ -160,7 +140,6 @@ to be searched to find that out:
 
 ```python
 store.remove_tuple("group:eng#member", "viewer", "doc:1")
-print(path_count(alice, doc_viewer))  # -> 1
 print(store.check("user:alice", "viewer", "doc:1"))  # -> True
 
 store.remove_tuple("group:staff#member", "viewer", "doc:1")

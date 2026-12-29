@@ -117,13 +117,13 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
-| {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step. Only code that follows the outbox itself sees this. Take a new copy; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
+| {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step. Only code that follows the outbox itself sees this. Take a new copy, in a session of its own that you end afterwards; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
 | {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session did not finish: cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`, or a cascade, `advance_index` or size-refused graph index write that raised part way. Nothing of it is stored. Call `session.rollback()` and make the whole write again. A `Store` rolls its own unfinished writes back by itself. |
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a {py:class}`~zanzibar.store.bitmap.BitmapStore` is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. To add an index to a store of bitmaps, build it before you open the `Store`; see [Add a graph index to a store of bitmaps](../how-to/bitmap-store.md#add-a-graph-index-to-a-store-of-bitmaps). |
 | {py:exc}`~zanzibar.StaleCursor` | {py:meth}`BitmapStore.lookup_page <zanzibar.store.bitmap.BitmapStore.lookup_page>` is asked for the next page of a listing, and the store was rebuilt since the page before. Start the listing again, without a cursor. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`; or, for a {py:class}`~zanzibar.store.bitmap.BitmapStore` on either database, its session cannot get a second database connection to read on. Raised when the store opens. |
-| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
+| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. Also by {py:func}`zanzibar.graphindex.stored_pairs` when it cannot hold one state: autocommit, a refused lock, or a transaction ended before the last pair. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again (after a cascade that raised, only roll back). A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
@@ -540,7 +540,8 @@ print(missing_id)  # -> 'no-such-store'
    The change outbox was read from a position before a build of the index in one step
    (:py:func:`~zanzibar.store.build_index`, :py:func:`~zanzibar.store.rebuild_index`). Such a
    build does not list the pairs it stored or threw away, so a copy that follows the outbox
-   would keep a revoked pair. Throw the copy away and take a new one.
+   would keep a revoked pair. Throw the copy away and take a new one, in a session of its own
+   (REPEATABLE READ on PostgreSQL), and end that session when the copy is done.
 
    .. py:attribute:: store_id
       :type: str
@@ -700,6 +701,11 @@ print(missing_id)  # -> 'no-such-store'
    :py:class:`~zanzibar.store.TupleSource` opens, and by ``Store.adopt``,
    :py:func:`~zanzibar.store.build_index` and :py:func:`~zanzibar.store.rebuild_index`
    before they change anything. The message names the fix.
+
+   :py:func:`~zanzibar.graphindex.stored_pairs` raises it too, when it cannot read every pair
+   in one state of the database: the connection is in autocommit mode, the server refused the
+   store row's lock (a hot standby, a missing privilege, ``lock_timeout``), or the transaction
+   ended before the last pair was taken.
 
 .. py:exception:: zanzibar.CascadeNotRun
 

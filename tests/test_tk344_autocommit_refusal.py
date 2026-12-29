@@ -42,7 +42,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from tests.dbengine import shared_engine
 from zanzibar import Store, WriteLockUnsafe
-from zanzibar.graphindex import Edge, Node
+from zanzibar.graphindex import Node, stored_pairs
 from zanzibar.setengine import RelationTuple, SetEngine
 from zanzibar.store import (IndexCursor, SchemaRecord, TupleSource, build_index,
                             rebuild_index, save_schema)
@@ -105,10 +105,13 @@ def _call(session, call, bulk):
 
 
 def _rows(engine):
-    """Every stored row of the tables the three calls write, primary keys included."""
+    """Every stored row of the tables the three calls write, primary keys included, and every
+    pair the index holds (``stored_pairs``: node ids, counts and mark, no key of its own)."""
     with Session(engine) as s:
-        return {m.__name__: sorted(repr(r.model_dump()) for r in s.exec(select(m)).all())
-                for m in (Node, Edge, IndexCursor, SchemaRecord, RelationTuple)}
+        rows = {m.__name__: sorted(repr(r.model_dump()) for r in s.exec(select(m)).all())
+                for m in (Node, IndexCursor, SchemaRecord, RelationTuple)}
+        rows['pairs'] = sorted(stored_pairs(s, 'x'))
+        return rows
 
 
 def _auto_engine(plain):
@@ -141,7 +144,7 @@ CALLS = ['rebuild', 'build', 'adopt']
 def test_autocommit_is_refused_before_anything_changes(plain, call, bulk, how):
     _prepare(plain, call)
     before = _rows(plain)
-    assert bool(before['Edge']) is (call == 'rebuild')      # the instrument
+    assert bool(before['pairs']) is (call == 'rebuild')      # the instrument
     with how(plain) as s:
         writes = []
 
@@ -155,8 +158,8 @@ def test_autocommit_is_refused_before_anything_changes(plain, call, bulk, how):
         except Exception as exc:                            # noqa: BLE001 - reported below
             refused = exc
     after = _rows(plain)
-    assert (type(refused).__name__, len(after['Edge']), writes[:1]) == \
-        ('WriteLockUnsafe', len(before['Edge']), [])
+    assert (type(refused).__name__, len(after['pairs']), writes[:1]) == \
+        ('WriteLockUnsafe', len(before['pairs']), [])
     assert isinstance(refused, WriteLockUnsafe) and 'rollback() undoes nothing' in str(refused)
     assert after == before
     with Session(plain) as s:                               # and the remedy works

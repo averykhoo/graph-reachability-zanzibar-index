@@ -85,7 +85,7 @@ from sqlmodel import Session, func, select
 
 from tests import oracle as O
 from tests.dbengine import shared_engine
-from zanzibar.graphindex import ReachabilityIndex, IndexStore
+from zanzibar.graphindex import ReachabilityIndex, IndexStore, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
 from zanzibar.graphindex.pairstore import iter_pairs
@@ -401,12 +401,11 @@ def _old_lengths(idx, s, o):
     a set of row keys would equal ``count(*)`` by the unique constraint and could not
     see it (TK158 FIX, 2026-10-22)."""
     a, d = MultiSet(), MultiSet()
-    for e in idx.session.exec(select(Edge).where(Edge.store_id == idx.store_id)
-                              .where(Edge.object_id == s)).all():
-        a[e.subject_id] = e.indirect_edge_count
-    for e in idx.session.exec(select(Edge).where(Edge.store_id == idx.store_id)
-                              .where(Edge.subject_id == o)).all():
-        d[e.object_id] = e.indirect_edge_count
+    for e in stored_pairs(idx.session, idx.store_id):
+        if e.object_id == s:
+            a[e.subject_id] = e.indirect_edge_count
+        if e.subject_id == o:
+            d[e.object_id] = e.indirect_edge_count
     return len(a), len(d)
 
 

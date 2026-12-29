@@ -10,6 +10,16 @@ may break the API. The newest version heading must equal `zanzibar.__version__`
 
 The next version, and a breaking one.
 
+### Added
+
+- `zanzibar.graphindex.stored_pairs(session, store_id)`: every pair the graph index holds, with
+  its counts, as `StoredPair` rows, a page at a time and in one state of the database. Code that
+  keeps a copy of the index from the delta outbox takes its snapshot with it, not from the
+  `Edge` table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
+  at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
+  After reading, commit or roll back: the reader never ends your transaction, so never read on a
+  `Store`'s own session and carry on.
+
 ### Changed (breaking)
 
 - **The graph index is kept in new tables, so it must be built again from the stored tuples.** Each

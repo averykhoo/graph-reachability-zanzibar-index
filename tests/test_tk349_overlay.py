@@ -56,7 +56,7 @@ from tests import cascade_world as cw
 from tests.cascade_world import World, bare
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, stored_pairs
 from zanzibar.graphindex import core, overlay, processor
 from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
@@ -626,10 +626,9 @@ def test_a_reader_between_two_writes_sees_the_first(worlds):
     w.run(*add(*G_D))
     edges(w, JOIN)
     assert w.widx.check('...', 'user', 'a', 'see', 'doc', 'd3')
-    seen = w.session.execute(select(func.count()).select_from(Edge).join(
-        Node, Edge.object_id == Node.id).where(
-            Edge.store_id == w.store_id, Node.predicate == 'see')).scalar_one()
-    assert seen == 4
+    see = set(w.session.execute(select(Node.id).where(
+        Node.store_id == w.store_id, Node.predicate == 'see')).scalars())
+    assert sum(p.object_id in see for p in stored_pairs(w.session, w.store_id)) == 4
     assert len(outbox_rows(w.session, w.store_id, 0)) == len(
         w.session.execute(text('select 1 from zanzibar_delta_outbox_v2 where store_id = :s'),
                           {'s': w.store_id}).all())

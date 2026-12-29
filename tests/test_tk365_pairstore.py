@@ -324,6 +324,7 @@ _MOVED = (
     'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk349_edge_batch_guards',
     'test_tk366_pair_path',
     'test_tk368_pair_facts', 'test_tk369_pair_reads', 'test_tk372_count_referee',
+    'test_tk372_pair_reader',
     'test_tk382_ref_sets', 'test_tk79_outbox_replica',
     'test_wildcard', 'test_zt_p5_readjudication',
 )
@@ -344,13 +345,9 @@ _ALLOWED = {
         (1, _PLANTS),
     ('test_tk158_cheap_refusal', 'test_refusal_loads_no_region_rows'):
         (4, 'counts the rows the ORM loads'),
-    ('test_tk158_cheap_refusal', '_old_lengths'):
-        (4, 'the arithmetic over loaded rows that the row counts replaced: ' + _ROWS),
     ('test_tk158_cheap_refusal', 'test_region_counts_are_scoped_to_the_store'): (3, _PLANTS),
     ('test_tk158_cheap_refusal', 'test_count_load_mismatch_guard_fires_on_a_zero_count_row'):
         (1, _PLANTS),
-    ('test_tk28_streaming_build', 'test_two_builders_beside_a_writer'):
-        (2, 'asks that no edge row ends at a node of another store'),
     ('test_tk339_paranoia_worklist', '_ghost'): (1, _PLANTS),
     ('test_tk339_paranoia_worklist', 'test_ungated_schema_removed_row_is_verified'):
         (2, 'loads one row to delete it through the ORM'),

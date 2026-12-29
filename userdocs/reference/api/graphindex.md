@@ -196,6 +196,57 @@ step writes one `SNAPSHOT` row instead.
    this. It does not commit: run it in its own transaction and commit.
 ```
 
+## Reading the stored pairs
+
+A *pair* is "u reaches v". Code that keeps a copy of the index, or wants to look into it,
+reads the pairs with `stored_pairs`, not from a table.
+
+After reading, commit or roll back: the reader never ends your transaction. Never read on a
+`Store`'s own session and carry on, because that `Store` answers from the old state until then
+(PostgreSQL writers also wait).
+
+To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL: no lock is taken,
+so writers carry on, and `outbox_watermark` read in the same transaction is of the same
+snapshot. At READ COMMITTED the store's index writers wait until the transaction ends, so
+keep that for a small store or for reading your own writes, and do not write afterwards in the
+same transaction. [Prune the change outbox](../../how-to/prune-outbox.md) has an example that
+copies the pairs and then follows the changes.
+
+```{eval-rst}
+.. autofunction:: zanzibar.graphindex.stored_pairs
+```
+
+```{eval-rst}
+.. py:class:: StoredPair
+   :module: zanzibar.graphindex
+
+   One pair of :py:func:`stored_pairs`, a named tuple.
+
+   .. py:attribute:: subject_id
+      :type: int
+
+   .. py:attribute:: object_id
+      :type: int
+
+      ``Node`` ids.
+
+   .. py:attribute:: direct_edge_count
+      :type: int
+
+      Direct edges from the subject to the object.
+
+   .. py:attribute:: indirect_edge_count
+      :type: int
+
+      All paths from the subject to the object, the direct ones included.
+
+   .. py:attribute:: derived
+      :type: bool | None
+
+      Whether the ``and`` / ``but not`` processor wrote the direct edge; ``None`` where the
+      store's form keeps no such mark.
+```
+
 ## Tables
 
 The tables these row classes map are listed on the [Database tables](../tables.md) page.

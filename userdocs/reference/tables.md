@@ -95,7 +95,9 @@ The row classes behind some of these tables are public, for reading:
 {py:class}`zanzibar.store.SchemaRecord`, {py:class}`zanzibar.store.TupleLog`,
 {py:class}`zanzibar.setengine.RelationTuple`, {py:class}`zanzibar.graphindex.IndexStore`,
 {py:class}`zanzibar.graphindex.Node` and {py:class}`zanzibar.graphindex.Edge`. They are
-exported for reading; the library's write path is {py:class}`zanzibar.Store`.
+exported for reading; the library's write path is {py:class}`zanzibar.Store`. To read the
+pairs the graph index holds, call {py:func}`zanzibar.graphindex.stored_pairs` rather than
+reading a table.
 
 (deleting-a-store)=
 ## Deleting a store

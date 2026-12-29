@@ -117,8 +117,10 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
     Such a build does not list the pairs it stored or threw away, so a copy of the index that
     follows the outbox cannot be brought up to date: a revoked pair would stay in it.
 
-    Throw the copy away and take a new one: read ``outbox_watermark(session, store_id)``
-    FIRST, then every ``Edge`` row of the store, and follow the outbox from that position.
+    Throw the copy away and take a new one, in a session of its own (at REPEATABLE READ on
+    PostgreSQL): read ``outbox_watermark(session, store_id)`` FIRST, then every pair of
+    ``stored_pairs(session, store_id)`` (both are in ``zanzibar.graphindex``), end that
+    session, and follow the outbox from that position.
     ``store_id`` is the store, ``after_id`` the position asked for, and ``built_at`` the
     newest build's position in the outbox."""
 
@@ -129,8 +131,10 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
         super().__init__(
             f'the outbox of store {store_id!r} cannot be read on from position {after_id}: the '
             f'index was built in one step at position {built_at}, and such a build does not list '
-            f'its pairs. A copy kept from the outbox must be thrown away and taken again: read '
-            f'outbox_watermark(session, {store_id!r}), then every Edge row of the store, then '
+            f'its pairs. A copy kept from the outbox must be thrown away and taken again, in a '
+            f'session of its own (REPEATABLE READ on PostgreSQL): read '
+            f'outbox_watermark(session, {store_id!r}), then every pair of '
+            f'zanzibar.graphindex.stored_pairs(session, {store_id!r}), end that session, then '
             f'follow the outbox from that position. (For DeltaProcessor.run_cascade, pass the '
             f'watermark read before the first write of this transaction; to derive everything '
             f'again, call backfill().)')
