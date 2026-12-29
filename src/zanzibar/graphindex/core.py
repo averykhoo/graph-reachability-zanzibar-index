@@ -573,14 +573,16 @@ def one_state(session: Session, store_id: str) -> Iterator[str | None]:
         conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_one_state')
 
 
-def hold_one_state(session: Session, store_id: str) -> bool:
+def hold_one_state(session: Session, store_id: str) -> tuple[bool, Callable[[], None]]:
     """Make every later read of the caller's transaction see one state of the store's index,
-    until that transaction ends. False without a store row, which leaves nothing to hold.
+    until that transaction ends. Returns whether the store has a row, and what to call after
+    the last read.
 
     PostgreSQL: a transaction at REPEATABLE READ or above has one state already; any other
     takes the store's row ``FOR SHARE``, so index writers wait. SQLite: a transaction is
-    begun where the driver has none. Nothing is flushed, committed or rolled back. Autocommit,
-    and a lock the server refuses, raise ``WriteLockUnsafe``."""
+    begun where the driver has none, and the returned call ends that one, so long as nothing
+    was written since. Nothing of the caller's is flushed, committed or rolled back.
+    Autocommit, and a lock the server refuses, raise ``WriteLockUnsafe``."""
     # TK-372 step S3. No savepoint around the reads (as ``one_state``): a caller may write
     # between them, and rolling back to it would undo those writes.
     conn = session.connection()
@@ -588,17 +590,19 @@ def hold_one_state(session: Session, store_id: str) -> bool:
     row = sa_select(IndexStore.__table__.c.id).where(  # type: ignore[attr-defined]
         IndexStore.__table__.c.id == store_id)  # type: ignore[attr-defined]
     if is_sqlite(session):
+        end = _nothing_to_end
         if not raw.in_transaction:
             if raw.isolation_level is None or getattr(raw, 'autocommit', None) is True:
-                raise _no_one_state('the connection is in autocommit mode')
+                raise _no_one_state('the connection is in autocommit mode', server=False)
             conn.exec_driver_sql('BEGIN')
-        return conn.execute(row).first() is not None
+            end = _ending_own_read(session, conn, raw)
+        return conn.execute(row).first() is not None, end
     autocommit = getattr(raw, 'autocommit', False) is True
     if autocommit and not driver_in_transaction(raw):
         raise _no_one_state('the connection is in autocommit mode')
     if conn.exec_driver_sql('SHOW transaction_isolation').scalar() in (
             'repeatable read', 'serializable'):
-        return conn.execute(row).first() is not None
+        return conn.execute(row).first() is not None, _nothing_to_end
     conn.exec_driver_sql('SAVEPOINT zanzibar_hold')      # only to keep a refusal harmless
     try:
         found = conn.execute(row.with_for_update(read=True)).first() is not None
@@ -610,13 +614,34 @@ def hold_one_state(session: Session, store_id: str) -> bool:
             raise
         raise _no_one_state(why) from exc
     conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_hold')      # the lock stays
-    return found
+    return found, _nothing_to_end
 
 
-def _no_one_state(why: str) -> WriteLockUnsafe:
+def _nothing_to_end() -> None:
+    pass
+
+
+def _ending_own_read(session: Session, conn: Any, raw: Any) -> Callable[[], None]:
+    """Ends the SQLite transaction ``hold_one_state`` has just begun, so that the session's
+    later reads are not left on its snapshot. A transaction the caller has written in, or
+    opened a savepoint in, is left to the caller."""
+    def marks() -> tuple:
+        return (session.get_transaction(), session.get_nested_transaction(), raw.total_changes,
+                conn.exec_driver_sql('PRAGMA schema_version').scalar())
+
+    held = marks()
+
+    def end() -> None:
+        if raw.in_transaction and marks() == held:
+            conn.exec_driver_sql('COMMIT')
+    return end
+
+
+def _no_one_state(why: str, *, server: bool = True) -> WriteLockUnsafe:
+    other = ', or one at REPEATABLE READ, which needs no lock' if server else ''
     return WriteLockUnsafe(
         f'the pairs cannot be read in one state of the database: {why}. Use an ordinary '
-        f'transaction, or one at REPEATABLE READ, which needs no lock.')
+        f'transaction{other}.')
 
 
 def take_row_write_lock(session: Session, lock_select, lock_update):

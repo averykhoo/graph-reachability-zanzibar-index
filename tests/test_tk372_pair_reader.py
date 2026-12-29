@@ -30,11 +30,19 @@ the first red line seen of each:
   ``assert (not True)``;
 * ``Store`` swallowing a write's error: ``AssertionError: {'theirs': None, 'mine': None}``;
 * the guide's copy not applying removals: the two sets differ.
+* the reader's own SQLite transaction never ended: ``assert True is ('whole' == 'part')``;
+* it is ended though the caller wrote in it: ``assert 2 == 1``;
+* no store filter, on rows and on sets: the other store's pairs are in the answer;
+* no ``ROLLBACK TO SAVEPOINT`` after a refused lock (PostgreSQL): ``LockNotAvailable``
+  reaches the caller;
+* the form read before the hold: ``assert 0 == 1``;
+* REPEATABLE READ advised on SQLite too: the autocommit cases.
 
 Row: TK-372 (step S3).
 """
 from __future__ import annotations
 
+import os
 import random
 import re
 import threading
@@ -53,7 +61,7 @@ from tests.test_invariants_derived import _populated
 from tests.test_tk370_pair_writes import _small
 from tests.test_tk372_count_referee import FORMS, NODES, _drawn, _nodes, apply
 from zanzibar import Store
-from zanzibar.graphindex import (ReachabilityIndex, StoredPair, outbox_watermark, pairstore,
+from zanzibar.graphindex import (ReachabilityIndex, StoredPair, core, outbox_watermark, pairstore,
                                  stored_pairs)
 from zanzibar.graphindex.models import IndexStore
 from zanzibar.graphindex.outbox import drain_deltas
@@ -263,8 +271,10 @@ def test_autocommit_is_refused(engine, form):
     reader = create_engine(engine.url, isolation_level='AUTOCOMMIT')
     try:
         with Session(reader) as s:
-            with pytest.raises(WriteLockUnsafe, match='autocommit'):
+            with pytest.raises(WriteLockUnsafe, match='autocommit') as refused:
                 list(stored_pairs(s, form))
+        # SQLite has no such level to advise.
+        assert ('REPEATABLE READ' in str(refused.value)) == (engine.dialect.name != 'sqlite')
     finally:
         reader.dispose()
 
@@ -420,3 +430,150 @@ def test_the_hold_is_taken_again_after_a_savepoint_is_rolled_back(engine, monkey
         s.commit()
     thread.join(60)
     assert not thread.is_alive() and failed == []
+
+
+@pytest.mark.parametrize('read', ['whole', 'part'])
+def test_a_stores_own_session_after_a_read(engine, read):
+    """Pairs read on the session a ``Store`` uses. PostgreSQL holds the writers until it
+    commits. SQLite: after a whole read the ``Store`` sees a later revocation at once; after a
+    part read it answers from the old state until it commits."""
+    with Session(engine) as s:
+        store = Store(s, 'st', schema=_GROUPS)
+        store.add_tuple('user:a', 'member', 'group:g')
+        store.add_tuple('user:b', 'member', 'group:g')
+    sqlite = engine.dialect.name == 'sqlite'
+    # The stock engine on SQLite: the test engine begins every transaction itself.
+    reader = create_engine(engine.url) if sqlite else engine
+    other = another_engine(engine)
+    ask = ('user:a', 'member', 'group:g')
+    try:
+        with Session(reader) as sa, Session(other) as sb:
+            mine, theirs = Store(sa, 'st'), Store(sb, 'st')
+            sa.commit()
+            sb.commit()
+            reading = stored_pairs(sa, 'st')
+            got = list(reading) if read == 'whole' else [next(reading)]
+            assert len(got) == (2 if read == 'whole' else 1)
+            thread = threading.Thread(target=theirs.remove_tuple, args=ask, daemon=True)
+            thread.start()
+            thread.join(60 if sqlite else 1)
+            assert thread.is_alive() == (not sqlite)
+            if sqlite:
+                assert mine.check(*ask) is (read == 'part')
+            sa.commit()
+            thread.join(60)
+            assert not thread.is_alive()
+            assert mine.check(*ask) is False
+    finally:
+        other.dispose()
+        if sqlite:
+            reader.dispose()
+
+
+def test_each_store_gets_its_own_pairs(engine, monkeypatch):
+    """Two stores of each form in one database: a reader gives its own store's pairs only."""
+    _pages(monkeypatch)
+    with Session(engine) as s:
+        s.add_all([IndexStore(id='rows2'), IndexStore(id='sets2')])
+        s.commit()
+        start_in_set_form(s, 'sets2')
+        s.commit()
+        held = {'rows': 2, 'rows2': 3, 'sets': 4, 'sets2': 5}
+        for store, n in held.items():
+            idx = ReachabilityIndex(s, store_id=store)
+            for i in range(n):
+                idx.add_edge('...', 'user', f'{store}-{i}', 'member', 'group', 'g')
+        s.commit()
+        seen: list = []
+        for store, n in held.items():
+            got = sorted(islice(stored_pairs(s, store), 50))
+            assert len(got) == n and got == sorted(iter_pairs(s, store)), (store, got)
+            seen += got
+        assert len({(p.subject_id, p.object_id) for p in seen}) == sum(held.values())
+
+
+def _one_pair_each(engine) -> None:
+    with Session(engine) as s:
+        ReachabilityIndex(s, store_id='rows').add_edge('...', 'user', 'a', 'member', 'group', 'g')
+        s.commit()
+
+
+def test_a_lock_not_had_is_refused_and_the_transaction_lives(engine):
+    """PostgreSQL: past ``lock_timeout`` the read is refused, and what the transaction wrote
+    before still commits. SQLite takes no such lock: a writer's does not stop the read."""
+    _one_pair_each(engine)
+    other = another_engine(engine)
+    try:
+        with Session(other) as holder, Session(engine) as s:
+            if engine.dialect.name == 'sqlite':
+                ReachabilityIndex(holder, store_id='rows').add_edge(
+                    '...', 'user', 'b', 'member', 'group', 'h')
+                assert len(list(stored_pairs(s, 'rows'))) == 1
+                return
+            holder.execute(text("select id from zanzibar_store_v2 where id = 'rows' for update"))
+            ReachabilityIndex(s, store_id='sets').add_edge(
+                '...', 'user', 'mine', 'member', 'group', 'g')
+            s.execute(text("set local lock_timeout = '200ms'"))
+            with pytest.raises(WriteLockUnsafe, match='lock_timeout'):
+                list(stored_pairs(s, 'rows'))
+            s.commit()
+        with Session(engine) as s:
+            assert len(list(stored_pairs(s, 'sets'))) == 1
+    finally:
+        other.dispose()
+
+
+def test_a_reader_that_may_only_read(engine):
+    """PostgreSQL: a role with SELECT only may not take the lock, is told so with its
+    transaction alive, and reads at REPEATABLE READ. SQLite: a read-only connection reads."""
+    _one_pair_each(engine)
+    if engine.dialect.name == 'sqlite':
+        reader = create_engine(f'sqlite:///file:{engine.url.database}?mode=ro&uri=true')
+        try:
+            with Session(reader) as s:
+                assert len(list(stored_pairs(s, 'rows'))) == 1
+        finally:
+            reader.dispose()
+        return
+    role = f'zanzibar_reads_only_{os.getpid()}'
+    with engine.begin() as c:
+        c.exec_driver_sql(f'CREATE ROLE {role} NOLOGIN')
+        c.exec_driver_sql(f'GRANT USAGE ON SCHEMA public TO {role}')
+        c.exec_driver_sql(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}')
+    try:
+        with Session(engine) as s:
+            s.execute(text(f'set local role {role}'))
+            with pytest.raises(WriteLockUnsafe, match='no UPDATE privilege'):
+                list(stored_pairs(s, 'rows'))
+            assert s.execute(text('select 1')).scalar_one() == 1
+        with Session(engine) as s:
+            s.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
+            s.execute(text(f'set local role {role}'))
+            assert len(list(stored_pairs(s, 'rows'))) == 1
+    finally:
+        with engine.begin() as c:
+            c.exec_driver_sql(f'DROP OWNED BY {role}')
+            c.exec_driver_sql(f'DROP ROLE {role}')
+
+
+def test_the_form_is_read_after_the_hold(engine, monkeypatch):
+    """A store that changes form just before the read takes its hold (nothing public does
+    that to a live store: the private setter stands for it) is read in its new form."""
+    with Session(engine) as s:
+        s.add(IndexStore(id='late'))
+        s.commit()
+    hold = core.hold_one_state
+
+    def a_build_first(session, store_id):
+        other = another_engine(engine)
+        with Session(other) as o:
+            start_in_set_form(o, 'late')
+            ReachabilityIndex(o, store_id='late').add_edge(
+                '...', 'user', 'a', 'member', 'group', 'g')
+            o.commit()
+        other.dispose()
+        return hold(session, store_id)
+
+    monkeypatch.setattr(core, 'hold_one_state', a_build_first)
+    with Session(engine) as s:
+        assert len(list(stored_pairs(s, 'late'))) == 1

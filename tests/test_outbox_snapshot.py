@@ -188,7 +188,7 @@ def test_a_build_writes_one_row_for_all_its_pairs(engine):
 def test_a_reader_from_before_the_build_is_refused(engine, read):
     _, session = _built(engine)
     head = outbox_watermark(session, 'x')
-    with pytest.raises(SnapshotRequired, match='outbox_watermark.*stored_pairs') as caught:
+    with pytest.raises(SnapshotRequired, match='session of its own.*REPEATABLE READ.*outbox_watermark.*stored_pairs.*end that session') as caught:
         read(session, 'x', 0)
     exc = caught.value
     assert (exc.store_id, exc.after_id, exc.built_at) == ('x', 0, head)

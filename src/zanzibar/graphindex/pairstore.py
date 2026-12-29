@@ -59,10 +59,18 @@ def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
     transaction, or the savepoint the read began in, must stay open to the last pair: a commit
     or rollback before that raises ``WriteLockUnsafe``.
 
+    **On a session a ``Store`` uses, commit or roll back right after.** On PostgreSQL the
+    writers wait until then. On SQLite, where this read began the transaction, it ends it
+    after the last pair, unless something was written meanwhile; a read left unfinished, or
+    in a transaction already begun, keeps the ``Store``'s checks on the old state, which can
+    allow what has been revoked. So on SQLite, to read more of the same state afterwards,
+    begin the transaction yourself first, and read ``outbox_watermark`` before the pairs.
+
     **To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL**, and end it
     when the copy is done. No lock is taken then, so writers carry on, also on a hot standby,
-    and ``outbox_watermark`` read in the same transaction is of the same snapshot. On SQLite a
-    read transaction is begun; only in WAL mode can a writer commit while it is open. Do not
+    and ``outbox_watermark`` read in the same transaction is of the same snapshot. On SQLite
+    only in WAL mode can a writer commit while the pairs are read; without it writers wait,
+    and may get "database is locked". Do not
     give such a session to a ``Store``, which takes READ COMMITTED only.
 
     At READ COMMITTED on PostgreSQL the store's index writers wait, from the first pair until
@@ -72,7 +80,9 @@ def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
     SQLite). A connection in autocommit mode raises ``WriteLockUnsafe``."""
     # TK-372 step S3: the reader that stays when the rows form goes (step S10).
     from . import pairform                      # here: it imports this module on its way
-    if not core.hold_one_state(session, store_id):
+    found, end = core.hold_one_state(session, store_id)
+    if not found:
+        end()
         return
     held = session.get_transaction(), session.get_nested_transaction()
 
@@ -88,6 +98,7 @@ def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
     for page in pages(session, store_id):
         yield from page
         still_held()                            # before the next statement, not after
+    end()                                       # only after the last pair
 
 
 def _row_pages(session: Session, store_id: str) -> Iterator[Iterator[StoredPair]]:

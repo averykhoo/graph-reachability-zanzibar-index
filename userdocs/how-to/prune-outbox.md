@@ -99,6 +99,10 @@ snapshot, and no lock is taken, so writers carry on however large the store is. 
 COMMITTED the store's index writers wait until the transaction ends. That suits a small
 store, or a transaction that must see its own writes, but do not write later in it.)
 
+SQLite needs no setting. Without WAL mode, though, writers cannot commit while the copy is
+read: they wait, and may get "database is locked". Do not take the copy on a session that a
+`Store` uses, or commit or roll back that session right after.
+
 Apply changes so that applying one twice is harmless, and each time you read on, take the new
 `outbox_watermark` before you read the rows, not after: a write that commits between the two
 reads is then seen again, not missed.
