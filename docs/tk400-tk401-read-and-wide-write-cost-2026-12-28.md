@@ -1,5 +1,7 @@
 # ACTIVE-PLAN: read and wide-write cost of the graph index (sets) - 2026-12-28
 
+FROZEN 2026-12-29 (session 2026-12-26a): below, the doc as it stood
+
 **Update 2026-12-28: built (TK-400, TK-401), branch wt/readcost.** RUN, Confluence scale 0.1,
 SQLite, 372,514 tuples, before (0b0e64e) and after:
 

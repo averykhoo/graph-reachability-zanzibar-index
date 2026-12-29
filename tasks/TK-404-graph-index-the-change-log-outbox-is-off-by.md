@@ -28,3 +28,5 @@ After TK-403, which is built and checked with the log on. The cascade of derived
 - docs/tk403-outbox-format-opinion-2026-12-29.md; docs/r6-triple-plan-2026-12-22.md (TK-238 overlaps)
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Measured: the outbox took 11.0 GB on full Jira (one wide grant in and out) and 2.4 GB on Confluence 5%.
