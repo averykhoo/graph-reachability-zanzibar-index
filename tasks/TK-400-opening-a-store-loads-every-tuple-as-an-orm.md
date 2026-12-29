@@ -25,3 +25,4 @@ Opening a store loads every tuple as an ORM object, and every later commit or ro
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Measured cause and plan: docs/tk400-tk401-read-and-wide-write-cost-2026-12-28.md (Q1). Tried at small scale: check flat at 0.3 ms, open twice as fast at half the peak. Next: build it with a test that pins it, on every bulk loader.
+- 2026-12-26a (claude-code/cloud): Verified by a non-author at f34fdba: about 2 million answers on random schemas and 21,500 across a PostgreSQL race, 0 wrong. Two chunk-border tests owed before the merge.

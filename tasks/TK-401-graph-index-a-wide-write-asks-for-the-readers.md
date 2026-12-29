@@ -25,3 +25,4 @@ Graph index: a wide write asks for the readers of each changed page one at a tim
 ## Log
 
 - 2026-12-26a (claude-code/cloud): Plan: docs/tk400-tk401-read-and-wide-write-cost-2026-12-28.md (Q2), steps 2 and 3. Step 6 (writing blocks as sets) is not recommended.
+- 2026-12-26a (claude-code/cloud): Verified with TK-400. Halves the statements of the Confluence wide write; the Jira one does not go through this path and is unchanged; CPU hardly moves.
