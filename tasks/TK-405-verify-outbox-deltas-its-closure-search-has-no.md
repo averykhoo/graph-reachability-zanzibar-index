@@ -14,7 +14,7 @@ updated: 2026-12-26a
 
 Found by the independent check of cut-over step S10 (TK-372), 2026-12-29, first-hand by the verifier.
 
-`src/zanzibar/graphindex/invariants.py::verify_outbox_deltas` searches the closure around the pairs a write touched. With the row form gone, no test reaches that search: replacing it by the stored closure, turning off the `verify_all` branch, the missing-pair list or the `touched` worklist each left every test of 8 modules green. The whole-store audit refuses planted damage first. The comparison of the outbox's claims is live (3 tests fail without it).
+`src/zanzibar/graphindex/invariants.py::verify_outbox_deltas` searches the closure around the pairs a write touched. With the row form gone, no test reaches that search: replacing it by the stored closure, turning off the `verify_all` branch, the missing-pair list or the `touched` worklist each left every test of the related modules green. The whole-store audit refuses planted damage first. The comparison of the outbox's claims is live (turning it off is caught).
 
 REASONED: the audit recounts everything the search could find, so nothing gets through; the search is dead cost at the `full` tier.
 
