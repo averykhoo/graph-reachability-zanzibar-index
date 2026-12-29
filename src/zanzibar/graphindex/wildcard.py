@@ -2102,23 +2102,6 @@ class WildcardIndex:
         from zanzibar.setengine.engine import StaleLookupIds
         return StaleLookupIds('node_ids', [], 'a write removed their nodes meanwhile')
 
-    def _granted_by_residues(self, s_type: str, s_pred: str,
-                             residues: Iterable[Sequence[Any]]) -> set:
-        """Which objects ``(object, stars, neg, upos, subject id)`` of residues grant the
-        subject, ``object`` being whatever stands for it (a name or a node id)."""
-        found: set = set()
-        want = [s_type, s_pred]
-        # Residues mostly repeat the same few lists, and there may be one for every object.
-        loads = functools.lru_cache(maxsize=1024)(json.loads)
-        for obj, stars, neg, upos, subject_id in residues:
-            if want in loads(stars):
-                if (subject_id is None or subject_id not in loads(neg)
-                        or subject_id in loads(upos)):
-                    found.add(obj)
-            elif subject_id is not None and subject_id in loads(upos):
-                found.add(obj)
-        return found
-
     def _reverse_names(self, relation: str, o_type: str, o_name: str, s_type: str,
                        s_pred: str) -> tuple[set[str], bool, set[str]]:
         """The names of the ``(s_type, s_pred)`` subjects with ``relation`` on the object,

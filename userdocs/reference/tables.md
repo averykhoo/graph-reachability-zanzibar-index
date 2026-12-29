@@ -133,8 +133,21 @@ DELETE FROM zanzibar_tuple_log      WHERE store_id = :id;
 DELETE FROM zanzibar_schema_record  WHERE store_id = :id;
 ```
 
-A database that 0.1.x wrote also holds the store's rows in the tables without `_v2`; delete those
-the same way. Other stores in the same tables are not touched. The deleted store's freshness tokens
+A database that 0.1.x wrote also holds the store's index in tables without `_v2`. Delete its rows
+there too, in the same transaction, after the graph index's statements above and in this order
+(some of these tables reference others), skipping tables you do not have:
+
+```sql
+DELETE FROM zanzibar_edge          WHERE store_id = :id;
+DELETE FROM zanzibar_residue_ref   WHERE store_id = :id;
+DELETE FROM zanzibar_residue       WHERE store_id = :id;
+DELETE FROM zanzibar_node          WHERE store_id = :id;
+DELETE FROM zanzibar_delta_outbox  WHERE store_id = :id;
+DELETE FROM zanzibar_index_cursor  WHERE index_store_id = :id;
+DELETE FROM zanzibar_store         WHERE id = :id;
+```
+
+Other stores in the same tables are not touched. The deleted store's freshness tokens
 mean nothing afterwards; do not pass them to any store. The same id can then be created
 again, with any schema, by `Store(session, store_id, schema=...)`.
 

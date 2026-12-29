@@ -8,11 +8,12 @@ Full design: `docs/specs/wildcard-materialization-spec.md` (cited as `spec §N` 
 How pairs were stored before, and the set form beside the rows: [`index-history.md`](./index-history.md).
 
 `ReachabilityIndex` materialises the full transitive closure of a DAG as ref-counted
-edge rows. Per `Edge` row:
+pairs, stored as compressed sets (`models.py::ReachOut` / `ReachIn` and their indexes). Per
+pair (`pairstore.py::StoredPair`):
 
 * `direct_edge_count` — how many direct (raw/bridge/derived) edges exist for the pair;
 * `indirect_edge_count` — the **path count** (number of distinct paths). Invariant I1:
-  `indirect >= direct` and `indirect > 0`; zero-reachability rows are deleted, never
+  `indirect >= direct` and `indirect > 0`; zero-reachability pairs are removed, never
   persisted.
 
 Adding a direct edge `u -> v` multiplies path counts: every ancestor of `u` gains

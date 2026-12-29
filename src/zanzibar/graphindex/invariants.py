@@ -825,28 +825,28 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
 
     * the outbox range ``id > after_id``: the pairs whose reachability allegedly
       flipped. For each pair's *final* action, recompute reachability by BFS over
-      direct edges and compare with both the closure row and the claimed flip. If the
+      direct edges and compare with both the stored pair and the claimed flip. If the
       range holds a build in one step (a ``SNAPSHOT`` row), the claims below it are void
       and ``verify_all`` is on: that build lists no pair, so every pair is checked;
     * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
-      the pairs a write inserted or deleted): BFS against the closure row, with
-      no claim to compare, so a closure change the outbox does not report is checked;
-    * ``verify_all``: every closure row, plus every pair (a, c) with a direct edge
-      a -> b and a closure row b -> c. By induction on the shortest path that also
-      finds a MISSING closure row, which the closure rows alone could not.
+      the pairs a write inserted or deleted): BFS against the stored pair, with
+      no claim to compare, so a change the outbox does not report is checked;
+    * ``verify_all``: every stored pair (a set member), plus every (a, c) with a direct
+      pair a -> b and a stored pair b -> c. The whole-store audit refuses damaged sets
+      before the second search can report, so no test reaches that search on its own.
 
     ``require_rows`` (the guard passes it on a schema with derived relations, where the
     cascade reads the outbox): a touched pair with no outbox row in the range whose
-    closure row is present now but was not at the first recorded event, or the other
+    pair is present now but was not at the first recorded event, or the other
     way round, fails with ``delta-scoped: closure flip not in the outbox``. The rule is
     NET (``was_present != present now``): a flip rolled back inside a savepoint leaves
-    the row as it was and owes nothing. A Core write records no pair, so a flip made
+    the pair as it was and owes nothing. A Core write records no pair, so a flip made
     that way is compared with BFS but owes no outbox row.
 
     Returns early only when all three worklists are empty. O(affected x local
     neighbourhood) -- the full closure recompute stays a test-suite job, never a
-    per-write cost. Limit: without ``verify_all`` a closure row the writer FORGOT to
-    write or delete is seen only if its pair is in the worklist for another reason (an
+    per-write cost. Limit: without ``verify_all`` a pair the writer FORGOT to
+    write or delete is seen only if it is in the worklist for another reason (an
     outbox claim, or its own flush); nothing here enumerates the missing pairs."""
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3;
     # the touched / verify_all / require_rows worklists are TK-339

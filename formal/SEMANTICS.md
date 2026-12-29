@@ -464,16 +464,16 @@ This is the largest and hardest model (plan Phase 4, ~half the effort).
 ### 7.1 The object: path-counted DAG closure (`theory.md` §1.1–1.2)
 
 A directed acyclic **multigraph** over typed nodes. The closure materializes, per
-ordered pair with ≥1 path, a row with two counters
-(`src/zanzibar/graphindex/models.py::Edge`, `src/zanzibar/graphindex/core.py`):
+ordered pair with ≥1 path, two counters
+(`src/zanzibar/graphindex/pairstore.py::StoredPair`, `src/zanzibar/graphindex/core.py`):
 
 ```
 d(u,v) = direct_edge_count   = # parallel direct edges u→v (multigraph multiplicity)
 p(u,v) = indirect_edge_count = # distinct directed paths u→v (incl. direct)
 ```
 
-Reachability = `p(u,v) > 0`. Invariant: `p ≥ d`, `p > 0` on any live row, zero rows
-deleted (`core.py::ReachabilityIndex._remove_edge_locked` drops zero rows; `theory.md` §1.1; I1). `check` is a point
+Reachability = `p(u,v) > 0`. Invariant: `p ≥ d`, `p > 0` on any live pair, zero pairs
+removed (`core.py::ReachabilityIndex._remove_edge_locked` removes them; `theory.md` §1.1; I1). `check` is a point
 read.
 
 ### 7.2 The counting theorem (`theory.md` §1.2) — basis of T4
@@ -873,11 +873,11 @@ rather than quoting):*
   the Lean graph model's FINAL STATE (zcli mode `"graph-state"`: the same
   `graphRun` fold and rc 2/3 gates as graph mode, emitting the canonical
   direct-edge set + residue rows) diffed against the Python graph index's
-  final SQL state (`Edge`/`Residue` decoded through `Node`), every
+  final SQL state (stored pairs and `Residue` rows decoded through `Node`), every
   in-fragment corpus, under the SIX documented projections of
   `formal/conformance/extractor.py` — P1–P5 and P7 since **P6 retired 2026-09-05**, the
   numbering deliberately left alone (P1 closure rows / P2 bridges — inert, RE-MEASURED
-  on 2026-07-29 over the 23 corpora then in the fragment: 477 raw `Edge` rows, 0
+  on 2026-07-29 over the 23 corpora then in the fragment: 477 raw pair rows, 0
   dropped by P2 / P3 multiplicity,
   narrowed 2026-07-29 to the DERIVED arm only, the untainted arm now compared exactly /
   P4 empty residues / P5 node GC, under which no `Node` row is compared at all /

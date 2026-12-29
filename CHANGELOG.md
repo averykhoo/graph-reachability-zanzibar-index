@@ -69,7 +69,8 @@ The next version, and a breaking one.
 The stored tuples and their log are never deleted: the index is built from them. If you ran an
 unreleased build of this version, a store that still has rows in `zanzibar_edge_v2` or
 `zanzibar_residue_ref_v2` is refused when it is opened: run
-`zanzibar.store.rebuild_index(session, store_id)`, then drop those two tables.
+`zanzibar.store.rebuild_index(session, store_id)`, then drop those two tables. If you drop
+them first, the evidence is gone: the index opens, gives wrong answers, and can even allow.
 
 On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
 

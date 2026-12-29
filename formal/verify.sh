@@ -780,7 +780,9 @@ MIN_CONF_ALL=1297
 # LOWERED 2026-12-29 (TK-372 step S10, the row form deleted): 8797 -> 8509, `--collect-only` on both trees. The 288
 #   are the "rows" arms of the parametrized modules, tests/test_tk345_closure_blobs.py (44, its tool deleted),
 #   tests/test_tk349_statement_lint.py (2, its statement deleted) and tests of rows-only behaviour.
-MIN_TESTS_ALL=8509
+# RAISED 2026-12-29 (TK-372 step S10) by one: tests/test_tk372_old_index_refused.py runs the delete statements for
+#   the 0.1.x tables with foreign keys enforced. `pytest tests/ -q --collect-only` -> 8510.
+MIN_TESTS_ALL=8510
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -908,7 +910,10 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # LOWERED 2026-12-29 (TK-372 step S10, the row form deleted): 3211 -> 2996 collected, 2568 -> 2393 held a connection
 #   (the rows arms and the tests of rows-only behaviour). Measured on PostgreSQL 16, module by module: 2996 collected,
 #   2992 passed, 4 skipped, 2393 held a connection.
-MIN_PG_ALL=2996
+# RAISED 2026-12-29 (TK-372 step S10): 2996 -> 2997 collected, the delete statements for the 0.1.x tables. Held
+#   stays 2393: that test holds a connection, and the residue-grant unit in tests/test_tk369_pair_reads.py now needs
+#   none (PostgreSQL 16: 14 held of 14, and 37 of 38).
+MIN_PG_ALL=2997
 MIN_PG_ON_SERVER=2393
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):

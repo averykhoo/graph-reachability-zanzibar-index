@@ -172,7 +172,10 @@ class StmtCounter:
             s = ' '.join(statement.split())
             # word-bounded: the tables were node_v4/edge_v4 until TK120, node/edge until TK122; a
             # bare 'node' substring would also match columns like object_node_id
-            if re.search(r'\bzanzibar_node_v2\b', s) and not re.search(r'\bzanzibar_reach_', s):
+            node = re.search(r'\bzanzibar_node_v2\b', s)
+            if node and re.search(r'\bzanzibar_reach_', s):
+                self.counts['node+pair'] += 1
+            elif node:
                 self.counts['node'] += 1
             elif re.search(r'\bzanzibar_reach_', s):
                 self.counts['pair'] += 1
@@ -390,29 +393,24 @@ def target_graph_check(scale, calls):
         print(f'      {k:<12} {v:>8,}  ({v / calls:,.2f} per check)')
 
     node_per = ctr.counts.get('node', 0) / calls
-    edge_per = ctr.counts.get('edge', 0) / calls
+    joined = ctr.counts.get('node+pair', 0)
 
-    # NON-VACUITY, and it became load-bearing the moment R6-6 landed
-    # (`docs/sabotage-procedure.md`, "A MEASUREMENT is an assurance step too"). The
-    # verdict below reads NOT MOTIVATED at any node_per < 2.0 -- including 0.00, which
-    # would mean the probe stopped reaching the code (an empty query grid, a check
-    # short-circuiting before resolution, a counter that stopped matching the SQL)
-    # rather than a fix that worked. A post-fix run is expected to print 1.00, so the
-    # floor is 1 statement per check, derived from "the resolution still happens and
-    # is one batch", not tuned to the observed number.
+    # NON-VACUITY (`docs/sabotage-procedure.md`, "A MEASUREMENT is an assurance step too"):
+    # no node statement of its own is the good answer, so the floor is on the statement a
+    # check does send, which looks the nodes up and reads the pairs at once (TK-380).
     assert hits > 0, (
         f'INSTRUMENT BROKEN: {hits} of {calls:,} checks were true -- the query grid '
         f'no longer exercises a granted path, so a statement count over it means '
         f'nothing.')
-    assert ctr.counts.get('node', 0) >= calls, (
-        f'INSTRUMENT BROKEN: {node_per:,.2f} node statements per check. Below 1.00 '
-        f'the identity resolution is not running at all (or is not being counted); '
-        f'that is not a better result than 1.00, it is no measurement.')
+    assert joined >= calls, (
+        f'INSTRUMENT BROKEN: {joined / calls:,.2f} statements per check name both the node '
+        f'table and the pair tables. Below 1.00 the probe is not running at all (or is not '
+        f'being counted), so the other figures are no measurement.')
     _verdict('R6-6',
              'check issues up to 4 sequential point SELECTs for node resolution '
              'before its single batched edge probe',
-             f'{node_per:,.2f} node statements + {edge_per:,.2f} edge statements per check '
-             f'({per:,.2f} total); the fix batches the node resolutions into 1',
+             f'{node_per:,.2f} node-only statements + {joined / calls:,.2f} that resolve and '
+             f'probe at once per check ({per:,.2f} total)',
              node_per >= 2.0)
     return {'stmts_per_check': per, 'node_per_check': node_per}
 

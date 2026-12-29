@@ -285,8 +285,8 @@ def test_same_answers(engine, monkeypatch, seed):
 
     * ``pairreads.forward`` reads ``'[]'`` for ``r.neg`` (exclusions dropped) -- 6 failed,
       ``assert {3, 5, 6, 10, 11} == {3, 6, 10, 11}``
-    * ``_granted_by_residues`` ignores ``neg`` (and in the unfiltered lookup) -- 10
-      failed, ``AssertionError: ('...', 'user', 'u0')``
+    * ``pairreads._Grants.into`` ignores ``neg`` (2026-12-29) -- 7 failed,
+      ``AssertionError: ('...', 'user', 'u0')``
     * every subject read as bare (``s_pred == '...'`` made ``True`` in both filters) -- 6
       failed, ``AssertionError: ('member', 'group', 'g1')``
     * a bare subject's filter asks ``upos != '[]'`` where it asked for a star (star rows

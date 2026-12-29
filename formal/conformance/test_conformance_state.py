@@ -4,7 +4,7 @@
 MATERIALIZED STATE: per corpus, the Lean operational graph model's edges +
 residues (zcli mode `"graph-state"` — the same `graphRun` fold of the
 `ReachedBy` chain's own constructors, same rc 2/3 admission/drain gates) must
-equal the real Python graph index's final SQL state (`Edge`/`Residue` rows
+equal the real Python graph index's final SQL state (stored pairs and `Residue` rows
 after the synchronous v1 write path), at the representation-neutral canonical
 form of `extractor.py`:
 
@@ -160,7 +160,7 @@ def test_projection_ledger_is_not_vacuous():
 # Anti-vacuity floor for the P6-retirement pin below. MEASURED 2026-09-05 with
 # `extractor.graph_fragment_ledger()` over all 25 corpora then in the fragment, on the tree
 # that retired P6: `{'corpora': 25, 'raw': 498, 'P1': 233, 'P2': 0,
-# 'compared': 265}`. Of the **78** leaf-TARGET `Edge` rows the selector below
+# 'compared': 265}`. Of the **78** leaf-TARGET pairs the selector below
 # sees (`_MIN_LEAF_ROWS`, same predicate, one test down), **76** reach the compare
 # arm and the other **2** are closure-only rows P1 drops first — 76 = 78 - 2, and
 # those 76 are exactly the rows P6 used to drop. Set AT measured reality per the
@@ -170,7 +170,7 @@ _MIN_LEAF_COMPARED = 76
 
 
 def test_leaf_rows_reach_the_compare_arm():
-    """Leaf-family (`<rel>.<n>`) edge rows are COMPARED against Lean, not filtered.
+    """Leaf-family (`<rel>.<n>`) pairs are COMPARED against Lean, not filtered.
 
     **This is the permanent sabotage for the P6 retirement (2026-09-05).** P6
     dropped every Python direct edge whose TARGET predicate contained `'.'`,
@@ -193,7 +193,7 @@ def test_leaf_rows_reach_the_compare_arm():
          (provenance in that constant's comment), so a filter that drops only
          SOME leaf rows is caught too.
 
-    Deliberately runs the RAW `Edge` rows through `_edge_projection` itself,
+    Deliberately runs the RAW stored pairs through `_edge_projection` itself,
     not through `projection_ledger`'s aggregate: the ledger no longer has a key
     that would move if leaf rows started being dropped again (they would simply
     vanish from `compared` into a new bucket), which is exactly the blind spot
@@ -250,7 +250,7 @@ def test_leaf_rows_reach_the_compare_arm():
 # Anti-vacuity floor for the leaf-row structural pin below. Measured 2026-08-09
 # over all 25 in-fragment corpora (`GRAPH_FRAGMENT` had just grown 23 -> 25 with
 # `reconvergent_diamond` / `reconvergent_derived`; the 2026-08-08 measurement of
-# the 23-corpus set was 75 = 73 + 2): **78** leaf-TARGET `Edge` rows — 76 of
+# the 23-corpus set was 75 = 73 + 2): **78** leaf-TARGET pairs — 76 of
 # them surviving P1 (and hence, while P6 was live, P6-dropped), the other 2
 # closure-only rows P1 drops first. Set AT measured reality per the repo's floor
 # discipline.
@@ -260,7 +260,8 @@ def test_leaf_rows_reach_the_compare_arm():
 #   from sqlmodel import select
 #   from formal.conformance.corpus import SCHEMAS, GRAPH_FRAGMENT
 #   from formal.conformance.backends import graphindex_drive
-#   from zanzibar.graphindex.models import Edge, Node
+#   from zanzibar.graphindex.models import Node
+#   from zanzibar.graphindex.pairstore import iter_pairs
 #   n = 0
 #   for name in sorted(GRAPH_FRAGMENT):
 #       sch, tup, ow = SCHEMAS[name]
@@ -268,7 +269,7 @@ def test_leaf_rows_reach_the_compare_arm():
 #       preds = {x.id: x.predicate
 #                for x in s.exec(select(Node).where(Node.store_id == sid))}
 #       n += sum('.' in preds[e.object_id] and preds[e.object_id] != '...'
-#                for e in s.exec(select(Edge).where(Edge.store_id == sid)))
+#                for e in iter_pairs(s, sid))
 #       s.close()
 #   print(n)"
 # ★ SABOTAGE (2026-08-09, at floor 78): adding `if e.direct_edge_count <= 0:
@@ -666,7 +667,7 @@ def test_residue_rich_corpus_is_really_rich():
 
 @pytest.mark.parametrize("name", sorted(GRAPH_FRAGMENT))
 def test_python_nodes_are_all_justified(name):
-    """No orphan `Node` rows: every node is an endpoint of some `Edge` row or
+    """No orphan `Node` rows: every node is an endpoint of some stored pair or
     is referenced by a residue (as the row's object node, or inside `neg`/`upos`).
 
     HONESTY (read this before citing it): this is **not** a Lean comparison and

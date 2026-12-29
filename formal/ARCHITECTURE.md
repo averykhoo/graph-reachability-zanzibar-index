@@ -614,8 +614,8 @@ per-field argument or a Lean witness makes it so.
    compared exactly and the derived arm is golden-pinned**, P2 bridge edges — inert — P5 node GC, under which **no `Node` row is
    compared at all**, and **P7** `Residue.version`, declared as a projection
    2026-07-27 after being dropped silently) would not fail it; each is pinned elsewhere
-   and documented in `extractor.py`. Two artifacts sit outside the canonical form
-   entirely: the `Edge.derived` flag and the outbox rows/watermark (drained-ness is
+   and documented in `extractor.py`. One artifact sits outside the canonical form
+   entirely: the outbox rows/watermark (drained-ness is
    gated as a boolean, not row equality) — pinned only by Python-internal I5/I10 + the
    §8.3 verifier, never against Lean.
 

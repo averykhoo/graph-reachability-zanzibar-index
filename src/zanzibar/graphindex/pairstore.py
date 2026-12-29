@@ -35,7 +35,9 @@ _ROW_FORM_TABLES = ('zanzibar_edge_v2', 'zanzibar_residue_ref_v2')
 
 def refuse_row_form(session: Session, store_id: str) -> None:
     """Raise ``InvariantViolation`` when a row table still holds rows of ``store_id``: nothing
-    reads them, so the store would answer as if it held no pair. Reads only."""
+    reads them, so the store would answer as if it held no pair. Reads only. A raw
+    ``WildcardIndex`` or ``advance_index`` is not guarded: on such a database it can give a
+    wrong ALLOW."""
     # TK-372 step S10: why the refusal, and no migration.
     held = row_form_tables(session, store_id)
     if held:

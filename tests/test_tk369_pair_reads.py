@@ -27,6 +27,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 import pytest
+from pyroaring import BitMap
 from sqlalchemy import create_engine, delete, event, text
 from sqlmodel import Session, select
 
@@ -515,16 +516,19 @@ def test_an_audit_of_the_outbox_reads_the_pairs(engine):
             verify_outbox_deltas(s, 'sets', 0, verify_all=True)
 
 
-def test_a_residue_grant_to_one_subject(engine):
-    """``upos`` grants a subject the stars of a residue do not cover, and overrides ``neg``."""
-    with Session(engine) as s:
-        side = docs(s).sets
-        other, star = '[["group", "member"]]', '[["user", "..."]]'
-        residues = [('plain', '[]', '[]', '[5]', 5), ('other-star', other, '[]', '[5]', 5),
-                    ('refused', star, '[5]', '[]', 5), ('granted-back', star, '[5]', '[5]', 5),
-                    ('covered', star, '[]', '[]', 5), ('not-mine', '[]', '[]', '[6]', 5)]
-        assert side._granted_by_residues('user', '...', residues) == {
-            'plain', 'other-star', 'granted-back', 'covered'}
+def test_a_residue_grant_to_one_subject():
+    """``upos`` grants a subject the stars of a residue do not cover, and overrides ``neg``.
+
+    Sabotage (2026-12-29, each alone): ``_Grants.into`` without ``& ~neg``, ``assert BitMap([1, 2, 3, 4,
+    5]) == BitMap([1, 2, 4, 5])``; without ``upos``, ``assert BitMap([5]) == BitMap([1, 2, 4, 5])``.
+    """
+    bits = lambda *objects: pairsets.encode_bits(sum(1 << o for o in objects))
+    every = bits(1, 2, 3, 4, 5, 6)          # the family; object 6 names another subject only
+    grants, found = pairreads._Grants(), BitMap()
+    grants.add(2, 0, bits(3, 4, 5), every, None)                   # the star covers the subject
+    grants.add(3, 0, bits(3, 4), every, bits(1, 2, 4))             # its ``neg``, then ``upos``
+    grants.into(found)
+    assert found == BitMap([1, 2, 4, 5])
 
 
 def test_a_chunk_that_holds_nothing_is_refused(engine):
