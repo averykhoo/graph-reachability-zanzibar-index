@@ -1,6 +1,6 @@
 """"What can X see" reads only what can grant: the graph index's forward lookups, filtered,
 unfiltered and as a bitmap, against the reads they replace (kept here as the control) and the
-oracle, on random worlds, on rows and on sets, on SQLite and (``ZANZIBAR_TEST_DSN``) PostgreSQL.
+oracle, on random worlds, on SQLite and (``ZANZIBAR_TEST_DSN``) PostgreSQL.
 
 What the new reads rest on: a residue's ``upos`` holds userset ids alone, so for a bare subject
 only a residue row with a star can grant; and a node id keeps its name and is never reused, so
@@ -268,14 +268,13 @@ FLOORS = {'unfiltered ids': 2000, 'markers': 20, 'subjects bare': 100, 'subjects
 
 
 def _compare_world(session, one, n, seen: Counter, names=None) -> None:
-    names = names or dict(src=f'src{n}', rows=f'rows{n}', sets=f'sets{n}')
+    names = names or dict(src=f'src{n}', sets=f'sets{n}')
     w = World(session, one, n, **names)
-    for side in (w.rows, w.sets):
-        compare_forward(w, side, seen, oracle=True)
-        # The internal reads apply no self-relation, so a userset subject reads the residues:
-        # the reads for which ``upos`` matters.
-        side._reflexive_reads = False
-        compare_forward(w, side, seen, oracle=False)
+    compare_forward(w, w.sets, seen, oracle=True)
+    # The internal reads apply no self-relation, so a userset subject reads the residues:
+    # the reads for which ``upos`` matters.
+    w.sets._reflexive_reads = False
+    compare_forward(w, w.sets, seen, oracle=False)
 
 
 @pytest.mark.parametrize('seed', range(3))
@@ -284,9 +283,9 @@ def test_same_answers(engine, monkeypatch, seed):
 
     Sabotage (2026-12-27), one change to the code at a time, then restored:
 
-    * ``pairreads.forward`` reads ``'[]'`` for ``r.neg`` (exclusions dropped, sets) -- 6 failed,
+    * ``pairreads.forward`` reads ``'[]'`` for ``r.neg`` (exclusions dropped) -- 6 failed,
       ``assert {3, 5, 6, 10, 11} == {3, 6, 10, 11}``
-    * ``_granted_by_residues`` ignores ``neg`` (both forms and the unfiltered lookup) -- 10
+    * ``_granted_by_residues`` ignores ``neg`` (and in the unfiltered lookup) -- 10
       failed, ``AssertionError: ('...', 'user', 'u0')``
     * every subject read as bare (``s_pred == '...'`` made ``True`` in both filters) -- 6
       failed, ``AssertionError: ('member', 'group', 'g1')``
@@ -294,7 +293,7 @@ def test_same_answers(engine, monkeypatch, seed):
       missed) -- 6 failed, ``AssertionError: ('...', 'user', 'u0')``
     * ``pairreads.reached`` reads any family of a chunk (no ``type`` and ``predicate`` in the
       family subquery) -- 5 failed, ``AssertionError: ('...', 'user', 'u0')``
-    * the sets form asks no wildcard node -- 5 failed,
+    * the read asks no wildcard node -- 5 failed,
       ``assert ... set() != {('group', 'plain', 'any')}``
     * ``numbers_of`` joins the ordinal by name alone (another type's number) -- 4 failed,
       ``InvariantViolation: two names of type 'doc' have one ordinal``
@@ -314,17 +313,16 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
         for n, one in enumerate([rich(1), rich(2), rich(3), rich(4), page_graph(1),
                                  t369._nth_world('crossed', 0),
                                  t369._nth_world('mixed parents', 1)]):
-            w = World(s, one, n, src=f'src{n}', rows=f'rows{n}', sets=f'sets{n}')
+            w = World(s, one, n, src=f'src{n}', sets=f'sets{n}')
             for stars, neg, upos in s.execute(text(
                     'select stars, neg, upos from zanzibar_residue_v2 where store_id = :s'),
                     dict(s=f'sets{n}')):
                 seen['with stars'] += stars != '[]'
                 seen['with neg'] += neg != '[]'
                 seen['with upos'] += upos != '[]'
-            for side in (w.rows, w.sets):
-                compare_forward(w, side, seen, oracle=True)
-                side._reflexive_reads = False
-                compare_forward(w, side, seen, oracle=False)
+            compare_forward(w, w.sets, seen, oracle=True)
+            w.sets._reflexive_reads = False
+            compare_forward(w, w.sets, seen, oracle=False)
     print(dict(seen))
     assert {k: seen[k] for k, v in FLOORS.items() if seen[k] < v} == {}
 
@@ -386,14 +384,12 @@ def test_upos_holds_usersets_alone(engine, family):
         assert sum(total.values()) > 50, total
 
 
-@pytest.mark.parametrize('name', ['rows', 'sets'])
-def test_a_bare_subject_reads_only_rows_with_a_star(engine, name):
+def test_a_bare_subject_reads_only_rows_with_a_star(engine):
     """The rows a bare subject does not read grant it nothing; a userset subject that reads
     residues (no self-relation) reads them, and is granted by one of them."""
     with Session(engine) as s:
         w = World(s, rich(2), 2)
-        side = w.index(name)
-        side.idx.sets_form = name == 'sets'
+        side = w.sets
         side._reflexive_reads = False
         for subject, bare in ((('...', 'user', 'u0'), True), (('member', 'group', 'g1'), False)):
             for read, args in ((side._forward_names, (*subject, 'doc', 'can_view')),
@@ -420,8 +416,7 @@ def _ask(side, subject=('...', 'user', 'u0'), relation='can_view', **kw):
 
 
 @pytest.mark.parametrize('dense', [False, True])
-@pytest.mark.parametrize('name', ['rows', 'sets'])
-def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dense):
+def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, dense):
     """One statement on pairs, one that numbers, and no name read for an id that has a number;
     a name whose number row is gone is listed in ``unmapped``, as before; a subject with
     nothing, and a store with no map.
@@ -435,12 +430,11 @@ def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dens
         monkeypatch.setattr(pairreads, 'IDS_PER_STATEMENT', 3)
     with Session(engine) as s:
         w = World(s, rich(2), 2)
-        side = w.index(name)
-        side.idx.sets_form = name == 'sets'
+        side = w.sets
         subject = ('...', 'user', 'u0')
         with t369._statements(s) as seen:
             got = _ask(side)
-        same_bitmap(got, old_bitmap(side, subject, 'doc', 'can_view'), name)
+        same_bitmap(got, old_bitmap(side, subject, 'doc', 'can_view'), subject)
         assert len(got.bitmap()) > 3 and got.unmapped == ()
         assert len(t369._on_pairs(seen)) == 1, seen
         assert not [q for q in seen if re.search(r'select (id, )?name from zanzibar_node_v2', q)], seen
@@ -453,13 +447,13 @@ def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dens
                        'and name = :n'), dict(s=side.idx.store_id, n=lost))
         got = _ask(side)
         assert got.unmapped == (lost,)
-        same_bitmap(got, old_bitmap(side, subject, 'doc', 'can_view'), name)
+        same_bitmap(got, old_bitmap(side, subject, 'doc', 'can_view'), subject)
         mine = _ask(side, ids=BitmapIds('mine', lambda names: {n: int(n[1:]) for n in names}))
         assert mine.space == 'mine' and set(mine.bitmap()) == {
             int(n[1:]) for n in old_forward(side, subject, 'doc', 'can_view')[0]}
 
         nothing = _ask(side, ('...', 'user', 'nobody'), 'can_edit')
-        same_bitmap(nothing, old_bitmap(side, ('...', 'user', 'nobody'), 'doc', 'can_edit'), name)
+        same_bitmap(nothing, old_bitmap(side, ('...', 'user', 'nobody'), 'doc', 'can_edit'), 'nobody')
         assert not nothing.bitmap() and nothing.scope.generation == got.scope.generation
 
         s.execute(text('delete from zanzibar_index_generation_v2 where store_id = :s'),
@@ -469,8 +463,7 @@ def test_a_bitmap_names_only_what_has_no_ordinal(engine, monkeypatch, name, dens
                 _ask(side, subject, 'can_edit' if subject[2] == 'nobody' else 'can_view')
 
 
-@pytest.mark.parametrize('into_sets', [True, False])
-def test_a_commit_between_the_ids_and_the_numbers(engine, monkeypatch, into_sets):
+def test_a_commit_between_the_ids_and_the_numbers(engine, monkeypatch):
     """The ids of one build are numbered after another replaced it: all is read again, and
     the answer is the new state under the new generation.
 
@@ -489,7 +482,7 @@ def test_a_commit_between_the_ids_and_the_numbers(engine, monkeypatch, into_sets
         def late(*args):
             if not done:
                 done.append(True)
-                t369._revoke_and_rebuild(engine, into_sets)
+                t369._revoke_and_rebuild(engine)
             return real(*args)
 
         monkeypatch.setattr(id_map, 'numbers_of', late)
@@ -497,7 +490,7 @@ def test_a_commit_between_the_ids_and_the_numbers(engine, monkeypatch, into_sets
         assert done
         monkeypatch.undo()
         fresh = w.index('sets')
-        same_bitmap(got, old_bitmap(fresh, ('...', 'user', 'bo'), 'doc', 'viewer'), into_sets)
+        same_bitmap(got, old_bitmap(fresh, ('...', 'user', 'bo'), 'doc', 'viewer'), 'bo')
         assert len(got.bitmap()) == len(first.bitmap()) - 1
         assert got.scope.generation != first.scope.generation
 
@@ -516,8 +509,7 @@ def test_another_stores_ids_are_not_numbered_and_reach_nothing(engine, monkeypat
     t369._small(monkeypatch, tiny=False)
     with Session(engine) as s:
         w = t369.docs(s)
-        t369._build(s, 'src', 'sets2', sets=True)
-        t369._build(s, 'src', 'rows2', sets=False)
+        t369._build(s, 'src', 'sets2')
         foreign = w.index('sets2')
         al = foreign.idx.resolve_node_ids([('...', 'user', 'al', '')])[('...', 'user', 'al', '')]
         theirs, _ = foreign._forward_ids('...', 'user', 'al', 'doc', 'viewer')
@@ -529,15 +521,11 @@ def test_another_stores_ids_are_not_numbered_and_reach_nothing(engine, monkeypat
                 _, ordinals, nameless, gone = id_map.numbers_of(
                     s, 'sets', theirs, 'doc', 'viewer')
                 assert (list(ordinals), nameless, gone) == ([], [], len(theirs)), dense
-        for name in ('rows', 'sets'):
-            side = w.index(name)
-            side.idx.sets_form = name == 'sets'
-            other = 'sets2' if name == 'sets' else 'rows2'
-            nid = w.index(other).idx.resolve_node_ids([('...', 'user', 'al', '')])[
-                ('...', 'user', 'al', '')]
-            result = LookupResult()
-            (side._reached_sets if name == 'sets' else side._reached_rows)(nid, result)
-            assert (result.node_ids, result.markers) == (set(), set()), name
+        nid = w.index('sets2').idx.resolve_node_ids([('...', 'user', 'al', '')])[
+            ('...', 'user', 'al', '')]
+        result = LookupResult()
+        w.sets._reached_sets(nid, result)
+        assert (result.node_ids, result.markers) == (set(), set())
         assert al
 
 
@@ -569,16 +557,14 @@ WILD_FACTS = [('...', 'user', '*', 'viewer', 'doc', 'd1'), ('...', 'user', 'al',
               ('...', 'user', 'al', 'member', 'group', 'g'), ('member', 'group', '*', 'open', 'doc', 'd1')]
 
 
-@pytest.mark.parametrize('name', ['rows', 'sets'])
-def test_the_markers_and_no_leaf(engine, monkeypatch, name):
+def test_the_markers_and_no_leaf(engine, monkeypatch):
     """Both wildcard markers are listed, no leaf node is, and the pairs are read by ONE
-    statement for both of the subject's nodes (TK-380; one for each node before), on sets
-    through ``reach_where``."""
+    statement for both of the subject's nodes (TK-380; one for each node before), through
+    ``reach_where``."""
     t369._small(monkeypatch, tiny=True)
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
-        side = w.index(name)
-        side.idx.sets_form = name == 'sets'
+        side = w.sets
         with t369._statements(s) as seen:
             got = side.lookup('...', 'user', 'al')
         assert got.markers == {('group', 'member', 'any'), ('doc', 'owner', 'all')}, got.markers
@@ -590,30 +576,11 @@ def test_the_markers_and_no_leaf(engine, monkeypatch, name):
                     side.idx._load_nodes(got.node_ids).values()} & leaves
         pairs = t369._on_pairs(seen)
         assert len(pairs) == 1, seen
-        if name == 'sets':
-            assert all('zanzibar_reach_where_v2' in q for q in pairs), pairs
+        assert all('zanzibar_reach_where_v2' in q for q in pairs), pairs
 
 
-@pytest.mark.parametrize('name', ['rows', 'sets'])
-def test_a_wrong_guess_of_the_form_is_corrected(engine, name):
-    with Session(engine) as s:
-        w = World(s, rich(2), 2)
-        right = w.index(name).lookup('...', 'user', 'u0')
-        bits = set(_ask(w.index(name)).bitmap())
-        for read in (lambda i: i.lookup('...', 'user', 'u0'), _ask):
-            wrong = w.index(name)
-            wrong.idx.sets_form = name == 'rows'
-            got = read(wrong)
-            assert wrong.idx.sets_form is (name == 'sets')
-            if isinstance(got, LookupResult):
-                assert (got.node_ids, got.markers) == (right.node_ids, right.markers)
-            else:
-                assert set(got.bitmap()) == bits and bits
-
-
-@pytest.mark.parametrize('name', ['rows', 'sets'])
 @pytest.mark.parametrize('dense', [False, True])
-def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
+def test_every_statement_takes_an_index(tmp_path, monkeypatch, dense):
     """SQLite with no statistics: no new statement scans a table."""
     if dense:
         monkeypatch.setattr(pairreads, 'DENSE_ANSWER', 0)
@@ -624,8 +591,7 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
         w = World(s, rich(2), 2)
         assert not s.execute(text(
             "select name from sqlite_master where name = 'sqlite_stat1'")).all()
-        side = w.index(name)
-        side.idx.sets_form = name == 'sets'
+        side = w.sets
 
         def note(conn, cursor, statement, parameters, context, executemany):
             heard.append((statement, parameters))
@@ -652,23 +618,13 @@ def test_every_statement_takes_an_index(tmp_path, monkeypatch, name, dense):
         assert plan[0] == ('SEARCH n USING COVERING INDEX sqlite_autoindex_zanzibar_node_v2_1 '
                            '(store_id=? AND predicate=? AND type=?)' if dense else
                            'SEARCH n USING INTEGER PRIMARY KEY (rowid=?)'), plan
-    if name == 'rows':
-        # The unfiltered lookup's one statement: the store's residues lead (TK-380).
-        assert any('SEARCH zanzibar_residue_v2 USING INDEX ix_zanzibar_residue_v2_store_id (store_id=?)'
-                   in line for p in plan_of('from zanzibar_residue_v2 join') for line in p)
-    else:       # the residue rows are not read: the sets over them are (TK-382), by their key
-        for marker in ('from zanzibar_residue_star_v2', 'from zanzibar_residue_by_subject_v2'):
-            for plan in plan_of(marker):
-                assert any('SEARCH r USING PRIMARY KEY' in p for p in plan), plan
-        assert not [q for q in plans if 'from zanzibar_residue_v2 ' in q.lower() + ' ']
-    if name == 'sets':
-        assert any('SEARCH w USING PRIMARY KEY (subject_id=?)' in p
-                   for p in plan_of('from zanzibar_reach_where_v2'))
-    else:
-        assert any(line.startswith('SEARCH zanzibar_edge_v2 USING INDEX '
-                                   'sqlite_autoindex_zanzibar_edge_v2_1 (store_id=? AND subject_id=?)')
-                   for p in plan_of('select zanzibar_node_v2.id, zanzibar_node_v2.wildcard')
-                   for line in p)
+    # the residue rows are not read: the sets over them are (TK-382), by their key
+    for marker in ('from zanzibar_residue_star_v2', 'from zanzibar_residue_by_subject_v2'):
+        for plan in plan_of(marker):
+            assert any('SEARCH r USING PRIMARY KEY' in p for p in plan), plan
+    assert not [q for q in plans if 'from zanzibar_residue_v2 ' in q.lower() + ' ']
+    assert any('SEARCH w USING PRIMARY KEY (subject_id=?)' in p
+               for p in plan_of('from zanzibar_reach_where_v2'))
 
 
 # --------------------------------------------------------------------------- #
@@ -683,14 +639,13 @@ def test_a_bitmap_of_a_userset_applies_the_self_relation(engine):
     ``_forward_ids`` -- ``assert 0 == 1``."""
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
-        side = w.index('rows')
+        side = w.sets
         ask = dict(object_type='group', relation='member')
         assert side.check('member', 'group', 'g', 'member', 'group', 'g')
         assert len(side.lookup_bitmap('member', 'group', 'g', **ask).bitmap()) == 1
 
 
-@pytest.mark.parametrize('name', ['rows', 'sets'])
-def test_a_bitmap_of_a_leaf_is_empty_and_the_watermark_is_kept(engine, name):
+def test_a_bitmap_of_a_leaf_is_empty_and_the_watermark_is_kept(engine):
     """A leaf family is storage: asked by name it lists nobody's grants, or the operands of a
     ``but not`` would be handed out.
 
@@ -698,8 +653,7 @@ def test_a_bitmap_of_a_leaf_is_empty_and_the_watermark_is_kept(engine, name):
     the caller's ``ops`` ignored."""
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
-        side = w.index(name)
-        side.idx.sets_form = name == 'sets'
+        side = w.sets
         leaves = sorted(p for t, p in side.schema_info.leaf_families if t == 'doc')
         assert leaves
         reached = {(n.type, n.predicate) for n in side.idx._load_nodes(
@@ -718,8 +672,7 @@ def test_markers_past_one_statement_of_wildcard_shapes(engine, monkeypatch):
     monkeypatch.setattr(pairreads, 'KEYS_PER_STATEMENT', 1)
     with Session(engine) as s:
         w = World(s, (WILD, WILD_OWC, WILD_FACTS))
-        side = w.index('sets')
-        side.idx.sets_form = True
+        side = w.sets
         assert side.lookup('...', 'user', 'al').markers == {
             ('group', 'member', 'any'), ('doc', 'owner', 'all')}
 
@@ -732,7 +685,7 @@ def test_ordinals_of_two_generations_are_not_mixed(engine, monkeypatch):
     monkeypatch.setattr(pairreads, 'IDS_PER_STATEMENT', 3)
     with Session(engine) as s:
         w = World(s, rich(2), 2)
-        side = w.index('rows')
+        side = w.sets
         ids, _ = side._forward_ids('...', 'user', 'u0', 'doc', 'can_view')
         assert len(ids) > 3
         asked = []
@@ -743,10 +696,10 @@ def test_ordinals_of_two_generations_are_not_mixed(engine, monkeypatch):
                 if len(asked) == 1:
                     s.connection().exec_driver_sql(
                         'update zanzibar_index_generation_v2 set generation = generation - 1 '
-                        "where store_id = 'rows'")
+                        "where store_id = 'sets'")
         event.listen(engine, 'after_cursor_execute', renumber)
         try:
-            generation, *_ = id_map.numbers_of(s, 'rows', ids, 'doc', 'can_view')
+            generation, *_ = id_map.numbers_of(s, 'sets', ids, 'doc', 'can_view')
         finally:
             event.remove(engine, 'after_cursor_execute', renumber)
         assert len(asked) > 1 and generation is None

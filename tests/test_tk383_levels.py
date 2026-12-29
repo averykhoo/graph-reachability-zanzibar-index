@@ -43,11 +43,11 @@ def _wide(schema, pages, users, rng):
             worlds.member_of('g', rel, f'page:{root}')]
 
 
-def _compare(engine, schema, seed, *, sets, sync, bound, steps):
+def _compare(engine, schema, seed, *, sync, bound, steps):
     """One history on three stores: the shipped solve, the per-key solve, and the shipped one
     at ``bound`` pairs in memory (pieces cut, chunks short). Returns ``(writes, batches the
     levels evaluated)``."""
-    stores = {who: ch._Stored(engine, schema, f'{who}{seed}', sets=sets, sync=sync,
+    stores = {who: ch._Stored(engine, schema, f'{who}{seed}', sync=sync,
                               chunk=ch.WHOLE)
               for who in ('levels', 'perkey', 'small')}
     queries = [q for q in worlds.grid(schema, ch.PAGES, ch.USERS)]
@@ -94,18 +94,17 @@ def _compare(engine, schema, seed, *, sets, sync, bound, steps):
 SEEDS = {'view': 3, 'gated': 4, 'mixed': 5, 'nest': 6}
 
 
-@pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
 @pytest.mark.parametrize('sync', [True, False], ids=['sync', 'async'])
 @pytest.mark.parametrize('name', SEEDS)
-def test_the_levels_leave_what_the_per_key_solve_leaves(name, sync, sets):
+def test_the_levels_leave_what_the_per_key_solve_leaves(name, sync):
     done, together = _compare(cw._memory_engine(None), ch.SCHEMAS[name], SEEDS[name],
-                              sets=sets, sync=sync, bound=12, steps=20)
+                              sync=sync, bound=12, steps=20)
     assert done >= 18
     assert max(together, default=0) > 1             # levels of more than one key were reached
 
 
 def test_the_levels_on_the_database_of_the_run(tmp_path):
-    done, _together = _compare(cw.engine_for(tmp_path), worlds.VIEW, 7, sets=True, sync=True,
+    done, _together = _compare(cw.engine_for(tmp_path), worlds.VIEW, 7, sync=True,
                                bound=12, steps=10)
     assert done >= 10
 

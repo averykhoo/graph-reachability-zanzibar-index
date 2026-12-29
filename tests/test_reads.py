@@ -62,11 +62,10 @@ def _count_statements(session):
         event.remove(engine, 'before_cursor_execute', counter)
 
 
-@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
-def test_untainted_check_is_one_edge_statement(load_fga_schema, rows):
+def test_untainted_check_is_one_edge_statement(load_fga_schema):
     rs = parse_openfga_schema(load_fga_schema('wildcards.fga'))
-    session, widx = make_wildcard_index(rs.schema_info, rows=rows)
-    table = 'zanzibar_edge_v2' if rows else 'zanzibar_reach_out_v2'
+    session, widx = make_wildcard_index(rs.schema_info)
+    table = 'zanzibar_reach_out_v2'
     widx.add_tuple('...', 'user', '*', 'viewer', 'folder', 'root')
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'folder', 'root')
     session.commit()

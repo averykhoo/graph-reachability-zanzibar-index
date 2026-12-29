@@ -4,7 +4,7 @@ Invariant checker + paranoia mode for the graph index.
 Numbered invariants of the graph index. This module carries the *state*
 invariants that can be asserted from a session snapshot:
 
-  I1  count algebra: per persisted edge row, ``indirect >= direct`` and ``indirect > 0``
+  I1  count algebra: per persisted pair, ``indirect >= direct`` and ``indirect > 0``
       (the core's exact asserted form, core.py); no zero-reachability rows survive.
   I2  acyclicity: the direct-edge graph is a DAG.
   I3  bridge hygiene: every bridge edge is justified by a declared bridged shape and a
@@ -14,7 +14,7 @@ invariants that can be asserted from a session snapshot:
       concrete middle of the w_all -> concrete -> w_any crossing exists -- with both
       bridges -- for every live ENTITY of the shape's type, not merely for entities
       that happen to intern a node of that shape.
-  I4-I7 cover derived-predicate state (namespace classification, derived-flag
+  I4-I7 cover derived-predicate state (namespace classification, derived-relation
       exclusivity, residue placement, residue-version monotonicity); I10 is outbox
       row sanity and I13 node reference-count degree. ``check_invariants`` lists
       exactly what it runs.
@@ -57,13 +57,11 @@ too expensive for production, while a cheaper tier can still run there:
   ``'full'``     everything above: ``check_invariants`` plus the delta-scoped BFS verifier, pre-commit AND post-commit
                  in a fresh session. O(store) per commit, plus O(pairs x edges) for
                  the verifier. Prerelease/test tier. The verifier's worklist is NOT the
-                 outbox alone (TK-339): the guard records every ``Edge`` row a flush
-                 inserted or deleted (``ParanoiaGuard.touched``) and notices a Core
-                 write to the ``Edge`` table made through ``Session.execute``
-                 (``verify_all``), so a closure change that no outbox row reports is
-                 still checked against BFS, and on a schema with derived relations a
-                 flip with no outbox row fails outright. ``ParanoiaGuard`` lists what
-                 still escapes.
+                 outbox alone (TK-339): each write call tells the guard the pairs it
+                 inserted or deleted (``note_edge_flips``), so a closure change that no
+                 outbox row reports is still checked against BFS, and on a schema with
+                 derived relations a flip with no outbox row fails outright.
+                 ``ParanoiaGuard`` lists what still escapes.
   ``'fixpoint'`` everything ``'full'`` runs, PLUS a per-cascade I9 check: after each cascade
                  drains, re-reconcile every key the cascade SCHEDULED and require each
                  to be a fixpoint. It is the only detector for an execution-side
@@ -105,12 +103,12 @@ from typing import Any, NamedTuple, NoReturn, TYPE_CHECKING
 
 import json
 
-from sqlalchemy import Engine, event, tuple_, union_all
+from sqlalchemy import Engine, event, tuple_
 from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
 from . import pairstore
-from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node, ResidueRef, Residue
+from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Node, Residue
 from .outbox import outbox_watermark, rows_since_snapshot
 
 if TYPE_CHECKING:
@@ -232,13 +230,13 @@ def resolve_paranoia_level(explicit: 'bool | int | str | None' = None, *,
 
 def _load(session: Session, store_id: str, *,
           every_pair: bool = True) -> tuple[list[Node], list[pairstore.StoredPair]]:
-    """The nodes and pairs of the store. ``every_pair=False``: of a set store only the direct
-    pairs are kept (its audit checks the others as they pass, ``pairaudit.py``)."""
+    """The nodes and pairs of the store. ``every_pair=False``: only the direct pairs are kept
+    (the audit checks the others as they pass, ``pairaudit.py``)."""
     # As stored now: a row the session already holds would keep its old values (TK-391).
     nodes = list(session.exec(select(Node).where(Node.store_id == store_id)
                               .execution_options(populate_existing=True)).all())
     return nodes, [p for p in pairstore.iter_pairs(session, store_id)
-                   if every_pair or p.derived is not None or p.direct_edge_count]
+                   if every_pair or p.direct_edge_count]
 
 
 def _fail(msg: str) -> NoReturn:
@@ -266,15 +264,14 @@ def check_invariants(session: Session, store_id: str,
 
     ``schema_info`` gates the schema-dependent invariants: the rest of I3 (bridge
     completeness/exclusivity), I14 crossing-middle completeness, I4 namespace
-    classification, I5 derived-flag exclusivity, I6 residue placement; without it
+    classification, I5 derived-relation exclusivity, I6 residue placement; without it
     only the schema-independent ones run. ``residue_versions`` (a mutable dict the caller keeps across checks) enables
     I7 version monotonicity.
 
-    A store whose pairs are compressed sets is held to the same invariants and, on the way,
-    to the rules of that form (``pairaudit.py``: both directions, path counts recounted from
-    the direct edges, families, ``reach_where``, dead ids, empty rows). It stores no
-    ``derived`` flag, so I5 is held by the write's refusal (``core.py``) and checked here only
-    in part: a direct edge into a derived relation is refused when its object node is
+    On the way the store is held to the rules of its stored form (``pairaudit.py``: both
+    directions, path counts recounted from the direct edges, families, ``reach_where``, the
+    reverse index over residues, dead ids, empty rows). No flag says who wrote an edge, so I5
+    is held by the write's refusal (``core.py``) and checked here only in part: a direct edge into a derived relation is refused when its object node is
     implicit, or when it was added twice. One stray edge onto a node that is already
     explicit, as the processor's own are, passes; only ``audit_fixpoint`` finds it.
 
@@ -491,7 +488,7 @@ def check_i14_delta(session: Session, store_id: str, schema_info: 'SchemaInfo',
     rare wildcard-node create/delete -- never O(store). Vacuous (no query at all) when
     the schema has no crossable shape, i.e. on every plain OpenFGA schema.
 
-    Blind spot, by design: a bridge ``Edge`` row changed WITHOUT its endpoints'
+    Blind spot, by design: a bridge edge changed WITHOUT its endpoints'
     ``reference_count`` moving touches no node; that is I13 corruption, which only the
     full tier sees.
     """
@@ -534,21 +531,12 @@ def check_i14_delta(session: Session, store_id: str, schema_info: 'SchemaInfo',
     mid_ids = sorted({n.id for n in concrete if (n.type, n.predicate) in crossable})
     direct_edge_set = pairstore.direct_pairs_between(session, store_id, mid_ids,
                                                      wildcard_ids)
-    try:
-        _check_i14(crossable, concrete, wildcards, direct_edge_set)
-    except InvariantViolation:
-        # A store in the set form has no edge rows: ask its sets before refusing. Only after
-        # a failure, so a store on rows runs no statement for it. The clause only requires
-        # edges, so an empty set of rows cannot pass where the sets would fail.
-        in_sets = pairstore.direct_pairs_of_sets(session, store_id, mid_ids, wildcard_ids)
-        if in_sets is None:
-            raise
-        _check_i14(crossable, concrete, wildcards, in_sets)
+    _check_i14(crossable, concrete, wildcards, direct_edge_set)
 
 
 def _check_derived_invariants(session: Session, store_id: str, schema_info,
                               nodes, edges, by_id, residue_versions) -> None:
-    """I4 namespace classification, I5 derived-flag exclusivity, I6 residue placement,
+    """I4 namespace classification, I5 derived-relation exclusivity, I6 residue placement,
     I7 residue-version monotonicity (boolean spec §8.2)."""
     leaf_families = schema_info.leaf_families
     derived_families = schema_info.derived_families
@@ -562,69 +550,39 @@ def _check_derived_invariants(session: Session, store_id: str, schema_info,
         if n.wildcard == 'all' and (key in leaf_families or key in derived_families):
             _fail(f'I4: w_all node on a leaf/derived family: {n}')
 
-    # I5: derived=True iff a direct edge into a derived-public family; nowhere else.
+    # I5: no flag is stored, and the write refuses a stray edge (``core.py``, TK-388). Of one
+    # already stored only this can be told: the processor pins the node explicit and adds an
+    # edge once.
     for e in edges:
         o = by_id.get(e.object_id)
-        if o is None:
+        if (o is None or o.wildcard != '' or (o.type, o.predicate) not in derived_families
+                or e.direct_edge_count == 0):
             continue
-        on_derived = (o.type, o.predicate) in derived_families and o.wildcard == ''
-        if e.derived is None:           # the set form keeps no flag; the write refuses a
-            # stray edge (``core.py``, TK-388). Of one already stored only this can be told:
-            # the processor pins the node explicit and adds an edge once.
-            if on_derived and e.direct_edge_count > 0 and (o.implicit or e.direct_edge_count > 1):
-                _fail(f'I5: a direct edge into a derived relation that the processor did not '
-                      f'write (node implicit={o.implicit}, direct count '
-                      f'{e.direct_edge_count}): {e} on {o}')
-            continue
-        if e.direct_edge_count > 0 and on_derived:
-            if not e.derived:
-                _fail(f'I5: direct edge into derived family lacks the derived flag: {e}')
-        elif e.derived:
-            _fail(f'I5: derived flag on a non-derived-direct edge row: {e}')
+        if o.implicit or e.direct_edge_count > 1:
+            _fail(f'I5: a direct edge into a derived relation that the processor did not '
+                  f'write (node implicit={o.implicit}, direct count '
+                  f'{e.direct_edge_count}): {e} on {o}')
 
     # I6 / I7: residue placement + version monotonicity.
     rows = session.exec(select(Residue).where(Residue.store_id == store_id)
                         .execution_options(populate_existing=True)).all()
     derived_edge_subjects: dict[int, set[int]] = {}
-    for e in edges:
-        flagged = e.derived
-        if flagged is None:             # set form: the processor's edges are those into a
-            o = by_id.get(e.object_id)  # derived relation
-            flagged = o is not None and o.wildcard == '' and (o.type, o.predicate) in derived_families
-        if e.direct_edge_count > 0 and flagged:
+    for e in edges:       # the processor's edges are those into a derived relation
+        o = by_id.get(e.object_id)
+        if (e.direct_edge_count > 0 and o is not None and o.wildcard == ''
+                and (o.type, o.predicate) in derived_families):
             derived_edge_subjects.setdefault(e.object_id, set()).add(e.subject_id)
 
     _check_residue_rows(rows, by_id.get,
                         derived_families=derived_families,
                         subject_shapes=schema_info.subject_wildcard_shapes,
                         derived_edge_subjects=derived_edge_subjects,
-                        residue_refs=_load_residue_refs(session, store_id),
                         residue_versions=residue_versions)
-
-
-def _load_residue_refs(session: Session, store_id: str) -> dict[int, set[int]] | None:
-    """The ``ResidueRef`` reverse index as ``object_node_id -> {subject_node_id}``; ``None``
-    for a store in the set form, which has no such rows (``pairaudit.check_residue_sets``).
-
-    A COLUMN select, not an entity select: this runs inside every commit under the
-    cheap ``residue`` tier, where ORM instance bookkeeping is the bulk of the cost.
-    """
-    from . import pairform                      # here: it imports this module
-    query = select(ResidueRef.object_node_id, ResidueRef.subject_node_id).where(
-        ResidueRef.store_id == store_id)
-    # One statement: the second branch says whether the store is in the set form.
-    both = union_all(query, pairform.rows_guard(
-        store_id, pairform.minus_one(), pairform.minus_one()))
-    out: dict[int, set[int]] = {}
-    for object_node_id, subject_node_id in session.execute(both).all():
-        out.setdefault(object_node_id, set()).add(subject_node_id)
-    return None if out.pop(-1, None) else out
 
 
 def _check_residue_rows(rows, node_of, *,
                         derived_families=None, subject_shapes=None,
                         derived_edge_subjects: 'dict[int, set[int]] | None' = None,
-                        residue_refs: 'dict[int, set[int]] | None' = None,
                         residue_versions: 'dict | None' = None) -> None:
     """I6 residue placement (+ I7 monotonicity when ``residue_versions`` is given).
 
@@ -636,17 +594,7 @@ def _check_residue_rows(rows, node_of, *,
     (they need a full edge scan, which is exactly what the cheap tier refuses to pay).
     ``derived_families``/``subject_shapes`` of ``None`` skip the schema-dependent
     clauses.
-
-    ``residue_refs`` is the ``ResidueRef`` reverse index as
-    ``object_node_id -> {subject_node_id}``; ``None`` skips the agreement clause.
-    That clause is what keeps the index from becoming an unchecked second source of
-    truth: this function decodes ``neg``/``upos`` STRAIGHT FROM THE JSON and never
-    consults ``processor.py``, so comparing the two here is an independent check
-    rather than the index agreeing with itself (docs/sabotage-procedure.md, "the
-    mirror instrument"). A stale index is not a cosmetic drift -- it is read by the
-    node-release guards, so a missing row re-opens the ZT-P0-1 escalation class.
     """
-    seen_ref_objects: set[int] = set()
     for r in rows:
         node = node_of(r.object_node_id)
         if node is None:
@@ -705,26 +653,6 @@ def _check_residue_rows(rows, node_of, *,
             if s.implicit:
                 _fail(f'I6: upos subject {s} is implicit on {node} '
                       f'(recorded subjects must be explicit -- state-functional form)')
-        # I6: the ResidueRef reverse index agrees with this row, exactly and in both
-        # directions. Under-coverage is the dangerous side (a node-release guard then
-        # believes nothing references the node and deletes/demotes it -- ZT-P0-1), but
-        # over-coverage is checked too: a stale row pins a node alive forever and
-        # silently drifts the state-functional canonical form.
-        if residue_refs is not None:
-            seen_ref_objects.add(r.object_node_id)
-            indexed = residue_refs.get(r.object_node_id, set())
-            if indexed != (neg | upos):
-                _fail(f'I6: residue_ref index disagrees with neg|upos on {node}: '
-                      f'indexed={sorted(indexed)} recorded={sorted(neg | upos)}')
-
-    # I6: no reverse-index row survives its residue. `_store_residue` deletes an
-    # emptied residue row, so its index rows must go with it; an orphan here means the
-    # index outlived the only thing that justifies it.
-    if residue_refs is not None:
-        for object_node_id in sorted(set(residue_refs) - seen_ref_objects):
-            _fail(f'I6: residue_ref rows for object {object_node_id} '
-                  f'(subjects {sorted(residue_refs[object_node_id])}) '
-                  f'have no residue row')
 
     # I7: version monotonicity per residue ROW (empty rows are deleted, so a
     # recreated residue legitimately restarts its lineage at version 1 -- lineage is
@@ -786,7 +714,7 @@ def check_residue_hygiene(session: Session, store_id: str,
 
     Cost: one indexed ``Residue`` scan for the store, plus one batched
     ``Node WHERE id IN (...)`` fetch of exactly the ids those rows name --
-    O(residue rows + referenced ids), and for a set store all of its two residue tables. No
+    O(residue rows + referenced ids), and all of the store's two residue set tables. No
     edge scan and no BFS, unlike ``check_invariants``.
 
     I7 (version monotonicity) is deliberately excluded: it needs a baseline carried
@@ -803,16 +731,10 @@ def check_residue_hygiene(session: Session, store_id: str,
         select(Residue.id, Residue.object_node_id, Residue.relation,  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
                Residue.stars, Residue.neg, Residue.upos)
         .where(Residue.store_id == store_id)).all()]
-    refs = _load_residue_refs(session, store_id)
-    if refs is None:                    # a set store: its index is the two residue set tables
-        from . import pairaudit         # here: it imports this module
-        pairaudit.check_residue_sets(session, store_id)
+    # The reverse index, also with no residue row left: a broken delete leaves it behind.
+    from . import pairaudit             # here: it imports this module
+    pairaudit.check_residue_sets(session, store_id)
     if not rows:
-        # The orphan clause is still owed here, and this is exactly where it matters:
-        # "residue rows all gone, index rows left behind" is the state a broken delete
-        # produces, and returning early on `not rows` would make the tier blind to the
-        # one case it is most likely to be the only witness for.
-        _check_residue_rows((), {}.get, residue_refs=refs)
         return
 
     wanted: set[int] = set()
@@ -839,7 +761,6 @@ def check_residue_hygiene(session: Session, store_id: str,
         subject_shapes=(None if schema_info is None
                         else schema_info.subject_wildcard_shapes),
         derived_edge_subjects=None,       # skipped: needs a full edge scan
-        residue_refs=refs,                # cheap (one indexed select) and ZT-P0-1-relevant
         residue_versions=None)
 
 
@@ -908,7 +829,7 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
       range holds a build in one step (a ``SNAPSHOT`` row), the claims below it are void
       and ``verify_all`` is on: that build lists no pair, so every pair is checked;
     * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
-      the ``Edge`` rows a flush inserted or deleted): BFS against the closure row, with
+      the pairs a write inserted or deleted): BFS against the closure row, with
       no claim to compare, so a closure change the outbox does not report is checked;
     * ``verify_all``: every closure row, plus every pair (a, c) with a direct edge
       a -> b and a closure row b -> c. By induction on the shortest path that also
@@ -1008,27 +929,23 @@ class ParanoiaGuard:
     and double-checking every commit.
 
     At the full tier and above the guard also feeds the delta verifier its worklist
-    beyond the outbox (TK-339): ``touched`` maps each ``(subject_id, object_id)`` an
-    ``Edge`` flush inserted or deleted to whether that row was present at the FIRST such
-    event in the root transaction, and ``verify_all`` is set by an insert, update or
-    delete statement on the ``Edge`` table run through ``Session.execute`` (a
-    ``do_orm_execute`` listener, attached only at the full tier and above, so ``residue``
-    pays nothing per query) and when ``raise_to`` crosses into the full tier.
+    beyond the outbox (TK-339): ``touched`` maps each ``(subject_id, object_id)`` a write
+    inserted or deleted (``note_edge_flips``) to whether that pair was present at the FIRST
+    such event in the root transaction, and ``verify_all`` is set by a bulk build
+    (``note_bulk_load``) and when ``raise_to`` crosses into the full tier.
     ``touched`` is emptied when the ROOT transaction ends, however it ends (the outbox
     rows it is compared with end with it), never by a savepoint; ``verify_all`` only by a
-    root commit, because a raise still owes its check after a rollback. A Core write to
-    another store's ``Edge`` rows also sets ``verify_all``: only costlier.
+    root commit, because a raise still owes its check after a rollback.
 
-    NOT seen: ``Edge`` writes through ``session.connection()``, ``text()``,
-    ``bulk_save_objects`` or the other ``Session.bulk_*`` calls, and an ORM UPDATE of an ``Edge``
-    (``sess.dirty``). The package writes through the connection in two places, and
-    each says what it wrote: a write call when it sends its rows (``note_edge_flips``,
-    ``note_node_writes``) and a bulk build (``note_bulk_load``).
+    NOT seen: a statement of anybody else on the pair tables. The package writes pairs
+    through the connection, and says what it wrote: a write call when it sends its rows
+    (``note_edge_flips``, ``note_node_writes``) and a bulk build (``note_bulk_load``). The
+    whole-store audit of ``check_invariants`` finds what such a statement broke.
 
     Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
-    not then this transaction's flips: pruning the outbox inside the writing transaction; installing a
-    guard inside a transaction that already wrote outbox rows and is then rolled back;
-    and deleting a pair with a Core statement and re-inserting it with a raw ORM add.
+    not then this transaction's flips: pruning the outbox inside the writing transaction; and
+    installing a guard inside a transaction that already wrote outbox rows and is then rolled
+    back.
     """
 
     def __init__(self, session: Session, store_id: str,
@@ -1056,10 +973,6 @@ class ParanoiaGuard:
         # TK-339: the delta verifier's worklist beyond the outbox (class docstring).
         self.touched: dict[tuple[int, int], bool] = {}
         self.verify_all = False
-        self._session = session
-        self._edge_listener_on = False
-        if paranoia_at_least(level, PARANOIA_FULL):
-            self._watch_edge_writes()
 
     def after_transaction_end(self, transaction) -> None:
         """Forget the recorded flips when the ROOT transaction ends (commit, rollback or
@@ -1068,33 +981,6 @@ class ParanoiaGuard:
         if transaction.parent is None:
             self.touched.clear()
             self.residues = Touched()
-
-    def _watch_edge_writes(self) -> None:
-        """Attach the ``do_orm_execute`` listener once: an insert / update / delete
-        statement on the ``Edge`` table, aliased or not (Core fires no flush record),
-        makes the next check use ``verify_all``."""
-        if self._edge_listener_on:
-            return
-        self._edge_listener_on = True
-        edge_table = Edge.__tablename__
-
-        @event.listens_for(self._session, 'do_orm_execute')
-        def _note_edge_write(state) -> None:
-            stmt = state.statement
-            if not (stmt.is_insert or stmt.is_update or stmt.is_delete):
-                return
-            table: Any = getattr(stmt, 'table', None)
-            while hasattr(table, 'element'):             # an alias wraps its table
-                table = table.element
-            if getattr(table, 'name', None) == edge_table:
-                self.verify_all = True
-
-    def _record_edge_flips(self, sess: Session) -> None:
-        # deleted first: a row deleted then re-inserted in one flush is "was present"
-        for bucket, was_present in ((sess.deleted, True), (sess.new, False)):
-            for obj in bucket:
-                if isinstance(obj, Edge) and obj.store_id == self.store_id:
-                    self.touched.setdefault((obj.subject_id, obj.object_id), was_present)
 
     def _crossable_types(self) -> frozenset[str]:
         # Cached per schema_info: this runs on EVERY flush, and on a plain schema the
@@ -1116,9 +1002,7 @@ class ParanoiaGuard:
         treating that as a touch would re-scan the whole type on every write."""
         if self.level == PARANOIA_OFF:
             return
-        if paranoia_at_least(self.level, PARANOIA_FULL):
-            self._record_edge_flips(sess)
-        else:
+        if not paranoia_at_least(self.level, PARANOIA_FULL):
             self._record_residue_flush(sess)
         types = self._crossable_types()
         if not types:
@@ -1158,7 +1042,6 @@ class ParanoiaGuard:
             if crossing:
                 # flushes before the raise went unrecorded: verify the whole store once
                 self.verify_all = True
-                self._watch_edge_writes()
         if schema_info is not None and self.schema_info is None:
             self.schema_info = schema_info
         return self
@@ -1263,8 +1146,7 @@ def raise_post_commit_violation(session: Session) -> None:
 def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, int]], *,
                     was_present: bool) -> None:
     """Tell the store's full-tier guard, if there is one, which ``(subject_id, object_id)``
-    pairs a Core statement just inserted or deleted, as a flush of ``Edge`` objects does by
-    itself: each of them then owes an outbox row."""
+    pairs a write call just inserted or deleted: each of them then owes an outbox row."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
     if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
         for pair in pairs:
@@ -1389,8 +1271,8 @@ def install_paranoia(session: Session, store_id: str,
 
     - pre-commit (inside the transaction): flush pending state, run the invariant
       checker AND the delta-scoped verifier over this transaction's outbox range PLUS
-      every ``Edge`` pair the transaction flushed (``ParanoiaGuard.touched``), or the
-      whole store after a Core write to ``Edge`` or a raise into this tier
+      every pair the transaction's writes inserted or deleted (``ParanoiaGuard.touched``),
+      or the whole store after a bulk build or a raise into this tier
       (``verify_all``); a violation raises, aborting the commit, so the caller's
       rollback restores the last consistent state.
     - post-commit (fresh session, same bind): re-run the checker against what was

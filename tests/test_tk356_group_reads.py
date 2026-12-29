@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import re
 import sys
 import types
 from collections import Counter
@@ -33,7 +34,6 @@ from zanzibar.store.schema_io import open_graph_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
-FORMS = pytest.mark.parametrize('form', ['rows', 'sets'])
 FIXTURES = Path(__file__).parent / 'fga_schemas'
 
 
@@ -462,9 +462,8 @@ def _usersets(w):
     return [(p, t, n) for t, p in sorted(w.ast) for n in names]
 
 
-@FORMS
 @pytest.mark.parametrize('case', sorted(CASES))
-def test_the_counterexamples(engine, case, form):
+def test_the_counterexamples(engine, case):
     """Sabotage (2026-12-27), ``selfmoves.py``, SQLite:
 
     * the old exemption (``_travels`` returns ``ref != shape``) -- A, B and C red on both
@@ -478,8 +477,7 @@ def test_the_counterexamples(engine, case, form):
         w = t369.World(s, (text, frozenset(), tuples))
         assert sorted(w.stored) == sorted(tuples)
         assert w.oc(*question) is answer
-        side = getattr(w, form)
-        side.idx.sets_form = form == 'sets'
+        side = w.sets
         assert side.check(*question) is answer
         seen: Counter = Counter()
         _compare_reads(w, side, _usersets(w), seen)
@@ -487,7 +485,7 @@ def test_the_counterexamples(engine, case, form):
 
 
 # --------------------------------------------------------------------------- #
-# Random worlds on the index, both forms
+# Random worlds on the index
 # --------------------------------------------------------------------------- #
 
 def _graph_worlds(seed: int):
@@ -513,8 +511,8 @@ def test_random_worlds_match_the_oracle(engine, seed):
       ``('lookup', ('r2', 'b', '1'), ('r0', 'a', '1'), False)`` (and counterexample A)
     * ``_usersets_to_decide`` names no far shape -- ``[1]`` and ``[2]``:
       ``('reverse', ('r2', 'a', '2'), ('r3', 'a', '1'), True)``
-    * ``_residues_that_can_grant`` asks starred rows only -- ``[0]``: the first line above;
-      the same on sets (``pairreads.py::_grants``):
+    * ``pairreads.py::_grants`` asks starred rows only -- ``[0]``: the first line above;
+      the same in ``pairreads.py::_grants``:
       ``('filtered', ('r0', 'a', '2'), 'a', 'r3')``"""
     seen: Counter = Counter()
     worlds = _graph_worlds(seed)
@@ -524,16 +522,13 @@ def test_random_worlds_match_the_oracle(engine, seed):
             drawn = next(worlds)
             n += 1
             try:
-                w = t369.World(s, drawn, src=f'src{n}', rows=f'rows{n}', sets=f'sets{n}')
+                w = t369.World(s, drawn, src=f'src{n}', sets=f'sets{n}')
             except ValueError:             # a schema the graph index does not take
                 s.rollback()
                 continue
             seen['worlds'] += 1
-            for form in ('rows', 'sets'):
-                side = getattr(w, form)
-                side.idx.sets_form = form == 'sets'
-                _compare_reads(w, side, _usersets(w), seen, filtered=form == 'rows' or n % 2 == 0)
-    assert seen['check allow'] >= 100 and seen['check deny'] >= 1000, seen
+            _compare_reads(w, w.sets, _usersets(w), seen)
+    assert seen['check allow'] >= 100 and seen['check deny'] >= 500, seen
     assert seen['filtered ids'] >= 50, seen
 
 
@@ -553,8 +548,7 @@ def _star_schema(r: random.Random) -> str:
         w=r.choice(['v from par', 'v and b', 'v but not b', 'v2 or v from par']))
 
 
-@FORMS
-def test_the_stored_answer_is_the_answer_without_the_rule(engine, form):
+def test_the_stored_answer_is_the_answer_without_the_rule(engine):
     """Adds, removes and a rebuild; every userset, a ghost among them, against the oracle with
     the self-relation switched off.
 
@@ -572,7 +566,6 @@ def test_the_stored_answer_is_the_answer_without_the_rule(engine, form):
             except ValueError:
                 s.rollback()
                 continue
-            store.widx.idx.sets_form = form == 'sets'
             pair, slots = _Pair(text), _slots(_parse(text))
             derived = sorted(store.widx.schema_info.derived_families)
             present: list = []
@@ -659,12 +652,12 @@ def test_a_thousand_pages_down(engine):
     down, and seconds for a dense cycle of 6.
 
     Sabotage (2026-12-27): ``_moved`` returns True (the live evaluation everywhere) --
-    ``RecursionError: maximum recursion depth exceeded``; ``_residues_that_can_grant`` asks
+    ``RecursionError: maximum recursion depth exceeded``; ``pairreads.py::_grants`` asks
     starred rows only -- ``assert 0 == (1000 + 8)``."""
     text = (FIXTURES / 'confluence.fga').read_text()
     with Session(engine) as s:
         _seed_source(s, 'deep', text, frozenset(), list(_deep_confluence()))
-        t369._build(s, 'deep', 'ix', sets=False)
+        t369._build(s, 'deep', 'ix')
         side, _ = open_graph_index(s, 'ix', create_store_row=False)
         g0, org = ('member', 'group', 'g0'), ('member', 'organization', _ORG)
         counts = []
@@ -700,7 +693,7 @@ def test_statements_do_not_grow_with_the_answer(engine):
         with Session(engine) as s:
             tuples = [T('member', 'group', 'g', 'view', 'doc', f'd{n}') for n in range(objects)]
             _seed_source(s, f'src{i}', schema, frozenset(), tuples)
-            t369._build(s, f'src{i}', f'ix{i}', sets=False)
+            t369._build(s, f'src{i}', f'ix{i}')
             side, _ = open_graph_index(s, f'ix{i}', create_store_row=False)
             me = ('member', 'group', 'g')
             res, whole = _statements(engine, lambda: side.lookup(*me))  # noqa: B023
@@ -716,23 +709,27 @@ def test_statements_do_not_grow_with_the_answer(engine):
     assert max(counts[0]) <= 12, counts
 
 
+#: the read of one pair, which a ``check`` sends when nothing was kept
+_PROBE = re.compile(r'from zanzibar_reach_out_v2 where subject_id = (\?|%\(\w+\)s) and chunk = ', re.I)
+
+
 def test_a_moved_key_is_evaluated_and_reads_the_closure_once(engine):
     """A cross shape's lookup checks every object of a moved relation, but reads who the group's
     node reaches once.
 
-    Sabotage (2026-12-27): ``_keep_reach`` does nothing -- red, ``assert not [...]``, 40 probes."""
+    Sabotage (2026-12-29): ``_keep_reach`` does nothing -- red, ``assert not [...]``, 40 probes."""
     with Session(engine) as s:
         tuples = [NESTED, T('member', 'group', '1', 'viewer', 'doc', 'd0'),
                   *(T('member', 'group', '2', 'viewer', 'doc', f'd{n}') for n in range(40))]
         _seed_source(s, 'src', CASES['A-wrong-ALLOW'][0], frozenset(), tuples)
-        t369._build(s, 'src', 'ix', sets=False)
+        t369._build(s, 'src', 'ix')
         side, _ = open_graph_index(s, 'ix', create_store_row=False)
         me = ('member', 'group', '1')
         assert side._moved_anywhere(me[0], me[1], 'doc', 'viewer')
         heard: list = []
 
         def note(_c, _cur, sql, *_rest):
-            if 'zanzibar_edge_v2' in sql and 'LIMIT' in sql:       # a probe of one check
+            if _PROBE.search(' '.join(sql.split())):               # a probe of one check
                 heard.append(sql)
         event.listen(engine, 'before_cursor_execute', note)
         try:
@@ -754,7 +751,7 @@ def test_a_recursive_cross_shape_is_loud_when_too_deep(engine):
     with Session(engine) as s:
         tuples = [T('any', 'group', str(i), 'member', 'group', str(i + 1)) for i in range(1, 400)]
         _seed_source(s, 'src', text, frozenset(), tuples)
-        t369._build(s, 'src', 'ix', sets=False)
+        t369._build(s, 'src', 'ix')
         side, _ = open_graph_index(s, 'ix', create_store_row=False)
         assert side.check('member', 'group', '1', 'member', 'group', '40') is True
         with pytest.raises(RecursionError):
@@ -807,9 +804,8 @@ WALK['an exclusion taken back'] = (
     [T('member', 'g', '*', 'view', 'g', 'g'), T('member', 'g', 'g', 'blk', 'g', 'g')])
 
 
-@FORMS
 @pytest.mark.parametrize('case', sorted(WALK))
-def test_a_listing_names_every_userset_it_must(engine, case, form):
+def test_a_listing_names_every_userset_it_must(engine, case):
     """Sabotage (2026-12-27), ``wildcard.py``, SQLite, one at a time, then restored:
 
     * ``_usersets_to_decide`` takes nothing from the walk -- all red,
@@ -824,8 +820,7 @@ def test_a_listing_names_every_userset_it_must(engine, case, form):
       exclusion taken back``"""
     with Session(engine) as s:
         w = t369.World(s, WALK[case])
-        side = getattr(w, form)
-        side.idx.sets_form = form == 'sets'
+        side = w.sets
         seen: Counter = Counter()
         _compare_reads(w, side, _usersets(w), seen)
         assert seen['reverse'], seen

@@ -27,8 +27,6 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
     a large side is kept                        the same one: 600 <= 500
     nothing read is let go                      the same one: 601 <= 500
     the residues are read to see who is named   ..._does_not_read_the_others: 240 <= 3
-    the people come in the order of their ids   ..._are_read_through_their_index: USING INDEX
-                                                sqlite_autoindex_zanzibar_edge_1 (store_id=?)
     the names of the flips are read last        ..._is_right_at_every_bound_...[1-public]:
                                                 'two people leave...': InvariantViolation. Found by
                                                 that world the same day, then as 'outbox': a row of
@@ -42,14 +40,12 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
     the same                                    ..._does_not_depend_on_what_was_sent: (5, 9, True,
                                                 ['d0', 'd1', 'd2', 'd3']) != (4, 7, True,
                                                 ['d0', 'd1', 'd3'])
-    its old row is not deleted                  the first one, all three routes: IntegrityError
 """
 
 from contextlib import nullcontext
 
 import pytest
 from sqlalchemy import event, func, select, text
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests import cascade_world as cw
@@ -61,8 +57,7 @@ from zanzibar.graphindex import core, overlay, pairsets, processor
 from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node, ReachIn, Residue
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex.models import Node, ReachIn, Residue
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import Entity, RelationalTriple
@@ -476,7 +471,7 @@ def _pairs_as_stored(mp):
         for r in rows:
             p = self.by_s.get(r[1], {}).get(r[2])
             if p is not None:
-                p.d, p.n, p.v = r[3], r[4], bool(r[5])
+                p.d, p.n = r[3], r[4]
         real(self, rows)
     mp.setattr(Overlay, '_add', add_rows)
 
@@ -639,16 +634,12 @@ def test_a_reader_between_two_writes_sees_the_first(worlds):
     same_as_built(worlds, w)
 
 
-@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
-def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, opened, rows):
+def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, opened):
     """And what it changes is read again."""
-    w = worlds(DOC, rows=rows)
+    w = worlds(DOC)
     w.run(*add(*G_D))
 
     def count_edges():
-        if rows:
-            return w.session.execute(select(func.count()).select_from(Edge).where(
-                Edge.store_id == w.store_id)).scalar_one()
         mine = select(Node.id).where(Node.store_id == w.store_id)
         said = w.session.execute(select(ReachIn.body).where(ReachIn.object_id.in_(mine)))
         return sum(len(pairsets.decode_in(body).members) for body, in said)
@@ -744,7 +735,7 @@ def test_a_send_that_failed_is_not_tried_again(worlds):
         with pytest.raises(RuntimeError, match='cut'):
             with w.widx.idx._write_call():
                 edges(w, JOIN, cascade=False)
-                w.session.execute(select(Edge)).all()        # the rows go out for this one
+                w.session.execute(select(ReachIn)).all()     # the rows go out for this one
     clear(w.session, w.store_id)
     with pytest.raises(InterruptedWrite):
         w.session.commit()
@@ -979,16 +970,9 @@ def _counted_as_new(mp):
     broken('size_out', 's')
 
 
-def _old_row_stays(mp):
-    real = core.delete_rows
-    mp.setattr(core, 'delete_rows', lambda session, table, ids: (
-        None if table.name == 'zanzibar_edge_v2' else real(session, table, ids)))
-
-
 @pytest.mark.parametrize('side', AGAIN)
 @pytest.mark.parametrize('route, broken', [
     *((r, None) for r in ('sync', 'async', 'batch')),
-    *((r, _old_row_stays) for r in ('sync', 'async', 'batch')),
     # the async route suspends the fan-out limit, and nothing else there asks for the size
     ('sync', _counted_as_new), ('batch', _counted_as_new)],
     ids=lambda x: x if isinstance(x, str) else getattr(x, '__name__', 'right'))
@@ -996,16 +980,11 @@ def test_a_tuple_goes_and_comes_back_in_one_batch(worlds, bound, monkeypatch, ro
     """``sync``: a ``Store`` in sync mode writes once more and catches up with an async one on the
     way. ``async``: ``catch_up``. ``batch``: the edges in one open call of ``WildcardIndex``."""
     first, back, then = AGAIN[side]
-    # the broken delete of edge rows needs a store that has edge rows
-    rows = broken is _old_row_stays
-    w = worlds(DOC, paranoia='residue', rows=rows and route == 'batch')
+    w = worlds(DOC, paranoia='residue')
     if route == 'batch':
         w.run(*add(*first))
     else:
         store = Store(w.session, 'lags', schema=DOC, sync=False)
-        if rows:
-            start_in_rows_form(w.session, 'lags')
-            w.session.commit()
         for raw in first:
             store.add_tuple(*raw)
         store.catch_up()
@@ -1034,8 +1013,7 @@ def test_a_tuple_goes_and_comes_back_in_one_batch(worlds, bound, monkeypatch, ro
         w.store_id, w.widx = 'lags', store.widx
         return w
     if broken:
-        with pytest.raises(InvariantViolation if broken is _counted_as_new else IntegrityError,
-                           match='count mismatch' if broken is _counted_as_new else None):
+        with pytest.raises(InvariantViolation, match='count mismatch'):
             write()
         w.session.rollback()
         return
@@ -1069,7 +1047,7 @@ def test_what_is_counted_does_not_depend_on_what_was_sent(worlds):
         for s, o, gone in ((nodes['...', 'u1'], g, False), (g, nodes['e', 'd1'], False),
                            (g, nodes['e', 'd2'], True)):
             for by in (-1, 1, -1) if gone else (-1, 1):
-                m.change_direct(s, o, by, False)
+                m.change_direct(s, o, by)
                 for i in (s, o):
                     m.set_node(m.node(i), by)
         assert m.sends == 0 and not m.full_s and not m.full_o
@@ -1182,11 +1160,10 @@ def test_one_grant_less_does_not_read_the_others(worlds, opened, monkeypatch):
     assert read[0] <= 10 and read[1] <= 3 and read[2] <= 3, read
 
 
-def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, monkeypatch):
-    """The database may not walk the pairs of the whole store for them. Asked of SQLite without
-    statistics, where the prototype did."""
-    w = worlds(HEAD + 'type doc\n  relations\n    define r: [group#member]\n', paranoia='off',
-               rows=True)                       # the statement and the index are the rows'
+def test_the_people_of_a_large_edge_are_read_by_the_keys(worlds, bound):
+    """The database may not walk the pair tables of every store for them. Asked of SQLite
+    without statistics."""
+    w = worlds(HEAD + 'type doc\n  relations\n    define r: [group#member]\n', paranoia='off')
     w.run(*add(*(bare(f'u{i}', 'member', 'group:g') for i in range(30))))
     bound(5)
     said = []
@@ -1196,8 +1173,8 @@ def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, 
         w.run(('add', grant('g', 'r', 'doc:d')))
     finally:
         event.remove(w.engine, 'before_cursor_execute', hook)
-    reads = [(sql, p) for sql, p in said if sql.startswith('SELECT zanzibar_edge_v2.subject_id, '
-                                                           'zanzibar_edge_v2.indirect_edge_count')]
+    reads = [(sql, p) for sql, p in said
+             if sql.startswith('SELECT') and 'zanzibar_reach_' in sql]
     assert reads
     if w.engine.dialect.name != 'sqlite':
         w.session.rollback()
@@ -1205,7 +1182,7 @@ def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, 
     raw = w.session.connection().connection.driver_connection
     for sql, params in reads:
         plan = ' '.join(r[3] for r in raw.execute('explain query plan ' + sql, params))
-        assert 'ix_zanzibar_edge_v2_store_object (store_id=? AND object_id=?)' in plan, plan
+        assert 'SCAN zanzibar_' not in plan and 'PRIMARY KEY' in plan, (sql, plan)
     w.session.rollback()
 
 
@@ -1228,21 +1205,19 @@ GROWTH = {
 }
 
 
-@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
 @pytest.mark.parametrize('name', GROWTH)
-def test_the_statements_do_not_grow_with_the_rows(worlds, count, name, rows):
+def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
     """How many statements one write takes does not depend on how many rows it moves."""
     schema, tuples, raw = GROWTH[name]
     said = {}
     for n in (6, 60):
-        w = worlds(schema, paranoia='off', rows=rows)
+        w = worlds(schema, paranoia='off')
         w.run(*add(*tuples(n)))
         for how in ('outer', 'public'):
             w.session.expunge_all()
             said[n, how] = [len(count(w, lambda w=w, op=op, how=how: send(w, [(op, raw)], how)))
                             for op in ('add', 'remove')]
-    pins = STATEMENTS if rows else STATEMENTS_ON_SETS
-    assert said[6, 'outer'] == said[60, 'outer'] == pins[name], said
+    assert said[6, 'outer'] == said[60, 'outer'] == STATEMENTS[name], said
     assert said[6, 'public'] == said[60, 'public'], said
 
 
@@ -1251,18 +1226,10 @@ def test_the_statements_do_not_grow_with_the_rows(worlds, count, name, rows):
 #: Two adds went down on 2026-12-26 (from 22 and 27): a key that gains an edge is no longer
 #: asked whether its node can be collected (``blocks.py::_write``). "Many pages below one" went
 #: from 31 to 30 on 2026-12-28: its component is solved by depth levels (TK-383).
-STATEMENTS_ON_SETS = {
+STATEMENTS = {
     'one person, many documents': [32, 41],
     'one document of a group with many': [40, 43],
     'many people on one document': [33, 41],
     'a folder that leads to many documents': [47, 53],
     'many pages below one': [51, 51],
-}
-#: The same on rows.
-STATEMENTS = {
-    'one person, many documents': [19, 22],
-    'one document of a group with many': [23, 29],
-    'many people on one document': [20, 26],
-    'a folder that leads to many documents': [26, 30],
-    'many pages below one': [30, 31],
 }

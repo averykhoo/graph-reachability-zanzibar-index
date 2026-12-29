@@ -16,7 +16,7 @@ pair, or a REMOVED for an absent one, is an unbalanced stream and fails.
 
 THE FOUR TESTS.
   * ``test_drained_replica_matches_primary_closure``: on the TK73 witness, for every
-    star target, the replica equals the primary's ``Edge`` pair set after every commit.
+    star target, the replica equals the primary's pair set after every commit.
     Vacuity guards require that a GC window really emitted rows and a settle pass ran.
   * ``test_strip_arm_rows_reach_the_replica``: the same property at the strip arm of
     ``_sync_entity_middles`` called from ``_gc_public_node`` (TK75, I14 fixture).
@@ -36,7 +36,7 @@ THE FOUR TESTS.
     because ``drain_deltas`` carries ids only. That step is REASONED, not observed in a
     real consumer.
 
-THE ORACLE LEG. The replica is a changelog of ``Edge`` pairs; residue rows are not in the
+THE ORACLE LEG. The replica is a changelog of pairs; residue rows are not in the
 stream, so a replica can never answer derived membership alone. "Replica == oracle"
 therefore holds TRANSITIVELY: replica == primary pair set (here) and primary == oracle
 (``tests/test_cascade_quiesce_gc.py::test_the_witness_generalises_on_its_star_target`` for
@@ -273,7 +273,7 @@ def test_subject_gc_strip_arm_rows_reach_the_replica():
     first version of this module pinned only the ``_gc_public_node`` one). Also carries
     the oracle leg locally: after every write the primary agrees with the independent
     oracle on a small grid, so replica == primary pair set is replica == oracle closure
-    for this fixture (the replica holds Edge pairs only; residue rows are not in the
+    for this fixture (the replica holds pairs only; residue rows are not in the
     stream, so a derived-membership answer always needs the primary's residue)."""
     rs = parse_openfga_schema(SUBJECT_GC_SCHEMA, SUBJECT_GC_SHAPES, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info, paranoia=True)

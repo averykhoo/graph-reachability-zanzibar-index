@@ -23,17 +23,16 @@ from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 
 from pyroaring import BitMap
-from sqlalchemy import (Integer, String, and_, bindparam, cast, func, literal_column, null, or_,
-                        tuple_, union_all)
+from sqlalchemy import (and_, func, or_)
 from sqlalchemy import select as _select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import col, select
 
 from .cascade_mark import note_write as _note_cascade_owed
-from . import checkreads, pairform, pairreads
+from . import checkreads, pairreads
 from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, one_state, persisted_id
 from .invariants import InvariantViolation
-from .models import DeltaOutbox, Edge, IndexGeneration, Node, ResidueRef, Residue
+from .models import DeltaOutbox, IndexGeneration, Node, Residue
 from .overlay import Overlay, opened
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import poison_unless_owned
@@ -92,14 +91,7 @@ class LookupResult:
     implicit_excluded_keys: set[tuple[str, str, str]] = field(default_factory=set)
 
 
-#: The probe of a check on rows, built once: it is every check's statement on pairs.
-_ANY_ROW: Any = union_all(
-    select(col(Edge.id))
-    .where(Edge.store_id == bindparam('store'))
-    .where(tuple_(col(Edge.subject_id), col(Edge.object_id)).in_(bindparam('keys', expanding=True)))
-    .where(Edge.indirect_edge_count > 0),
-    pairform.rows_guard(bindparam('store'), pairform.minus_one())).limit(1)
-#: Times a lookup on the set form is read again because an id it found had no node any more.
+#: Times a lookup is read again because an id it found had no node any more.
 NAMING_ATTEMPTS = 3
 #: Times a read of several statements is made again when a commit moved the index under it.
 LOOKUP_TRIES = 10
@@ -660,7 +652,7 @@ class WildcardIndex:
 
     def _derived_write_ctx(self, relation: str, o_type: str) -> bool:
         """True iff this write is the processor writing into a derived-public family
-        (flags the direct edge row Edge.derived; boolean spec §4/I5)."""
+        (the one writer such a family takes; boolean spec §4/I5)."""
         return self.processor_writes and (o_type, relation) in self.schema_info.derived_families
 
     @own_autoflush(lambda self: self.idx.session)
@@ -1099,9 +1091,7 @@ class WildcardIndex:
                 'crossable': sorted(p for t, p in self.schema_info.crossable_shapes if t == s_type)}
             session, store = self.idx.session, self.idx.store_id
             asked = tuple(probes)
-            return self.idx.read_pairs(
-                lambda: checkreads.any_pair(session, store, want, asked, witness),
-                lambda: checkreads.any_pair_of_sets(session, store, want, asked, witness))
+            return checkreads.any_pair(session, store, want, asked, witness)
 
         # Inside a write (the store is locked) or a ``_read_once`` copy (the position is
         # compared): the rows the caller holds answer, in several statements.
@@ -1144,27 +1134,14 @@ class WildcardIndex:
         m = opened(self.idx.session, self.idx.store_id)
         if m is not None:
             return any(m.pair(a, b) is not None for a, b in keys)
-        # ONE SQL round trip for all probes (boolean spec §1.14 / §6): the candidate
-        # keys go into a single row-value IN with LIMIT 1.
-        return self.idx.read_pairs(
-            lambda: self._any_row(keys),
-            lambda: pairreads.has(self.idx.session, self.idx.store_id, keys))
+        # ONE statement for all probes (boolean spec §1.14 / §6).
+        return pairreads.has(self.idx.session, self.idx.store_id, keys)
 
     def _reads_in_one_statement(self) -> bool:
         """Whether a ``check`` reads by one statement (``checkreads.py``): not inside a write
         nor on a ``_read_once`` copy, which read what they hold."""
         return (self._reach is None and self.idx._node_cache is None
                 and opened(self.idx.session, self.idx.store_id) is None)
-
-    def _any_row(self, keys: list[tuple[int, int]]) -> bool:
-        """``_check_internal``'s probe on rows: is there a row for any of these pairs?"""
-        row = self.idx.session.execute(
-            _ANY_ROW, {'store': self.idx.store_id, 'keys': keys}).first()
-        if row is None:
-            return False
-        if row[0] == -1:
-            raise pairform._OtherForm
-        return True
 
     # ------------------------------------------------------------------ #
     # Derived reads (boolean spec §6)
@@ -1198,7 +1175,7 @@ class WildcardIndex:
         """Does any residue in this store depend on ``node_id``? (TK80 admission guard)
 
         True when the node OWNS a residue row (``Residue.object_node_id``) or is
-        RECORDED by one (``neg | upos``, served by the ``ResidueRef`` reverse index
+        RECORDED by one (``neg | upos``, served by the reverse index over residues
         under the same liveness filter the processor applies). Read-only; never interns.
 
         ⚠ The second clause is a deliberate MIRROR of
@@ -1245,7 +1222,7 @@ class WildcardIndex:
             # intensional: is the whole shape covered? (1 residue read)
             if one:
                 _, _, stars, _, _ = checkreads.derived(session, store, [subj_key, obj_key],
-                                                       False, None)
+                                                       False, False)
             else:
                 stars, _, _ = self._residue_state(relation, o_type, o_name)
             return (s_type, s_pred) in stars
@@ -1267,7 +1244,7 @@ class WildcardIndex:
             # edges would leak through the closure past members' own exclusions)
             if one:
                 _, sid, stars, neg, upos = checkreads.derived(session, store, [subj_key, obj_key],
-                                                              True, None)
+                                                              True, False)
             else:
                 subj = self._get_concrete(s_pred, s_type, s_name)
                 stars, neg, upos = self._residue_state(relation, o_type, o_name)
@@ -1281,9 +1258,8 @@ class WildcardIndex:
         # probe 1 (the derived edge, public family), then the residue: star coverage minus
         # neg; a ghost subject has no node and thus cannot be in neg -- the stars answer alone.
         if one:
-            found, sid, stars, neg, _ = self.idx.read_pairs(
-                lambda: checkreads.derived(session, store, [subj_key, obj_key], True, 'rows'),
-                lambda: checkreads.derived(session, store, [subj_key, obj_key], True, 'sets'))
+            found, sid, stars, neg, _ = checkreads.derived(session, store, [subj_key, obj_key],
+                                                           True, True)
             if found:
                 return True
         else:
@@ -1541,55 +1517,10 @@ class WildcardIndex:
             else:
                 result.implicit_keys.add((k[1], k[2], k[0]))
 
-    def _residues_that_can_grant(self, s_type: str, s_pred: str, s_name: str
-                                 ) -> tuple[Any, Any]:
-        """``(the upos column, the condition)`` for the residue rows that can grant this
-        subject. ``upos`` holds userset ids alone (TK-381), so for a bare subject only a row
-        with a star can, and its ``upos`` is given as empty. A userset is granted by a star or
-        by ``upos``, so the other rows it needs are those ``ResidueRef`` says record it
-        (TK-356)."""
-        starred = col(Residue.stars) != '[]'
-        if s_pred == '...':
-            return literal_column("'[]'"), starred
-        if s_name == '*':
-            return col(Residue.upos), starred
-        recording = _select(col(ResidueRef.object_node_id)).where(
-            col(ResidueRef.store_id) == self.idx.store_id,
-            col(ResidueRef.subject_node_id).in_(
-                self._node_ids_where(s_type, s_pred, s_name, None)))
-        return col(Residue.upos), or_(starred, col(Residue.object_node_id).in_(recording))
-
     def _collect_residue_memberships(self, s_pred: str, s_type: str, s_name: str,
                                      result: LookupResult) -> None:
-        self.idx.read_pairs(
-            lambda: self._membership_rows(s_pred, s_type, s_name, result),
-            lambda: result.node_ids.update(pairreads.residue_grants(
-                self.idx.session, self.idx.store_id, (s_type, s_pred, s_name))))
-
-    def _membership_rows(self, s_pred: str, s_type: str, s_name: str,
-                         result: LookupResult) -> None:
-        """``_collect_residue_memberships`` of a store on rows, in one statement."""
-        # The subject's id comes from the statement that reads its exclusions.
-        subject_id = (cast(null(), Integer) if s_name == '*' else self._node_ids_where(
-            s_type, s_pred, s_name, None).scalar_subquery())
-        upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
-        nothing = cast(null(), String)      # typed, or PostgreSQL refuses the union
-        query: Any = _select(
-            col(Residue.object_node_id), col(Residue.stars), col(Residue.neg), upos, subject_id
-        ).where(col(Residue.store_id) == self.idx.store_id, grants)
-        # A userset also asks ``ResidueRef``, which a set store does not write: the statement
-        # then asks the form too. Residue rows are alike in both.
-        asks_refs = s_pred != '...' and s_name != '*'
-        if asks_refs:
-            query = union_all(query, pairform.rows_guard(
-                self.idx.store_id, pairform.minus_one(), nothing, nothing, nothing,
-                cast(null(), Integer)))
-        rows: Iterable[Sequence[Any]] = self.idx.session.execute(query)
-        if asks_refs:
-            rows = list(rows)
-            if any(row[0] == -1 for row in rows):
-                raise pairform._OtherForm
-        result.node_ids |= self._granted_by_residues(s_type, s_pred, rows)
+        result.node_ids.update(pairreads.residue_grants(
+            self.idx.session, self.idx.store_id, (s_type, s_pred, s_name)))
 
     # ------------------------------------------------------------------ #
     # ``lookup`` of one object type and/or relation
@@ -1667,78 +1598,7 @@ class WildcardIndex:
         """Add the objects of one kind that the subject's node, its shape's wildcard node
         (``star``), or with ``residues`` a residue gives it."""
         derived = self._derived_of(o_type, relation) if residues else []
-        self.idx.read_pairs(
-            lambda: self._matching_rows(subject, star, o_type, relation, derived, result),
-            lambda: self._matching_sets(subject, star, o_type, relation, derived, result))
-
-    def _matching_rows(self, subject: tuple[str, str, str], star: str | None,
-                       o_type: str | None, relation: str | None,
-                       derived: list[tuple[str, str]], result: LookupResult) -> None:
-        store = self.idx.store_id
-        s_type, s_pred, s_name = subject
-        # Typed, or PostgreSQL refuses the union.
-        nothing, no_id = cast(null(), String), cast(null(), Integer)
-        kind: list[Any] = [col(Node.store_id) == store]
-        if o_type is not None:
-            kind.append(col(Node.type) == o_type)
-        if relation is not None:
-            kind.append(col(Node.predicate) == relation)
-        query: Any = _select(
-            col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
-            nothing.label('stars'), nothing.label('neg'), nothing.label('upos'),
-            no_id.label('subject_id')
-        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
-            *kind, col(Edge.store_id) == store, col(Edge.indirect_edge_count) > 0,
-            col(Edge.subject_id).in_(self._node_ids_where(s_type, s_pred, s_name, star)))
-        branches: list[Any] = [query]
-        if derived:
-            subject_id = (no_id if s_name == '*' else self._node_ids_where(
-                s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
-            upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
-            residue = _select(
-                col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate),
-                col(Residue.stars), col(Residue.neg), upos, subject_id.label('subject_id')
-            ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
-                col(Residue.store_id) == store, grants)
-            # Of every kind: no condition on the node, so the store's residues lead, not its
-            # nodes (a node's residue is its own store's).
-            if o_type is not None or relation is not None:
-                residue = residue.where(
-                    col(Node.store_id) == store,
-                    col(Node.type).in_(sorted({t for t, _ in derived})),
-                    col(Node.predicate).in_(sorted({p for _, p in derived})))
-            branches.append(residue)
-        branches.append(pairform.rows_guard(
-            store, cast(null(), Integer), nothing, nothing, nothing, nothing, nothing, nothing,
-            pairform.minus_one()))
-
-        leaf_families = self.schema_info.leaf_families
-        marked, ids, markers = False, set(), []
-        residues: list[tuple] = []
-        # Not held twice: a subject may reach millions of nodes.
-        for (id_, wildcard, type_, predicate, stars, neg, upos,
-             subject_id_) in self.idx.session.connection().execute(union_all(*branches)):
-            if subject_id_ == -1:
-                marked = True
-            elif stars is not None:
-                residues.append((id_, stars, neg, upos, subject_id_))
-            elif (type_, predicate) in leaf_families:       # BL-2: leaves never surface
-                continue
-            elif wildcard == '':
-                ids.add(id_)
-            else:
-                markers.append((type_, predicate, wildcard))
-        if marked:
-            raise pairform._OtherForm
-        result.node_ids.update(ids)
-        result.node_ids.update(self._granted_by_residues(s_type, s_pred, residues))
-        result.markers.update(markers)
-
-    def _matching_sets(self, subject: tuple[str, str, str], star: str | None,
-                       o_type: str | None, relation: str | None,
-                       derived: list[tuple[str, str]], result: LookupResult) -> None:
-        """The same on pairs stored as sets, leaf families not read at all."""
-        ids, markers = pairreads.reached_of(
+        ids, markers = pairreads.reached_of(          # leaf families are not read at all
             self.idx.session, self.idx.store_id, subject, star, o_type, relation,
             [s for s in self._wildcard_shapes()
              if (o_type is None or s[0] == o_type) and (relation is None or s[1] == relation)],
@@ -2204,10 +2064,7 @@ class WildcardIndex:
         star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes
                 else None)
         derived = (o_type, relation) in info.derived_families
-        return self.idx.read_pairs(
-            lambda: self._forward_rows(s_pred, s_type, s_name, o_type, relation, star, derived,
-                                       col(Node.name), String),
-            lambda: self._forward_sets(s_pred, s_type, s_name, o_type, relation, star, derived))
+        return self._forward_sets(s_pred, s_type, s_name, o_type, relation, star, derived)
 
     def _forward_ids(self, s_pred: str, s_type: str, s_name: str, o_type: str,
                      relation: str) -> tuple[BitMap, bool]:
@@ -2218,71 +2075,17 @@ class WildcardIndex:
         star = ('any' if s_name == '*' or (s_type, s_pred) in info.subject_wildcard_shapes
                 else None)
         derived = (o_type, relation) in info.derived_families
-
-        def rows() -> tuple[BitMap, bool]:
-            found, everything = self._forward_rows(
-                s_pred, s_type, s_name, o_type, relation, star, derived, col(Node.id), Integer)
-            return BitMap(found), everything
-        return self.idx.read_pairs(rows, lambda: self._set_ids(
-            s_pred, s_type, s_name, o_type, relation, star, derived))
-
-    def _forward_rows(self, s_pred: str, s_type: str, s_name: str, o_type: str,
-                      relation: str, star: str | None, derived: bool, answer: Any,
-                      answer_type: Any) -> tuple[set, bool]:
-        """``_forward_names`` of pairs stored as rows, in one statement; ``answer`` is the
-        node column the answer is made of."""
-        store = self.idx.store_id
-        # Typed, or PostgreSQL refuses the union.
-        nothing, no_id = cast(null(), String), cast(null(), Integer)
-        shape = (col(Node.store_id) == store, col(Node.type) == o_type,
-                 col(Node.predicate) == relation)
-        query: Any = _select(
-            answer.label('answer'), col(Node.wildcard), nothing.label('stars'),
-            nothing.label('neg'), nothing.label('upos'), no_id.label('subject_id')
-        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
-            *shape, col(Edge.store_id) == store, col(Edge.indirect_edge_count) > 0,
-            col(Edge.subject_id).in_(self._node_ids_where(s_type, s_pred, s_name, star)))
-        branches: list[Any] = [query]
-        if derived:
-            # The subject's id comes from this statement too: "it has no node", read earlier,
-            # would let a star through that now excludes it by that id.
-            subject_id = (no_id if s_name == '*' else self._node_ids_where(
-                s_type, s_pred, s_name, None).correlate(None).scalar_subquery())
-            upos, grants = self._residues_that_can_grant(s_type, s_pred, s_name)
-            branches.append(_select(
-                answer, col(Node.wildcard), col(Residue.stars), col(Residue.neg), upos,
-                subject_id.label('subject_id')
-            ).select_from(Residue).join(Node, col(Node.id) == col(Residue.object_node_id)).where(
-                *shape, col(Residue.store_id) == store, grants))
-        branches.append(pairform.rows_guard(
-            store, cast(null(), answer_type), nothing, nothing, nothing, nothing,
-            pairform.minus_one()))
-
-        found: set = set()
-        everything = False
-        residues: list[tuple] = []
-        for value, wildcard, stars, neg, upos, subject_id in self.idx.session.execute(
-                union_all(*branches)):
-            if subject_id == -1:
-                raise pairform._OtherForm
-            if stars is not None:
-                residues.append((value, stars, neg, upos, subject_id))
-            elif wildcard == '':                                # a closure row
-                found.add(value)
-            elif wildcard == 'all':         # ``any`` here is a by-product and claims nothing
-                everything = True
-        found |= self._granted_by_residues(s_type, s_pred, residues)
-        return found, everything
+        return self._set_ids(s_pred, s_type, s_name, o_type, relation, star, derived)
 
     def _set_ids(self, s_pred: str, s_type: str, s_name: str, o_type: str, relation: str,
                  star: str | None, derived: bool) -> tuple[BitMap, bool]:
-        """The answer on pairs stored as sets, by node id, from one statement."""
+        """The answer by node id, from one statement."""
         return pairreads.forward(self.idx.session, self.idx.store_id, (s_type, s_pred, s_name),
                                  star, o_type, relation, derived)
 
     def _forward_sets(self, s_pred: str, s_type: str, s_name: str, o_type: str,
                       relation: str, star: str | None, derived: bool) -> tuple[set[str], bool]:
-        """``_forward_names`` of pairs stored as sets: one statement says which ids are
+        """``_forward_names``: one statement says which ids are
         granted, and they are named after it. An id never gets a second name; one whose node
         is gone by then means a commit landed, and all is read again, and in the end refused."""
         session, store = self.idx.session, self.idx.store_id
@@ -2336,65 +2139,11 @@ class WildcardIndex:
 
         star = ('all' if o_name == '*' or (o_type, relation) in info.object_wildcard_shapes
                 else None)
-        return self.idx.read_pairs(
-            lambda: self._reverse_rows(relation, o_type, o_name, s_type, s_pred, star, derived),
-            lambda: self._reverse_sets(relation, o_type, o_name, s_type, s_pred, star, derived))
-
-    def _reverse_rows(self, relation: str, o_type: str, o_name: str, s_type: str, s_pred: str,
-                      star: str | None, derived: bool) -> tuple[set[str], bool, set[str]]:
-        """``_reverse_names`` of pairs stored as rows, in one statement."""
-        store = self.idx.store_id
-        # Typed, or PostgreSQL refuses the union.
-        nothing, no_id = cast(null(), String), cast(null(), Integer)
-        query: Any = _select(
-            col(Node.name), col(Node.wildcard), col(Node.type), col(Node.predicate),
-            nothing.label('stars'), nothing.label('neg'), nothing.label('upos'),
-            no_id.label('recorded_id')
-        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.subject_id)).where(
-            col(Node.store_id) == store, col(Node.type) == s_type,
-            col(Node.predicate) == s_pred, col(Edge.store_id) == store,
-            col(Edge.indirect_edge_count) > 0,
-            col(Edge.object_id).in_(self._node_ids_where(o_type, relation, o_name, star)))
-        branches: list[Any] = [query]
-        if derived:
-            target = self._node_ids_where(o_type, relation, o_name, None)
-            branches += [_select(
-                nothing, nothing, nothing, nothing, col(Residue.stars), col(Residue.neg),
-                col(Residue.upos), no_id
-            ).where(col(Residue.store_id) == store, col(Residue.object_node_id).in_(target)),
-                _select(    # the names behind the ids in ``neg`` and ``upos``
-                col(Node.name), col(Node.wildcard), col(Node.type), col(Node.predicate),
-                nothing, nothing, nothing, col(ResidueRef.subject_node_id)
-            ).select_from(ResidueRef).join(
-                Node, col(Node.id) == col(ResidueRef.subject_node_id)).where(
-                col(ResidueRef.store_id) == store, col(ResidueRef.object_node_id).in_(target))]
-        branches.append(pairform.rows_guard(store, *[nothing] * 7, pairform.minus_one()))
-
-        names: set[str] = set()
-        everyone = False
-        refused_ids: list[int] = []
-        granted_ids: list[int] = []
-        recorded: dict[int, tuple[str, str, str]] = {}
-        for (name, wildcard, type_, predicate, stars, neg, upos,
-             recorded_id) in self.idx.session.execute(union_all(*branches)):
-            if recorded_id == -1:
-                raise pairform._OtherForm
-            if recorded_id is not None:
-                recorded[recorded_id] = (type_, name, predicate)
-            elif stars is not None:
-                refused_ids, granted_ids = json.loads(neg), json.loads(upos)
-                everyone = everyone or [s_type, s_pred] in json.loads(stars)
-            elif wildcard == '':
-                names.add(name)
-            elif wildcard == 'any':         # ``all`` here is a by-product and claims nothing
-                everyone = True
-
-        return self._reverse_answer(relation, o_type, o_name, s_type, s_pred, names, everyone,
-                                    refused_ids, granted_ids, recorded)
+        return self._reverse_sets(relation, o_type, o_name, s_type, s_pred, star, derived)
 
     def _reverse_sets(self, relation: str, o_type: str, o_name: str, s_type: str, s_pred: str,
                       star: str | None, derived: bool) -> tuple[set[str], bool, set[str]]:
-        """``_reverse_names`` of pairs stored as sets; as ``_forward_sets``, but the
+        """``_reverse_names`` read: as ``_forward_sets``, but the
         exceptions and their names come from the statement that reads the pairs."""
         session, store = self.idx.session, self.idx.store_id
         for _ in range(NAMING_ATTEMPTS):
@@ -2444,46 +2193,16 @@ class WildcardIndex:
         if node is None:
             return
         if self._reach is None and opened(self.idx.session, self.idx.store_id) is None:
-            node_id = persisted_id(node)        # nothing keeps the ids: read what is listed
-            self.idx.read_pairs(lambda: self._reached_rows(node_id, result),
-                                lambda: self._reached_sets(node_id, result))
+            # nothing keeps the ids: read what is listed
+            self._reached_sets(persisted_id(node), result)
             return
         reachable = self.idx.lookup_reachable(persisted_id(node))
         if self._reach is not None:
             self._reach['from', persisted_id(node)] = reachable
         self._classify_ids(reachable, result)
 
-    def _reached_rows(self, node_id: int, result: LookupResult) -> None:
-        """``_classify_ids`` of everything the node reaches, on pairs stored as rows, by one
-        statement of columns."""
-        store = self.idx.store_id
-        nothing = cast(null(), String)
-        query: Any = _select(
-            col(Node.id), col(Node.wildcard), col(Node.type), col(Node.predicate)
-        ).select_from(Edge).join(Node, col(Node.id) == col(Edge.object_id)).where(
-            col(Edge.store_id) == store, col(Edge.subject_id) == node_id,
-            col(Edge.indirect_edge_count) > 0, col(Node.store_id) == store)
-        guard = pairform.rows_guard(store, pairform.minus_one(), nothing, nothing, nothing)
-        leaf_families = self.schema_info.leaf_families
-        marked, ids, markers = False, [], []
-        # Not held twice: a subject may reach millions of nodes.
-        for id_, wildcard, type_, predicate in self.idx.session.connection().execute(
-                union_all(query, guard)):
-            if id_ == -1:
-                marked = True
-            elif (type_, predicate) in leaf_families:       # BL-2: leaves never surface
-                continue
-            elif wildcard == '':
-                ids.append(id_)
-            else:
-                markers.append((type_, predicate, wildcard))
-        if marked:
-            raise pairform._OtherForm
-        result.node_ids.update(ids)
-        result.markers.update(markers)
-
     def _reached_sets(self, node_id: int, result: LookupResult) -> None:
-        """The same on pairs stored as sets, leaf families not read at all."""
+        """``_classify_ids`` of everything the node reaches, leaf families not read at all."""
         info = self.schema_info
         shapes = sorted(
             {(t, p, 'any') for t, p in info.subject_wildcard_shapes | info.bridged_in_shapes}
@@ -2500,8 +2219,8 @@ class WildcardIndex:
         self._classify_ids(self.idx.lookup_reverse(persisted_id(node)), result)
 
     def _classify_families(self, node_ids: set[int], result: LookupResult) -> set[int]:
-        """``_classify_ids`` for the ids that are concrete nodes, by the families of the set
-        form, without loading each node; the ids it did not settle."""
+        """``_classify_ids`` for the ids that are concrete nodes, by their families,
+        without loading each node; the ids it did not settle."""
         leaf_families = self.schema_info.leaf_families
         rest = BitMap(node_ids)
         for family, ids in pairreads.families_of(
@@ -2519,7 +2238,7 @@ class WildcardIndex:
         point SELECTs for K results collapse to ``ceil(K/900)`` batched SELECTs.
         The classification is byte-identical to the old per-id path, and
         a map miss (defensive parity, P7's pattern) falls back to ``_node_by_id``."""
-        if self.idx.sets_form and opened(self.idx.session, self.idx.store_id) is None:
+        if opened(self.idx.session, self.idx.store_id) is None:
             node_ids = self._classify_families(node_ids, result)
         node_map = self.idx._node_facts(node_ids)
         leaf_families = self.schema_info.leaf_families

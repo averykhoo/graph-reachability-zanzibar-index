@@ -22,7 +22,6 @@ import contextlib
 import ctypes
 import datetime
 import fcntl
-import functools
 import gc
 import hashlib
 import json
@@ -459,7 +458,7 @@ class Engine:
         raise NotImplementedError
 
     @staticmethod
-    def build(session: Session, form: str = 'rows') -> str:
+    def build(session: Session) -> str:
         raise NotImplementedError
 
     def check(self, *q) -> bool:
@@ -558,7 +557,7 @@ class SetSide(Engine):
         return got
 
     @staticmethod
-    def build(session: Session, form: str = 'rows') -> str:
+    def build(session: Session) -> str:
         return 'nothing to build: the engine loads every tuple at each open'
 
     def catch_up(self) -> None:
@@ -605,7 +604,7 @@ class BitmapSide(Engine):
         return BitmapStore(self.session, STORE)
 
     @staticmethod
-    def build(session, form='rows'):
+    def build(session):
         from zanzibar.store.bitmap import build_bitmap_view
         build_bitmap_view(session, STORE)
         return 'build_bitmap_view'
@@ -625,26 +624,9 @@ class GraphSide(Engine):
         return got
 
     @staticmethod
-    def build(session, form='rows'):
-        """``form='rows'``: the pairs as rows, which only the tests and benchmarks can ask for."""
+    def build(session):
         from zanzibar.store import build as store_build
-        shipped = store_build.bulk_build
-        if form == 'rows':
-            store_build.bulk_build = functools.partial(shipped, pair_sets=False)
-        try:
-            return f'build_index, {store_build.build_index(session, STORE).constructor}'
-        finally:
-            store_build.bulk_build = shipped
-
-    @staticmethod
-    def form_of(eng) -> str:
-        """The form of the pairs as the database says it, not as it was asked for."""
-        from sqlalchemy import select
-        from zanzibar.graphindex.models import IndexStore
-        from zanzibar.graphindex.pairform import SETS_FORM
-        with eng.connect() as c:
-            got = c.execute(select(IndexStore.description).where(IndexStore.id == STORE)).scalar()
-        return 'sets' if got == SETS_FORM else 'rows'
+        return f'build_index, {store_build.build_index(session, STORE).constructor}'
 
     def pairs(self, mark=None):
         from sqlalchemy import func, select
@@ -950,17 +932,13 @@ class Stage:
         with Session(eng) as s:
             self.at('building')
             mark, wal = self.meter.now(), self.meter.wal()
-            asked_form = getattr(self.a, 'graph_form', 'rows')
-            how = self.side.build(s, asked_form)
+            how = self.side.build(s)
             spent, wal = self.meter.since(mark), None if wal is None else self.meter.wal() - wal
         self.at('settle')
         settle = base.settle_db(eng)
         with eng.connect() as c:
             rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t, whose in self.side.tables().items() if whose == 'engine'}
         more = dict(settings=base.db_settings(eng))
-        if self.side is GraphSide:
-            more['form'] = GraphSide.form_of(eng)
-            self.expect(more['form'] == asked_form, 'the pairs are not in the form that was asked for', asked=asked_form, got=more['form'])
         self.emit('build', **more, how=how, cap_s=build_cap(self.a, 'build'), statements=self.stmts.n, rows=rows, wal_mb=None if wal is None else round(wal / 2**20, 1), settle_s=settle,
                   rss_before_mb=before, rss_peak_mb=base.proc_mb('VmHWM'), **spent)
 
@@ -2718,11 +2696,10 @@ def already(a) -> str | None:
         limited = all(r['why'].startswith('time (limit') and r['stage'] != 'seed' for r in recs if r['phase'] == 'stopped')
         if rc == 0 or (rc == 3 and limited and any(r['phase'] == 'stopped' for r in recs)):
             return f"already finished with this code and these options: run {recs[0]['run']}, exit {rc}"
-    if a.backend == 'graph' and getattr(a, 'graph_form', 'rows') == 'rows':
+    if a.backend == 'graph':
         code = code_signature(a)
         for recs, start in heads:
             if (start and (start['engine'], start['db'], start['scale'], start.get('code')) == ('graph', a.db, a.scale, code) and not_built(recs)
-                    and start.get('options', {}).get('graph_form', 'rows') == 'rows'
                     and start['build_cap_s'] >= build_cap(a, 'build')):                # a longer limit is another try
                 return once_text(f"{start['site']}, run {recs[0]['run']}")
     return None

@@ -7,17 +7,18 @@ write does not look."""
 import json
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlmodel import Session, select as sm_select
 
 from tests import test_i14_crossing_middles as i14
 from tests import test_tk370_pair_writes as t370
 from tests import test_tk382_ref_sets as t382
 from tests.dbengine import shared_engine
-from zanzibar.graphindex import bulk_build, core, invariants, overlay, residuesets
+from tests.wildcard_helpers import lose_pair
+from zanzibar.graphindex import core, invariants, overlay, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
-from zanzibar.graphindex.models import Edge, Node, Residue, ResidueRef
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
+from zanzibar.graphindex.models import Node, Residue, ResidueBySubject
+from zanzibar.graphindex.pairstore import stored_pairs
 from zanzibar.setengine import SetEngine
 from zanzibar.store import Store, build, build_index, rebuild_index
 from zanzibar.store.models import IndexCursor
@@ -25,8 +26,8 @@ from zanzibar.store.schema_io import save_schema
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
-# what the whole check says of a lost reverse index, in rows and in sets
-REFS_LOST = 'residue_ref index disagrees|residue sets: '
+# what the whole check says of a lost reverse index
+REFS_LOST = 'residue sets: '
 STORE = 'sets'                                      # the name ``t382._world`` writes
 _residue = Residue.__table__                        # type: ignore[attr-defined]
 
@@ -38,16 +39,13 @@ def engine(tmp_path):
     e.dispose()
 
 
-def _store(s, sets: bool, **kw) -> Store:
+def _store(s, **kw) -> Store:
     return t382._quiet(Store, s, STORE, schema=t370.DSL, object_wildcard_shapes=t370.OWC, **kw)
 
 
-def _filled(s, sets: bool) -> dict:
-    """The world of ``t382`` in either form, and the ids of its nodes."""
-    _store(s, sets, paranoia='off')
-    (start_in_set_form if sets else start_in_rows_form)(s, STORE)
-    s.commit()
-    store = _store(s, sets, paranoia='off')
+def _filled(s) -> dict:
+    """The world of ``t382``, and the ids of its nodes."""
+    store = _store(s, paranoia='off')
     for tup in t382.RICH:
         store.add_tuple(*t370._user(tup))
     s.commit()
@@ -67,20 +65,19 @@ def _names_a_dead_node(s, object_id: int) -> None:
     s.commit()
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_damage_the_write_does_not_touch_is_left_to_the_whole_check(engine, sets):
+def test_damage_the_write_does_not_touch_is_left_to_the_whole_check(engine):
     """The blind spot, stated: a residue damaged before the write, on an object the write does
     not touch, commits at ``residue``. The whole check by hand and ``full`` refuse it."""
     with Session(engine) as s:
-        w = _filled(s, sets)
+        w = _filled(s)
         _names_a_dead_node(s, w['doc1'])
-        _store(s, sets, paranoia='residue').add_tuple('user:u0', 'reader', 'note:7')
+        _store(s, paranoia='residue').add_tuple('user:u0', 'reader', 'note:7')
         with pytest.raises(InvariantViolation):
             check_residue_hygiene(s, STORE)
         s.rollback()
     with Session(engine) as s:
         with pytest.raises(InvariantViolation):
-            _store(s, sets, paranoia='full').add_tuple('user:u1', 'reader', 'note:7')
+            _store(s, paranoia='full').add_tuple('user:u1', 'reader', 'note:7')
 
 
 def _forgetting(monkeypatch, object_id: int) -> None:
@@ -91,51 +88,30 @@ def _forgetting(monkeypatch, object_id: int) -> None:
     monkeypatch.setattr(overlay.Overlay, 'recorded', lambda self, *a, **kw: False)
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_a_write_that_deletes_a_recorded_node_is_refused(engine, monkeypatch, sets):
+def test_a_write_that_deletes_a_recorded_node_is_refused(engine, monkeypatch):
     """The escalation this tier is for: a node goes while a residue still names it, on an
     object whose residue the write did not rewrite. The reverse index says which to read.
 
     SABOTAGE, 2026-12-27, the check without its questions of the reverse index
     (``naming`` and the dead ids left out): ``DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
-        w = _filled(s, sets)
+        w = _filled(s)
         # ``lone`` has one tuple: taking it back deletes the node
-        _store(s, sets, paranoia='off').add_tuple('user:lone', 'banned', 'doc:1')
+        _store(s, paranoia='off').add_tuple('user:lone', 'banned', 'doc:1')
         _forgetting(monkeypatch, w['doc1'])
-        store = _store(s, sets, paranoia='residue')
+        store = _store(s, paranoia='residue')
         with pytest.raises(InvariantViolation, match='dead node id|deleted nodes'):
             store.remove_tuple('user:lone', 'banned', 'doc:1')
 
 
-@pytest.mark.parametrize('lose', ['adds', 'drops'])
-def test_a_rows_writer_that_loses_a_reference_is_refused(engine, monkeypatch, lose):
-    """A rows store: the references of a written residue are compared whole.
-
-    SABOTAGE, 2026-12-27, ``residue_refs=None`` for rows too: ``DID NOT RAISE InvariantViolation``."""
-    def refs(self, objects, now):
-        for o in objects:
-            if lose == 'drops':
-                self.session.connection().execute(
-                    ResidueRef.__table__.insert().values(   # type: ignore[attr-defined]
-                        store_id=self.store_id, subject_node_id=o, object_node_id=o))
-    with Session(engine) as s:
-        _filled(s, False)
-        monkeypatch.setattr(overlay.Overlay, '_send_record_refs', refs)
-        store = _store(s, False, paranoia='residue')
-        with pytest.raises(InvariantViolation, match=REFS_LOST):
-            store.add_tuple('user:u2', 'banned', 'doc:1')
-
-
-@pytest.mark.parametrize('sets', [False, True])
-def test_a_residue_written_as_an_orm_object_is_checked(engine, sets):
+def test_a_residue_written_as_an_orm_object_is_checked(engine):
     """A flush of ORM objects is seen as the overlay's statements are.
 
     SABOTAGE, 2026-12-27, ``before_commit`` without the scoped check: ``DID NOT RAISE
     InvariantViolation``."""
     with Session(engine) as s:
-        w = _filled(s, sets)
-        store = _store(s, sets, paranoia='residue')
+        w = _filled(s)
+        store = _store(s, paranoia='residue')
         s.connection()
         row = s.exec(sm_select(Residue)
                      .where(Residue.object_node_id == w['doc1'])).one()
@@ -147,16 +123,15 @@ def test_a_residue_written_as_an_orm_object_is_checked(engine, sets):
         del store
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_a_deletion_taken_back_by_a_savepoint_is_not_a_dead_node(engine, sets):
+def test_a_deletion_taken_back_by_a_savepoint_is_not_a_dead_node(engine):
     """A write inside a savepoint that is rolled back leaves the ids it deleted on the guard:
     only an id with no node row is dead.
 
     SABOTAGE, 2026-12-27, every id on the guard taken for dead: ``residue sets: rows are
     kept for the deleted nodes [5]`` (sets)."""
     with Session(engine) as s:
-        w = _filled(s, sets)
-        store = _store(s, sets, paranoia='residue')
+        w = _filled(s)
+        store = _store(s, paranoia='residue')
         s.connection()
         store.paranoia_guard.residues.dead.add(w['u1'])      # recorded, and alive
         store.add_tuple('user:u0', 'reader', 'note:7')
@@ -169,8 +144,7 @@ def _residue_reads(engine, write) -> list:
             if q.upper().startswith('SELECT') and 'zanzibar_residue' in q]
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
+def test_the_check_reads_by_the_ids_the_write_touched(engine):
     """The same small write beside 10 and beside 120 residues: as many statements on the
     residue tables, and none of them takes the whole store.
 
@@ -182,8 +156,6 @@ def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
             name = f'many{docs}'
             store = t382._quiet(Store, s, name, schema=t370.DSL,
                                 object_wildcard_shapes=t370.OWC, paranoia='off')
-            (start_in_set_form if sets else start_in_rows_form)(s, name)
-            s.commit()
             for d in range(docs):
                 store.add_tuple('user:*', 'viewer', f'doc:{d}')
                 store.add_tuple('user:u1', 'banned', f'doc:{d}')
@@ -191,7 +163,7 @@ def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
             store = t382._quiet(Store, s, name, paranoia='residue')
             reads = _residue_reads(engine, lambda st=store: st.add_tuple('user:u2', 'banned', 'doc:0'))
             whole = [q for q in reads if q.split('WHERE')[-1].strip()
-                     in ('zanzibar_residue_v2.store_id = ?', 'zanzibar_residue_ref_v2.store_id = ?')]
+                     == 'zanzibar_residue_v2.store_id = ?']
             assert not whole, whole
             seen.append(len(reads))
     assert seen[0] == seen[1], seen
@@ -209,36 +181,37 @@ def test_a_rebuild_is_checked_whole(engine, monkeypatch, bulk):
     monkeypatch.setattr(invariants, 'check_residue_hygiene',
                         lambda *a, **kw: (calls.append(a), real(*a, **kw))[1])
     with Session(engine) as s:
-        _filled(s, False)
-        _store(s, False, paranoia='residue')
+        _filled(s)
+        _store(s, paranoia='residue')
         rebuild_index(s, STORE, bulk=bulk)
         assert len(calls) == 1, len(calls)          # the guard's, and no second one
         del calls[:]
-        _store(s, False, paranoia='residue').add_tuple('user:u2', 'banned', 'doc:1')
+        _store(s, paranoia='residue').add_tuple('user:u2', 'banned', 'doc:1')
         assert not calls
 
 
 def test_a_reference_left_for_a_deleted_node_is_refused(engine):
-    """A reference row left for a node the write deleted: rows form, by the subject.
+    """A reverse-index row left for a node the transaction deletes through the ORM.
 
-    A reference row of a node the transaction deletes, through the ORM.
-
-    SABOTAGE, 2026-12-27, ``_record_residue_flush`` testing ``bucket is sess.deleted`` (a new
-    set at each access): ``DID NOT RAISE InvariantViolation``."""
+    SABOTAGE, 2026-12-29, ``_record_residue_flush`` testing ``bucket is sess.deleted`` (a new
+    set at each access): ``3 failed, 29 passed``."""
     with Session(engine) as s:
-        _filled(s, False)
-        store = _store(s, False, paranoia='residue')
+        _filled(s)
+        store = _store(s, paranoia='residue')
         s.connection()
         node = Node(store_id=STORE, predicate='...', type='user', name='gone', wildcard='')
         s.add(node)
         s.flush()
         gone = node.id
         s.commit()
-        s.connection().execute(ResidueRef.__table__.insert().values(  # type: ignore[attr-defined]
-            store_id=STORE, subject_node_id=gone, object_node_id=10 ** 9))
+        chunk, mask = t382._bits(gone)
+        one = residuesets.pairsets.encode_bits(mask)
+        s.add(ResidueBySubject(subject_id=gone, type='doc', predicate='can_view', chunk=chunk,
+                               neg=one, upos=residuesets.pairsets.encode_bits(0)))
+        s.flush()
         s.delete(s.get(Node, gone))
         s.flush()
-        with pytest.raises(InvariantViolation, match='have no residue row'):
+        with pytest.raises(InvariantViolation, match='rows are kept for the deleted nodes'):
             s.commit()
         del store
 
@@ -251,7 +224,7 @@ def test_a_set_writer_that_writes_another_subject_is_refused(engine, monkeypatch
     InvariantViolation``."""
     real = residuesets.apply
     with Session(engine) as s:
-        _filled(s, True)
+        _filled(s)
         ids = {t370._key(n): i for i, n in t370._nodes(s, STORE).items()}
         stranger = ids['...', 'user', 'u0', '']
 
@@ -260,7 +233,7 @@ def test_a_set_writer_that_writes_another_subject_is_refused(engine, monkeypatch
                 (o, t, p, old, (new[0], [*new[1], stranger], new[2]))
                 for o, t, p, old, new in changes])
         monkeypatch.setattr(residuesets, 'apply', wrong)
-        store = _store(s, True, paranoia='residue')
+        store = _store(s, paranoia='residue')
         with pytest.raises(InvariantViolation, match=f'neg of subject {stranger} .* too many'):
             store.add_tuple('user:u2', 'banned', 'doc:1')
 
@@ -281,8 +254,8 @@ def test_a_residue_row_that_says_more_than_its_sets_is_refused(engine, monkeypat
                     for r in rows]
         return real(session, key, columns, rows, *where)
     with Session(engine) as s:
-        _filled(s, True)
-        store = _store(s, True, paranoia='residue')
+        _filled(s)
+        store = _store(s, paranoia='residue')
         store.add_tuple('user:u1', 'banned', 'doc:3')
         monkeypatch.setattr(overlay.core, 'update_rows', wrong)
         with pytest.raises(InvariantViolation, match='star set .* lacks objects'):
@@ -310,8 +283,8 @@ def test_a_set_writer_that_moves_the_bits_of_another_object_is_refused(engine, m
             rows = out
         return real(session, table, names, key, rows)
     with Session(engine) as s:
-        _filled(s, True)
-        store = _store(s, True, paranoia='residue')
+        _filled(s)
+        store = _store(s, paranoia='residue')
         for d in ('3', '4'):
             store.add_tuple('user:*', 'viewer', f'doc:{d}')
         store.remove_tuple('user:*', 'viewer', 'doc:4')
@@ -334,7 +307,7 @@ def test_a_cascade_that_leaves_a_dead_id_behind_is_refused(engine, monkeypatch):
         return sorted(rows.scalars())
     monkeypatch.setattr(residuesets, '_not_foreign', only_live)
     with Session(engine) as s:
-        t382._pages(s, 'st', True, paranoia='off')
+        t382._pages(s, 'st', paranoia='off')
         store = t382._quiet(Store, s, 'st', sync=False, paranoia='residue')
         store.add_tuple('user:*', 'entry', 'page:p')
         store.add_tuple(*t382.BLOCKED)
@@ -360,7 +333,7 @@ def _source_only(s, name: str) -> None:
 def _build(s, entry: str, level=None):
     """Run one entry point over ``t382.RICH``; the store id that got an index."""
     if entry == 'rebuild':
-        _filled(s, False)
+        _filled(s)
         rebuild_index(s, STORE)
         return STORE
     _source_only(s, 'src')
@@ -375,12 +348,10 @@ def _build(s, entry: str, level=None):
 
 
 def _losing_refs(monkeypatch) -> None:
-    """A bulk builder that loses the reverse index of the residues, in either form."""
-    for module, name in ((bulk_build, 'zanzibar_residue_ref_v2'),
-                         (core, 'zanzibar_residue_by_subject_v2')):
-        real = module.load_rows
-        monkeypatch.setattr(module, 'load_rows', lambda s, t, c, rows, real=real, name=name:
-                            None if t.name == name else real(s, t, c, rows))
+    """A bulk builder that loses the reverse index of the residues."""
+    real = core.load_rows
+    monkeypatch.setattr(core, 'load_rows', lambda s, t, c, rows:
+                        None if t.name == 'zanzibar_residue_by_subject_v2' else real(s, t, c, rows))
 
 
 def _spied(monkeypatch) -> list:
@@ -408,7 +379,7 @@ def test_a_build_without_a_store_is_checked_whole(engine, monkeypatch, entry, le
     calls = _spied(monkeypatch)
     with Session(engine) as s:
         if entry == 'rebuild':                         # an index to rebuild, built unchecked
-            _filled(s, False)
+            _filled(s)
         _losing_refs(monkeypatch)
         def go():
             if entry == 'rebuild':
@@ -451,7 +422,7 @@ def test_a_healthy_build_is_checked_once(engine, monkeypatch, entry):
     calls = _spied(monkeypatch)
     with Session(engine) as s:
         if entry == 'rebuild':
-            _filled(s, False)
+            _filled(s)
             del calls[:]
             rebuild_index(s, STORE)
         else:
@@ -462,15 +433,14 @@ def test_a_healthy_build_is_checked_once(engine, monkeypatch, entry):
 def test_a_replayed_rebuild_without_a_store_is_checked_whole(engine, monkeypatch):
     """``bulk=False`` goes through the write path and its hooks, with no guard to hear them."""
     with Session(engine) as s:
-        _filled(s, False)
+        _filled(s)
         monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
-        monkeypatch.setattr(overlay.Overlay, '_send_record_refs', lambda *a: None)
+        monkeypatch.setattr(residuesets, 'apply', lambda *a, **kw: None)
         with pytest.raises(InvariantViolation, match=REFS_LOST):
             rebuild_index(s, STORE, bulk=False)
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_an_id_another_store_has_now_is_not_dead(engine, sets):
+def test_an_id_another_store_has_now_is_not_dead(engine):
     """SQLite gives the ids of a rolled back savepoint out again, to any store of the database:
     an id that this store deleted inside one can be another store's node at the commit.
 
@@ -479,20 +449,17 @@ def test_an_id_another_store_has_now_is_not_dead(engine, sets):
     ``residue sets: rows are kept for the deleted nodes``; no id of another store left out in
     ``_check_touched_sets``, ``[True]``: ``neg of subject 5 ... has too many [4]``."""
     with Session(engine) as s:
-        w = _filled(s, sets)                            # ``u1`` is recorded in a residue
+        w = _filled(s)                            # ``u1`` is recorded in a residue
         t382._quiet(Store, s, 'other', schema=t370.DSL,
                     object_wildcard_shapes=t370.OWC, paranoia='off')
-        (start_in_set_form if sets else start_in_rows_form)(s, 'other')
-        s.commit()
         other = t382._quiet(Store, s, 'other', paranoia='residue')
         s.connection()
         left = other.paranoia_guard.residues      # as a write taken back would leave it
         left.dead.add(w['u1'])
-        if sets:
-            chunk, bit = t382._bits(w['doc1'])
-            key = (w['u1'], 'doc', 'can_view', chunk)
-            left.note(w['doc1'], ('doc', 'can_view'), {w['u1']}, ())
-            left.by_subject[key] = (bit, ())
+        chunk, bit = t382._bits(w['doc1'])
+        key = (w['u1'], 'doc', 'can_view', chunk)
+        left.note(w['doc1'], ('doc', 'can_view'), {w['u1']}, ())
+        left.by_subject[key] = (bit, ())
         other.add_tuple('user:u0', 'reader', 'note:7')
 
 
@@ -504,8 +471,6 @@ def test_a_build_without_a_store_checks_the_crossing_nodes(engine, monkeypatch):
     with Session(engine) as s:
         store = t382._quiet(Store, s, STORE, schema=i14._SCHEMA,
                             object_wildcard_shapes=i14._SHAPES, paranoia='off')
-        start_in_rows_form(s, STORE)          # the bridge lost below is an edge row
-        s.commit()
         for tup in (i14._OWC_GRANT, i14._STAR_PARENT, i14._WITNESS):
             store.add_tuple(*tup)
     monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
@@ -515,7 +480,9 @@ def test_a_build_without_a_store_checks_the_crossing_nodes(engine, monkeypatch):
         out = real(session, *args, **kw)
         middle = select(Node.id).where(Node.store_id == STORE, Node.type == 'folder',
                                        Node.name == 'f1', Node.predicate == 'viewer')
-        session.connection().execute(delete(Edge).where(Edge.subject_id.in_(middle)))
+        gone = set(session.connection().execute(middle).scalars())
+        for p in [p for p in stored_pairs(session, STORE) if p.subject_id in gone]:
+            lose_pair(session, STORE, p.subject_id, p.object_id)
         return out
     with Session(engine) as s:
         rebuild_index(s, STORE)
@@ -532,8 +499,8 @@ def test_a_residue_misread_before_its_sets_change_is_refused(engine, monkeypatch
     ``residuecheck._check_touched_sets``, ``the row`` without the comparison in
     ``Overlay._note_residues``: each ``DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
-        _filled(s, True)
-        store = _store(s, True, paranoia='residue')
+        _filled(s)
+        store = _store(s, paranoia='residue')
         store.add_tuple('user:u2', 'viewer', 'doc:1')      # the object stays when the star goes
         real = overlay.Overlay._stored_residues
         monkeypatch.setattr(overlay.Overlay, '_stored_residues', lambda self, objects: {} if

@@ -3,8 +3,8 @@ a process, each answer sampled against the reference oracle.
 
     python -m benchmarks.pair_reads --db COPY.db [--only CASE ...]
 
-``--db`` is a SQLite file that ``benchmarks.pair_build`` seeded, built as sets and checked. It
-is marked as being in the set form if it is not yet, so give it a COPY. Row TK-369.
+``--db`` is a SQLite file that ``benchmarks.pair_build`` seeded, built and checked. Give it a
+COPY. Row TK-369.
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from sqlmodel import Session
 
 from benchmarks import atlassian_scale_gen as gen
 from benchmarks.pair_build import STORE, engine_of, status_mb
-from zanzibar.graphindex.pairform import SETS_FORM
 from zanzibar.store.schema_io import open_graph_index
 
 USER, TICKET, VIEW = ('...', 'user'), 'ticket', 'can_view'
@@ -242,13 +241,9 @@ def main(argv=None) -> None:
     a = p.parse_args(argv)
     warnings.simplefilter('ignore')
     eng = engine_of('sqlite', a.db)
-    with eng.begin() as c:
-        c.execute(text('update zanzibar_store_v2 set description = :form where id = :s '
-                       'and description <> :form'), {'form': SETS_FORM, 's': STORE})
     schema = gen.schema_text('jira')
     with Session(eng) as s:
         widx, _ = open_graph_index(s, STORE)
-        assert widx.idx.sets_form
         if a.picked:
             case = a.only[0]
             picked = json.loads(a.picked)

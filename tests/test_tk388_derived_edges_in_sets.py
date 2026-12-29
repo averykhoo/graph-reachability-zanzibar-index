@@ -48,7 +48,6 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.schema import parse_openfga_schema
@@ -73,12 +72,10 @@ def engine(tmp_path, monkeypatch):
     e.dispose()
 
 
-def _store(session, name, *, form='sets', paranoia='off', tuples=GRANTS) -> Store:
+def _store(session, name, *, paranoia='off', tuples=GRANTS) -> Store:
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         store = Store(session, name, schema=DSL, object_wildcard_shapes=OWC, paranoia='off')
-        (start_in_set_form if form == 'sets' else start_in_rows_form)(session, name)
-        session.commit()
         for tup in tuples:
             store.add_tuple(*_user(tup))
         return Store(session, name, paranoia=paranoia)
@@ -133,17 +130,6 @@ def test_a_stray_write_is_refused_and_stores_nothing(engine, how, level):
         assert store.widx.check('...', 'user', 'u0', 'can_view', 'doc', '1')
         assert not store.widx.check('...', 'user', 'evil', 'can_view', 'doc', '1')
         assert not store.widx.check('...', 'user', 'u1', 'can_view', 'doc', '1')
-
-
-@pytest.mark.parametrize('level', ['off', 'residue'])
-def test_rows_stores_keep_their_own_rule(engine, level):
-    """The row form keeps a flag and refuses by I5 at ``full`` only, as before."""
-    with Session(engine) as s:
-        store = _store(s, 'a', form='rows', paranoia=level)
-        store.widx.idx.add_edge('...', 'user', 'evil', 'can_view', 'doc', '1')
-        s.commit()
-        with pytest.raises(InvariantViolation, match='I5: direct edge into derived family'):
-            check_invariants(s, 'a', store.widx.schema_info)
 
 
 @pytest.mark.parametrize('level', ['off', 'residue', 'full'])
@@ -274,7 +260,6 @@ def test_a_plain_relation_named_like_a_derived_one_takes_writes(engine):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             Store(s, 'a', schema=SHARED_NAME, paranoia='off')
-            start_in_set_form(s, 'a')
             s.commit()
             store = Store(s, 'a', paranoia='full')
         idx = store.widx.idx
@@ -298,10 +283,9 @@ def test_a_plain_relation_named_like_a_derived_one_takes_writes(engine):
 
 def test_a_set_build_passes_and_is_guarded(engine):
     with Session(engine) as s:
-        _store(s, 'src', form='rows')
+        _store(s, 'src')
         for name, bulk in (('bulk', True), ('slow', False)):
             s.execute(insert(tk370.IndexStore.__table__).values(id=name, description=''))
-            start_in_set_form(s, name)
             s.commit()
             build_index(s, 'src', index_store_id=name, bulk=bulk)
             s.commit()

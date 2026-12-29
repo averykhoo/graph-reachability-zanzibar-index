@@ -622,7 +622,7 @@ def _state_projections(session, store_id):
     idmap = {n.id: (n.predicate, n.type, n.name, n.wildcard) for n in nodes}
     proj_nodes = {idmap[n.id]: (n.implicit, n.reference_count) for n in nodes}
     proj_edges = {(idmap[e.subject_id], idmap[e.object_id]):
-                  (e.direct_edge_count, e.indirect_edge_count, e.derived)
+                  (e.direct_edge_count, e.indirect_edge_count)
                   for e in iter_pairs(session, store_id)}
     proj_res = {}
     for r in session.exec(select(Residue).where(Residue.store_id == store_id)).all():

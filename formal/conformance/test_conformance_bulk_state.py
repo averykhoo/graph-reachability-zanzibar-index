@@ -30,8 +30,7 @@ corpus, `test_state_bulkbuild_vs_pythongraph`:
      Both sides are Python, so there is no P3 exemption on this leg: edge
      MULTIPLICITY is compared exactly on the DERIVED arm too (Python's
      `_reconcile_subject` writes derived edges by presence diff, uniformly 1,
-     and the bulk build must reproduce exactly that), plus the per-edge
-     `Edge.derived` flag (I5) and every residue triple.
+     and the bulk build must reproduce exactly that), plus every residue triple.
   2. **`diff_states(lean, bulk)` directly** — the same projections and the same
      P3 derived-arm drop as the existing gate, so the bulk state is ALSO pinned
      to the model without going through leg 1's anchor. Redundant if leg 1 and
@@ -93,8 +92,8 @@ What this does NOT cover, said plainly:
     clamping `indirect_edge_count` to `min(1, ...)`, or writing no
     pure-indirect row at all, leaves this module green (literal output in the
     test docstring). Those are pinned ONLY by `tests/test_bulk_build.py`
-    (`snapshot_rows` compares every `Edge` column as a multiset), so this
-    module pins the bulk-built DIRECT multigraph + derived flags + residues
+    (`snapshot_rows` compares every stored pair as a multiset), so this
+    module pins the bulk-built DIRECT multigraph + residues
     to the model-driven state — not the closure rows a `check` actually reads.
     (!) CORRECTION 2026-09-20 (TK91) -- "ONLY by `tests/test_bulk_build.py`"
     is no longer true; everything else in this bullet still is.
@@ -140,7 +139,7 @@ def _exact_state_diff(inc: dict, bulk: dict) -> str | None:
     """Field-by-field EXACT diff of two `extract_sql_state` dicts; None iff equal.
 
     Deliberately not `diff_states`: that applies the P3 derived-arm drop (a Lean
-    model artifact) and ignores `derived_flag`. Both sides here are Python, so
+    model artifact). Both sides here are Python, so
     every key OF THE CANONICAL FORM is compared with no exemption — but the
     canonical form is already `extract_sql_state`'s projection (P1 direct rows
     only, P2, P5 no nodes, P7 no residue version); see the module docstring's
@@ -156,10 +155,6 @@ def _exact_state_diff(inc: dict, bulk: dict) -> str | None:
         if iv != bv:
             lines.append(f"  edge MULTIPLICITY {k[0]} -> {k[1]}: "
                          f"incremental={iv} bulk={bv}")
-        fi, fb = inc["derived_flag"][k], bulk["derived_flag"][k]
-        if fi != fb:
-            lines.append(f"  edge DERIVED flag {k[0]} -> {k[1]}: "
-                         f"incremental={fi} bulk={fb}")
     ikeys, bkeys = set(inc["residues"]), set(bulk["residues"])
     for k in sorted(ikeys - bkeys):
         lines.append(f"  residue only in INCREMENTAL : {k} = {inc['residues'][k]}")
@@ -281,7 +276,7 @@ def test_state_bulkbuild_vs_pythongraph(name):
         f"row each). Two EMPTY states compare equal, so the assertions below "
         f"would pass having compared nothing.")
 
-    # Leg 1: EXACT — no P3 exemption, both arms, derived flag, residues.
+    # Leg 1: EXACT — no P3 exemption, both arms, residues.
     diff = _exact_state_diff(inc, bulk)
     assert diff is None, (
         f"[{name}] bulk-built state != write-by-write state (P17 — the bulk "

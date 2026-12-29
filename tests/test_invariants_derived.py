@@ -9,10 +9,9 @@ import json
 import pytest
 from sqlmodel import select
 
-from zanzibar.graphindex import Edge
+from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import DeltaOutbox, Residue
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from tests.test_processor import build
@@ -29,14 +28,8 @@ _SCHEMA = '''
 '''
 
 
-#: the two forms of a store's pairs: rows keep a ``derived`` flag, sets do not (TK-388)
-FORMS = ('rows', 'sets')
-
-
-def _populated(form='rows'):
+def _populated():
     session, widx, proc, write = build(_SCHEMA)
-    (start_in_set_form if form == 'sets' else start_in_rows_form)(session, 'test')
-    session.commit()
     write('add', ('...', 'user', '*', 'public', 'doc', 'd1'))
     write('add', ('...', 'user', 'alice', 'blocked', 'doc', 'd1'))
     write('add', ('...', 'user', 'bob', 'editor', 'doc', 'd2'))
@@ -46,6 +39,12 @@ def _populated(form='rows'):
 # ---------------------------------------------------------------------------
 # Seeded corruption per invariant class
 # ---------------------------------------------------------------------------
+
+def _sets_follow(session, object_id, now, was=residuesets.NOTHING) -> None:
+    """The reverse index over the residues follows a planted row, as a writer's does, so the
+    fault reaches the rule it is aimed at. ``was``/``now``: ``(stars, neg, upos)``."""
+    residuesets.apply(session, 'test', [(object_id, 'doc', 'viewer', was, now)])
+
 
 def test_i4_leaf_predicate_outside_namespace():
     session, widx, proc, write = _populated()
@@ -58,49 +57,29 @@ def test_i4_leaf_predicate_outside_namespace():
     session.close()
 
 
-@pytest.mark.parametrize('form', FORMS)
-def test_i5_missing_derived_flag(form):
-    """A direct edge into a derived relation that the processor did not write. Rows: the flag is
-    missing. Sets keep none: the write is refused, and one stored past that is found where it can
-    be told (``test_tk388_derived_edges_in_sets.py``)."""
-    session, widx, proc, write = _populated(form)
-    if form == 'rows':
-        flagged = [e for e in session.exec(select(Edge)).all() if e.derived]
-        assert flagged, 'populated store must hold a derived edge (bob->d2.viewer)'
-        flagged[0].derived = False
-        session.add(flagged[0])
-        session.flush()
-    else:
-        with pytest.raises(InvariantViolation, match='only the delta processor writes a direct edge'):
-            widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd2')
-        widx.idx.derived_families = frozenset()                     # past the refusal
-        widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd9')
-        session.flush()
+def test_i5_a_direct_edge_the_processor_did_not_write():
+    """No flag marks a processor's pair. Such a write is refused, and one stored past the
+    refusal is found where it can be told (``test_tk388_derived_edges_in_sets.py``)."""
+    session, widx, proc, write = _populated()
+    with pytest.raises(InvariantViolation, match='only the delta processor writes a direct edge'):
+        widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd2')
+    widx.idx.derived_families = frozenset()                         # past the refusal
+    widx.idx.add_edge('...', 'user', 'evil', 'viewer', 'doc', 'd9')
+    session.flush()
     with pytest.raises(InvariantViolation, match='I5'):
         check_invariants(session, 'test', widx.schema_info)
     session.rollback()
     session.close()
 
 
-@pytest.mark.parametrize('form', FORMS)
-def test_i5_flag_on_ordinary_edge(form):
-    """Only an edge into a derived relation is the processor's. Rows: a flag elsewhere is a
-    violation. Sets: there is no flag, and an ordinary edge written without the processor, twice
-    and onto a new (implicit) node, is neither refused nor reported."""
-    session, widx, proc, write = _populated(form)
-    if form == 'rows':
-        plain = [e for e in session.exec(select(Edge)).all()
-                 if not e.derived and e.direct_edge_count > 0]
-        plain[0].derived = True
-        session.add(plain[0])
-        session.flush()
-        with pytest.raises(InvariantViolation, match='I5'):
-            check_invariants(session, 'test', widx.schema_info)
-    else:
-        for _ in range(2):
-            widx.idx.add_edge('...', 'user', 'evil', 'editor', 'doc', 'd9')
-        session.flush()
-        check_invariants(session, 'test', widx.schema_info)
+def test_i5_an_ordinary_edge_is_not_the_processors():
+    """Only an edge into a derived relation is the processor's: an ordinary edge written without
+    it, twice and onto a new (implicit) node, is neither refused nor reported."""
+    session, widx, proc, write = _populated()
+    for _ in range(2):
+        widx.idx.add_edge('...', 'user', 'evil', 'editor', 'doc', 'd9')
+    session.flush()
+    check_invariants(session, 'test', widx.schema_info)
     session.rollback()
     session.close()
 
@@ -108,8 +87,10 @@ def test_i5_flag_on_ordinary_edge(form):
 def test_i6_stars_outside_declared_shapes():
     session, widx, proc, write = _populated()
     row = session.exec(select(Residue)).first()
+    was = ([tuple(x) for x in json.loads(row.stars)], json.loads(row.neg), json.loads(row.upos))
     row.stars = json.dumps([['martian', '...']])
     session.add(row)
+    _sets_follow(session, row.object_node_id, ([('martian', '...')], *was[1:]), was)
     session.flush()
     with pytest.raises(InvariantViolation, match='I6'):
         check_invariants(session, 'test', widx.schema_info)
@@ -125,6 +106,7 @@ def test_i6_neg_overlaps_edge_holders():
     session.add(Residue(store_id='test', object_node_id=d2.id, relation='viewer',
                           stars=json.dumps([['user', '...']]),
                           neg=json.dumps([bob.id]), version=1))
+    _sets_follow(session, d2.id, ([('user', '...')], [bob.id], []))
     session.flush()
     with pytest.raises(InvariantViolation, match='I6'):
         check_invariants(session, 'test', widx.schema_info)
@@ -156,6 +138,7 @@ def test_i6_upos_userset_implicit_bites():
     session.add(Residue(store_id='test', object_node_id=d2.id, relation='viewer',
                           stars=json.dumps([['user', '...']]),
                           neg='[]', upos=json.dumps([us.id]), version=1))
+    _sets_follow(session, d2.id, ([('user', '...')], [], [us.id]))
     session.flush()
     with pytest.raises(InvariantViolation, match='must be explicit'):
         check_invariants(session, 'test', widx.schema_info)

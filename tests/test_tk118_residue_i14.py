@@ -51,16 +51,16 @@ the buckets overlap, so the end-to-end tests alone could not tell them apart.
 from pathlib import Path
 
 import pytest
-from sqlalchemy import or_
 from sqlmodel import Session, delete, select
 
 from zanzibar.graphindex.invariants import (InvariantViolation, check_i14_delta,
                                             check_invariants)
-from zanzibar.graphindex.models import Edge, Node
+from zanzibar.graphindex.models import Node
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
-from tests.wildcard_helpers import make_wildcard_index, snapshot
+from tests.wildcard_helpers import lose_pair, make_wildcard_index, snapshot
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 
 _SHAPES = frozenset({('folder', 'viewer'), ('doc', 'viewer')})
@@ -71,9 +71,17 @@ _WITNESS2 = ('...', 'user', 'u1', 'blocked', 'folder', 'f1')  # a second witness
 _OTHER = ('...', 'user', 'u2', 'editor', 'folder', 'f2')      # an unrelated entity
 
 
-def _make(paranoia, rows=False):
+def _drop_pairs_of(session, store_id, node_id):
+    """Take every stored pair at this node out of the reach tables."""
+    gone = [p for p in iter_pairs(session, store_id) if node_id in (p.subject_id, p.object_id)]
+    assert gone, 'nothing to lose'
+    for p in gone:
+        lose_pair(session, store_id, p.subject_id, p.object_id)
+
+
+def _make(paranoia):
     rs = parse_openfga_schema(_SCHEMA, _SHAPES, enable_boolean=True)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia, rows=rows)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia)
     return rs, session, widx, DeltaProcessor(widx, rs.compiled)
 
 
@@ -159,15 +167,14 @@ def test_the_tier_is_delta_scoped_not_whole_store():
     commits, because f1 was not touched. The same clause catches f1 the moment f1 is in
     scope, so the miss is the SCOPE, not the clause. If someone widens the tier to a
     whole-store scan, this test must move -- and the cost must be re-measured."""
-    rs, session, widx, proc = _make('residue', rows=True)
+    rs, session, widx, proc = _make('residue')
     _write(rs, session, widx, proc, _WITNESS)
     store = widx.idx.store_id
     mid = widx._get_concrete('viewer', 'folder', 'f1')
     assert mid is not None
     mid_id = mid.id
     with Session(session.get_bind()) as side:                # no paranoia listeners
-        side.exec(delete(Edge).where(or_(Edge.subject_id == mid_id,
-                                         Edge.object_id == mid_id)))
+        _drop_pairs_of(side, store, mid_id)
         side.exec(delete(Node).where(Node.id == mid_id))
         side.commit()
     session.expire_all()
@@ -265,15 +272,13 @@ def test_residue_catches_a_wildcard_node_deleted_under_a_live_middle():
     through the guarded session WITHOUT touching any concrete node (an over-eager GC of the
     shared wildcard node). The only touch is the wildcard node's deletion, and the write
     must abort on the live middle ``folder:f1#viewer`` losing its bridge."""
-    rs, session, widx, proc = _make('residue', rows=True)
+    rs, session, widx, proc = _make('residue')
     _write(rs, session, widx, proc, _WITNESS)
     store = widx.idx.store_id
     w_any = session.exec(select(Node).where(Node.store_id == store)
                          .where(Node.type == 'folder').where(Node.predicate == 'viewer')
                          .where(Node.wildcard == 'any')).one()
-    for e in session.exec(select(Edge).where(Edge.store_id == store).where(
-            or_(Edge.subject_id == w_any.id, Edge.object_id == w_any.id))).all():
-        session.delete(e)
+    _drop_pairs_of(session, store, w_any.id)
     session.delete(w_any)
     with pytest.raises(InvariantViolation,
                        match=r'I14: crossing middle folder:f1#viewer is missing its '

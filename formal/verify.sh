@@ -777,7 +777,10 @@ MIN_CONF_ALL=1297
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
 #   2026-10-12/13 sessions' tests/ additions, not broken down per file). Do not hand-
 #   raise it any more; LOWERING stays a deliberate hand edit, followed by --generate.
-MIN_TESTS_ALL=8797
+# LOWERED 2026-12-29 (TK-372 step S10, the row form deleted): 8797 -> 8509, `--collect-only` on both trees. The 288
+#   are the "rows" arms of the parametrized modules, tests/test_tk345_closure_blobs.py (44, its tool deleted),
+#   tests/test_tk349_statement_lint.py (2, its statement deleted) and tests of rows-only behaviour.
+MIN_TESTS_ALL=8509
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -902,8 +905,11 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   held a connection.
 # RAISED 2026-12-29 (TK-372 step S9) by one case in tests/test_tk388_derived_edges_in_sets.py, which holds a
 #   connection (that module alone on PostgreSQL 16: 54 passed, 54 held one).
-MIN_PG_ALL=3211
-MIN_PG_ON_SERVER=2568
+# LOWERED 2026-12-29 (TK-372 step S10, the row form deleted): 3211 -> 2996 collected, 2568 -> 2393 held a connection
+#   (the rows arms and the tests of rows-only behaviour). Measured on PostgreSQL 16, module by module: 2996 collected,
+#   2992 passed, 4 skipped, 2393 held a connection.
+MIN_PG_ALL=2996
+MIN_PG_ON_SERVER=2393
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

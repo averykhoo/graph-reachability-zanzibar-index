@@ -245,25 +245,23 @@ def test_slow_is_judged_class_by_class_and_each_class_has_its_count(monkeypatch)
     assert (ops['heavy']['p95_ms'], ops['heavy']['asked'], ops['small']['asked']) == (None, 2, 2)
 
 
-# -- the set form, and a shared load ---------------------------------------------------- #
+# -- the graph cell, and a shared load ---------------------------------------------------- #
 
-def test_a_graph_cell_of_the_pair_sets_says_so_and_measures_its_writes(cell, tmp_path):
-    """The graph index built as sets says so in its record, holds no edge rows, and its writes are timed and measured.
-
-    SABOTAGE, seen red: the option does not reach the build: ``assert (1, [...]) == (0, [])``."""
+def test_a_graph_cell_holds_pair_sets_and_measures_its_writes(cell, tmp_path):
+    """The graph index holds its pairs as sets, and its writes are timed and measured."""
     assert cell('set', '--no-throughput')[0] == 0
-    rc, recs = cell('graph', '--graph-form', 'sets')
+    rc, recs = cell('graph')
     assert (rc, [r for r in recs if r['phase'] in ('assertion_failed', 'stopped')]) == (0, [])
     build, = [r for r in recs if r['phase'] == 'build']
-    assert build['form'] == 'sets' and build['settings']
-    assert not build['rows'].get('zanzibar_edge_v2') and any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
+    assert build['settings']
+    assert any(n for t, n in build['rows'].items() if t.startswith('zanzibar_reach_'))
     writes = [r for r in recs if r['phase'] == 'op' and r['op'].startswith(('insert: ', 'delete: '))]
     assert writes and all(r['count'] > 0 and not r['refused'] and r['flips'] > 0 for r in writes), writes
     mem = [r for r in recs if r['phase'] == 'mem' and r['op'].startswith(('insert: ', 'delete: ')) and not r['first']]
     assert len(mem) == len(writes) and all(r['extra_mb'] is not None and not r['cut'] for r in mem), mem
     assert not [r for r in recs if r['phase'] == 'throughput' and r.get('not_run')]
     page, failed = fs.report_and_verdict(tmp_path / 'out.jsonl')
-    assert not failed and 'pairs as sets' in page and 'fan-out was OFF' not in page, page.split('## Summary')[0][-800:]
+    assert not failed and 'fan-out was OFF' not in page, page.split('## Summary')[0][-800:]
     assert {'host', 'commit', 'load_at_start', 'free_disk_mb', 'cpu'} <= set(recs[0]) and len(recs[0]['commit']) == 40
 
 
@@ -584,7 +582,7 @@ def test_the_final_run_is_twelve_cells_that_parse():
     assert len(got) == 12 and {a.db for a in got} == {'sqlite'} and {a.scale for a in got} == {1.0}
     assert {(a.world, a.profile, a.restricted_share if a.world == 'confluence' else None) for a in got} == {
         ('jira', 'open', None), ('jira', 'team', None), ('confluence', 'open', 0.5), ('confluence', 'open', 0.05)}
-    assert {a.graph_form for a in got if a.backend == 'graph'} == {'sets'} and all(a.no_throughput for a in got)
+    assert any(a.backend == 'graph' for a in got) and all(a.no_throughput for a in got)
     assert all(a.slow_s == 2.0 for a in got)
 
 
@@ -671,16 +669,16 @@ def test_a_record_cut_short_does_not_stop_the_runner_or_spoil_the_next_one(tmp_p
 
 
 def test_the_settings_of_the_library_and_of_the_cell_are_in_the_signature(monkeypatch):
-    """SABOTAGES, seen red: the scale, the graph form, the code or the knobs left out: ``assert '28330caf5e9e12a1' !=
+    """SABOTAGES, seen red: the scale, an option, the code or the knobs left out: ``assert '28330caf5e9e12a1' !=
     '28330caf5e9e12a1'`` and the like."""
-    a = types.SimpleNamespace(world='jira', scale=1.0, graph_form='rows')
+    a = types.SimpleNamespace(world='jira', scale=1.0, options='as before')
     monkeypatch.delenv('ZANZIBAR_MAX_CLOSURE_FANOUT', raising=False)
     was = fs.run_signature(a)
     monkeypatch.setenv('ZANZIBAR_MAX_CLOSURE_FANOUT', '0')
     assert fs.run_signature(a) != was
     monkeypatch.delenv('ZANZIBAR_MAX_CLOSURE_FANOUT')
     assert fs.run_signature(a) == was
-    for other in (dict(scale=0.5), dict(graph_form='sets')):
+    for other in (dict(scale=0.5), dict(options='other')):
         assert fs.run_signature(types.SimpleNamespace(**{**vars(a), **other})) != was, other
     monkeypatch.setattr(fs, 'code_signature', lambda a: 'other code')
     assert fs.run_signature(a) != was

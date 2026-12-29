@@ -14,15 +14,14 @@ from sqlmodel import Session, create_engine, SQLModel
 
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.graphindex.invariants import check_invariants, install_paranoia, snapshot_rows
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex.pairsets import PairSets
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import SchemaInfo
 
 
 def make_wildcard_index(schema_info: SchemaInfo, store_id: str = 'test', *,
-                        paranoia: 'bool | str' = True,
-                        rows: bool = False) -> tuple[Session, WildcardIndex]:
-    """Fresh in-memory store + WildcardIndex. A new store keeps its pairs as sets;
-    ``rows=True`` makes one that keeps a row for each pair, for tests of that form.
+                        paranoia: 'bool | str' = True) -> tuple[Session, WildcardIndex]:
+    """Fresh in-memory store + WildcardIndex.
 
     Paranoia mode (boolean spec §8.1) is ON by default while prerelease: the invariant
     checker runs inside every commit (violation ⇒ raise ⇒ abort) and again post-commit
@@ -42,9 +41,6 @@ def make_wildcard_index(schema_info: SchemaInfo, store_id: str = 'test', *,
     session = Session(engine)
     session.add(IndexStore(id=store_id))
     session.commit()
-    if rows:
-        start_in_rows_form(session, store_id)
-        session.commit()
     idx = ReachabilityIndex(session, store_id=store_id)
     install_paranoia(session, store_id, schema_info, level=paranoia)
     return session, WildcardIndex(idx, schema_info)
@@ -120,3 +116,21 @@ def record_middle_syncs(widx: WildcardIndex):
         yield rec
     finally:
         del widx._sync_entity_middles
+
+
+# ---------------------------------------------------------------------------
+# Planted damage in the stored pairs (TK-372): behind every listener of the session
+# ---------------------------------------------------------------------------
+
+def plant_pairs(session: Session, store_id: str, changes: dict) -> None:
+    """``{(subject id, object id): (change of direct count, change of path count)}`` into all
+    four reach tables, so both directions agree and only the counts are wrong."""
+    PairSets(session, store_id).apply(changes)
+
+
+def lose_pair(session: Session, store_id: str, subject_id: int, object_id: int) -> None:
+    """Take the stored pair out, whatever its counts."""
+    held = next(p for p in iter_pairs(session, store_id)
+                if (p.subject_id, p.object_id) == (subject_id, object_id))
+    plant_pairs(session, store_id, {(subject_id, object_id):
+                                    (-held.direct_edge_count, -held.indirect_edge_count)})

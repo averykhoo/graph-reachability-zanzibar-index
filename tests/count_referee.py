@@ -80,17 +80,16 @@ class DirectEdges:
 
 
 class RefereePairs:
-    """The reads of ``RowPairs`` and ``SetPairs``, by the same names, over ``{(subject id,
+    """The reads of ``SetPairs``, by the same names, over ``{(subject id,
     object id): (direct count, path count)}``; ``nodes``: ``{id: (type, predicate, name)}``,
-    asked by ``reached`` alone. A pair row has ``None`` for its key and ``False`` for
-    ``derived``."""
+    asked by ``reached`` alone. A pair row has ``None`` for its key."""
 
     def __init__(self, pairs: Mapping[tuple[int, int], tuple[int, int]],
                  nodes: Mapping[int, tuple[str, str, str]] | None = None):
         self.pairs, self.nodes = dict(pairs), dict(nodes or {})
 
     def _rows(self, keep, limit=None) -> list:
-        rows = [(None, s, o, d, n, False) for (s, o), (d, n) in sorted(self.pairs.items())
+        rows = [(None, s, o, d, n) for (s, o), (d, n) in sorted(self.pairs.items())
                 if keep(s, o, d)]
         return rows if limit is None else rows[:limit]
 
@@ -119,12 +118,6 @@ class RefereePairs:
         for side, ids, end in ((0, objects, 1), (1, subjects, 0)):
             held = Counter(pair[end] for pair in self.pairs)
             yield from ((side, i, held[i]) for i in ids if held[i])
-
-    def direct_sums_out(self, subjects):
-        held: Counter = Counter()
-        for (s, _), (d, _n) in self.pairs.items():
-            held[s] += d
-        return [(s, held[s]) for s in subjects if held[s]]
 
     def direct_counts_into(self, objects):
         held = Counter(o for (_, o), (d, _n) in self.pairs.items() if d)

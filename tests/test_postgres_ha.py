@@ -877,22 +877,26 @@ def test_tk325_bench_db_mb_equals_the_servers_own_total(tmp_path):
         tgt.cleanup()
 
 
-# --- TK-353: the edge table's keys to the node table are pairs an index serves -----------
+# --- TK-353: a removal that deletes nodes never reads a whole table ----------------------
 # The part that also runs on SQLite is tests/test_tk353_edge_foreign_keys.py.
-def _full_edge_reads_of_a_removal(engine) -> int:
-    """How often one ``Store.remove_tuple`` that deletes nodes reads ``zanzibar_edge`` from end to end, as
-    the server counts it, with the planner left alone and 20,000 edges of another store in the table."""
-    seen: list[tuple[int, int]] = []
+#: the node table and the one table with a key to it (the pair tables are keyed, and their
+#: statements are planned in tests/test_tk382_ref_sets.py and test_tk381_see_all.py)
+_WHOLE_TABLE_WATCHED = ('zanzibar_node_v2', 'zanzibar_residue_v2')
+
+
+def _whole_table_reads_of_a_removal(engine) -> dict:
+    """How often one ``Store.remove_tuple`` that deletes nodes reads each watched table from end to
+    end, as the server counts it, with 5,000 nodes and their residues of another store in place."""
+    seen: list = []
     with Session(engine) as s:
         store = Store(s, 'g', schema=SCHEMA)
         store.add_tuple('user:keep', 'editor', 'doc:keep')
         store.add_tuple('user:u1', 'editor', 'doc:d1')
         s.execute(text("insert into zanzibar_store_v2 (id, description, created_at) values ('big', '', 0)"))
         s.execute(text("insert into zanzibar_node_v2 (store_id, predicate, type, name, wildcard, implicit, reference_count) "
-                       "select 'big', 'p', 't', 'n' || i, '', false, 1 from generate_series(1, 400) i"))
-        s.execute(text("insert into zanzibar_edge_v2 (store_id, subject_id, object_id, direct_edge_count, indirect_edge_count, "
-                       "derived) select 'big', a.id, b.id, 1, 0, false from zanzibar_node_v2 a, "
-                       "(select id from zanzibar_node_v2 where store_id = 'big' order by id limit 50) b where a.store_id = 'big'"))
+                       "select 'big', 'p', 't', 'n' || i, '', false, 1 from generate_series(1, 5000) i"))
+        s.execute(text("insert into zanzibar_residue_v2 (store_id, object_node_id, relation, stars, neg, upos, version) "
+                       "select 'big', id, 'p', '[]', '[]', '[]', 1 from zanzibar_node_v2 where store_id = 'big'"))
         s.commit()
         s.execute(text('analyze'))
         # The "xact" counters below run from the backend's last report, not from BEGIN: report now.
@@ -900,9 +904,12 @@ def _full_edge_reads_of_a_removal(engine) -> int:
         s.commit()
 
         def count(conn):
-            seen.append(tuple(conn.exec_driver_sql(
-                "select seq_scan, (select n_tup_del from pg_stat_xact_user_tables where relname = 'zanzibar_node_v2') "
-                "from pg_stat_xact_user_tables where relname = 'zanzibar_edge_v2'").one()))
+            scans = dict(conn.exec_driver_sql(
+                'select relname, seq_scan from pg_stat_xact_user_tables').all())
+            deleted = conn.exec_driver_sql(
+                "select n_tup_del from pg_stat_xact_user_tables "
+                "where relname = 'zanzibar_node_v2'").scalar()
+            seen.append((deleted, {t: scans[t] for t in _WHOLE_TABLE_WATCHED}))
 
         event.listen(engine, 'commit', count)
         try:
@@ -910,29 +917,22 @@ def _full_edge_reads_of_a_removal(engine) -> int:
         finally:
             event.remove(engine, 'commit', count)
         assert not store.check('user:u1', 'editor', 'doc:d1')
-    assert len(seen) == 1 and seen[0][1] >= 2, seen     # one transaction, and it deleted nodes
-    return seen[0][0]
+    assert len(seen) == 1 and seen[0][0] >= 2, seen     # one transaction, and it deleted nodes
+    return seen[0][1]
 
 
-def _one_column_keys(engine) -> None:
-    """Put the keys of 0.1.0 to 0.1.3 (node id alone) in place of the pairs."""
-    with engine.begin() as c:
-        for end in ('subject', 'object'):
-            c.execute(text(f'alter table zanzibar_edge_v2 drop constraint zanzibar_edge_v2_store_{end}_fkey'))
-            c.execute(text(f'alter table zanzibar_edge_v2 add foreign key ({end}_id) references zanzibar_node_v2 (id)'))
+def test_tk353_deleting_a_node_never_reads_a_whole_table(tmp_path):
+    """PostgreSQL looks for residues that name a deleted node; an index serves that. The server's
+    own counter says so, and the same removal without the index is the PERMANENT control.
 
-
-def test_tk353_deleting_a_node_never_reads_the_whole_edge_table(tmp_path):
-    """PostgreSQL looks for edges that name a deleted node; with the (store_id, id) keys an index serves that.
-    The server's own counter says so, and the same removal with the keys of 0.1.0 to 0.1.3 is the
-    PERMANENT control: there it reads the table end to end, twice per deleted node.
-
-    Sabotage (2026-12-25), the two keys of ``Edge`` put back to ``foreign_key="zanzibar_node.id"``: ``assert 4 == 0``,
-    ``where 4 = _full_edge_reads_of_a_removal(...)``."""
+    The second half is the control: without the index, the table is read whole."""
     requires_rdbms()
-    assert _full_edge_reads_of_a_removal(server_engine(clean=True)) == 0
+    got = _whole_table_reads_of_a_removal(server_engine(clean=True))
+    assert got == dict.fromkeys(_WHOLE_TABLE_WATCHED, 0), got
     engine = server_engine(clean=True)
-    _one_column_keys(engine)
-    assert _full_edge_reads_of_a_removal(engine) >= 4
-
-
+    with engine.begin() as c:
+        c.execute(text('drop index ix_zanzibar_residue_v2_object_node_id'))
+    assert _whole_table_reads_of_a_removal(engine)['zanzibar_residue_v2'] >= 2
+    with engine.begin() as c:
+        c.execute(text('create index ix_zanzibar_residue_v2_object_node_id '
+                       'on zanzibar_residue_v2 (object_node_id)'))

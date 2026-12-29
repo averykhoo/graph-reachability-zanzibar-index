@@ -21,7 +21,7 @@ from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
-from zanzibar.graphindex.pairform import SETS_FORM
+from zanzibar.graphindex.pairstore import refuse_row_form
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import SetOps, DEFAULT_SETOPS, require_setops
 from zanzibar.schema.argcheck import require_instance, require_session, require_shapes, require_str
@@ -351,17 +351,14 @@ def open_graph_index(session: Session, store_id: str,
         schema_text, shapes = load_schema(session, store_id)
         with _persisted_schema_parse(store_id):
             ruleset = parse_openfga_schema(schema_text, object_wildcard_shapes=shapes)
-    row = None
+    refuse_row_form(session, store_id)
     if create_store_row:
-        row = session.get(IndexStore, store_id)
-        if row is None:
+        if session.get(IndexStore, store_id) is None:
             _refuse_unbuilt_index(session, store_id)     # before the row is made
             session.add(IndexStore(id=store_id))
             session.flush()
     elif session.get(IndexStore, store_id) is None:
         _refuse_unbuilt_index(session, store_id)
     idx = ReachabilityIndex(session, store_id=store_id)
-    # A first guess at the form its pairs are in, from the row at hand; every read checks it.
-    idx.sets_form = row is not None and row.description == SETS_FORM
     # cast: a compiled RuleSet (parse_openfga_schema) always carries its SchemaInfo
     return WildcardIndex(idx, cast(SchemaInfo, ruleset.schema_info)), ruleset

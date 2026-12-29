@@ -5,39 +5,29 @@ A reader that returns too few pairs makes a check pass over a store that still a
 states read through the same reader compare equal whatever it loses. So it is pinned here
 against a closure computed without the storage, and the audits are run over broken readers.
 
-SABOTAGE, 2026-12-26, each put into ``pairstore.py`` and reverted; the first red line of
-``test_the_read_is_the_closure_of_what_was_written``:
-* one pair dropped: ``assert (21 == 21 and {(1, 3, 0, 2,..., False), ...} == {(1, 2, 1, 1,...``;
-* none returned: ``assert (0 == 0 and set() == {(1, 2, 1, 1,..., False), ...}``;
-* counts lost (direct capped at 1, paths 1): ``assert (22 == 22 and {(1, 2, 1, 1,...``;
-* store filter lost: ``assert (28 == 28 and {(1, 2, 1, 1,...``;
-* ``direct_edge_count > 0`` lost: ``assert {(2, 3), (3, ...7, 5), (7, 6)} == {(2, 3), (3, ...3, 6),
-  (7, 5)}``. Only this test saw it: the existing audit modules stayed green (73 passed);
-* no direct pair found: ``assert set() == {(2, 3), (3, ...3, 6), (7, 5)}``.
-The derived flag lost leaves this one green and fails ``test_the_audits_refuse_a_broken_read``:
-``I5: direct edge into derived family lacks the derived flag``.
+SABOTAGE, 2026-12-29: see each test.
 """
 from __future__ import annotations
 
 import ast
+import warnings
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
 import pytest
-from sqlalchemy import insert, text
 from sqlmodel import Session, create_engine
 
 from tests.dbengine import shared_engine
 from tests.test_tk118_residue_i14 import _WITNESS, _make, _write
 from tests.wildcard_helpers import make_wildcard_index
-from zanzibar.graphindex import IndexStore, InvariantViolation, ReachabilityIndex, core, pairstore
+from zanzibar.graphindex import IndexStore, InvariantViolation, ReachabilityIndex, pairstore
 from zanzibar.graphindex.invariants import check_i14_delta, check_invariants, verify_outbox_deltas
-from zanzibar.graphindex.pairform import start_in_rows_form
-from zanzibar.graphindex.models import Edge
 from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.pairfacts import KEYS_PER_BATCH
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
+from zanzibar.store import TupleSource, build_index, save_schema
 
 _REPO = Path(__file__).resolve().parents[1]
 
@@ -78,8 +68,6 @@ def test_the_read_is_the_closure_of_what_was_written(tmp_path):
         for store, writes in (('s', _WRITES), ('other', _WRITES[:4])):
             session.add(IndexStore(id=store))
             session.commit()
-            start_in_rows_form(session, store)
-            session.commit()
             idx = ReachabilityIndex(session, store_id=store)
             for s, o in writes:
                 idx.add_edge(*_end(s), *_end(o))
@@ -88,7 +76,7 @@ def test_the_read_is_the_closure_of_what_was_written(tmp_path):
             session.commit()
         direct, paths = _paths(_WRITES)
         assert len(paths) > 9 and max(paths.values()) > 4 and max(direct.values()) == 2
-        want = {(ids['s'][s], ids['s'][o], direct[(s, o)], n, False)
+        want = {(ids['s'][s], ids['s'][o], direct[(s, o)], n)
                 for (s, o), n in paths.items()}
         got = [tuple(p) for p in pairstore.iter_pairs(session, 's')]
         assert len(got) == len(set(got)) and set(got) == want
@@ -98,21 +86,14 @@ def test_the_read_is_the_closure_of_what_was_written(tmp_path):
         joined = pairstore.direct_pairs_between(session, 's', some, others)
         assert joined == {(ids['s'][a], ids['s'][b]) for a, b in
                           (('g0', 'g1'), ('g1', 'g2'), ('g1', 'g4'), ('u1', 'g3'))}
-        assert pairstore.direct_pairs_between(session, 'other', some, others) == set()
 
 
 def test_the_read_works_on_an_autocommit_session(tmp_path):
     """An audit only reads, so it may run in AUTOCOMMIT, where PostgreSQL has no server-side
-    cursor. Only the server leg can fail this.
-
-    SABOTAGE, 2026-12-26, ``query.execution_options(yield_per=1000)`` in ``iter_pairs``, on
-    PostgreSQL:
-    ``psycopg2.ProgrammingError: can't use a named cursor outside of transactions``."""
+    cursor. Only the server leg can fail this."""
     engine = shared_engine(tmp_path, 'autocommit.db')
     with closing(Session(engine)) as session:
         session.add(IndexStore(id='s'))
-        session.commit()
-        start_in_rows_form(session, 's')
         session.commit()
         ReachabilityIndex(session, store_id='s').add_edge(*_end('u0'), *_end('g0'))
         session.commit()
@@ -125,57 +106,45 @@ def test_the_read_works_on_an_autocommit_session(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# The read of a damaged or large store
+# The read of a large store (planted damage: tests/test_tk371_self_checks.py)
 # --------------------------------------------------------------------------- #
 
-def _raw_store(tmp_path, name) -> Session:
-    """A store ``s`` that takes any pair row: on a server the two node keys are dropped."""
-    session = Session(shared_engine(tmp_path, name))
-    session.add(IndexStore(id='s'))
-    session.commit()
-    start_in_rows_form(session, 's')
-    session.commit()
-    if not core.is_sqlite(session):
-        for key in ('zanzibar_edge_v2_store_subject_fkey', 'zanzibar_edge_v2_store_object_fkey'):
-            session.execute(text(f'ALTER TABLE zanzibar_edge_v2 DROP CONSTRAINT {key}'))
-        session.commit()
-    return session
-
-
-def test_damaged_and_unflushed_rows_come_back_as_stored(tmp_path):
-    """The audits exist to see bad rows, so the read may not filter or repair one, and it must
-    see a row the session has not flushed yet.
-
-    SABOTAGE, 2026-12-26, each put into ``iter_pairs``:
-    * ``session.connection().execute`` (no autoflush): ``assert [] == [(1, 1, 0, 1, False), ...``;
-    * only pairs whose ends are nodes: ``assert [] == [(1, 1, 0, 1, False), ...``;
-    * ``derived and direct``: ``At index 4 diff: (2, 3, 0, 4, False) != (2, 3, 0, 4, True)``;
-    * ``max(0, direct)``: ``At index 2 diff: (1, 99, 0, 3, False) != (1, 99, -1, 3, False)``.
-    """
-    rows = [(1, 1, 0, 1, False), (1, 2, 0, 0, False), (1, 99, -1, 3, False),
-            (2, 3, 0, 4, True), (98, 2, 1, 0, False)]
-    with closing(_raw_store(tmp_path, 'damaged.db')) as session:
-        for s, o, direct, paths, derived in rows:
-            session.add(Edge(store_id='s', subject_id=s, object_id=o, direct_edge_count=direct,
-                             indirect_edge_count=paths, derived=derived))
-        assert len(session.new) == len(rows), 'flushed before the read: nothing to see'
-        assert sorted(tuple(p) for p in pairstore.iter_pairs(session, 's')) == rows
+_FLAT = """
+model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+"""
 
 
 def test_the_reads_are_not_cut_off_on_a_large_store(tmp_path):
-    """More than 10,000 pairs, and more ids than one chunk of ``direct_pairs_between``.
+    """More than 10,000 pairs on more objects than one page of nodes and one batch of keys.
 
-    SABOTAGE, 2026-12-26: ``.limit(10000)`` in ``iter_pairs``: ``assert 10000 == 10001``; only
-    the first chunk of ids read: ``assert 400 == 1001``."""
-    n, hub = 10_001, 20_000
-    with closing(_raw_store(tmp_path, 'large.db')) as session:
-        session.execute(insert(Edge), [
-            dict(store_id='s', subject_id=i, object_id=hub, direct_edge_count=1,
-                 indirect_edge_count=1, derived=False) for i in range(1, n + 1)])
-        assert len(set(pairstore.iter_pairs(session, 's'))) == n
-        some = list(range(1, 1002))
-        found = pairstore.direct_pairs_between(session, 's', some, [hub])
-        assert len(found) == len(some) and found == {(i, hub) for i in some}
+    SABOTAGE, 2026-12-29: ``return`` after the first page of nodes in
+    ``pairstore._pages``, the first batch only in ``pairfacts._by_keys``, and the first batch only
+    of ``pairaudit``'s nodes: ``1 failed, 17 deselected`` each."""
+    n, groups = 10_001, 1_201
+    with closing(Session(shared_engine(tmp_path, 'large.db'))) as session, \
+            warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        save_schema(session, 'src', _FLAT, ())
+        source = TupleSource(session, 'src')
+        for i in range(n):
+            source.add('...', 'user', f'u{i}', 'member', 'group', f'g{i % groups}')
+        session.commit()
+        build_index(session, 'src', index_store_id='s')
+        session.commit()
+        pairs = list(pairstore.iter_pairs(session, 's'))
+        assert len({(p.subject_id, p.object_id) for p in pairs}) == n
+        assert sorted(pairstore.stored_pairs(session, 's')) == sorted(pairs)
+        objects = sorted({p.object_id for p in pairs})
+        assert len(objects) == groups > max(pairstore.PAGE_NODES, KEYS_PER_BATCH)
+        some = sorted(p.subject_id for p in pairs)[:2001]
+        found = pairstore.direct_pairs_between(session, 's', some, objects)
+        assert found == {(p.subject_id, p.object_id) for p in pairs if p.subject_id in set(some)}
+        assert len(found) == len(some)
 
 
 # --------------------------------------------------------------------------- #
@@ -233,8 +202,6 @@ _BROKEN = {
         'I13'),
     'loses the path counts': (
         lambda pairs: [p._replace(indirect_edge_count=0) for p in pairs], 'I1'),
-    'loses the derived flag': (
-        lambda pairs: [p._replace(derived=False) for p in pairs], 'I5'),
 }
 
 
@@ -244,9 +211,9 @@ def test_the_audits_refuse_a_broken_read(how, monkeypatch):
     that a path count be positive and not below the direct count: its exact value is pinned by
     the closure test above, not by them.
 
-    SABOTAGE, 2026-12-26: ``_load`` and ``verify_outbox_deltas`` given their own
-    ``select(Edge)`` again, so that the broken reader is not asked: ``6 failed``,
-    ``Failed: DID NOT RAISE InvariantViolation``."""
+    SABOTAGE, 2026-12-29: ``_load`` and ``verify_outbox_deltas`` reading
+    ``pairaudit.audited_pairs`` themselves, so the broken reader is not asked:
+    ``5 failed, 13 passed``."""
     mutate, clause = _BROKEN[how]
     rs, session = _boolean_store()
     with closing(session):
@@ -263,7 +230,7 @@ def test_the_audits_refuse_a_broken_read(how, monkeypatch):
 @pytest.mark.parametrize('keep', [0, -1], ids=['returns none', 'drops one'])
 def test_the_cheap_tier_refuses_a_broken_read_of_the_bridges(keep, monkeypatch):
     """``check_i14_delta`` over a ``direct_pairs_between`` that loses a bridge pair."""
-    rs, session, widx, proc = _make('residue', rows=True)   # the rows form's pair read
+    rs, session, widx, proc = _make('residue')
     with closing(session):
         _write(rs, session, widx, proc, _WITNESS)
         store = widx.idx.store_id
@@ -277,8 +244,11 @@ def test_the_cheap_tier_refuses_a_broken_read_of_the_bridges(keep, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# No referee reads the pair table past the reader
+# No referee reads the pair tables past the reader
 # --------------------------------------------------------------------------- #
+
+_CLASSES = ('ReachOut', 'ReachIn', 'ReachFamily', 'ReachWhere')
+
 
 def _referees() -> list[Path]:
     return [_REPO / 'src/zanzibar/graphindex/invariants.py',
@@ -286,128 +256,26 @@ def _referees() -> list[Path]:
 
 
 def _stray_pair_reads(source: str) -> list[int]:
-    """The lines that name the pair row class or its table, other than to ask a row's type or
-    to compare the table's name (what the flush and statement listeners of the guard do). A
-    table name put into any other expression (an f-string, ``%``, ``+``, a call) is a read."""
+    """The lines that name a pair table or its class, docstrings apart."""
     tree = ast.parse(source)
-    allowed, docstrings, compared, kept = set(), set(), set(), {}
-    loads: dict[str, list] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Compare):
-            compared.update([node.left, *node.comparators])
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)):
-            kept[node.value] = node.targets[0].id
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            loads.setdefault(node.id, []).append(node)
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == 'isinstance'):
-            allowed.add(node.args[1])
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
-            docstrings.add(node.value)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == '__tablename__':
-            name = kept.get(node)
-            if node in compared or name and all(use in compared for use in loads.get(name, [])):
-                allowed.add(node.value)
+    docstrings = {node.value for node in ast.walk(tree)
+                  if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
     lines = []
     for node in ast.walk(tree):
-        named = (isinstance(node, ast.Name) and node.id == 'Edge'
-                 or isinstance(node, ast.Attribute) and node.attr == 'Edge'
-                 or isinstance(node, ast.alias) and node.name == 'Edge' and node.asname)
+        named = (isinstance(node, ast.Name) and node.id in _CLASSES
+                 or isinstance(node, ast.Attribute) and node.attr in _CLASSES
+                 or isinstance(node, ast.alias) and node.name in _CLASSES)
         raw = (isinstance(node, ast.Constant) and isinstance(node.value, str)
-               and 'zanzibar_edge' in node.value.lower() and node not in docstrings)
-        if raw or named and node not in allowed:
+               and 'zanzibar_reach' in node.value.lower() and node not in docstrings)
+        if raw or named:
             lines.append(node.lineno)
     return sorted(set(lines))
 
 
-#: The test modules that ask which pairs exist through the reader.
-_MOVED = (
-    'cascade_world', 'test_bulk_build', 'test_outbox', 'test_outbox_snapshot', 'test_processor',
-    'test_reg17_closure_fanout_cap', 'test_reg_tk69_entity_crossing',
-    'test_tk111_path_count_bound', 'test_tk121_stall_recovery', 'test_tk158_cheap_refusal',
-    'test_tk28_streaming_build',
-    'test_tk339_paranoia_worklist', 'test_tk342_autoflush_off', 'test_tk349_edge_batch_guards',
-    'test_tk366_pair_path',
-    'test_tk368_pair_facts', 'test_tk369_pair_reads', 'test_tk372_count_referee',
-    'test_tk372_pair_reader',
-    'test_tk382_ref_sets', 'test_tk79_outbox_replica',
-    'test_wildcard', 'test_zt_p5_readjudication',
-)
-
-_PLANTS = 'plants a bad row'
-_WRITES_ROWS = 'writes rows by hand, to see what the guard records of the write'
-_ROWS = 'is about edge rows, not about which pairs exist'
-_CENSUS = 'looks for the name of the table; reads none of it'
-
-#: ``(module, top-level function)`` that may name the pair table: how many lines, and why. The
-#: count is exact, so one more read in a listed function is refused too.
-_ALLOWED = {
-    ('test_outbox', 'test_delta_verifier_catches_seeded_closure_bug'): (1, _PLANTS),
-    ('test_outbox', 'test_self_pair_is_reachable_only_through_a_cycle'): (2, _PLANTS),
-    ('test_outbox_snapshot', 'test_the_verifier_checks_every_pair_across_a_build'):
-        (4, 'plants a row, or picks one row id and deletes it'),
-    ('test_tk121_stall_recovery', 'test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema'):
-        (1, _PLANTS),
-    ('test_tk158_cheap_refusal', 'test_refusal_loads_no_region_rows'):
-        (4, 'counts the rows the ORM loads'),
-    ('test_tk158_cheap_refusal', 'test_region_counts_are_scoped_to_the_store'): (3, _PLANTS),
-    ('test_tk158_cheap_refusal', 'test_count_load_mismatch_guard_fires_on_a_zero_count_row'):
-        (1, _PLANTS),
-    ('test_tk339_paranoia_worklist', '_ghost'): (1, _PLANTS),
-    ('test_tk369_pair_reads', 'test_rebuild_of_a_set_store_marked_back_returns_it_to_rows'):
-        (1, 'asks only that rows were written'),
-    ('test_tk339_paranoia_worklist', 'test_ungated_schema_removed_row_is_verified'):
-        (2, 'loads one row to delete it through the ORM'),
-    ('test_tk339_paranoia_worklist', '_core_write'): (5, _WRITES_ROWS),
-    ('test_tk339_paranoia_worklist', 'test_a_release_keeps_the_worklist_for_the_root_commit'):
-        (2, _WRITES_ROWS),
-    ('test_tk339_paranoia_worklist', 'test_bulk_build_under_a_full_guard_is_verified'):
-        (3, _WRITES_ROWS),
-    ('test_tk342_autoflush_off', 'test_the_checkers_see_a_row_staged_by_hand'): (1, _PLANTS),
-    ('test_tk349_edge_batch_guards', 'test_a_closure_row_without_a_path_is_not_built_on'):
-        (2, _PLANTS),
-    ('test_tk366_pair_path', '_naming'): (1, _CENSUS),
-    ('test_tk366_pair_path', 'test_only_the_listed_functions_name_the_pair_table'): (2, _CENSUS),
-    ('test_tk366_pair_path', 'test_a_write_reaches_the_pair_table_only_through_the_module'):
-        (1, _CENSUS),
-    ('test_tk368_pair_facts', '<module>'): (1, 'the table the test writes the row form to'),
-    ('test_tk368_pair_facts', 'test_the_referee_comparison_needs_no_edge_rows'): (1, _CENSUS),
-    ('test_tk369_pair_reads', '_edges_of'): (1, 'asks that a set store has no edge row'),
-    ('test_tk369_pair_reads', 'test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer'):
-        (2, _ROWS),
-}
-
-
-def _stray_by_function(module: str, source: str) -> Counter:
-    spans = [(n.lineno, n.end_lineno, n.name) for n in ast.parse(source).body
-             if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
-    return Counter((module, next((name for a, b, name in spans if a <= line <= b), '<module>'))
-                   for line in _stray_pair_reads(source))
-
-
-def test_the_moved_tests_read_the_pairs_through_the_reader():
-    """SABOTAGE, 2026-12-26: ``select(Edge)`` put back in ``test_wildcard.py`` names
-    ``('test_wildcard', '_direct_edges'): 1``; a second ``select(Edge)`` in the listed
-    ``_old_lengths`` gives ``('test_tk158_cheap_refusal', '_old_lengths'): 5``."""
-    found: Counter = Counter()
-    importers = set()
-    for path in sorted((_REPO / 'tests').glob('*.py')):
-        source = path.read_text(encoding='utf-8')
-        reader = 'graphindex.pairstore import' in source or 'import pairstore' in source
-        if reader and path != Path(__file__).resolve():
-            importers.add(path.stem)
-        if path.stem in _MOVED:
-            found += _stray_by_function(path.stem, source)
-    assert importers <= set(_MOVED), f'list these in _MOVED: {sorted(importers - set(_MOVED))}'
-    assert dict(found) == {where: n for where, (n, _why) in _ALLOWED.items()}, (
-        'read pairs through graphindex/pairstore.py, or say in _ALLOWED why not')
-
-
 def test_no_referee_reads_the_pairs_itself():
-    """SABOTAGE, 2026-12-26, ``select(Edge)`` put back in ``extractor.py::extract_sql_state``:
-    ``AssertionError: read pairs through graphindex/pairstore.py: {'extractor.py': [340]}``."""
+    """SABOTAGE, 2026-12-29: a raw ``zanzibar_reach_in_v2`` query put into
+    ``extractor.py``: ``read pairs through graphindex/pairstore.py: {'extractor.py': [523]}``,
+    ``1 failed, 17 passed``."""
     assert len(_referees()) > 10
     found = {p.name: lines for p in _referees()
              if (lines := _stray_pair_reads(p.read_text(encoding='utf-8')))}
@@ -415,28 +283,16 @@ def test_no_referee_reads_the_pairs_itself():
 
 
 @pytest.mark.parametrize('source', [
-    'rows = session.exec(select(Edge).where(Edge.store_id == s)).all()',
-    'rows = session.exec(select(models.Edge.subject_id))',
-    'from zanzibar.graphindex.models import Edge as E',
-    "conn.exec_driver_sql('select * from zanzibar_edge_v2')",
-    'table = Edge.__table__',
-    "conn.exec_driver_sql('SELECT * FROM ZANZIBAR_EDGE')",
-    "conn.execute(text(f'select * from {Edge.__tablename__}'))",
-    "conn.execute(text('select * from %s' % Edge.__tablename__))",
-    "conn.execute(text('select * from {}'.format(models.Edge.__tablename__)))",
-    "conn.execute(text('select * from ' + Edge.__tablename__))",
-    "t = Edge.__tablename__; conn.execute(text(f'select * from {t}'))",
-    'rows = session.exec(select(table(Edge.__tablename__)))',
+    'rows = session.exec(select(ReachIn).where(ReachIn.object_id == o)).all()',
+    'rows = session.exec(select(models.ReachOut.subject_id))',
+    'from zanzibar.graphindex.models import ReachIn as R',
+    "conn.exec_driver_sql('select * from zanzibar_reach_in_v2')",
+    'table = ReachFamily.__table__',
+    "conn.exec_driver_sql('SELECT * FROM ZANZIBAR_REACH_WHERE_V2')",
 ])
 def test_the_guard_sees_a_pair_read(source):
-    """SABOTAGE, 2026-12-26: every ``__tablename__`` use allowed again: ``6 failed``,
-    ``assert [] == [1]``. ``f'select * from {edge_table}'`` put into ``invariants.py``:
-    ``read pairs through graphindex/pairstore.py: {'invariants.py': [1005]}``."""
     assert _stray_pair_reads(source) == [1]
 
 
-def test_the_guard_passes_what_the_listeners_do():
-    assert _stray_pair_reads('name = Edge.__tablename__\nisinstance(obj, Edge)\n'
-                             'got = stmt.table.name == name\n'
-                             'same = stmt.table.name == Edge.__tablename__\n'
-                             'def f():\n    """Reads ``zanzibar_edge_v2``."""\n') == []
+def test_the_guard_passes_a_docstring():
+    assert _stray_pair_reads('def f():\n    """Reads ``zanzibar_reach_in_v2``."""\n') == []

@@ -14,8 +14,8 @@ The next version, and a breaking one.
 
 - `zanzibar.graphindex.stored_pairs(session, store_id)`: every pair the graph index holds, with
   its counts, as `StoredPair` rows, a page at a time and in one state of the database. Code that
-  keeps a copy of the index from the delta outbox takes its snapshot with it, not from the
-  `Edge` table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
+  keeps a copy of the index from the delta outbox takes its snapshot with it, not from a
+  table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
   at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
   After reading, commit or roll back: the reader never ends your transaction, so never read on a
   `Store`'s own session and carry on.
@@ -28,14 +28,12 @@ The next version, and a breaking one.
   and the bitmap store's tables keep their names. The library never writes, alters or drops a
   table of 0.1.x.
 - **The graph index keeps its pairs as compressed sets**, in the `zanzibar_reach_*_v2` tables, not
-  as one row for each pair. Answers are the same. `zanzibar_edge_v2` and
-  `zanzibar_residue_ref_v2` stay empty, so code that queries `zanzibar.graphindex.Edge` gets
-  nothing, with no error: read the pairs with `stored_pairs`. No stored pair has a `derived` flag
-  (`StoredPair.derived` is `None`). The counts of database statements change: a small write can
-  send more of them, and can be slower. Measured, rows to sets, one small write on about 7,000
-  to 11,000 nodes: SQLite up to 1.7 times as long, a local PostgreSQL up to 2.2 times.
-- The library records on the graph index's store row (`IndexStore.description`) how the pairs are
-  stored, so anything you wrote there is replaced.
+  as one row for each pair. Answers are the same. `zanzibar.graphindex.Edge` is removed with its
+  table, and so is the `ResidueRef` table: read the pairs with `stored_pairs`, and code that
+  queries the old `zanzibar_edge` table sees a copy that no longer changes. No `derived` flag is
+  stored. The counts of database statements change: a small write can send more of them, and can
+  be slower. Measured, rows to sets, one small write on about 7,000 to 11,000 nodes: SQLite up to
+  1.7 times as long, a local PostgreSQL up to 2.2 times.
 - Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
   written.
 - `TablesOutdated` is no longer raised. The name stays importable.
@@ -68,13 +66,20 @@ The next version, and a breaking one.
    and everybody is denied.
 4. Start.
 
+The stored tuples and their log are never deleted: the index is built from them. If you ran an
+unreleased build of this version, a store that still has rows in `zanzibar_edge_v2` or
+`zanzibar_residue_ref_v2` is refused when it is opened: run
+`zanzibar.store.rebuild_index(session, store_id)`, then drop those two tables.
+
 On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
 
 Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
 written again. Node ids are numbered again, so a stored `node_ids` value means nothing. A reader of
 the delta outbox gets `SnapshotRequired` at its old position.
 **Alembic autogenerate will offer `drop_table` for the old tables**: remove those lines while you
-may still go back.
+may still go back. It will
+offer the same for `zanzibar_edge_v2` and `zanzibar_residue_ref_v2` if an unreleased build made
+them.
 
 ### Going back
 

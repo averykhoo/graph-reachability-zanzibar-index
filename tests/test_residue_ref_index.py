@@ -1,77 +1,23 @@
-"""The ``ResidueRef`` reverse index -- correctness, maintenance, and its detector.
+"""The reverse index over the residues (``graphindex/residuesets.py``): which residues' ``neg``
+or ``upos`` name a node.
 
 The node-release guards (``_gc_subject_node`` / ``_gc_public_node`` /
-``_demote_released_node``) ask "does ANY residue reference this node id?". That used to
-be a complete ``Residue`` scan with a per-row JSON decode, measured at ~15 us/residue
-row and quadratic under churn (``docs/spec-deviations.md`` 2026-07-29b). It is now an
-indexed seek on ``ResidueRef``, the index ``ZT-P0-1``'s own note prescribed.
+``_demote_released_node``) ask it instead of decoding every residue. Under-coverage is an
+authorization escalation (a guard that believes nothing references a node deletes it, leaving
+the recording dangling, ZT-P0-1); over-coverage keeps nodes alive for ever.
 
-**The property these tests guard:** the indexed lookups answer EXACTLY what the old
-full scan answered -- i.e. ``ResidueRef`` is a faithful reverse index of the
-authoritative ``Residue.neg | upos`` JSON, on every write path, after every
-maintenance operation. Under-coverage is an authorization escalation (a guard that
-believes nothing references a node deletes it, dangling the recording -- ZT-P0-1);
-over-coverage pins nodes alive forever and drifts the state-functional canonical form.
+**The reference decodes the authoritative JSON**, never the index: an expectation derived from
+the index would be a mirror of its own subject.
 
-**Why the reference here decodes JSON instead of calling the processor.** An expectation
-derived from the index would be a *mirror* of its own subject (``docs/sabotage-procedure.md``,
-"the mirror instrument"): it would stay green precisely when the index is the thing that
-is wrong. ``_reference_keys_referencing`` below is the pre-index implementation, kept
-deliberately as an independent oracle.
+``neg`` records subjects excluded from a WILDCARD-covered population, so a schema whose grants
+are all concrete produces no residue rows at all. Every test asserts its own non-vacuity, and
+``test_the_fixture_populates_all_three_residue_fields`` pins the fixture's scope.
 
-**The instrument trap this file is built around** (recorded 2026-07-29b, after two
-versions of that benchmark measured an empty table and printed a plausible result):
-``neg`` records subjects excluded from a WILDCARD-covered population, so a schema whose
-grants are all concrete produces **no residue rows at all**. A test here that forgot the
-wildcard would compare empty against empty and pass. Every test below therefore asserts
-its own non-vacuity, and ``test_the_fixture_populates_all_three_residue_fields`` pins
-the fixture's scope so the population cannot silently degrade.
+The planted faults in the sets themselves are in ``tests/test_tk382_ref_sets.py``.
 
-SABOTAGE EVIDENCE -- literal observed output, per docs/sabotage-procedure.md. Each was
-performed against the SOURCE (not by corrupting rows) and restored. Two of the three
-predicted outcomes were WRONG; the corrections are the useful part and are kept.
-
-  (S1) neutralize the ``(2c)`` reverse-index write in ``bulk_build.py`` -- the
-       plausible "I added the table and forgot the offline path" omission.
-       ★ PREDICTED: the bulk differential gate stays green (it compares
-       ``snapshot_rows``, i.e. nodes and edges only), leaving this file as the only
-       witness. OBSERVED: it does NOT stay green, because ``test_bulk_build.py``
-       calls ``check_invariants`` and the new I6 clause fires inside it --
-           5 failed, 2 passed in 4.32s
-           zanzibar.graphindex.invariants.InvariantViolation: I6: residue_ref index disagrees
-           with neg|upos on store_id='demorgan1_bulk' type='doc' wildcard=''
-           implicit=False id=62 predicate='non_labels' name='d1' reference_count=0:
-           indexed=[] recorded=[37, 39]
-       This file fires too, with the message that names the actual cause:
-           1 failed, 10 passed
-           AssertionError: bulk build populated 0 reverse-index rows for 6 recorded
-           subject id(s) -- the offline path does not maintain the index
-
-  (S2) (S3) are of the time when ``_sync_residue_refs`` did this; it is the second half of
-  ``Overlay._send_records`` now.
-
-  (S2) drop the delete half of ``_sync_residue_refs`` (keep only the inserts) -- the
-       "an index only ever grows" refactor:
-           2 failed, 9 passed in 1.40s
-           AssertionError: the index did not shrink (6 -> 6) after a recording was dropped
-           AssertionError: reverse-index rows survived the residues they index
-
-  (S3) skip ``_sync_residue_refs`` on the residue-DELETE branch only -- the narrowest
-       of the three, and the one that mattered.
-       ★ PREDICTED: caught by the teardown test. OBSERVED: this entire file was
-       **GREEN** -- `11 passed` -- while ``tests/test_matrix.py`` caught it via
-       paranoia (`3 failed, 9 passed in 18.34s`). The reason is worth keeping: an
-       orphan is observable only when a residue goes from ref-bearing straight to
-       fully empty in ONE reconcile, and every ordering in this file emptied
-       ``neg``/``upos`` while ``stars`` was still present -- which clears the index
-       through the UPDATE branch and leaves nothing to orphan.
-       ``test_residue_emptied_in_one_step_takes_its_index_rows_with_it`` was written
-       to construct that ordering, and with S3 still applied it fires:
-           1 failed, 11 passed
-           AssertionError: index rows outlived the residue they index (the delete
-           branch skipped reverse-index maintenance)
+SABOTAGE, 2026-12-29, each alone: the bulk build writes no reverse sets: ``1 failed, 8 passed``;
+``Overlay._send_records`` leaves the sets of a deleted residue: ``2 failed, 7 passed``.
 """
-
 import json
 
 import pytest
@@ -80,8 +26,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from zanzibar.store import TupleSource, build_index, save_schema
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
                                  check_residue_hygiene)
-from zanzibar.graphindex.models import IndexStore, Node, ResidueRef, Residue
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex import residuesets
+from zanzibar.graphindex.models import Node, Residue, ResidueBySubject
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.wildcard_helpers import make_wildcard_index
@@ -119,7 +65,7 @@ SETUP = [
     ('member', 'group', 'g3', 'blocked', 'doc', 'y'),
 ]
 
-STORE = 'residue_ref'
+STORE = 'residue_sets'
 
 
 class _Harness:
@@ -131,7 +77,7 @@ class _Harness:
         self.store_id = store_id
         self.rs = parse_openfga_schema(SCHEMA, enable_boolean=True)
         self.session, self.widx = make_wildcard_index(
-            self.rs.schema_info, store_id=store_id, paranoia=paranoia, rows=True)
+            self.rs.schema_info, store_id=store_id, paranoia=paranoia)
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
 
     def apply(self, raw, op):
@@ -153,7 +99,7 @@ class _Harness:
 
 # --------------------------------------------------------------------------- #
 # Independent reference: the pre-index implementation. Decodes the authoritative
-# JSON and never touches ResidueRef -- see the module docstring on mirroring.
+# JSON and never touches the reverse index -- see the module docstring on mirroring.
 # --------------------------------------------------------------------------- #
 
 def _recorded_subject_ids(session, store_id) -> dict[int, set[int]]:
@@ -189,10 +135,14 @@ def _reference_any_reference(session, store_id, node_id) -> bool:
 
 
 def _index_contents(session, store_id) -> dict[int, set[int]]:
+    """``object_node_id -> {subject node ids}`` as the set rows of the store's nodes say."""
+    mine = set(_all_node_ids(session, store_id))
     out: dict[int, set[int]] = {}
-    for row in session.exec(
-            select(ResidueRef).where(ResidueRef.store_id == store_id)).all():
-        out.setdefault(row.object_node_id, set()).add(row.subject_node_id)
+    for row in session.connection().execute(select(ResidueBySubject.__table__)):
+        if row.subject_id in mine:
+            mask = residuesets.decode(row.neg) | residuesets.decode(row.upos)
+            for o in residuesets.ids_of(row.chunk, mask):
+                out.setdefault(o, set()).add(row.subject_id)
     return out
 
 
@@ -267,7 +217,7 @@ def test_index_matches_the_authoritative_json():
 def test_index_shrinks_when_a_recording_is_dropped():
     """SABOTAGE (S2) MADE PERMANENT -- the "an index only ever grows" refactor.
 
-    Dropping ``drop`` in ``Overlay._send_records`` leaves stale rows that keep a
+    A writer that only ever sets bits leaves stale ones that keep a
     released node pinned alive forever. Removing the chain grant drops ``group:g1#member``
     from both residues, so the index MUST shrink; the invariant then catches any
     residual disagreement."""
@@ -348,67 +298,8 @@ def test_index_is_maintained_across_a_full_teardown():
         g.session.close()
 
 
-# --------------------------------------------------------------------------- #
-# The detector. These corrupt ResidueRef directly -- the state a maintenance bug
-# produces -- and assert I6 fires. Paranoia is off so the corruption can be staged.
-# --------------------------------------------------------------------------- #
-
-def test_a_dropped_index_row_is_caught():
-    """The DANGEROUS direction: a missing row makes a node-release guard believe
-    nothing references the node, which is the ZT-P0-1 escalation class re-opened."""
-    g = _Harness().seed()
-    try:
-        row = g.session.exec(
-            select(ResidueRef).where(ResidueRef.store_id == STORE)).first()
-        assert row is not None, 'setup: nothing to drop'
-        g.session.delete(row)
-        g.session.flush()
-
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
-            check_invariants(g.session, STORE, g.rs.schema_info)
-        # ...and the CHEAP paranoia tier catches it too: this is the tier that runs in
-        # production (`ZANZIBAR_PARANOIA=residue`), so it is the one that matters.
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
-            check_residue_hygiene(g.session, STORE, g.rs.schema_info)
-    finally:
-        g.session.close()
-
-
-def test_a_stale_index_row_is_caught():
-    """The other direction: a row for a subject the residue no longer records."""
-    g = _Harness().seed()
-    try:
-        obj = next(iter(_index_contents(g.session, STORE)))
-        g.session.add(ResidueRef(store_id=STORE, subject_node_id=999_999,
-                                   object_node_id=obj))
-        g.session.flush()
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
-            check_residue_hygiene(g.session, STORE, g.rs.schema_info)
-    finally:
-        g.session.close()
-
-
-def test_orphaned_index_rows_are_caught():
-    """SABOTAGE (S3) MADE PERMANENT: index rows for an object with NO residue row --
-    what skipping the reverse index on the residue-delete branch leaves behind."""
-    g = _Harness().seed()
-    try:
-        rows = g.session.exec(
-            select(Residue).where(Residue.store_id == STORE)).all()
-        assert rows, 'setup: need a residue to orphan'
-        victim = rows[0].object_node_id
-        g.session.delete(rows[0])
-        g.session.flush()
-        with pytest.raises(InvariantViolation, match='have no residue row'):
-            check_residue_hygiene(g.session, STORE, g.rs.schema_info)
-        assert victim in _index_contents(g.session, STORE), \
-            'the orphan rows must still be present -- otherwise the clause proved nothing'
-    finally:
-        g.session.close()
-
-
 def test_orphans_are_caught_even_when_every_residue_is_gone():
-    """The cheap tier early-returns on ``not rows``. "All residues deleted, index rows
+    """The cheap tier early-returns on ``not rows``. "All residues deleted, set rows
     left behind" is exactly the state a broken delete produces, so the early return
     must not make the tier blind to it -- this pins that it does not."""
     g = _Harness().seed()
@@ -418,7 +309,7 @@ def test_orphans_are_caught_even_when_every_residue_is_gone():
             g.session.delete(r)
         g.session.flush()
         assert _index_contents(g.session, STORE), 'setup: index rows must remain'
-        with pytest.raises(InvariantViolation, match='have no residue row'):
+        with pytest.raises(InvariantViolation, match=r'has too many \[\d'):
             check_residue_hygiene(g.session, STORE, g.rs.schema_info)
     finally:
         g.session.close()
@@ -447,9 +338,6 @@ def test_bulk_built_store_has_a_correct_reverse_index(bulk_session, bulk):
     cannot be satisfied by the incremental one alone."""
     src, dst = 'src', ('bulk' if bulk else 'inc')
     save_schema(bulk_session, src, SCHEMA, ())
-    bulk_session.add(IndexStore(id=dst))      # ``zanzibar_residue_ref_v2`` is the rows form's
-    bulk_session.flush()
-    start_in_rows_form(bulk_session, dst)
     source = TupleSource(bulk_session, src)
     for raw in SETUP:
         source.add(*raw)

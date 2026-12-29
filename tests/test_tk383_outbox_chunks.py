@@ -19,7 +19,6 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import overlay
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, build_index, save_schema
 
@@ -30,16 +29,14 @@ PAGES, USERS = [f'p{i}' for i in range(5)], [f'u{i}' for i in range(3)]
 
 
 class _Stored:
-    """One composed store, with its pairs as rows or as sets, applied at once or later."""
+    """One composed store, applied at once or later."""
 
-    def __init__(self, engine, schema, name, *, sets, sync, chunk, shapes=frozenset()):
+    def __init__(self, engine, schema, name, *, sync, chunk, shapes=frozenset()):
         self.chunk, self.sync, self.store_id = chunk, sync, name
         self.session = Session(engine)
         save_schema(self.session, name, schema, shapes)
         self.session.commit()
         build_index(self.session, name)
-        (start_in_set_form if sets else start_in_rows_form)(self.session, name)
-        self.session.commit()
         self.store = Store(self.session, name, sync=sync)
         self.built = outbox_watermark(self.session, name)   # the build lists no pair
         self.session.rollback()
@@ -83,10 +80,10 @@ def _history(schema, seed, steps, start=worlds.start):
                 yield 'add', t, have
 
 
-def _compare(engine, schema, seed, *, sets, steps):
+def _compare(engine, schema, seed, *, steps):
     """Three stores, one history: chunks of 3 and of everything on the sync road, chunks of 3
     on the async road. Same outcomes, rows and outbox; the answers of the oracle."""
-    stores = [_Stored(engine, schema, f'{name}{seed}', sets=sets, sync=sync, chunk=chunk)
+    stores = [_Stored(engine, schema, f'{name}{seed}', sync=sync, chunk=chunk)
               for name, sync, chunk in (('whole', True, WHOLE), ('three', True, 3),
                                         ('later', False, 3))]
     queries = [q for q in worlds.grid(schema, PAGES, USERS) if q[0] == '...']
@@ -114,16 +111,15 @@ def _compare(engine, schema, seed, *, sets, steps):
             s.session.close()
 
 
-@pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
 @pytest.mark.parametrize('name', SCHEMAS)
-def test_the_chunk_length_changes_nothing(name, sets):
+def test_the_chunk_length_changes_nothing(name):
     engine = cw._memory_engine(None)
-    assert _compare(engine, SCHEMAS[name], 1, sets=sets, steps=25) >= 20
+    assert _compare(engine, SCHEMAS[name], 1, steps=25) >= 20
 
 
 def test_the_chunk_length_changes_nothing_on_the_database_of_the_run(tmp_path):
     engine = cw.engine_for(tmp_path)
-    assert _compare(engine, worlds.VIEW, 2, sets=True, steps=10) >= 10
+    assert _compare(engine, worlds.VIEW, 2, steps=10) >= 10
 
 
 # --------------------------------------------------------------------------- #
@@ -158,7 +154,7 @@ def _join(monkeypatch, *, chunk):
     join = ('...', 'user', 'a', 'member', 'group', 'g')
     with closing(World(engine, JOIN, store_id='w', paranoia='off')) as w:
         w.run(*[('add', t) for t in grants])
-        stored = _Stored(engine, JOIN, 's', sets=False, sync=True, chunk=chunk)
+        stored = _Stored(engine, JOIN, 's', sync=True, chunk=chunk)
         for t in grants:
             assert stored.apply('add', t) == 'ok'
         for session, store_id, write in (

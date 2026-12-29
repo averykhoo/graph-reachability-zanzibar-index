@@ -70,16 +70,14 @@ from tests.dbengine import rdbms_dsn, shared_engine
 from tests.oracle import Oracle, OracleTuple
 from tests.test_tk111_stall_aware_freshness import DIAMOND, _diamond_writes
 from tests.test_tk347_interrupted_write import World
-from zanzibar import (BitmapIds, IndexStalled, InvariantViolation, PathCountExceeded,
+from zanzibar import (BitmapIds, IndexStalled, PathCountExceeded,
                       StaleLookupIds, Store, TablesNotCreated, UndeclaredTypeOrRelation, join_allowed)
 from zanzibar.graphindex import wildcard
 from zanzibar.bitmap_lookup import LibraryIds
-from zanzibar.graphindex import Edge, Node
+from zanzibar.graphindex import Node
 from zanzibar.graphindex.id_map import GRAPH_ID_MAP
 from zanzibar.graphindex.models import (IndexEntity, IndexGeneration, ReachFamily, ReachIn, ReachOut,
-                                        ReachWhere, Residue, ResidueBySubject, ResidueRef,
-                                        ResidueStar)
-from zanzibar.graphindex.pairform import start_in_rows_form
+                                        ReachWhere, Residue, ResidueBySubject, ResidueStar)
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import AdmissionRejected, parse_schema_ast
 from zanzibar.schema.syntax import _iter_directs
@@ -435,35 +433,18 @@ def test_an_answer_is_as_fresh_as_asked(session):
         stalled.lookup_reverse_bitmap('viewer', 'doc:secret', subject_type='user')
 
 
-FORMS = pytest.mark.parametrize('form', ['sets', 'rows'])
-
-
-def _of_form(session, form, **kw) -> Store:
-    """The store ``s``, empty, with its pairs in ``form``; sets are what a new store gets."""
-    store = Store(session, 's', **kw)
-    if form == 'rows':
-        start_in_rows_form(session, 's')
-        session.commit()
-    return store
-
-
-@FORMS
-def test_a_residue_id_without_a_name_is_refused_not_skipped(session, form):
-    """The id of a blocked subject that nothing names any more: left out, bob would be shown."""
-    store = _of_form(session, form, schema=BLOCKED)
-    reverse_index = ResidueRef if form == 'rows' else ResidueBySubject
+def test_a_residue_id_keeps_its_name_without_the_reverse_index(session):
+    """The id of a blocked subject: left out, bob would be shown. The names of the recorded ids
+    come from the node table, not from the reverse index, so losing that loses nothing."""
+    store = Store(session, 's', schema=BLOCKED)
     store.add_tuple('user:*', 'viewer', 'doc:1')
     store.add_tuple('user:bob', 'blocked', 'doc:1')
-    assert session.scalar(select(func.count()).select_from(reverse_index)) == 1
+    assert session.scalar(select(func.count()).select_from(ResidueBySubject)) == 1
     before = store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
-    session.execute(delete(reverse_index))
-    if form == 'rows':
-        with pytest.raises(InvariantViolation, match='rebuild_index repairs'):
-            store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
-    else:           # a set store names the recorded ids from the node table: nothing is lost
-        again = store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
-        said = [(r.ids, r.covers_all, r.excluded, r.unmapped) for r in (before, again)]
-        assert before.excluded and said[0] == said[1]
+    session.execute(delete(ResidueBySubject))
+    again = store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
+    said = [(r.ids, r.covers_all, r.excluded, r.unmapped) for r in (before, again)]
+    assert before.excluded and said[0] == said[1]
 
 
 # --------------------------------------------------------------------------- the id map
@@ -723,18 +704,17 @@ def test_a_lookup_under_constant_writes_gives_up(session, monkeypatch):
     assert len(asked) == 10
 
 
-@FORMS
-def test_the_graph_is_read_in_one_statement(session, engine, form):
-    """The same without a race, so SQLite shows it too. Sets ask for the names of the ids in a
+def test_the_graph_is_read_in_one_statement(session, engine):
+    """The same without a race, so SQLite shows it too. The names of the ids are asked for in a
     second statement; an id names one node for ever, so that one cannot mix two states."""
-    store = _of_form(session, form, schema=BLOCKED)
+    store = Store(session, 's', schema=BLOCKED)
     store.add_tuple('user:*', 'viewer', 'doc:1')
     store.add_tuple('user:bob', 'blocked', 'doc:1')
     sent: list[str] = []
 
     def note(_conn, _cur, statement, *_):
         if any(m.__tablename__ in statement for m in (
-                Edge, Node, Residue, ResidueRef, ReachIn, ReachOut, ReachWhere, ReachFamily,
+                Node, Residue, ReachIn, ReachOut, ReachWhere, ReachFamily,
                 ResidueBySubject, ResidueStar)):
             sent.append(statement)
     event.listen(engine, 'before_cursor_execute', note)
@@ -744,9 +724,8 @@ def test_the_graph_is_read_in_one_statement(session, engine, form):
         store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
     finally:
         event.remove(engine, 'before_cursor_execute', note)
-    assert (forward, len(sent) - forward) == ((1, 1) if form == 'rows' else (1, 2)), sent
-    if form == 'sets':                                  # the second one names nodes only
-        assert 'zanzibar_node_v2' in sent[-1] and not re.search('reach_|residue_', sent[-1])
+    assert (forward, len(sent) - forward) == (1, 2), sent
+    assert 'zanzibar_node_v2' in sent[-1] and not re.search('reach_|residue_', sent[-1])
 
 
 # --------------------------------------------------------------------------- the server only

@@ -56,8 +56,8 @@ def tree(groups):
     return ops + [('add', grant('g0', 'blocked', f'p{DEPTH - 1}'))]
 
 
-def world(engine, *ops, schema=SCHEMA, store_id='g', rows=False):
-    w = World(engine, schema, store_id, rows=rows)
+def world(engine, *ops, schema=SCHEMA, store_id='g'):
+    w = World(engine, schema, store_id)
     if ops:
         w.run(*ops)
     return w
@@ -120,19 +120,16 @@ NOTHING = (None, None, None, set())
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize('groups', [2, 30])
-@pytest.mark.parametrize('rows, counts', [(False, (21, 5)), (True, (19, 5))],
-                         ids=['sets', 'rows'])
-def test_the_count_does_not_grow_with_the_candidates(tmp_path, groups, rows, counts):
+def test_the_count_does_not_grow_with_the_candidates(tmp_path, groups):
     """2 or 30 groups in the answer: the same statements. Before ``_read_once``: 196 and 728
-    for the first question, 48 for the second; before TK-356 (stored answers): 24 and 24. A store
-    of sets takes two more for the first question than a store of rows (measured 2026-12-29)."""
+    for the first question, 48 for the second; before TK-356 (stored answers): 24 and 24."""
     engine = engine_for(tmp_path)
-    with closing(world(engine, *tree(groups), rows=rows)) as w:
+    with closing(world(engine, *tree(groups))) as w:
         with statements(engine) as reverse:
             res = w.widx.lookup_reverse('view', 'page', f'p{DEPTH - 1}')
         with statements(engine) as forward:
             w.widx.lookup('member', 'group', 'g1')
-        assert (len(reverse), len(forward)) == counts
+        assert (len(reverse), len(forward)) == (21, 5)
         assert listed(w, res)[0] == expected_who(w)
         assert what(w, 'g1') == {f'page:p{i}#view' for i in range(DEPTH)} | {
             'page:p0#reader', 'group:g1#member'}

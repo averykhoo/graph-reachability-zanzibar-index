@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import select
 
 from zanzibar.graphindex.pairstore import iter_pairs
-from zanzibar.graphindex.models import Residue
+from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.invariants import snapshot_rows
@@ -61,6 +61,12 @@ _SYMBOLIC = '''
 '''
 
 
+def _direct_into_viewer(session):
+    """The stored pairs with a direct edge into a ``viewer`` node."""
+    return [e for e in iter_pairs(session, 'test')
+            if e.direct_edge_count and session.get(Node, e.object_id).predicate == 'viewer']
+
+
 def test_symbolic_flip_reconciles_concretes_exclusion():
     """§5.4's own example: bob holds a concrete editor tuple and a derived viewer
     edge; adding [user:*] to blocked produces NO concrete delta for bob, yet must
@@ -68,11 +74,12 @@ def test_symbolic_flip_reconciles_concretes_exclusion():
     session, widx, proc, write = build(_SYMBOLIC)
     write('add', ('...', 'user', 'bob', 'editor', 'doc', 'd1'))
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', 'bob')) is True
+    assert _direct_into_viewer(session)
 
     write('add', ('...', 'user', '*', 'blocked', 'doc', 'd1'))     # symbolic, no bob delta
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', 'bob')) is False
     # and the edge itself is gone, not just masked
-    assert not [e for e in iter_pairs(session, 'test') if e.derived]
+    assert not _direct_into_viewer(session)
 
     # removal flips him back
     write('remove', ('...', 'user', '*', 'blocked', 'doc', 'd1'))
@@ -153,7 +160,7 @@ def test_user_but_not_user_star_is_empty():
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', 'ghost')) is False
     assert proc.derived_check('doc', 'viewer', 'd1', ('...', 'user', '*')) is False
     assert session.exec(select(Residue)).all() == []          # empty residue
-    assert not [e for e in iter_pairs(session, 'test') if e.derived]
+    assert not _direct_into_viewer(session)
 
     proc.audit_fixpoint()
     session.close()
@@ -225,7 +232,7 @@ def test_removing_last_positive_leaf_revokes_downstream():
     write('remove', ('...', 'user', 'alice', 'admin', 'doc', 'd1'))
     assert proc.derived_check('doc', 'approver', 'd1', ('...', 'user', 'alice')) is False
     assert proc.derived_check('doc', 'auditor', 'd1', ('...', 'user', 'alice')) is False
-    assert not [e for e in iter_pairs(session, 'test') if e.derived]
+    assert not _direct_into_viewer(session)
 
     proc.audit_fixpoint()
     session.close()

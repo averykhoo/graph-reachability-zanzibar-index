@@ -240,13 +240,20 @@ def test_the_refusal_of_a_separate_index_id_names_its_source(tmp_path):
 
 
 def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
-    """The graph-index block of "Deleting a store", run without ``_v2`` as the how-to says, lets a
-    ``BitmapStore`` write and leaves 0.1.x nothing that its ``build_index`` would refuse."""
+    """The two statements of the how-to and the graph-index block of "Deleting a store" without
+    ``_v2`` let a ``BitmapStore`` write and leave 0.1.x nothing that its ``build_index`` would
+    refuse.
+
+    SABOTAGE, 2026-12-29, the how-to's edge statement naming no table: ``AssertionError: zanzibar_edge``,
+    ``assert 9 == 0``."""
     tables = (DUMPS.parents[2] / 'userdocs/reference/tables.md').read_text(encoding='utf-8')
     block = tables.split('-- the graph index')[1].split('-- the next four')[0]
     statements = [x.strip() for x in block.replace('_v2', '').split(';') if x.strip()]
-    # six of them are for the tables of sets, which no 0.1.x database has: skipped below
-    assert len(statements) == 15, statements
+    how_to = (DUMPS.parents[2] / 'userdocs/how-to/bitmap-store.md').read_text(encoding='utf-8')
+    first = how_to.split('for tables that only 0.1.x has')[1].split('```sql')[1].split('```')[0]
+    statements = [x.strip() for x in first.split(';') if x.strip()] + statements
+    # six of the block are for the tables of sets, which no 0.1.x database has: skipped below
+    assert len(statements) == 2 + 13, statements
     engine = old_database(tmp_path)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:

@@ -626,7 +626,7 @@ Tainted relations compile ahead-of-time into:
 
 The **delta processor** (`src/zanzibar/graphindex/processor.py`) consumes the closure's own transactional
 outbox (`DeltaOutbox`) and maintains, per derived relation: materialised **derived
-edges** for concretely-supported members (flagged `Edge.derived`) and a per-object
+edges** for concretely-supported members (only the processor writes them) and a per-object
 **residue** row (`Residue`: `stars` = intensionally covered subject shapes, `neg` =
 star-covered-but-excluded concrete ids). Star-covered members hold **no** edges — they
 are answered by the residue, which is what keeps `[user:*] but not banned` costing one

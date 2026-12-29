@@ -6,7 +6,7 @@ sqlalchemy `loading.py:208(chunks)` for all of them.
 
 SQLAlchemy fires an InstanceEvents.load per ORM instance materialised, per
 mapped class. That answers the actual question -- how many of the 22,410 are
-Residue rows (R6-4's full scan) versus Node/Edge rows (R6-5's surface) --
+Residue rows (R6-4's full scan) versus Node rows (R6-5's surface) --
 without touching the code under measurement.
 
 Run ALONE. Deterministic: same scale/calls as R6_PROFILE_2026-08-17.md's
@@ -35,7 +35,7 @@ def _install_counters():
 
     # DEDUPE BY CLASS IDENTITY. zanzibar.graphindex.models exposes several mapped classes
     # under two names, so a dir()-driven list registers TWO load listeners on
-    # Node/Edge/Store and silently doubles their counts. The first run of
+    # Node/Store and silently doubles their counts. The first run of
     # this probe did exactly that and reported 38,820 constructions against the
     # profile's 22,410 -- the instrument, not the subject, was wrong.
     seen = set()
@@ -87,12 +87,12 @@ def main():
     print('\nby mapped class:')
     for name, cnt in LOADED.most_common():
         share = cnt / total * 100 if total else 0.0
-        owner = {'Residue': 'R6-4', 'ResidueRef': 'R6-4',
-                 'Node': 'R6-5', 'Edge': 'R6-5'}.get(name, '?')
+        owner = {'Residue': 'R6-4',
+                 'Node': 'R6-5'}.get(name, '?')
         print(f'  {cnt:8,}  ({share:5.1f}%)  {name:16} <- {owner}')
 
-    r64 = LOADED['Residue'] + LOADED['ResidueRef']
-    r65 = LOADED['Node'] + LOADED['Edge']
+    r64 = LOADED['Residue']
+    r65 = LOADED['Node']
     print(f'\nR6-4 (residue rows)     : {r64:,}  '
           f'({r64 / total * 100:.1f}% of ORM constructions)')
     print(f'R6-5 (node/edge rows)   : {r65:,}  '

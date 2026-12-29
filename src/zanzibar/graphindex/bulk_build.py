@@ -3,8 +3,8 @@
 ``closure_stream.ClosureBuilder`` works out who reaches what; this module reads the tuples for
 it and writes the tables. The result is what the tuple-by-tuple load writes
 (``build_index(..., bulk=False)``, the reference this is tested against): the same nodes with
-the same reference counts, the same pairs with the same direct and path counts and the same
-``derived`` flag, the same residues with their versions and reverse index. Two things differ:
+the same reference counts, the same pairs with the same direct and path counts, the same
+residues with their versions and reverse index. Two things differ:
 the ids, and the outbox, which gets ONE ``SNAPSHOT`` row and not a row per pair. Nothing in the
 library reads a build's rows, and an outside reader that starts before the build is refused
 (``SnapshotRequired``) and told to take a snapshot.
@@ -18,10 +18,8 @@ ends, however it ends.
 **Node ids** are chosen here, since the pairs need them, but they come from the table's own
 counter (``core.py::reserve_node_ids``), so an id is never given to a second name.
 
-**Two writers of pairs.** Each takes what the builder said, a batch of objects at a time, and
-``finish`` ends it. ``PairRows`` writes rows of ``zanzibar_edge_v2`` and is the default.
-``PairSetRows`` writes the four ``zanzibar_reach_*`` tables (``pairsets.py``), for a store that
-is marked so or for ``bulk_build(pair_sets=True)``, and writes no edge row.
+**The pairs** are written by ``PairSetRows``, a batch of objects at a time, into the four
+``zanzibar_reach_*`` tables (``pairsets.py``); ``finish`` ends it.
 
 Everything happens in the caller's transaction, and nothing is committed here.
 """
@@ -38,18 +36,18 @@ from array import array
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
 
-from sqlmodel import Session, col, select
+from sqlmodel import Session, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import RuleSet
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import SetOps
 
-from . import pairform, pairsets, residuesets
+from . import pairsets, residuesets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
-from .models import Edge, IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue, ResidueRef
+from .models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue
 from .outbox import write_snapshot_marker
 
 if TYPE_CHECKING:
@@ -130,42 +128,6 @@ class _WaitingClosure:
     def close(self) -> None:
         self.of_nodes.file.close()
         self.residues.file.close()
-
-
-class PairRows:
-    """Writes pairs as rows of ``zanzibar_edge_v2``. ``ids`` turns the builder's node numbers into
-    node ids."""
-
-    COLUMNS = ('store_id', 'subject_id', 'object_id', 'direct_edge_count', 'indirect_edge_count',
-               'derived')
-
-    def __init__(self, session: Session, store_id: str, ids: array):
-        self.session, self.store_id, self.ids = session, store_id, ids
-
-    def write(self, batch: Iterable[PairsOfNode]) -> int:
-        """Append the pairs of these nodes; how many there were."""
-        return load_rows(self.session, cast(Any, Edge).__table__, self.COLUMNS, self._rows(batch))
-
-    def finish(self) -> None:
-        """Nothing waits: ``write`` writes all of its batch."""
-
-    def _rows(self, batch: Iterable[PairsOfNode]) -> Iterator[tuple]:
-        store_id, ids = self.store_id, self.ids
-        for node, planes, direct in batch:
-            object_id = ids[node]
-            if direct is None:
-                for s in planes[0]:
-                    yield store_id, ids[s], object_id, 1, 1, True
-            elif len(planes) == 1:
-                for s in planes[0]:
-                    yield store_id, ids[s], object_id, direct.get(s, 0), 1, False
-            else:
-                paths = dict.fromkeys(everybody(planes), 0)
-                for i, plane in enumerate(planes):
-                    for s in plane:
-                        paths[s] += 1 << i
-                for s, n in paths.items():
-                    yield store_id, ids[s], object_id, direct.get(s, 0), n, False
 
 
 class _Rows:
@@ -390,15 +352,14 @@ def _facts(session: Session, source_store_id: str) -> Iterable[Fact]:
 
 
 def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder,
-                 told: array | None = None,
-                 families: dict[tuple[int, str, str], int] | None = None) -> array:
+                 told: array, families: dict[tuple[int, str, str], int]) -> array:
     """Write every node; the id of each of the builder's node numbers (0: no such node).
 
     ``told`` and ``families`` are for ``PairSetRows``. ``told``: the nodes that have pairs, in
     the order they wait; they take the highest ids, rising in that order, after all the others.
     ``families`` is filled with the concrete ids written."""
     count, layout = len(builder.exists), pairsets.LAYOUT
-    align = 1 << layout.in_bits if told is not None and count >= _ALIGN_FROM else 1
+    align = 1 << layout.in_bits if count >= _ALIGN_FROM else 1
     runs = reserve_node_ids(session, count + align - 1)
     # Another session that draws meanwhile can leave a gap over the aligned id (PostgreSQL).
     while align > 1 and (short := count - _from_aligned(runs, align)) > 0:
@@ -408,15 +369,13 @@ def _write_nodes(session: Session, store_id: str, builder: ClosureBuilder,
     # As narrow as the ids allow: this is one entry per node.
     wide = bool(runs) and runs[-1][1] > 2 ** 31 - 1
     ids = array('q' if wide else 'i', bytes((8 if wide else 4) * builder.n_numbers))
-    order: Iterable[int] | None = None
-    if told is not None:
-        # Those without pairs are only subjects: in number order, which keeps a family together.
-        order = itertools.chain(sorted(builder.exists - builder.new(told)), told)
+    # Those without pairs are only subjects: in number order, which keeps a family together.
+    order = itertools.chain(sorted(builder.exists - builder.new(told)), told)
 
     def rows() -> Iterator[tuple]:
         for node, pred, type_, name, wildcard, implicit, references in builder.nodes(order):
             ids[node] = i = next(fresh)
-            if families is not None and not wildcard:
+            if not wildcard:
                 families[i >> layout.out_bits, type_, pred] |= 1 << (i & (1 << layout.out_bits) - 1)
             yield i, store_id, pred, type_, name, wildcard, implicit, references
 
@@ -434,27 +393,23 @@ def _from_aligned(runs: list[tuple[int, int]], align: int) -> int:
 
 
 def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiting,
-                    families: dict[tuple[int, str, str], int] | None = None) -> None:
-    """Write the residues, and the reverse index over the subjects they name. This path goes past
-    ``DeltaProcessor._store_residue``, so it owes the index itself: without it the code that
-    releases a node believes that nothing names it. ``families`` (of a set store, as
-    ``_write_nodes`` filled it) says to write the index as sets (``residuesets.py``)."""
-    sets = None if families is None else residuesets.Collected()
+                    families: dict[tuple[int, str, str], int]) -> None:
+    """Write the residues, and the reverse index over the subjects they name
+    (``residuesets.py``). This path goes past ``DeltaProcessor._store_residue``, so it owes the
+    index itself: without it the code that releases a node believes that nothing names it.
+    ``families`` is as ``_write_nodes`` filled it."""
+    sets = residuesets.Collected()
     bits = pairsets.LAYOUT.out_bits
     of_chunk: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
-    for (chunk, type_, predicate), mask in (families or {}).items():
+    for (chunk, type_, predicate), mask in families.items():
         of_chunk[chunk].append((type_, predicate, mask))
     for batch in waiting.batches():
         rows: list[tuple] = []
-        refs: list[tuple] = []
         for node, relation, stars, neg, upos, version in batch:
             object_id = ids[node]
             blocked, listed = sorted(ids[s] for s in neg), sorted(ids[s] for s in upos)
             rows.append((store_id, object_id, relation, json.dumps(sorted(map(list, stars))),
                          json.dumps(blocked), json.dumps(listed), version))
-            if sets is None:
-                refs.extend((store_id, s, object_id) for s in sorted({*blocked, *listed}))
-                continue
             bit = object_id & (1 << bits) - 1
             type_, = (t for t, p, mask in of_chunk[object_id >> bits]
                       if p == relation and mask >> bit & 1)
@@ -462,47 +417,29 @@ def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiti
         load_rows(session, cast(Any, Residue).__table__,
                   ('store_id', 'object_node_id', 'relation', 'stars', 'neg', 'upos', 'version'),
                   rows)
-        load_rows(session, cast(Any, ResidueRef).__table__,
-                  ('store_id', 'subject_node_id', 'object_node_id'), refs)
-    if sets is not None:
-        sets.write(session, store_id)
+    sets.write(session, store_id)
 
 
 @own_autoflush()
 def bulk_build(session: Session, source_store_id: str, index_store_id: str,
                ruleset: RuleSet, schema_info: 'SchemaInfo', *,
-               ops: SetOps | None = None, pair_sets: bool | None = None) -> None:
+               ops: SetOps | None = None) -> None:
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
-    with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
-    The pairs are written as ``PairSetRows`` does, and the store's row is marked so
-    (``pairform.py``); checks, lookups and writes go by that mark. A store without a row, or one
-    marked for rows, gets edge rows. ``pair_sets`` is for the tests: ``True`` marks sets on a
-    row that must exist, ``False`` marks rows. The mark and the pairs written always agree."""
+    with (default: ``pyroaring``'s where it is installed, builtin ones otherwise)."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
-    mark = session.execute(select(col(IndexStore.description)).where(
-        col(IndexStore.id) == index_store_id)).scalar()
-    if pair_sets is None:
-        pair_sets = pairform.adopt_sets(session, index_store_id, mark)
-    elif pair_sets:
-        pairform.set_form(session, index_store_id, sets=True)
-    elif mark is not None:
-        pairform.set_form(session, index_store_id, sets=False)
     builder = ClosureBuilder(ruleset, schema_info, ops)
     builder.load(_facts(session, source_store_id))
     waiting = _WaitingClosure()
     try:
         builder.run(waiting)
         families: dict[tuple[int, str, str], int] = defaultdict(int)
-        ids = _write_nodes(session, index_store_id, builder,
-                           *((waiting.order, families) if pair_sets else ()))
+        ids = _write_nodes(session, index_store_id, builder, waiting.order, families)
         del builder
-        _write_residues(session, index_store_id, ids, waiting.residues,
-                        families if pair_sets else None)
-        writer = (PairSetRows(session, index_store_id, ids, families) if pair_sets
-                  else PairRows(session, index_store_id, ids))
+        _write_residues(session, index_store_id, ids, waiting.residues, families)
+        writer = PairSetRows(session, index_store_id, ids, families)
         for batch in waiting.of_nodes.batches():
             writer.write(cast(list[PairsOfNode], batch))
         writer.finish()

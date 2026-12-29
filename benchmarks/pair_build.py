@@ -1,8 +1,8 @@
-"""The bulk build's two writers of pairs, measured: time, memory, temporary disk, final size;
+"""The bulk build, measured: time, memory, temporary disk, final size;
 and a check that the pair tables hold the right answers.
 
     python -m benchmarks.pair_build seed  --world jira --f 0.1 --db sqlite --at /dir/jira.sqlite
-    python -m benchmarks.pair_build build --form sets --db sqlite --at /dir/jira.sqlite
+    python -m benchmarks.pair_build build --db sqlite --at /dir/jira.sqlite
     python -m benchmarks.pair_build seed  --world jira --f 0.1 --db pg --at postgresql+psycopg2://.../seeded
 
 ``seed`` writes the world's tuples into an empty database. ``build`` builds the graph index in
@@ -11,7 +11,7 @@ seeded database (a copy of the file, or ``create database x template seeded``). 
 process, so that the memory figure is the build's. A watchdog ends the process when its memory
 passes ``--max-rss-gb`` or the disk under ``--disk`` has less than ``--min-free-gb`` free.
 
-``check`` reads a ``--form sets`` build of a Jira world and exits 1 on anything wrong:
+``check`` reads a build of a Jira world and exits 1 on anything wrong:
 
 * the two directions hold the same pairs: count and checksums of subject and object ids;
 * for sampled tickets, ``tests/oracle.py`` over the stored tuples walked back from the ticket
@@ -29,7 +29,6 @@ Results and the commands of the full-size run: docs/tk367-pair-builder-2026-12-2
 from __future__ import annotations
 
 import argparse
-import functools
 import json
 import os
 import random
@@ -49,7 +48,6 @@ from benchmarks import atlassian_scale_gen as gen
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import closure_stream, pairsets
 from zanzibar.graphindex.models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue
-from zanzibar.store import build as store_build
 from zanzibar.store import build_index
 
 STORE = 's'
@@ -172,11 +170,9 @@ def build(a) -> None:
     closure_stream.ClosureBuilder.run = timed(spent, 'closure', closure_stream.ClosureBuilder.run)
     bulk_module._write_nodes = timed(spent, 'nodes', write_nodes)
     bulk_module._write_residues = timed(spent, 'residues', bulk_module._write_residues)
-    for writer in (bulk_module.PairRows, bulk_module.PairSetRows):
-        for name in ('write', 'finish'):
-            setattr(writer, name, timed(spent, 'pairs', getattr(writer, name)))
-    store_build.bulk_build = functools.partial(bulk_module.bulk_build,
-                                               pair_sets=a.form == 'sets')
+    for name in ('write', 'finish'):
+        setattr(bulk_module.PairSetRows, name,
+                timed(spent, 'pairs', getattr(bulk_module.PairSetRows, name)))
     watch.start()
     wall, cpu = time.time(), time.process_time()
     with Session(eng) as s:
@@ -193,14 +189,13 @@ def build(a) -> None:
     after = sizes(a.db, eng, a.at)
     with eng.connect() as c:
         rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t in (
-            'zanzibar_node_v2', 'zanzibar_edge_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2',
+            'zanzibar_node_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2',
             'zanzibar_reach_family_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_v2')}
-        pairs = rows['zanzibar_edge_v2']
-        if a.form == 'sets':        # the members of every reach_in row
-            pairs = sum(len(pairsets.decode_in(body).members) for body, in c.execution_options(
-                yield_per=1000).execute(text('select body from zanzibar_reach_in_v2')))
+        # the members of every reach_in row
+        pairs = sum(len(pairsets.decode_in(body).members) for body, in c.execution_options(
+            yield_per=1000).execute(text('select body from zanzibar_reach_in_v2')))
     print(json.dumps(dict(
-        db=a.db, form=a.form, at=a.at, wall_s=round(wall, 1), client_cpu_s=round(cpu, 1),
+        db=a.db, at=a.at, wall_s=round(wall, 1), client_cpu_s=round(cpu, 1),
         phase_s={k: round(v, 1) for k, v in spent.items()}, peak_rss_mb=round(peak),
         server_backend_anon_mb=round(watch.server_anon) if a.db == 'pg' else None,
         server_temp_files=temp and temp[0], server_temp_mb=temp and round(temp[1] / 2**20, 1),
@@ -380,7 +375,6 @@ def main(argv=None) -> None:
             q.add_argument('--f', type=float, required=True)
             q.add_argument('--profile', default='open')
         else:
-            q.add_argument('--form', choices=('rows', 'sets'), required=True)
             q.add_argument('--disk', default='/var/tmp', help='the file system to watch')
             q.add_argument('--max-rss-gb', type=float, default=11)
             q.add_argument('--min-free-gb', type=float, default=10)

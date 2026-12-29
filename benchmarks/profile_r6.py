@@ -18,7 +18,7 @@ the profile with **targeted counters** keyed to the candidate's own claim:
                                          R6-3  the star branch actually firing
   graph-lookup (demorgans, graph index)  R6-4  _collect_residue_memberships share,
                                                json.loads calls + Residue rows scanned
-                                         R6-5  Edge/Node ORM rows instantiated
+                                         R6-5  Node ORM rows instantiated
   graph-check  (gdrive, graph index)     R6-6  SQL statements per check(), split into
                                                node-resolution vs the batched edge probe
 
@@ -172,10 +172,10 @@ class StmtCounter:
             s = ' '.join(statement.split())
             # word-bounded: the tables were node_v4/edge_v4 until TK120, node/edge until TK122; a
             # bare 'node' substring would also match columns like object_node_id
-            if re.search(r'\bzanzibar_node_v2\b', s) and not re.search(r'\bzanzibar_edge_v2\b', s):
+            if re.search(r'\bzanzibar_node_v2\b', s) and not re.search(r'\bzanzibar_reach_', s):
                 self.counts['node'] += 1
-            elif re.search(r'\bzanzibar_edge_v2\b', s):
-                self.counts['edge'] += 1
+            elif re.search(r'\bzanzibar_reach_', s):
+                self.counts['pair'] += 1
             elif 'residue' in s:
                 self.counts['residue'] += 1
             else:
@@ -354,7 +354,7 @@ def target_graph_lookup(scale, calls):
              + (f' over {nres:,} residue rows' if nres else ' (NO residue rows in this store)'),
              None if nres == 0 else res_c / wall > 0.15)
     _verdict('R6-5',
-             'lookup fetches full Edge ORM rows then re-fetches full Node rows to classify',
+             'lookup fetches the pairs then re-fetches full Node rows to classify',
              f'lookup_reachable {_pct(lr_c, wall)}, _classify_ids {_pct(cls_c, wall)}, '
              f'_load_nodes {_pct(ln_c, wall)}',
              (lr_c + cls_c) / wall > 0.20 if wall else None)

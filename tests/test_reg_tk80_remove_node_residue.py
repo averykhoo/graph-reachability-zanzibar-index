@@ -121,33 +121,13 @@ written for them; re-applied by bytes against the restored file, each is now RED
                ROWS -- the Residue query lost its store_id filter
            M10b (``ResidueRef.store_id`` only): 1 failed, 10 passed in 1.26s
 
-SCOPE -- adjudicated 2026-09-20, and it is a DEFENSIBLE BOUNDARY, not a gap this
-module should close. The guard reads the DERIVED ``ResidueRef`` index, not the
-``Residue.neg``/``upos`` JSON that is the source of truth, so if a reverse-index
-row is ever missing while the JSON still records the node, ``remove_node`` allows the
-removal and the original I6 corruption returns verbatim (probed: ``remove_node +
-commit: SUCCEEDED``, then ``I6: residue neg holds a dead node id 8``). The boundary
-holds for two reasons. First, ``DeltaProcessor._keys_referencing`` -- THE node-release
-guard, the one whose elision caused ZT-P0-1 -- reads the same index under the same
-liveness rule, so a guard that read the JSON instead would answer differently from the
-processor, breaking the agreement this module pins and making the facade's rule a
-second, divergent definition of "referenced". Second, a ``ResidueRef`` row out of
-sync with its ``Residue`` JSON is ALREADY an invariant violation that an existing
-check owns, in both directions, and that check does not read ``processor.py`` at all:
-``src/zanzibar/graphindex/invariants.py::_check_residue_rows`` (fed by ``::_load_residue_refs`` from
-BOTH ``::check_invariants`` and ``::check_residue_hygiene``) decodes ``neg``/``upos``
-straight from the JSON and fails on any disagreement. Verified first-hand on exactly
-the stale-index state above, BEFORE any removal:
-
-    residue tier: InvariantViolation: I6: residue_ref index disagrees with neg|upos on
-        node id=3 doc:x#viewer implicit=False: indexed=[6, 7] recorded=[6, 7, 8]
-    full tier:    InvariantViolation: I6: residue_ref index disagrees with neg|upos on
-        type='doc' id=3 ... predicate='viewer' name='x' ...
-
-So the premise of the residual risk is a state the `residue` tier refuses inside every
-commit it runs in; making the admission guard decode the JSON would buy nothing the
-checker does not already own, at the cost of the processor agreement. Recorded rather
-than fixed.
+SCOPE (TK80, adjudicated 2026-09-20): the guard reads the DERIVED reverse index
+(``residuesets.py``), not the ``Residue.neg``/``upos`` JSON that is the source of truth, so a
+missing entry would let ``remove_node`` leave a dangling recording. That is a boundary, not a
+gap: ``DeltaProcessor._keys_referencing``, the node-release guard, reads the same index under
+the same liveness rule, and an index out of step with the JSON is an invariant violation that
+the residue checks refuse in the commit that would make it
+(``tests/test_tk382_ref_sets.py::test_the_checks_refuse_a_planted_fault``).
 """
 
 import json
@@ -157,8 +137,7 @@ from sqlmodel import Session, select
 
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.graphindex.invariants import check_invariants, check_residue_hygiene
-from zanzibar.graphindex.models import Node, ResidueBySubject, ResidueRef, Residue
-from zanzibar.graphindex.pairform import SETS_FORM, start_in_rows_form
+from zanzibar.graphindex.models import Node, ResidueBySubject, Residue
 from zanzibar.graphindex.pairsets import LAYOUT, bits_of, decode_bits
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -242,23 +221,6 @@ BRIDGED_STORE = 'tk80_bridged'
 XSTORE = 'tk80_xstore'
 
 
-#: The form of the pairs of the stores this test makes. Sets are what a new store gets; the
-#: reverse index over residues is one table on rows and another on sets, and the guard reads it.
-_FORM = ['sets']
-
-
-@pytest.fixture(autouse=True, params=['sets', 'rows'])
-def form(request):
-    _FORM[0] = request.param
-    return request.param
-
-
-def _empty(widx, session, store_id):
-    if _FORM[0] == 'rows':
-        start_in_rows_form(session, store_id)
-        session.commit()
-
-
 class _Harness:
     """Synchronous-v1 graph backend: route the raw tuple, run the cascade, commit --
     one transaction (the ``GraphBackend.apply`` discipline, I5). Mirrors
@@ -278,7 +240,6 @@ class _Harness:
         if session is None:
             self.session, self.widx = make_wildcard_index(
                 self.rs.schema_info, store_id=store_id, paranoia=paranoia)
-            _empty(self.widx, self.session, store_id)
         else:
             # CO-TENANT mode: a second store on an EXISTING session, i.e. the same
             # engine and the same `Node` table, drawing ids from one sequence.
@@ -290,7 +251,6 @@ class _Harness:
             self.session = session
             session.add(IndexStore(id=store_id))
             session.flush()
-            _empty(None, session, store_id)
             self.widx = WildcardIndex(
                 ReachabilityIndex(session, store_id=store_id), self.rs.schema_info)
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
@@ -323,9 +283,6 @@ class _Harness:
         for raw in self.setup:
             self.apply(raw, 'add')
         self.assert_paranoia_is_off()
-        mark = self.session.exec(select(IndexStore.description)
-                                 .where(IndexStore.id == self.store_id)).one()
-        assert (mark == SETS_FORM) == (_FORM[0] == 'sets'), 'the store is not of the form tested'
         return self
 
     # -- instrument control -------------------------------------------------- #
@@ -359,9 +316,6 @@ class _Harness:
 
     def ref_index(self, session=None):
         s = self.session if session is None else session
-        if _FORM[0] == 'rows':
-            return sorted((r.object_node_id, r.subject_node_id) for r in s.exec(
-                select(ResidueRef).where(ResidueRef.store_id == self.store_id)).all())
         mine = select(Node.id).where(Node.store_id == self.store_id)
         rows = s.exec(select(ResidueBySubject)
                       .where(ResidueBySubject.subject_id.in_(mine))).all()
@@ -371,10 +325,6 @@ class _Harness:
     def recording(self, subject_id):
         """The ids of the objects the reverse index says record ``subject_id``. Read by
         statement, so that a dangling entry is seen."""
-        if _FORM[0] == 'rows':
-            return [r.object_node_id for r in self.session.exec(
-                select(ResidueRef).where(ResidueRef.store_id == self.store_id)
-                .where(ResidueRef.subject_node_id == subject_id)).all()]
         rows = self.session.exec(select(ResidueBySubject)
                                  .where(ResidueBySubject.subject_id == subject_id)).all()
         return sorted({(r.chunk << LAYOUT.out_bits) + x
@@ -458,7 +408,7 @@ def test_a_upos_recorded_node_cannot_be_removed():
     """The second witness: a ``upos`` subject that is EXPLICIT with a non-zero
     reference count (``implicit=False``, ``reference_count=3`` when observed), so
     neither an implicit-only nor a refcount-based guard would have caught it. The
-    guard keys on the residue REFERENCE, which is what ``ResidueRef`` indexes."""
+    guard keys on the residue REFERENCE, which is what the reverse index holds."""
     g = _Harness().seed()
     try:
         victim = g.node(*UPOS_VICTIM)
@@ -695,7 +645,7 @@ def test_the_guard_agrees_with_the_processor_on_every_node():
 
 def test_a_dangling_residue_ref_does_not_count_as_a_recording():
     """⚠ THE LIVENESS FILTER (sweep M2). ``_residue_records_node``'s second clause
-    keeps a ``ResidueRef`` row only if the RECORDING OBJECT node still exists, and
+    keeps a reverse-index entry only if the RECORDING OBJECT node still exists, and
     deleting that filter -- ``if s.get(Node, r.object_node_id) is not None`` ->
     an unconditional ``return True`` -- left this module GREEN at ``9 passed``.
 
@@ -808,7 +758,7 @@ def test_the_guard_is_scoped_to_its_own_store():
 
         # THE PINS -- both clauses, both directions.
         assert b.widx._residue_records_node(a_victim.id) is False, \
-            ("store %s's guard sees store %s's reverse-index rows -- the ResidueRef "
+            ("store %s's guard sees store %s's reverse-index rows -- the reverse-index "
              'query lost its store_id filter' % (b.store_id, a.store_id))
         assert a.widx._residue_records_node(b_victim.id) is False, \
             'the reverse-index query is unscoped in the other direction too'

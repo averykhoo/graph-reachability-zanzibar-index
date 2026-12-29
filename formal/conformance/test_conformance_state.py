@@ -284,69 +284,18 @@ _MIN_LEAF_ROWS = 78
 
 
 def test_leaf_rows_are_structurally_untainted():
-    """Leaf-family edge rows are `derived=False` AND schema-untainted — for a
-    STRUCTURAL reason, not because a projection hides them (P6 did, until it
-    retired 2026-09-05).
+    """Leaf-family pairs are schema-untainted and their family is no derived family of the
+    index, for a STRUCTURAL reason: `.` is reserved in declared relation names.
 
-    This pins the claim that `extractor._classify_edges` actually depends on: that
-    schema taint and `Edge.derived` cannot disagree on a `<rel>.<n>` leaf row.
-    Until 2026-08-08 that function justified the agreement with "leaf families
-    which P6 already dropped" — an explanation that is false as reasoning (the
-    agreement holds for reasons unrelated to P6) and that would have SILENTLY
-    become wrong when P6 retired, which it did on 2026-09-05. This test is that
-    paragraph converted into a refusal, because the next person will not read
-    the paragraph.
+    `extractor._classify_edges` splits by schema taint, so a leaf pair inside the taint set
+    would drop its multiplicity from the comparison. It runs on the RAW pairs, upstream of
+    `_edge_projection`.
 
-    Note the deliberate scope: it runs against the RAW `Edge` rows, upstream of
-    `_edge_projection`, so it kept testing exactly the same property when P6 was
-    deleted. That was the point — it is the check that made retiring P6 safe
-    (`formal/history/leaf-family-split-scope-2026-08-05.md` §7 step 2), so it must
-    not itself be routed through the projection cascade.
+    SABOTAGE (2026-08-08): `derived_relations` emitting the compiled `leaf_families` too =>
+    `75 leaf pair(s) entered the schema taint set`, `boolean_exclusion doc:d1#viewer.0` first.
 
-    ★ SABOTAGE EVIDENCE (2026-08-08, `docs/sabotage-procedure.md`). Three
-    sabotages were run, and the FIRST one — the obvious one, the one this test was
-    written to catch — turned out to be non-discriminating. Recorded as measured,
-    because a sabotage that passes is exactly the finding the procedure exists to
-    surface, and writing the intended-but-false version here would have made this
-    docstring the defect.
-
-      1. **Registry merge — NON-DISCRIMINATING (dead).** Making
-         `WildcardIndex._derived_write_ctx` consult `leaf_families` in addition to
-         `derived_families` leaves this test GREEN. Measured cause: the
-         `processor_writes and ...` conjunct short-circuits first, and leaf rows
-         are written by USER-routed raw writes (`RuleSet.apply` fan-in), which run
-         with `processor_writes == False`. Inspected directly under the edit —
-         `boolean_exclusion` still reports `('doc','d1','viewer.0') derived=False`
-         on all three leaf rows. So the `derived=False` half is guarded by the
-         processor-writes gate, NOT by the family registry.
-      2. **Taint side — RED, and this is what assertion 2 actually pins.** Making
-         `derived_relations` emit the compiled `leaf_families` alongside the
-         derived ones (the plausible "extend taint to cover leaf predicates" edit)
-         fails with `75 leaf pair(s) entered the schema taint set`, naming
-         `boolean_exclusion doc:d1#viewer.0` first.
-      3. **Forcing the derived stamp on leaf writes — RED, but NOT HERE.**
-         Returning `True` from `_derived_write_ctx` for any dotted relation never
-         reaches an assertion in this file: the drive itself dies in paranoia mode
-         with `[pre-commit] I5: derived flag on a non-derived-direct edge row`.
-         So assertion 1 is defended in DEPTH by I5's runtime checker, which
-         refuses to even construct the state. It is a second line, not the only
-         line — stated plainly so nobody credits this test with I5's work.
-
-    Net: assertion 2 is load-bearing here; assertion 1 is corroborating. The
-    property as a whole was worth pinning upstream of the filter, because since
-    P6 retired (2026-09-05) a disagreement IS a raise in the middle of the state
-    gate. While P6 was live `test_state_leangraph_vs_pythongraph` could not see
-    it — P6 dropped these rows before `_classify_edges` was ever called.
-
-    ★ AND THE INSTRUMENT IS CONTROLLED. `_MIN_LEAF_ROWS` is not decoration: with
-    the leaf-row selector inverted to a predicate matching nothing, both property
-    assertions pass VACUOUSLY (0 violations of 0 rows) and only the floor goes red
-    — observed literally 2026-08-08 (floor then 75, 23-corpus fragment):
-    `inspected 0 leaf rows, floor 75 — the selector stopped finding its subject`.
-    Re-run 2026-08-09 at floor 78 on the 25-corpus fragment with a NARROWER
-    sabotage (a P1 filter losing just the 2 closure-only rows) — literal output
-    in the floor's own comment above. A pin whose subject can vanish silently
-    verifies nothing.
+    `_MIN_LEAF_ROWS` controls the instrument: a selector that matches nothing passes both
+    assertions on 0 rows, and only the floor goes red.
     """
     from sqlmodel import select
 
@@ -355,7 +304,7 @@ def test_leaf_rows_are_structurally_untainted():
     from zanzibar.graphindex.pairstore import iter_pairs
 
     inspected = 0
-    flagged_derived: list[str] = []
+    in_index: list[str] = []
     in_taint: list[str] = []
     for name in sorted(GRAPH_FRAGMENT):
         schema_text, tuples, object_wildcards = SCHEMAS[name]
@@ -374,8 +323,8 @@ def test_leaf_rows_are_structurally_untainted():
                     continue                            # not a leaf-family row
                 inspected += 1
                 where = f"{name} {obj[0]}:{obj[1]}#{obj[2]}"
-                if e.derived:
-                    flagged_derived.append(where)
+                if (obj[0], obj[2]) in _widx.schema_info.derived_families:
+                    in_index.append(where)
                 if (obj[0], obj[2]) in tainted:
                     in_taint.append(where)
         finally:
@@ -385,12 +334,9 @@ def test_leaf_rows_are_structurally_untainted():
         f"instrument check: inspected {inspected} leaf rows, floor "
         f"{_MIN_LEAF_ROWS} — the selector stopped finding its subject, so the "
         f"two property assertions below would pass vacuously")
-    assert not flagged_derived, (
-        f"{len(flagged_derived)} leaf row(s) carry derived=True: "
-        f"{sorted(flagged_derived)[:5]}. `_classify_edges` classifies by SCHEMA "
-        f"taint, which can never contain a dotted pair, so a derived=True leaf "
-        f"row is a genuine disagreement — and since P6 retired (2026-09-05) it "
-        f"IS a raise in the middle of the state gate.")
+    assert not in_index, (
+        f"{len(in_index)} leaf row(s) are in a derived family of the index: "
+        f"{sorted(in_index)[:5]}")
     assert not in_taint, (
         f"{len(in_taint)} leaf pair(s) entered the schema taint set: "
         f"{sorted(in_taint)[:5]}. `.` is reserved in declared relation names, so "
@@ -447,9 +393,6 @@ def test_state_leangraph_vs_pythongraph(name):
          ('doc','d1','any_of',''): lean=3 python=1`, `1 failed, 47 passed`
       * `Cli.lean::edgeCountsJson` emits a constant 1 => the same line with
         `lean=1 python=3`
-      * `derived_relations` returns `frozenset()` (exemption boundary lost) =>
-        `AssertionError: P3 edge classification disagreement (schema taint vs
-         Edge.derived)`
     """
     schema_text, tuples, obj_wild = SCHEMAS[name]
     try:

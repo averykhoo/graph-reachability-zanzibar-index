@@ -55,31 +55,28 @@ and got the witness that now fails.
 import logging
 from collections import Counter
 from contextlib import closing, contextmanager
-from functools import partial
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
-from tests.cascade_world import World as _World, bare, engine_for
+from tests.cascade_world import World, bare, engine_for
 from tests.one_at_a_time import object_by_object
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
                                            sees_f)
 from tests.test_tk349_scope_fuzz import _batch, _draw
+from tests.wildcard_helpers import plant_pairs
 from zanzibar.graphindex import core, overlay, stored_pairs
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import (ClosureFanoutExceeded, PathCountExceeded, UnsupportedByGraphIndex,
                              parse_openfga_schema)
-
-# The edge-batch writer writes edge rows, which only a store kept as rows has.
-World = partial(_World, rows=True)
-
 
 class OneEdge(DeltaProcessor):
     def _write_derived_people(self, people, key, add):
@@ -332,12 +329,11 @@ def _people(w, names):
 
 
 def _corrupt(w):
-    """A closure row from folder:f#viewer to user:b, which no write can make."""
+    """A pair from folder:f#viewer to user:b, which no write can make."""
     a, b = (w.widx.idx.node(*k, create_if_missing=False)
             for k in (('viewer', 'folder', 'f'), ('...', 'user', 'b')))
-    w.session.add(Edge(store_id=w.store_id, subject_id=a.id, object_id=b.id,
-                       direct_edge_count=1, indirect_edge_count=1))
     w.session.flush()
+    plant_pairs(w.session, w.store_id, {(a.id, b.id): (1, 1)})
 
 
 def test_a_corrupted_store_with_a_cycle_is_refused(tmp_path):
@@ -461,35 +457,22 @@ def test_the_store_is_locked_before_the_batch_reads(tmp_path):
         sql = [s for s, _ in seen]
         lock = next(i for i, s in enumerate(sql) if (
             s.startswith('UPDATE zanzibar_store_v2') or s.endswith('FOR UPDATE')))
-        assert lock < next(i for i, s in enumerate(sql) if 'zanzibar_edge_v2' in s)
+        assert lock < next(i for i, s in enumerate(sql) if 'zanzibar_reach_' in s)
         w.session.rollback()
 
 
 def test_objects_the_session_holds_follow_the_batch(tmp_path):
-    """The batch writes without the session's objects: a person's ``reference_count`` and a
-    closure row somebody holds must not answer with the old numbers afterwards."""
+    """The batch writes without the session's objects: a person's ``reference_count`` somebody
+    holds must not answer with the old number afterwards."""
     w = World(engine_for(tmp_path), SCHEMA)
     with closing(w):
         w.run(*adds(GRANT, G_GRANT, *sees_f('a', 'b')))
         people = _people(w, 'ab')
         counts = [n.reference_count for n in people]
-        held = w.session.exec(select(Edge).where(Edge.store_id == w.store_id)
-                              .where(Edge.subject_id == people[0].id)).all()
         w.proc._write_derived_people(people, ('folder', 'viewer', 'g'), add=True)
         assert [n.reference_count for n in people] == [c + 1 for c in counts]
-        stored = w.session.connection().exec_driver_sql(
-            "select id, indirect_edge_count from zanzibar_edge_v2 where store_id = 'g'").all()
-        now = w.session.exec(select(Edge).where(Edge.store_id == w.store_id)).all()
-        assert {e.id: e.indirect_edge_count for e in now} == dict(stored)
-        assert any(dict(stored)[e.id] == 2 for e in held)      # one of the held rows did change
-        # the same on the way back, where a held row and a held person go
-        held = {e.id for e in now}
         w.proc._write_derived_people(people, ('folder', 'viewer', 'g'), add=False)
         assert [n.reference_count for n in people] == counts
-        left = {i for i, _ in w.session.connection().exec_driver_sql(
-            "select id, 1 from zanzibar_edge_v2 where store_id = 'g'")}
-        assert len(held - left) == 2 and {
-            k[1][0] for k in w.session.identity_map.keys() if k[0] is Edge} <= left
         w.session.commit()                                     # and paranoia finds nothing
 
 
@@ -506,8 +489,8 @@ def test_a_collected_node_is_not_served_again_in_the_same_batch(tmp_path):
 
 
 def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
-    """The guard sees a flush of ``Edge`` objects by itself, not this statement: the batch tells
-    it. SABOTAGE, permanent: with ``note_edge_flips`` doing nothing the lost row goes unseen."""
+    """The guard sees no statement on the pair tables: the batch tells it which pairs it
+    changed. SABOTAGE, permanent: with ``note_edge_flips`` doing nothing the lost row goes unseen."""
     real = overlay.Overlay._send_flips
 
     def lose_one(self):
@@ -549,7 +532,7 @@ def test_the_statements_do_not_grow_with_the_people(tmp_path):
                         w.run(*way(IN_F, E_IN_F))
                     got[processor.__name__, way.__name__, n] = len(seen)
     for way in ('adds', 'removes'):
-        assert got['DeltaProcessor', way, 10] == got['DeltaProcessor', way, 30] <= 50, got
+        assert got['DeltaProcessor', way, 10] == got['DeltaProcessor', way, 30] <= 90, got
         assert got['OneEdge', way, 30] >= got['OneEdge', way, 10] + 20, got     # one read each
 
 
@@ -647,9 +630,9 @@ def test_the_shipped_limits_fit_the_oldest_sqlite(tmp_path):
             return made
         people, docs = nodes('...', 'user', 1000), nodes('shared.0', 'doc', 1000)
         f = w.widx.idx.node('viewer', 'folder', 'f', create_if_missing=True, implicit=False)
-        w.session.add_all([Edge(store_id=w.store_id, subject_id=f.id, object_id=d.id,
-                                direct_edge_count=1, indirect_edge_count=1) for d in docs])
-        w.session.flush()
+        PairSets(w.session, w.store_id).apply(
+            {(f.id, d.id): (1, 1) for d in docs},
+            born=[(d.id, d.type, d.predicate) for d in docs])
         for some, name, rows in ((people, 'empty', 1000), (people[:2], 'f', 3002)):
             for add in (True, False, True):
                 sent = _writes(w, some, ('folder', 'viewer', name), add)

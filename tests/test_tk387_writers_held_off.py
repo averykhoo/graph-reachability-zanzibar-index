@@ -259,7 +259,7 @@ def test_server_the_same_refused_by_a_lock_timeout(tmp_path, monkeypatch):
 @pytest.mark.parametrize('journal', ['delete', 'wal'])
 def test_sqlite_holds_one_state(tmp_path, journal, listener):
     """A commit between two reads inside the block is not seen (WAL) or cannot be made
-    (rollback journal). The commit empties the pair tables of both forms, and must empty
+    (rollback journal). The commit empties the pair tables, and must empty
     something.
 
     SABOTAGE, 2026-12-29, ``core.one_state`` yields without its ``SAVEPOINT`` on SQLite, run of
@@ -285,7 +285,7 @@ def test_sqlite_holds_one_state(tmp_path, journal, listener):
             try:
                 with other:
                     removed = sum(other.execute(f'delete from zanzibar_{table}_v2').rowcount
-                                  for table in ('edge', 'reach_out', 'reach_in', 'reach_where'))
+                                  for table in ('reach_out', 'reach_in', 'reach_where'))
                     assert removed > 0, 'there was nothing to change between the two reads'
             except sqlite3.OperationalError as exc:
                 return str(exc)

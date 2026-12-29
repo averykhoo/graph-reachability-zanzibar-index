@@ -363,11 +363,11 @@ differential comparisons break down as:
   Lean graph model's FINAL MATERIALIZED STATE (zcli mode `"graph-state"` — same
   `graphRun` fold, same admission/drain gates, emitting canonical direct edges + residue
   triples) is diffed against the real Python graph index's final SQL state
-  (`Edge`/`Residue` decoded through `Node`). Compared under **six documented
+  (the stored pairs and `Residue`, decoded through `Node`). Compared under **six documented
   projections since 2026-09-05** — P1–P5 and P7, the numbering left alone where **P6
   retired 2026-09-05** — each justified in `formal/conformance/extractor.py`: P1 closure
   rows (a function of the direct set), P2 wildcard bridges (inert — RE-MEASURED
-  2026-07-29 over the 23 corpora then in the fragment: 477 raw `Edge` rows, **P2
+  2026-07-29 over the 23 corpora then in the fragment: 477 raw pair rows, **P2
   dropped 0 of them**, and `bridged_in_shapes`/`bridged_out_shapes` compiled EMPTY on
   all 23, the only non-empty pairs in the corpus file being shapes excluded from
   `GRAPH_FRAGMENT`; the generated projection ledger keeps the live P2 row, still
@@ -420,7 +420,7 @@ differential comparisons break down as:
   retracts exactly what its add materialized): driven graph `check` == oracle on the
   accepted final store, driven graph SQL state (`snapshot_rows` + id-free symbolic
   residues) == a fresh add-only build's, and a full-churn test asserts the graph drains to
-  a fresh-EMPTY state (no `Node`/`Edge`/`Residue` rows) with I12 non-mutation on a
+  a fresh-EMPTY state (no node, pair or residue) with I12 non-mutation on a
   rejected repeat remove. Scope honesty: BOTH Python remove paths are now pinned to
   oracle/`sem` (the graph transitively, via `graph == oracle` on the corpora the set-engine
   leg pins `sem == oracle`); the Lean-side remove leg is now CLOSED too (2026-07-19f, §6)
@@ -620,7 +620,7 @@ per-field argument or a Lean witness makes it so.
    §8.3 verifier, never against Lean.
 
    **How thin the gate actually is (ZT-P4-5) — the quantification is GENERATED, not
-   restated here.** The projection ledger — of the raw `Edge` rows Python writes,
+   restated here.** The projection ledger — of the raw pairs Python stores,
    how many each projection drops and how many survive to be compared against Lean,
    plus the `Node` rows P5 drops wholesale — lives in `FINAL_REVIEW.md`'s generated
    counts block ("State-gate projection ledger", re-checked by `verify.sh` step 4e).
@@ -678,7 +678,7 @@ per-field argument or a Lean witness makes it so.
    ways must produce identical state, plus the I1–I13 checker and an oracle read-parity
    grid) and, since 2026-09-06 (`P17`), the Lean-anchored state differential
    `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph`,
-   which pins the bulk-built DIRECT multigraph + derived flags + residues to the
+   which pins the bulk-built DIRECT multigraph + residues to the
    model-driven state (the materialized closure is outside its projection and stays
    pinned only by those two). The scope statement lives in
    `FINAL_REVIEW.md` §3.1 item 6. Documented in `CORRESPONDENCE.md`

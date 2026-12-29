@@ -71,14 +71,13 @@ from tests.oracle import Oracle, OracleTuple
 from tests.parity import ParityEngine
 from zanzibar import AdmissionRejected, CascadeNotRun, SchemaMismatch
 from zanzibar._autoflush import own_autoflush
-from zanzibar.graphindex import (DeltaProcessor, Edge, IndexStore, Node, outbox_watermark,
+from zanzibar.graphindex import (DeltaProcessor, IndexStore, Node, outbox_watermark,
                                  prune_outbox)
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
                                             check_residue_hygiene, install_paranoia,
                                             snapshot_rows)
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.setengine import SetEngine
-from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.store import (Store, TupleSource, build_index, open_graph_index, open_set_engine,
                             rebuild_index, save_schema)
 from zanzibar.store.apply import advance_index, ensure_cursor
@@ -264,12 +263,10 @@ def test_a_built_index_matches_the_oracle(session, how, bulk, seed):
 class _Graph:
     """``WildcardIndex`` + ``DeltaProcessor`` driven by hand, as a direct user does."""
 
-    def __init__(self, session, schema=MIXED, rows=False):
+    def __init__(self, session, schema=MIXED):
         self.session, self.ruleset = session, parse_openfga_schema(schema)
         save_schema(session, 'x', schema)
         self.widx, _ = open_graph_index(session, 'x', ruleset=self.ruleset)
-        if rows:
-            start_in_rows_form(session, 'x')
         self.proc = DeltaProcessor(self.widx, self.ruleset.compiled)
 
     def apply(self, op, t):
@@ -353,19 +350,13 @@ def test_the_set_engine_and_a_second_one(session):
 
 
 def test_the_checkers_see_a_row_staged_by_hand(session):
-    """A verifier that misses a pending corrupt row would pass it. On rows: a pair staged by
-    hand is an ORM row there, and a node by hand beside sets is already a refusal."""
-    g = _Graph(session, rows=True)
+    """A verifier that misses a pending corrupt row would pass it."""
+    g = _Graph(session)
     g.apply('add', ('...', 'user', 'a', 'v', 'doc', 'd'))
     session.commit()
-    before = snapshot_rows(session, 'x')
-    a, b = (Node(store_id='x', predicate='m', type='group', name=n) for n in 'pq')
-    session.add_all([a, b])
-    assert snapshot_rows(session, 'x') != before
-    check_invariants(session, 'x', g.widx.schema_info)
-    session.add(Edge(store_id='x', subject_id=a.id, object_id=b.id,
-                     direct_edge_count=1, indirect_edge_count=0))
-    with pytest.raises(InvariantViolation, match='I1'):
+    check_invariants(session, 'x', g.widx.schema_info)            # control
+    session.add(Node(store_id='x', predicate='m', type='group', name='p'))
+    with pytest.raises(InvariantViolation, match='is in no reach_family row'):
         check_invariants(session, 'x', g.widx.schema_info)
     session.rollback()
 
@@ -699,22 +690,20 @@ UNDECORATED = {
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear keep_bumps kept_bumps owed_stores'},
-    'graphindex.bulk_build.PairRows': {MEMORY: '__init__ finish', LOAD: 'write'},
     'graphindex.bulk_build.PairSetRows': {MEMORY: '__init__', LOAD: 'write finish'},
-    'graphindex.checkreads': {READS: 'any_pair any_pair_of_sets derived'},
+    'graphindex.checkreads': {READS: 'any_pair derived'},
     'graphindex.core': {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table one_state '
               'hold_one_state',
         LOAD: 'reserve_node_ids load_rows next_id_past',
-        STATEMENT: 'rows_by_id rows_of_block recorders reached_names insert_rows update_rows '
-                   'delete_rows rows_by_key upsert_rows delete_by_key',
+        STATEMENT: 'rows_by_id insert_rows update_rows rows_by_key upsert_rows delete_by_key',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
         'reads, and flushes the node it creates; see its comment': 'node',
         READS: 'resolve_node_ids check_reachable_by_id direct_edge_exists_by_id '
-               'check_reachable lookup_reachable lookup_reverse read_pairs'},
+               'check_reachable lookup_reachable lookup_reverse'},
     'graphindex.id_map': {READS: 'numbers_of'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
@@ -732,12 +721,6 @@ UNDECORATED = {
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
     'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
-    'graphindex.pairform': {
-        STATEMENT: 'set_form forget_old_form form_epoch',
-        'under the store lock of a decorated caller, after its flush: asks for a node':
-            'adopt_sets',
-        'tests and benchmarks: an UPDATE, then asks for a node, which is never pending '
-        'outside a decorated call': 'start_in_set_form start_in_rows_form'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
                'families_of forward reached reached_of reverse is_dense names_of residue_grants'},
@@ -755,9 +738,11 @@ UNDECORATED = {
     'graphindex.pairfacts.SetPairs': {
         MEMORY: '__init__',
         UNWIRED: 'into out_of direct_into block paths_into paths_out_of direct_touching sizes '
-                 'direct_sums_out direct_counts_into largest_paths reached'},
-    'graphindex.pairstore': {READS: 'stored_pairs iter_pairs direct_pairs_between '
-                                    'direct_pairs_of_sets'},
+                 'direct_counts_into largest_paths reached'},
+    'graphindex.pairstore': {
+        READS: 'stored_pairs iter_pairs direct_pairs_between',
+        'the old row tables, which no model maps: nothing of them can be pending':
+            'row_form_tables refuse_row_form delete_row_form'},
     'graphindex.processor.DeltaProcessor': {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '
@@ -908,7 +893,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('any_pair_of_sets', ['zanzibar_node_v2']) in unflushed_reads
+        assert ('any_pair', ['zanzibar_node_v2']) in unflushed_reads
         s.rollback()
 
 

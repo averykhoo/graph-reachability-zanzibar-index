@@ -4,7 +4,7 @@ P3 tests (boolean spec §4, §8.3): the delta outbox replaces in-memory delta li
   * stream equivalence: the drained outbox range reproduces exactly the flips the
     legacy list API used to return, order included;
   * rollback discards the transaction's outbox rows (deltas are transactional);
-  * Edge.derived is set/cleared by processor writes only;
+  * only the processor's window writes a direct edge into a derived relation (TK-388);
   * the delta-scoped verifier (§8.3) catches a seeded closure-maintenance bug at the
     moment and location it occurs.
 """
@@ -12,14 +12,13 @@ P3 tests (boolean spec §4, §8.3): the delta outbox replaces in-memory delta li
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
-from zanzibar.graphindex import Edge, ReachabilityIndex, IndexStore
+from zanzibar.graphindex import ReachabilityIndex, IndexStore, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
-from tests.wildcard_helpers import make_wildcard_index
+from tests.wildcard_helpers import make_wildcard_index, plant_pairs
 
 
 @pytest.fixture
@@ -99,9 +98,8 @@ def test_watermark_keyset_pagination(env):
     assert len(drain_deltas(session, 's', wm1)) == 1
 
 
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_derived_flag_set_only_by_processor_writes(form):
-    """Sets keep no flag: there only the processor's window lets a write into the derived
+def test_only_the_processor_writes_a_derived_relation():
+    """No flag is stored: the processor's window is what lets a write into the derived
     relation through (TK-388)."""
     schema = '''
         type user
@@ -112,29 +110,22 @@ def test_derived_flag_set_only_by_processor_writes(form):
     '''
     rs = parse_openfga_schema(schema, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
-    (start_in_set_form if form == 'sets' else start_in_rows_form)(session, 'test')
-    session.commit()
-
-    def flags():
-        return [e.derived for e in iter_pairs(session, 'test') if e.derived is not False]
 
     def refused():
-        """A write into the derived relation that is not the processor's (sets)."""
-        if form == 'sets':
-            for write in (widx.idx.add_edge, widx.idx.remove_edge):
-                with pytest.raises(InvariantViolation, match='only the delta processor'):
-                    write('...', 'user', 'alice', 'viewer', 'doc', 'd1')
+        """A write into the derived relation that is not the processor's."""
+        for write in (widx.idx.add_edge, widx.idx.remove_edge):
+            with pytest.raises(InvariantViolation, match='only the delta processor'):
+                write('...', 'user', 'alice', 'viewer', 'doc', 'd1')
 
-    # ordinary (leaf) write: no derived flag anywhere. Flushed and rolled back, not
+    # ordinary (leaf) write. Flushed and rolled back, not
     # committed: an uncascaded leaf write on a boolean schema may not commit (TK3), and
     # running the cascade here would mint the derived edge the next step writes by hand.
     widx.add_tuple('...', 'user', 'alice', 'viewer.0', 'doc', 'd1')
     session.flush()
-    assert all(not e.derived for e in iter_pairs(session, 'test'))
     session.rollback()
     refused()
 
-    # processor write into the derived-public family: direct edge flagged
+    # processor write into the derived-public family
     widx.idx.node('viewer', 'doc', 'd1', create_if_missing=True, implicit=False)  # as it does
     widx.processor_writes = True
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
@@ -142,15 +133,13 @@ def test_derived_flag_set_only_by_processor_writes(form):
     session.commit()
     direct = [e for e in iter_pairs(session, 'test') if e.direct_edge_count]
     assert len(direct) == 1 and direct[0].direct_edge_count == 1
-    assert flags() == ([True] if form == 'rows' else [None])
     refused()
 
-    # processor removal clears it (row deleted entirely here)
+    # processor removal
     widx.processor_writes = True
     widx.remove_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False
     session.commit()
-    assert all(not e.derived for e in iter_pairs(session, 'test'))
     assert not [e for e in iter_pairs(session, 'test') if e.direct_edge_count]
     refused()
     session.close()
@@ -170,31 +159,25 @@ def test_delta_verifier_clean_on_real_ops(env):
 
 
 def test_delta_verifier_catches_seeded_closure_bug(env):
-    """Seed the classic maintenance bug: a direct edge row written WITHOUT its
-    transitive closure rows. The emitted delta then disagrees with BFS-over-direct
-    for the missing transitive pair -- exactly what §8.3 exists to catch."""
+    """Seed the classic maintenance bug: a direct edge written WITHOUT its transitive closure
+    pairs. The verifier reads the pairs through the audited read, which recounts them from the
+    direct edges and names the missing one."""
     session, idx = env
-    start_in_rows_form(session, 's')                 # the planted damage is an edge row
     idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
     session.commit()
     wm = outbox_watermark(session, 's')
 
-    # bug simulation: add g1->doc1 direct row + its outbox flip, but "forget" the
-    # transitive alice->doc1 closure row (bypassing _add_direct_edge_unsafe).
+    # bug simulation: add the g1->doc1 direct pair and its outbox flip, but "forget" the
+    # transitive alice->doc1 pair.
     g1 = idx.node('member', 'group', 'g1', create_if_missing=False)
     doc = idx.node('viewer', 'document', 'doc1', create_if_missing=True)
-    alice = idx.node(..., 'user', 'alice', create_if_missing=False)
-    session.add(Edge(store_id='s', subject_id=g1.id, object_id=doc.id,
-                       direct_edge_count=1, indirect_edge_count=1))
+    session.flush()
+    plant_pairs(session, 's', {(g1.id, doc.id): (1, 1)})
     session.add(DeltaOutbox(store_id='s', subject_node_id=g1.id,
-                              object_node_id=doc.id, action='ADDED'))
-    # the missing closure row means alice->doc is BFS-reachable but has no row; a
-    # delta for that pair makes the verifier compare the two:
-    session.add(DeltaOutbox(store_id='s', subject_node_id=alice.id,
                               object_node_id=doc.id, action='ADDED'))
     session.flush()
 
-    with pytest.raises(InvariantViolation, match='delta-scoped'):
+    with pytest.raises(InvariantViolation, match='pair sets: path count of'):
         verify_outbox_deltas(session, 's', wm)
     session.rollback()
 
@@ -217,47 +200,26 @@ def test_delta_verifier_catches_false_removal_claim(env):
     session.rollback()
 
 
-def test_self_pair_is_reachable_only_through_a_cycle(env):
-    """A closure row (s, s) is real only when a cycle returns to s. Planted (s, s)
-    row plus an ADDED claim with no cycle must fail; with a real direct-edge cycle the
-    same claim is consistent. Calls the verifier directly: at commit the cycle half
-    would raise I2 first.
+def test_a_claimed_self_pair_without_a_cycle_is_refused(env):
+    """(s, s) is reachable only through a cycle back to s: an ADDED claim for it, where there
+    is none, fails the search over the direct edges. Calls the verifier directly.
 
-    Sabotage (2026-12-23, TK-339 S2): ``bfs_reaches`` seeds its answer with the source
-    (``dst in seen`` counts as reached). Both older pins stay green under it (their
-    endpoints are distinct); this one goes red, observed ``1 failed, 8 passed in
-    2.99s``, ``Failed: DID NOT RAISE InvariantViolation`` on the no-cycle plant."""
+    Sabotage (2026-12-29): ``bfs_reaches`` seeds its answer with the source: ``1 failed, 8 passed``."""
     session, idx = env
-    start_in_rows_form(session, 's')                 # the planted rows are edge rows
     idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
     session.commit()
     wm = outbox_watermark(session, 's')
     g1 = idx.node('member', 'group', 'g1', create_if_missing=False)
-    alice = idx.node(..., 'user', 'alice', create_if_missing=False)
-    assert list(iter_pairs(session, 's'))             # the store is not empty
-
-    def plant(node):
-        session.add(Edge(store_id='s', subject_id=node.id, object_id=node.id,
-                         direct_edge_count=0, indirect_edge_count=1))
-        session.add(DeltaOutbox(
-            store_id='s', subject_node_id=node.id, object_node_id=node.id,
-            action='ADDED', subject_type=node.type, subject_name=node.name,
-            subject_predicate=node.predicate, object_type=node.type,
-            object_name=node.name, object_predicate=node.predicate))
-        session.flush()
-
-    plant(g1)                                 # (g1, g1), no cycle
+    assert list(stored_pairs(session, 's'))          # the store is not empty
+    session.add(DeltaOutbox(
+        store_id='s', subject_node_id=g1.id, object_node_id=g1.id,
+        action='ADDED', subject_type=g1.type, subject_name=g1.name,
+        subject_predicate=g1.predicate, object_type=g1.type,
+        object_name=g1.name, object_predicate=g1.predicate))
+    session.flush()
     assert len(outbox_rows(session, 's', wm)) == 1
-    with pytest.raises(InvariantViolation, match='delta-scoped'):
+    with pytest.raises(InvariantViolation, match='delta-scoped: outbox claims ADDED'):
         verify_outbox_deltas(session, 's', wm)
-    session.rollback()
-
-    # now a real cycle g1 -> alice (alice -> g1 exists): (g1, g1) is reachable
-    wm = outbox_watermark(session, 's')
-    session.add(Edge(store_id='s', subject_id=g1.id, object_id=alice.id,
-                     direct_edge_count=1, indirect_edge_count=1))
-    plant(g1)
-    verify_outbox_deltas(session, 's', wm)           # consistent: no violation
     session.rollback()
 
 

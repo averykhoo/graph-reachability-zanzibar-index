@@ -82,7 +82,7 @@ src/zanzibar/graphindex/
   cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it
   outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
   invariants.py          I1-I13 checker, paranoia mode, delta-scoped verifier
-  models.py              Store / Node / Edge(.derived) / Residue / DeltaOutbox
+  models.py              Store / Node / Residue / DeltaOutbox; the pair sets
   closure_stream.py      ClosureBuilder: the whole closure from the tuples, object by
                          object, with set operations (no SQL)
   bulk_build.py          build_index's bulk path: feeds ClosureBuilder and writes the rows

@@ -3,7 +3,7 @@
 
 ``build_index(..., bulk=False)`` is the referee: it shares no code with the builder except the
 compiled schema. Compared are all rows: nodes with the implicit flag and the reference count,
-pairs with direct count, path count and ``derived`` flag, residues with their version, and the
+pairs with direct count and path count, residues with their version, and the
 reverse index of the residues. ``tests/test_bulk_build.py`` has the hand-written worlds and
 ``tests/test_hypothesis.py`` the generators used here.
 
@@ -28,7 +28,7 @@ from collections import Counter
 import pytest
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, col, create_engine, select
 
 import tests.test_hypothesis as gen
 from tests.dbengine import another_engine, rdbms_dsn, shared_engine
@@ -36,11 +36,10 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_bulk_build import _edges_proj, _nodes_proj, _residues_proj, _seed_source
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import closure_stream, core
-from zanzibar.graphindex import pairaudit, stored_pairs
+from zanzibar.graphindex import pairaudit, pairsets, residuesets, stored_pairs
 from zanzibar.graphindex.closure_stream import ClosureBuilder, add_planes, largest_count, times
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
-from zanzibar.graphindex.models import IndexStore, Node, ResidueRef
-from zanzibar.graphindex.pairform import SETS_FORM, start_in_rows_form, start_in_set_form
+from zanzibar.graphindex.models import Node, ResidueBySubject
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema, unparse_schema_ast
 from zanzibar.schema.errors import InterruptedWrite
@@ -269,16 +268,17 @@ def engine(tmp_path):
 def refs_proj(s: Session, store_id: str) -> Counter:
     name = {n.id: (n.predicate, n.type, n.name, n.wildcard)
             for n in s.exec(select(Node).where(Node.store_id == store_id))}
-    return Counter((name[r.subject_node_id], name[r.object_node_id])
-                   for r in s.exec(select(ResidueRef).where(ResidueRef.store_id == store_id)))
+    out: Counter = Counter()
+    for r in s.exec(select(ResidueBySubject).where(col(ResidueBySubject.subject_id).in_(name))):
+        mask = pairsets.decode_bits(r.neg) | pairsets.decode_bits(r.upos)
+        out.update((name[r.subject_id], name[o]) for o in residuesets.ids_of(r.chunk, mask))
+    return out
 
 
 def rows_of(s: Session, store_id: str) -> dict:
     """What the index ``store_id`` holds, by name. SABOTAGE, 2026-12-29, the build writing no
     ``residue_by_subject`` row: ``1 failed`` with ``-x``, ``test_random_worlds``."""
-    if s.execute(select(IndexStore.description).where(IndexStore.id == store_id)).scalar() \
-            == SETS_FORM:             # the reverse index of a set store is not in ``refs``
-        pairaudit.check_residue_sets(s, store_id)
+    pairaudit.check_residue_sets(s, store_id)
     return dict(nodes=_nodes_proj(s, store_id), pairs=_edges_proj(s, store_id),
                 residues=_residues_proj(s, store_id), refs=dict(refs_proj(s, store_id)))
 
@@ -822,25 +822,13 @@ SABOTAGES = {
         closure_stream, '>= _SHARED_SETS:\n                self._count_references()',
         '>= _SHARED_SETS:\n                self.counted.clear()'),
     'the reverse index is not written': (
-        bulk_module, 'refs.extend((store_id, s, object_id) for s in sorted({*blocked, *listed}))', 'pass'),
-    'a boolean pair is not marked derived': (
-        bulk_module, 'yield store_id, ids[s], object_id, 1, 1, True',
-        'yield store_id, ids[s], object_id, 1, 1, False'),
+        bulk_module, 'sets.add(object_id, type_, relation, (stars, blocked, listed))', 'pass'),
 }
 
 
-#: Sabotages of the rows writer: only an index of rows shows them.
-ROWS_WRITER = ('the reverse index is not written', 'a boolean pair is not marked derived')
-
-
-def _empty_rows_index(s, index):
-    s.add(core.IndexStore(id=index))
-    s.commit()
-    start_in_rows_form(s, index)
-    s.commit()
-
-
-def _referee(form):
+@pytest.fixture(scope='module')
+def referee():
+    """The worlds above with what the tuple-by-tuple load stores, in one database."""
     engine = create_engine('sqlite://')
     SQLModel.metadata.create_all(engine)
     drawn = {('pages', seed): page_graph(seed) for seed in DEEP}
@@ -852,23 +840,10 @@ def _referee(form):
             if facts is not None:
                 name = f'{key[0]} {key[1]}'
                 _seed_source(s, name, *facts)
-                if form == 'rows':
-                    _empty_rows_index(s, f'{name} want')
                 build_index(s, name, index_store_id=f'{name} want', bulk=False)
                 want[name] = rows_of(s, f'{name} want')
         s.commit()
-        yield s, want, form
-
-
-@pytest.fixture(scope='module')
-def referee():
-    """The worlds above with what the tuple-by-tuple load stores, in one database."""
-    yield from _referee('sets')
-
-
-@pytest.fixture(scope='module')
-def rows_referee():
-    yield from _referee('rows')
+        yield s, want
 
 
 _FRESH = itertools.count()
@@ -898,20 +873,15 @@ def _small(module, old=None, new=None):
 
 def _first_difference(referee, build):
     """The first world where ``build`` writes other rows, or fails; None when it never does."""
-    s, want, form = referee
+    s, want = referee
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
         warnings.simplefilter('ignore')
         patch.setattr(store_build, 'bulk_build', build)
         for name, rows in want.items():
             index = f'got {next(_FRESH)}'                # ``build_index`` commits, and builds only new ones
-            if form == 'rows':
-                _empty_rows_index(s, index)
             try:
                 build_index(s, name, index_store_id=index)
                 found = differences(rows, rows_of(s, index))
-                # Both sides are of the form the referee says.
-                for one in (index, f'{name} want'):
-                    assert (s.get(core.IndexStore, one).description == SETS_FORM) == (form == 'sets')
             except Exception as exc:                    # noqa: BLE001 - it noticed by itself
                 found = [(type(exc).__name__, str(exc)[:80])]
             finally:
@@ -929,18 +899,9 @@ def test_the_unbroken_builder_differs_nowhere(referee):
     assert _first_difference(referee, same.bulk_build) is None
 
 
-def test_the_unbroken_builder_of_rows_differs_nowhere(rows_referee):
-    assert _first_difference(rows_referee, bulk_module.bulk_build) is None
-
-
-@pytest.mark.parametrize('what', [w for w in SABOTAGES if w not in ROWS_WRITER])
+@pytest.mark.parametrize('what', SABOTAGES)
 def test_sabotage(referee, what):
     _sabotaged(referee, what)
-
-
-@pytest.mark.parametrize('what', ROWS_WRITER)
-def test_sabotage_of_the_rows_writer(rows_referee, what):
-    _sabotaged(rows_referee, what)
 
 
 def _sabotaged(referee, what):
@@ -956,10 +917,10 @@ def _sabotaged(referee, what):
 
 
 @pytest.mark.parametrize('broken', [False, True], ids=['as it is', 'the node left implicit'])
-def test_a_set_build_has_no_derived_mark_but_a_pinned_node(broken):
-    """The set form of 'a boolean pair is not marked derived' above: sets keep no flag. What says
-    the pair is the processor's is its derived node, explicit; a build that leaves it implicit is
-    refused by the audit, and the built store refuses any other writer (TK-388)."""
+def test_a_build_pins_the_derived_node(broken):
+    """No flag marks a processor's pair. What says it is the processor's is its derived node,
+    explicit; a build that leaves it implicit is refused by the audit, and the built store
+    refuses any other writer (TK-388)."""
     module = _small(closure_stream, *(('self.explicit.add(node)', 'pass') if broken else ()))
     builder = _small(bulk_module)
     builder.ClosureBuilder = module.ClosureBuilder
@@ -970,14 +931,10 @@ def test_a_set_build_has_no_derived_mark_but_a_pinned_node(broken):
     with Session(engine) as s, pytest.MonkeyPatch.context() as patch:
         patch.setattr(store_build, 'bulk_build', builder.bulk_build)
         _seed_source(s, 'src', text, frozenset(), [U('ann', 'viewer', 'doc', 'd')])
-        s.add(core.IndexStore(id='idx'))
-        s.commit()
-        start_in_set_form(s, 'idx')
-        s.commit()
         build_index(s, 'src', index_store_id='idx')
         s.commit()
         widx = open_graph_index(s, 'idx')[0]
-        assert [e.derived for e in iter_pairs(s, 'idx')]
+        assert list(iter_pairs(s, 'idx'))
         if broken:
             with pytest.raises(InvariantViolation, match='I5: a direct edge into a derived'):
                 check_invariants(s, 'idx', widx.schema_info)

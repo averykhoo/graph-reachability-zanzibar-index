@@ -645,39 +645,18 @@ _MIN_BULK_STATE_ROWS = 12
 _MIN_BULK_DERIVED_STATE = 1
 
 
-def _derived_edge_flags(session, store_id):
-    """Per-pair ``derived`` stamp (I5), keyed id-free like ``snapshot_rows``. The stores here
-    keep their pairs as sets, which hold no stamp, so every third member is ``None``."""
-    from zanzibar.graphindex.models import Node
-    from zanzibar.graphindex.pairstore import iter_pairs
-    nodes = session.exec(select(Node).where(Node.store_id == store_id)).all()
-    by_id = {n.id: (n.predicate, n.type, n.name, n.wildcard) for n in nodes}
-    return Counter((by_id[e.subject_id], by_id[e.object_id], e.derived)
-                   for e in iter_pairs(session, store_id))
-
-
 def _derived_arm_edges(session, store_id, derived_families):
     """How many direct edges end on a node of a derived relation: only the delta processor
     writes one (``core.py`` refuses any other writer).
 
-    SABOTAGE, 2026-12-29, edges counted by ``e.derived is True`` (sets have no flag), which the
-    anti-vacuity floor below must notice: ``11 failed, 19 passed``. SABOTAGE, the same day, the
-    stamp of ``_derived_edge_flags`` read as ``False`` where a store has none: ``30 failed``."""
+    SABOTAGE: 2026-12-29, no family counted as derived: ``11 failed, 19 passed``, the
+    anti-vacuity floor."""
     from zanzibar.graphindex.models import Node
     from zanzibar.graphindex.pairstore import iter_pairs
     theirs = {n.id for n in session.exec(select(Node).where(Node.store_id == store_id)).all()
               if (n.type, n.predicate) in derived_families}
     return sum(e.object_id in theirs and e.direct_edge_count > 0
                for e in iter_pairs(session, store_id))
-
-
-def _flag_diff(driven: Counter, bulk: Counter) -> str:
-    lines = []
-    for k in sorted(set(driven) | set(bulk), key=repr):
-        if driven[k] != bulk[k]:
-            lines.append(f'  {k[0]} -> {k[1]} derived={k[2]}: '
-                         f'driven={driven[k]} bulk={bulk[k]}')
-    return '\n'.join(lines)
 
 
 def _incremental_constructor_label(schema_text, tuples, object_wildcards):
@@ -729,8 +708,7 @@ def test_graph_remove_bulk_build_survivors(name):
           a defect both constructors shared would still fail here);
       (b) driven state == bulk state, id-free, via `_graph_state`
           (`snapshot_rows` node/edge multisets + symbolic residues);
-      (c) the per-pair `derived` stamp is absent on both (`_derived_edge_flags`; sets keep none) —
-          the I5 stamp `snapshot_rows` does not carry;
+      (c) (retired: no `derived` stamp is stored; the writer rule is refused at the write);
       (d) driven grid `check` == bulk grid `check` over the full universe;
       (e) the BULK constructor is the one that actually RAN. `bulk_build_drive`
           refuses unless `build_index` reports `constructor == 'bulk'`
@@ -966,7 +944,6 @@ def test_graph_remove_bulk_build_survivors(name):
         assert len(final) < len(universe), 'sequence must net-remove something'
         _assert_poisoned('graph (bulk arm)', name, seed, poisoned)
         driven_state = _graph_state(session, widx)
-        driven_flags = _derived_edge_flags(session, store_id)
         derived_families = ruleset.schema_info.derived_families if boolean else frozenset()
         n_derived_state += _derived_arm_edges(session, store_id, derived_families)
         driven = [bool(widx.check(*q)) for q in queries]
@@ -983,7 +960,6 @@ def test_graph_remove_bulk_build_survivors(name):
             DeltaProcessor(bwidx, ruleset.compiled).audit_fixpoint()   # I9
 
         bulk_state = _graph_state(bsession, bwidx)
-        bulk_flags = _derived_edge_flags(bsession, bstore)
         bulk = [bool(bwidx.check(*q)) for q in queries]
 
         (d_nodes, d_edges), d_res = driven_state
@@ -998,15 +974,6 @@ def test_graph_remove_bulk_build_survivors(name):
             f'  driven nodes={driven_state[0][0]}\n  bulk   nodes={bulk_state[0][0]}\n'
             f'  driven edges={driven_state[0][1]}\n  bulk   edges={bulk_state[0][1]}\n'
             f'  driven residues={driven_state[1]}\n  bulk   residues={bulk_state[1]}')
-
-        # (c) the I5 `derived` stamp, which `snapshot_rows` does not carry. Sets have none;
-        # both sides are asserted to be sets, and what only the processor may write is
-        # refused at the write.
-        assert {k[2] for k in (*driven_flags, *bulk_flags)} <= {None}
-        assert driven_flags == bulk_flags, (
-            f'[{name} seed={seed}] driven/BULK-BUILT per-edge `derived` flag '
-            f'divergence (I5 provenance stamp):\n'
-            f'{_flag_diff(driven_flags, bulk_flags)}')
 
         # (d) pointwise over the grid.
         mism = [(queries[i], driven[i], bulk[i]) for i in range(len(queries))

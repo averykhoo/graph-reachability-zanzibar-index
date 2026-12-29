@@ -1,9 +1,9 @@
-"""The in-memory referee (``count_referee.py``) against both forms of the graph index's pairs,
-on random histories of one index's own writes: the same edges, node removals and repeats go to
-a store on edge rows, to a store on compressed sets and to the referee, which takes nothing from
-either. After every write each store's pairs, counts, nodes and reference counts must be the
-referee's, and every read by id of ``RowPairs`` and of ``SetPairs`` the referee's answer. A
-write that the referee says would close a cycle, or remove what is not there, must be refused.
+"""The in-memory referee (``count_referee.py``) against the graph index's pair sets, on random
+histories of one index's own writes: the same edges, node removals and repeats go to a store and
+to the referee, which takes nothing from it. After every write the store's pairs, counts, nodes
+and reference counts must be the referee's, and every read by id of ``SetPairs`` the referee's
+answer. A write that the referee says would close a cycle, or remove what is not there, must be
+refused.
 
 Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``. ``test_sabotage`` keeps planted
 faults.
@@ -28,40 +28,22 @@ from tests.test_tk370_pair_writes import _small
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.models import IndexStore, Node
 from zanzibar.graphindex.pairfacts import SetPairs
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairsets import InRow, PairSets
-from zanzibar.graphindex.pairstore import RowPairs, iter_pairs
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.pairwrites import SetWrites
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
-FORMS = ('rows', 'sets')
-
-
-class _RowsSorted(RowPairs):
-    """``RowPairs`` with the answers it gives in no promised order in the set form's order."""
-
-    def direct_touching(self, node_id):
-        return sorted(tuple(row) for row in super().direct_touching(node_id))
-
-    def paths_into(self, o):
-        return sorted(super().paths_into(o))
-
-    def reached(self, sources, object_type, predicate):
-        return sorted(tuple(row) for row in super().reached(sources, object_type, predicate))
+STORE = 'sets'
 
 
 @pytest.fixture
 def engine(tmp_path):
     e = shared_engine(tmp_path, 'tk372.db')
     with Session(e) as s:
-        for form in FORMS:
-            s.add(IndexStore(id=form))
-        s.commit()
-        start_in_set_form(s, 'sets')
-        start_in_rows_form(s, 'rows')
+        s.add(IndexStore(id=STORE))
         s.commit()
     yield e
     e.dispose()
@@ -75,56 +57,45 @@ def _nodes(session, store) -> dict[tuple, Node]:
 
 
 def _stored(session, store) -> dict[tuple[int, int], tuple[int, int]]:
-    """What the store holds, by id. The set form is read from ``reach_in`` without the
-    product's audit, so that a wrong count meets the referee and nothing else first."""
-    if store == 'sets':
-        found = PairSets(session, store).iter_pairs()
-    else:
-        found = ((p.subject_id, p.object_id, p.direct_edge_count, p.indirect_edge_count)
-                 for p in iter_pairs(session, store))
-    return {(s, o): (d, n) for s, o, d, n in found}
+    """What the store holds, by id, read from ``reach_in`` without the product's audit, so that
+    a wrong count meets the referee and nothing else first."""
+    return {(s, o): (d, n) for s, o, d, n in PairSets(session, store).iter_pairs()}
 
 
 def agree(session, referee: DirectEdges, seen: Counter, r: random.Random) -> None:
-    """Both stores against the referee: state, then the reads of a few ids."""
+    """The store against the referee: state, then the reads of a few ids."""
     want = referee.pairs()
-    for form, reader in zip(FORMS, (_RowsSorted, SetPairs), strict=True):
-        nodes = _nodes(session, form)
-        assert set(nodes) == referee.nodes(), (form, 'nodes')
-        ids = {key: n.id for key, n in nodes.items()}
-        by_id = {(ids[s], ids[o]): c for (s, o), c in want.items()}
-        stored = _stored(session, form)
-        assert stored == by_id, (form, 'referee: pairs', sorted(
-            (p, stored.get(p), by_id.get(p)) for p in {*stored, *by_id}
-            if stored.get(p) != by_id.get(p))[:5])
-        count_referee.check(stored, {n.id: n.reference_count for n in nodes.values()})
-        computed = RefereePairs(by_id, {i: (k[1], k[0], k[2]) for k, i in ids.items()})
-        some = sorted(ids.values())
-        subjects, objects = (r.sample(some, min(len(some), 6)) for _ in range(2))
-        compare_reads(computed, reader(session, form), subjects, objects, keyed=list)
-        read = {(p.subject_id, p.object_id): (p.direct_edge_count, p.indirect_edge_count)
-                for p in iter_pairs(session, form)}                   # the sets: audited
-        assert read == by_id, (form, 'iter_pairs')
+    nodes = _nodes(session, STORE)
+    assert set(nodes) == referee.nodes(), 'nodes'
+    ids = {key: n.id for key, n in nodes.items()}
+    by_id = {(ids[s], ids[o]): c for (s, o), c in want.items()}
+    stored = _stored(session, STORE)
+    assert stored == by_id, ('referee: pairs', sorted(
+        (p, stored.get(p), by_id.get(p)) for p in {*stored, *by_id}
+        if stored.get(p) != by_id.get(p))[:5])
+    count_referee.check(stored, {n.id: n.reference_count for n in nodes.values()})
+    computed = RefereePairs(by_id, {i: (k[1], k[0], k[2]) for k, i in ids.items()})
+    some = sorted(ids.values())
+    subjects, objects = (r.sample(some, min(len(some), 6)) for _ in range(2))
+    compare_reads(computed, SetPairs(session, STORE), subjects, objects, keyed=list)
+    read = {(p.subject_id, p.object_id): (p.direct_edge_count, p.indirect_edge_count)
+            for p in iter_pairs(session, STORE)}                   # audited
+    assert read == by_id, 'iter_pairs'
     seen['pairs'] += len(want)
     seen['repeated'] += sum(d > 1 for d, _ in want.values())
     seen['paths over one'] += sum(n > 1 for _, n in want.values())
     seen['repeat multiplies'] += sum(d == 0 and n > 1 for d, n in want.values())
 
 
-def _refused(session, store, write, refusal) -> None:
-    with pytest.raises(refusal):
-        write(ReachabilityIndex(session, store_id=store))
-    session.rollback()
-
-
-def _both(session, write, refusal=None) -> None:
-    """``write(index)`` on each form, committed; refused by each when ``refusal`` is given."""
-    for form in FORMS:
-        if refusal is not None:
-            _refused(session, form, write, refusal)
-        else:
-            write(ReachabilityIndex(session, store_id=form))
-            session.commit()
+def _write(session, write, refusal=None) -> None:
+    """``write(index)``, committed; refused when ``refusal`` is given."""
+    if refusal is not None:
+        with pytest.raises(refusal):
+            write(ReachabilityIndex(session, store_id=STORE))
+        session.rollback()
+    else:
+        write(ReachabilityIndex(session, store_id=STORE))
+        session.commit()
 
 
 #: node keys: (predicate, type, name, wildcard); a leaf predicate among them
@@ -144,31 +115,31 @@ def _unedge(s, o):
 
 
 def apply(session, referee: DirectEdges, op, s, o, seen: Counter) -> None:
-    """One write on the referee and on both stores."""
+    """One write on the referee and on the store."""
     if op == 'add':
         after = referee.edges + Counter({(s, o): 1})
         try:
             closure(after)
         except CycleError:
-            _both(session, _edge(s, o), AdmissionRejected)
+            _write(session, _edge(s, o), AdmissionRejected)
             seen['cycle refused'] += 1
             return
-        _both(session, _edge(s, o))
+        _write(session, _edge(s, o))
         referee.add(s, o)
     elif op == 'remove':
         if (s, o) not in referee.edges:
-            _both(session, _unedge(s, o), AdmissionRejected)
+            _write(session, _unedge(s, o), AdmissionRejected)
             seen['absent refused'] += 1
             return
-        _both(session, _unedge(s, o))
+        _write(session, _unedge(s, o))
         referee.remove(s, o)
     else:
         if s not in referee.nodes():
-            _both(session, lambda idx: idx.remove_node(*s[:3]), KeyError)
+            _write(session, lambda idx: idx.remove_node(*s[:3]), KeyError)
             seen['absent refused'] += 1
             return
         seen['node with edges removed'] += sum(s in p for p in referee.edges) > 1
-        _both(session, lambda idx: idx.remove_node(*s[:3]))
+        _write(session, lambda idx: idx.remove_node(*s[:3]))
         referee.remove_node(s)
     seen[op] += 1
 
@@ -201,7 +172,7 @@ def test_random_histories(engine, monkeypatch, seed, bound):
             if node in referee.nodes():
                 apply(s, referee, 'node', node, None, seen)
                 agree(s, referee, seen, asked)
-        assert not referee.edges and not _stored(s, 'sets') and not _stored(s, 'rows')
+        assert not referee.edges and not _stored(s, STORE)
     floors = {'add': 20, 'remove': 8, 'node': 3, 'cycle refused': 1, 'absent refused': 1,
               'node with edges removed': 1, 'pairs': 200, 'repeated': 20,
               'paths over one': 50, 'repeat multiplies': 5}
@@ -292,16 +263,15 @@ def test_histories_with_wildcard_bridges(engine, monkeypatch, seed, bound):
                 refused = False
             except CycleError:
                 refused = True
-            for form in FORMS:
-                widx = WildcardIndex(ReachabilityIndex(s, store_id=form), info)
-                write = widx.remove_tuple if remove else widx.add_tuple
-                if refused:
-                    with pytest.raises(AdmissionRejected):
-                        write(*subject, *obj)
-                    s.rollback()
-                else:
+            widx = WildcardIndex(ReachabilityIndex(s, store_id=STORE), info)
+            write = widx.remove_tuple if remove else widx.add_tuple
+            if refused:
+                with pytest.raises(AdmissionRejected):
                     write(*subject, *obj)
-                    s.commit()
+                s.rollback()
+            else:
+                write(*subject, *obj)
+                s.commit()
             if refused:
                 seen['refused'] += 1
                 continue
@@ -396,8 +366,8 @@ FAULTS = {
     'the referee ignores repeated edges': _no_repeats,
     'a stored path count one too low': _put(lambda d, n: (d, n - (n > max(d, 1)))),
     'a stored direct count one too low': _put(lambda d, n: (d - (d > 1), n)),
-    'the set form loses a pair': _pair_lost,
-    'the set form keeps a pair that went': _removed_pair_kept,
+    'the store loses a pair': _pair_lost,
+    'the store keeps a pair that went': _removed_pair_kept,
 }
 
 
@@ -412,19 +382,19 @@ def test_sabotage(engine, monkeypatch, fault):
     of each message:
 
         the referee counts 1 for everything
-            ('rows', 'referee: pairs', [((1, 2), (2, 2), (1, 1))])
+            ('referee: pairs', [((1, 2), (2, 2), (1, 1))])
         the referee ignores repeated edges
-            ('rows', 'referee: pairs', [((1, 2), (2, 2), (1, 1))])
+            ('referee: pairs', [((1, 2), (2, 2), (1, 1))])
         a stored path count one too low
-            ('sets', 'referee: pairs', [((3, 6), (0, 1), (0, 2))])
+            ('referee: pairs', [((3, 6), (0, 1), (0, 2))])
         a stored direct count one too low
-            ('sets', 'referee: pairs', [((3, 4), (1, 2), (2, 2))])
-        the set form loses a pair
-            ('sets', 'referee: pairs', [((3, 6), None, (0, 2))])
-        the set form keeps a pair that went
-            ('sets', 'referee: pairs', [((3, 4), (1, 1), None), ((10, 4), (0, 1), None)])
+            ('referee: pairs', [((3, 4), (1, 2), (2, 2))])
+        the store loses a pair
+            ('referee: pairs', [((3, 6), None, (0, 2))])
+        the store keeps a pair that went
+            ('referee: pairs', [((3, 4), (1, 1), None), ((10, 4), (0, 1), None)])
 
-    The set form cannot hold a pair with path count 0, so "kept" is kept with its old counts; a
+    The sets cannot hold a pair with path count 0, so "kept" is kept with its old counts; a
     pair at 0 given to the referee is ``test_check_refuses_a_pair_kept_at_zero``."""
     FAULTS[fault](monkeypatch)
     with pytest.raises(AssertionError) as caught, Session(engine) as s:

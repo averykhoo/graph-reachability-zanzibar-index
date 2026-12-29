@@ -25,7 +25,7 @@ from tests.test_tk349_overlay import add, edges, remove
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import overlay
 from zanzibar.graphindex.invariants import InvariantViolation, install_paranoia
-from zanzibar.graphindex.models import Edge, Node, Residue, ResidueRef
+from zanzibar.graphindex.models import Node, Residue
 from zanzibar.schema.errors import SnapshotRequired
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import build as store_build
@@ -93,7 +93,7 @@ def _build(w, *, replaces):
     """What ``rebuild_index`` does between its lock and its commit."""
     if replaces:
         store_build._clear_pair_sets(w.session, w.store_id)
-        for model in (Edge, ResidueRef, Residue, Node):
+        for model in (Residue, Node):
             w.session.execute(delete(model).where(col(model.store_id) == w.store_id))
     store_build._materialise(w.session, w.store_id, w.store_id, w.widx, w.rs, bulk=True,
                              replaces=replaces)
