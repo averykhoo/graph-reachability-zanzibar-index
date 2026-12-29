@@ -59,7 +59,7 @@ def test_the_postgresql_form_of_reached_names_has_no_unjoined_table(monkeypatch)
 
 
 def test_reached_names_runs_without_a_warning_and_gives_the_rows(tmp_path):
-    w = World(engine_for(tmp_path), PAGES)
+    w = World(engine_for(tmp_path), PAGES, rows=True)      # it reads edge rows
     try:
         w.run(('add', bare('a', 'view', 'page:p0')), ('add', bare('a', 'view', 'page:p1')),
               ('add', bare('b', 'view', 'page:p2')))

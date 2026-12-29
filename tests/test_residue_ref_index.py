@@ -80,7 +80,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from zanzibar.store import TupleSource, build_index, save_schema
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
                                  check_residue_hygiene)
-from zanzibar.graphindex.models import Node, ResidueRef, Residue
+from zanzibar.graphindex.models import IndexStore, Node, ResidueRef, Residue
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.wildcard_helpers import make_wildcard_index
@@ -130,7 +131,7 @@ class _Harness:
         self.store_id = store_id
         self.rs = parse_openfga_schema(SCHEMA, enable_boolean=True)
         self.session, self.widx = make_wildcard_index(
-            self.rs.schema_info, store_id=store_id, paranoia=paranoia)
+            self.rs.schema_info, store_id=store_id, paranoia=paranoia, rows=True)
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
 
     def apply(self, raw, op):
@@ -446,6 +447,9 @@ def test_bulk_built_store_has_a_correct_reverse_index(bulk_session, bulk):
     cannot be satisfied by the incremental one alone."""
     src, dst = 'src', ('bulk' if bulk else 'inc')
     save_schema(bulk_session, src, SCHEMA, ())
+    bulk_session.add(IndexStore(id=dst))      # ``zanzibar_residue_ref_v2`` is the rows form's
+    bulk_session.flush()
+    start_in_rows_form(bulk_session, dst)
     source = TupleSource(bulk_session, src)
     for raw in SETUP:
         source.add(*raw)

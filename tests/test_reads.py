@@ -62,9 +62,11 @@ def _count_statements(session):
         event.remove(engine, 'before_cursor_execute', counter)
 
 
-def test_untainted_check_is_one_edge_statement(load_fga_schema):
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
+def test_untainted_check_is_one_edge_statement(load_fga_schema, rows):
     rs = parse_openfga_schema(load_fga_schema('wildcards.fga'))
-    session, widx = make_wildcard_index(rs.schema_info)
+    session, widx = make_wildcard_index(rs.schema_info, rows=rows)
+    table = 'zanzibar_edge_v2' if rows else 'zanzibar_reach_out_v2'
     widx.add_tuple('...', 'user', '*', 'viewer', 'folder', 'root')
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'folder', 'root')
     session.commit()
@@ -83,7 +85,7 @@ def test_untainted_check_is_one_edge_statement(load_fga_schema):
     ]:
         with _count_statements(session) as stmts:
             assert widx.check(*q) is expected, q
-        edge_probes = [s for s in stmts if _mentions_table('zanzibar_edge_v2', s)]
+        edge_probes = [s for s in stmts if _mentions_table(table, s)]
         assert len(edge_probes) <= 1, \
             f'{q}: expected at most one edge-probe statement, got {len(edge_probes)}:\n' \
             + '\n'.join(edge_probes)

@@ -27,6 +27,15 @@ The next version, and a breaking one.
   `zanzibar_reach_*` and residue set tables of 0.1.4 included. The tuples, their log, the schemas
   and the bitmap store's tables keep their names. The library never writes, alters or drops a
   table of 0.1.x.
+- **The graph index keeps its pairs as compressed sets**, in the `zanzibar_reach_*_v2` tables, not
+  as one row for each pair. Answers are the same. `zanzibar_edge_v2` and
+  `zanzibar_residue_ref_v2` stay empty, so code that queries `zanzibar.graphindex.Edge` gets
+  nothing, with no error: read the pairs with `stored_pairs`. No stored pair has a `derived` flag
+  (`StoredPair.derived` is `None`). The counts of database statements change: a small write can
+  send more of them, and can be slower. Measured, rows to sets, one small write on about 7,000
+  to 11,000 nodes: SQLite up to 1.7 times as long, a local PostgreSQL up to 2.2 times.
+- The library records on the graph index's store row (`IndexStore.description`) how the pairs are
+  stored, so anything you wrote there is replaced.
 - Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
   written.
 - `TablesOutdated` is no longer raised. The name stays importable.

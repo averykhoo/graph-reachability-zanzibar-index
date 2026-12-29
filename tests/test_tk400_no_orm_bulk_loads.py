@@ -24,7 +24,6 @@ Sabotage (each read put back to ORM objects, alone, on SQLite):
 """
 from __future__ import annotations
 
-import functools
 import sys
 from collections import Counter
 from contextlib import contextmanager
@@ -35,11 +34,12 @@ from sqlmodel import Session, select
 
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex import core
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import drain_deltas
 from zanzibar.setengine.models import RelationTuple
-from zanzibar.store import Store, build, build_index, open_set_engine, rebuild_index, save_schema
+from zanzibar.store import Store, build_index, open_set_engine, rebuild_index, save_schema
 from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 
 SCHEMA = '''
@@ -156,14 +156,12 @@ def test_the_lookups(tmp_path, monkeypatch, form):
     def measure(engine, n):
         with Session(engine) as session:
             store = Store(session, 's', sync=False)
+            if form == 'rows':                          # a new store takes sets
+                start_in_rows_form(session, 's')
+                session.commit()
             for i in range(n):
                 store.add_tuple(f'group:h{i}#member', 'viewer', 'doc:0')
             store.catch_up()
-        if form == 'sets':                              # not the default form yet (TK-372)
-            with Session(engine) as session, monkeypatch.context() as patched:
-                patched.setattr(build, 'bulk_build',
-                                functools.partial(build.bulk_build, pair_sets=True))
-                rebuild_index(session, 's')
         with Session(engine) as session:
             store = Store(session, 's')
             assert store.widx.idx.sets_form is (form == 'sets')
@@ -259,13 +257,11 @@ def test_answers_longer_than_one_statement(tmp_path, monkeypatch, form):
         engine = shared_engine(tmp_path, f'tk400_chunks_{n}.db')
         with Session(engine) as session:
             store = Store(session, 's', schema=SCHEMA)
+            if form == 'rows':                          # a new store takes sets
+                start_in_rows_form(session, 's')
+                session.commit()
             for t in tuples:
                 store.add_tuple(*t)
-        if form == 'sets':
-            with Session(engine) as session, monkeypatch.context() as patched:
-                patched.setattr(build, 'bulk_build',
-                                functools.partial(build.bulk_build, pair_sets=True))
-                rebuild_index(session, 's')
 
         oracle = Oracle(SCHEMA, [OracleTuple(*_split(s), relation, *obj.split(':'))
                                  for s, relation, obj in tuples])

@@ -18,17 +18,19 @@ not as a specification, and measure on your own hardware and data before relying
 The graph index stores every permission that follows from your tuples, not only the tuples
 themselves (see [How the graph index works](graph-index.md)). That makes a `check` a few
 indexed lookups, and it makes some writes large. When a write links a subject to an object, the
-index adds one row for every pair of "something that reaches the subject" and "something
-the object reaches", plus one for each of those on its own. In practice:
+index adds one stored pair for every pair of "something that reaches the subject" and "something
+the object reaches", plus one for each of those on its own. The index keeps these pairs packed
+into compressed sets, not one database row each; on this page an *index row* means one pair.
+In practice:
 
 - granting `group:eng#member` access to `doc:1`, when the group has *N* members, adds
-  about *N* rows;
-- adding a user to a group whose members can reach *M* objects adds about *M* rows;
+  about *N* pairs;
+- adding a user to a group whose members can reach *M* objects adds about *M* pairs;
 - linking a group with *a* members to a folder containing *d* documents adds about
-  *a* × *d* rows, from a single tuple.
+  *a* × *d* pairs, from a single tuple.
 
-Each added row costs time, memory in the writing process during the write, and disk. The
-measured cost per row was:
+Each added pair costs time, memory in the writing process during the write, and disk. The
+cost per row, measured when the index still kept each pair as a row of its own, was:
 
 | | SQLite file | PostgreSQL 17 (same laptop) |
 | --- | --- | --- |
@@ -60,6 +62,10 @@ Three consequences follow:
   {py:class}`zanzibar.Store` took roughly 1 to 4 ms in the same benchmark, whether the store
   had thousands or a million index rows.
 
+Keeping the pairs as sets can make a small write slower than keeping them as rows did: on
+about 7,000 to 11,000 nodes, one small write took up to 1.7 times as long on SQLite and up to
+2.2 times on a local PostgreSQL.
+
 ## Runtime checks add to the write cost
 
 The runtime invariant checks (*paranoia* levels, off by default; see
@@ -82,7 +88,7 @@ Read the table as follows:
   the wildcard paths it touched. The figures in the table were taken when it still read all
   such records of the store, so they overstate it for a large store. One small write to an
   object with a very large exclusion list reads that list: 24 to 100 ms with 3,000 excluded. Measured 2026-12-27 on
-  a store built from a full Jira sample (SQLite, a compressed storage form of the index that tests use, a shared cloud
+  a store built from a full Jira sample (SQLite, the index's compressed storage, a shared cloud
   machine): 2 to 30 ms of a write for a new issue, about half a second of a 40 s write that
   added a person to a project group. Building or rebuilding an index at this level
   reads all such records once, which takes longer the larger the store. It does not find damage
@@ -229,7 +235,7 @@ for where the lock cannot be taken.
 
 - **The tuple log is permanent.** Every write adds a row, removals included, and nothing
   compacts it.
-- **The change outbox grows on every write** that changes the index, one row per index row
+- **The change outbox grows on every write** that changes the index, one row per pair
   added or removed. The library never prunes it for you. See
   {py:func}`zanzibar.graphindex.prune_outbox` and the [database tables](../reference/tables.md)
   reference.

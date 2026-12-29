@@ -35,6 +35,7 @@ from benchmarks import tk345_closure_blobs as tk
 from benchmarks.atlassian_scale_bench import make_engine
 from zanzibar.graphindex import ReachabilityIndex
 from zanzibar.graphindex.models import IndexStore
+from zanzibar.graphindex.pairform import start_in_rows_form
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +99,8 @@ def _index(path):
     SQLModel.metadata.create_all(boot)
     with Session(boot) as s:
         s.add(IndexStore(id='gidx'))
+        s.commit()
+        start_in_rows_form(s, 'gidx')          # the meter counts row writes of the closure
         s.commit()
         idx = ReachabilityIndex(s, 'gidx')
         for d in ('d1', 'd2'):

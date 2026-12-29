@@ -12,7 +12,7 @@ from sqlmodel import select
 from zanzibar.graphindex import Edge
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import DeltaOutbox, Residue
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from tests.test_processor import build
@@ -35,9 +35,8 @@ FORMS = ('rows', 'sets')
 
 def _populated(form='rows'):
     session, widx, proc, write = build(_SCHEMA)
-    if form == 'sets':
-        start_in_set_form(session, 'test')
-        session.commit()
+    (start_in_set_form if form == 'sets' else start_in_rows_form)(session, 'test')
+    session.commit()
     write('add', ('...', 'user', '*', 'public', 'doc', 'd1'))
     write('add', ('...', 'user', 'alice', 'blocked', 'doc', 'd1'))
     write('add', ('...', 'user', 'bob', 'editor', 'doc', 'd2'))

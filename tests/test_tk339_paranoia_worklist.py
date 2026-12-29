@@ -71,6 +71,7 @@ import zanzibar.store.build as store_build
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import InvariantViolation, install_paranoia
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.overlay import Overlay, _before_statement
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark, prune_outbox
@@ -110,8 +111,9 @@ _D1 = ('parent_group', 'doc', 'd1')
 
 
 def _make(boolean: bool = False, paranoia: str = 'full'):
+    """A store that keeps a row for each pair: what these tests plant is damage to edge rows."""
     rs = parse_openfga_schema(_SCHEMAS[boolean], enable_boolean=boolean)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia, rows=True)
     if boolean:
         session.info['tk339_proc'] = DeltaProcessor(widx, rs.compiled)
     return session, widx, session.info['paranoia_guards']['test'], rs.schema_info
@@ -573,6 +575,9 @@ def _bulk_store():
                 ('member', 'group', 'g1', 'parent_group', 'doc', 'd1'),
                 ('...', 'user', 'bob', 'member', 'group', 'g3')]:
         src.add(*raw)
+    session.add(IndexStore(id='idx'))         # rows: ``Edge`` is what gets damaged below
+    session.flush()
+    start_in_rows_form(session, 'idx')
     _commit(session)
     install_paranoia(session, 'idx', parse_openfga_schema(_PURE).schema_info, level='full')
     return session

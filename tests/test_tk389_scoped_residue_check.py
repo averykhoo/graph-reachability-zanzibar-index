@@ -14,10 +14,10 @@ from tests import test_i14_crossing_middles as i14
 from tests import test_tk370_pair_writes as t370
 from tests import test_tk382_ref_sets as t382
 from tests.dbengine import shared_engine
-from zanzibar.graphindex import bulk_build, invariants, overlay, residuesets
+from zanzibar.graphindex import bulk_build, core, invariants, overlay, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
 from zanzibar.graphindex.models import Edge, Node, Residue, ResidueRef
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.setengine import SetEngine
 from zanzibar.store import Store, build, build_index, rebuild_index
 from zanzibar.store.models import IndexCursor
@@ -25,6 +25,8 @@ from zanzibar.store.schema_io import save_schema
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
+# what the whole check says of a lost reverse index, in rows and in sets
+REFS_LOST = 'residue_ref index disagrees|residue sets: '
 STORE = 'sets'                                      # the name ``t382._world`` writes
 _residue = Residue.__table__                        # type: ignore[attr-defined]
 
@@ -43,9 +45,8 @@ def _store(s, sets: bool, **kw) -> Store:
 def _filled(s, sets: bool) -> dict:
     """The world of ``t382`` in either form, and the ids of its nodes."""
     _store(s, sets, paranoia='off')
-    if sets:
-        start_in_set_form(s, STORE)
-        s.commit()
+    (start_in_set_form if sets else start_in_rows_form)(s, STORE)
+    s.commit()
     store = _store(s, sets, paranoia='off')
     for tup in t382.RICH:
         store.add_tuple(*t370._user(tup))
@@ -122,7 +123,7 @@ def test_a_rows_writer_that_loses_a_reference_is_refused(engine, monkeypatch, lo
         _filled(s, False)
         monkeypatch.setattr(overlay.Overlay, '_send_record_refs', refs)
         store = _store(s, False, paranoia='residue')
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+        with pytest.raises(InvariantViolation, match=REFS_LOST):
             store.add_tuple('user:u2', 'banned', 'doc:1')
 
 
@@ -181,9 +182,8 @@ def test_the_check_reads_by_the_ids_the_write_touched(engine, sets):
             name = f'many{docs}'
             store = t382._quiet(Store, s, name, schema=t370.DSL,
                                 object_wildcard_shapes=t370.OWC, paranoia='off')
-            if sets:
-                start_in_set_form(s, name)
-                s.commit()
+            (start_in_set_form if sets else start_in_rows_form)(s, name)
+            s.commit()
             for d in range(docs):
                 store.add_tuple('user:*', 'viewer', f'doc:{d}')
                 store.add_tuple('user:u1', 'banned', f'doc:{d}')
@@ -375,10 +375,12 @@ def _build(s, entry: str, level=None):
 
 
 def _losing_refs(monkeypatch) -> None:
-    """A bulk builder that loses ``residue_ref``: the reverse index is empty."""
-    real = bulk_build.load_rows
-    monkeypatch.setattr(bulk_build, 'load_rows', lambda s, t, c, rows: None
-                        if t.name == 'zanzibar_residue_ref_v2' else real(s, t, c, rows))
+    """A bulk builder that loses the reverse index of the residues, in either form."""
+    for module, name in ((bulk_build, 'zanzibar_residue_ref_v2'),
+                         (core, 'zanzibar_residue_by_subject_v2')):
+        real = module.load_rows
+        monkeypatch.setattr(module, 'load_rows', lambda s, t, c, rows, real=real, name=name:
+                            None if t.name == name else real(s, t, c, rows))
 
 
 def _spied(monkeypatch) -> list:
@@ -417,7 +419,7 @@ def test_a_build_without_a_store_is_checked_whole(engine, monkeypatch, entry, le
             go()
             assert not calls
             return
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+        with pytest.raises(InvariantViolation, match=REFS_LOST):
             go()
         assert len(calls) == 1, calls
     with Session(engine) as s:
@@ -436,7 +438,7 @@ def test_adopt_takes_its_argument_before_the_environment(engine, monkeypatch, ar
     _losing_refs(monkeypatch)
     with Session(engine) as s:
         if refused:
-            with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+            with pytest.raises(InvariantViolation, match=REFS_LOST):
                 _build(s, 'adopt', arg)
             assert not _has_index(s, 'src')
         else:
@@ -463,7 +465,7 @@ def test_a_replayed_rebuild_without_a_store_is_checked_whole(engine, monkeypatch
         _filled(s, False)
         monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')
         monkeypatch.setattr(overlay.Overlay, '_send_record_refs', lambda *a: None)
-        with pytest.raises(InvariantViolation, match='residue_ref index disagrees'):
+        with pytest.raises(InvariantViolation, match=REFS_LOST):
             rebuild_index(s, STORE, bulk=False)
 
 
@@ -480,9 +482,8 @@ def test_an_id_another_store_has_now_is_not_dead(engine, sets):
         w = _filled(s, sets)                            # ``u1`` is recorded in a residue
         t382._quiet(Store, s, 'other', schema=t370.DSL,
                     object_wildcard_shapes=t370.OWC, paranoia='off')
-        if sets:
-            start_in_set_form(s, 'other')
-            s.commit()
+        (start_in_set_form if sets else start_in_rows_form)(s, 'other')
+        s.commit()
         other = t382._quiet(Store, s, 'other', paranoia='residue')
         s.connection()
         left = other.paranoia_guard.residues      # as a write taken back would leave it
@@ -503,6 +504,8 @@ def test_a_build_without_a_store_checks_the_crossing_nodes(engine, monkeypatch):
     with Session(engine) as s:
         store = t382._quiet(Store, s, STORE, schema=i14._SCHEMA,
                             object_wildcard_shapes=i14._SHAPES, paranoia='off')
+        start_in_rows_form(s, STORE)          # the bridge lost below is an edge row
+        s.commit()
         for tup in (i14._OWC_GRANT, i14._STAR_PARENT, i14._WITNESS):
             store.add_tuple(*tup)
     monkeypatch.setenv('ZANZIBAR_PARANOIA', 'residue')

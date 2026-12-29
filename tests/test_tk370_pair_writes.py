@@ -85,7 +85,8 @@ from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node,
                                         ReachFamily, ReachIn, ReachOut, ReachWhere, Residue,
                                         ResidueBySubject, ResidueRef)
-from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_set_form
+from zanzibar.graphindex.pairform import (SETS_FORM, set_form, start_in_rows_form,
+                                       start_in_set_form)
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected, InterruptedWrite
@@ -327,9 +328,9 @@ class Twins:
                 warnings.simplefilter('ignore')
                 store = Store(session, name, schema=DSL, object_wildcard_shapes=OWC,
                               paranoia=paranoia, sync=sync)
-            if name == 'sets':
-                start_in_set_form(session, name)
-                session.commit()
+            # Both marked before the first write: sets are the default.
+            (start_in_set_form if name == 'sets' else start_in_rows_form)(session, name)
+            session.commit()
             self.stores[name] = store
         for tup in start:
             self.write('add', tup)
@@ -355,7 +356,12 @@ class Twins:
         return True
 
     def same(self, seen: Counter):
-        """Everything compared; the oracle referees every answer."""
+        """Everything compared; the oracle referees every answer.
+
+        SABOTAGE, 2026-12-29, both stores started as sets: the first history is red
+        (``1 failed`` with ``-x``), at this check."""
+        forms = [_is_sets(self.session, n) for n in ('rows', 'sets')]
+        assert forms == [False, True], 'this compares two forms'
         rows, sets = state(self.session, 'rows'), state(self.session, 'sets')
         for part in rows:
             assert rows[part] == sets[part], part
@@ -774,17 +780,25 @@ def test_residue_paranoia_still_finds_a_lost_bridge(engine):
                 check_i14_delta(s, 'sets', info, {('shelf', 's')}, set())
 
 
-def test_only_an_empty_index_starts_in_the_set_form(engine):
+def test_only_an_empty_index_changes_its_form(engine):
+    """SABOTAGE, 2026-12-29, ``pairform._start`` does not ask for a node: ``1 failed``."""
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            store = Store(s, 'x', schema=DSL, object_wildcard_shapes=OWC)
-        store.add_tuple('user:u0', 'member', 'group:a')
-        with pytest.raises(InvariantViolation, match='empty'):
-            start_in_set_form(s, 'x')
-        assert not _is_sets(s, 'x')
-        with pytest.raises(InvariantViolation, match='no row'):
-            start_in_set_form(s, 'nothing')
+            stores = {n: Store(s, n, schema=DSL, object_wildcard_shapes=OWC)
+                      for n in ('x', 'y')}
+        start_in_rows_form(s, 'x')
+        s.commit()
+        for store in stores.values():
+            store.add_tuple('user:u0', 'member', 'group:a')
+        for name, start, sets in (('x', start_in_set_form, False),
+                                  ('y', start_in_rows_form, True)):
+            with pytest.raises(InvariantViolation, match='empty'):
+                start(s, name)
+            assert _is_sets(s, name) is sets
+        for start in (start_in_set_form, start_in_rows_form):
+            with pytest.raises(InvariantViolation, match='no row'):
+                start(s, 'nothing')
 
 
 @pytest.mark.parametrize('ask', tk366.ASKS)
@@ -797,9 +811,8 @@ def test_every_overlay_read_sees_what_waits_on_both(engine, monkeypatch, bound, 
     with Session(engine) as session:
         for form in ('rows', 'sets'):
             store = Store(session, form, schema=tk366.GRAPH, paranoia='off')
-            if form == 'sets':
-                start_in_set_form(session, form)
-                session.commit()
+            (start_in_set_form if form == 'sets' else start_in_rows_form)(session, form)
+            session.commit()
             for i in range(3):
                 store.add_tuple('...', 'user', f'u{i}', 'member', 'group', 'a')
             store.add_tuple('member', 'group', 'a', 'member', 'group', 'b')
@@ -822,6 +835,7 @@ def test_every_overlay_read_sees_what_waits_on_both(engine, monkeypatch, bound, 
                 assert waiting == _said(m, nodes, ask), (form, ask, bound)
             said[form] = waiting
             session.rollback()
+            assert _is_sets(session, form) is (form == 'sets'), 'this compares two forms'
     assert said['rows'] == said['sets']
 
 

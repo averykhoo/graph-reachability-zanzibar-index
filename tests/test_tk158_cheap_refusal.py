@@ -85,6 +85,7 @@ from sqlmodel import Session, func, select
 
 from tests import oracle as O
 from tests.dbengine import shared_engine
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
@@ -338,6 +339,8 @@ def test_refusal_loads_no_region_rows(tmp_path):
     session = Session(engine)
     try:
         cs = Store(session, 's', schema=UNION_SCHEMA, sync=True)
+        start_in_rows_form(session, 's')             # it counts the edge rows loaded
+        session.commit()
         cs.widx.idx.max_closure_fanout = 0
         for i in range(1000):
             cs.add_tuple('...', 'user', f'u{i}', 'member', 'group', 'big')
@@ -409,17 +412,20 @@ def _old_lengths(idx, s, o):
     return len(a), len(d)
 
 
-def _bare_index(tmp_path, name):
+def _bare_index(tmp_path, name, rows=False):
     engine = shared_engine(tmp_path, name)
     session = Session(engine)
     for sid in ('s', 'other'):
         session.add(IndexStore(id=sid))
     session.commit()
+    if rows:                        # the planted damage is a zero-count edge row
+        start_in_rows_form(session, 's')
+        session.commit()
     return engine, session, ReachabilityIndex(session, store_id='s', max_closure_fanout=0)
 
 
 def test_region_counts_equal_old_loaded_lengths_over_shapes(tmp_path):
-    engine, session, idx = _bare_index(tmp_path, 'counts.db')
+    engine, session, idx = _bare_index(tmp_path, 'counts.db', rows=True)
     try:
         # userset, object, product, a diamond (path counts > 1) and a chain
         for i in range(4):
@@ -455,7 +461,7 @@ def test_region_counts_equal_old_loaded_lengths_over_shapes(tmp_path):
 
 
 def test_region_counts_are_scoped_to_the_store(tmp_path):
-    engine, session, idx = _bare_index(tmp_path, 'scoped.db')
+    engine, session, idx = _bare_index(tmp_path, 'scoped.db', rows=True)
     try:
         idx.add_edge('...', 'user', 'a', 'member', 'group', 'g')
         session.flush()
@@ -578,7 +584,7 @@ def test_count_load_mismatch_guard_fires_on_a_zero_count_row(tmp_path):
     admission arithmetic did not see. Since 2026-12-25 the row itself is refused where it is
     read (``Overlay._add``), before the two are compared. Also the instrument control for
     ``_old_lengths``: it must SEE the difference (a set of row keys would not)."""
-    engine, session, idx = _bare_index(tmp_path, 'zero.db')
+    engine, session, idx = _bare_index(tmp_path, 'zero.db', rows=True)
     try:
         idx.add_edge('...', 'user', 'a', 'member', 'group', 'g')
         idx.add_edge('...', 'user', 'b', 'member', 'group', 'other')
@@ -607,7 +613,7 @@ def test_suspended_cap_takes_no_region_count(tmp_path, monkeypatch):
     """Inside ``fanout_cap_suspended`` the cap can only warn, from the loaded lengths,
     so ``_closure_region_counts`` must not run (it cost 9.4% of a 1700-row
     ``catch_up``). The over-cap add is admitted, as before."""
-    engine, session, idx = _bare_index(tmp_path, 'susp.db')
+    engine, session, idx = _bare_index(tmp_path, 'susp.db', rows=True)
     try:
         for i in range(5):
             idx.add_edge('...', 'user', f'u{i}', 'member', 'group', 'g')

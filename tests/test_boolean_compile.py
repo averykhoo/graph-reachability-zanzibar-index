@@ -476,12 +476,16 @@ def test_derived_write_matching_no_restriction_refused():
         list(rs.apply(_raw('member', 'group', 'g1', 'viewer', 'doc', 'd1')))
 
 
-def test_facade_derived_family_exclusivity():
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
+def test_facade_derived_family_exclusivity(rows):
     """Direct façade writes on a derived-public family raise unless the processor flag
-    is set (boolean spec §3.3, write-path enforcement of I5)."""
+    is set (boolean spec §3.3, write-path enforcement of I5). The flagged write below is not the
+    processor's (its node stays implicit), which the commit check of a set store refuses, having
+    no flag to go by; so that store is checked at ``residue`` here."""
     rs = parse_openfga_schema(_ROUTED, enable_boolean=True)
     assert ('doc', 'viewer') in rs.schema_info.derived_families
-    session, widx = make_wildcard_index(rs.schema_info)
+    session, widx = make_wildcard_index(rs.schema_info, rows=rows,
+                                        paranoia=True if rows else 'residue')
 
     with pytest.raises(ValueError, match='processor'):
         widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')

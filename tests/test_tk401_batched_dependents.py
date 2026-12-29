@@ -31,7 +31,7 @@ from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.test_tk383_levels import _wide
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
@@ -48,9 +48,8 @@ def _world(engine, schema, *, sets):
     w.rs = parse_openfga_schema(schema, SHAPES if 'type group' in schema else frozenset())
     w.widx = WildcardIndex(ReachabilityIndex(w.session, store_id=w.store_id), w.rs.schema_info)
     w.proc = DeltaProcessor(w.widx, w.rs.compiled)
-    if sets:
-        start_in_set_form(w.session, w.store_id)
-        w.session.commit()
+    (start_in_set_form if sets else start_in_rows_form)(w.session, w.store_id)
+    w.session.commit()
     return w
 
 

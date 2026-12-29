@@ -74,7 +74,7 @@ from tests.test_tk349_scope_fuzz import _batch, _draw
 from tests.test_tk365_pairstore import _paths
 from zanzibar.graphindex import core, overlay, pairstore
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import RowPairs
 from zanzibar.graphindex.pairwrites import SetWrites
 from zanzibar.schema import (AdmissionRejected, PathCountExceeded, UnsupportedByGraphIndex,
@@ -321,6 +321,7 @@ def _histories(engine, record):
         overlay.PAIRS_IN_MEMORY = (1, 3, 50_000)[seed % 3]
         with closing(Session(engine)) as session:
             store = Store(session, f's{seed}', schema=text, paranoia='off')
+            start_in_rows_form(session, f's{seed}')     # these pin ``RowPairs``
             session.commit()
             stored: set = set()
             with record(store):
@@ -546,9 +547,8 @@ def _behind(monkeypatch, pairs) -> bool:
 
 def _built(session, store_name, sets=False):
     store = Store(session, store_name, schema=GRAPH, paranoia='off')
-    if sets:
-        start_in_set_form(session, store_name)
-        session.commit()
+    (start_in_set_form if sets else start_in_rows_form)(session, store_name)
+    session.commit()
     for s, o in WRITTEN:
         store.add_tuple(*(('...', 'user', s) if s[0] == 'u' else ('member', 'group', s)),
                         'member', 'group', o)

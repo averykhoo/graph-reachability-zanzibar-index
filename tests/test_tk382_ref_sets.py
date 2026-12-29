@@ -33,7 +33,8 @@ from zanzibar.graphindex import pairaudit, pairreads, pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
 from zanzibar.graphindex.models import (Node, Residue, ResidueBySubject, ResidueRef,
                                         ResidueStar)
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import (SETS_FORM, set_form, start_in_rows_form,
+                                       start_in_set_form)
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.schema.errors import InterruptedWrite
 from zanzibar.setengine.engine import StaleLookupIds
@@ -180,9 +181,9 @@ def _ref_tables(session, store) -> tuple[int, int, int]:
 
 
 def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
-    """A bulk build into a marked store writes the two tables and no ``residue_ref`` row;
-    ``rebuild_index`` takes a set store back to rows, with every set of it gone and another set
-    store's left alone.
+    """A bulk build of a set store writes the two tables and no ``residue_ref`` row;
+    ``rebuild_index`` of one builds its sets again, and of one marked for rows leaves every set
+    of it gone. Another set store's are left alone.
 
     SABOTAGE, 2026-12-27: ``bulk_build._write_residues`` without ``sets.write`` --
     ``InvariantViolation: pair sets: residue sets: neg of subject 24 (doc#can_view) lacks
@@ -197,6 +198,12 @@ def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
             refs, stars, subjects = _ref_tables(s, name)
             assert refs == 0 and stars and subjects, (refs, stars, subjects)
         kept = _ref_tables(s, 'two')
+        s.commit()
+        rebuild_index(s, 'src', index_store_id='one')
+        refs, stars, subjects = _ref_tables(s, 'one')
+        assert refs == 0 and stars and subjects, (refs, stars, subjects)
+        pairaudit.check_residue_sets(s, 'one')
+        set_form(s, 'one', sets=False)
         s.commit()
         rebuild_index(s, 'src', index_store_id='one')
         refs, stars, subjects = _ref_tables(s, 'one')
@@ -397,6 +404,7 @@ def test_a_rows_store_with_set_rows_is_refused(engine):
     from zanzibar.graphindex import pairstore
     with Session(engine) as s:
         _quiet(Store, s, 'rows', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
+        start_in_rows_form(s, 'rows')
         _run(s, insert(STAR).values(store_id='rows', chunk=0, body=b'L\x01\x05\x00',
                                     star_type='user', star_predicate='...', type='doc',
                                     predicate='can_view'))
@@ -944,7 +952,7 @@ def test_a_residue_on_no_node_is_refused(engine):
 def test_a_set_store_from_before_the_residue_sets_is_refused(engine):
     """Every lookup, check and write refuses a store with the mark of the old set form (its
     residues have reference rows and no sets, so a lookup would leave grants out), and
-    ``rebuild_index`` takes it to rows.
+    ``rebuild_index`` builds it again as sets.
 
     SABOTAGE, 2026-12-27, each alone: ``pairform.marked`` without the old mark --
     ``DID NOT RAISE InvariantViolation``; ``is_sets`` without its refusal -- ``the pair form of
@@ -976,6 +984,7 @@ def test_a_set_store_from_before_the_residue_sets_is_refused(engine):
             call(_quiet(Store, s, 'sets', paranoia='off'))
     with Session(engine) as s:
         rebuild_index(s, 'sets')
+        assert s.get(IndexStore, 'sets').description == SETS_FORM
         store = _quiet(Store, s, 'sets', paranoia='full')
         assert _docs(store, store.lookup('user:u0', **ask), 'can_view') == {'1', '2', '3'}
         store.add_tuple('user:u2', 'viewer', 'doc:2')
@@ -1000,9 +1009,8 @@ BLOCKED = ('user:a', 'blocked', 'page:p')
 
 def _pages(s, name: str, sets: bool, **kw) -> Store:
     _quiet(Store, s, name, schema=PAGES, paranoia='off')
-    if sets:
-        start_in_set_form(s, name)
-        s.commit()
+    (start_in_set_form if sets else start_in_rows_form)(s, name)
+    s.commit()
     return _quiet(Store, s, name, **kw)
 
 
@@ -1217,9 +1225,8 @@ def test_every_object_that_named_a_dead_subject_is_found(engine, monkeypatch, se
     pages = [f'page:p{i}' for i in range(6)]
     with Session(engine) as s:
         _quiet(Store, s, 'st', schema=TWICE, paranoia='off')
-        if sets:
-            start_in_set_form(s, 'st')
-            s.commit()
+        (start_in_set_form if sets else start_in_rows_form)(s, 'st')
+        s.commit()
         store = _quiet(Store, s, 'st', sync=False, paranoia=paranoia)
         for page in pages:
             store.add_tuple('user:*', 'entry', page)

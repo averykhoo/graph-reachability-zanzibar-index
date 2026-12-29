@@ -157,7 +157,9 @@ from sqlmodel import Session, select
 
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.graphindex.invariants import check_invariants, check_residue_hygiene
-from zanzibar.graphindex.models import Node, ResidueRef, Residue
+from zanzibar.graphindex.models import Node, ResidueBySubject, ResidueRef, Residue
+from zanzibar.graphindex.pairform import SETS_FORM, start_in_rows_form
+from zanzibar.graphindex.pairsets import LAYOUT, bits_of, decode_bits
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.wildcard_helpers import make_wildcard_index, snapshot
@@ -240,6 +242,23 @@ BRIDGED_STORE = 'tk80_bridged'
 XSTORE = 'tk80_xstore'
 
 
+#: The form of the pairs of the stores this test makes. Sets are what a new store gets; the
+#: reverse index over residues is one table on rows and another on sets, and the guard reads it.
+_FORM = ['sets']
+
+
+@pytest.fixture(autouse=True, params=['sets', 'rows'])
+def form(request):
+    _FORM[0] = request.param
+    return request.param
+
+
+def _empty(widx, session, store_id):
+    if _FORM[0] == 'rows':
+        start_in_rows_form(session, store_id)
+        session.commit()
+
+
 class _Harness:
     """Synchronous-v1 graph backend: route the raw tuple, run the cascade, commit --
     one transaction (the ``GraphBackend.apply`` discipline, I5). Mirrors
@@ -259,6 +278,7 @@ class _Harness:
         if session is None:
             self.session, self.widx = make_wildcard_index(
                 self.rs.schema_info, store_id=store_id, paranoia=paranoia)
+            _empty(self.widx, self.session, store_id)
         else:
             # CO-TENANT mode: a second store on an EXISTING session, i.e. the same
             # engine and the same `Node` table, drawing ids from one sequence.
@@ -270,6 +290,7 @@ class _Harness:
             self.session = session
             session.add(IndexStore(id=store_id))
             session.flush()
+            _empty(None, session, store_id)
             self.widx = WildcardIndex(
                 ReachabilityIndex(session, store_id=store_id), self.rs.schema_info)
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
@@ -302,6 +323,9 @@ class _Harness:
         for raw in self.setup:
             self.apply(raw, 'add')
         self.assert_paranoia_is_off()
+        mark = self.session.exec(select(IndexStore.description)
+                                 .where(IndexStore.id == self.store_id)).one()
+        assert (mark == SETS_FORM) == (_FORM[0] == 'sets'), 'the store is not of the form tested'
         return self
 
     # -- instrument control -------------------------------------------------- #
@@ -335,8 +359,26 @@ class _Harness:
 
     def ref_index(self, session=None):
         s = self.session if session is None else session
-        return sorted((r.object_node_id, r.subject_node_id) for r in s.exec(
-            select(ResidueRef).where(ResidueRef.store_id == self.store_id)).all())
+        if _FORM[0] == 'rows':
+            return sorted((r.object_node_id, r.subject_node_id) for r in s.exec(
+                select(ResidueRef).where(ResidueRef.store_id == self.store_id)).all())
+        mine = select(Node.id).where(Node.store_id == self.store_id)
+        rows = s.exec(select(ResidueBySubject)
+                      .where(ResidueBySubject.subject_id.in_(mine))).all()
+        return sorted({((r.chunk << LAYOUT.out_bits) + x, r.subject_id)
+                       for r in rows for x in bits_of(decode_bits(r.neg) | decode_bits(r.upos))})
+
+    def recording(self, subject_id):
+        """The ids of the objects the reverse index says record ``subject_id``. Read by
+        statement, so that a dangling entry is seen."""
+        if _FORM[0] == 'rows':
+            return [r.object_node_id for r in self.session.exec(
+                select(ResidueRef).where(ResidueRef.store_id == self.store_id)
+                .where(ResidueRef.subject_node_id == subject_id)).all()]
+        rows = self.session.exec(select(ResidueBySubject)
+                                 .where(ResidueBySubject.subject_id == subject_id)).all()
+        return sorted({(r.chunk << LAYOUT.out_bits) + x
+                       for r in rows for x in bits_of(decode_bits(r.neg) | decode_bits(r.upos))})
 
     def node_ids(self):
         return sorted(n.id for n in self.session.exec(
@@ -675,10 +717,7 @@ def test_a_dangling_residue_ref_does_not_count_as_a_recording():
     try:
         victim = g.node(*UPOS_VICTIM)
         assert victim is not None
-        rows = g.session.exec(
-            select(ResidueRef)
-            .where(ResidueRef.store_id == g.store_id)
-            .where(ResidueRef.subject_node_id == victim.id)).all()
+        rows = g.recording(victim.id)
         assert rows, 'the victim holds no reverse-index row -- nothing to dangle'
         # The answers MOVE (True -> False) across the corruption below. Without this,
         # a fixture that stopped recording the victim would satisfy the assertions at
@@ -692,18 +731,15 @@ def test_a_dangling_residue_ref_does_not_count_as_a_recording():
         # back out of the database. Do not assume the delete reached the state needed:
         # if the reverse-index rows went with the nodes, nothing dangles and every
         # assertion below is vacuous.
-        for r in rows:
-            obj = g.session.get(Node, r.object_node_id)
+        for object_id in rows:
+            obj = g.session.get(Node, object_id)
             assert obj is not None, 'the recording object node is already gone'
             g.session.delete(obj)
         g.session.flush()
-        dangling = g.session.exec(
-            select(ResidueRef)
-            .where(ResidueRef.store_id == g.store_id)
-            .where(ResidueRef.subject_node_id == victim.id)).all()
+        dangling = g.recording(victim.id)
         assert dangling, \
             'the reverse-index rows went with the node rows -- nothing dangles'
-        assert all(g.session.get(Node, r.object_node_id) is None for r in dangling), \
+        assert all(g.session.get(Node, object_id) is None for object_id in dangling), \
             ('a recording object node survived -- those rows are still LIVE and the '
              'liveness filter is not being exercised')
 

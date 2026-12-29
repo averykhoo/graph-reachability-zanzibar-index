@@ -21,8 +21,8 @@ class IndexStore(SQLModel, table=True):
     Represents a discrete graph index environment (e.g., a specific Tenant or App)
     and allows attaching arbitrary metadata to the graph boundary. Its ``id`` is the
     same store id that ``zanzibar.store.Store`` and ``SchemaRecord`` use. This is the
-    index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class; the
-    table name is kept from 0.0.x so existing databases still open.
+    index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class. The library
+    records in ``description`` how the pairs are stored and replaces what was there.
     """
     __tablename__ = "zanzibar_store_v2"
 
@@ -87,6 +87,9 @@ class Edge(SQLModel, table=True):
     The counts record how many direct tuples and how many derivation paths support the
     edge, so a removal knows when the edge goes; ``derived`` marks an edge the
     ``and`` / ``but not`` processor wrote. Maintained by the library: read, never write.
+
+    The graph index keeps its pairs as compressed sets and writes no row here into a new
+    store: read the pairs with ``zanzibar.graphindex.stored_pairs``. This class will be removed.
     """
     __tablename__ = "zanzibar_edge_v2"
     __table_args__ = (

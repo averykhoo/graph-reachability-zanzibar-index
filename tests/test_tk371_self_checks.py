@@ -35,7 +35,7 @@ from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.models import (Edge, IndexStore, Node, ReachFamily, ReachIn, ReachOut,
                                         ReachWhere, Residue, ResidueRef)
 from zanzibar.graphindex.overlay import Overlay
-from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_set_form
+from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_rows_form, start_in_set_form
 from zanzibar.store import Store, build_index, rebuild_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -62,9 +62,8 @@ def _world(session, *, paranoia='off') -> dict[str, Store]:
     """Stores ``rows`` and ``sets`` that hold ``CHAINS``, then opened at ``paranoia``."""
     for name in ('rows', 'sets'):
         store = _store(session, name, schema=DSL, object_wildcard_shapes=OWC)
-        if name == 'sets':
-            start_in_set_form(session, name)
-            session.commit()
+        (start_in_set_form if name == 'sets' else start_in_rows_form)(session, name)
+        session.commit()
         for tup in CHAINS:
             store.add_tuple(*_user(tup))
     return {name: _store(session, name, paranoia=paranoia) for name in ('rows', 'sets')}
@@ -760,25 +759,28 @@ def test_a_build_into_a_marked_store_writes_sets(engine, bulk):
 
 
 def test_rebuild_under_full_paranoia(engine):
-    """``rebuild_index`` of a set store leaves a store on rows, and the checks of its commit
-    see that: the mark is gone with the sets."""
+    """``rebuild_index`` turns a store on rows into one on sets, and the checks of its commit
+    see that: the mark is made with the sets. A second rebuild keeps it."""
     with Session(engine) as s:
         _world(s, paranoia='off')
         s.commit()
         built = build_index(s, 'rows', index_store_id='idx')
         s.add(IndexStore(id='idx2'))
         s.commit()
-        start_in_set_form(s, 'idx2')
+        start_in_rows_form(s, 'idx2')
         s.commit()
         build_index(s, 'rows', index_store_id='idx2')
         want = snapshot_rows(s, 'idx')
         assert snapshot_rows(s, 'idx2') == want
+        # as a store on rows of before sets was: with no mark
+        s.execute(update(IndexStore).where(IndexStore.id == 'idx2').values(description=''))
         s.commit()
         install_paranoia(s, 'idx2', built.widx.schema_info, level='full')
-        rebuild_index(s, 'rows', index_store_id='idx2')
-        assert s.execute(select(IndexStore.description)
-                         .where(IndexStore.id == 'idx2')).scalar() != SETS_FORM
-        assert snapshot_rows(s, 'idx2') == want
+        for _ in range(2):
+            rebuild_index(s, 'rows', index_store_id='idx2')
+            assert s.execute(select(IndexStore.description)
+                             .where(IndexStore.id == 'idx2')).scalar() == SETS_FORM
+            assert snapshot_rows(s, 'idx2') == want
 
 
 @pytest.mark.parametrize('form', ['rows', 'sets'])

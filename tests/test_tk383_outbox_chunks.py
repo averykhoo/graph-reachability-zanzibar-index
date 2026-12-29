@@ -19,7 +19,7 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import overlay
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, build_index, save_schema
 
@@ -38,9 +38,8 @@ class _Stored:
         save_schema(self.session, name, schema, shapes)
         self.session.commit()
         build_index(self.session, name)
-        if sets:
-            start_in_set_form(self.session, name)
-            self.session.commit()
+        (start_in_set_form if sets else start_in_rows_form)(self.session, name)
+        self.session.commit()
         self.store = Store(self.session, name, sync=sync)
         self.built = outbox_watermark(self.session, name)   # the build lists no pair
         self.session.rollback()

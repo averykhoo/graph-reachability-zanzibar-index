@@ -92,6 +92,7 @@ def _index_of(s, store_id, schema=SCHEMA):
 def _build(w, *, replaces):
     """What ``rebuild_index`` does between its lock and its commit."""
     if replaces:
+        store_build._clear_pair_sets(w.session, w.store_id)
         for model in (Edge, ResidueRef, Residue, Node):
             w.session.execute(delete(model).where(col(model.store_id) == w.store_id))
     store_build._materialise(w.session, w.store_id, w.store_id, w.widx, w.rs, bulk=True,

@@ -39,9 +39,10 @@ print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")
 
 A database from an older version needs `create_all` once after you upgrade. It creates only the
 missing tables and leaves the others as they are. A `Store` cannot do without the graph index's
-tables. The four `zanzibar_reach_*_v2` tables, `zanzibar_residue_by_subject_v2` and
-`zanzibar_residue_star_v2` are for a compressed form of the graph index that no public call uses
-yet: they stay empty. The four `zanzibar_bm_*` tables are needed only by a `BitmapStore`.
+tables. The graph index keeps its pairs as compressed sets, in the four `zanzibar_reach_*_v2`
+tables, `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`. A new index writes nothing
+into `zanzibar_edge_v2` or `zanzibar_residue_ref_v2`, which will be removed. The four
+`zanzibar_bm_*` tables are needed only by a `BitmapStore`.
 
 The graph index's tables end in `_v2` since the next, breaking version. 0.1.x used the same names
 without the suffix (`zanzibar_node`, `zanzibar_edge` and so on), and a database that has them keeps
@@ -66,15 +67,15 @@ migrations.
 | `zanzibar_index_cursor_v2` | one row per graph index: the last log id it has applied, and the stall marker when it cannot apply the next row | per store |
 | `zanzibar_store_v2` | one row per graph index store id | per store |
 | `zanzibar_node_v2` | the graph index's nodes: an entity, a userset or a relation on an object | with the index |
-| `zanzibar_edge_v2` | the graph index's precomputed reachability, with reference counts | with the index |
-| `zanzibar_reach_out_v2` | not used yet: for a subject and a run of 4,096 node ids, the set of nodes it reaches | empty |
-| `zanzibar_reach_in_v2` | not used yet: for an object and a run of 65,536 node ids, the set of nodes that reach it, with reference counts | empty |
-| `zanzibar_reach_family_v2` | not used yet: which node ids of a run belong to one type and relation | empty |
-| `zanzibar_reach_where_v2` | not used yet: in which runs a subject reaches a node of one type and relation | empty |
+| `zanzibar_edge_v2` | not used: the graph index's reachability is in the four tables below | empty |
+| `zanzibar_reach_out_v2` | the graph index's precomputed reachability: for a subject and a run of 4,096 node ids, the set of nodes it reaches | with the index |
+| `zanzibar_reach_in_v2` | the same from the other end, with the reference counts: for an object and a run of 65,536 node ids, the set of nodes that reach it | with the index |
+| `zanzibar_reach_family_v2` | which node ids of a run belong to one type and relation | with the index |
+| `zanzibar_reach_where_v2` | in which runs a subject reaches a node of one type and relation | with the index |
 | `zanzibar_residue_v2` | the graph index's wildcard and exclusion state for relations that use `and` / `but not` | with the index |
-| `zanzibar_residue_ref_v2` | a reverse lookup for `zanzibar_residue_v2` | with the index |
-| `zanzibar_residue_by_subject_v2` | not used yet: the same reverse lookup as sets, one for a subject, a relation and a run of 4,096 node ids | empty |
-| `zanzibar_residue_star_v2` | not used yet: the objects whose relation a wildcard grants, as sets | empty |
+| `zanzibar_residue_ref_v2` | not used | empty |
+| `zanzibar_residue_by_subject_v2` | a reverse lookup for `zanzibar_residue_v2`: for a subject, a relation and a run of 4,096 node ids, the objects that name it | with the index |
+| `zanzibar_residue_star_v2` | the objects whose relation a wildcard grants, as sets | with the index |
 | `zanzibar_index_entity_v2` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation_v2` | one row per graph index store id: which numbering the integers belong to | per store |
 | `zanzibar_delta_outbox_v2` | a row for every change in reachability, read by the `and` / `but not` maintenance. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
@@ -104,13 +105,19 @@ reading a table.
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
 close every `Store` and `BitmapStore` instance on that store id, then delete its rows from all the
-tables you have in one transaction. (The `zanzibar_reach_*_v2` tables, `zanzibar_residue_by_subject_v2` and
-`zanzibar_residue_star_v2` are not listed below: they hold nothing yet.) Most tables carry the id in `store_id`; `zanzibar_store_v2` holds it in `id`
-and `zanzibar_index_cursor_v2` in `index_store_id`. Delete the graph index's rows before
-`zanzibar_store_v2`, which they reference. The SQL is yours to write and run; for example:
+tables you have in one transaction. Most tables carry the id in `store_id`; `zanzibar_store_v2` holds it in `id`
+and `zanzibar_index_cursor_v2` in `index_store_id`. Four tables of sets carry no store id: they
+know a store by its nodes, so delete from them first, while the nodes are still there. Delete the
+graph index's rows before `zanzibar_store_v2`, which they reference. The SQL is yours to write and run; for example:
 
 ```sql
 -- the graph index
+DELETE FROM zanzibar_reach_out_v2      WHERE subject_id IN (SELECT id FROM zanzibar_node_v2 WHERE store_id = :id);
+DELETE FROM zanzibar_reach_in_v2       WHERE object_id IN (SELECT id FROM zanzibar_node_v2 WHERE store_id = :id);
+DELETE FROM zanzibar_reach_where_v2    WHERE subject_id IN (SELECT id FROM zanzibar_node_v2 WHERE store_id = :id);
+DELETE FROM zanzibar_residue_by_subject_v2 WHERE subject_id IN (SELECT id FROM zanzibar_node_v2 WHERE store_id = :id);
+DELETE FROM zanzibar_reach_family_v2   WHERE store_id = :id;
+DELETE FROM zanzibar_residue_star_v2   WHERE store_id = :id;
 DELETE FROM zanzibar_residue_ref_v2    WHERE store_id = :id;
 DELETE FROM zanzibar_residue_v2        WHERE store_id = :id;
 DELETE FROM zanzibar_edge_v2           WHERE store_id = :id;

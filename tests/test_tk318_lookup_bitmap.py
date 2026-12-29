@@ -56,6 +56,7 @@ On PostgreSQL 16 (control ``35 passed``):
 from __future__ import annotations
 
 import random
+import re
 import threading
 
 from contextlib import contextmanager
@@ -75,7 +76,10 @@ from zanzibar.graphindex import wildcard
 from zanzibar.bitmap_lookup import LibraryIds
 from zanzibar.graphindex import Edge, Node
 from zanzibar.graphindex.id_map import GRAPH_ID_MAP
-from zanzibar.graphindex.models import IndexEntity, IndexGeneration, Residue, ResidueRef
+from zanzibar.graphindex.models import (IndexEntity, IndexGeneration, ReachFamily, ReachIn, ReachOut,
+                                        ReachWhere, Residue, ResidueBySubject, ResidueRef,
+                                        ResidueStar)
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import AdmissionRejected, parse_schema_ast
 from zanzibar.schema.syntax import _iter_directs
@@ -431,15 +435,35 @@ def test_an_answer_is_as_fresh_as_asked(session):
         stalled.lookup_reverse_bitmap('viewer', 'doc:secret', subject_type='user')
 
 
-def test_a_residue_id_without_a_name_is_refused_not_skipped(session):
+FORMS = pytest.mark.parametrize('form', ['sets', 'rows'])
+
+
+def _of_form(session, form, **kw) -> Store:
+    """The store ``s``, empty, with its pairs in ``form``; sets are what a new store gets."""
+    store = Store(session, 's', **kw)
+    if form == 'rows':
+        start_in_rows_form(session, 's')
+        session.commit()
+    return store
+
+
+@FORMS
+def test_a_residue_id_without_a_name_is_refused_not_skipped(session, form):
     """The id of a blocked subject that nothing names any more: left out, bob would be shown."""
-    store = Store(session, 's', schema=BLOCKED)
+    store = _of_form(session, form, schema=BLOCKED)
+    reverse_index = ResidueRef if form == 'rows' else ResidueBySubject
     store.add_tuple('user:*', 'viewer', 'doc:1')
     store.add_tuple('user:bob', 'blocked', 'doc:1')
-    assert session.scalar(select(func.count()).select_from(ResidueRef)) == 1
-    session.execute(delete(ResidueRef))
-    with pytest.raises(InvariantViolation, match='rebuild_index repairs'):
-        store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
+    assert session.scalar(select(func.count()).select_from(reverse_index)) == 1
+    before = store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
+    session.execute(delete(reverse_index))
+    if form == 'rows':
+        with pytest.raises(InvariantViolation, match='rebuild_index repairs'):
+            store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
+    else:           # a set store names the recorded ids from the node table: nothing is lost
+        again = store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
+        said = [(r.ids, r.covers_all, r.excluded, r.unmapped) for r in (before, again)]
+        assert before.excluded and said[0] == said[1]
 
 
 # --------------------------------------------------------------------------- the id map
@@ -699,15 +723,19 @@ def test_a_lookup_under_constant_writes_gives_up(session, monkeypatch):
     assert len(asked) == 10
 
 
-def test_the_graph_is_read_in_one_statement(session, engine):
-    """The same without a race, so SQLite shows it too."""
-    store = Store(session, 's', schema=BLOCKED)
+@FORMS
+def test_the_graph_is_read_in_one_statement(session, engine, form):
+    """The same without a race, so SQLite shows it too. Sets ask for the names of the ids in a
+    second statement; an id names one node for ever, so that one cannot mix two states."""
+    store = _of_form(session, form, schema=BLOCKED)
     store.add_tuple('user:*', 'viewer', 'doc:1')
     store.add_tuple('user:bob', 'blocked', 'doc:1')
     sent: list[str] = []
 
     def note(_conn, _cur, statement, *_):
-        if any(m.__tablename__ in statement for m in (Edge, Node, Residue, ResidueRef)):
+        if any(m.__tablename__ in statement for m in (
+                Edge, Node, Residue, ResidueRef, ReachIn, ReachOut, ReachWhere, ReachFamily,
+                ResidueBySubject, ResidueStar)):
             sent.append(statement)
     event.listen(engine, 'before_cursor_execute', note)
     try:
@@ -716,7 +744,9 @@ def test_the_graph_is_read_in_one_statement(session, engine):
         store.lookup_reverse_bitmap('viewer', 'doc:1', subject_type='user')
     finally:
         event.remove(engine, 'before_cursor_execute', note)
-    assert (forward, len(sent) - forward) == (1, 1)
+    assert (forward, len(sent) - forward) == ((1, 1) if form == 'rows' else (1, 2)), sent
+    if form == 'sets':                                  # the second one names nodes only
+        assert 'zanzibar_node_v2' in sent[-1] and not re.search('reach_|residue_', sent[-1])
 
 
 # --------------------------------------------------------------------------- the server only

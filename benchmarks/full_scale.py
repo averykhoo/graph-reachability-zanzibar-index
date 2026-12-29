@@ -626,11 +626,11 @@ class GraphSide(Engine):
 
     @staticmethod
     def build(session, form='rows'):
-        """``form='sets'``: the pairs as compressed sets, not the default until TK-372."""
+        """``form='rows'``: the pairs as rows, which only the tests and benchmarks can ask for."""
         from zanzibar.store import build as store_build
         shipped = store_build.bulk_build
-        if form == 'sets':
-            store_build.bulk_build = functools.partial(shipped, pair_sets=True)
+        if form == 'rows':
+            store_build.bulk_build = functools.partial(shipped, pair_sets=False)
         try:
             return f'build_index, {store_build.build_index(session, STORE).constructor}'
         finally:

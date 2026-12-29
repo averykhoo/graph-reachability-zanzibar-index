@@ -29,7 +29,7 @@ from zanzibar.graphindex import core
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import PathCountExceeded
 
@@ -77,9 +77,8 @@ def _pair(tmp_path, *before, form='rows'):
     engine = engine_for(tmp_path)
     worlds = [World(engine, PLAIN, store_id=i, paranoia='full') for i in ('new', 'old')]
     for w in worlds:
-        if form == 'sets':
-            start_in_set_form(w.session, w.store_id)
-            w.session.commit()
+        (start_in_set_form if form == 'sets' else start_in_rows_form)(w.session, w.store_id)
+        w.session.commit()
         assert _run(w, *adds(*DIAMOND, *HERE, *before)) == 'ok'
     return worlds
 
@@ -202,7 +201,7 @@ def test_a_row_that_keeps_a_path_is_no_longer_derived(tmp_path, form):
 
 def test_a_reached_person_in_a_later_piece_is_seen(tmp_path, monkeypatch):
     """Two ids a statement; b, the third, is the one something reaches."""
-    w = World(engine_for(tmp_path), SCHEMA)
+    w = World(engine_for(tmp_path), SCHEMA, rows=True)
     with closing(w):
         w.run(*adds(GRANT, *KEPT))
         people = _people(w, 'acb')

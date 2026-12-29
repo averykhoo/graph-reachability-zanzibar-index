@@ -273,7 +273,10 @@ def check_invariants(session: Session, store_id: str,
     A store whose pairs are compressed sets is held to the same invariants and, on the way,
     to the rules of that form (``pairaudit.py``: both directions, path counts recounted from
     the direct edges, families, ``reach_where``, dead ids, empty rows). It stores no
-    ``derived`` flag, so I5 has nothing to check there.
+    ``derived`` flag, so I5 is held by the write's refusal (``core.py``) and checked here only
+    in part: a direct edge into a derived relation is refused when its object node is
+    implicit, or when it was added twice. One stray edge onto a node that is already
+    explicit, as the processor's own are, passes; only ``audit_fixpoint`` finds it.
 
     Not here, by design: I9 is the processor's fixpoint audit (``audit_fixpoint``) and
     I11/I12 are cross-store snapshot comparisons the test harness makes.

@@ -57,11 +57,12 @@ from tests.cascade_world import World, bare
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, stored_pairs
-from zanzibar.graphindex import core, overlay, processor
+from zanzibar.graphindex import core, overlay, pairsets, processor
 from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node, Residue
+from zanzibar.graphindex.models import Edge, Node, ReachIn, Residue
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import Entity, RelationalTriple
@@ -638,12 +639,19 @@ def test_a_reader_between_two_writes_sees_the_first(worlds):
     same_as_built(worlds, w)
 
 
-def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, opened):
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
+def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, opened, rows):
     """And what it changes is read again."""
-    w = worlds(DOC)
+    w = worlds(DOC, rows=rows)
     w.run(*add(*G_D))
-    count_edges = lambda: w.session.execute(select(func.count()).select_from(Edge).where(
-        Edge.store_id == w.store_id)).scalar_one()
+
+    def count_edges():
+        if rows:
+            return w.session.execute(select(func.count()).select_from(Edge).where(
+                Edge.store_id == w.store_id)).scalar_one()
+        mine = select(Node.id).where(Node.store_id == w.store_id)
+        said = w.session.execute(select(ReachIn.body).where(ReachIn.object_id.in_(mine)))
+        return sum(len(pairsets.decode_in(body).members) for body, in said)
     before = count_edges()
     del opened[:]
     with w.widx.idx._write_call() as m:
@@ -814,7 +822,7 @@ def test_the_locks_come_first_and_in_their_order(worlds, count):
     lock = ('FOR UPDATE',) if w.engine.dialect.name == 'postgresql' else ('UPDATE',)
     said = count(w, lambda: store.add_tuple('user:a', 'member', 'group:g'))
     source, index = (first(said, *lock, f'zanzibar_{t}') for t in ('schema_record', 'store_v2'))
-    reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'edge_v2', 'residue_v2', 'delta_outbox_v2')]
+    reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'reach_', 'residue_v2', 'delta_outbox_v2')]
     assert source < index < min(reads), said
     w.session.commit()
     said = count(w, lambda: w.widx.idx.add_edge('...', 'user', 'a', 'member', 'group', 'g'))
@@ -988,11 +996,16 @@ def test_a_tuple_goes_and_comes_back_in_one_batch(worlds, bound, monkeypatch, ro
     """``sync``: a ``Store`` in sync mode writes once more and catches up with an async one on the
     way. ``async``: ``catch_up``. ``batch``: the edges in one open call of ``WildcardIndex``."""
     first, back, then = AGAIN[side]
-    w = worlds(DOC, paranoia='residue')
+    # the broken delete of edge rows needs a store that has edge rows
+    rows = broken is _old_row_stays
+    w = worlds(DOC, paranoia='residue', rows=rows and route == 'batch')
     if route == 'batch':
         w.run(*add(*first))
     else:
         store = Store(w.session, 'lags', schema=DOC, sync=False)
+        if rows:
+            start_in_rows_form(w.session, 'lags')
+            w.session.commit()
         for raw in first:
             store.add_tuple(*raw)
         store.catch_up()
@@ -1172,7 +1185,8 @@ def test_one_grant_less_does_not_read_the_others(worlds, opened, monkeypatch):
 def test_the_people_of_a_large_edge_are_read_through_their_index(worlds, bound, monkeypatch):
     """The database may not walk the pairs of the whole store for them. Asked of SQLite without
     statistics, where the prototype did."""
-    w = worlds(HEAD + 'type doc\n  relations\n    define r: [group#member]\n', paranoia='off')
+    w = worlds(HEAD + 'type doc\n  relations\n    define r: [group#member]\n', paranoia='off',
+               rows=True)                       # the statement and the index are the rows'
     w.run(*add(*(bare(f'u{i}', 'member', 'group:g') for i in range(30))))
     bound(5)
     said = []
@@ -1214,19 +1228,21 @@ GROWTH = {
 }
 
 
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
 @pytest.mark.parametrize('name', GROWTH)
-def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
+def test_the_statements_do_not_grow_with_the_rows(worlds, count, name, rows):
     """How many statements one write takes does not depend on how many rows it moves."""
     schema, tuples, raw = GROWTH[name]
     said = {}
     for n in (6, 60):
-        w = worlds(schema, paranoia='off')
+        w = worlds(schema, paranoia='off', rows=rows)
         w.run(*add(*tuples(n)))
         for how in ('outer', 'public'):
             w.session.expunge_all()
             said[n, how] = [len(count(w, lambda w=w, op=op, how=how: send(w, [(op, raw)], how)))
                             for op in ('add', 'remove')]
-    assert said[6, 'outer'] == said[60, 'outer'] == STATEMENTS[name], said
+    pins = STATEMENTS if rows else STATEMENTS_ON_SETS
+    assert said[6, 'outer'] == said[60, 'outer'] == pins[name], said
     assert said[6, 'public'] == said[60, 'public'], said
 
 
@@ -1235,6 +1251,14 @@ def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
 #: Two adds went down on 2026-12-26 (from 22 and 27): a key that gains an edge is no longer
 #: asked whether its node can be collected (``blocks.py::_write``). "Many pages below one" went
 #: from 31 to 30 on 2026-12-28: its component is solved by depth levels (TK-383).
+STATEMENTS_ON_SETS = {
+    'one person, many documents': [32, 41],
+    'one document of a group with many': [40, 43],
+    'many people on one document': [33, 41],
+    'a folder that leads to many documents': [47, 53],
+    'many pages below one': [51, 51],
+}
+#: The same on rows.
 STATEMENTS = {
     'one person, many documents': [19, 22],
     'one document of a group with many': [23, 29],

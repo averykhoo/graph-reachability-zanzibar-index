@@ -29,7 +29,7 @@ stores, for every pair of things connected by at least one path, a row saying so
 `folder:projects#viewer`, and so on. That is the *transitive closure* of the relationship
 graph. A check is then a small, fixed number of indexed database lookups, however large
 the data and however deep the nesting. A write
-does the work: adding one tuple adds a row for every new pair it connects, which can be
+does the work: adding one tuple stores every new pair it connects, which can be
 many, and removing it takes them away again. [How the graph index works](graph-index.md)
 explains how that is kept exact.
 
@@ -55,10 +55,10 @@ set engine is the other end, where nothing is remembered between questions.
 
 | | graph index | set engine |
 |---|---|---|
-| what it stores | a row for every connected pair, in the database | the tuples, in the database and as bitmaps in memory |
+| what it stores | every connected pair, in the database, packed into compressed sets | the tuples, in the database and as bitmaps in memory |
 | cost of a write | grows with the number of pairs the write connects or disconnects | small and roughly constant |
 | cost of a check | a few indexed lookups, independent of data size and nesting depth | grows with nesting depth and fan-out |
-| lookups ("what can alice view?") | read straight from the stored rows | computed on demand |
+| lookups ("what can alice view?") | read straight from the stored pairs | computed on demand |
 | `and` / `but not` | maintained by an extra step on each write ([how](boolean-operators.md)) | ordinary set operations on read |
 | state on open | nothing to rebuild; the rows are in the database | rebuilt in memory by replaying the store's tuples |
 

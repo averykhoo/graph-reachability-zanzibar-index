@@ -488,11 +488,16 @@ def test_no_statement_takes_more_ids_than_the_limit(tmp_path, monkeypatch):
     assert core.IDS_PER_STATEMENT == 12 and sum(1 for sql, _ in seen if sql == 'SELECT') > 20
 
 
-def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
+# The statements of those reads on a store of sets, measured 2026-12-29.
+SET_STATEMENTS = {'sqlite': 26, 'postgresql': 22}
+
+
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
+def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path, rows):
     """The REAL limit, on reads larger than it: no statement passes 999 parameters, SQLite's
     limit before 3.32. The ids need not exist, only the statements are looked at. SABOTAGE,
     2026-12-24: IDS_PER_STATEMENT = 10**6 is red with "4001 parameters in one statement"."""
-    w = World(engine_for(tmp_path), SCHEMA)
+    w = World(engine_for(tmp_path), SCHEMA, rows=rows)
     with closing(w), _statements(w.engine) as seen:
         some = range(10**6, 10**6 + 1000)
         w.widx.idx._load_nodes(some)
@@ -504,7 +509,10 @@ def test_the_shipped_limit_fits_the_oldest_sqlite(tmp_path):
         assert 900 <= most <= 999, f'{most} parameters in one statement'
         # What one row holds, not two reads of 500; a server takes the pairs as one array each.
         pairs = 4 * 3 + 2 if w.engine.dialect.name == 'sqlite' else 3
-        assert len(seen) == 2 + 5 + pairs
+        if rows:
+            assert len(seen) == 2 + 5 + pairs
+        else:                   # a set's members are read by holder and pair family
+            assert len(seen) == SET_STATEMENTS[w.engine.dialect.name], len(seen)
 
 
 def test_the_writes_do_not_look_up_people_the_set_has_read(tmp_path, monkeypatch):

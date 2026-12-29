@@ -55,13 +55,14 @@ and got the witness that now fails.
 import logging
 from collections import Counter
 from contextlib import closing, contextmanager
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
-from tests.cascade_world import World, bare, engine_for
+from tests.cascade_world import World as _World, bare, engine_for
 from tests.one_at_a_time import object_by_object
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
@@ -75,6 +76,9 @@ from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import (ClosureFanoutExceeded, PathCountExceeded, UnsupportedByGraphIndex,
                              parse_openfga_schema)
+
+# The edge-batch writer writes edge rows, which only a store kept as rows has.
+World = partial(_World, rows=True)
 
 
 class OneEdge(DeltaProcessor):

@@ -45,7 +45,7 @@ from zanzibar.graphindex import wildcard as wildcard_module
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.pairform import SETS_FORM, start_in_set_form
+from zanzibar.graphindex.pairform import ROWS_FORM, SETS_FORM, set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, parse_schema_ast
 from zanzibar.schema.errors import AdmissionRejected
@@ -478,18 +478,21 @@ def test_an_async_store_of_the_set_form_catches_up(engine):
         assert not store.check('user:bo', 'can_view', 'doc:1')
         assert 'doc:1' not in repr(store.lookup('user:bo'))
         rebuild_index(s, 'src')
-        assert s.get(IndexStore, 'src').description == ''
+        assert s.get(IndexStore, 'src').description == SETS_FORM
         store = Store(s, 'src')
         assert not store.check('user:bo', 'can_view', 'doc:1')
 
 
 @pytest.mark.parametrize('bulk', [True, False])
-def test_rebuild_returns_a_set_store_to_rows(engine, bulk):
+def test_rebuild_of_a_set_store_marked_back_returns_it_to_rows(engine, bulk):
+    """The rows mark is the tests' way back; a rebuild goes by it."""
     with Session(engine) as s:
         _sets_store(s)
+        set_form(s, 'src', sets=False)
         s.commit()
         rebuild_index(s, 'src', bulk=bulk)
-        assert s.get(IndexStore, 'src').description == ''
+        assert s.get(IndexStore, 'src').description == ROWS_FORM
+        assert s.execute(select(Edge.id).where(Edge.store_id == 'src').limit(1)).first()
         store = Store(s, 'src')
         assert store.check('user:al', 'can_view', 'doc:1')
         store.remove_tuple('user:al', 'member', 'group:a')
@@ -498,7 +501,8 @@ def test_rebuild_returns_a_set_store_to_rows(engine, bulk):
 
 def test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer(engine):
     """A writer that waits for the lock of a build into the set form reads the mark that build
-    made: on PostgreSQL the locking statement returns the row as committed."""
+    made: on PostgreSQL the locking statement returns the row as committed. A writer that went
+    by an older row would find nodes under no mark and write rows beside the sets."""
     with Session(engine) as s:
         s.add(IndexStore(id='late'))
         s.commit()
@@ -517,8 +521,7 @@ def test_the_mark_of_an_uncommitted_build_is_seen_by_a_waiting_writer(engine):
 
     with Session(engine) as s:
         held = ReachabilityIndex(s, store_id='late')
-        held._lock_store()
-        start_in_set_form(s, 'late')
+        held.add_edge('...', 'user', 'early', 'viewer', 'doc', '1')
         writer = threading.Thread(target=write)
         writer.start()
         writer.join(1.0)

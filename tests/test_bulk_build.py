@@ -29,7 +29,9 @@ from zanzibar.schema import AdmissionRejected
 from zanzibar.store import TupleSource, build_index, save_schema
 from zanzibar.graphindex.invariants import check_invariants, snapshot_rows
 from zanzibar.graphindex.models import DeltaOutbox, Node, Residue
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.pairstore import iter_pairs
+from zanzibar.graphindex.models import IndexStore
 from zanzibar.setengine.models import RelationTuple
 from tests.oracle import Oracle, OracleTuple
 from tests.test_wildcard_property import OBJECT_WC, _query_grid
@@ -587,7 +589,9 @@ def _assert_r4bf_features(name: str, compiled, nodes: dict, edges: dict,
         assert promoted_out, \
             '[derived_member] expected a sticky-promoted member(group) public node ' \
             'with an outgoing edge (derived node extending the closure)'
-        assert any(d for (_a, _b), (_dir, _ind, d) in edges.items()), \
+        # only the processor writes a direct edge into a derived relation
+        assert any(direct > 0 and (b[1], b[0]) in compiled.plans
+                   for (_a, b), (direct, _ind, _d) in edges.items()), \
             '[derived_member] expected processor-written derived edges'
 
     if name == 'demorgan1':
@@ -666,8 +670,11 @@ def _assert_r4bf_features(name: str, compiled, nodes: dict, edges: dict,
             'edge-free/explicit/rc=0'
 
 
+@pytest.mark.parametrize('form', ['sets', 'rows'])
 @pytest.mark.parametrize('corpus', _CORPORA, ids=lambda c: c[0])
-def test_bulk_build_identical_to_incremental(session, corpus):
+def test_bulk_build_identical_to_incremental(session, corpus, form):
+    """``sets`` is what a build makes; ``rows`` has the ``derived`` flag, which is compared
+    there."""
     name, schema, object_wc, tuples, grid = corpus
     src_store = f'{name}_src'
     inc_store = f'{name}_inc'
@@ -675,6 +682,13 @@ def test_bulk_build_identical_to_incremental(session, corpus):
 
     present = _seed_source(session, src_store, schema, object_wc, tuples)
     assert present, f'[{name}] no tuples landed -- corpus is vacuous'
+
+    if form == 'rows':
+        for index in (inc_store, bulk_store):
+            session.add(IndexStore(id=index))
+            session.commit()
+            start_in_rows_form(session, index)
+            session.commit()
 
     # Build the SAME snapshot two ways into two separate index stores.
     _, _, _ = build_index(session, src_store, index_store_id=inc_store, bulk=False)
@@ -713,6 +727,11 @@ def test_bulk_build_identical_to_incremental(session, corpus):
             f'[fanin] expected direct fan-in multiplicity >= 2; got max {max_direct}'
         assert any(v[0] == 0 and v[1] >= 2 for v in edges.values()), \
             '[fanin] expected a pure-indirect pair with count >= 2 through an m>=2 edge'
+
+    flags = {v[2] for v in edges.values()}
+    assert flags <= ({None} if form == 'sets' else {True, False}), (form, flags)
+    if form == 'rows' and name == 'derived_member':
+        assert True in flags, '[derived_member] no edge is stamped derived'
 
     # R4-BF gate extension (design §5): the new corpora must actually reach the
     # state-shaping features they were added for (anti-vacuity).

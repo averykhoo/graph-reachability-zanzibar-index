@@ -78,6 +78,7 @@ from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants
                                             snapshot_rows)
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.setengine import SetEngine
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.store import (Store, TupleSource, build_index, open_graph_index, open_set_engine,
                             rebuild_index, save_schema)
 from zanzibar.store.apply import advance_index, ensure_cursor
@@ -263,10 +264,12 @@ def test_a_built_index_matches_the_oracle(session, how, bulk, seed):
 class _Graph:
     """``WildcardIndex`` + ``DeltaProcessor`` driven by hand, as a direct user does."""
 
-    def __init__(self, session, schema=MIXED):
+    def __init__(self, session, schema=MIXED, rows=False):
         self.session, self.ruleset = session, parse_openfga_schema(schema)
         save_schema(session, 'x', schema)
         self.widx, _ = open_graph_index(session, 'x', ruleset=self.ruleset)
+        if rows:
+            start_in_rows_form(session, 'x')
         self.proc = DeltaProcessor(self.widx, self.ruleset.compiled)
 
     def apply(self, op, t):
@@ -350,8 +353,9 @@ def test_the_set_engine_and_a_second_one(session):
 
 
 def test_the_checkers_see_a_row_staged_by_hand(session):
-    """A verifier that misses a pending corrupt row would pass it."""
-    g = _Graph(session)
+    """A verifier that misses a pending corrupt row would pass it. On rows: a pair staged by
+    hand is an ORM row there, and a node by hand beside sets is already a refusal."""
+    g = _Graph(session, rows=True)
     g.apply('add', ('...', 'user', 'a', 'v', 'doc', 'd'))
     session.commit()
     before = snapshot_rows(session, 'x')
@@ -728,9 +732,12 @@ UNDECORATED = {
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
             'write_snapshot_marker'},
     'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
-    'graphindex.pairform': {STATEMENT: 'set_form forget_old_form',
-                            'tests and benchmarks: an UPDATE, then asks for a node, which '
-                            'is never pending outside a decorated call': 'start_in_set_form'},
+    'graphindex.pairform': {
+        STATEMENT: 'set_form forget_old_form form_epoch',
+        'under the store lock of a decorated caller, after its flush: asks for a node':
+            'adopt_sets',
+        'tests and benchmarks: an UPDATE, then asks for a node, which is never pending '
+        'outside a decorated call': 'start_in_set_form start_in_rows_form'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
                'families_of forward reached reached_of reverse is_dense names_of residue_grants'},
@@ -901,7 +908,7 @@ def test_the_instrument_sees_an_unflushed_read(unflushed_reads, engine):
         assert unflushed_reads == []                         # nested calls are decorated
         s.add(Node(store_id='x', predicate='m', type='group', name='z'))
         assert g.widx.check('m', 'group', 'z', 'm', 'group', 'h') is False
-        assert ('any_pair', ['zanzibar_node_v2']) in unflushed_reads
+        assert ('any_pair_of_sets', ['zanzibar_node_v2']) in unflushed_reads
         s.rollback()
 
 

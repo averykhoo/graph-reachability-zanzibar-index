@@ -57,7 +57,8 @@ from zanzibar.graphindex import pairaudit, residuesets, bulk_build as bulk_modul
 from zanzibar.graphindex import pairsets, stored_pairs
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, Node, ReachIn, ReachOut
+from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn, ReachOut
+from zanzibar.graphindex.pairform import ROWS_FORM, SETS_FORM
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import ALL_SETOPS
 from zanzibar.store import TupleSource, build_index, rebuild_index
@@ -84,12 +85,19 @@ def _tiny_limits(patch):
 
 
 def build(session, index, *, sets, module=bulk_module, ops=None, how=build_index, source='src'):
-    """``how`` (build or rebuild) of ``index`` with one of the two writers of ``module``."""
+    """``how`` (build or rebuild) of ``index`` with one of the two writers of ``module``. The
+    mark is checked after it: comparisons of the two writers must not compare sets with sets.
+
+    SABOTAGE, 2026-12-29, the writer patched in with ``pair_sets=True`` whatever ``sets``
+    says: ``84 failed, 22 passed``."""
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
         warnings.simplefilter('ignore')
         patch.setattr(store_build, 'bulk_build',
                       functools.partial(module.bulk_build, pair_sets=sets, ops=ops))
-        return how(session, source, index_store_id=index)
+        out = how(session, source, index_store_id=index)
+    said = session.execute(select(IndexStore.description).where(IndexStore.id == index)).scalar()
+    assert said == (SETS_FORM if sets else ROWS_FORM), ('this builds two forms', index, said)
+    return out
 
 
 def key_of(node: Node) -> tuple:
@@ -312,7 +320,7 @@ def _rebuild_over_data(engine, patch, family='groups', seed=1) -> None:
         assert tables_of(s, 'other', SMALL) == kept
         theirs = set(nodes_of(s, 'other'))
         _revoke(s, 4)
-        build(s, 'sets', sets=False, how=rebuild_index)         # today's default writer
+        build(s, 'sets', sets=False, how=rebuild_index)         # the rows writer
         in_rows, out_rows, family_rows, where = stored_tables(s, SMALL)
         left = {'reach_in': {k for k in in_rows if k[0] not in theirs},
                 'reach_out': {k for k in out_rows if k[0] not in theirs},

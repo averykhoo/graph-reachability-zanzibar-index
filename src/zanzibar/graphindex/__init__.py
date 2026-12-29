@@ -3,7 +3,7 @@ wildcard bridges and the boolean derived-relation read path (``WildcardIndex``),
 derived (``and`` / ``but not``) relations ``DeltaProcessor`` maintains.
 
 ``check`` is a few indexed lookups whatever the data size; writes pay to keep the closure
-current. The state lives in ``zanzibar_*`` tables (``Node``, ``Edge``, ``IndexStore``).
+current. The state lives in ``zanzibar_*`` tables; the pairs are kept as compressed sets.
 Most programs reach it through ``zanzibar.store.Store``, whose ``lookup`` /
 ``lookup_reverse`` return this package's ``LookupResult``. ``stored_pairs`` reads every pair
 the index holds.

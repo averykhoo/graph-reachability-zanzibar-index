@@ -635,7 +635,7 @@ def test_graph_full_churn_restores(name):
 #     that the driven remove path drained completely and that the bulk build
 #     wrote nothing extra. It is exactly why the floor is on the SWEEP and not
 #     per cell.
-#   * derived-arm state (processor-stamped `derived` edges + symbolic residues)
+#   * derived-arm state (direct edges into derived relations + symbolic residues)
 #     over the sweep, MINIMUM over the 17 boolean corpora = 1
 #     (`nary_intersection`: 1 derived edge, 0 residues). Measured 2026-09-20, when
 #     13 of the 26 corpora THEN in `SCHEMAS` carried a derived edge at all and 5
@@ -646,21 +646,29 @@ _MIN_BULK_DERIVED_STATE = 1
 
 
 def _derived_edge_flags(session, store_id):
-    """Per-edge `Edge.derived` stamp (I5), keyed id-free like `snapshot_rows`.
-
-    `invariants.py::snapshot_rows` captures `direct_edge_count` /
-    `indirect_edge_count` but NOT `derived`, so `_graph_state` cannot see a
-    constructor that materializes the right closure with the wrong I5
-    provenance stamp. This is the one field added on top of it here; measured
-    2026-09-20 to redden under the bulk-backfill control in the test docstring
-    below (12 of 130 cells) while staying green on the clean tree (0 of 130).
-    """
+    """Per-pair ``derived`` stamp (I5), keyed id-free like ``snapshot_rows``. The stores here
+    keep their pairs as sets, which hold no stamp, so every third member is ``None``."""
     from zanzibar.graphindex.models import Node
     from zanzibar.graphindex.pairstore import iter_pairs
     nodes = session.exec(select(Node).where(Node.store_id == store_id)).all()
     by_id = {n.id: (n.predicate, n.type, n.name, n.wildcard) for n in nodes}
     return Counter((by_id[e.subject_id], by_id[e.object_id], e.derived)
                    for e in iter_pairs(session, store_id))
+
+
+def _derived_arm_edges(session, store_id, derived_families):
+    """How many direct edges end on a node of a derived relation: only the delta processor
+    writes one (``core.py`` refuses any other writer).
+
+    SABOTAGE, 2026-12-29, edges counted by ``e.derived is True`` (sets have no flag), which the
+    anti-vacuity floor below must notice: ``11 failed, 19 passed``. SABOTAGE, the same day, the
+    stamp of ``_derived_edge_flags`` read as ``False`` where a store has none: ``30 failed``."""
+    from zanzibar.graphindex.models import Node
+    from zanzibar.graphindex.pairstore import iter_pairs
+    theirs = {n.id for n in session.exec(select(Node).where(Node.store_id == store_id)).all()
+              if (n.type, n.predicate) in derived_families}
+    return sum(e.object_id in theirs and e.direct_edge_count > 0
+               for e in iter_pairs(session, store_id))
 
 
 def _flag_diff(driven: Counter, bulk: Counter) -> str:
@@ -721,7 +729,7 @@ def test_graph_remove_bulk_build_survivors(name):
           a defect both constructors shared would still fail here);
       (b) driven state == bulk state, id-free, via `_graph_state`
           (`snapshot_rows` node/edge multisets + symbolic residues);
-      (c) driven per-edge `derived` flags == bulk's (`_derived_edge_flags`) —
+      (c) the per-pair `derived` stamp is absent on both (`_derived_edge_flags`; sets keep none) —
           the I5 stamp `snapshot_rows` does not carry;
       (d) driven grid `check` == bulk grid `check` over the full universe;
       (e) the BULK constructor is the one that actually RAN. `bulk_build_drive`
@@ -959,6 +967,8 @@ def test_graph_remove_bulk_build_survivors(name):
         _assert_poisoned('graph (bulk arm)', name, seed, poisoned)
         driven_state = _graph_state(session, widx)
         driven_flags = _derived_edge_flags(session, store_id)
+        derived_families = ruleset.schema_info.derived_families if boolean else frozenset()
+        n_derived_state += _derived_arm_edges(session, store_id, derived_families)
         driven = [bool(widx.check(*q)) for q in queries]
 
         # The OFFLINE bootstrap over the same survivors — a different
@@ -978,7 +988,6 @@ def test_graph_remove_bulk_build_survivors(name):
 
         (d_nodes, d_edges), d_res = driven_state
         n_state_rows += sum(d_nodes.values()) + sum(d_edges.values())
-        n_derived_state += sum(c for k, c in driven_flags.items() if k[2])
         n_derived_state += len(d_res)
 
         # (b) state convergence of the two CONSTRUCTORS.
@@ -990,7 +999,10 @@ def test_graph_remove_bulk_build_survivors(name):
             f'  driven edges={driven_state[0][1]}\n  bulk   edges={bulk_state[0][1]}\n'
             f'  driven residues={driven_state[1]}\n  bulk   residues={bulk_state[1]}')
 
-        # (c) the I5 `derived` stamp, which `snapshot_rows` does not carry.
+        # (c) the I5 `derived` stamp, which `snapshot_rows` does not carry. Sets have none;
+        # both sides are asserted to be sets, and what only the processor may write is
+        # refused at the write.
+        assert {k[2] for k in (*driven_flags, *bulk_flags)} <= {None}
         assert driven_flags == bulk_flags, (
             f'[{name} seed={seed}] driven/BULK-BUILT per-edge `derived` flag '
             f'divergence (I5 provenance stamp):\n'
@@ -1031,7 +1043,7 @@ def test_graph_remove_bulk_build_survivors(name):
     if boolean:
         assert n_derived_state >= _MIN_BULK_DERIVED_STATE, (
             f'[{name}] ANTI-VACUITY: a BOOLEAN corpus whose sweep produced '
-            f'{n_derived_state} derived-arm state row(s) (processor-stamped '
+            f'{n_derived_state} derived-arm state row(s) (direct-into-derived '
             f'edges + residues), floor {_MIN_BULK_DERIVED_STATE} — '
             f'the boolean half of the bulk constructor is what this arm '
             f'exists to reach, and it wrote nothing to compare.')
