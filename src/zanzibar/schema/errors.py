@@ -220,7 +220,7 @@ class PathCountExceeded(IndexResourceLimit):
     BOTH dialects, so the same write is refused the same way on SQLite as on PostgreSQL.
     """
     # TK169 (2026-10-28), moved out of the docstring: the bound is
-    # graphindex/core.py::MAX_PATH_COUNT (not exported), over Edge.indirect_edge_count.
+    # graphindex/core.py::MAX_PATH_COUNT (not exported), over the path count of a pair.
     # Before this refusal the write failed at FLUSH with a raw DataError (PostgreSQL, K=31)
     # or OverflowError (SQLite, K=63), which Store._write treated as an unknown bug.
     # Saturating the count instead was rejected: it breaks the exact decrement a later

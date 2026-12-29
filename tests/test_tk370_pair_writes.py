@@ -1,60 +1,26 @@
-"""A write on a store whose pairs are compressed sets (``graphindex/pairwrites.py``) leaves the
-same state and gives the same answers as the same write on edge rows; all four tables agree after
-it; and no commit can follow a write that was cut off part way.
+"""A write on the compressed pair tables (``graphindex/pairwrites.py``) leaves the state a fresh
+bulk build of the same tuples holds; all four tables agree after it; and no commit can follow a
+write that was cut off part way.
 
-Two stores, ``rows`` and ``sets``, live in one database and get the same writes. After each one
-this module compares their pairs with both counts, nodes, residues and new outbox rows by NAME
-(ids differ), asks every question of both and of ``tests/oracle.py``, and reads the four pair
-tables against each other. Each form's stored counts are also held to ``count_referee.py``: the
-closure of its direct counts, and one reference of a node for each direct edge at it. Rows of ids are cut small and few pairs may wait, so that one write is
-sent in many pieces and crosses borders. Runs on SQLite, and on PostgreSQL with
-``ZANZIBAR_TEST_DSN``.
+After each write this module compares the store's pairs with both counts, nodes, residues and
+references by NAME with a bulk build of its own tuple log, holds the stored counts to
+``count_referee.py`` (the closure of the direct counts, one reference of a node for each direct
+edge at it), the new outbox rows to the pairs that appeared and went, asks every question of it
+and of ``tests/oracle.py``, and reads the four pair tables against each other. Rows of ids are
+cut small and few pairs may wait, so that one write is sent in many pieces and crosses borders.
+Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
 
-Row: TK-370. Timings and notes: docs/tk370-pair-writes-2026-12-26.md.
+Row: TK-370; the second writer was the edge-row form until TK-372. Timings and notes:
+docs/tk370-pair-writes-2026-12-26.md (with the sabotage runs of that time).
 
-Sabotage (each applied alone to a copy of the tree, run 2026-12-27 against this module with
-``-k``; ``PairSets``/overlay lines in ``src/zanzibar/graphindex``; the line shown is what it
-printed, shortened only at ``...``):
+Sabotage (each applied alone, run 2026-12-29 against this module):
 
-* one table not sent (``reach_where`` bits never set): ``AssertionError: ('missing', {(4, 'doc',
-  'viewer', 3), ...`` in ``test_one_history_on_both_forms[50000-True-residue]``
-* the store lock removed (the mark read with a plain SELECT), on PostgreSQL: ``AssertionError:
-  ['written']`` / ``where False = is_alive()`` in ``test_a_second_writer_waits_and_both...``
-* a dead node kept in its family (``nodes_died`` sends nothing): ``('unlisted', set(), 'dead or
-  wrong', {(44, 'doc', 'can_edit')})``; 4 failed
-* a new node not listed (``nodes_born`` sends nothing): ``('unlisted', {(4, 'group', 'member'),
-  ...``
-* a stored pair sent whole, not as the change: ``AssertionError: pairs``
-* ``held_directly`` never counts what is stored: ``('sets', 'held_directly', 50000)``; 4 failed
-* the count of direct pairs kept over a ``send``: ``assert True is (0 > 0)`` in
-  ``test_held_directly_after...[True]``
-* too many pairs answered as read: ``assert True is False ... read_out((8,), at_most=(10 - 1))``
-* ``send`` not torn while it writes, on sets: ``assert 2 == 1  where 2 = len([1, 1])`` (the
-  write sent again after half a send); 3 failed, ``[...-between edges]``
-* a node's two writes not one torn change: ``Failed: DID NOT RAISE InterruptedWrite``; 6 failed
-* the I14 fallback to the sets swallows the violation: ``DID NOT RAISE InvariantViolation``
-* a store with nodes may start in the set form: ``DID NOT RAISE InvariantViolation``
-* ``find`` asking predicates x names on sets: ``assert not ['SELECT zanzibar_node.id, ...``
-* ``know`` asking by store and id on sets: ``assert not ['SELECT zanzibar_node.id,
-  zanzibar_node.predicate, ...``
-* a removal held to the path limit (``PairRow.put``): ``InvariantViolation: direct count 0 with
-  path count 5``
-* a form changed under an open call let through: ``DID NOT RAISE InvariantViolation``
-* ``remove_edge_by_id`` without its check of the two nodes: ``DID NOT RAISE Exception`` in
-  ``test_another_stores_ids_are_refused...``
-* ``know`` asking by store and id, under the plan test: ``assert not {'SELECT zanzibar_node.id,
-  ... 'SEARCH zanzibar_node USING ... (store_id=?)'``
-
-The ``count_referee.py`` check in ``state``, each fault alone:
-
-* ``closure`` gives ``(1, 1)`` for every pair (``one_history and residue``): ``AssertionError:
-  ('referee: pair -> (stored, computed)', {(..., ('can_view.0', 'doc', '1', '')): ((0, 2),
-  (1, 1)), ...``; 2 failed
-* ``InRow.put`` keeps a path count above the direct count one too low (same selection):
-  ``... ((0, 1), (0, 2)), ...``; 2 failed
-* ``InRow.put`` keeps a direct count above 1 one too low (``pair_born_with_two or
-  one_history``): ``('referee: pair -> (stored, computed)', {(('...', 'user', 'al', ''),
-  ('viewer', 'doc', '1', '')): ((1, 2), (1, 1))})``; 1 failed
+* ``reach_where`` not sent, with ``test_matrix`` and ``test_lookup_oracle``: ``113 failed, 49 passed``
+* a new node not listed (``nodes_born`` sends nothing): ``61 failed, 20 passed``
+* a dead node kept in its family (``nodes_died`` sends nothing): ``29 failed, 52 passed``
+* a stored pair sent whole, not as the change: ``65 failed, 16 passed``
+* a new pair not sent: ``80 failed, 1 passed``
+* the store lock not taken, on PostgreSQL, ``-k second_writer``: ``1 failed``
 """
 from __future__ import annotations
 
@@ -78,20 +44,16 @@ from tests.dbengine import (_sqlite_file_engine, another_engine, rdbms_dsn, rdbm
 from tests.oracle import Oracle, OracleTuple
 from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
-from zanzibar.graphindex import bulk_build as bulk_module
-from zanzibar.graphindex import pairaudit, pairfacts, pairsets, pairstore, residuesets
+from zanzibar.graphindex import pairaudit, pairfacts, pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_i14_delta
 from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node,
+from zanzibar.graphindex.models import (DeltaOutbox, IndexEntity, IndexStore, Node,
                                         ReachFamily, ReachIn, ReachOut, ReachWhere, Residue,
-                                        ResidueBySubject, ResidueRef)
-from zanzibar.graphindex.pairform import (SETS_FORM, set_form, start_in_rows_form,
-                                       start_in_set_form)
+                                        ResidueBySubject)
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected, InterruptedWrite
-from zanzibar.store import Store, build_index
-from zanzibar.store import build as store_build
+from zanzibar.store import Store, build_index, rebuild_index
 from zanzibar.store.apply import advance_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -187,13 +149,8 @@ def _key(n: Node) -> tuple:
     return n.predicate, n.type, n.name, n.wildcard
 
 
-def _is_sets(session, store_id) -> bool:
-    return session.execute(select(IndexStore.description)
-                           .where(IndexStore.id == store_id)).scalar() == SETS_FORM
-
-
 def consistent(session, store_id) -> dict[tuple[int, int], tuple[int, int]]:
-    """The four pair tables of a set store, read against each other and against the nodes: a
+    """The four pair tables of a store, read against each other and against the nodes: a
     pair is in both directions or neither, every concrete node is in its family and nothing
     else is, ``reach_where`` names exactly the chunks with a reached node of a family, no row
     holds nothing and no row is kept for a dead id. Returns the pairs."""
@@ -237,22 +194,15 @@ def consistent(session, store_id) -> dict[tuple[int, int], tuple[int, int]]:
                   and not pairsets._is_leaf(nodes[o].predicate)}
     assert where == want_where, ('missing', want_where - where, 'extra', where - want_where)
     assert sets.orphans() == {}
-    assert conn.execute(select(Edge.__table__.c.id)
-                        .where(Edge.__table__.c.store_id == store_id)).first() is None
     return into
 
 
-#: a residue's id of a node that ``remove_node`` took away (the same on both forms)
+#: a residue's id of a node that ``remove_node`` took away
 DEAD = ('', '', 'dead', '')
 
 
 def _recorded(session, store_id, nodes) -> set[tuple[int, int]]:
-    """``(subject, object)`` of the reverse index over the residues, in the store's form."""
-    refs = {(r.subject_node_id, r.object_node_id) for r in session.execute(
-        select(ResidueRef).where(ResidueRef.store_id == store_id)).scalars()}
-    if not _is_sets(session, store_id):
-        return refs
-    assert not refs, 'a set store writes no residue_ref row'
+    """``(subject, object)`` of the reverse index over the residues."""
     pairaudit.check_residue_sets(session, store_id)        # stars, and ``neg`` apart from ``upos``
     out = set()
     for row in session.connection().execute(select(ResidueBySubject.__table__)):
@@ -266,11 +216,7 @@ def state(session, store_id) -> dict:
     """Pairs with both counts, nodes, residues, their references and the entity ordinals."""
     nodes = _nodes(session, store_id)
     name = {i: _key(n) for i, n in nodes.items()}
-    if _is_sets(session, store_id):
-        pairs = consistent(session, store_id)
-    else:
-        pairs = {(e.subject_id, e.object_id): (e.direct_edge_count, e.indirect_edge_count)
-                 for e in pairstore.iter_pairs(session, store_id)}
+    pairs = consistent(session, store_id)
     residues = {}
     for r in session.execute(select(Residue).where(Residue.store_id == store_id)
                              .execution_options(populate_existing=True)).scalars():
@@ -317,56 +263,70 @@ def _user(tup):
     return f'{st}:{sn}' + ('' if sp == '...' else f'#{sp}'), tup[3], f'{tup[4]}:{tup[5]}'
 
 
+def fresh(session, source, index='fresh') -> dict:
+    """``state`` of a new bulk build of what ``source``'s log holds, into ``index``."""
+    how = build_index if session.get(IndexStore, index) is None else rebuild_index
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        how(session, source, index_store_id=index)
+    return state(session, index)
+
+
+#: what a store and a fresh build of its log must agree on
+BUILT = ('pairs', 'nodes', 'residues', 'refs')
+
+
+def _flipped(before: dict, after: dict, rows: list) -> None:
+    """The outbox rows of one write net out to the pairs that appeared less those that went."""
+    net: Counter = Counter()
+    for action, *ends in rows:
+        net[tuple(ends)] += 1 if action == 'ADDED' else -1
+    # an outbox row does not say which of the two wildcard nodes of a name it means
+    want: Counter = Counter()
+    for sign, pairs in ((1, after), (-1, before)):
+        for s, o in pairs:
+            want[s[0], s[1], s[2], o[0], o[1], o[2]] += sign
+    assert {k: n for k, n in net.items() if n} == {k: n for k, n in want.items() if n}
+
+
 class Twins:
-    """Stores ``rows`` and ``sets``, empty or built from the same tuples."""
+    """A store ``sets``, empty or built from the same tuples, and after each write a bulk
+    build of its log beside it."""
 
     def __init__(self, session, *, start=(), sync=True, paranoia='residue'):
         self.session, self.sync, self.stored = session, sync, set()
-        self.stores = {}
-        for name in ('rows', 'sets'):
-            with warnings.catch_warnings():
-                warnings.simplefilter('ignore')
-                store = Store(session, name, schema=DSL, object_wildcard_shapes=OWC,
-                              paranoia=paranoia, sync=sync)
-            # Both marked before the first write: sets are the default.
-            (start_in_set_form if name == 'sets' else start_in_rows_form)(session, name)
-            session.commit()
-            self.stores[name] = store
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            self.store = Store(session, 'sets', schema=DSL, object_wildcard_shapes=OWC,
+                               paranoia=paranoia, sync=sync)
+        session.commit()
         for tup in start:
             self.write('add', tup)
-        self.outbox = {n: Outbox(session, n) for n in self.stores}
-        for o in self.outbox.values():
-            o.new()
+        self.outbox = Outbox(session, 'sets')
+        self.outbox.new()
+        self.before = state(session, 'sets')['pairs']
 
     def write(self, op, tup) -> bool:
-        """The same write on both; whether it was taken. Both refuse alike."""
-        said = {}
-        for name, store in self.stores.items():
-            try:
-                getattr(store, f'{op}_tuple')(*_user(tup))
-                if not self.sync:
-                    store.catch_up()
-                said[name] = 'taken'
-            except (AdmissionRejected, ValueError) as exc:
-                said[name] = type(exc).__name__
-        assert said['rows'] == said['sets'], (op, tup, said)
-        if said['rows'] != 'taken':
+        """The write; whether it was taken."""
+        try:
+            getattr(self.store, f'{op}_tuple')(*_user(tup))
+            if not self.sync:
+                self.store.catch_up()
+        except (AdmissionRejected, ValueError):
             return False
         (self.stored.add if op == 'add' else self.stored.discard)(tup)
         return True
 
     def same(self, seen: Counter):
-        """Everything compared; the oracle referees every answer.
-
-        SABOTAGE, 2026-12-29, both stores started as sets: the first history is red
-        (``1 failed`` with ``-x``), at this check."""
-        forms = [_is_sets(self.session, n) for n in ('rows', 'sets')]
-        assert forms == [False, True], 'this compares two forms'
-        rows, sets = state(self.session, 'rows'), state(self.session, 'sets')
-        for part in rows:
-            assert rows[part] == sets[part], part
-        flips = {n: o.new() for n, o in self.outbox.items()}
-        assert Counter(flips['rows']) == Counter(flips['sets'])
+        """Everything compared since the last call, which may hold one write; the oracle
+        referees every answer."""
+        got = state(self.session, 'sets')
+        built = fresh(self.session, 'sets')
+        for part in BUILT:
+            assert got[part] == built[part], part
+        flips = self.outbox.new()
+        _flipped(self.before, got['pairs'], flips)
+        self.before = got['pairs']
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             oracle = Oracle(DSL, [OracleTuple(*t) for t in self.stored])
@@ -374,13 +334,13 @@ class Twins:
             for rel, ot, on in OBJECTS:
                 want = oracle.check(sp, st, sn, rel, ot, on)
                 q = (sp, st, sn, rel, ot, on)
-                for name, store in self.stores.items():
-                    assert store.widx.check(*q) is want, (name, q, want)
+                assert self.store.widx.check(*q) is want, (q, want)
                 seen['allow' if want else 'deny'] += 1
-        seen['pairs'] += len(rows['pairs'])
-        seen['residues'] += len(rows['residues'])
-        seen['flips'] += len(flips['sets'])
-        seen['paths over one'] += sum(n > 1 for _, n in rows['pairs'].values())
+        seen['pairs'] += len(got['pairs'])
+        seen['residues'] += len(got['residues'])
+        seen['flips'] += len(flips)
+        seen['paths over one'] += sum(n > 1 for _, n in got['pairs'].values())
+        self.session.commit()
 
 
 #: group links that make long and doubled paths
@@ -410,7 +370,7 @@ def _history(twins: Twins, r: random.Random, steps: int, seen: Counter):
 
 
 def _empty_out(twins: Twins, seen: Counter):
-    """Remove every tuple: a set store then holds no pair and no node, so no family either."""
+    """Remove every tuple: the store then holds no pair and no node, so no family either."""
     for tup in sorted(twins.stored):
         twins.write('remove', tup)
     twins.same(seen)
@@ -421,7 +381,7 @@ MODES = [(1, True, 'residue'), (3, True, 'off'), (50_000, True, 'residue'), (5, 
 
 
 @pytest.mark.parametrize('bound, sync, paranoia', MODES)
-def test_one_history_on_both_forms(engine, monkeypatch, bound, sync, paranoia):
+def test_one_history_equals_a_fresh_build_after_every_write(engine, monkeypatch, bound, sync, paranoia):
     _small(monkeypatch, bound=bound)
     seen: Counter = Counter()
     with Session(engine) as s:
@@ -456,10 +416,9 @@ def test_a_tuple_replaced_by_a_path_in_one_write(engine):
         for ops, counts in (([('remove', direct), ('add', path)], (0, 1)),
                             ([('add', direct), ('remove', path)], (1, 1)),
                             ([('remove', direct)], None)):
-            for store in twins.stores.values():
-                for op, tup in ops:
-                    getattr(store, f'{op}_tuple')(*_user(tup))
-                store.catch_up()                            # all of ``ops`` in one write call
+            for op, tup in ops:
+                getattr(twins.store, f'{op}_tuple')(*_user(tup))
+            twins.store.catch_up()                          # all of ``ops`` in one write call
             for op, tup in ops:
                 (twins.stored.add if op == 'add' else twins.stored.discard)(tup)
             assert state(s, 'sets')['pairs'].get(pair) == counts
@@ -481,7 +440,6 @@ type doc
     pair = ('...', 'user', 'al', ''), ('viewer', 'doc', '1', '')
     with Session(engine) as s:
         store = Store(s, 'sets', schema=dsl, sync=False)
-        start_in_set_form(s, 'sets')
         s.commit()
         for op, relations, counts in (('add', ('owner', 'editor'), (2, 2)),
                                       ('remove', ('owner',), (1, 1)),
@@ -494,8 +452,7 @@ type doc
 
 
 def test_the_same_history_gives_the_same_outbox_order(tmp_path, monkeypatch):
-    """Rows order pairs by age and sets by id, so their outbox rows can differ in order (not as
-    a multiset, above). The order on sets is fixed by the history alone."""
+    """The order of the outbox rows is fixed by the history alone."""
     _small(monkeypatch, bound=3)
     said = []
     for run in range(2):
@@ -530,11 +487,9 @@ def test_bulk_built_then_written_equals_a_fresh_bulk_build(engine, monkeypatch):
                     pass
             stored = {(t.subject_predicate, t.subject_type, t.subject_name, t.relation,
                        t.object_type, t.object_name) for t in _log_state(s, 'src')}
-            for name, sets in (('rows', False), ('sets', True)):
-                _build(s, 'src', name, sets=sets)
+            build_index(s, 'src', index_store_id='sets')
         twins = object.__new__(Twins)
         twins.session, twins.sync, twins.stored = s, False, stored
-        twins.stores = {}
         _drive_built(twins, s, r, seen)
 
 
@@ -542,14 +497,6 @@ def _log_state(session, store_id):
     from zanzibar.setengine.models import RelationTuple
     return session.execute(select(RelationTuple)
                            .where(RelationTuple.store_id == store_id)).scalars().all()
-
-
-def _build(session, source, index, *, sets):
-    with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        patch.setattr(store_build, 'bulk_build',
-                      functools.partial(bulk_module.bulk_build, pair_sets=sets))
-        build_index(session, source, index_store_id=index)
 
 
 def _index(session, store_id):
@@ -576,16 +523,15 @@ def _graph_write(widx, proc, rules, op, tup):
 
 
 def _drive_built(twins, s, r, seen):
-    """Writes on the two bulk-built indexes (they have no log of their own), then the
-    comparison with a new build."""
-    sides = {name: _index(s, name) for name in ('rows', 'sets')}
+    """Writes on the bulk-built index (it has no log of its own), each then compared with a
+    new build of the log."""
+    widx, proc, rules = _index(s, 'sets')
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         source = Store(s, 'src', sync=False)
-    boxes = {n: Outbox(s, n) for n in sides}
-    for box in boxes.values():
-        box.new()
-    assert state(s, 'rows') == state(s, 'sets')
+    box = Outbox(s, 'sets')
+    box.new()
+    before = state(s, 'sets')['pairs']
     for _ in range(30):
         if twins.stored and r.random() < 0.45:
             op, tup = 'remove', r.choice(sorted(twins.stored))
@@ -596,20 +542,17 @@ def _drive_built(twins, s, r, seen):
         except AdmissionRejected:
             continue
         (twins.stored.add if op == 'add' else twins.stored.discard)(tup)
-        for widx, proc, rules in sides.values():
-            _graph_write(widx, proc, rules, op, tup)
+        _graph_write(widx, proc, rules, op, tup)
         s.commit()
-        rows, sets = state(s, 'rows'), state(s, 'sets')
-        for part in rows:
-            assert rows[part] == sets[part], (part, op, tup)
-        assert Counter(boxes['rows'].new()) == Counter(boxes['sets'].new())
+        got, built = state(s, 'sets'), fresh(s, 'src')
+        for part in BUILT:
+            assert got[part] == built[part], (part, op, tup)
+        _flipped(before, got['pairs'], box.new())
+        before = got['pairs']
+        s.commit()
         seen[op] += 1
     assert seen['add'] >= 8 and seen['remove'] >= 8, seen
-    _build(s, 'src', 'fresh', sets=True)
-    fresh, sets = state(s, 'fresh'), state(s, 'sets')
-    for part in ('pairs', 'nodes', 'residues', 'refs'):
-        assert fresh[part] == sets[part], part
-    assert len(sets['pairs']) > 30
+    assert len(before) > 30
 
 
 # --------------------------------------------------------------------------- #
@@ -621,46 +564,47 @@ def _filled(session, n=18, seed=2, **kw) -> Twins:
     r = random.Random(seed)
     for tup in r.sample(POOL, n):
         twins.write('add', tup)
-    for o in twins.outbox.values():
-        o.new()
     return twins
 
 
 @pytest.mark.parametrize('bound', [1, 50_000])
-def test_remove_node_on_both_forms(engine, monkeypatch, bound):
-    """A node with everything that touches it goes, on the index alone; wildcard nodes too."""
+def test_remove_node(engine, monkeypatch, bound):
+    """A node with everything that touches it goes, on the index alone; wildcard nodes too.
+    What is left is what ``count_referee.py`` computes from the direct edges, and every direct
+    edge between two other names into a relation that is not derived is still there."""
     _small(monkeypatch, bound=bound)
     with Session(engine) as s:
         _filled(s, 25, paranoia='off')
-        sides = {n: _index(s, n) for n in ('rows', 'sets')}
-        keys = sorted(_key(n) for n in _nodes(s, 'rows').values())
+        widx, proc, rules = _index(s, 'sets')
+        derived = widx.schema_info.derived_families
+        keys = sorted(_key(n) for n in _nodes(s, 'sets').values())
         r = random.Random(bound)
+        box = Outbox(s, 'sets')
+        box.new()
         gone, ended = 0, Counter()
-        for predicate, type_, name, wildcard in r.sample(keys, len(keys)):
-            if (predicate, type_, name, wildcard) not in {_key(n) for n in _nodes(s, 'rows').values()}:
+        for key in r.sample(keys, len(keys)):
+            predicate, type_, name, wildcard = key
+            if key not in {_key(n) for n in _nodes(s, 'sets').values()} or wildcard:
                 continue
-            if wildcard:
-                continue
-            said = {}
-            for side, (widx, proc, _) in sides.items():
-                try:
-                    with widx.idx._write_call():
-                        mark = outbox_watermark(s, side)
-                        widx.idx.remove_node(predicate, type_, name)
-                    proc.run_cascade(mark)
-                    said[side] = 'gone'
-                except Exception as exc:                            # noqa: BLE001
-                    said[side] = type(exc).__name__
-                    s.rollback()                        # or the other side cannot run
-            assert said['rows'] == said['sets'], said
-            ended[said['rows']] += 1
-            if said['rows'] != 'gone':
+            before = state(s, 'sets')['pairs']
+            try:
+                with widx.idx._write_call():
+                    mark = outbox_watermark(s, 'sets')
+                    widx.idx.remove_node(predicate, type_, name)
+                proc.run_cascade(mark)
+            except Exception as exc:                            # noqa: BLE001
+                ended[type(exc).__name__] += 1
                 s.rollback()
+                assert state(s, 'sets')['pairs'] == before
                 continue
             s.commit()
-            rows, sets = state(s, 'rows'), state(s, 'sets')
-            for part in rows:
-                assert rows[part] == sets[part], (part, predicate, type_, name)
+            got = state(s, 'sets')['pairs']
+
+            def kept(pairs, key=key):
+                return {k: d for k, (d, _n) in pairs.items()
+                        if d and key not in k and (k[1][1], k[1][0]) not in derived}
+            assert kept(got) == kept(before), key
+            _flipped(before, got, box.new())
             gone += 1
         assert gone >= 6, (gone, ended)
 
@@ -683,7 +627,7 @@ def test_a_node_made_without_an_edge_and_a_dead_name_reused(engine, monkeypatch)
 
 @pytest.mark.parametrize('limit, value', [('max_closure_fanout', 1), ('max_closure_fanout', 4),
                                           ('MAX_PATH_COUNT', 1), ('MAX_PATH_COUNT', 2)])
-def test_the_limits_refuse_alike(engine, monkeypatch, limit, value):
+def test_a_refused_write_leaves_nothing(engine, monkeypatch, limit, value):
     _small(monkeypatch)
     if limit == 'MAX_PATH_COUNT':
         monkeypatch.setattr(core, limit, value)
@@ -691,8 +635,7 @@ def test_the_limits_refuse_alike(engine, monkeypatch, limit, value):
     with Session(engine) as s:
         twins = Twins(s, start=CHAINS[3:6] if limit == 'MAX_PATH_COUNT' else ())
         if limit != 'MAX_PATH_COUNT':
-            for store in twins.stores.values():
-                store.widx.idx.max_closure_fanout = value
+            twins.store.widx.idx.max_closure_fanout = value
         for tup in CHAINS:
             if tup not in twins.stored:
                 seen['add' if twins.write('add', tup) else 'refused'] += 1
@@ -703,7 +646,7 @@ def test_the_limits_refuse_alike(engine, monkeypatch, limit, value):
 
 def test_what_is_stored_over_a_lowered_path_limit_can_shrink(engine, monkeypatch):
     """A path count over ``MAX_PATH_COUNT``, stored before it was lowered: a removal is never
-    refused, and an addition still is, on both forms."""
+    refused, and an addition still is."""
     diamond = [('member', 'group', g, 'member', 'group', h)
                for g, h in (('a', 'b'), ('a', 'c'), ('b', 'd'), ('c', 'd'))]
     with Session(engine) as s:
@@ -719,33 +662,14 @@ def test_what_is_stored_over_a_lowered_path_limit_can_shrink(engine, monkeypatch
         assert 1 < left < most, (left, most)        # still over the limit, and smaller
 
 
-def test_a_form_changed_under_an_open_write_call_is_not_committed(engine):
-    """An open call writes the form it began in. No public call changes the form under one; if
-    something does, nothing of the call is committed."""
-    with Session(engine) as s:
-        _cut_world(s)
-        before = state(s, 'sets')
-        idx = ReachabilityIndex(s, store_id='sets')
-        with pytest.raises(InvariantViolation, match='changed under an open write call'):
-            with idx._write_call():
-                set_form(s, 'sets', sets=False)
-                idx.add_edge('...', 'user', 'new', 'member', 'group', 'a')
-        with pytest.raises(InterruptedWrite):
-            s.commit()
-        s.rollback()
-        assert state(s, 'sets') == before
-
-
 @pytest.mark.parametrize('name', ['full', True])
-def test_the_full_checker_checks_a_set_store(engine, name):
-    """The whole-store audit reads the pair tables of a set store (TK-371; until then it
-    refused every commit of one): a healthy write commits, and on a damaged store the next
-    one is refused and leaves nothing."""
+def test_the_full_checker_checks_the_pair_tables(engine, name):
+    """The whole-store audit reads the pair tables (TK-371): a healthy write commits, and on a
+    damaged store the next one is refused and leaves nothing."""
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             Store(s, 'sets', schema=DSL, object_wildcard_shapes=OWC)
-            start_in_set_form(s, 'sets')
             s.commit()
             store = Store(s, 'sets', paranoia=name)
         store.add_tuple('user:u0', 'member', 'group:a')
@@ -759,17 +683,16 @@ def test_the_full_checker_checks_a_set_store(engine, name):
 
 
 def test_residue_paranoia_still_finds_a_lost_bridge(engine):
-    """The cheap tier's bridge check asks the sets of a set store: it passes on both forms
-    while the bridges are there and refuses when one is gone. A write heals a bridge it
+    """The cheap tier's bridge check asks the pair sets: it passes while the bridges are there
+    and refuses when one is gone. A write heals a bridge it
     touches, so the check is asked by itself."""
     with Session(engine) as s:
         twins = Twins(s)
         for tup in CHAINS[-3:]:
             assert twins.write('add', tup)
-        info = twins.stores['sets'].widx.schema_info
+        info = twins.store.widx.schema_info
         assert ('shelf', 'viewer') in info.crossable_shapes
-        for form in ('rows', 'sets'):
-            check_i14_delta(s, form, info, {('shelf', 's')}, set())
+        check_i14_delta(s, 'sets', info, {('shelf', 's')}, set())
         nodes = {_key(n): i for i, n in _nodes(s, 'sets').items()}
         middle, any_ = nodes['viewer', 'shelf', 's', ''], nodes['viewer', 'shelf', '*', 'any']
         direct, paths = consistent(s, 'sets')[middle, any_]
@@ -780,79 +703,36 @@ def test_residue_paranoia_still_finds_a_lost_bridge(engine):
                 check_i14_delta(s, 'sets', info, {('shelf', 's')}, set())
 
 
-def test_only_an_empty_index_changes_its_form(engine):
-    """SABOTAGE, 2026-12-29, ``pairform._start`` does not ask for a node: ``1 failed``."""
-    with Session(engine) as s:
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            stores = {n: Store(s, n, schema=DSL, object_wildcard_shapes=OWC)
-                      for n in ('x', 'y')}
-        start_in_rows_form(s, 'x')
-        s.commit()
-        for store in stores.values():
-            store.add_tuple('user:u0', 'member', 'group:a')
-        for name, start, sets in (('x', start_in_set_form, False),
-                                  ('y', start_in_rows_form, True)):
-            with pytest.raises(InvariantViolation, match='empty'):
-                start(s, name)
-            assert _is_sets(s, name) is sets
-        for start in (start_in_set_form, start_in_rows_form):
-            with pytest.raises(InvariantViolation, match='no row'):
-                start(s, 'nothing')
-
-
 @pytest.mark.parametrize('ask', tk366.ASKS)
 @pytest.mark.parametrize('bound', [50_000, 1])
-def test_every_overlay_read_sees_what_waits_on_both(engine, monkeypatch, bound, ask):
-    """The read test of TK-366 on both forms: each read with changes waiting equals the same
-    read after they are sent, and the two forms answer alike."""
+def test_every_overlay_read_sees_what_waits(engine, monkeypatch, bound, ask):
+    """The read test of TK-366 with small rows: each read with changes waiting equals the same
+    read after they are sent."""
     _small(monkeypatch, bound=bound)
-    said = {}
     with Session(engine) as session:
-        for form in ('rows', 'sets'):
-            store = Store(session, form, schema=tk366.GRAPH, paranoia='off')
-            (start_in_set_form if form == 'sets' else start_in_rows_form)(session, form)
-            session.commit()
-            for i in range(3):
-                store.add_tuple('...', 'user', f'u{i}', 'member', 'group', 'a')
-            store.add_tuple('member', 'group', 'a', 'member', 'group', 'b')
-            store.add_tuple('member', 'group', 'b', 'member', 'group', 'c')
-            store.add_tuple('...', 'user', 'u0', 'member', 'group', 'c')
-            session.commit()
-            nodes = {(n.predicate, n.name): n.id for n in _nodes(session, form).values()}
-            a, b, c = (nodes['member', x] for x in 'abc')
-            u0, u1 = nodes['...', 'u0'], nodes['...', 'u1']
-            with store.widx.idx._write_call() as m:
-                for s, o, by in ((u0, c, -1), (u1, b, 1)):
-                    m.change_direct(s, o, by, False)
-                    for i in (s, o):
-                        m.set_node(m.node(i), by)
-                m.change_block([(u1, 1)], [(c, 1)], 1)
-                m.change_block([(a, 1)], [(c, 1)], -1)
-                waiting = _said(m, nodes, ask)
-                m.send()
-                m.forget()
-                assert waiting == _said(m, nodes, ask), (form, ask, bound)
-            said[form] = waiting
-            session.rollback()
-            assert _is_sets(session, form) is (form == 'sets'), 'this compares two forms'
-    assert said['rows'] == said['sets']
-
-
-def _said(m, nodes, ask):
-    """``tk366._said`` by names: the node ids differ between two stores."""
-    name = {i: k for k, i in nodes.items()}
-    out = tk366._said(m, nodes, ask)
-    if ask in ('paths_into', 'paths_out'):
-        return {k: sorted((name[i], n) for i, n in v) for k, v in out.items()}
-    if ask == 'direct_degrees':
-        return {k: {name[i]: n for i, n in v.items()} for k, v in out.items()}
-    if ask == 'into_and_out':
-        return {k: (sorted((name[x], d, n) for x, d, n in into),
-                    sorted((name[x], d, n) for x, d, n in out_),
-                    sorted((name[x], d) for x, d in direct))
-                for k, (into, out_, direct) in out.items()}
-    return out
+        store = Store(session, 'sets', schema=tk366.GRAPH, paranoia='off')
+        session.commit()
+        for i in range(3):
+            store.add_tuple('...', 'user', f'u{i}', 'member', 'group', 'a')
+        store.add_tuple('member', 'group', 'a', 'member', 'group', 'b')
+        store.add_tuple('member', 'group', 'b', 'member', 'group', 'c')
+        store.add_tuple('...', 'user', 'u0', 'member', 'group', 'c')
+        session.commit()
+        nodes = {(n.predicate, n.name): n.id for n in _nodes(session, 'sets').values()}
+        a, b, c = (nodes['member', x] for x in 'abc')
+        u0, u1 = nodes['...', 'u0'], nodes['...', 'u1']
+        with store.widx.idx._write_call() as m:
+            for s, o, by in ((u0, c, -1), (u1, b, 1)):
+                m.change_direct(s, o, by)
+                for i in (s, o):
+                    m.set_node(m.node(i), by)
+            m.change_block([(u1, 1)], [(c, 1)], 1)
+            m.change_block([(a, 1)], [(c, 1)], -1)
+            waiting = tk366._said(m, nodes, ask)
+            m.send()
+            m.forget()
+            assert waiting == tk366._said(m, nodes, ask), (ask, bound)
+        session.rollback()
 
 
 @pytest.mark.parametrize('sent', [False, True])
@@ -863,23 +743,23 @@ def test_held_directly_after_every_direct_edge_into_a_node_is_gone(engine, monke
         twins = Twins(s)
         for u in USERS:
             twins.write('add', ('...', 'user', u, 'member', 'group', 'a'))
-        for form in ('rows', 'sets'):
-            widx = _index(s, form)[0]
-            nodes = {_key(n): i for i, n in _nodes(s, form).items()}
-            a = nodes['member', 'group', 'a', '']
-            with widx.idx._write_call() as m:
+        widx = _index(s, 'sets')[0]
+        nodes = {_key(n): i for i, n in _nodes(s, 'sets').items()}
+        a = nodes['member', 'group', 'a', '']
+        with widx.idx._write_call() as m:
+            if True:
                 node = m.node(a)
                 assert m.held_directly(node)
                 into = [p.s for p in m.direct(a)]
                 m.forget()
                 for left in range(len(into) - 1, -1, -1):
-                    m.change_direct(into[left], a, -1, False)
+                    m.change_direct(into[left], a, -1)
                     m.set_node(node, -1)
                     if sent:                        # a count asked before is out of date
                         m.send()
                     m.full_o.discard(a)
                     m.direct_o.discard(a)           # so that the count is what answers
-                    assert m.held_directly(node) is (left > 0), (form, left)
+                    assert m.held_directly(node) is (left > 0), left
             s.rollback()
 
 
@@ -981,7 +861,7 @@ def test_cut_anywhere_then_commit(engine, monkeypatch, write, how, savepoint):
     op, tup = CUT_WRITES[write]
     server = engine.dialect.name != 'sqlite'
     with Session(engine) as s:
-        store = _cut_world(s, sync=False).stores['sets']
+        store = _cut_world(s, sync=False).store
         before = state(s, 'sets')
         getattr(store, f'{op}_tuple')(*_user(tup))                  # the log only
         step = {'statement': 1, 'line': 5}[how] * (4 if server else 1)
@@ -1024,10 +904,9 @@ def test_cut_anywhere_then_commit(engine, monkeypatch, write, how, savepoint):
         store = Store(s, 'sets', sync=False, paranoia='off')
         assert store.catch_up() == 1
         assert state(s, 'sets') == after
-        twins_rows = Store(s, 'rows', sync=False, paranoia='off')
-        getattr(twins_rows, f'{op}_tuple')(*_user(tup))
-        twins_rows.catch_up()
-        assert state(s, 'rows') == after
+        built = fresh(s, 'sets')
+        for part in BUILT:
+            assert after[part] == built[part], part
     print(dict(ended), at)
     if savepoint == 'rolled back':
         assert ended['nothing'] > 5 and ended['refused'] <= (how == 'line') * 4, ended
@@ -1038,11 +917,11 @@ def test_cut_anywhere_then_commit(engine, monkeypatch, write, how, savepoint):
 @pytest.mark.parametrize('sync', [True, False])
 def test_a_store_cut_at_every_statement_then_retried(engine, monkeypatch, sync):
     """Through ``Store``, which owns the transaction: a cut write (``sync``) or catch-up (not)
-    is wholly undone or wholly there, and the retry ends where the rows end."""
+    is wholly undone or wholly there, and the retry ends where a fresh build ends."""
     _small(monkeypatch, bound=2)
     with Session(engine) as s:
         twins = _cut_world(s, sync=sync)
-        store = twins.stores['sets']
+        store = twins.store
         tup = ('...', 'user', 'new', 'member', 'group', 'a')
         step = 1 if engine.dialect.name == 'sqlite' else 5
         for op in ('add', 'remove'):
@@ -1064,12 +943,12 @@ def test_a_store_cut_at_every_statement_then_retried(engine, monkeypatch, sync):
                     break
                 s.commit()
             assert at > 20
-            getattr(twins.stores['rows'], f'{op}_tuple')(*_user(tup))
             if not sync:
-                twins.stores['rows'].catch_up()
                 store.catch_up()
-            assert state(s, 'sets') == state(s, 'rows')
-            assert state(s, 'sets')['pairs'] != before['pairs']
+            got, built = state(s, 'sets'), fresh(s, 'sets')
+            for part in BUILT:
+                assert got[part] == built[part], part
+            assert got['pairs'] != before['pairs']
 
 
 def test_a_savepoint_rollback_of_a_whole_write(engine, monkeypatch):
@@ -1184,7 +1063,6 @@ def test_another_stores_ids_are_refused_by_every_write_by_id(engine):
     with Session(engine) as s:
         _cut_world(s)
         store = Store(s, 'other', schema=DSL, object_wildcard_shapes=OWC)
-        start_in_set_form(s, 'other')
         s.commit()
         for tup in BEFORE[:2]:
             store.add_tuple(*_user(tup))
@@ -1295,6 +1173,12 @@ def test_a_second_writer_waits_and_both_changes_stay(tmp_path):
             twins.write('add', tup)
     other = another_engine(engine)
     u1, u2 = ('...', 'user', 'u1'), ('...', 'user', 'u2')
+    done = [('add', t) for t in (*BEFORE, ('...', 'user', 'u1', 'member', 'group', 'b'),
+                                 ('...', 'user', 'u2', 'member', 'group', 'c'))]
+    applied = 0
+    with Session(engine) as s:
+        s.add(IndexStore(id='alone'))
+        s.commit()
     rounds = [  # (what the first writer does, the tuple the second adds)
         ([('add', (*u1, 'viewer', 'folder', 'g'))], (*u2, 'viewer', 'folder', 'f')),
         ([('remove', (*u1, 'member', 'group', 'b')), ('add', (*u1, 'member', 'group', 'a'))],
@@ -1321,11 +1205,13 @@ def test_a_second_writer_waits_and_both_changes_stay(tmp_path):
             s.commit()
             writer.join(60)
         assert outcome == ['written']
+        done += [*ops, ('add', second)]
         with Session(engine) as s:
-            for op, tup in [*ops, ('add', second)]:
-                _graph_write(*_index(s, 'rows'), op, tup)
+            for op, tup in done[applied:]:                  # one writer, the same writes
+                _graph_write(*_index(s, 'alone'), op, tup)
                 s.commit()
-            assert state(s, 'sets')['pairs'] == state(s, 'rows')['pairs']
+            applied = len(done)
+            assert state(s, 'sets')['pairs'] == state(s, 'alone')['pairs']
     other.dispose()
 
 
@@ -1338,7 +1224,6 @@ def test_two_store_writers_at_once(tmp_path):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             Store(s, 'sets', schema=DSL, object_wildcard_shapes=OWC)
-        start_in_set_form(s, 'sets')
         s.commit()
     other = another_engine(engine)
     failed: list = []
@@ -1369,10 +1254,9 @@ def test_two_store_writers_at_once(tmp_path):
         t.join(300)
     assert not failed, failed
     with Session(engine) as s:
-        _build(s, 'sets', 'fresh', sets=True)
-        fresh, got = state(s, 'fresh'), state(s, 'sets')
-        for part in ('pairs', 'nodes', 'residues', 'refs'):
-            assert fresh[part] == got[part], part
+        built, got = fresh(s, 'sets'), state(s, 'sets')
+        for part in BUILT:
+            assert built[part] == got[part], part
         assert len(got['pairs']) > 10
     other.dispose()
 

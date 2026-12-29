@@ -76,7 +76,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from pyroaring import BitMap
-from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, func, select, text
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, select, text
 from sqlalchemy.orm import aliased
 from sqlmodel import Session
 
@@ -84,13 +84,15 @@ from benchmarks import atlassian_scale_gen as gen
 from benchmarks._harness import rss_mb
 from benchmarks.atlassian_scale_bench import Target, live_dialect, seed
 from benchmarks.bitmap_lookup_probe import free_gb, load1
-from benchmarks.tk345_closure_blobs import ROUTINE, SEED, write_plan
 from zanzibar import Store, UnprovenExtensionWarning, join_allowed
-from zanzibar.graphindex.models import Edge, IndexStore, Node, Residue
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex.models import Node, Residue
+from zanzibar.graphindex.pairstore import stored_pairs
 from zanzibar.graphindex.overlay import Overlay
 
 SID = 'probe'
+SEED = 20261206                     # the seed of the TK-345 count, whose writes these are
+TARGETS = 3
+ROUTINE = ('add_ordinary_issue', 'add_public_issue', 'add_team_member', 'revoke_team_member', 'set_level')
 SHAPE = ('ticket', 'can_view')
 TIERS = ('off', 'residue')
 REPS = 5
@@ -208,11 +210,70 @@ class DropMeter:
         return t1 - t0, t2 - t1 - self.hook_s
 
 
+def write_plan(w, tuples: set) -> list:
+    """``[(kind, target, [(op, raw)], [(op, raw) that takes it back])]``, target by target with the routine kinds
+    first, so a run stopped early still covers many kinds. The operations are those of
+    ``atlassian_scale_bench.py::phase_writes_team`` and ``phase_writes``."""
+    r = random.Random(SEED + 7)
+    ix, team = w.index, w.profile == 'team'
+    users, names = ix.users, ix.groups
+
+    def three(xs) -> list:
+        xs = list(xs)
+        return r.sample(xs, TARGETS) if len(xs) >= TARGETS else [xs[i % len(xs)] for i in range(TARGETS)] if xs else []
+
+    def issue(p, t, reporter, assignee):
+        return [('...', 'project', f'P{p}', 'project', 'ticket', t), ('...', 'user', reporter, 'reporter', 'ticket', t),
+                ('...', 'user', assignee, 'assignee', 'ticket', t)]
+
+    def person(p):
+        return r.choice(sorted({u for g in ix.proj_teams[p] for u in ix.group_users[g]}) if team else users)
+
+    plan: dict[str, list] = {}
+    ordinary = [p for p, k in enumerate(ix.proj_kind) if k == 'ordinary'] if team else range(ix.n_projects)
+    plan['add_ordinary_issue'] = [issue(p, f'TW{i}', person(p), person(p)) for i, p in enumerate(three(ordinary))]
+    if team:
+        public = [ix.pub_project]
+    else:
+        schemes = {t[5] for t in tuples if t[:5] == ('member', 'organization', 'J', 'browse_grant', 'permission_scheme')}
+        public = sorted(int(t[5][1:]) for t in tuples if t[3] == 'scheme' and t[2] in schemes)
+    plan['add_public_issue'] = [issue(p, f'TP{i}', r.choice(users), r.choice(users)) for i, p in enumerate(three(public))]
+    plan['add_team_member'] = [[('...', 'user', r.choice([u for u in users if u not in ix.group_users[g]]), 'member', 'group', g)]
+                               for g in three(names)]
+    plan['revoke_team_member'] = [[('...', 'user', r.choice(ix.group_users[g]), 'member', 'group', g)] for g in three(names)]
+    plan['set_level'] = [[('...', 'security_level', 'L0', 'security_level', 'ticket', f'T{t}'),
+                          ('...', 'user', '*', 'has_level', 'ticket', f'T{t}'),
+                          ('...', 'anonymous', '*', 'has_level', 'ticket', f'T{t}')]
+                         for t in three([t for t in range(ix.n_issues) if t not in ix.t_level])]
+    # not routine: reported only
+    plan['add_project_role_member'] = [
+        [('...', 'user', r.choice([u for u in users if ('...', 'user', u, 'role_developers', 'project', f'P{p}') not in tuples]),
+          'role_developers', 'project', f'P{p}')] for p in three(range(ix.n_projects))]
+    if team:
+        others = [u for u in users if u not in ix.hd_agents]
+        plan['add_helpdesk_issue'] = [
+            issue(ix.hd_project, f'TH{i}', r.choice(users), r.choice(ix.hd_agents)) +
+            [('...', 'user', u, 'assignee', 'ticket', f'TH{i}') for u in r.sample(others, 3)] for i in range(TARGETS)]
+        plan['add_helpdesk_participant'] = [
+            [('...', 'user', r.choice([u for u in others if ('...', 'user', u, 'assignee', 'ticket', f'T{t}') not in tuples]),
+              'assignee', 'ticket', f'T{t}')] for t in three(range(*ix.proj_range[ix.hd_project]))]
+        plan['share_project_with_team'] = [
+            [('member', 'group', r.choice([g for g in names if g not in ix.proj_teams[p]]), 'role_developers', 'project', f'P{p}')]
+            for p in three(ordinary)]
+    out = []
+    for kinds in (ROUTINE, [k for k in plan if k not in ROUTINE]):
+        for i in range(TARGETS):
+            for kind in kinds:
+                if i < len(plan[kind]):
+                    add, remove = ([(op, raw) for raw in plan[kind][i]] for op in ('add', 'remove'))
+                    out.append((kind, i, remove, add) if kind == 'revoke_team_member' else (kind, i, add, remove))
+    return out
+
+
 def all_answers(session, people: list, shape: tuple, number: dict) -> dict[str, BitMap]:
     """What every person (``user:<name>``) may see, read off the index tables in one pass, not through ``lookup``.
     ``number`` gives each object name an integer and grows; the name ``*`` stands for every object of the type."""
     s, o = aliased(Node), aliased(Node)
-    e = Edge.__table__.c
 
     def num(name: str) -> int:
         return number.setdefault(name, len(number))
@@ -222,10 +283,13 @@ def all_answers(session, people: list, shape: tuple, number: dict) -> dict[str, 
     who = {i: n for i, n in session.execute(select(s.id, s.name).where(
         s.store_id == SID, s.type == 'user', s.predicate == '...', s.wildcard == ''))}
     at = (o.store_id == SID, o.type == shape[0], o.predicate == shape[1])
-    for s_name, s_star, o_name, o_star in session.execute(
-            select(s.name, s.wildcard, o.name, o.wildcard).select_from(Edge.__table__)
-            .join(s, s.id == e.subject_id).join(o, o.id == e.object_id)
-            .where(*at, e.store_id == SID, e.indirect_edge_count > 0, s.type == 'user', s.predicate == '...')):
+    subjects = {i: (n, w) for i, n, w in session.execute(select(s.id, s.name, s.wildcard).where(
+        s.store_id == SID, s.type == 'user', s.predicate == '...'))}
+    objects = {i: (n, w) for i, n, w in session.execute(select(o.id, o.name, o.wildcard).where(*at))}
+    for pair in stored_pairs(session, SID):
+        if pair.subject_id not in subjects or pair.object_id not in objects:
+            continue
+        (s_name, s_star), (o_name, o_star) = subjects[pair.subject_id], objects[pair.object_id]
         if o_star not in ('', 'all'):
             continue
         if s_star == 'any':
@@ -329,11 +393,6 @@ def wal_engine(path: Path):
 def build(eng, tuples: list, schema: str) -> Store:
     """Load the tuples and adopt them as a ``Store`` with a bulk-built index, plus the application's own ticket table."""
     seed(eng, SID, schema, tuples, record=False)
-    with Session(eng) as s:         # this probe reads the edge rows, which a new store has none of
-        s.add(IndexStore(id=SID))
-        s.flush()
-        start_in_rows_form(s, SID)
-        s.commit()
     store, _ = Store.adopt(Session(eng), SID, schema=schema, bulk=True, sync=False, paranoia='off')
     APP.create_all(eng)
     keys = sorted({t[5] for t in tuples if t[4] == SHAPE[0]}, key=lambda k: (len(k), k))
@@ -424,8 +483,8 @@ def run_world(name: str, out: Path, workdir: Path, dsn: str | None = None, *, li
         rec['build_s'] = round(time.perf_counter() - t0, 2)
         session = store.session
         people = list(w.index.users)
-        with eng.connect() as con:
-            rows = con.execute(select(func.count()).select_from(Edge.__table__)).scalar_one()
+        with Session(eng) as s:
+            rows = sum(1 for _ in stored_pairs(s, SID))
         rec.update(people=len(people), tuples=len(tuples), world=dict(w.counts), closure_rows=rows)
         save('reading every answer')
         number: dict[str, int] = {}

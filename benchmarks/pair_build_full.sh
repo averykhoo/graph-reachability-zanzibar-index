@@ -62,7 +62,7 @@ create() {                  # create NAME [TEMPLATE]
 
 run seed --world jira --f "$f" --db sqlite --at "$work/jira.seed"
 mv "$work/jira.seed" "$work/jira.sets"
-run build --form sets --db sqlite --at "$work/jira.sets" --disk "$work" "${limits[@]}"
+run build --db sqlite --at "$work/jira.sets" --disk "$work" "${limits[@]}"
 run check --db sqlite --at "$work/jira.sets" --counts-out "$work/counts.sqlite.json"
 rm -f "$work/jira.sets"
 
@@ -70,7 +70,7 @@ create tk367_seed
 run seed --world jira --f "$f" --db pg --at "$base/tk367_seed"
 create tk367_sets tk367_seed
 psql "$admin" -qc 'drop database tk367_seed' -c checkpoint
-run build --form sets --db pg --at "$base/tk367_sets" --disk "$pgdata" "${limits[@]}"
+run build --db pg --at "$base/tk367_sets" --disk "$pgdata" "${limits[@]}"
 run check --db pg --at "$base/tk367_sets" --counts-out "$work/counts.pg.json"
 run compare "$work/counts.sqlite.json" "$work/counts.pg.json"
 echo "OK: results in $out"

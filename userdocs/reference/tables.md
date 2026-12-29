@@ -14,7 +14,7 @@ are imported. `import zanzibar` on its own imports no models; touching
 another subpackage registers only some: after `import zanzibar.setengine` alone,
 `SQLModel.metadata` holds only `zanzibar_relation_tuple`, so `create_all` would create one
 table and the first {py:class}`~zanzibar.Store` would raise
-{py:exc}`zanzibar.TablesNotCreated` naming the other seventeen.
+{py:exc}`zanzibar.TablesNotCreated` naming the other fifteen.
 
 ```python
 from pathlib import Path
@@ -25,7 +25,7 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox_v2', 'zanzibar_edge_v2', 'zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_ref_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox_v2', 'zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
 ```
 
 The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
@@ -40,9 +40,8 @@ print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_bm_")
 A database from an older version needs `create_all` once after you upgrade. It creates only the
 missing tables and leaves the others as they are. A `Store` cannot do without the graph index's
 tables. The graph index keeps its pairs as compressed sets, in the four `zanzibar_reach_*_v2`
-tables, `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`. A new index writes nothing
-into `zanzibar_edge_v2` or `zanzibar_residue_ref_v2`, which will be removed. The four
-`zanzibar_bm_*` tables are needed only by a `BitmapStore`.
+tables, `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`. The four `zanzibar_bm_*`
+tables are needed only by a `BitmapStore`.
 
 The graph index's tables end in `_v2` since the next, breaking version. 0.1.x used the same names
 without the suffix (`zanzibar_node`, `zanzibar_edge` and so on), and a database that has them keeps
@@ -67,13 +66,11 @@ migrations.
 | `zanzibar_index_cursor_v2` | one row per graph index: the last log id it has applied, and the stall marker when it cannot apply the next row | per store |
 | `zanzibar_store_v2` | one row per graph index store id | per store |
 | `zanzibar_node_v2` | the graph index's nodes: an entity, a userset or a relation on an object | with the index |
-| `zanzibar_edge_v2` | not used: the graph index's reachability is in the four tables below | empty |
 | `zanzibar_reach_out_v2` | the graph index's precomputed reachability: for a subject and a run of 4,096 node ids, the set of nodes it reaches | with the index |
 | `zanzibar_reach_in_v2` | the same from the other end, with the reference counts: for an object and a run of 65,536 node ids, the set of nodes that reach it | with the index |
 | `zanzibar_reach_family_v2` | which node ids of a run belong to one type and relation | with the index |
 | `zanzibar_reach_where_v2` | in which runs a subject reaches a node of one type and relation | with the index |
 | `zanzibar_residue_v2` | the graph index's wildcard and exclusion state for relations that use `and` / `but not` | with the index |
-| `zanzibar_residue_ref_v2` | not used | empty |
 | `zanzibar_residue_by_subject_v2` | a reverse lookup for `zanzibar_residue_v2`: for a subject, a relation and a run of 4,096 node ids, the objects that name it | with the index |
 | `zanzibar_residue_star_v2` | the objects whose relation a wildcard grants, as sets | with the index |
 | `zanzibar_index_entity_v2` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
@@ -94,8 +91,8 @@ Nothing prunes `zanzibar_delta_outbox_v2` for you; prune it with
 
 The row classes behind some of these tables are public, for reading:
 {py:class}`zanzibar.store.SchemaRecord`, {py:class}`zanzibar.store.TupleLog`,
-{py:class}`zanzibar.setengine.RelationTuple`, {py:class}`zanzibar.graphindex.IndexStore`,
-{py:class}`zanzibar.graphindex.Node` and {py:class}`zanzibar.graphindex.Edge`. They are
+{py:class}`zanzibar.setengine.RelationTuple`, {py:class}`zanzibar.graphindex.IndexStore`
+and {py:class}`zanzibar.graphindex.Node`. They are
 exported for reading; the library's write path is {py:class}`zanzibar.Store`. To read the
 pairs the graph index holds, call {py:func}`zanzibar.graphindex.stored_pairs` rather than
 reading a table.
@@ -118,9 +115,7 @@ DELETE FROM zanzibar_reach_where_v2    WHERE subject_id IN (SELECT id FROM zanzi
 DELETE FROM zanzibar_residue_by_subject_v2 WHERE subject_id IN (SELECT id FROM zanzibar_node_v2 WHERE store_id = :id);
 DELETE FROM zanzibar_reach_family_v2   WHERE store_id = :id;
 DELETE FROM zanzibar_residue_star_v2   WHERE store_id = :id;
-DELETE FROM zanzibar_residue_ref_v2    WHERE store_id = :id;
 DELETE FROM zanzibar_residue_v2        WHERE store_id = :id;
-DELETE FROM zanzibar_edge_v2           WHERE store_id = :id;
 DELETE FROM zanzibar_node_v2           WHERE store_id = :id;
 DELETE FROM zanzibar_index_entity_v2   WHERE store_id = :id;
 DELETE FROM zanzibar_index_generation_v2 WHERE store_id = :id;
@@ -138,8 +133,24 @@ DELETE FROM zanzibar_tuple_log      WHERE store_id = :id;
 DELETE FROM zanzibar_schema_record  WHERE store_id = :id;
 ```
 
-A database that 0.1.x wrote also holds the store's rows in the tables without `_v2`; delete those
-the same way. Other stores in the same tables are not touched. The deleted store's freshness tokens
+A database that 0.1.x wrote also holds the store's index in tables without `_v2`. Delete its rows
+there too, in the same transaction, after the graph index's statements above and in this order
+(some of these tables reference others), skipping tables you do not have:
+
+```sql
+DELETE FROM zanzibar_edge          WHERE store_id = :id;
+DELETE FROM zanzibar_residue_ref   WHERE store_id = :id;
+DELETE FROM zanzibar_residue       WHERE store_id = :id;
+DELETE FROM zanzibar_node          WHERE store_id = :id;
+DELETE FROM zanzibar_delta_outbox  WHERE store_id = :id;
+DELETE FROM zanzibar_index_cursor  WHERE index_store_id = :id;
+-- the next two only if 0.1.4 wrote it
+DELETE FROM zanzibar_index_entity     WHERE store_id = :id;
+DELETE FROM zanzibar_index_generation WHERE store_id = :id;
+DELETE FROM zanzibar_store         WHERE id = :id;
+```
+
+Other stores in the same tables are not touched. The deleted store's freshness tokens
 mean nothing afterwards; do not pass them to any store. The same id can then be created
 again, with any schema, by `Store(session, store_id, schema=...)`.
 

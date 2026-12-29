@@ -11,17 +11,16 @@ from sqlalchemy import select as sa_select
 from sqlmodel import Session
 
 from zanzibar._autoflush import own_autoflush
-from . import pairform, pairsets, residuesets
+from . import pairsets, residuesets
 from .core import IDS_PER_STATEMENT, rows_by_id, rows_by_key
 from .invariants import (InvariantViolation, Touched, _check_residue_rows, _fail, _NodeFacts,
                          _ResidueFacts)
-from .models import Node, Residue, ResidueRef
+from .models import Node, Residue
 
 if TYPE_CHECKING:
     from ..schema import SchemaInfo
 
 _residue = Residue.__table__          # type: ignore[attr-defined]
-_ref = ResidueRef.__table__           # type: ignore[attr-defined]
 _node = Node.__table__                # type: ignore[attr-defined]
 
 
@@ -52,14 +51,11 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
     the write (TK-389).
 
     It reads the residue rows of the objects written, and of any object the reverse index says
-    records a node that was deleted or set implicit; the ``residue_ref`` rows of those objects
-    (rows form); and of the two set tables (set form) the bit of each ``(subject or shape,
-    object)`` recorded before or after, and each bit the writer was to change. It does NOT see
+    records a node that was deleted or set implicit; and of its two set tables the bit of
+    each ``(subject or shape, object)`` recorded before or after, and each bit the writer was to change. It does NOT see
     damage that was there before in rows the transaction did not touch, a change made past the
     library's write path, or a wrong bit of a subject or shape the write neither recorded nor
     wrote: ``check_residue_hygiene`` and the ``full`` tier do."""
-    conn = session.connection()
-    sets = conn.execute(pairform.rows_guard(store_id, pairform.minus_one())).first() is not None
     # A deletion that a savepoint took back left its id here, and SQLite may since have given
     # the id to another store's node: only an id that is no node AT ALL is dead.
     dead = sorted(touched.dead - residuesets._existing(session, touched.dead))
@@ -68,7 +64,7 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
                 if n.predicate != '...']
     asked = sorted({*dead, *implicit})
     naming: set[int] = set()
-    if asked and sets:
+    if asked:
         if dead:
             column = residuesets.BY_SUBJECT.c.subject_id
             left = sorted({i for i, in rows_by_id(session, (column,), column, dead)})
@@ -76,20 +72,9 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
                 _fail(f'residue sets: rows are kept for the deleted nodes {left[:5]}')
         for named in residuesets.objects_naming(session, store_id, asked).values():
             naming.update(named)
-    elif asked:
-        for part in _chunks(asked):
-            naming.update(conn.execute(sa_select(_ref.c.object_node_id).where(
-                _ref.c.store_id == store_id, _ref.c.subject_node_id.in_(part))).scalars())
     objects = sorted({o for o, _ in touched.objects} | naming | set(dead))
 
     rows = [_ResidueFacts(*r) for r in _residues(session, store_id, objects)]
-    refs: dict[int, set[int]] = {}
-    for part in _chunks(objects):
-        for o, s in conn.execute(sa_select(_ref.c.object_node_id, _ref.c.subject_node_id).where(
-                _ref.c.store_id == store_id, _ref.c.object_node_id.in_(part))):
-            refs.setdefault(o, set()).add(s)
-    if sets and refs:
-        _fail('zanzibar_residue_ref_v2 holds rows of a store that keeps sets')
 
     said = {r.object_node_id: (json.loads(r.stars), json.loads(r.neg), json.loads(r.upos))
             for r in rows}
@@ -99,11 +84,9 @@ def check_residue_touched(session: Session, store_id: str, schema_info: 'SchemaI
     _check_residue_rows(
         rows, _nodes(session, store_id, sorted(wanted)).get,
         derived_families=None if schema_info is None else schema_info.derived_families,
-        subject_shapes=None if schema_info is None else schema_info.subject_wildcard_shapes,
-        residue_refs=None if sets else refs)
-    if sets:
-        _check_touched_sets(session, store_id, touched,
-                            () if schema_info is None else schema_info.subject_wildcard_shapes)
+        subject_shapes=None if schema_info is None else schema_info.subject_wildcard_shapes)
+    _check_touched_sets(session, store_id, touched,
+                        () if schema_info is None else schema_info.subject_wildcard_shapes)
 
 
 def _held(session: Session, table, names, bodies, keys) -> dict:

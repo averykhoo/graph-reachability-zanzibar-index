@@ -2,8 +2,7 @@ import time
 from typing import Any, NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import BigInteger, Column, ForeignKeyConstraint, Index, LargeBinary
-from sqlalchemy.orm import RelationshipProperty
+from sqlalchemy import BigInteger, Column, Index, LargeBinary
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
 
@@ -21,8 +20,7 @@ class IndexStore(SQLModel, table=True):
     Represents a discrete graph index environment (e.g., a specific Tenant or App)
     and allows attaching arbitrary metadata to the graph boundary. Its ``id`` is the
     same store id that ``zanzibar.store.Store`` and ``SchemaRecord`` use. This is the
-    index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class. The library
-    records in ``description`` how the pairs are stored and replaces what was there.
+    index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class.
     """
     __tablename__ = "zanzibar_store_v2"
 
@@ -47,8 +45,7 @@ class Node(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint('store_id', 'predicate', 'type', 'name', 'wildcard',
                          name=f'{__tablename__}_unique_constraint'),
-        # The key `Edge`'s two foreign keys point at (TK-353). It also serves the `store_id`
-        # foreign key as a prefix, so it replaces the old index on `store_id` alone.
+        # Serves the `store_id` foreign key as a prefix (TK-353).
         Index(f'ix_{__tablename__}_store_id_id', 'store_id', 'id', unique=True),
         # TK154: SQLite must never re-hand a deleted node's id (rowid = max+1 reuses it), so
         # a stale LookupResult id can only go MISSING (loud) and never name another node.
@@ -78,63 +75,6 @@ class Node(SQLModel, table=True):
         """The node's predicate, with the bare-subject predicate ``'...'`` given as
         ``Ellipsis``."""
         return Ellipsis if self.predicate == '...' else self.predicate
-
-
-class Edge(SQLModel, table=True):
-    """One edge of the graph index's materialized transitive closure, in table
-    ``zanzibar_edge_v2``: ``subject_id`` reaches ``object_id`` (both ``Node`` ids).
-
-    The counts record how many direct tuples and how many derivation paths support the
-    edge, so a removal knows when the edge goes; ``derived`` marks an edge the
-    ``and`` / ``but not`` processor wrote. Maintained by the library: read, never write.
-
-    The graph index keeps its pairs as compressed sets and writes no row here into a new
-    store: read the pairs with ``zanzibar.graphindex.stored_pairs``. This class will be removed.
-    """
-    __tablename__ = "zanzibar_edge_v2"
-    __table_args__ = (
-        UniqueConstraint('store_id', 'subject_id', 'object_id', name=f'{__tablename__}_unique_constraint'),
-        # Object-keyed scans (`core.py:320,617`, `processor.py:260`) filter
-        # `(store_id, object_id)` without `subject_id`, so the unique constraint's
-        # prefix cannot serve them; this composite does (N5 audit 2026-07-14).
-        Index(f'ix_{__tablename__}_store_object', 'store_id', 'object_id'),
-        # `store_id` is part of both keys on purpose (TK-353). When a node is deleted the
-        # database looks for edges that still name it, once per key. On `subject_id` or
-        # `object_id` alone no index serves that and PostgreSQL reads the whole table per
-        # deleted node; with `store_id` first the two indexes above serve it. Databases made
-        # before keep their old keys and give the same answers: `create_all` never alters a
-        # table. The PostgreSQL step for them: docs/tk353-edge-foreign-keys-2026-12-25.md.
-        ForeignKeyConstraint(['store_id', 'subject_id'],
-                             [f'{Node.__tablename__}.store_id', f'{Node.__tablename__}.id'],
-                             name=f'{__tablename__}_store_subject_fkey'),
-        ForeignKeyConstraint(['store_id', 'object_id'],
-                             [f'{Node.__tablename__}.store_id', f'{Node.__tablename__}.id'],
-                             name=f'{__tablename__}_store_object_fkey'),
-    )
-
-    id: int | None = Field(default=None, primary_key=True)
-    # `store_id` and `subject_id` single-column indexes dropped (N5 audit 2026-07-14):
-    # every subject-keyed scan filters `store_id` too, served by the
-    # `(store_id, subject_id, ...)` unique-constraint prefix; object-keyed scans use
-    # the composite above -- a real per-insert win on both supported backends
-    # (SQLite, PostgreSQL), neither of which conjures an index back for an FK column.
-    store_id: str = Field(foreign_key=f"{IndexStore.__tablename__}.id")
-    subject_id: int
-    object_id: int
-    direct_edge_count: int = Field(default=0)
-    indirect_edge_count: int = Field(default=0)
-    # True iff the direct edge was written by the delta processor into a derived-public
-    # family (boolean spec §4/I5). Exclusivity makes this equivalent to "direct edge on
-    # a derived-public family"; the flag makes the invariant checkable per row.
-    derived: bool = Field(default=False)
-
-    store: IndexStore = Relationship()
-    # Joined on the id alone: ids are unique across stores, and a node that is already loaded
-    # is found by its primary key without a statement.
-    subject: Node = Relationship(sa_relationship=RelationshipProperty(
-        primaryjoin='Edge.subject_id == Node.id', foreign_keys='[Edge.subject_id]'))
-    object: Node = Relationship(sa_relationship=RelationshipProperty(
-        primaryjoin='Edge.object_id == Node.id', foreign_keys='[Edge.object_id]'))
 
 
 class Residue(SQLModel, table=True):
@@ -167,54 +107,6 @@ class Residue(SQLModel, table=True):
     # recorded here, edge-free, and answered like pos-with-no-transitivity.
     upos: str = Field(default='[]')      # JSON: [userset_node_id, ...]
     version: int = Field(default=0)      # bumped on every changing reconcile (I7)
-
-
-class ResidueRef(SQLModel, table=True):
-    """Reverse index: recorded subject node id -> the residues recording it.
-
-    One row per ``(residue object, subject id)`` pair in ``Residue.neg | upos``.
-    Exists so the node-release paths can ask "does ANY residue reference this node?"
-    with an indexed seek instead of decoding every residue row in the store: the scan
-    it replaces was measured at ~15 us/residue row and went quadratic under churn.
-    It is the index a security review called for: "a subject-id -> residue index
-    maintained in ``_store_residue``, never a leaf-kind whitelist".
-
-    DERIVED, not authoritative. ``Residue.neg``/``upos`` remain the source of truth
-    and the residue-hygiene invariants keep decoding that JSON directly; a clause there asserts
-    the two AGREE in both directions. That split is deliberate: an invariant that read
-    this table instead of the JSON would be a mirror of the thing it checks, which is
-    a known failure mode ("the mirror instrument").
-
-    No foreign keys, deliberately. ``subject_node_id`` may legitimately be observed
-    dangling mid-transaction, and a dangling id is precisely the corruption
-    class the residue-hygiene invariants exist to DETECT -- an FK would let the database silently prevent (on
-    PostgreSQL) or silently ignore (on SQLite, where FK enforcement is off by default)
-    the very state the checker must be able to see.
-    """
-    # Provenance (moved out of the docstring, TK123 item 14): ZT-P0-1's own note; the
-    # N3-WITHDRAWN block at the head of processor.py; I6 is the residue-hygiene invariant
-    # family; the mirror instrument is docs/sabotage-procedure.md; ZT-P0-1 corruption class.
-    # Provenance (moved out of the docstring, TK123 item 14): docs/spec-deviations.md
-    # 2026-07-29b.
-    __tablename__ = "zanzibar_residue_ref_v2"
-    __table_args__ = (
-        # Serves the subject-keyed lookup (`store_id AND subject_node_id`) as a
-        # leftmost prefix, which is the whole point of the table; no separate
-        # single-column index is added, per the N5 audit 2026-07-14 house rule.
-        UniqueConstraint('store_id', 'subject_node_id', 'object_node_id',
-                         name=f'{__tablename__}_unique'),
-        # Object-keyed maintenance (`Overlay._send_records` rewrites one residue's rows)
-        # filters `(store_id, object_node_id)`, which the unique constraint's prefix
-        # cannot serve -- same shape as `ix_zanzibar_edge_store_object` above.
-        # Covering, so SQLite takes it with no statistics too (TK-378).
-        Index(f'ix_{__tablename__}_store_object', 'store_id', 'object_node_id',
-              'subject_node_id'),
-    )
-
-    id: int | None = Field(default=None, primary_key=True)
-    store_id: str
-    subject_node_id: int
-    object_node_id: int
 
 
 class IndexEntity(SQLModel, table=True):
@@ -257,7 +149,7 @@ class IndexGeneration(SQLModel, table=True):
 
 # The graph index's pairs as compressed sets (TK-364, docs/tk350-full-size-plan-2026-12-25.md
 # sections 3 and 4). Only ``pairsets.py`` writes these four tables; it and ``pairreads.py``
-# (checks and lookups) read them, and no write of the index reaches them yet. No foreign keys; a row that would hold nothing is deleted.
+# (checks and lookups) read them. No foreign keys; a row that would hold nothing is deleted.
 # The names end in _v2 because 0.1.4 made tables without it, and its rebuild deletes from them by
 # node id, which means another node here (TK-372). The residue set tables below likewise.
 
@@ -359,9 +251,9 @@ class DeltaOutbox(SQLModel, table=True):
 
 
 
-# A store that keeps its pairs as sets keeps the reverse index over its residues as sets too, in
-# these two tables and not in ``zanzibar_residue_ref_v2`` (TK-382, docs/tk382-ref-sets-2026-12-27.md).
-# ``residuesets.py`` writes them. No foreign keys; a row that would hold nothing is deleted.
+# The reverse index over the residues (which residue records a subject or a star shape) is sets
+# too, in these two tables (TK-382, docs/tk382-ref-sets-2026-12-27.md). ``residuesets.py`` writes
+# them. No foreign keys; a row that would hold nothing is deleted.
 class ResidueBySubject(SQLModel, table=True):
     """``zanzibar_residue_by_subject_v2``: which objects of one ``(type, predicate)``, among one
     chunk of object ids, record the subject in their residue's ``neg`` and in its ``upos``.
@@ -393,5 +285,5 @@ class ResidueStar(SQLModel, table=True):
     body: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
 
 
-#: The tables of the reverse index over residues in the set form.
+#: The tables of the reverse index over residues.
 RESIDUE_SET_TABLES = (str(ResidueBySubject.__tablename__), str(ResidueStar.__tablename__))

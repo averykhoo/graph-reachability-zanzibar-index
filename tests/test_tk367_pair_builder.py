@@ -1,12 +1,10 @@
 """The bulk build into the compressed pair tables (``bulk_build.py::PairSetRows``) against the
-bulk build into edge rows, pair by pair BY NAME, on random worlds, on both databases. A pair
-under the wrong subject or object would be a stale ALLOW once checks read these tables.
+tuple-by-tuple load (``build_index(bulk=False)``), pair by pair BY NAME, on random worlds, on
+both databases. A pair under the wrong subject or object would be a stale ALLOW.
 
-The row writer is one referee and ``count_referee.py`` the other (the closure of the stored direct
-counts, and a node's reference count against them). The row writer is pinned to the tuple-by-tuple
-load by ``tests/test_tk28_streaming_build.py``. All four tables are compared, each with what the
-referee's pairs and the new index's own nodes say it must hold. The ``derived`` flag is not stored
-in the new form: it is checked to be a property of the object in the referee's rows.
+The load is one referee and ``count_referee.py`` the other (the closure of the stored direct
+counts, and a node's reference count against them). All four tables are compared, each with what
+the load's pairs and the new index's own nodes say it must hold.
 
 Rows are cut small (8 objects, 16 subjects, 3 chunks) in the small layouts, so that worlds of a
 few hundred nodes cross every border. Runs on SQLite, and on PostgreSQL with
@@ -51,19 +49,18 @@ from sqlmodel import Session, select
 from tests import count_referee
 from tests.dbengine import shared_engine
 from tests.test_bulk_build import _nodes_proj, _residues_proj, _seed_source
-from tests.test_tk28_streaming_build import DEEP, FAMILIES, page_graph, refs_proj, world
+from tests.test_tk28_streaming_build import DEEP, FAMILIES, page_graph, world
 from tests.test_tk364_pairsets import SMALL, stored_tables
 from zanzibar.graphindex import pairaudit, residuesets, bulk_build as bulk_module
-from zanzibar.graphindex import pairsets, stored_pairs
+from zanzibar.graphindex import pairfacts, pairsets, stored_pairs
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import Edge, IndexStore, Node, ReachIn, ReachOut
-from zanzibar.graphindex.pairform import ROWS_FORM, SETS_FORM
+from zanzibar.graphindex.models import Node, ReachIn, ReachOut
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.setengine.setops import ALL_SETOPS
 from zanzibar.store import TupleSource, build_index, rebuild_index
 from zanzibar.store import build as store_build
-from zanzibar.store.schema_io import TablesNotCreated
+from zanzibar.store.schema_io import TablesNotCreated, open_graph_index
 
 #: Schemas with wildcards warn; the warning is not what is tested here.
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -84,19 +81,21 @@ def _tiny_limits(patch):
         patch.setattr(bulk_module, name, 1)
 
 
-def build(session, index, *, sets, module=bulk_module, ops=None, how=build_index, source='src'):
-    """``how`` (build or rebuild) of ``index`` with one of the two writers of ``module``. The
-    mark is checked after it: comparisons of the two writers must not compare sets with sets.
+def _layout(patch, layout) -> None:
+    """The writer of single tuples binds ``LAYOUT`` by name; the load must be cut as the build."""
+    patch.setattr(pairsets, 'LAYOUT', layout)
+    patch.setattr(pairfacts, 'LAYOUT', layout)
 
-    SABOTAGE, 2026-12-29, the writer patched in with ``pair_sets=True`` whatever ``sets``
-    says: ``84 failed, 22 passed``."""
+
+def build(session, index, *, bulk=True, module=bulk_module, ops=None, how=build_index,
+          source='src'):
+    """``how`` (build or rebuild) of ``index``: in bulk with ``module``'s writer, or (``bulk``
+    false) tuple by tuple, the referee. What was asked for is what must have run."""
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        patch.setattr(store_build, 'bulk_build',
-                      functools.partial(module.bulk_build, pair_sets=sets, ops=ops))
-        out = how(session, source, index_store_id=index)
-    said = session.execute(select(IndexStore.description).where(IndexStore.id == index)).scalar()
-    assert said == (SETS_FORM if sets else ROWS_FORM), ('this builds two forms', index, said)
+        patch.setattr(store_build, 'bulk_build', functools.partial(module.bulk_build, ops=ops))
+        out = how(session, source, index_store_id=index, bulk=bulk)
+    assert out.constructor == ('bulk' if bulk else 'incremental'), out.constructor
     return out
 
 
@@ -108,15 +107,11 @@ def nodes_of(s: Session, index: str) -> dict:
     return {n.id: n for n in s.exec(select(Node).where(Node.store_id == index))}
 
 
-def row_pairs(s: Session, index: str) -> dict:
+def named_pairs(s: Session, index: str) -> dict:
     """``{(subject, object): (direct, paths)}`` by name, of what the index holds."""
     nodes = nodes_of(s, index)
-    out, derived = {}, {}
-    for e in stored_pairs(s, index):
-        obj = key_of(nodes[e.object_id])
-        out[key_of(nodes[e.subject_id]), obj] = (e.direct_edge_count, e.indirect_edge_count)
-        assert derived.setdefault(obj, e.derived) == e.derived, obj
-    return out
+    return {(key_of(nodes[e.subject_id]), key_of(nodes[e.object_id])):
+            (e.direct_edge_count, e.indirect_edge_count) for e in stored_pairs(s, index)}
 
 
 def expected_tables(s: Session, index: str, pairs: dict, layout):
@@ -154,8 +149,8 @@ def tables_of(s: Session, index: str, layout):
 
 
 def set_refs(s: Session, index: str) -> set:
-    """``refs_proj`` of a set store: who its residue sets name (TK-382), checked against its
-    residue rows on the way."""
+    """Who the store's residue sets name, by name (TK-382), checked against its residue rows
+    on the way."""
     pairaudit.check_residue_sets(s, index)
     name = {i: (n.predicate, n.type, n.name, n.wildcard) for i, n in nodes_of(s, index).items()}
     return {(name[row.subject_id], name[o])
@@ -166,16 +161,12 @@ def set_refs(s: Session, index: str) -> set:
 
 
 def differences(s: Session, want: str, got: str, layout) -> list:
-    """What the index ``got`` (pair sets) holds otherwise than the index ``want`` (rows)."""
+    """What the index ``got`` holds otherwise than the index ``want``."""
     out = []
-    for name, of in (('nodes', _nodes_proj), ('residues', _residues_proj)):
+    for name, of in (('nodes', _nodes_proj), ('residues', _residues_proj), ('refs', set_refs)):
         if of(s, want) != of(s, got):
             out.append((name,))
-    if set(refs_proj(s, want)) != set_refs(s, got) or refs_proj(s, got):
-        out.append(('refs',))
-    if list(s.exec(select(Edge).where(Edge.store_id == got))):
-        out.append(('edge rows written',))
-    pairs = row_pairs(s, want)
+    pairs = named_pairs(s, want)
     for name, stored, expected in zip(('reach_in', 'reach_out', 'reach_family', 'reach_where'),
                                       tables_of(s, got, layout),
                                       expected_tables(s, got, pairs, layout), strict=True):
@@ -200,9 +191,9 @@ def compare(s: Session, text, owc, facts, layout, *, ops=None, module=bulk_modul
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         _seed_source(s, 'src', text, owc, facts)
-    build(s, 'rows', sets=False)
-    build(s, 'sets', sets=True, module=module, ops=ops)
-    return differences(s, 'rows', 'sets', layout)
+    build(s, 'loaded', bulk=False)
+    build(s, 'sets', module=module, ops=ops)
+    return differences(s, 'loaded', 'sets', layout)
 
 
 @pytest.mark.parametrize('family', FAMILIES)
@@ -213,7 +204,7 @@ def test_random_worlds(engine, monkeypatch, family, seed):
     if drawn is None:
         return
     layout = pairsets.LAYOUT if seed % 4 == 3 else SMALL
-    monkeypatch.setattr(pairsets, 'LAYOUT', layout)
+    _layout(monkeypatch, layout)
     if seed % 2:
         _tiny_limits(monkeypatch)
     ops = ALL_SETOPS[seed // 2 % len(ALL_SETOPS)]
@@ -223,7 +214,7 @@ def test_random_worlds(engine, monkeypatch, family, seed):
 
 @pytest.mark.parametrize('seed', DEEP)
 def test_cycles(engine, monkeypatch, seed):
-    monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+    _layout(monkeypatch, SMALL)
     with Session(engine) as s:
         assert compare(s, *page_graph(seed), SMALL) == []
 
@@ -239,9 +230,10 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
                 _seed_source(s, str(n), *drawn)
-            build(s, f'{n} rows', sets=False, source=str(n))
-            nodes = nodes_of(s, f'{n} rows')
-            for (x, o), (direct, paths) in row_pairs(s, f'{n} rows').items():
+            build(s, f'{n} loaded', bulk=False, source=str(n))
+            nodes = nodes_of(s, f'{n} loaded')
+            derived = open_graph_index(s, f'{n} loaded')[0].schema_info.derived_families
+            for (x, o), (direct, paths) in named_pairs(s, f'{n} loaded').items():
                 seen['pairs'] += 1
                 seen['direct > 1'] += direct > 1
                 seen['paths > 1'] += paths > 1
@@ -250,7 +242,7 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
                 seen['wildcard subject'] += bool(x[3])
                 seen['wildcard object'] += bool(o[3])
                 seen['leaf object'] += '.' in o[0] and o[0] != '...'
-            seen['derived'] += sum(bool(p.derived) for p in stored_pairs(s, f'{n} rows'))
+                seen['derived'] += (o[1], o[0]) in derived
             seen['nodes'] += len(nodes)
     # Measured 2026-12-26: 2,510 pairs, 7 with a direct count above 1.
     floors = {'pairs': 2000, 'direct > 1': 5, 'paths > 1': 200, 'indirect': 500,
@@ -263,25 +255,25 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
 def test_an_empty_store(engine):
     with Session(engine) as s:
         _seed_source(s, 'src', world('groups', 0)[0], frozenset(), [])
-        build(s, 'sets', sets=True)
+        build(s, 'sets')
         assert stored_tables(s, pairsets.LAYOUT) == ({}, {}, {}, {})
 
 
 def test_beside_other_stores_and_their_ids(engine, monkeypatch):
     """A build into a database that already has nodes, and a second one beside it."""
-    monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+    _layout(monkeypatch, SMALL)
     monkeypatch.setattr(bulk_module, '_ALIGN_FROM', 1)
     with Session(engine) as s:
         _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'rows', sets=False)
-        before = max(nodes_of(s, 'rows'))
-        build(s, 'first', sets=True)
-        build(s, 'second', sets=True)
+        build(s, 'loaded', bulk=False)
+        before = max(nodes_of(s, 'loaded'))
+        build(s, 'first')
+        build(s, 'second')
         first, second = set(nodes_of(s, 'first')), set(nodes_of(s, 'second'))
         assert before < min(first) and max(first) < min(second)
         assert min(first) % (1 << SMALL.in_bits) == min(second) % (1 << SMALL.in_bits) == 0
-        assert differences(s, 'rows', 'first', SMALL) == []
-        assert differences(s, 'rows', 'second', SMALL) == []
+        assert differences(s, 'loaded', 'first', SMALL) == []
+        assert differences(s, 'loaded', 'second', SMALL) == []
 
 
 def _revoke(s: Session, share: int) -> None:
@@ -295,39 +287,33 @@ def _revoke(s: Session, share: int) -> None:
     s.commit()
 
 
-def _named_pairs(s: Session, index: str) -> set:
-    nodes = nodes_of(s, index)
-    return {(key_of(nodes[x]), key_of(nodes[o]))
-            for x, o, _d, _p in pairsets.PairSets(s, index).iter_pairs()}
+def _named(s: Session, index: str) -> set:
+    return set(named_pairs(s, index))
 
 
 def _rebuild_over_data(engine, patch, family='groups', seed=1) -> None:
-    """Build, revoke, rebuild: the tables are those of a build from what is left, beside another
-    store that is not touched; then a rebuild into rows leaves none of the store's."""
-    patch.setattr(pairsets, 'LAYOUT', SMALL)
+    """Build, revoke, rebuild: the tables are those of a load of what is left, beside another
+    store that is not touched, and no row is left of the nodes that were thrown away."""
+    _layout(patch, SMALL)
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world(family, seed))
-        build(s, 'sets', sets=True)
-        build(s, 'other', sets=True)
-        was, kept = _named_pairs(s, 'sets'), tables_of(s, 'other', SMALL)
+        build(s, 'sets')
+        build(s, 'other')
+        was, kept = _named(s, 'sets'), tables_of(s, 'other', SMALL)
         _revoke(s, 3)
-        build(s, 'sets', sets=True, how=rebuild_index)
-        build(s, 'rows', sets=False)
-        assert differences(s, 'rows', 'sets', SMALL) == []
-        assert was - _named_pairs(s, 'sets'), 'nothing was revoked: the test says nothing'
+        build(s, 'sets', how=rebuild_index)
+        build(s, 'loaded', bulk=False)
+        assert differences(s, 'loaded', 'sets', SMALL) == []
+        assert was - _named(s, 'sets'), 'nothing was revoked: the test says nothing'
         assert tables_of(s, 'other', SMALL) == kept
-        theirs = set(nodes_of(s, 'other'))
-        _revoke(s, 4)
-        build(s, 'sets', sets=False, how=rebuild_index)         # the rows writer
+        alive = set(s.connection().execute(select(Node.id)).scalars())
         in_rows, out_rows, family_rows, where = stored_tables(s, SMALL)
-        left = {'reach_in': {k for k in in_rows if k[0] not in theirs},
-                'reach_out': {k for k in out_rows if k[0] not in theirs},
-                'reach_family': {k for k in family_rows if k[0] != 'other'},
-                'reach_where': {k for k in where if k[0] not in theirs}}
+        left = {'reach_in': {k for k in in_rows if k[0] not in alive},
+                'reach_out': {k for k in out_rows if k[0] not in alive},
+                'reach_where': {k for k in where if k[0] not in alive}}
         assert {k: len(v) for k, v in left.items() if v} == {}
-        assert tables_of(s, 'other', SMALL) == kept
 
 
 def test_rebuild_over_existing_data(engine, monkeypatch):
@@ -340,52 +326,43 @@ def _drop(engine, *names) -> None:
             conn.exec_driver_sql(f'drop table zanzibar_reach_{name}_v2')
 
 
-def test_rebuild_without_the_pair_tables(engine):
-    """A database that was never given ``create_all`` for them: the rebuild still recovers."""
+@pytest.mark.parametrize('names', [('out', 'in', 'family', 'where'), ('where',)],
+                         ids=['all four', 'one'])
+def test_rebuild_without_the_pair_tables_is_refused(engine, names):
+    """A database that was never given ``create_all`` for them: refused before anything is
+    deleted, the nodes among it."""
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'x', sets=False)
-        _revoke(s, 3)
-        _drop(engine, 'out', 'in', 'family', 'where')
-        build(s, 'x', sets=False, how=rebuild_index)
-        build(s, 'fresh', sets=False)
-        assert row_pairs(s, 'x') == row_pairs(s, 'fresh') != {}
-
-
-def test_rebuild_with_some_of_the_pair_tables_is_refused(engine):
-    with Session(engine) as s:
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'x', sets=False)
-        was = row_pairs(s, 'x')
+        build(s, 'x')
+        was = {key_of(n) for n in nodes_of(s, 'x').values()}
+        assert was
         s.commit()
-        _drop(engine, 'where')
-        with pytest.raises(TablesNotCreated, match='zanzibar_reach_where_v2'):
-            build(s, 'x', sets=False, how=rebuild_index)
-        assert row_pairs(s, 'x') == was
+        _drop(engine, *names)
+        with pytest.raises(TablesNotCreated, match=f'zanzibar_reach_{names[-1]}_v2'):
+            build(s, 'x', how=rebuild_index)
+        assert {key_of(n) for n in nodes_of(s, 'x').values()} == was
 
 
 def test_a_failed_rebuild_keeps_the_old_pairs(engine, monkeypatch):
     with Session(engine) as s:
         _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'sets', sets=True)
+        build(s, 'sets')
         kept = tables_of(s, 'sets', pairsets.LAYOUT)
 
         def fail(self):
             raise RuntimeError('cut')
         monkeypatch.setattr(bulk_module.PairSetRows, 'finish', fail)
         with pytest.raises(RuntimeError, match='cut'):
-            build(s, 'sets', sets=True, how=rebuild_index)
+            build(s, 'sets', how=rebuild_index)
         assert kept[0] and tables_of(s, 'sets', pairsets.LAYOUT) == kept
 
 
 def test_a_gap_over_the_aligned_id(engine, monkeypatch):
     """Another session draws while the ids are reserved, the aligned one among them: more are
     reserved, and the build is right."""
-    monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+    _layout(monkeypatch, SMALL)
     monkeypatch.setattr(bulk_module, '_ALIGN_FROM', 1)
     drawn: list = []
     real = bulk_module.reserve_node_ids
@@ -405,25 +382,24 @@ def test_a_gap_over_the_aligned_id(engine, monkeypatch):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'sets', sets=True)
+        build(s, 'sets')
         assert len(drawn) == 2 and min(nodes_of(s, 'sets')) % (1 << SMALL.in_bits) == 0
         monkeypatch.undo()
-        monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
-        build(s, 'rows', sets=False)
-        assert differences(s, 'rows', 'sets', SMALL) == []
+        _layout(monkeypatch, SMALL)
+        build(s, 'loaded', bulk=False)
+        assert differences(s, 'loaded', 'sets', SMALL) == []
 
 
-@pytest.mark.parametrize('sets', [False, True])
-def test_who_tells_the_self_checks(engine, monkeypatch, sets):
-    """A build tells the guard, into edge rows and into pair sets alike (until TK-371 a build
-    into pair sets did not, since no check read them)."""
+def test_who_tells_the_self_checks(engine, monkeypatch):
+    """A build tells the guard (until TK-371 a build into pair sets did not, since no check
+    read them)."""
     told: list = []
     monkeypatch.setattr(bulk_module, 'note_bulk_load', lambda session, index: told.append(index))
     with Session(engine) as s:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'x', sets=sets)
+        build(s, 'x')
     assert told == ['x']
 
 
@@ -442,7 +418,7 @@ def test_waiting_rows_are_sent_at_the_byte_cap(engine, monkeypatch):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             _seed_source(s, 'src', *world('groups', 1))
-        build(s, 'x', sets=True)
+        build(s, 'x')
     for table in ('zanzibar_reach_in_v2', 'zanzibar_reach_out_v2'):
         assert len(sent[table]) >= 5, table     # 5 sends of reach_out, measured 2026-12-26
         assert all(sum(bodies[:-1]) < 40 for bodies in sent[table]), table
@@ -484,7 +460,7 @@ def _checked(engine, patch, *, writer_shift: int = 0, damage=None) -> list[str]:
             real(self, object_id + writer_shift, *args)
         patch.setattr(bulk_module.PairSetRows, '_object', shifted)
     with Session(engine) as s:
-        build(s, 's', sets=True, source='s')
+        build(s, 's', source='s')
         if damage:
             damage(s)
             s.commit()
@@ -540,7 +516,7 @@ def test_the_full_size_compare_refuses_other_counts(tmp_path):
 
 def test_an_id_out_of_order_is_refused(engine, monkeypatch):
     """``reach_out`` is written a chunk at a time: an object after its chunk must not pass."""
-    monkeypatch.setattr(pairsets, 'LAYOUT', SMALL)
+    _layout(monkeypatch, SMALL)
     real = bulk_module._WaitingClosure.pairs
 
     def backwards(self, node, planes, direct):
@@ -602,8 +578,8 @@ def _broken(old, new):
 
 
 def _first_difference(engine, patch, module):
-    """The first world where ``module``'s writer of sets differs from the rows."""
-    patch.setattr(pairsets, 'LAYOUT', SMALL)
+    """The first world where ``module``'s writer differs from the tuple-by-tuple load."""
+    _layout(patch, SMALL)
     with Session(engine) as s:
         for n, (family, seed) in enumerate((f, x) for x in range(4) for f in FAMILIES):
             drawn = world(family, seed)
@@ -612,10 +588,10 @@ def _first_difference(engine, patch, module):
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
                 _seed_source(s, str(n), *drawn)
-            build(s, f'{n} rows', sets=False, source=str(n))
+            build(s, f'{n} loaded', bulk=False, source=str(n))
             try:
-                build(s, f'{n} sets', sets=True, module=module, source=str(n))
-                found = differences(s, f'{n} rows', f'{n} sets', SMALL)
+                build(s, f'{n} sets', module=module, source=str(n))
+                found = differences(s, f'{n} loaded', f'{n} sets', SMALL)
             except Exception as exc:                        # noqa: BLE001 - it noticed by itself
                 s.rollback()
                 found = [(type(exc).__name__, str(exc)[:80])]

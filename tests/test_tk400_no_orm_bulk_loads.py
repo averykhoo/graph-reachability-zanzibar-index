@@ -34,7 +34,6 @@ from sqlmodel import Session, select
 
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
-from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex import core
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.outbox import drain_deltas
@@ -150,21 +149,16 @@ def test_the_build(tmp_path, bulk):
             assert not seen['RelationTuple'] and not seen['TupleLog'], seen
 
 
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_the_lookups(tmp_path, monkeypatch, form):
-    """Answers of ``n`` names, on the graph index, with its pairs kept either way."""
+def test_the_lookups(tmp_path, monkeypatch):
+    """Answers of ``n`` names, on the graph index, from the pair sets."""
     def measure(engine, n):
         with Session(engine) as session:
             store = Store(session, 's', sync=False)
-            if form == 'rows':                          # a new store takes sets
-                start_in_rows_form(session, 's')
-                session.commit()
             for i in range(n):
                 store.add_tuple(f'group:h{i}#member', 'viewer', 'doc:0')
             store.catch_up()
         with Session(engine) as session:
             store = Store(session, 's')
-            assert store.widx.idx.sets_form is (form == 'sets')
             with _loads(session) as seen:
                 docs = store.result_keys(store.lookup('user:u'))
                 assert len(docs) >= n
@@ -240,26 +234,22 @@ def _is_the_answer(store: Store, nodes, result, expected, what) -> None:
     assert store.result_keys(result) == expected, what
 
 
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_answers_longer_than_one_statement(tmp_path, monkeypatch, form):
+def test_answers_longer_than_one_statement(tmp_path, monkeypatch):
     """With 8 ids to a statement, answers of 7, 8, 9 and 17 names are the oracle's, and each
     name that has a node is answered by its id.
 
-    Sabotage (``graphindex/core.py``, one loop at a time, on SQLite; both forms failed):
+    Sabotage (``graphindex/core.py``, one loop at a time, on SQLite):
 
     * ``_stored_node_ids`` stepping ``size + 1``: ``AssertionError: (7, 'resolve_node_ids')``,
       ``Right contains 14 more items``;
     * ``_node_facts`` taking ``IDS_PER_STATEMENT - 1`` ids of each chunk: ``StaleLookupIds:
-      node_ids [31] of this lookup result cannot be translated`` (``[57]`` in the other form).
+      node_ids [31] of this lookup result cannot be translated``.
     """
     for n in (7, 8, 9, 17):
         tuples = _chunked_world(n)
         engine = shared_engine(tmp_path, f'tk400_chunks_{n}.db')
         with Session(engine) as session:
             store = Store(session, 's', schema=SCHEMA)
-            if form == 'rows':                          # a new store takes sets
-                start_in_rows_form(session, 's')
-                session.commit()
             for t in tuples:
                 store.add_tuple(*t)
 
@@ -276,7 +266,6 @@ def test_answers_longer_than_one_statement(tmp_path, monkeypatch, form):
         with Session(engine) as session, monkeypatch.context() as patched:
             store = Store(session, 's')
             index = store.widx.idx
-            assert index.sets_form is (form == 'sets')
             nodes = {(node.type, node.name, node.predicate): node.id
                      for node in session.exec(select(Node).where(Node.store_id == 's'))}
             patched.setattr(core, 'IDS_PER_STATEMENT', 8)

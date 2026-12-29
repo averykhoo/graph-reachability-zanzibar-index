@@ -113,13 +113,14 @@ clean module.
 import pytest
 from sqlmodel import select
 
-from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.invariants import (PARANOIA_LEVELS, InvariantViolation,
                                  paranoia_level)
-from zanzibar.graphindex.models import Edge, Residue
+from zanzibar.graphindex.models import Residue
+from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine import ALL_SETOPS
 from tests.oracle import Oracle, OracleTuple
 from tests.test_matrix import GraphBackend, SetBackend
+from tests.wildcard_helpers import lose_pair
 
 #: `admin` and `editor` were UNDECLARED (a dangling TTU target and a dangling computed
 #: ref, both read as empty) until ASK-1 (2026-09-26) made that a parse refusal. They are
@@ -475,19 +476,16 @@ def test_a_commit_phase_violation_is_tagged_so_test_3_can_tell_them_apart():
     Deleting that row (or every residue row, or bumping a version) and committing at
     ``paranoia='full'`` raises NOTHING. So the module docstring's old "with paranoia on,
     I6 catches the corrupted residue first" was false in both directions -- the tier was
-    never off, and it would not have preempted anything if it had been on. A closure edge
-    is the corruption that does reach the checker (I13)."""
+    never off, and it would not have preempted anything if it had been on. A closure pair
+    is the corruption that does reach the checker."""
     graph = GraphBackend(SCHEMA, frozenset(), paranoia='full')
     try:
-        start_in_rows_form(graph.session, 'g')         # the planted damage is an edge row
-        graph.session.commit()
         _apply_witness(graph)
-        edge = graph.session.exec(
-            select(Edge).where(Edge.store_id == 'g')).first()
-        assert edge is not None, (
-            'no closure edge on the witness store -- INSTRUMENT BROKEN, there is '
+        pair = next(iter_pairs(graph.session, 'g'), None)
+        assert pair is not None, (
+            'no closure pair on the witness store -- INSTRUMENT BROKEN, there is '
             'nothing here to corrupt and this test asserts nothing')
-        graph.session.delete(edge)
+        lose_pair(graph.session, 'g', pair.subject_id, pair.object_id)
 
         with pytest.raises(InvariantViolation) as exc:
             graph.session.commit()

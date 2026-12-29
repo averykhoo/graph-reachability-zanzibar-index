@@ -16,8 +16,8 @@ from sqlalchemy import select as _select
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col
 
-from . import pairform, pairsets
-from .models import Edge, Node, Residue
+from . import pairsets
+from .models import Node, Residue
 
 #: A node's identity, as ``ReachabilityIndex.resolve_node_ids`` takes it.
 Key = tuple[str, str, str, str]          # predicate, type, name, wildcard
@@ -55,18 +55,6 @@ def _nothing(type_: Any) -> Any:
     return cast(null(), type_)          # typed, or PostgreSQL refuses the union
 
 
-@functools.lru_cache(maxsize=256)
-def _any_row_statement(probes: tuple[Probe, ...]) -> Any:
-    branches = []
-    for s, o, witnessed in probes:
-        branch = _select(col(Edge.id)).where(
-            col(Edge.store_id) == bindparam('store'), col(Edge.subject_id) == _node(s),
-            col(Edge.object_id) == _node(o), col(Edge.indirect_edge_count) > 0)
-        branches.append(branch.where(_witnessed()) if witnessed else branch)
-    branches.append(pairform.rows_guard(bindparam('store'), pairform.minus_one()))
-    return union_all(*branches).limit(1)
-
-
 def _set_branch(kind: int, s: int, o: int, witnessed: bool) -> Any:
     """``(kind, object id, the chunk of the subject's reach that would hold it)``."""
     out = pairsets._OUT
@@ -78,15 +66,9 @@ def _set_branch(kind: int, s: int, o: int, witnessed: bool) -> Any:
     return branch.where(_witnessed()) if witnessed else branch
 
 
-def _set_marker() -> Any:
-    return _select(literal_column('-1'), _nothing(Integer), _nothing(String), _nothing(String),
-                   _nothing(String), _nothing(LargeBinary)
-                   ).where(*pairform.marked_sets(bindparam('store')))
-
-
 @functools.lru_cache(maxsize=256)
-def _sets_statement(probes: tuple[Probe, ...]) -> Any:
-    return union_all(*[_set_branch(0, *probe) for probe in probes], _set_marker())
+def _probe_statement(probes: tuple[Probe, ...]) -> Any:
+    return union_all(*[_set_branch(0, *probe) for probe in probes])
 
 
 def _holds(object_id: int, body: bytes) -> bool:
@@ -96,25 +78,11 @@ def _holds(object_id: int, body: bytes) -> bool:
 
 def any_pair(session: Session, store_id: str, keys: Sequence[Key], probes: tuple[Probe, ...],
              witness: dict[str, Any] | None) -> bool:
-    """Whether any probe has a pair, on rows. ``witness`` binds ``wt``, ``wn`` and
-    ``crossable`` for the probes that ask for it."""
-    row = session.execute(_any_row_statement(probes),
-                          dict(_values(store_id, keys), **(witness or {}))).first()
-    if row is None:
-        return False
-    if row[0] == -1:
-        raise pairform._OtherForm
-    return True
-
-
-def any_pair_of_sets(session: Session, store_id: str, keys: Sequence[Key],
-                     probes: tuple[Probe, ...], witness: dict[str, Any] | None) -> bool:
-    """``any_pair`` on pairs stored as sets."""
-    rows = session.execute(_sets_statement(probes),
+    """Whether any probe has a pair. ``witness`` binds ``wt``, ``wn`` and ``crossable`` for
+    the probes that ask for it."""
+    rows = session.execute(_probe_statement(probes),
                            dict(_values(store_id, keys), **(witness or {}))).all()
-    if not any(row[0] == -1 for row in rows):
-        raise pairform._OtherForm
-    return any(_holds(row[1], row[5]) for row in rows if row[0] == 0)
+    return any(_holds(row[1], row[5]) for row in rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -130,31 +98,19 @@ def _residue_branch(subject: bool) -> Any:
 
 
 @functools.lru_cache(maxsize=None)
-def _derived_statement(subject: bool, edge: str | None) -> Any:
+def _derived_statement(subject: bool, edge: bool) -> Any:
     branches = [_residue_branch(subject)]
-    if edge == 'rows':
-        branches.append(_select(
-            literal_column('0'), col(Edge.id), _nothing(String), _nothing(String),
-            _nothing(String), _nothing(LargeBinary)
-        ).where(col(Edge.store_id) == bindparam('store'), col(Edge.subject_id) == _node(0),
-                col(Edge.object_id) == _node(1), col(Edge.indirect_edge_count) > 0))
-        branches.append(pairform.rows_guard(
-            bindparam('store'), pairform.minus_one(), _nothing(Integer), _nothing(String),
-            _nothing(String), _nothing(String), _nothing(LargeBinary)))
-    elif edge == 'sets':
-        branches += [_set_branch(0, 0, 1, False), _set_marker()]
+    if edge:
+        branches.append(_set_branch(0, 0, 1, False))
     return union_all(*branches)
 
 
-def derived(session: Session, store_id: str, keys: Sequence[Key], subject: bool, edge: str | None
+def derived(session: Session, store_id: str, keys: Sequence[Key], subject: bool, edge: bool
             ) -> tuple[bool, int | None, set[tuple[str, str]], list[int], list[int]]:
     """``(edge, subject id, stars, neg, upos)`` of a derived relation on the object ``keys[1]``
     for the subject ``keys[0]``. ``subject`` False: no node is looked up for it (a ``'*'``
-    name). ``edge``: the form in which to probe the derived edge, ``None`` to leave it."""
+    name). ``edge``: whether to probe the derived edge too."""
     rows = session.execute(_derived_statement(subject, edge), _values(store_id, keys)).all()
-    marked = any(row[0] == -1 for row in rows)
-    if edge is not None and marked != (edge == 'sets'):     # the marker says "sets"
-        raise pairform._OtherForm
     found, subject_id = False, None
     stars: set[tuple[str, str]] = set()
     neg: list[int] = []
@@ -165,5 +121,5 @@ def derived(session: Session, store_id: str, keys: Sequence[Key], subject: bool,
             stars = {(t, p) for t, p in json.loads(row[2])}
             neg, upos = json.loads(row[3]), json.loads(row[4])
         elif row[0] == 0:
-            found = found or edge == 'rows' or _holds(row[1], row[5])
+            found = found or _holds(row[1], row[5])
     return found, subject_id, stars, neg, upos

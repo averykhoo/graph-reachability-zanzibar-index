@@ -11,7 +11,7 @@ u to v, and the **paths** from u to v. The same arithmetic keeps them right in e
 | v1 (2024-04) | in memory | counts in two dicts keyed by (u, v) | a forward dict of sets and a backward one | `606a648a0c1d` | `legacy/index_v1.py` |
 | v2 (2024-04) | in memory | path count inside the forward dict; direct count in a dict keyed by (u, v) | forward dict `{u: {v: paths}}`, backward `{v: {u}}` | `606a648a0c1d` | `legacy/index_v2.py` |
 | v3 (2024-04) | SQLite tables | one row per pair, holding both counts | an index on each end of the row | `606a648a0c1d` | `legacy/index_v3.py` |
-| v4, row form (2026-07 on) | many stores in one database; today's default | the same: one row per pair | two indexes: (store, u, v) and (store, v) | tag `v0.1.3` (`6560444`, newest release), or `0e1bd9e` (last commit before any set-form code) | `src/zanzibar/graphindex/` (`core.py`, `models.py::Edge`) |
+| v4, row form (2026-07 on) | many stores in one database | the same: one row per pair | two indexes: (store, u, v) and (store, v) | tag `v0.1.3` (`6560444`, newest release as of 2026-12-28), or `4df5cb1` (last commit that holds the row form) | `src/zanzibar/graphindex/` (`core.py`, `models.py::Edge`) |
 | set form (2026-12 on) | the same index, pairs packed into sets | counts in `zanzibar_reach_in_v2` only | `zanzibar_reach_out_v2` forward, `zanzibar_reach_in_v2` backward | work branch, not yet on `master` | `src/zanzibar/graphindex/pairsets.py`, `models.py` |
 
 `606a648a0c1d` is the one commit to remember for the old ones: v1, v2, v3 (`legacy/`) and v4
@@ -62,13 +62,14 @@ A pair is in `reach_out` and `reach_in`, or in neither.
 
 ## Where this stands today
 
-The row form is still the **default**. The set form exists, but only on the branch
-`claude/festive-lovelace-90qtk0` (not on `master` as of 2026-12-28), and **no public call selects
-it**: tests and benchmarks switch a store to it (`pairform.py::start_in_set_form`,
-`bulk_build.py::bulk_build` with `pair_sets=True`), and `rebuild_index` writes rows. No release
-has it; `v0.1.3` is the newest release tag, and it is rows only. TK-372 makes the set form the
-only one and deletes the row form. When it does, the last commit that still has the row form
-gets added to the table above.
+The set form is the only one (2026-12-29, TK-372). It is on the work branch
+`claude/festive-lovelace-90qtk0`, not on `master` or in a release as of that date; `v0.1.3` is
+the newest release tag, and it is rows only.
+
+**The last commit that holds the row form is `4df5cb1`**: there both forms are in the tree, so
+it is the place to run one against the other. New stores there are kept as sets; the row form is
+`models.py::Edge`, `pairstore.py::RowPairs` and `pairform.py::start_in_rows_form`
+(`bulk_build.py::bulk_build` with `pair_sets=False`).
 
 ## How to look at an old version
 
@@ -80,7 +81,7 @@ on a full clone). `0e1bd9e` and the set-form commits are on the work branch, so 
 git fetch --unshallow
 git fetch origin claude/festive-lovelace-90qtk0
 git show 606a648a0c1d:legacy/index_v1.py
-git show 0e1bd9e:src/zanzibar/graphindex/core.py
+git show 4df5cb1:src/zanzibar/graphindex/pairstore.py
 git worktree add ../index-old 606a648a0c1d    # a whole old tree, beside this one
 git worktree remove ../index-old              # when done
 ```

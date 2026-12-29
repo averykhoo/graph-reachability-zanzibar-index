@@ -10,7 +10,7 @@ when that row lies ahead of their cursor.
 
 THE COPY (``_Copy``) is what the message and ``userdocs/how-to/prune-outbox.md`` tell a
 consumer to write: watermark first, then every pair of ``stored_pairs``, then the outbox from there. It
-is compared with the primary's ``Edge`` pairs AND, through natural keys, with the independent
+is compared with the primary's pairs AND, through natural keys, with the independent
 oracle. It runs on SQLite, and on the server when ``ZANZIBAR_TEST_DSN`` is set.
 
 SABOTAGE RECORD (literal, 2026-12-24; SQLite; this file and tests/test_bulk_build.py):
@@ -54,13 +54,12 @@ from zanzibar.graphindex import (DeltaProcessor, outbox_watermark, prune_outbox,
                                  stored_pairs)
 from zanzibar.graphindex.invariants import (check_invariants, install_paranoia,
                                             verify_outbox_deltas)
-from zanzibar.graphindex.models import (OUTBOX_SNAPSHOT, DeltaOutbox, Edge, IndexStore,
-                                        Node)
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex.models import (OUTBOX_SNAPSHOT, DeltaOutbox, Node)
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import build_index, rebuild_index
+from tests.wildcard_helpers import lose_pair, plant_pairs
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 
@@ -124,18 +123,6 @@ def _built(engine, rows=BASE):
     report = build_index(session, 's', index_store_id='x')
     assert report.constructor == 'bulk'
     return store, session
-
-
-def _built_as_rows(engine):
-    """``_built``, the index kept as a row for each pair (a new one takes sets)."""
-    _source(engine).session.close()
-    session = _open(engine)
-    session.add(IndexStore(id='x'))
-    session.commit()
-    start_in_rows_form(session, 'x')
-    session.commit()
-    assert build_index(session, 's', index_store_id='x').constructor == 'bulk'
-    return session
 
 
 def _built_in_place(engine):
@@ -372,24 +359,21 @@ def test_a_cascade_from_before_a_build_is_refused_not_skipped(engine):
 @pytest.mark.parametrize('plant', ['ghost', 'missing'])
 def test_the_verifier_checks_every_pair_across_a_build(engine, plant):
     """Before, the verifier had one claim per built pair to check. Now the build's row says
-    "all of them", so a wrong closure row is still found with no claim naming it."""
-    session = _built_as_rows(engine)             # the planted damage is an edge row
+    "all of them", so a wrong pair is still found with no claim naming it."""
+    _, session = _built(engine)
     verify_outbox_deltas(session, 'x', 0)                    # healthy
     head = outbox_watermark(session, 'x')
     if plant == 'ghost':
         ids = sorted(session.exec(select(Node.id).where(Node.store_id == 'x')).all())
         pair = next((s, o) for s in ids for o in ids
                     if s != o and not {(s, o), (o, s)} & _pairs(session))
-        session.execute(insert(Edge), [dict(
-            store_id='x', subject_id=pair[0], object_id=pair[1], direct_edge_count=0,
-            indirect_edge_count=1, derived=False)])
+        plant_pairs(session, 'x', {pair: (0, 1)})
     else:
-        edge = session.exec(select(Edge.id).where(
-            Edge.store_id == 'x', Edge.direct_edge_count == 0)).first()
+        edge = next((p for p in stored_pairs(session, 'x') if p.direct_edge_count == 0), None)
         assert edge is not None, 'no pure transitive pair to lose'
-        session.execute(delete(Edge).where(Edge.id == edge))
+        lose_pair(session, 'x', edge.subject_id, edge.object_id)
     verify_outbox_deltas(session, 'x', head)                 # control: nothing in range
-    with pytest.raises(InvariantViolation, match='closure row disagrees'):
+    with pytest.raises(InvariantViolation, match='pair sets: path count of'):
         verify_outbox_deltas(session, 'x', 0)
     session.rollback()
 

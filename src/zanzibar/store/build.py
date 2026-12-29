@@ -29,12 +29,13 @@ from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
-from zanzibar.graphindex import Edge, IndexStore, Node, WildcardIndex, invariants, pairform
+from zanzibar.graphindex import Node, WildcardIndex, invariants
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import raise_post_commit_violation
-from zanzibar.graphindex.models import IndexEntity, ResidueRef, Residue
+from zanzibar.graphindex.models import IndexEntity, Residue
+from zanzibar.graphindex.pairstore import delete_row_form
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.models import PAIR_TABLE_PREFIX, RESIDUE_SET_TABLES
 from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
@@ -318,10 +319,12 @@ def rebuild_index(session: Session, source_store_id: str, *,
                 f"index {index_store_id!r} materializes source "
                 f"{cursor.source_store_id!r}, not {source_store_id!r}")
 
+        # Rows of an unreleased row layout first: the open below refuses them, and they point
+        # at nodes that are deleted further down.
+        delete_row_form(session, index_store_id)
         widx, ruleset = open_graph_index(session, index_store_id)
         # The same store lock every applier takes first (``advance_index``): a
         # concurrent catch_up cannot interleave with the delete-and-rebuild.
-        pairform.forget_old_form(session, index_store_id)      # or the lock refuses it
         widx.idx._lock_store()
         session.refresh(cursor)
         watermark = log_watermark(session, source_store_id)
@@ -329,15 +332,12 @@ def rebuild_index(session: Session, source_store_id: str, *,
         # The pair sets first: they know a store only by its node rows (and family rows). A
         # rebuild that left them would keep a revoked pair for whoever reads them.
         _clear_pair_sets(session, index_store_id)
-        # FK order: edges and residues reference node rows. A residue left behind
+        # FK order: residues reference node rows. A residue left behind
         # would name a node id the rebuild may hand to a DIFFERENT node -- the ZT-P0-1
         # escalation class -- which is why this is not a hand procedure.
-        for model in (Edge, ResidueRef, Residue, Node):
+        for model in (Residue, Node):
             session.execute(delete(model).where(col(model.store_id) == index_store_id))
         session.flush()
-        # Empty now, so a store still on rows takes sets, as a new one does.
-        pairform.adopt_sets(session, index_store_id, session.execute(select(
-            col(IndexStore.description)).where(col(IndexStore.id) == index_store_id)).scalar())
 
         due = _whole_check_due(session, index_store_id, None)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
@@ -362,14 +362,9 @@ def rebuild_index(session: Session, source_store_id: str, *,
 def _clear_pair_sets(session: Session, index_store_id: str) -> None:
     """``PairSets.clear``. A database that lacks one of the set tables is refused
     (``TablesNotCreated``), before anything is deleted: the build writes into them, and a
-    half-made set could hide pairs that are kept. Only a store marked for rows (tests) is
-    rebuilt where none of the four pair tables is."""
-    missing = missing_tables(session)
-    pairs = [t for t in missing if t.startswith(PAIR_TABLE_PREFIX)]
-    if len(pairs) == 4 and session.execute(select(col(IndexStore.description)).where(
-            col(IndexStore.id) == index_store_id)).scalar() == pairform.ROWS_FORM:
-        return
-    lacking = [*pairs, *(t for t in missing if t in RESIDUE_SET_TABLES)]
+    half-made set could hide pairs that are kept."""
+    lacking = [t for t in missing_tables(session)
+               if t.startswith(PAIR_TABLE_PREFIX) or t in RESIDUE_SET_TABLES]
     if lacking:
         raise TablesNotCreated(lacking)
     PairSets(session, index_store_id).clear()
@@ -377,7 +372,7 @@ def _clear_pair_sets(session: Session, index_store_id: str) -> None:
 
 #: The tables a build fills, in the one order every build counts them (``IndexEntity`` is
 #: counted by ``complete_id_map`` first, on PostgreSQL).
-_FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, IndexEntity)),
+_FILLED = (*(str(m.__tablename__) for m in (Node, Residue, IndexEntity)),
            *sorted(t for t in SQLModel.metadata.tables if t.startswith(PAIR_TABLE_PREFIX)),
           *RESIDUE_SET_TABLES)
 
@@ -385,7 +380,7 @@ _FILLED = (*(str(m.__tablename__) for m in (Node, Edge, Residue, ResidueRef, Ind
 def _count_tables(session: Session) -> None:
     """Statistics for what a build filled, on PostgreSQL only (TK-378). Called last: it holds
     its locks to the commit. NOT on SQLite: nothing there renews them, so those of a store
-    built small would make every check read all of ``zanzibar_edge_v2`` once it has grown."""
+    built small would make every check read a whole table once it has grown."""
     absent = set(missing_tables(session))
     for table in _FILLED:
         if table not in absent:

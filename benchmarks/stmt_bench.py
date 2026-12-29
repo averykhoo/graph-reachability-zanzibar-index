@@ -390,7 +390,8 @@ def render(name, r):
     lines.append(f'| delta_outbox | {_fromline(add, "zanzibar_delta_outbox_v2")} | (6) `outbox_watermark` (boolean only, predict 1) |')
     lines.append(f'| index_cursor | {_fromline(add, "zanzibar_index_cursor_v2")} | (4) cursor refresh (predict 1) |')
     lines.append(f'| node | {_fromline(add, "zanzibar_node_v2")} | index node resolution |')
-    lines.append(f'| edge | {_fromline(add, "zanzibar_edge_v2")} | index closure work |')
+    lines.append(f'| reach_out | {_fromline(add, "zanzibar_reach_out_v2")} | index closure work |')
+    lines.append(f'| reach_in | {_fromline(add, "zanzibar_reach_in_v2")} | index closure work |')
     lines.append(f'| residue | {_fromline(add, "zanzibar_residue_v2")} | derived residue (boolean only) |')
     lines.append('')
     k_mean = r['k'][0]

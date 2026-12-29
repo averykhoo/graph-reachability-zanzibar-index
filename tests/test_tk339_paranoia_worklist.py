@@ -1,84 +1,57 @@
 """TK-339: the full-tier delta verifier no longer takes its worklist from the outbox alone.
 
 Before, ``verify_outbox_deltas`` returned at once when the transaction's outbox range was
-empty, so a closure change with no outbox row (emission stubbed, a bulk Core write, a
-row deleted by hand) was never compared with BFS. The guard now records, at the full
-tier and above, every ``Edge`` pair a flush inserted or deleted (``ParanoiaGuard.touched``,
-net: was the row present at the FIRST event in the root transaction) and a Core write to
-the ``Edge`` table (``verify_all``, a ``do_orm_execute`` listener), and a boolean
-schema (derived relations) also owes an outbox row for every net closure flip
-(``require_rows``, message ``delta-scoped: closure flip not in the outbox``).
+empty, so a closure change with no outbox row went unchecked. The guard records, at the full
+tier and above, every pair a write call inserted or deleted (``ParanoiaGuard.touched``, net:
+was the pair present at the FIRST event in the root transaction), and a boolean schema
+(derived relations) owes an outbox row for every net closure flip (``require_rows``, message
+``delta-scoped: closure flip not in the outbox``). A bulk build and a raise into the full tier
+set ``verify_all``.
 
-Emission stays on in production code; a test that needs it off stubs
-``Overlay._send_flips`` (and clears the list, as the real one does).
+Damage planted in the stored pairs is refused by the recount of the pair sets
+(``pairaudit.py``), which the full tier reads before either comparison, so those tests expect
+its message.
 
-Not covered, said here on purpose: plan sabotage S8 (the completeness clause reads the
-index flag instead of the schema) does not apply, because no index flag exists yet
-(TK-238 adds ``emit_deltas``); the clause reads ``schema_info.derived_families``. An ORM
-UPDATE of an ``Edge`` (``sess.dirty``) is not a flip and is not recorded.
+Emission stays on in production code; a test that needs it off stubs ``Overlay._send_flips``
+(and clears the list, as the real one does).
 
-SABOTAGE (2026-12-23, first-hand, TK-339), each against this whole file plus
-``tests/test_outbox.py`` (``45 passed`` unmutated), literal pytest summaries. The ones marked
-(*) SURVIVED an earlier version of this file; independent verifiers found them:
+Not covered, said here on purpose: plan sabotage S8 (the completeness clause reads the index
+flag instead of the schema) does not apply, because no index flag exists yet (TK-238 adds
+``emit_deltas``); the clause reads ``schema_info.derived_families``.
 
-* control (``touched`` ignored by the verifier): ``5 failed, 40 passed in 12.50s``: both
-  ungated tests, both ghost_row tests, a_release_keeps_the_worklist.
-* S5 (early ``if not rows: return`` restored): ``8 failed, 37 passed in 11.58s``: both
-  ungated tests, boolean_flip_without_a_row x2, ghost_row_on_a_boolean,
-  a_release_keeps_the_worklist, bulk_build [ghost, missing].
-* S6 (record only ``sess.new``): ``6 failed, 39 passed in 12.82s``: ungated_removed_row,
-  worklist_equals_outbox x2, rolled_back[remove_readd-savepoint-boolean],
-  boolean_flip_without_a_row[remove], two_guarded_stores.
-* S7 (empty ``touched`` / ``verify_all`` on a savepoint release): ``1 failed, 44 passed in
-  12.06s``: a_release_keeps_the_worklist_for_the_root_commit only.
-* S12b (``do_orm_execute`` listener never attached): ``8 failed, 37 passed in 10.45s``:
-  a_core_write_to_edge x4, listener_is_absent, one_lost_row[after_core_write],
-  bulk_build [ghost, missing].
-* the plan's kind-based completeness rule ("inserted and exists now" / "deleted and absent
-  now"): ``4 failed, 41 passed in 10.09s``: rolled_back [remove_readd and add_remove,
-  savepoint, boolean], plus both dead_transaction rows, whose setup assert reads the value type.
-* the LAST event wins, not the first: ``2 failed, 43 passed in 11.16s``: the same two
-  rolled_back rows.
-* ``verify_all`` worklist = closure rows only: ``1 failed, 44 passed in 11.12s``:
-  bulk_build[missing]; [ghost] stays green, as it must.
-* ``raise_to`` not setting ``verify_all``: ``3 failed, 42 passed in 12.11s``:
-  listener_is_absent, a_raise_from_residue_to_full, a_raise_still_owes_its_check.
-* ``require_rows`` never passed: ``4 failed, 41 passed in 9.25s``:
-  boolean_flip_without_a_row x2, one_lost_row x2.
-* (*) no store filter in the recorder: ``1 failed, 44 passed in 9.41s``: two_guarded_stores.
-* (*) ``touched`` used only when the outbox range is empty: ``3 failed, 42 passed in 7.18s``:
-  one_lost_row x2, ghost_row_beside_reported_flips.
-* (*) completeness clause only when the range is empty: ``2 failed, 43 passed in 7.54s``:
-  one_lost_row x2.
-* clause switched off under ``verify_all``: ``1 failed, 44 passed in 7.72s``:
-  one_lost_row[after_core_write].
-* ``touched`` emptied by a root COMMIT only: ``3 failed, 42 passed in 7.67s``:
-  dead_transaction [rollback, close], a_raise_still_owes_its_check.
-* ``touched`` emptied by a savepoint or flush end too: ``26 failed, 19 passed in 8.36s``.
-* aliases not unwrapped: ``1 failed, 44 passed in 8.94s``: a_core_write[aliased-update].
-* (*) ``verify_all`` emptied by any root transaction end (root commit, rollback or close):
-  ``1 failed, 44 passed in 9.96s``: a_raise_still_owes_its_check only.
-Every run restored ``invariants.py`` (hash equal to the pre-sweep copy).
+SABOTAGE, 2026-12-29, each against this file plus ``tests/test_outbox.py``: literal pytest
+summaries (``41 passed`` unmutated):
+
+* ``touched`` ignored by the verifier: ``5 failed, 36 passed``
+* early ``if not rows: return`` restored: ``3 failed, 38 passed``
+* ``touched`` emptied when a savepoint ends (this file alone): ``1 failed, 31 passed``
+* the LAST event wins, not the first: ``2 failed, 39 passed``
+* ``raise_to`` not setting ``verify_all``: ``2 failed, 39 passed``
+* ``require_rows`` never passed: ``5 failed, 36 passed``
+* flips recorded in every store's guard: ``1 failed, 40 passed``
+* flips not recorded at all: ``23 failed, 18 passed``
+* ``note_bulk_load`` not setting ``verify_all``: ``3 failed, 38 passed``
+
+``verify_all`` cut to the stored pairs survives (``41 passed``): a missing pair makes the path
+counts wrong, and the audit under ``iter_pairs`` refuses that first.
 """
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import delete, insert, update
-from sqlalchemy.orm import aliased
+from sqlalchemy import delete
 from sqlmodel import Session, SQLModel, create_engine, select
 
 import zanzibar.store.build as store_build
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation, install_paranoia
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
-from zanzibar.graphindex.pairform import start_in_rows_form
-from zanzibar.graphindex.overlay import Overlay, _before_statement
+from zanzibar.graphindex.models import DeltaOutbox, Node
+from zanzibar.graphindex.overlay import Overlay
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark, prune_outbox
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import TupleSource, build_index, save_schema
-from tests.wildcard_helpers import make_wildcard_index
+from tests.wildcard_helpers import lose_pair, make_wildcard_index, plant_pairs
 
 _PURE = '''
     type user
@@ -110,10 +83,13 @@ _G1 = ('member', 'group', 'g1')
 _D1 = ('parent_group', 'doc', 'd1')
 
 
+#: what the recount of the pair sets says of a pair the direct edges do not support
+_MISCOUNT = 'pair sets: path count of'
+
+
 def _make(boolean: bool = False, paranoia: str = 'full'):
-    """A store that keeps a row for each pair: what these tests plant is damage to edge rows."""
     rs = parse_openfga_schema(_SCHEMAS[boolean], enable_boolean=boolean)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia, rows=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia)
     if boolean:
         session.info['tk339_proc'] = DeltaProcessor(widx, rs.compiled)
     return session, widx, session.info['paranoia_guards']['test'], rs.schema_info
@@ -148,7 +124,7 @@ def _no_emission(monkeypatch) -> None:
 
 
 def _n_edges(session) -> int:
-    return sum(1 for _ in iter_pairs(session, 'test'))
+    return sum(1 for _ in stored_pairs(session, 'test'))          # no audit: damage is planted
 
 
 def _in_range(session, wm: int) -> int:
@@ -159,12 +135,9 @@ def _pairs(rows) -> set:
     return {(r.subject_node_id, r.object_node_id) for r in rows}
 
 
-def _ghost(session, widx):
-    """A closure row (bob -> d1) that no direct-edge path supports."""
-    row = Edge(store_id='test', subject_id=_id(widx, _BOB), object_id=_id(widx, _D1),
-               direct_edge_count=0, indirect_edge_count=1)
-    session.add(row)
-    return row
+def _ghost(session, widx) -> None:
+    """A closure pair (bob -> d1) that no direct-edge path supports."""
+    plant_pairs(session, 'test', {(_id(widx, _BOB), _id(widx, _D1)): (0, 1)})
 
 
 # --------------------------------------------------------------------------- #
@@ -173,8 +146,8 @@ def _ghost(session, widx):
 
 def test_ungated_schema_flips_are_still_verified(monkeypatch):
     """The permanent anti-vacuity test. Emission stubbed: a healthy write commits (control:
-    more than 0 closure edges, 0 outbox rows), a ghost closure row (no direct path) does
-    not. Before TK-339 the verifier returned at ``if not rows`` and committed it."""
+    more than 0 closure pairs, 0 outbox rows), a ghost closure pair (no direct path) does
+    not."""
     session, widx, guard, _ = _make()
     _no_emission(monkeypatch)
     wm = outbox_watermark(session, 'test')
@@ -183,28 +156,27 @@ def test_ungated_schema_flips_are_still_verified(monkeypatch):
     assert _n_edges(session) > 0
     assert _in_range(session, wm) == 0, 'the stub did not stop the emission'
     _ghost(session, widx)
-    with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
 
 
 def test_ungated_schema_removed_row_is_verified(monkeypatch):
-    """Emission stubbed: a still-supported closure row (alice -> d1) deleted by an ORM
-    delete fails the commit. Catches ``record only sess.new`` (S6)."""
+    """Emission stubbed: a still-supported closure pair (alice -> d1) taken out of the sets
+    fails the commit."""
     session, widx, guard, _ = _make()
     _no_emission(monkeypatch)
     wm = outbox_watermark(session, 'test')
     _populate(widx)
     _commit(session)
     alice, d1 = _id(widx, _ALICE), _id(widx, _D1)
-    row = session.exec(select(Edge).where(Edge.subject_id == alice)
-                       .where(Edge.object_id == d1)).one()
+    row = next(p for p in iter_pairs(session, 'test')
+               if (p.subject_id, p.object_id) == (alice, d1))
     assert row.direct_edge_count == 0 and row.indirect_edge_count > 0
     assert _n_edges(session) > 0 and _in_range(session, wm) == 0
-    session.delete(row)
-    with pytest.raises(InvariantViolation,
-                       match=r'delta-scoped: closure row disagrees .* bfs=True row=False'):
+    lose_pair(session, 'test', alice, d1)
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
@@ -322,11 +294,11 @@ def test_boolean_flip_without_a_row_is_refused(monkeypatch, direction):
         session.close()
 
 
-@pytest.mark.parametrize('core_write', [False, True], ids=['orm', 'after_core_write'])
-def test_one_lost_row_among_reported_flips_is_refused(monkeypatch, core_write):
+@pytest.mark.parametrize('verify_all', [False, True], ids=['flips only', 'verify_all'])
+def test_one_lost_row_among_reported_flips_is_refused(monkeypatch, verify_all):
     """A PARTIAL loss: one write reported, one not, in one transaction. The range is not
-    empty, and the clause must still look at every touched pair; a Core write to ``Edge``
-    in the same transaction (``verify_all``) does not switch it off."""
+    empty, and the clause must still look at every touched pair; ``verify_all`` does not
+    switch it off."""
     session, widx, guard, _ = _make(True)
     _populate(widx)
     _commit(session)
@@ -335,10 +307,9 @@ def test_one_lost_row_among_reported_flips_is_refused(monkeypatch, core_write):
     with monkeypatch.context() as mp:
         _no_emission(mp)
         widx.add_tuple('...', 'user', 'dave', 'member', 'group', 'g2')    # lost
-    if core_write:
-        _core_write(session, widx, 'delete')
+    guard.verify_all = verify_all
     session.flush()
-    assert guard.verify_all is core_write and _in_range(session, wm) == 1
+    assert _in_range(session, wm) == 1
     assert len(guard.touched) == 2
     with pytest.raises(InvariantViolation,
                        match='delta-scoped: closure flip not in the outbox'):
@@ -348,8 +319,8 @@ def test_one_lost_row_among_reported_flips_is_refused(monkeypatch, core_write):
 
 
 def test_a_ghost_row_beside_reported_flips_is_refused():
-    """The BFS half of the partial case: a real write fills the outbox range, and a ghost
-    row planted beside it on a PURE schema (no completeness clause) must still fail."""
+    """The other half of the partial case: a real write fills the outbox range, and a ghost
+    pair planted beside it on a PURE schema (no completeness clause) must still fail."""
     session, widx, guard, _ = _make()
     _populate(widx)
     _commit(session)
@@ -357,8 +328,8 @@ def test_a_ghost_row_beside_reported_flips_is_refused():
     widx.add_tuple('...', 'user', 'carol', 'member', 'group', 'g2')
     _ghost(session, widx)
     session.flush()
-    assert _in_range(session, wm) == 1 and len(guard.touched) == 2
-    with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+    assert _in_range(session, wm) == 1 and len(guard.touched) == 1
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
@@ -421,80 +392,32 @@ def test_a_dead_transaction_leaves_no_flip_behind(tmp_path, ending):
 
 
 def test_ghost_row_on_a_boolean_schema_names_the_closure_disagreement(monkeypatch):
-    """Order: the BFS / closure comparison runs before the completeness clause, so a ghost
-    row reports the disagreement, not the missing outbox row."""
+    """Order: the pairs are checked before the completeness clause, so a ghost pair reports
+    the miscount, not a missing outbox row."""
     session, widx, guard, _ = _make(True)
     _populate(widx)
     _commit(session)
     _no_emission(monkeypatch)
     _ghost(session, widx)
-    with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
 
 
 # --------------------------------------------------------------------------- #
-# The listener, and the tier it belongs to
+# The tiers
 # --------------------------------------------------------------------------- #
 
-def _core_write(session, widx, kind):
-    alice, g2 = _id(widx, _ALICE), _id(widx, ('member', 'group', 'g2'))
-    if kind == 'insert':
-        session.execute(insert(Edge), [dict(store_id='test', subject_id=_id(widx, _BOB),
-                                            object_id=g2, direct_edge_count=0,
-                                            indirect_edge_count=1)])
-    elif kind == 'update':
-        session.execute(update(Edge).where(Edge.subject_id == alice)
-                        .values(indirect_edge_count=Edge.indirect_edge_count))
-    elif kind == 'delete':
-        session.execute(delete(Edge).where(Edge.subject_id == -1))
-    else:
-        alias = aliased(Edge)
-        session.execute(update(alias).where(alias.subject_id == -1)
-                        .values(indirect_edge_count=1))
-
-
-@pytest.mark.parametrize('kind', ['insert', 'update', 'delete', 'aliased-update'])
-def test_a_core_write_to_edge_sets_verify_all(kind):
-    """Any Core insert / update / delete on the ``Edge`` table sets ``verify_all`` at the
-    full tier, a write to another table does not, and a root commit clears it."""
-    session, widx, guard, _ = _make()
-    _populate(widx)
-    _commit(session)
-    assert _n_edges(session) > 0 and not guard.verify_all
-    session.execute(update(Node).where(Node.id == -1).values(reference_count=0))
-    assert not guard.verify_all, 'a write to another table set verify_all'
-    if kind == 'insert':
-        # a row the store would not hold: take it back out before the commit verifies
-        _core_write(session, widx, kind)
-        assert guard.verify_all
-        session.rollback()
-        session.close()
-        return
-    _core_write(session, widx, kind)
-    assert guard.verify_all
-    _commit(session)
-    assert not guard.verify_all
-    session.close()
-
-
-def test_the_listener_is_absent_at_the_residue_tier():
-    """``residue`` pays nothing per query: no ``do_orm_execute`` listener of the guard's, no
-    recording (the one of ``overlay.py`` is on every session that writes an index).
-    Raising into the full tier attaches it and sets ``verify_all`` once."""
+def test_the_residue_tier_records_no_flip_and_a_raise_owes_the_whole_store():
     session, widx, guard, si = _make(paranoia='residue')
-
-    def listeners():
-        return [f for f in session.dispatch.do_orm_execute if f is not _before_statement]
-    assert not listeners()
     _populate(widx)
     session.flush()
     assert guard.touched == {} and _n_edges(session) > 0
     _commit(session)
-    assert not guard.verify_all and not listeners()
+    assert not guard.verify_all
     install_paranoia(session, 'test', si, level='full')
-    assert len(listeners()) == 1 and guard.verify_all
+    assert guard.verify_all
     _commit(session)
     assert not guard.verify_all
     session.close()
@@ -502,8 +425,7 @@ def test_the_listener_is_absent_at_the_residue_tier():
 
 def test_a_raise_from_residue_to_full_verifies_the_rows_written_before_it():
     """The residue tier recorded nothing, so the first full commit checks the whole store:
-    a ghost row committed at ``residue`` is found by it. Catches ``raise_to`` not setting
-    ``verify_all``."""
+    a ghost pair committed at ``residue`` is found by it."""
     session, widx, guard, si = _make(paranoia='residue')
     _populate(widx)
     _ghost(session, widx)
@@ -511,7 +433,7 @@ def test_a_raise_from_residue_to_full_verifies_the_rows_written_before_it():
     assert _n_edges(session) > 0 and not guard.touched
     install_paranoia(session, 'test', si, level='full')
     widx.add_tuple('...', 'user', 'carol', 'member', 'group', 'g1')
-    with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
@@ -530,33 +452,30 @@ def test_a_raise_still_owes_its_check_after_a_rollback():
     session.rollback()
     assert guard.touched == {} and guard.verify_all
     widx.add_tuple('...', 'user', 'dave', 'member', 'group', 'g2')
-    with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+    with pytest.raises(InvariantViolation, match=_MISCOUNT):
         _commit(session)
     session.rollback()
     session.close()
 
 
-def test_a_release_keeps_the_worklist_for_the_root_commit(monkeypatch):
-    """The S7 variant. Emission stubbed. An outer write is recorded, a savepoint is opened
+def test_a_release_keeps_the_worklist_for_the_root_commit():
+    """The S7 variant, boolean schema. A write is recorded and cascaded, a savepoint is opened
     and released (its ``before_commit`` verifies, and must not empty ``touched``), then the
-    closure row of that write is deleted behind the flush hook's back (a connection-level
-    statement: no flush record, no ``do_orm_execute``). The root commit fails only because
-    the pair is still in ``touched``. Emptying it on the release makes this green."""
-    session, widx, guard, _ = _make()
-    _no_emission(monkeypatch)
-    wm = outbox_watermark(session, 'test')
+    write's outbox rows are deleted by a Core statement. The root commit fails only because the
+    pairs are still in ``touched``."""
+    session, widx, guard, _ = _make(True)
     _populate(widx)
-    session.flush()
-    alice, d1 = _id(widx, _ALICE), _id(widx, _D1)
-    assert (alice, d1) in guard.touched and _in_range(session, wm) == 0
+    _commit(session)
+    widx.add_tuple('...', 'user', 'carol', 'member', 'group', 'g1')
+    session.info['tk339_proc'].run_cascade(0)
+    held = dict(guard.touched)
+    assert held
     sp = session.begin_nested()
     sp.commit()
-    assert (alice, d1) in guard.touched, 'a release emptied the worklist'
-    session.connection().execute(
-        delete(Edge.__table__).where(Edge.__table__.c.subject_id == alice)
-        .where(Edge.__table__.c.object_id == d1))
-    with pytest.raises(InvariantViolation, match=r'bfs=True row=False'):
-        _commit(session)
+    assert guard.touched == held, 'a release emptied the worklist'
+    session.connection().execute(delete(DeltaOutbox.__table__))
+    with pytest.raises(InvariantViolation, match='closure flip not in the outbox'):
+        session.commit()
     session.rollback()
     session.close()
 
@@ -575,9 +494,6 @@ def _bulk_store():
                 ('member', 'group', 'g1', 'parent_group', 'doc', 'd1'),
                 ('...', 'user', 'bob', 'member', 'group', 'g3')]:
         src.add(*raw)
-    session.add(IndexStore(id='idx'))         # rows: ``Edge`` is what gets damaged below
-    session.flush()
-    start_in_rows_form(session, 'idx')
     _commit(session)
     install_paranoia(session, 'idx', parse_openfga_schema(_PURE).schema_info, level='full')
     return session
@@ -591,33 +507,27 @@ def _node_id(session, predicate, type_, name) -> int:
 
 @pytest.mark.parametrize('corruption', ['none', 'ghost', 'missing'])
 def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
-    """``bulk_build`` writes ``Edge`` through Core, which fires no flush record. After the
-    build, its own outbox row (one ``SNAPSHOT`` row since 2026-12-24, which turns
-    ``verify_all`` on by itself) is deleted and one closure row is corrupted by a
-    CONNECTION-level statement (invisible to the listener too), so only the bulk write's
-    own ``verify_all`` can catch it: a ghost row (no path) and a MISSING row (alice -> d1,
-    which only the "direct edge then closure row" half of the worklist enumerates).
-    ``none`` is the control: the same build commits."""
+    """A bulk build writes past the session's listeners and says so (``note_bulk_load``), which
+    turns ``verify_all`` on. After the build its own outbox row (one ``SNAPSHOT`` row, which
+    would turn it on too) is deleted and one closure pair is corrupted: a ghost pair (no path)
+    and a MISSING pair (alice -> d1). ``none`` is the control: the same build commits."""
     session = _bulk_store()
     real, seen = store_build._materialise, {}
 
     def corrupt(sess, src_id, idx_id, widx, ruleset, *, bulk, replaces):
         out = real(sess, src_id, idx_id, widx, ruleset, bulk=bulk, replaces=replaces)
+        seen['verify_all'] = sess.info['paranoia_guards'][idx_id].verify_all
         seen['edges'] = sum(1 for _ in iter_pairs(sess, idx_id))
         seen['rows_before'] = len(sess.exec(select(DeltaOutbox)
                                             .where(DeltaOutbox.store_id == idx_id)).all())
-        conn = sess.connection()
-        conn.execute(delete(DeltaOutbox.__table__)
-                     .where(DeltaOutbox.__table__.c.store_id == idx_id))
+        sess.connection().execute(delete(DeltaOutbox.__table__)
+                                  .where(DeltaOutbox.__table__.c.store_id == idx_id))
         alice, bob = (_node_id(sess, '...', 'user', 'alice'), _node_id(sess, '...', 'user', 'bob'))
         d1 = _node_id(sess, 'parent_group', 'doc', 'd1')
         if corruption == 'ghost':
-            conn.execute(insert(Edge.__table__).values(
-                store_id=idx_id, subject_id=bob, object_id=d1,
-                direct_edge_count=0, indirect_edge_count=1))
+            plant_pairs(sess, idx_id, {(bob, d1): (0, 1)})
         elif corruption == 'missing':
-            conn.execute(delete(Edge.__table__).where(Edge.__table__.c.subject_id == alice)
-                         .where(Edge.__table__.c.object_id == d1))
+            lose_pair(sess, idx_id, alice, d1)
         seen['rows_after'] = len(outbox_rows(sess, idx_id))
         return out
 
@@ -625,8 +535,8 @@ def test_bulk_build_under_a_full_guard_is_verified(monkeypatch, corruption):
     if corruption == 'none':
         build_index(session, 'src', index_store_id='idx', bulk=True)
     else:
-        with pytest.raises(InvariantViolation, match='delta-scoped: closure row disagrees'):
+        with pytest.raises(InvariantViolation, match=_MISCOUNT):
             build_index(session, 'src', index_store_id='idx', bulk=True)
+    assert seen['verify_all'] is True
     assert seen['edges'] > 0 and seen['rows_before'] > 0 and seen['rows_after'] == 0
     session.close()
-

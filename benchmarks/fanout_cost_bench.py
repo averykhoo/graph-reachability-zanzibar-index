@@ -64,8 +64,8 @@ from sqlmodel import Session, SQLModel, create_engine, select  # noqa: E402
 from zanzibar.store import build_index, save_schema  # noqa: E402
 from zanzibar.store.models import TupleLog  # noqa: E402
 from zanzibar.graphindex.core import ReachabilityIndex  # noqa: E402
-from zanzibar.graphindex.models import DeltaOutbox, Edge, IndexStore, Node  # noqa: E402
-from zanzibar.graphindex.pairform import start_in_rows_form  # noqa: E402
+from zanzibar.graphindex.models import DeltaOutbox, Node  # noqa: E402
+from zanzibar.graphindex.pairstore import stored_pairs  # noqa: E402
 from zanzibar.graphindex.overlay import Overlay  # noqa: E402
 from zanzibar.setengine.models import RelationTuple  # noqa: E402
 
@@ -340,6 +340,11 @@ def count(session, model) -> int:
                             .where(model.store_id == STORE)).one())
 
 
+def count_pairs(session) -> int:
+    """The stored pairs of the store (the ``edge_rows_*`` figures of a record)."""
+    return sum(1 for _ in stored_pairs(session, STORE))
+
+
 def db_bytes(session, db_path: Path | None) -> int:
     if db_path is not None:
         return sum(p.stat().st_size for p in
@@ -420,11 +425,6 @@ def run_point(args) -> dict:
         session.commit()
         seed(session, gen)
         rec['setup_seed_s'] = round(time.perf_counter() - t0, 2)
-        # The shapes count edge rows, which only a store made for them has; a new one keeps sets.
-        session.add(IndexStore(id=STORE))
-        session.flush()
-        start_in_rows_form(session, STORE)
-        session.commit()
         t0 = time.perf_counter()
         rep = build_index(session, STORE, bulk=True)
         rec['setup_bulk_build_s'] = round(time.perf_counter() - t0, 2)
@@ -439,7 +439,7 @@ def run_point(args) -> dict:
         rec['setup_open_s'] = round(time.perf_counter() - t0, 2)
         rec['cap'] = cs.widx.idx.max_closure_fanout
 
-        edges0, out0, nodes0 = count(session, Edge), count(session, DeltaOutbox), count(session, Node)
+        edges0, out0, nodes0 = count_pairs(session), count(session, DeltaOutbox), count(session, Node)
         bytes0 = db_bytes(session, db_path)
         rec['edges_before'], rec['nodes_before'], rec['bytes_before'] = edges0, nodes0, bytes0
         rec['check_before_us'], ans0 = check_us(cs, probe)
@@ -478,7 +478,7 @@ def run_point(args) -> dict:
         rec['write_min_avail_mb'] = round(ps.min_avail) if ps.min_avail is not None else None
         rec['refused'] = refused
 
-        edges1, out1 = count(session, Edge), count(session, DeltaOutbox)
+        edges1, out1 = count_pairs(session), count(session, DeltaOutbox)
         bytes1 = db_bytes(session, db_path)
         rec['edge_rows_added'] = edges1 - edges0
         rec['outbox_rows_added'] = out1 - out0
@@ -509,7 +509,7 @@ def run_point(args) -> dict:
             rec['write2_peak_delta_mb'] = round(ps.peak - (ws0 or 0), 1)
             if refused2 is None:
                 raise AssertionError('second identical write was admitted')
-            rec['edge_rows_added_2'] = count(session, Edge) - edges0
+            rec['edge_rows_added_2'] = count_pairs(session) - edges0
             rec['outbox_rows_added_2'] = count(session, DeltaOutbox) - out0
 
         if refused is None:
@@ -526,7 +526,7 @@ def run_point(args) -> dict:
             rec['remove_cpu_busy_pct'] = _busy_pct(sys_t0, _system_times())
             rec['remove_phases'] = {k: round(v, 3) for k, v in sorted(ph.t.items())}
             rec['remove_peak_delta_mb'] = round(ps.peak - (ws0 or 0), 1)
-            rec['edge_rows_after_remove'] = count(session, Edge) - edges0
+            rec['edge_rows_after_remove'] = count_pairs(session) - edges0
             rec['bytes_after_remove'] = db_bytes(session, db_path) - bytes0
             rec['check_after_remove_us'], ans2 = check_us(cs, probe)
             if ans2:

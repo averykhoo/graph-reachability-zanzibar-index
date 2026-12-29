@@ -35,7 +35,7 @@ COMMON = ['--mode', 'full', '--scale', '1.0', '--no-throughput', '--idle-wait', 
           '--db-cap-mb', '60000', '--disk-floor-mb', '10000', '--free-floor-mb', '1000', '--op-box', '1800', '--call-cap', '900', '--group-cap', '300', '--stage-cap', '10800']
 SITES = {'jira': ['--world', 'jira'], 'team': ['--world', 'jira', '--profile', 'team'],
          'confluence-50': ['--world', 'confluence', '--restricted-share', '0.5'], 'confluence-5': ['--world', 'confluence', '--restricted-share', '0.05']}
-ENGINES = {'set': ['--opens', '0'], 'bitmap': ['--opens', '1'], 'graph': ['--opens', '1', '--graph-form', 'sets']}
+ENGINES = {'set': ['--opens', '0'], 'bitmap': ['--opens', '1'], 'graph': ['--opens', '1']}
 #: ``(memory MB, disk MB)`` a cell is expected to need at full size; less at a smaller one, never under ``LEAST``.
 #: From loads of about 11 GB and a graph build beside its temporary files (docs/tk363-benchmark-runner-2026-12-27.md).
 NEEDS = {'set': (12_000, 8_000), 'bitmap': (3_000, 10_000), 'graph': (12_000, 25_000)}

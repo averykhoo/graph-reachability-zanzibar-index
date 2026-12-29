@@ -156,7 +156,7 @@ def _surfaces_agree(store, schema, ast, have):
     store.session.rollback()
 
 
-def _walk(engine, name, seed, *, sets, steps, bound=None):
+def _walk(engine, name, seed, *, steps, bound=None):
     """Returns ``(writes, largest batch of recursive keys the blocks evaluated, recursive keys
     they decided with someone left out)``. ``bound``: pairs held in memory."""
     schema = {'owc': OWC, 'starred': STARRED}.get(name) or ch.SCHEMAS[name]
@@ -167,7 +167,7 @@ def _walk(engine, name, seed, *, sets, steps, bound=None):
         history = _starred_history(seed, steps)
     else:
         history = ch._history(schema, seed, steps, start=levels._wide)
-    store = ch._Stored(engine, schema, f'{name}{seed}', sets=sets, sync=True, chunk=ch.WHOLE,
+    store = ch._Stored(engine, schema, f'{name}{seed}', sync=True, chunk=ch.WHOLE,
                        shapes=shapes)
     ast, done, together, left_out = parse_schema_ast(schema), 0, [0], []
     real, decide = DeltaProcessor._evaluate_stratum, DeltaProcessor._decide_piece
@@ -208,10 +208,9 @@ def _walk(engine, name, seed, *, sets, steps, bound=None):
 WORLDS = {'view': 3, 'gated': 4, 'mixed': 5, 'nest': 6, 'owc': 8, 'starred': 10}
 
 
-@pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
 @pytest.mark.parametrize('name', WORLDS)
-def test_the_lookups_after_block_solved_writes_are_the_oracles(name, sets):
-    done, largest, _ = _walk(cw._memory_engine(None), name, WORLDS[name], sets=sets, steps=12)
+def test_the_lookups_after_block_solved_writes_are_the_oracles(name):
+    done, largest, _ = _walk(cw._memory_engine(None), name, WORLDS[name], steps=12)
     assert done >= 12
     assert largest > 1                              # the blocks took keys of the component
 
@@ -219,7 +218,7 @@ def test_the_lookups_after_block_solved_writes_are_the_oracles(name, sets):
 @pytest.mark.parametrize('bound', [None, 4], ids=['default', 'small'])
 def test_the_blocks_decide_keys_that_leave_someone_out(bound):
     done, largest, left_out = _walk(cw._memory_engine(None), 'starred', WORLDS['starred'],
-                                    sets=True, steps=12, bound=bound)
+                                    steps=12, bound=bound)
     assert done >= 12
     assert left_out > 0 and largest > 1
 
@@ -239,7 +238,7 @@ def test_blocks_that_drop_every_exclusion_are_seen_by_the_lookups(monkeypatch, b
 
     monkeypatch.setattr(DeltaProcessor, '_decide_piece', lets_all_in)
     with pytest.raises(AssertionError, match='oracle'):
-        _walk(cw._memory_engine(None), 'starred', WORLDS['starred'], sets=True, steps=12,
+        _walk(cw._memory_engine(None), 'starred', WORLDS['starred'], steps=12,
               bound=bound)
 
 
@@ -257,11 +256,11 @@ def test_blocks_that_forget_a_removal_are_seen_by_the_lookups(monkeypatch):
 
     monkeypatch.setattr(DeltaProcessor, '_decide_piece', forgets)
     with pytest.raises(AssertionError, match='oracle'):
-        _walk(cw._memory_engine(None), 'owc', WORLDS['owc'], sets=True, steps=30)
+        _walk(cw._memory_engine(None), 'owc', WORLDS['owc'], steps=30)
 
 
 def test_the_lookups_on_the_database_of_the_run(tmp_path):
-    done, _largest, _ = _walk(cw.engine_for(tmp_path), 'owc', 9, sets=True, steps=6)
+    done, _largest, _ = _walk(cw.engine_for(tmp_path), 'owc', 9, steps=6)
     assert done >= 8
 
 

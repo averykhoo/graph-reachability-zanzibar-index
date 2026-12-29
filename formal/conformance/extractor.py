@@ -6,7 +6,7 @@ Two extractors producing THE SAME representation-neutral canonical form:
   * `python_graph_state` — drive the real `WildcardIndex` + `DeltaProcessor`
     through the synchronous v1 write path (exactly as `graphindex_answers` /
     `test_conformance_graph.py` do — same `graphindex_drive` helper), then read
-    the final SQL state (`Node` / `Edge` / `Residue` rows) back out.
+    the final state (`Node` and `Residue` rows, and the stored pairs) back out.
   * `lean_graph_state` — run `zcli` mode `"graph-state"` (the `graphRun` fold of
     the `ReachedBy` chain's own constructors, `GraphIndex/Exec.lean` +
     `Cli.lean`) and parse its canonical JSON.
@@ -27,9 +27,9 @@ The encodings differ BY DESIGN (HANDOFF item 1), so the comparison applies the
 following documented projections — nothing else is dropped, and a mismatch
 outside these classes fails the gate:
 
-  P1 **Closure rows.** Python materializes the transitive closure as `Edge`
-     rows; the Lean model computes reachability on demand from direct edges
-     only. Projection: keep only rows with `direct_edge_count > 0` — the
+  P1 **Closure rows.** Python materializes the transitive closure as stored
+     pairs; the Lean model computes reachability on demand from direct edges
+     only. Projection: keep only pairs with `direct_edge_count > 0` — the
      closure is a FUNCTION of the direct set, so equality of the direct sets
      pins the closure too (and check-parity over the shared grid observes it).
   P2 **Wildcard bridges.** Python materializes bridge edges (`concrete →
@@ -104,9 +104,7 @@ outside these classes fails the gate:
      (`test_conformance_state.py::test_edge_counts_channel_is_not_clamped`).
 
      The exemption is decided from the SCHEMA (`zanzibar.schema.compute_taint`),
-     not from `Edge.derived`, so a mis-set flag cannot silently move the
-     boundary — and the two classifications are cross-checked against each other
-     (`_classify_edges`), which is itself a new I5-adjacent pin.
+     never from anything the index stores.
   P4 **Empty residues.** Python deletes an all-empty residue row
      (`processor._store_residue`: "empty residues are deleted, never
      stored"); the Lean model stores possibly-empty rows
@@ -201,9 +199,9 @@ def derived_relations(schema_text: str) -> frozenset:
     """The `(type, relation)` pairs that compile to DERIVED (boolean-tainted)
     predicates — the P3 multiplicity exemption boundary.
 
-    Read from the SCHEMA via `zanzibar.schema.compute_taint`, deliberately not
-    from `Edge.derived`: the exemption must not be movable by the very flag a
-    divergence would corrupt. `_classify_edges` cross-checks the two.
+    Read from the SCHEMA via `zanzibar.schema.compute_taint`, never from anything the index
+    stores, so a wrong write cannot move the exemption. A set here that is too wide is caught
+    by `test_conformance_state.py::test_derived_arm_multiplicity_ledger`.
     """
     from zanzibar.schema import compute_taint, parse_schema_ast
 
@@ -215,7 +213,7 @@ def derived_relations(schema_text: str) -> frozenset:
 # --------------------------------------------------------------------------- #
 
 def _edge_projection(nodes: dict, e) -> str | None:
-    """Which projection drops this raw `Edge` row — `"P1"`/`"P2"` — or
+    """Which projection drops this stored pair — `"P1"`/`"P2"` — or
     `None` if the row survives to be compared.
 
     **THE single implementation of the edge-side projection cascade.** Both
@@ -320,9 +318,7 @@ def extract_sql_state(session, store_id: str) -> dict:
     P3 is applied by `diff_states`, which needs the schema's taint set).
 
     `edge_counts` carries `direct_edge_count`-weighted multiplicity for the same
-    keys as `edges`; `derived_flag` records `Edge.derived` per key so the
-    schema-driven P3 exemption can be cross-checked against it (`None` on a
-    store whose pairs are compressed sets, which keeps no flag).
+    keys as `edges`.
     """
     from zanzibar.graphindex.models import Node, Residue
     from zanzibar.graphindex.pairstore import iter_pairs
@@ -335,7 +331,6 @@ def extract_sql_state(session, store_id: str) -> dict:
 
     edges = set()
     edge_counts: dict[tuple, int] = {}
-    derived_flag: dict[tuple, bool] = {}
     for e in iter_pairs(session, store_id):
         # P1 (closure-only) / P2 (bridge). The cascade
         # lives in `_edge_projection` so `projection_ledger` counts exactly the
@@ -348,9 +343,6 @@ def extract_sql_state(session, store_id: str) -> dict:
         # arm; `diff_states` applies the derived-arm drop.
         edge_counts[(subj, obj)] = (edge_counts.get((subj, obj), 0)
                                     + e.direct_edge_count)
-        # ``None``: a store in the set form keeps no flag.
-        derived_flag[(subj, obj)] = (None if e.derived is None else
-                                     bool(derived_flag.get((subj, obj))) or e.derived)
 
     residues: dict[tuple, tuple] = {}
     for r in session.exec(
@@ -381,7 +373,7 @@ def extract_sql_state(session, store_id: str) -> dict:
                          _subjects(r.upos, "upos"))
 
     return {"edges": frozenset(edges), "edge_counts": edge_counts,
-            "derived_flag": derived_flag, "residues": residues}
+            "residues": residues}
 
 
 def python_graph_state(schema_text: str, tuples, object_wildcards=()) -> dict:
@@ -467,62 +459,17 @@ def lean_graph_state(schema_text: str, tuples, object_wildcards=()) -> dict:
 # --------------------------------------------------------------------------- #
 
 def _classify_edges(py: dict, tainted: frozenset) -> dict:
-    """Split compared edge keys into derived-arm / untainted-arm by SCHEMA taint,
-    cross-checking the classification against Python's own `Edge.derived` flag.
+    """Split compared edge keys into derived-arm / untainted-arm by SCHEMA taint.
 
-    The two must agree: I5 makes the delta processor the only writer of incoming
-    direct edges on derived-public families, and users' raw writes are routed onto
-    `<rel>.<n>` leaf families. A disagreement means either the taint computation
-    or the `derived` flag is wrong, and either way the P3 exemption boundary is
-    not where this module claims it is — so it raises rather than silently
-    exempting the wrong set.
-
-    **⚠ Corrected 2026-08-08; P6 RETIRED 2026-09-05.** This paragraph used to end
-    the leaf-family clause with "**which P6 already dropped**", i.e. it justified
-    the agreement by saying leaf rows never reach this function. That was
-    load-bearing-sounding and FALSE as an explanation, and it would have become
-    actively misleading the moment P6 retired
-    (`formal/history/leaf-family-split-scope-2026-08-05.md` §6/§7 step 2) — which
-    has now happened: leaf rows DO reach this function. The agreement never
-    depended on P6; it is STRUCTURAL, on both sides:
-
-      * a leaf family is registered in `RuleSet.compiled.leaf_families`, NOT in
-        `schema_info.derived_families`, and `WildcardIndex._derived_write_ctx`
-        (`src/zanzibar/graphindex/wildcard.py`) gates the `derived` stamp on `derived_families`
-        membership under `processor_writes` — so a leaf row is `derived=False`
-        structurally, and would be even if the processor wrote it; and
-      * `derived_relations` -> `compute_taint(parse_schema_ast(...))` ranges over
-        DECLARED relations, where `.` is reserved
-        (`src/zanzibar/schema/errors.py::validate_write_identifiers` and the parser's
-        relation-name check) — so a dotted pair can never enter the taint set.
-
-    Both predicates are therefore False on every leaf row, and cannot disagree.
-    Measured 2026-08-08 by removing the P6 branch AHEAD of time, over the 23
-    corpora then in the fragment: all 23 classified with **0 raises**, all 73
-    then-newly-surviving leaf keys landing in the untainted arm. That measurement
-    refuted the scope doc's "it raises on disagreement — settle this before
-    deleting the filter" as a hazard for THIS class of row, and it is superseded
-    by the live tree: P6 retired 2026-09-05, so the 25-corpus fragment's 76 leaf
-    rows now run through this function for real.
-    Per the house preference for a mechanical refusal over a doc paragraph, the
-    structural claim is pinned by
+    I5 makes the delta processor the only writer of incoming direct edges on derived-public
+    families, and users' raw writes are routed onto `<rel>.<n>` leaf families, which are never
+    in the taint set: `.` is reserved in declared relation names. Pinned by
     `test_conformance_state.py::test_leaf_rows_are_structurally_untainted`.
     """
-    derived, untainted, bad = set(), set(), []
+    derived, untainted = set(), set()
     for key in py["edge_counts"]:
         obj = key[1]
-        by_schema = (obj[0], obj[2]) in tainted
-        by_flag = py["derived_flag"].get(key, False)
-        if by_flag is not None and by_schema != by_flag:
-            bad.append((key, by_schema, by_flag))
-        (derived if by_schema else untainted).add(key)
-    if bad:
-        raise AssertionError(
-            "P3 edge classification disagreement (schema taint vs "
-            "Edge.derived) — the multiplicity exemption boundary is not "
-            "where extractor.py claims:\n" + "\n".join(
-                f"  {k[0]} -> {k[1]}: by_schema={s} by_flag={f}"
-                for k, s, f in sorted(bad)))
+        (derived if (obj[0], obj[2]) in tainted else untainted).add(key)
     return {"derived": derived, "untainted": untainted}
 
 

@@ -1,4 +1,4 @@
-"""Round-6 motivating measurements for the WRITE, CASCADE, BULK and SPACE candidates.
+"""Round-6 motivating measurements for the WRITE, CASCADE and BULK candidates.
 
 Companion to `benchmarks/profile_r6.py` (which covers the two READ paths, `R6-1`…`R6-6`).
 Same contract: cProfile plus counters keyed to each candidate's own claim, over the
@@ -18,8 +18,6 @@ repo's existing `scale_bench` / `bulk_scale_bench` division rather than growing 
   bulk         R6-13  bulk_backfill._instances_of_type calls + cum
                R6-14  stored tupleset/userset re-enumeration in backfill
                R6-15  topo-sort share of bulk build
-  space        R6-18  DIRECT A/B on file-backed SQLite: surrogate-PK + unique index vs
-                      WITHOUT ROWID composite PK, identical rows, VACUUMed, bytes compared
 
 ⚠ Two framing facts that bound several of these BEFORE any number is read:
 
@@ -37,7 +35,6 @@ Run:
     python -m benchmarks.profile_r6_write --target graph-write --scale 150
     python -m benchmarks.profile_r6_write --target cascade     --scale 40
     python -m benchmarks.profile_r6_write --target bulk        --scale 400
-    python -m benchmarks.profile_r6_write --target space       --rows 200000
     python -m benchmarks.profile_r6_write --target all
 
 Deterministic: every dataset comes from the `scale_bench` generators, no RNG.
@@ -46,10 +43,7 @@ Deterministic: every dataset comes from the `scale_bench` generators, no RNG.
 from __future__ import annotations
 
 import argparse
-import os
-import sqlite3
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -191,9 +185,10 @@ def target_graph_write(scale):
     rows = _rows(stats)
     wall = max(ct for (_n, _t, ct) in rows.values()) if rows else 0.0
 
-    from zanzibar.graphindex.models import DeltaOutbox, Edge
+    from zanzibar.graphindex.models import DeltaOutbox
+    from zanzibar.graphindex.pairstore import stored_pairs
     nob = len(session.exec(select(DeltaOutbox).where(DeltaOutbox.store_id == 'gw')).all())
-    nedge = len(session.exec(select(Edge).where(Edge.store_id == 'gw')).all())
+    nedge = sum(1 for _ in stored_pairs(session, 'gw'))
 
     db_n, db_t, db_c = _find(rows, func='_db_node', file_frag='src/zanzibar/graphindex/core.py')
     ln_n, ln_t, ln_c = _find(rows, func='_load_nodes', file_frag='src/zanzibar/graphindex/core.py')
@@ -462,7 +457,7 @@ def target_cascade(scale, incr):
     for k, v in sorted(ctr.counts.items(), key=lambda kv: -kv[1]):
         print(f'      {k:<12} {v:>9,}  ({v / nwrites:,.1f} per cycle)')
     print(f'  _stored_tupleset_subj : {sts_n:,} calls, {sts_c:.2f} s cum  ({_pct(sts_c, wall)})  <- R6-10')
-    print(f'      _direct_incoming  : {di_n:,} calls, {di_c:.2f} s cum  ({_pct(di_c, wall)})   (the Edge SELECT)')
+    print(f'      _direct_incoming  : {di_n:,} calls, {di_c:.2f} s cum  ({_pct(di_c, wall)})   (the pair read)')
     print(f'      _nodes_by_ids     : {nb_n:,} calls, {nb_c:.2f} s cum  ({_pct(nb_c, wall)})   (the Node IN SELECT)')
     print(f'      tupleset_parents  : {tp_n:,} calls')
     print(f'      _instances_of_type: {ins_n:,} calls   (RC2 star arm — demorgans stores no `T:*` '
@@ -566,78 +561,12 @@ def target_bulk(scale):
 
 
 # ---------------------------------------------------------------------------
-# Target: space  (R6-18)
-# ---------------------------------------------------------------------------
-
-def target_space(rows_n):
-    """Direct A/B of the two physical layouts, on real file-backed SQLite.
-
-    R6-18 claims Edge's surrogate PK costs "one whole B-tree off the biggest table".
-    That is a property of the LAYOUT, not of this project's code, so it can be measured
-    exactly without touching production models: build both layouts, insert identical
-    rows, VACUUM, compare bytes. This is the CEILING of the fix — the real change would
-    also have to carry a hand migration for persistent PostgreSQL and has no alembic.
-    """
-    _banner(f'space — Edge layout A/B, {rows_n:,} rows   [R6-18]')
-
-    ddl_a = ('CREATE TABLE edge_a ('
-             ' id INTEGER PRIMARY KEY,'
-             ' store_id VARCHAR NOT NULL, subject_id INTEGER NOT NULL,'
-             ' object_id INTEGER NOT NULL, direct_edge_count INTEGER NOT NULL,'
-             ' indirect_edge_count INTEGER NOT NULL, derived BOOLEAN NOT NULL)')
-    idx_a = ('CREATE UNIQUE INDEX ux_a ON edge_a (store_id, subject_id, object_id)')
-    ddl_b = ('CREATE TABLE edge_b ('
-             ' store_id VARCHAR NOT NULL, subject_id INTEGER NOT NULL,'
-             ' object_id INTEGER NOT NULL, direct_edge_count INTEGER NOT NULL,'
-             ' indirect_edge_count INTEGER NOT NULL, derived BOOLEAN NOT NULL,'
-             ' PRIMARY KEY (store_id, subject_id, object_id)) WITHOUT ROWID')
-
-    def build(ddl, idx, name):
-        fd, path = tempfile.mkstemp(suffix=f'-{name}.sqlite')
-        os.close(fd)
-        os.unlink(path)
-        con = sqlite3.connect(path)
-        con.execute(ddl)
-        if idx:
-            con.execute(idx)
-        con.executemany(
-            f'INSERT INTO {name} (store_id, subject_id, object_id, direct_edge_count,'
-            f' indirect_edge_count, derived) VALUES (?,?,?,?,?,?)',
-            (('store-0001', i, (i * 7919) % rows_n, i % 3, 1 + i % 5, i % 2)
-             for i in range(rows_n)))
-        con.commit()
-        con.execute('VACUUM')
-        con.commit()
-        con.close()
-        size = os.path.getsize(path)
-        os.unlink(path)
-        return size
-
-    a = build(ddl_a, idx_a, 'edge_a')
-    b = build(ddl_b, None, 'edge_b')
-    saved = a - b
-    print(f'\n  A: surrogate PK + unique index : {a:>12,} bytes  ({a / rows_n:6.1f} B/row)')
-    print(f'  B: WITHOUT ROWID composite PK  : {b:>12,} bytes  ({b / rows_n:6.1f} B/row)')
-    print(f'  saved                          : {saved:>12,} bytes  '
-          f'({100.0 * saved / a:.1f}% of the table)')
-
-    _verdict('R6-18',
-             'Edge carries a dead surrogate PK; a WITHOUT ROWID composite PK drops '
-             'one whole B-tree off the biggest table',
-             f'{100.0 * saved / a:.1f}% smaller on disk at {rows_n:,} rows '
-             f'({a / rows_n:.1f} -> {b / rows_n:.1f} bytes/row)',
-             saved > 0.15 * a)
-    return {'a': a, 'b': b, 'saved_pct': 100.0 * saved / a}
-
-
-# ---------------------------------------------------------------------------
 
 TARGETS = {
     'paranoia': lambda a: target_paranoia(a.scale, a.commit_every),
     'graph-write': lambda a: target_graph_write(a.scale),
     'cascade': lambda a: target_cascade(a.bool_scale, a.incr),
     'bulk': lambda a: target_bulk(a.bool_scale),
-    'space': lambda a: target_space(a.rows),
 }
 
 
@@ -648,7 +577,6 @@ def main():
     ap.add_argument('--bool-scale', type=int, default=40, help='demorgans scale (boolean targets)')
     ap.add_argument('--commit-every', type=int, default=1, help='raw tuples per commit')
     ap.add_argument('--incr', type=int, default=40, help='incremental write+cascade cycles')
-    ap.add_argument('--rows', type=int, default=200000, help='rows for the space A/B')
     args = ap.parse_args()
 
     for name in (sorted(TARGETS) if args.target == 'all' else [args.target]):

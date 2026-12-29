@@ -28,6 +28,7 @@ The how-to's statements (2026-12-28, SQLite): the old cursor's ``DELETE`` droppe
 """
 from __future__ import annotations
 
+import pathlib
 import re
 import sqlite3
 
@@ -36,8 +37,8 @@ from sqlalchemy import create_engine, event, text
 from sqlmodel import Session, SQLModel
 
 from tests.dbengine import rdbms_dsn, rdbms_required
-from tests.test_tk372_old_tables_stay import (DUMPS, SCHEMA, TUPLES, answers, old_database,
-                                              old_index_as_stored, old_names)
+from tests.test_tk372_old_tables_stay import (DUMPS, OLD_INDEX, SCHEMA, TUPLES, answers,
+                                              old_database, old_index_as_stored, old_names)
 from zanzibar import GraphIndexOwnsWrites, IndexNotBuilt, SnapshotRequired, TablesNotCreated
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.store import Store, build_index, rebuild_index
@@ -240,13 +241,20 @@ def test_the_refusal_of_a_separate_index_id_names_its_source(tmp_path):
 
 
 def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
-    """The graph-index block of "Deleting a store", run without ``_v2`` as the how-to says, lets a
-    ``BitmapStore`` write and leaves 0.1.x nothing that its ``build_index`` would refuse."""
+    """The two statements of the how-to and the graph-index block of "Deleting a store" without
+    ``_v2`` let a ``BitmapStore`` write and leave 0.1.x nothing that its ``build_index`` would
+    refuse.
+
+    SABOTAGE, 2026-12-29, the how-to's edge statement naming no table: ``AssertionError: zanzibar_edge``,
+    ``assert 9 == 0``."""
     tables = (DUMPS.parents[2] / 'userdocs/reference/tables.md').read_text(encoding='utf-8')
     block = tables.split('-- the graph index')[1].split('-- the next four')[0]
     statements = [x.strip() for x in block.replace('_v2', '').split(';') if x.strip()]
-    # six of them are for the tables of sets, which no 0.1.x database has: skipped below
-    assert len(statements) == 15, statements
+    how_to = (DUMPS.parents[2] / 'userdocs/how-to/bitmap-store.md').read_text(encoding='utf-8')
+    first = how_to.split('for tables that only 0.1.x has')[1].split('```sql')[1].split('```')[0]
+    statements = [x.strip() for x in first.split(';') if x.strip()] + statements
+    # six of the block are for the tables of sets, which no 0.1.x database has: skipped below
+    assert len(statements) == 2 + 13, statements
     engine = old_database(tmp_path)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:
@@ -263,4 +271,45 @@ def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
             count = f'select count(*) from {table} where {column} = :s'
             assert c.execute(text(count), {'s': 'a'}).scalar() == 0, table
             assert c.execute(text(count), {'s': 'b'}).scalar() > 0, table
+    engine.dispose()
+
+
+def test_the_delete_statements_for_a_0_1_x_store(tmp_path):
+    """userdocs/reference/tables.md, "Deleting a store": its statements for the tables of 0.1.x
+    run in the order printed with foreign keys enforced, and remove that store's rows only (TK-372).
+
+    Sabotage (2026-12-29, SQLite and PostgreSQL 16, each alone): the `zanzibar_edge` statement
+    dropped, or moved after the node one, `IntegrityError ... FOREIGN KEY constraint failed` and
+    `ForeignKeyViolation`; the `zanzibar_residue_ref` one dropped, `assert not True` (2 rows left).
+    Either statement for a table of 0.1.4 dropped: `assert not True`, 1 row left.
+    """
+    doc = (pathlib.Path(__file__).parents[1] / 'userdocs' / 'reference' / 'tables.md').read_text(
+        encoding='utf-8')
+    block = doc.split('in tables without `_v2`', 1)[1].split('```sql', 1)[1].split('```', 1)[0]
+    statements = [s.strip() for s in block.split(';') if s.strip()]
+    tables = {t: 'store_id' for t in OLD_INDEX}
+    tables.update(zanzibar_store='id', zanzibar_index_cursor='index_store_id')
+    engine = old_database(tmp_path)
+    with engine.begin() as c:               # the dump is of 0.1.3: these two came with 0.1.4
+        for added in ('zanzibar_index_entity', 'zanzibar_index_generation'):
+            c.execute(text(f'create table {added} (store_id varchar not null)'))
+            c.execute(text(f"insert into {added} values ('a'), ('b')"))
+            tables[added] = 'store_id'
+    if engine.dialect.name == 'sqlite':
+        event.listen(engine, 'connect', lambda dbapi, _: dbapi.execute('PRAGMA foreign_keys=ON'))
+        engine.dispose()                        # so that every connection from here on has it
+
+    def rows(c, store):
+        return {t: c.execute(text(f'select count(*) from {t} where {column} = :s'),
+                             {'s': store}).scalar() for t, column in tables.items()}
+
+    with engine.begin() as c:
+        if engine.dialect.name == 'sqlite':
+            assert c.exec_driver_sql('PRAGMA foreign_keys').scalar() == 1
+        before, other = rows(c, 'a'), rows(c, 'b')
+        assert all(before.values()) and all(other.values()), (before, other)
+        for statement in statements:
+            c.execute(text(statement), {'id': 'a'})
+        assert not any(rows(c, 'a').values()), rows(c, 'a')
+        assert rows(c, 'b') == other
     engine.dispose()

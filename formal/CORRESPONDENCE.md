@@ -79,7 +79,7 @@ files marked ✚ below were entirely undeclared here before 2026-07-29, and one 
 | `test_conformance_random.py` | same, randomized stores | random |
 | ✚ `test_conformance_generated.py` | same, over GENERATED schema shapes outside the curated corpora (seeded re-implementation of the hypothesis generator) | generated |
 | `test_conformance_graph.py` | Lean **operational graph model** (zcli mode `"graph"`) vs real `WildcardIndex`+`DeltaProcessor`, and vs `sem` | every `GRAPH_FRAGMENT` corpus |
-| `test_conformance_state.py` | Lean graph model **FINAL STATE** (zcli mode `"graph-state"`) vs the Python index's final SQL rows (`Edge`/`Residue` via `Node`), projections per `extractor.py` | every `GRAPH_FRAGMENT` corpus |
+| `test_conformance_state.py` | Lean graph model **FINAL STATE** (zcli mode `"graph-state"`) vs the Python index's final SQL rows (the pair sets and `Residue`, via `Node`), projections per `extractor.py` | every `GRAPH_FRAGMENT` corpus |
 | ✚ `test_conformance_remove.py` | **the entire legacy `conf-heavy` phase.** Interleaved add/remove streams DRIVEN through the real `SetEngine` (not a rebuild) vs `sem` on the final store vs oracle | remove streams |
 | `test_conformance_remove_graph.py` | zcli `"ops"` streams (`graphRunOps`) vs the real graph index vs oracle, ANSWER level | `GRAPH_FRAGMENT` minus `direct_arm_exclusion` |
 | ✚ `test_conformance_direct_arm.py` | Python-only (no zcli) both-`SetOps` 3-backend differential + exhaustive small-store attack on the Direct-arm-under-exclusion corpus | `direct_arm_exclusion` |
@@ -360,10 +360,10 @@ layer.
 
 | Lean | models | Python |
 |---|---|---|
-| `GraphIndex/State.lean::GraphState` (nodes/edges/residue/outbox/watermark) | materialized closure + residue + delta stream | `src/zanzibar/graphindex/models.py::Node` (identity/keying), `::Edge`, `::Residue` (symbolic `(stars, neg)` — plus a `version` column with **no Lean counterpart**, §7), `::DeltaOutbox`; helpers in `src/zanzibar/graphindex/outbox.py` |
+| `GraphIndex/State.lean::GraphState` (nodes/edges/residue/outbox/watermark) | materialized closure + residue + delta stream | `src/zanzibar/graphindex/models.py::Node` (identity/keying), `::Residue` (symbolic `(stars, neg)` — plus a `version` column with **no Lean counterpart**, §7), `::DeltaOutbox`; helpers in `src/zanzibar/graphindex/outbox.py`; the pairs in `src/zanzibar/graphindex/pairsets.py::PairSets`, read back by `src/zanzibar/graphindex/pairstore.py::iter_pairs` |
 | `GraphIndex/State.lean::GraphState.reach` / `::reachB` (fuel = node count) | the O(1) closure probe | `src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable_by_id` / `::ReachabilityIndex.check_reachable` (`indirect_edge_count > 0`) |
 | `GraphIndex/Closure.lean::DirectGraph`, `::pathCount`, **`::pathCount_addEdge` / `::pathCount_removeEdge` (T4)** | ref-counted path-count closure maintenance — **the hottest correctness surface, and it had NO row until 2026-07-26** | `src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe` → `src/zanzibar/graphindex/overlay.py::Overlay.change_direct` (the edge's own row) and `src/zanzibar/graphindex/overlay.py::Overlay.change_block` (the products `phat a u * phat v b`, a block of subjects x objects), and `src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked`; since 2026-12-25 also `::ReachabilityIndex._change_edges_from_unreached`, many edges to one object at once (§7.1). The rows are changed in memory and sent when the write call ends (§7.1, the overlay entry). **Honest caveat:** T4 is proved on `DirectGraph` — a bare `structure DirectGraph where dcount : V → V → Nat`. `DirectGraph` occurs in **exactly one file** (`Closure.lean`) and that file mentions `GraphState` **zero times**; there is **no theorem connecting `pathCount` to `GraphState.edges`**. So the ref-counted closure arithmetic is **inspection-pinned to the closed form, not chain-integrated**: the chain's own theorems never invoke T4 |
-| `GraphIndex/State.lean::GraphModel.probeNonDerived` (≤4 probes) | untainted read | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` — the probe assembly (`::WildcardIndex._check_internal.key`, probes 1–4 into one row-value `IN`). Split out of `::WildcardIndex.check` 2026-08-21 (BL-2): the public entry now carries a leaf-family deny fence the model's query space never exercises; the probe algorithm is byte-identical. ⚠ **TK144 (2026-10-17):** `_check_internal` gained a `reflexive` flag (default `True`, the public read). With `reflexive=False`, or on a bare or star subject, the probe assembly is still the four probes modelled here. On a concrete userset with `reflexive=True` it adds the self-relation's seed probes (`seed_keys` / `w_seed_keys`), which `GraphIndex/SelfRead.lean::GraphModel.checkRAux` models (rows below). **2026-12-25 (`TK-349`):** inside ONE lookup the last step, "is any of these pairs in the closure", can be answered from closure rows that lookup has already read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`, §7.3); a `check` of its own asks the database, or, inside a write call, the rows that call holds (`src/zanzibar/graphindex/overlay.py::Overlay`, §7.1) **TK-380 (2026-12-27):** outside a write the same probes are sent as ONE statement that also looks the node ids up (`src/zanzibar/graphindex/checkreads.py::any_pair` / `::any_pair_of_sets`, the witness test of a seed `w_any` folded in), so the answer is of one moment; the Lean probe reads one state and needs no change. |
+| `GraphIndex/State.lean::GraphModel.probeNonDerived` (≤4 probes) | untainted read | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` — the probe assembly (`::WildcardIndex._check_internal.key`, probes 1–4 into one row-value `IN`). Split out of `::WildcardIndex.check` 2026-08-21 (BL-2): the public entry now carries a leaf-family deny fence the model's query space never exercises; the probe algorithm is byte-identical. ⚠ **TK144 (2026-10-17):** `_check_internal` gained a `reflexive` flag (default `True`, the public read). With `reflexive=False`, or on a bare or star subject, the probe assembly is still the four probes modelled here. On a concrete userset with `reflexive=True` it adds the self-relation's seed probes (`seed_keys` / `w_seed_keys`), which `GraphIndex/SelfRead.lean::GraphModel.checkRAux` models (rows below). **2026-12-25 (`TK-349`):** inside ONE lookup the last step, "is any of these pairs in the closure", can be answered from closure rows that lookup has already read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`, §7.3); a `check` of its own asks the database, or, inside a write call, the rows that call holds (`src/zanzibar/graphindex/overlay.py::Overlay`, §7.1) **TK-380 (2026-12-27):** outside a write the same probes are sent as ONE statement that also looks the node ids up (`src/zanzibar/graphindex/checkreads.py::any_pair`, the witness test of a seed `w_any` folded in), so the answer is of one moment; the Lean probe reads one state and needs no change. |
 | `GraphIndex/State.lean::GraphModel.probeDerived` (edge probe → `stars`∖`neg`, `upos`; edge hit skips `neg` — I6) | derived read path | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived`, reading `::WildcardIndex._residue_state`. ⚠ **TK144 (2026-10-17):** that is now the read for a bare or star subject, and for every subject when `reflexive=False` (the reconcile, the invariants, I9). A concrete userset subject on the public read answers True for itself; else, since `TK-356` (2026-12-27), this same stored read, except on the keys `src/zanzibar/schema/selfmoves.py::UsersetMoves.moved` names, where the definition is evaluated by `src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval` (challenge C5). `GraphIndex/SelfRead.lean::GraphModel.checkRAux` still describes the evaluation on every key (rows below, §7.5 item 5) **TK-380:** outside a write the edge probe, the residue and the subject's id are one statement (`src/zanzibar/graphindex/checkreads.py::derived`). |
 | `GraphIndex/State.lean::GraphModel.check` (route by `isDerived`) | `WildcardIndex._check_internal` | `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal` (routes `(o_type, relation) ∈ schema_info.derived_families` to `::WildcardIndex._check_derived`). The public `::WildcardIndex.check` is modeled by `GraphModel.checkPublic` in the row below — **as of 2026-08-28 the fence is IN the model**; before that it was recorded here as "outside the modeled query space", which was true only while nothing minted leaf names. **TK144 (2026-10-17):** the routing is unchanged; the reflexive read, which routes the same way, is `GraphIndex/SelfRead.lean::GraphModel.checkR` (rows below) |
 | **`GraphIndex/Fence.lean::GraphModel.checkPublic`** (leaf-family deny, else `check`) | **the PUBLIC read — the BL-2 fence, modeled** | `src/zanzibar/graphindex/wildcard.py::WildcardIndex.check` (the public entry; answers `False` for every leaf-family name and delegates the rest to `::WildcardIndex._check_internal`). Landed 2026-08-28 (`P3` leg 7) so the PUBLIC headline can stay UNGUARDED once 4c-ii mints leaf nodes: the leaf case is discharged by the fence, not by a hypothesis on the caller. ⚠ **Corrected 2026-09-02d — this sentence said "the headline", unqualified, and 4c-ii made that false of one row.** It holds for `graph_correct_public` (statement byte-identical, row 28) and for `correct_applies` / `w3d2E_correct_applies` (rows 46/56, which discharge the guard in place off the `split` they already carry). It does NOT hold for the INTERNAL `FullScope.lean::graph_correct` (row 27), which is stated over the unfenced `GraphModel.check` and therefore has no fence to discharge from: it gained `hql : publicOfLeaf S q.object.type q.relation = none` when the flip landed, and that is the ONE statement-pin row the whole co-landing moved. Pinned apart in Python by `tests/test_reg18_leaf_name_read_leak.py`; non-vacuity in Lean by `FullScope.lean::W4WitnessDirect.fence_changes_answer` (the four `publicOfLeaf` polarity pins do NOT catch a fence removal — only that one does). ⚠ **TK144 (2026-10-17):** `WildcardIndex.check` now delegates with `reflexive=True`, so its twin is `GraphIndex/SelfRead.lean::GraphModel.checkPublicR` (the same fence, then `checkR`; rows below). `checkPublic` is that read with the self-relation off, and on a bare or star subject the two are equal by definition (`checkRAux` falls through to `check`) |
@@ -441,9 +441,10 @@ Python runs. The omissions are now listed in §7 rather than left implicit.
 `WildcardIndex` and `_sync_residue_refs` of `DeltaProcessor` are gone. What they did is in
 `src/zanzibar/graphindex/overlay.py::Overlay`: `_set` / `_send_flips`, `change_direct`, `change_block`, `read_into` / `read_block`,
 `kill`, `_name_entities`, `nodes_of` and `_send_records`.
-2026-12-26 (`TK-366`): the pair rows are read and written by
-`src/zanzibar/graphindex/pairstore.py::RowPairs`, which the `Overlay` holds; `_set`, `change_direct` and `change_block`
-decide the counts, and `RowPairs.send_stored` / `.send_new` write them.
+2026-12-26 (`TK-366`, rows removed 2026-12-29 by `TK-372`): the pairs are read by
+`src/zanzibar/graphindex/pairfacts.py::SetPairs`, which the `Overlay` holds, and written by
+`src/zanzibar/graphindex/pairwrites.py::SetWrites`; `_set`, `change_direct` and `change_block`
+decide the counts.
 
 ## 5. The delta processor / cascade (T2 reconcile half + T5 — `ReconcileStars.lean`, `ReconcileDiff.lean`, `Cascade.lean`, `CascadeStrata.lean`)
 
@@ -557,7 +558,7 @@ The bullet is corrected in place below.
 
 * **NEW 2026-12-25 (`TK-349` step 3) - Python works out a whole write call in memory and sends its
   rows once; the model has one state and no database.** `src/zanzibar/graphindex/overlay.py::Overlay` holds the rows a call
-  has read and changed; the pairs it writes through `src/zanzibar/graphindex/pairstore.py::RowPairs`. Every read of the write (`src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call`,
+  has read and changed; the pairs it writes through `src/zanzibar/graphindex/pairwrites.py::SetWrites`. Every read of the write (`src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call`,
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal`,
   `src/zanzibar/graphindex/processor.py::_SetContext`, the cascade's frontier) asks it first and the database only for
   what it does not know; `src/zanzibar/graphindex/overlay.py::Overlay.send` writes what is left at the end. The model's
@@ -864,7 +865,7 @@ The bullet is corrected in place below.
   landed 2026-07-26). Driving `formal/conformance/backends.py::graphindex_drive`
   over `sorted(GRAPH_FRAGMENT)` and applying
   `formal/conformance/extractor.py::extract_sql_state`'s own filters:
-  of **447** raw `Edge` rows, **231** are dropped by P1 (closure-only), **0** by
+  of **447** raw pair rows, **231** are dropped by P1 (closure-only), **0** by
   P2 (which still never fires), **62** by P6 (leaf-family copies), and **154** are
   actually compared. **All 235 `Node` rows are dropped by P5** — nodes are not
   compared at all; of those 235, 194 are endpoints/references of the compared
@@ -913,7 +914,7 @@ The bullet is corrected in place below.
   in `ARCHITECTURE.md` §6.
   **P2 alone RE-MEASURED 2026-07-29** over the then-current **23**-corpus in-fragment
   set (`nary_union_derived4`, `residue_rich` landed since 2026-07-27): **477** raw
-  `Edge` rows, still **0** dropped by P2, and the compiled `bridged_in_shapes` /
+  pair rows, still **0** dropped by P2, and the compiled `bridged_in_shapes` /
   `bridged_out_shapes` sets were EMPTY on every one of the 23 — so the "P2 never
   fires" claim was measured against the corpus set as it stood then, not an
   older and smaller one (the generated ledger's P2 row now keeps the zero current). ~~The P1/P6/P5/residue figures above remain the 2026-07-27
@@ -938,7 +939,7 @@ The bullet is corrected in place below.
   `src/zanzibar/graphindex/processor.py::DeltaProcessor._record_answers` writes a derived edge through a
   **presence diff** (wanted against the object's direct edges), so re-deriving an
   already-present derived edge is a total no-op — no row touched, no count
-  bumped, `changed` stays False. Python's `Edge.direct_edge_count` on a
+  bumped, `changed` stays False. Python's `direct_edge_count` on a
   processor-written derived row is therefore **always 0 or 1**, structurally.
   Measured 2026-07-29, over the 23 corpora then in `GRAPH_FRAGMENT`: all 18 such
   rows were exactly 1 (the live per-corpus figures are golden-pinned by the
@@ -995,11 +996,9 @@ The bullet is corrected in place below.
     §D.6 probe** — Leg 2 is *expected* to move these numbers, and the ledger will
     say so and by how much, automatically.
   * the exemption boundary is computed from the SCHEMA
-    (`formal/conformance/extractor.py::derived_relations`), and cross-checked
-    against `Edge.derived`
-    (`formal/conformance/extractor.py::_classify_edges`), so a corrupted flag
-    cannot move it silently (a store on rows only: the set form keeps no flag,
-    `TK-371`, and the state gates drive stores on rows).
+    (`formal/conformance/extractor.py::derived_relations` and
+    `formal/conformance/extractor.py::_classify_edges`). No per-pair flag is stored to
+    cross-check it with (`TK-372`, 2026-12-29).
 
   **5b. Update 2026-08-04 (E-chain Leg 2) — the ARC-LOCAL half is discharged, and the
   ledger did not move.** The `n ↦ 2n+1` growth the filed text below attributes to
@@ -1585,23 +1584,21 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   refuses. Net: `tests/test_tk349_lookup_once.py`, `tests/test_tk380_rebuild_span.py`,
   `tests/test_tk387_writers_held_off.py`.
   **`TK-381` (2026-12-27):** what can X see reads only what can grant.
-  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_rows`
-  and `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
-  `src/zanzibar/graphindex/pairreads.py::reached`) list what `_collect_reachable` lists, without
-  loading nodes or reading leaf families, when nothing keeps the ids; for a bare subject only the
-  residue rows with a star are read (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._residues_that_can_grant`: `upos` holds
-  userset ids alone; since `TK-356` a userset reads the rows with a star and those `ResidueRef`
-  says record it, not every row with a `upos`); `lookup_bitmap` numbers node ids through
+  `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
+  `src/zanzibar/graphindex/pairreads.py::reached`) lists what `_collect_reachable` lists, without
+  loading nodes or reading leaf families, when nothing keeps the ids; the residue memberships of
+  the subject are read from the reverse sets (`src/zanzibar/graphindex/pairreads.py::residue_grants`,
+  `TK-382` below), and `lookup_bitmap` numbers node ids through
   `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
   with the reads they replace and the oracle by `tests/test_tk381_see_all.py`.
   **`TK-386` (2026-12-27):** `Store.lookup` filtered by type or relation no longer runs
   `lookup` and filters: `src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_filtered`
-  reads only objects of that kind (on sets through
+  reads only objects of that kind (through
   `src/zanzibar/graphindex/pairreads.py::reached_of`), for a plain subject in one statement.
   Since `TK-380` the unfiltered `lookup` of a plain subject takes the same statement. Unmodeled; compared with `filter_result(lookup())` and the oracle
   by `tests/test_tk386_filtered_lookup.py`.
-  **`TK-382` (2026-12-27):** a store in the set form keeps no `ResidueRef` rows. Its reverse
-  index over `neg`, `upos` and `stars` is two tables of sets, written from each residue's change
+  **`TK-382` (2026-12-27):** the reverse index over `neg`, `upos` and `stars` of the residues
+  is two tables of sets, written from each residue's change
   by `src/zanzibar/graphindex/residuesets.py::apply` (bulk: `::Collected`), asked by
   `::objects_naming` and `::recorders`, read for a subject by
   `src/zanzibar/graphindex/pairreads.py::residue_grants` and `::forward`
@@ -1610,36 +1607,32 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   `src/zanzibar/graphindex/pairaudit.py::check_residue_sets`. Unmodeled: the model has one
   residue map and no reverse index, so no Lean definition changes (REASONED), and nothing there
   says the sets equal the residues. That is checked, not proved, by
-  `tests/test_tk382_ref_sets.py`. A set store marked as before these tables is refused
-  by every read and write (`src/zanzibar/graphindex/pairform.py::is_sets`, asked by
-  `ReachabilityIndex.read_pairs` and under the store lock), and `rebuild_index` takes the mark
-  off first; no release made one.
-* **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26; the default of every
-  new store since 2026-12-29, `TK-372` step S9).** A new store, by every write and build path
-  (`src/zanzibar/graphindex/pairform.py::adopt_sets`), keeps its pairs as compressed sets
+  `tests/test_tk382_ref_sets.py`.
+* **The stored form of the closure, and its reads (`TK-369`, 2026-12-26; the only form since
+  2026-12-29, `TK-372`).** Every store keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through
   `src/zanzibar/graphindex/pairreads.py::has` (the probe of `GraphState.reach`, section 3),
   `::direct_count`, `::direct_subjects_of`, `::objects_of`, `::subjects_of`, `::userset_candidates`,
-  `::forward` and `::reverse`, chosen by `src/zanzibar/graphindex/core.py::ReachabilityIndex.read_pairs`.
-  The model has one closure and no storage form, so no Lean definition changes (REASONED: each read
-  returns the same set of pairs; compared, not proved, by `tests/test_tk369_pair_reads.py` against
-  the edge rows, the oracle and the set engine). The mark is put on the store's row by
-  `src/zanzibar/graphindex/pairform.py::set_form`.
-* **Writes to the second form (`TK-370`, 2026-12-27).** On a marked store the `Overlay` sends the
-  net change of each pair through `src/zanzibar/graphindex/pairwrites.py::SetWrites` to
-  `src/zanzibar/graphindex/pairsets.py::PairSets.apply`, not through `RowPairs`
-  (`src/zanzibar/graphindex/overlay.py::write_call`). The counts, the cycle test, the residues,
-  the cascade and the outbox's set of rows are the same code and the same model (REASONED);
-  only the order of outbox rows within one write differs. The four-table representation has no
-  Lean definition: `tests/test_tk370_pair_writes.py` compares it with the edge rows, a fresh bulk
-  build and the oracle, not proved.
-* **The self-checks of the second form (`TK-371`, 2026-12-27).** `src/zanzibar/graphindex/invariants.py::check_invariants`
-  and the conformance extractor read a marked store through `src/zanzibar/graphindex/pairstore.py::iter_pairs`,
+  `::forward` and `::reverse`. The model has one closure and no storage form, so no Lean
+  definition changes (REASONED). That four chunked tables hold that closure, both directions
+  agreeing, is tested and audited, not proved: `tests/test_tk369_pair_reads.py` compares each
+  read with a count referee, the oracle and the set engine. A store that still holds rows in the
+  tables of the retired row form is refused (`src/zanzibar/graphindex/pairstore.py::refuse_row_form`),
+  never read as empty.
+* **Writes to the sets (`TK-370`, 2026-12-27).** The `Overlay` sends the net change of each pair
+  through `src/zanzibar/graphindex/pairwrites.py::SetWrites` to
+  `src/zanzibar/graphindex/pairsets.py::PairSets.apply`. The counts, the cycle test, the residues,
+  the cascade and the outbox's set of rows are what the model states (REASONED). The four-table
+  representation has no Lean definition: `tests/test_tk370_pair_writes.py` compares it with a
+  count referee, a fresh bulk build and the oracle, not proved.
+* **The self-checks of the sets (`TK-371`, 2026-12-27).** `src/zanzibar/graphindex/invariants.py::check_invariants`
+  and the conformance extractor read a store through `src/zanzibar/graphindex/pairstore.py::iter_pairs`,
   which takes its pairs from `src/zanzibar/graphindex/pairaudit.py::audited_pairs`. That audit also checks what
   only the storage form can get wrong: both directions hold the same pairs, each path count is the one the direct
-  edges give, the family and `reach_where` sets, dead ids, empty rows. The form keeps no `derived` flag, so the
-  extractor records `None`, and I5 is held elsewhere (`TK-388`, 2026-12-28): a set store refuses at the write a
-  direct edge into a derived relation from anything but the processor
+  edges give, the family and `reach_where` sets, dead ids, empty rows. The state gate therefore reads the
+  closure through Python code; a reader that lost a pair would show as a mismatch against Lean, not pass. No
+  `derived` flag is stored: I5 is held at the write (`TK-388`, 2026-12-28), which refuses a direct edge into a
+  derived relation from anything but the processor
   (`src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family`), and of one already stored
   `check_invariants` tells only two cases (an implicit node, a second direct edge). No Lean definition changes
   (REASONED: the modeled state is the pairs, not their storage, and the refusal admits every modeled write).
@@ -2321,15 +2314,15 @@ still describes the algorithm the Python actually runs. So, when optimizing:
   branch (since 2026-12-24 part of the one dead-node barrier there) and gave that branch an
   escalation to the full reconcile — see the cheap-path entry in §7.1, which is
   where that change is recorded as a model gap.
-* **★ `ResidueRef` — the residue-reference scan replaced by a maintained reverse
+* **★ The residue reverse index — the residue-reference scan replaced by a maintained reverse
   index (`src/zanzibar/graphindex/`, 2026-08-14). A perf fix inside the same unmodeled region.**
   The entry above left `_keys_referencing` scanning every `Residue` row of the
   store; that scan was measured at ~15 µs/row and quadratic under churn
-  (`docs/spec-deviations.md` 2026-07-29b), and is now an indexed seek on a new
-  `src/zanzibar/graphindex/models.py::ResidueRef` table maintained by
-  `src/zanzibar/graphindex/overlay.py::Overlay._send_records` (since 2026-12-25; `_sync_residue_refs` before) from what
+  (`docs/spec-deviations.md` 2026-07-29b), and became an indexed seek on a maintained
+  reverse index, written by `src/zanzibar/graphindex/overlay.py::Overlay._send_records` from what
   `src/zanzibar/graphindex/processor.py::DeltaProcessor._store_residue` leaves (plus the offline
-  `bulk_build.py` path). Re-measured: the lookup is FLAT in the residue count where
+  `bulk_build.py` path); since 2026-12-29 (`TK-372`) that index is the two sets of the `TK-382`
+  entry above, not a row table. Re-measured then: the lookup is FLAT in the residue count where
   it was linear.
   **Formal disposition (verified, not assumed): nothing is owed to the Lean side**,
   for the same reason and by the same grep as the entry above — the node-GC region
@@ -2337,9 +2330,9 @@ still describes the algorithm the Python actually runs. So, when optimizing:
   none became dead code. Two things were checked rather than assumed:
   (i) the §7.3 anchor list names `_any_residue_reference`, `_keys_referencing` and
   `_residue_references`, so all three names were **deliberately kept** — renaming
-  one would fail `verify.sh` step 4d; (ii) `ResidueRef` is not added to the state
+  one would fail `verify.sh` step 4d; (ii) the reverse index is not added to the state
   gate, because `formal/conformance/extractor.py` names its tables explicitly and
-  the new table's contents are a pure function of `Residue.neg`/`upos`, which the
+  its contents are a pure function of `Residue.neg`/`upos`, which the
   gate already compares. It is therefore **not** a new projection: there is no
   independent state being dropped. The function is pinned by a new I6 clause that
   decodes the JSON directly (deliberately not a mirror of the index).
@@ -2471,7 +2464,7 @@ no-Lean-impact change, not perf only.)*
   abstraction level; no Lean change.** The T4 model (`GraphIndex/Closure.lean::pathCount_addEdge`
   / `::pathCount_removeEdge`, §3 `GraphState.reach`) states the closed-form
   *final* path counts per pair; the batched code applies the identical per-pair
-  arithmetic (`phat a u · phat v b` products), so the final `Edge` state is
+  arithmetic (`phat a u · phat v b` products), so the final pair state is
   unchanged — `DirectGraph` is a pure `V → V → Nat`, with no notion of a DB
   round-trip to restructure. The outbox model (§4 `pushDelta` /
   `writeLoggedRules`) is likewise preserved: the loops enumerate **distinct**
@@ -2587,7 +2580,7 @@ no-Lean-impact change, not perf only.)*
   broken once. `tests/test_bulk_build.py`: the hand-written worlds, with the I1-I13 checker
   and an oracle grid. And the one Lean-anchored net,
   `formal/conformance/test_conformance_bulk_state.py::test_state_bulkbuild_vs_pythongraph` (since 2026-09-06, `P17`):
-  the bulk-built DIRECT multigraph, derived flags and residues over the `GRAPH_FRAGMENT` corpora
+  the bulk-built DIRECT multigraph and residues over the `GRAPH_FRAGMENT` corpora
   against the write-by-write state and the zcli dump. Its projection never reads
   `indirect_edge_count`, so the path counts are pinned by the first two only.
 * **One outbox row for a whole build (`src/zanzibar/graphindex/bulk_build.py`,
@@ -2653,7 +2646,7 @@ One script, `formal/conformance/anchor_check.py`, that:
    `FunctionDef` / `AsyncFunctionDef` / `ClassDef` nesting (exactly the walker
    used to rebuild this file). **Also collect class-body `AnnAssign`/`Assign`
    targets** — several rows anchor on dataclass/SQLModel *fields*
-   (`SchemaInfo.subject_wildcard_shapes`, `Edge.derived`), which a
+   (`SchemaInfo.subject_wildcard_shapes`), which a
    def-only walker rejects. Restrict that collection to `ClassDef` bodies, or
    function locals leak into the symbol set and weaken the check (the prototype
    hit exactly this). No import means no side effects, no DB, no `sys.path`

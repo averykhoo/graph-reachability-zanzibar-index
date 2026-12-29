@@ -1,11 +1,11 @@
-"""A set store keeps the reverse index over its residues as sets (``graphindex/residuesets.py``),
-not as ``zanzibar_residue_ref_v2`` rows: the two set tables say what the ``zanzibar_residue_v2`` rows
-say after every write and build, the self-checks refuse every way they can differ, and every
-read that uses them answers as the rows store and ``tests/oracle.py`` do.
+"""The reverse index over the residues is kept as sets (``graphindex/residuesets.py``): the two
+set tables say what the ``zanzibar_residue_v2`` rows say after every write and build, the
+self-checks refuse every way they can differ, and every read that uses them answers as
+``tests/oracle.py`` does.
 
 A bit too many in either table is a wrong ALLOW: an exclusion that was not written, or a star
-left behind. The histories are those of ``tests/test_tk370_pair_writes.py`` (two stores, one
-history). Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
+left behind. The histories are those of ``tests/test_tk370_pair_writes.py``. Runs on SQLite,
+and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
 
 Row: TK-382. Sizes and times: docs/tk382-ref-sets-2026-12-27.md. Sabotage runs are in the
 docstrings of the tests that went red.
@@ -31,10 +31,7 @@ from tests.dbengine import (another_engine, rdbms_dsn, rdbms_required,
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import pairaudit, pairreads, pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_residue_hygiene
-from zanzibar.graphindex.models import (Node, Residue, ResidueBySubject, ResidueRef,
-                                        ResidueStar)
-from zanzibar.graphindex.pairform import (SETS_FORM, set_form, start_in_rows_form,
-                                       start_in_set_form)
+from zanzibar.graphindex.models import Node, Residue, ResidueBySubject, ResidueStar
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.schema.errors import InterruptedWrite
 from zanzibar.setengine.engine import StaleLookupIds
@@ -70,41 +67,39 @@ def _docs(store, res, relation) -> set[str]:
 
 def answers(twins: t370.Twins, seen: Counter, subjects=(*t370.SUBJECTS, ALL_STAR)) -> None:
     """Every read that takes a residue: filtered and unfiltered lookups, the bitmap's names
-    and ids, and "who can see Y", on both stores; the oracle referees the forward ones."""
+    and ids, and "who can see Y"; the oracle referees them."""
     oracle = _quiet(Oracle, t370.DSL, [OracleTuple(*t) for t in twins.stored])
+    store = twins.store
     for sp, st, sn in subjects:
-        said = {}
-        for name, store in twins.stores.items():
-            everything = store.lookup(sp, st, sn)
-            got = []
-            for rel in DERIVED:
-                one = _docs(store, store.lookup(sp, st, sn, object_type='doc', relation=rel), rel)
-                assert one == _docs(store, everything, rel), (name, sp, st, sn, rel)
-                names, _ = store.widx._forward_names(sp, st, sn, 'doc', rel)
-                assert names == one, (name, sp, st, sn, rel, names, one)
-                bitmap = store.lookup_bitmap(sp, st, sn, object_type='doc', relation=rel)
-                assert len(bitmap.bitmap()) + len(bitmap.unmapped) == len(names)
-                got.append(one)
-            of_type = _docs(store, store.lookup(sp, st, sn, object_type='doc'), 'can_view')
-            assert of_type == got[0], (name, sp, st, sn)
-            said[name] = got
-        assert said['rows'] == said['sets'], (sp, st, sn, said)
+        everything = store.lookup(sp, st, sn)
+        said = []
+        for rel in DERIVED:
+            one = _docs(store, store.lookup(sp, st, sn, object_type='doc', relation=rel), rel)
+            assert one == _docs(store, everything, rel), (sp, st, sn, rel)
+            names, _ = store.widx._forward_names(sp, st, sn, 'doc', rel)
+            assert names == one, (sp, st, sn, rel, names, one)
+            bitmap = store.lookup_bitmap(sp, st, sn, object_type='doc', relation=rel)
+            assert len(bitmap.bitmap()) + len(bitmap.unmapped) == len(names)
+            said.append(one)
+        of_type = _docs(store, store.lookup(sp, st, sn, object_type='doc'), 'can_view')
+        assert of_type == said[0], (sp, st, sn)
         if sn != '*':
-            for rel, got in zip(DERIVED, said['sets'], strict=True):
+            for rel, got in zip(DERIVED, said, strict=True):
                 want = {d for d in t370.DOCS if oracle.check(sp, st, sn, rel, 'doc', d)}
                 assert got == want, (sp, st, sn, rel, got, want)
                 seen['listed'] += len(got)
     for rel in DERIVED:
         for d in t370.DOCS:
-            for st, sp in (('user', '...'), ('group', 'member')):
-                both = [store.widx._reverse_names(rel, 'doc', d, st, sp)
-                        for store in twins.stores.values()]
-                assert both[0] == both[1], (rel, d, st, both)
-                seen['excluded'] += len(both[1][2])
+            for st, sp, asked in (('user', '...', t370.USERS), ('group', 'member', t370.GROUPS)):
+                names, everyone, excluded = store.widx._reverse_names(rel, 'doc', d, st, sp)
+                for name in asked:
+                    listed = name in names or (everyone and name not in excluded)
+                    assert listed is oracle.check(sp, st, name, rel, 'doc', d), (rel, d, st, name)
+                seen['excluded'] += len(excluded)
 
 
 def _held(session) -> Counter:
-    """What the two tables of the set store hold, for the coverage floors."""
+    """What the two set tables hold, for the coverage floors."""
     out: Counter = Counter()
     for row in session.connection().execute(select(BY_SUBJECT)):
         out['neg rows'] += bool(pairsets.decode_bits(row.neg))
@@ -115,9 +110,9 @@ def _held(session) -> Counter:
 
 @pytest.mark.parametrize('bound, sync', [(3, True), (50_000, False)])
 def test_histories_keep_the_sets_and_the_answers(engine, monkeypatch, bound, sync):
-    """After every write of a random history on both forms: the set tables say what the rows
-    say (``t370.state``, by ``pairaudit.check_residue_sets``), the reverse index names the same
-    pairs as ``residue_ref`` does, and every read agrees. Emptied, the tables hold nothing.
+    """After every write of a random history: the set tables say what the residues say
+    (``t370.state``, by ``pairaudit.check_residue_sets``), the store equals a fresh build, and
+    every read agrees with the oracle. Emptied, the tables hold nothing.
 
     SABOTAGE, 2026-12-27, each alone: ``residuesets.apply`` never sets a ``neg`` bit; never
     clears a star bit; ``pairreads._Grants.into`` leaves out ``& ~self.neg``. Red each time:
@@ -170,20 +165,17 @@ RICH = [('...', 'user', '*', 'viewer', 'doc', '1'), ('...', 'user', 'u1', 'banne
         ('...', 'user', 'u2', 'member', 'group', 'b')]
 
 
-def _ref_tables(session, store) -> tuple[int, int, int]:
-    """Rows of ``residue_ref``, of the star table and of the table by subject, of a store."""
+def _ref_tables(session, store) -> tuple[int, int]:
+    """Rows of the star table and of the table by subject, of a store."""
     nodes = select(Node.id).where(Node.store_id == store)
     conn = session.connection()
-    return (len(conn.execute(select(ResidueRef.__table__)
-                             .where(ResidueRef.__table__.c.store_id == store)).all()),
-            len(conn.execute(select(STAR).where(STAR.c.store_id == store)).all()),
+    return (len(conn.execute(select(STAR).where(STAR.c.store_id == store)).all()),
             len(conn.execute(select(BY_SUBJECT).where(BY_SUBJECT.c.subject_id.in_(nodes))).all()))
 
 
 def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
-    """A bulk build of a set store writes the two tables and no ``residue_ref`` row;
-    ``rebuild_index`` of one builds its sets again, and of one marked for rows leaves every set
-    of it gone. Another set store's are left alone.
+    """A bulk build writes the two tables; ``rebuild_index`` of a store builds its sets again
+    and leaves another store's alone.
 
     SABOTAGE, 2026-12-27: ``bulk_build._write_residues`` without ``sets.write`` --
     ``InvariantViolation: pair sets: residue sets: neg of subject 24 (doc#can_view) lacks
@@ -192,22 +184,16 @@ def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
     with Session(engine) as s:
         _source(s, RICH)
         for name in ('one', 'two'):
-            start_index = t370._build(s, 'src', name, sets=True)
-            del start_index
+            t370.fresh(s, 'src', name)
             pairaudit.check_residue_sets(s, name)
-            refs, stars, subjects = _ref_tables(s, name)
-            assert refs == 0 and stars and subjects, (refs, stars, subjects)
+            stars, subjects = _ref_tables(s, name)
+            assert stars and subjects, (stars, subjects)
         kept = _ref_tables(s, 'two')
         s.commit()
         rebuild_index(s, 'src', index_store_id='one')
-        refs, stars, subjects = _ref_tables(s, 'one')
-        assert refs == 0 and stars and subjects, (refs, stars, subjects)
+        stars, subjects = _ref_tables(s, 'one')
+        assert stars and subjects, (stars, subjects)
         pairaudit.check_residue_sets(s, 'one')
-        set_form(s, 'one', sets=False)
-        s.commit()
-        rebuild_index(s, 'src', index_store_id='one')
-        refs, stars, subjects = _ref_tables(s, 'one')
-        assert refs and not stars and not subjects, (refs, stars, subjects)
         assert _ref_tables(s, 'two') == kept
         pairaudit.check_residue_sets(s, 'two')
 
@@ -217,10 +203,9 @@ def test_a_bulk_build_and_a_rebuild(engine, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 def _world(session) -> dict:
-    """A set store holding ``RICH``, and the ids the faults name."""
+    """A store ``sets`` holding ``RICH``, and the ids the faults name."""
     store = _quiet(Store, session, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
                    paranoia='off')
-    start_in_set_form(session, 'sets')
     session.commit()
     for tup in RICH:
         store.add_tuple(*t370._user(tup))
@@ -331,10 +316,6 @@ FAULTS = {
     'a damaged body': (
         lambda s, w: _run(s, update(STAR).values(body=b'Z\x01')),
         'residue_star(?:_v2)? row .* damaged body'),
-    'rows of residue_ref': (
-        lambda s, w: _run(s, insert(ResidueRef.__table__).values(
-            store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1'])),
-        'zanzibar_residue_ref_v2 holds rows of a store that keeps sets'),
 }
 
 
@@ -347,7 +328,6 @@ TOUCHING = {
     'a star not written': _BAN_ON_DOC1,
     'an exclusion not written': _BAN_ON_DOC1,
     'an exclusion written as a member': _BAN_ON_DOC1,
-    'rows of residue_ref': _BAN_ON_DOC1,
     'the last star of a shape not written': _BAN_ON_DOC1,
     'a userset member not written': ('group:c#member', 'viewer', 'doc:2'),
 }
@@ -396,22 +376,6 @@ def test_a_dead_subject_left_in_a_set_is_an_orphan(engine):
             list(pairaudit.audited_pairs(s, 'sets'))
 
 
-def test_a_rows_store_with_set_rows_is_refused(engine):
-    """A rows store that holds a star set row is refused.
-
-    SABOTAGE, 2026-12-27, ``pairstore._set_table_with_rows`` without the star table:
-    ``DID NOT RAISE InvariantViolation``."""
-    from zanzibar.graphindex import pairstore
-    with Session(engine) as s:
-        _quiet(Store, s, 'rows', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
-        start_in_rows_form(s, 'rows')
-        _run(s, insert(STAR).values(store_id='rows', chunk=0, body=b'L\x01\x05\x00',
-                                    star_type='user', star_predicate='...', type='doc',
-                                    predicate='can_view'))
-        with pytest.raises(InvariantViolation, match='has rows in zanzibar_residue_star_v2'):
-            list(pairstore.iter_pairs(s, 'rows'))
-
-
 def _without(side: int, *, clearing: bool):
     """``residuesets.apply`` that loses the gains (or the losses) of one of ``stars``, ``neg``,
     ``upos``: the writer's fault the self-check is there for."""
@@ -445,7 +409,6 @@ def test_a_commit_refuses_a_lost_write(engine, monkeypatch, side, clearing, says
     with Session(engine) as s:
         store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
                        paranoia='residue')
-        start_in_set_form(s, 'sets')
         s.commit()
         # each subject keeps a tuple elsewhere, so its node outlives its place in a residue
         for keeper in ('user:u0', 'user:u1', 'user:u2', 'group:a#member', 'group:b#member'):
@@ -492,7 +455,7 @@ def test_the_recorders_of_a_node_follow_the_write_under_way(engine, monkeypatch)
         from zanzibar.graphindex import ReachabilityIndex
         idx = ReachabilityIndex(s, 'sets')
         with idx._write_call() as m:
-            assert m.sets and m.recorded(w['u1'], live=True)
+            assert m.recorded(w['u1'], live=True)
             assert not m.recorded(w['u0'], live=True)
             for obj, rec in list(m.records.items()):
                 del obj, rec
@@ -515,7 +478,7 @@ def test_another_stores_subjects_and_objects_answer_nothing(engine):
     with Session(engine) as s:
         _source(s, RICH)
         for name in ('one', 'two'):
-            t370._build(s, 'src', name, sets=True)
+            t370.fresh(s, 'src', name)
         ids = {name: {t370._key(n): i for i, n in t370._nodes(s, name).items()}
                for name in ('one', 'two')}
         theirs = ids['two']['...', 'user', 'u1', '']
@@ -563,7 +526,6 @@ def _many(session, users: int, docs: int = 1) -> Store:
     """Docs that everyone may see but ``users`` banned people."""
     store = _quiet(Store, session, 'sets', schema=t370.DSL,
                    object_wildcard_shapes=t370.OWC, paranoia='off', sync=False)
-    start_in_set_form(session, 'sets')
     session.commit()
     for d in range(docs):
         store.add_tuple('user:*', 'viewer', f'doc:{d}')
@@ -691,7 +653,6 @@ def test_a_write_cut_at_a_statement_on_the_sets_is_never_half_committed(
     with Session(engine) as s:
         store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
                        paranoia='off', sync=False)
-        start_in_set_form(s, 'sets')
         s.commit()
         for tup in RICH[:4]:
             store.add_tuple(*t370._user(tup))
@@ -733,7 +694,7 @@ def test_a_write_cut_at_a_statement_on_the_sets_is_never_half_committed(
                     s.rollback()
                     assert t370.state(s, 'sets') == before
                 else:
-                    got = t370.state(s, 'sets')          # ``state`` checks sets against rows
+                    got = t370.state(s, 'sets')          # ``state`` checks sets against residues
                     assert got['residues'] == before['residues'], 'half a write'
                 store = _quiet(Store, s, 'sets', sync=False, paranoia='off')
         assert done == 4 and refused > 8, (done, refused)
@@ -754,7 +715,6 @@ def test_a_reader_never_sees_a_star_without_its_exclusion(tmp_path):
     engine = shared_engine(tmp_path, 'race.db')
     with Session(engine) as s:
         _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC)
-        start_in_set_form(s, 'sets')
         s.commit()
         _quiet(Store, s, 'sets').add_tuple('user:q', 'viewer', 'doc:1')
     other = another_engine(engine)
@@ -827,7 +787,6 @@ def test_exclusions_of_two_relations_in_one_chunk(engine):
     (``can_list`` or ``can_view`` listed)."""
     with Session(engine) as s:
         store = _quiet(Store, s, 'sets', schema=TWO_BANS, paranoia='off')
-        start_in_set_form(s, 'sets')
         s.commit()
         for tup in (('user:*', 'viewer', 'doc:1'), ('user:p', 'banned', 'doc:1'),
                     ('user:p', 'hidden', 'doc:1')):
@@ -845,7 +804,6 @@ def test_one_write_changes_two_objects_of_a_chunk(engine):
     with Session(engine) as s:
         store = _quiet(Store, s, 'sets', schema=t370.DSL, object_wildcard_shapes=t370.OWC,
                        paranoia='off', sync=False)
-        start_in_set_form(s, 'sets')
         s.commit()
         for op in ('add_tuple', 'remove_tuple'):
             for d in '12':
@@ -946,51 +904,6 @@ def test_a_residue_on_no_node_is_refused(engine):
 
 
 # --------------------------------------------------------------------------- #
-# A set store of before these tables
-# --------------------------------------------------------------------------- #
-
-def test_a_set_store_from_before_the_residue_sets_is_refused(engine):
-    """Every lookup, check and write refuses a store with the mark of the old set form (its
-    residues have reference rows and no sets, so a lookup would leave grants out), and
-    ``rebuild_index`` builds it again as sets.
-
-    SABOTAGE, 2026-12-27, each alone: ``pairform.marked`` without the old mark --
-    ``DID NOT RAISE InvariantViolation``; ``is_sets`` without its refusal -- ``the pair form of
-    store 'sets' keeps changing`` for the message; ``rebuild_index`` without
-    ``forget_old_form`` -- ``store 'sets' keeps its pairs as sets and its residues as rows``.
-    2026-12-28: the one-statement check's sets marker found by ``pairform.marked`` -- ``DID NOT
-    RAISE InvariantViolation``."""
-    from zanzibar.graphindex.pairform import OLD_SETS_FORM
-    from zanzibar.graphindex.models import IndexStore
-    with Session(engine) as s:
-        w = _world(s)
-        for table in (BY_SUBJECT, STAR):
-            _run(s, delete(table))
-        _run(s, insert(ResidueRef.__table__).values(
-                 store_id='sets', subject_node_id=w['u1'], object_node_id=w['doc1']),
-             update(IndexStore.__table__).values(description=OLD_SETS_FORM))
-        s.commit()
-    ask = dict(object_type='doc', relation='can_view')
-    calls = [lambda st: st.lookup('user:u0'), lambda st: st.lookup('user:u0', **ask),
-             lambda st: st.lookup('group:a#member'),
-             lambda st: st.lookup('user:u0', object_type='doc'),
-             lambda st: st.lookup_bitmap('user:u0', **ask),
-             lambda st: st.lookup_reverse('can_view', 'doc:1'),
-             lambda st: st.widx.check('...', 'user', 'u0', 'viewer', 'doc', '1'),
-             lambda st: st.widx.check('...', 'user', 'u0', 'can_view', 'doc', '1'),
-             lambda st: st.add_tuple('user:u2', 'viewer', 'doc:2')]
-    for call in calls:
-        with Session(engine) as s, pytest.raises(InvariantViolation, match='does not read'):
-            call(_quiet(Store, s, 'sets', paranoia='off'))
-    with Session(engine) as s:
-        rebuild_index(s, 'sets')
-        assert s.get(IndexStore, 'sets').description == SETS_FORM
-        store = _quiet(Store, s, 'sets', paranoia='full')
-        assert _docs(store, store.lookup('user:u0', **ask), 'can_view') == {'1', '2', '3'}
-        store.add_tuple('user:u2', 'viewer', 'doc:2')
-
-
-# --------------------------------------------------------------------------- #
 # A subject removed and made again in one transaction: its old id must leave every residue
 # --------------------------------------------------------------------------- #
 
@@ -1007,23 +920,20 @@ type page
 BLOCKED = ('user:a', 'blocked', 'page:p')
 
 
-def _pages(s, name: str, sets: bool, **kw) -> Store:
+def _pages(s, name: str, **kw) -> Store:
     _quiet(Store, s, name, schema=PAGES, paranoia='off')
-    (start_in_set_form if sets else start_in_rows_form)(s, name)
     s.commit()
     return _quiet(Store, s, name, **kw)
 
 
 def _dead_ids(s) -> dict[str, set[int]]:
-    """Ids that a residue or a reverse index names and no node has, over the whole database."""
+    """Ids that a residue or the reverse index names and no node has, over the whole database."""
     nodes = set(s.connection().execute(select(Node.id)).scalars())
-    out: dict[str, set[int]] = {'residue': set(), 'by subject': set(), 'ref': set()}
+    out: dict[str, set[int]] = {'residue': set(), 'by subject': set()}
     for neg, upos in s.connection().execute(select(Residue.neg, Residue.upos)):
         out['residue'] |= {*json.loads(neg), *json.loads(upos)} - nodes
     out['by subject'] = set(s.connection().execute(
         select(BY_SUBJECT.c.subject_id)).scalars()) - nodes
-    out['ref'] = set(s.connection().execute(
-        select(ResidueRef.__table__.c.subject_node_id)).scalars()) - nodes
     return {k: v for k, v in out.items() if v}
 
 
@@ -1043,16 +953,15 @@ def _key_of(s):
 
 @pytest.mark.parametrize('paranoia', ['off', 'residue', 'full', 'fixpoint'])
 @pytest.mark.parametrize('sync', [True, False])
-@pytest.mark.parametrize('sets', [False, True])
-def test_a_subject_removed_and_added_again(engine, sets, sync, paranoia):
+def test_a_subject_removed_and_added_again(engine, sync, paranoia):
     """``user:a`` loses its only tuple and gets it back before the index catches up (async), so
     its node dies and is made again in one cascade.
 
     SABOTAGE, 2026-12-27, ``residuesets._not_foreign`` keeps only ids that are nodes of the
-    store, the four ``[True-False-*]`` cases: ``off`` -- ``StaleLookupIds: unknown or removed
+    store, the four ``[False-*]`` cases (async): ``off`` -- ``StaleLookupIds: unknown or removed
     node id(s)``; the other levels -- ``InvariantViolation`` out of ``catch_up``."""
     with Session(engine) as s:
-        store = _pages(s, 'st', sets, sync=sync, paranoia=paranoia)
+        store = _pages(s, 'st', sync=sync, paranoia=paranoia)
         store.add_tuple('user:*', 'entry', 'page:p')
         store.add_tuple(*BLOCKED)
         store.catch_up()
@@ -1065,15 +974,14 @@ def test_a_subject_removed_and_added_again(engine, sets, sync, paranoia):
 
 
 @pytest.mark.parametrize('paranoia', ['off', 'residue', 'full'])
-@pytest.mark.parametrize('sets', [False, True])
-def test_a_sync_writer_applies_another_writers_backlog(engine, sets, paranoia):
+def test_a_sync_writer_applies_another_writers_backlog(engine, paranoia):
     """The sync writer's own write is unrelated; the removal and the add it applies first are
     not its own.
 
-    SABOTAGE, 2026-12-27, as above: ``[True-residue]`` and ``[True-full]`` -- its own
-    ``add_tuple`` raises ``InvariantViolation``; ``[True-off]`` -- ``StaleLookupIds``."""
+    SABOTAGE, 2026-12-27, as above: ``[residue]`` and ``[full]`` -- its own
+    ``add_tuple`` raises ``InvariantViolation``; ``[off]`` -- ``StaleLookupIds``."""
     with Session(engine) as s:
-        writer = _pages(s, 'st', sets, paranoia=paranoia)
+        writer = _pages(s, 'st', paranoia=paranoia)
         writer.add_tuple('user:*', 'entry', 'page:p')
         writer.add_tuple(*BLOCKED)
         other = _quiet(Store, s, 'st', sync=False, paranoia=paranoia)
@@ -1105,8 +1013,7 @@ def test_histories_with_a_backlog_leave_no_dead_id(engine, monkeypatch, seed, pa
         twins = t370.Twins(s, sync=False, start=t370.CHAINS + everyone, paranoia=paranoia)
 
         def stage(op, tup):
-            for store in twins.stores.values():
-                getattr(store, f'{op}_tuple')(*t370._user(tup))
+            getattr(twins.store, f'{op}_tuple')(*t370._user(tup))
             (twins.stored.add if op == 'add' else twins.stored.discard)(tup)
 
         def ids_by_key():
@@ -1131,13 +1038,12 @@ def test_histories_with_a_backlog_leave_no_dead_id(engine, monkeypatch, seed, pa
                         stage('add', tup)
                     except ValueError:          # a cycle of groups: refused alike
                         seen['refused'] += 1
-            for store in twins.stores.values():
-                store.catch_up()
+            twins.store.catch_up()
             assert _dead_ids(s) == {}
             seen['reborn'] += sum(before[k] != i for k, i in ids_by_key().items() if k in before)
             twins.same(seen)
             answers(twins, seen)
-    floors = {'reborn': 2, 'listed': 40, 'excluded': 5}
+    floors = {'reborn': 1, 'listed': 40, 'excluded': 5}
     assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}, seen
 
 
@@ -1154,8 +1060,8 @@ def test_a_node_id_is_not_used_again(engine, monkeypatch):
     def ids():
         return set(s.connection().execute(select(Node.id)).scalars())
     with Session(engine) as s:
-        one = _pages(s, 'one', True, paranoia='off')
-        two = _pages(s, 'two', True, paranoia='off')
+        one = _pages(s, 'one', paranoia='off')
+        two = _pages(s, 'two', paranoia='off')
         one.add_tuple('user:*', 'entry', 'page:p')
         ever = ids()
         for store in (two, one, two):
@@ -1198,7 +1104,7 @@ def test_a_gone_id_of_another_store_reaches_no_object_of_this_one(engine):
     with Session(engine) as s:
         _source(s, RICH)
         for name in ('one', 'two'):
-            t370._build(s, 'src', name, sets=True)
+            t370.fresh(s, 'src', name)
         theirs = {t370._key(n): i for i, n in t370._nodes(s, 'two').items()}
         chunk, bit = _bits(theirs['can_view', 'doc', '1', ''])
         gone = 10 ** 9
@@ -1214,27 +1120,24 @@ TWICE = PAGES + '    define read: entry but not blocked\n'
 
 
 @pytest.mark.parametrize('paranoia', ['off', 'residue'])
-@pytest.mark.parametrize('sets', [False, True])
-def test_every_object_that_named_a_dead_subject_is_found(engine, monkeypatch, sets, paranoia):
+def test_every_object_that_named_a_dead_subject_is_found(engine, monkeypatch, paranoia):
     """``user:a`` dies and is made again in one cascade while residues of two relations, on pages
     in several chunks, name it: a subject has a row for each relation and chunk, and all count.
 
     SABOTAGE, 2026-12-28, ``residuesets.objects_naming`` keeps only the last row of a subject
-    (``out[s] = BitMap(...)``): ``[True-off]`` and ``[True-residue]`` red."""
+    (``out[s] = BitMap(...)``): ``[off]`` and ``[residue]`` red."""
     t370._small(monkeypatch, bound=50_000)
     pages = [f'page:p{i}' for i in range(6)]
     with Session(engine) as s:
         _quiet(Store, s, 'st', schema=TWICE, paranoia='off')
-        (start_in_set_form if sets else start_in_rows_form)(s, 'st')
         s.commit()
         store = _quiet(Store, s, 'st', sync=False, paranoia=paranoia)
         for page in pages:
             store.add_tuple('user:*', 'entry', page)
             store.add_tuple('user:a', 'blocked', page)
         store.catch_up()
-        if sets:
-            rows = s.connection().execute(select(BY_SUBJECT.c.predicate, BY_SUBJECT.c.chunk)).all()
-            assert len({p for p, _ in rows}) == 2 and len({c for _, c in rows}) > 1
+        rows = s.connection().execute(select(BY_SUBJECT.c.predicate, BY_SUBJECT.c.chunk)).all()
+        assert len({p for p, _ in rows}) == 2 and len({c for _, c in rows}) > 1
         for op in (store.remove_tuple, store.add_tuple):
             for page in pages:
                 op('user:a', 'blocked', page)
@@ -1271,7 +1174,6 @@ def test_grants_of_a_group_by_two_relations_in_one_chunk(engine):
     one relation is left out."""
     with Session(engine) as s:
         _quiet(Store, s, 'st', schema=GROUPS_IN, paranoia='off')
-        start_in_set_form(s, 'st')
         s.commit()
         store = _quiet(Store, s, 'st', paranoia='full')
         store.add_tuple('group:g#member', 'entry', 'page:p')

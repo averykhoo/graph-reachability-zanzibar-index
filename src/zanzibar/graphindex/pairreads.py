@@ -1,5 +1,4 @@
-"""Checks and lookups on the pairs stored as sets (``pairsets.py``): one statement each on
-the pairs, which also says that the store is in the set form (``pairform.py``).
+"""Checks and lookups on the stored pairs (``pairsets.py``): one statement each on the pairs.
 """
 # TK-369 (row G5 of docs/tk334-breakdown-2026-12-26.md); measurements:
 # docs/tk369-pair-reads-2026-12-26.md.
@@ -17,8 +16,7 @@ from sqlmodel import Session
 
 from . import pairsets, residuesets
 from .invariants import InvariantViolation
-from .models import IndexStore, Node, Residue
-from .pairform import SETS_FORM, _OtherForm
+from .models import Node, Residue
 
 #: Ids named by one statement.
 IDS_PER_STATEMENT = 900
@@ -27,30 +25,20 @@ KEYS_PER_STATEMENT = 300
 #: An answer of more ids than this may be named by one read of the whole relation.
 DENSE_ANSWER = 5000
 
-_STORE_TABLE = str(IndexStore.__tablename__)
 _NODE_TABLE = str(Node.__tablename__)
 _RESIDUE_TABLE = str(Residue.__tablename__)
 
 
 # --------------------------------------------------------------------------- #
-# Statements. Each returns rows whose first column says which branch they are from;
-# branch -1 is the marker row, and without it the store is not in the set form.
+# Statements. Each returns rows whose first column says which branch they are from.
 # --------------------------------------------------------------------------- #
-
-def _marker(*columns: str) -> str:
-    return (f"select -1, {', '.join(columns)} from {_STORE_TABLE} "
-            'where id = :store and description = :form')
-
 
 def _run(session: Session, store_id: str, sql: str, *, expanding: Sequence[str] = (),
          **values: Any) -> list:
     query = text(sql)
     if expanding:
         query = query.bindparams(*(bindparam(n, expanding=True) for n in expanding))
-    rows = session.execute(query, dict(values, store=store_id, form=SETS_FORM)).all()
-    if not any(row[0] == -1 for row in rows):
-        raise _OtherForm
-    return [row for row in rows if row[0] != -1]
+    return list(session.execute(query, dict(values, store=store_id)).all())
 
 
 _DIGITS = bytes.maketrans(b'01', b'\x00\x01')
@@ -86,8 +74,7 @@ def has(session: Session, store_id: str, pairs: Collection[tuple[int, int]]) -> 
                     for n in range(len(part))]
         values: dict[str, Any] = {f's{n}': s for n, (s, _) in enumerate(part)}
         values.update({f'c{n}': c for n, (_, c) in enumerate(part)})
-        rows = _run(session, store_id, ' union all '.join(
-            branches + [_marker('0', '0', 'null')]), **values)
+        rows = _run(session, store_id, ' union all '.join(branches), **values)
         for _, s, c, body in rows:
             got[s, c] = pairsets.decode_bits(body, layout)
     low = (1 << layout.out_bits) - 1
@@ -99,8 +86,7 @@ def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
     layout = pairsets.LAYOUT
     rows = _run(session, store_id,
                 f'select 0, chunk, body from {_tables()[0]} where subject_id = :s '
-                f'and {_own(":s")} union all '
-                + _marker('0', 'null'), s=subject_id)
+                f'and {_own(":s")}', s=subject_id)
     return [i for _, chunk, body in rows
             for i in _ids_of(pairsets.decode_bits(body, layout), chunk << layout.out_bits)]
 
@@ -112,7 +98,7 @@ def _in_rows(session: Session, store_id: str, object_ids: Sequence[int]
     for i in range(0, len(object_ids), IDS_PER_STATEMENT):
         rows = _run(session, store_id,
                     f'select 0, object_id, chunk, body from {reach_in} where object_id in :ids '
-                    f'and {_own(reach_in + ".object_id")} union all ' + _marker('0', '0', 'null'),
+                    f'and {_own(reach_in + ".object_id")}',
                     expanding=('ids',), ids=list(object_ids[i:i + IDS_PER_STATEMENT]))
         for _, object_id, chunk, body in rows:
             yield object_id, chunk << layout.in_bits, pairsets.decode_in(body, layout)
@@ -135,7 +121,7 @@ def direct_count(session: Session, store_id: str, subject_id: int, object_id: in
     layout = pairsets.LAYOUT
     rows = _run(session, store_id,
                 f'select 0, body from {_tables()[1]} where object_id = :o and chunk = :c '
-                f'and {_own(":o")} union all ' + _marker('null'),
+                f'and {_own(":o")}',
                 o=object_id, c=subject_id >> layout.in_bits)
     x = subject_id & (1 << layout.in_bits) - 1
     return pairsets.decode_in(rows[0][1], layout).get(x)[0] if rows else 0
@@ -281,8 +267,7 @@ def residue_grants(session: Session, store_id: str, subject: tuple[str, str, str
     if sid is not None:
         values['sn'] = s_name
     rows = _run(session, store_id, ' union all '.join(
-        _residue_branches(s_pred, sid, None, None, '')
-        + [_marker('0', 'null', 'null', 'null')]), **values)
+        _residue_branches(s_pred, sid, None, None, '')), **values)
     grants, ids = _Grants(), BitMap()
     for row in rows:
         grants.add(*row)
@@ -319,9 +304,7 @@ def forward(session: Session, store_id: str, subject: tuple[str, str, str], star
         # would let a star through that now excludes it by that id.
         sid = _ids_where('s', s_name, None) if s_name != '*' else None
         branches += _residue_branches(s_pred, sid, o_type, relation, '')
-    rows = _run(session, store_id,
-                ' union all '.join(branches + [_marker('0', 'null', 'null', 'null')]),
-                **values)
+    rows = _run(session, store_id, ' union all '.join(branches), **values)
     ids, everything, grants = BitMap(), False, _Grants()
     low = (1 << layout.out_bits) - 1
     for branch, key, body, fam, upos in rows:
@@ -371,8 +354,7 @@ def reached(session: Session, store_id: str, subject_id: int,
                 f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
                 f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n} "
                 f'and {_own(":s")}')
-        rows = _run(session, store_id, ' union all '.join(
-            branches + [_marker('0', 'null', 'null', 'null, null, null')]), **values)
+        rows = _run(session, store_id, ' union all '.join(branches), **values)
         for branch, key, body, fam, type_, predicate, variant in rows:
             if branch == 0:
                 if body is None or fam is None:
@@ -432,8 +414,7 @@ def reached_of(session: Session, store_id: str, subject: tuple[str, str, str], s
                 f'from {_NODE_TABLE} as n join {out} as o on o.subject_id in ({me}) and '
                 f'o.chunk = n.id / :out_size where n.store_id = :store and n.type = :t{n} and '
                 f"n.predicate = :p{n} and n.name = '*' and n.wildcard = :w{n}")
-        rows = _run(session, store_id, ' union all '.join(
-            branches + [_marker('0', 'null', 'null', 'null', none, none, none)]), **more)
+        rows = _run(session, store_id, ' union all '.join(branches), **more)
         for branch, key, body, fam, upos, type_, predicate, variant in rows:
             if branch == 0:
                 if body is None or fam is None:
@@ -474,8 +455,7 @@ def reverse(session: Session, store_id: str, relation: str, o_type: str, o_name:
         branches.append(
             f'select 3, 0, null, stars, neg, upos from {_RESIDUE_TABLE} where '
             f'store_id = :store and object_node_id in ({target})')
-    rows = _run(session, store_id,
-                ' union all '.join(branches + [_marker('0', 'null', empty)]),
+    rows = _run(session, store_id, ' union all '.join(branches),
                 ot=o_type, op=relation, on=o_name, st=s_type, sp=s_pred, **_sizes())
     members, fam = BitMap(), BitMap()
     stars_of: list[int] = []

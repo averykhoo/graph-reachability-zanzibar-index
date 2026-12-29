@@ -1,6 +1,5 @@
 """"What can X see" of one object type and/or relation (``Store.lookup`` with filters) gives
-exactly the unfiltered answer filtered, and reads no more than that: random worlds on pairs
-stored as rows and as sets, on SQLite and (``ZANZIBAR_TEST_DSN``) PostgreSQL, against
+exactly the unfiltered answer filtered, and reads no more than that: random worlds, on SQLite and (``ZANZIBAR_TEST_DSN``) PostgreSQL, against
 ``filter_result(lookup())`` (the reads it replaces) and the oracle. And ``result_keys``, which
 turns the answer into names, loads no ``Node`` object.
 
@@ -25,20 +24,11 @@ from zanzibar.store import StaleLookupIds, Store
 
 pytestmark = pytest.mark.filterwarnings('ignore')
 
-FORMS = pytest.mark.parametrize('name', ['rows', 'sets'])
-
-
 @pytest.fixture
 def engine(tmp_path):
     e = shared_engine(tmp_path, 'tk386.db')
     yield e
     e.dispose()
-
-
-def _named(w: World, form: str):
-    side = w.rows if form == 'rows' else w.sets
-    side.idx.sets_form = form == 'sets'
-    return side
 
 
 def _parts(res: LookupResult):
@@ -89,14 +79,14 @@ def test_same_answers(engine, monkeypatch, seed):
     Sabotage (2026-12-27), one change to the code at a time, ``test_same_answers[0]`` red for
     each as ``AssertionError`` naming ``(subject, type, relation)``, then restored:
 
-    * ``_matching_rows`` lists leaf nodes -- ``(('...', 'user', 'u0'), 'doc', None)``
-    * ``_matching_rows`` ignores the relation filter -- ``(..., 'doc', 'banned')``
+    * ``_collect_matching`` lists leaf nodes -- ``(('...', 'user', 'u0'), 'doc', None)``
+    * ``_collect_matching`` ignores the relation filter -- ``(..., 'doc', 'banned')``
     * ``reached_of`` drops ``w.type = :ot`` -- ``(..., 'folder', 'viewer')``
     * ``reached_of`` reads any family of a chunk -- ``(..., 'doc', 'can_view')``
     * ``_lookup_matching`` asks no residue -- ``(..., 'doc', 'can_view')``
     * ``_derived_of`` needs the type to be given -- ``(..., None, 'can_view')``
-    * ``_matching_sets`` asks no wildcard node -- ``(..., 'group', 'plain')``
-    * ``_matching_rows`` asks no subject wildcard node -- ``(..., 'doc', 'flagged')``
+    * ``_collect_matching`` asks no wildcard node -- ``(..., 'group', 'plain')``
+    * ``_collect_matching`` asks no subject wildcard node -- ``(..., 'doc', 'flagged')``
     * ``_self_lookup``'s derived loop skips every relation --
       ``(('member', 'group', 'g1'), 'doc', 'can_view', 'd3')``
     * ``_self_lookup``'s declared keys are not filtered --
@@ -106,16 +96,16 @@ def test_same_answers(engine, monkeypatch, seed):
     seen: Counter = Counter()
     with Session(engine) as s:
         for n, (_family, one) in enumerate(drawn_worlds(seed)):
-            w = World(s, one, n, src=f'src{n}', rows=f'rows{n}', sets=f'sets{n}')
-            for form in ('rows', 'sets'):
-                _compare(w, _named(w, form), seen)
+            w = World(s, one, n, src=f'src{n}', sets=f'sets{n}')
+            _compare(w, w.sets, seen)
     for key, floor in FLOORS.items():
         assert seen[key] >= floor, (key, seen)
 
 
-FLOORS = {'ids': 3000, 'markers': 20, 'implicit': 20, 'self ids': 100,
-          'oracle allow': 300, 'oracle deny': 1000, 'kind (False, False)': 100,
-          'kind (False, True)': 100, 'kind (True, False)': 100}
+#: per seed, one pass over its worlds
+FLOORS = {'ids': 1500, 'markers': 10, 'implicit': 10, 'self ids': 50,
+          'oracle allow': 150, 'oracle deny': 500, 'kind (False, False)': 50,
+          'kind (False, True)': 50, 'kind (True, False)': 50}
 
 
 # --------------------------------------------------------------------------- #
@@ -155,15 +145,14 @@ def _seen_facts(others: int):
     return SEEN, frozenset(), facts
 
 
-@FORMS
-def test_the_public_call_and_its_names(engine, monkeypatch, name):
+def test_the_public_call_and_its_names(engine, monkeypatch):
     """``Store.lookup`` with filters, then the names, without one ``Node`` object loaded; the
     refusals are those from before.
 
-    Sabotage (2026-12-27): ``result_keys`` also loads the nodes -- both forms red,
+    Sabotage (2026-12-27): ``result_keys`` also loads the nodes -- red,
     ``Failed: a Node object was loaded``."""
     with Session(engine) as s:
-        store = _store(s, name, 30)
+        store = _store(s, 30)
         want = {('doc', f'd{i}', 'can_view') for i in (1, 2, 3)}
         monkeypatch.setattr(type(store.widx.idx), '_load_nodes',
                             lambda *a: pytest.fail('a Node object was loaded'))
@@ -180,29 +169,26 @@ def test_the_public_call_and_its_names(engine, monkeypatch, name):
             store.lookup('user:al', object_type=1)
 
 
-def _store(session, form: str, others: int, app: str = 'app') -> Store:
-    """A ``Store`` on ``_seen_facts(others)``, its index in the given form."""
+def _store(session, others: int, app: str = 'app') -> Store:
+    """A ``Store`` on ``_seen_facts(others)``."""
     text_, owc, facts = _seen_facts(others)
     _seed_source(session, app, text_, owc, facts)
-    t369._build(session, app, app, sets=form == 'sets')
-    store = Store(session, app)
-    store.widx.idx.sets_form = form == 'sets'
-    return store
+    t369._build(session, app, app)
+    return Store(session, app)
 
 
-@FORMS
-def test_a_dead_id_is_still_refused(engine, monkeypatch, name):
+def test_a_dead_id_is_still_refused(engine, monkeypatch):
     """``result_keys`` refuses exactly the ids with no node, this store's or nobody's.
 
     Sabotage (2026-12-27): ``_node_keys`` drops the count test, or the store test -- both
     forms red, ``Failed: DID NOT RAISE StaleLookupIds``."""
     monkeypatch.setattr('zanzibar.store._store.IDS_PER_STATEMENT', 3)
     with Session(engine) as s:
-        store = _store(s, name, 3)
+        store = _store(s, 3)
         got = store.lookup('user:al', object_type='doc')
         ids = set(got.node_ids)
         assert len(ids) > 3 and len(store.result_keys(got)) == len(ids)
-        foreign = next(iter(_store(s, name, 3, app='other').lookup(
+        foreign = next(iter(_store(s, 3, app='other').lookup(
             'user:al', object_type='doc').node_ids))
         assert foreign not in ids
         for dead in (10 ** 9, foreign):
@@ -237,20 +223,18 @@ def _rows_read(engine, session, ask):
     return answer, total, [q for q, _ in heard]
 
 
-@FORMS
-def test_unrelated_rows_are_not_read(engine, monkeypatch, name):
+def test_unrelated_rows_are_not_read(engine, monkeypatch):
     """al sees 3 docs through a group and 200 wikis three ways. A question about docs returns a
     handful of rows, and so do the names; the pairs are read by ONE statement. The unfiltered
     lookup, the control, returns hundreds. Chunks of 8 ids, so that the sets form cannot hide
     the wikis inside the docs' rows.
 
-    Sabotage (2026-12-27): ``Store.lookup`` calls ``filter_result(lookup())`` again -- both
-    forms red, ``assert 1625 < 20`` (rows) and ``assert 995 < 20`` (sets);
-    ``_matching_rows`` filters neither type nor relation -- rows red, ``assert 609 == 3``;
-    ``reached_of`` drops ``kind`` from ``reach_where`` -- sets red, ``assert 609 == 3``."""
+    Sabotage (2026-12-27): ``Store.lookup`` calls ``filter_result(lookup())`` again -- red,
+    ``assert 995 < 20``; ``reached_of`` drops ``kind`` from ``reach_where`` -- red,
+    ``assert 609 == 3``."""
     t369._small(monkeypatch, tiny=False)
     with Session(engine) as s:
-        store = _store(s, name, 200)
+        store = _store(s, 200)
         res, rows, statements = _rows_read(
             engine, s, lambda: store.lookup('user:al', object_type='doc', relation='can_view'))
         assert len(res.node_ids) == 3
@@ -259,15 +243,14 @@ def test_unrelated_rows_are_not_read(engine, monkeypatch, name):
         keys, rows, _ = _rows_read(engine, s, lambda: store.result_keys(res))
         assert len(keys) == 3 and rows == 3, rows
         _, rows, _ = _rows_read(engine, s, lambda: store.lookup('user:al'))
-        assert rows > (200 if name == 'rows' else 100), rows        # the control
+        assert rows > 100, rows                                     # the control
 
 
-@FORMS
-def test_a_group_reads_and_checks_only_the_kind_asked(engine, monkeypatch, name):
+def test_a_group_reads_and_checks_only_the_kind_asked(engine, monkeypatch):
     """A userset subject's objects of other types are neither read nor checked. (The kept
     closure and the per-object ``check`` of a moved key: ``tests/test_tk356_group_reads.py``.)"""
     with Session(engine) as s:
-        side = _store(s, name, 200).widx
+        side = _store(s, 200).widx
         me = ('member', 'group', 'g')
         assert side._reads_self_relation(*me)
         res, rows, narrow = _rows_read(
@@ -278,15 +261,14 @@ def test_a_group_reads_and_checks_only_the_kind_asked(engine, monkeypatch, name)
         assert len(t369._on_pairs(narrow)) <= 4, t369._on_pairs(narrow)
 
 
-@FORMS
-def test_inside_a_write_it_reads_what_lookup_reads(engine, monkeypatch, name):
+def test_inside_a_write_it_reads_what_lookup_reads(engine, monkeypatch):
     """While a write call holds staged rows, the filtered read is ``lookup``'s, which sees them.
 
-    Sabotage (2026-12-27): the ``opened`` test dropped -- both forms red,
+    Sabotage (2026-12-27): the ``opened`` test dropped -- red,
     ``assert [] == [1]``."""
     with Session(engine) as s:
         w = World(s, _seen_facts(3))
-        side = _named(w, name)
+        side = w.sets
         asked = []
         real = side.lookup
         monkeypatch.setattr('zanzibar.graphindex.wildcard.opened', lambda *a: object())
@@ -310,7 +292,7 @@ def test_markers_past_one_statement_of_wildcard_shapes(engine, monkeypatch):
     monkeypatch.setattr(pairreads, 'KEYS_PER_STATEMENT', 1)
     with Session(engine) as s:
         w = World(s, (two, WILD_OWC | {('doc', 'extra')}, facts))
-        side = _named(w, 'sets')
+        side = w.sets
         got = side._lookup_filtered(*ME, 'doc', None)
         assert got.markers == {('doc', 'owner', 'all'), ('doc', 'extra', 'all')}, got.markers
 
@@ -319,29 +301,13 @@ def test_markers_past_one_statement_of_wildcard_shapes(engine, monkeypatch):
 # Gaps found by the independent check of TK-386: weakenings that no test above noticed
 # --------------------------------------------------------------------------- #
 
-@FORMS
-def test_an_index_that_remembers_the_other_form_reads_again(engine, name):
-    """Another process rebuilt the store in the other form: a filtered lookup that still takes
-    it for the old one must notice, not answer from tables that are now empty.
-
-    Sabotage (2026-12-27): ``_matching_rows`` ignores the guard's row -- red,
-    ``assert set() == {('doc', 'd1', 'can_view'), ...}``."""
-    with Session(engine) as s:
-        store = _store(s, name, 3)
-        for kind in (dict(object_type='doc', relation='can_view'), dict(relation='can_view')):
-            store.widx.idx.sets_form = name != 'sets'
-            got = store.lookup('user:al', **kind)
-            assert store.result_keys(got) == {('doc', f'd{i}', 'can_view') for i in (1, 2, 3)}
-            assert store.widx.idx.sets_form is (name == 'sets')
-
-
 def test_names_keep_the_keys_without_a_node(engine):
     """Answers that have no node are names already, and both translations keep them.
 
     Sabotage (2026-12-27): ``result_keys`` / ``excluded_keys`` leaves them out -- red,
     ``assert set() == {('doc', 'x', 'viewer')}``."""
     with Session(engine) as s:
-        store = _store(s, 'rows', 1)
+        store = _store(s, 1)
         key = ('doc', 'x', 'viewer')
         assert store.result_keys(LookupResult(implicit_keys={key})) == {key}
         assert store.excluded_keys(LookupResult(implicit_excluded_keys={key})) == {key}
@@ -359,8 +325,7 @@ type doc
 '''
 
 
-@FORMS
-def test_a_group_has_what_its_wider_relations_were_given(engine, name):
+def test_a_group_has_what_its_wider_relations_were_given(engine):
     """The leads of a group are its members: a document given to the members, or to the members
     of every group, is the leads' too, though their own node reaches neither.
 
@@ -373,7 +338,7 @@ def test_a_group_has_what_its_wider_relations_were_given(engine, name):
              ('member', 'group', '*', 'viewer', 'doc', 'd2'),
              ('member', 'group', 'other', 'viewer', 'doc', 'd3')]
     with Session(engine) as s:
-        side = _named(World(s, (LEADS, frozenset(), facts)), name)
+        side = World(s, (LEADS, frozenset(), facts)).sets
         for kind in (('doc', 'viewer'), ('doc', None), (None, 'viewer')):
             got = side._lookup_filtered('lead', 'group', 'g', *kind)
             assert side._result_names(got) == {'d1', 'd2'}, kind
@@ -415,8 +380,7 @@ def _names_plan(plans):
     return found
 
 
-@FORMS
-def test_every_statement_takes_an_index(tmp_path, name):
+def test_every_statement_takes_an_index(tmp_path):
     """SQLite with no statistics: nothing scans a table, and the names are found by primary
     key, not by reading the store's index.
 
@@ -425,7 +389,7 @@ def test_every_statement_takes_an_index(tmp_path, name):
     (store_id=?)`` (on full Jira the names did not finish in ten minutes)."""
     e = _sqlite_file_engine(tmp_path / 'plan.db')
     with Session(e) as s:
-        store = _store(s, name, 5)
+        store = _store(s, 5)
         assert not s.execute(text(
             "select name from sqlite_master where name = 'sqlite_stat1'")).all()
         plans = _plans(e, s, store)
@@ -438,14 +402,13 @@ def test_every_statement_takes_an_index(tmp_path, name):
         assert plan == ['SEARCH zanzibar_node_v2 USING INTEGER PRIMARY KEY (rowid=?)'], plan
 
 
-@FORMS
-def test_postgres_uses_indexes(engine, name):
+def test_postgres_uses_indexes(engine):
     """With sequential scans priced out, none is left in any plan: every statement has an index
     to take. The names go by the primary key."""
     if engine.dialect.name != 'postgresql':
         pytest.fail('a server test')
     with Session(engine) as s:
-        store = _store(s, name, 5)
+        store = _store(s, 5)
         s.execute(text('set local enable_seqscan = off'))
         plans = _plans(engine, s, store)
     scans = {q: p for q, p in plans.items() if any('Seq Scan on zanzibar' in line for line in p)}

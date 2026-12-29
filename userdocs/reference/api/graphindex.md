@@ -239,12 +239,6 @@ copies the pairs and then follows the changes.
       :type: int
 
       All paths from the subject to the object, the direct ones included.
-
-   .. py:attribute:: derived
-      :type: bool | None
-
-      Whether the ``and`` / ``but not`` processor wrote the direct edge. ``None`` for pairs
-      kept as compressed sets, which every new store does: they keep no such mark.
 ```
 
 ## Tables
@@ -262,13 +256,6 @@ The tables these row classes map are listed on the [Database tables](../tables.m
    A row of the ``zanzibar_node_v2`` table: an entity, a userset or a relation on an object.
    Columns: ``id``, ``store_id``, ``predicate``, ``type``, ``name``, ``wildcard``,
    ``implicit``, ``reference_count``.
-
-.. py:class:: Edge
-
-   A row of the ``zanzibar_edge_v2`` table. **The graph index writes none into a new store**: it
-   keeps its pairs as compressed sets, so a query of this table answers nothing. Read the pairs
-   with :py:func:`~zanzibar.graphindex.stored_pairs`. The class will be removed. Columns: ``id``, ``store_id``, ``subject_id``, ``object_id``,
-   ``direct_edge_count``, ``indirect_edge_count``, ``derived``.
 ```
 
 ## Exceptions

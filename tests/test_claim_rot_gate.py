@@ -190,20 +190,20 @@ def test_B_theorem_pins_the_statement_not_the_proof(monkeypatch, tmp_path, cache
         "Equiv.lean::backend_equivalence_direct: BODY CHANGED"), bad
 
 
-EDGE_DERIVED = "    derived: bool = Field(default=False)\n"
+RESIDUE_UPOS = "    upos: str = Field(default='[]')"
 
 
 def test_B_class_is_pinned_at_its_shell(monkeypatch, tmp_path, cache):
     """A class-level FIELD change moves the class pin; a new method does not."""
     _patch_file(monkeypatch, tmp_path, "src/zanzibar/graphindex/models.py",
-                lambda t: _sub(t, EDGE_DERIVED, EDGE_DERIVED.replace("False", "True")))
+                lambda t: _sub(t, RESIDUE_UPOS, RESIDUE_UPOS.replace("[]", "{}")))
     bad = claim_rot.check_content_pin(DOC_TEXT, claim_rot.read_pin(), cache)
-    assert len(bad) == 1 and bad[0].startswith("src/zanzibar/graphindex/models.py::Edge: BODY CHANGED"), bad
+    assert len(bad) == 1 and bad[0].startswith("src/zanzibar/graphindex/models.py::Residue: BODY CHANGED"), bad
 
     monkeypatch.undo()
     _patch_file(monkeypatch, tmp_path, "src/zanzibar/graphindex/models.py",
-                lambda t: _sub(t, EDGE_DERIVED, EDGE_DERIVED
-                               + "\n    def a_new_helper(self) -> int:\n        return 1\n"))
+                lambda t: _sub(t, RESIDUE_UPOS, "    def a_new_helper(self) -> int:\n        return 1\n\n"
+                               + RESIDUE_UPOS))
     assert claim_rot.check_content_pin(DOC_TEXT, claim_rot.read_pin(), cache) == []
 
 

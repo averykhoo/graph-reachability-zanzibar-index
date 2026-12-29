@@ -1,12 +1,11 @@
-"""The reverse index over the residues of a store that keeps its pairs as compressed sets, in
-two tables that stand in for ``zanzibar_residue_ref_v2``.
+"""The reverse index over a store's residues, as compressed sets in two tables.
 
 ``zanzibar_residue_by_subject_v2`` says which objects record a subject in ``neg`` and in ``upos``,
 ``zanzibar_residue_star_v2`` which objects have a subject shape among their ``stars``. Both hold
 object ids as bits of a chunk, as ``zanzibar_reach_out_v2`` does, so "what can X see" is set
 algebra: ``(reach | upos | (star - neg)) & family``. The invariant: in every committed state they
 say exactly what the store's ``zanzibar_residue_v2`` rows say (``pairaudit.py`` checks it). Whoever
-writes a residue row of such a store writes them in the same transaction, under the store lock.
+writes a residue row writes them in the same transaction, under the store lock.
 """
 # TK-382 (part 2 of TK-379): docs/tk382-ref-sets-2026-12-27.md.
 from __future__ import annotations
@@ -212,9 +211,9 @@ def _first_named(session: Session, store_id: str, ids: Sequence[int]) -> dict[in
 
 def recorders(session: Session, store_id: str, ids: Sequence[int], except_on: Sequence[int]
               ) -> Iterator[tuple[int, int | None, int | None]]:
-    """``core.recorders`` of a set store: ``(node id, one object whose residue names it, one
-    such object that still exists)``, leaving out the objects ``except_on``. A row for every
-    id, as the caller keeps the answers."""
+    """``(node id, one object whose residue names it, one such object that still exists)`` of
+    each of ``ids``, leaving out the objects ``except_on``. A row for every id, as the caller
+    keeps the answers."""
     left_out = BitMap(except_on)
     first = _first_named(session, store_id, sorted(ids))
     alive = _existing(session, {o for o in first.values() if o not in left_out})

@@ -1,6 +1,5 @@
 """A read of the graph index answers from one moment, or refuses: a rebuild, a write, or a write
-and a rebuild are committed between every two statements of each read, on edge rows and on
-pair sets. Also the statement counts that keep it so. Runs on SQLite, and on PostgreSQL with
+and a rebuild are committed between every two statements of each read. Also the statement counts that keep it so. Runs on SQLite, and on PostgreSQL with
 ``ZANZIBAR_TEST_DSN``.
 
 Rows: TK-380, TK-387. Design: docs/tk380-rebuild-span-2026-12-27.md.
@@ -201,18 +200,17 @@ def _struck(engine, at, strike):
 
 
 class World:
-    """One store in one form, a reader whose statements each see the latest commit, and a
-    writer of its own."""
+    """One store, a reader whose statements each see the latest commit, and a writer of its
+    own."""
 
-    def __init__(self, tmp_path, sets):
-        self.sets = sets
+    def __init__(self, tmp_path):
         self.shared = shared_engine(tmp_path, 'tk380.db')
         with Session(self.shared) as s:
             store = Store(s, 'src', schema=SCHEMA)
             for raw in A:
                 store.add_tuple(*raw)
             s.commit()
-            self._rebuild(s)        # into the form this world is of
+            self._rebuild(s)
         # SQLite as a caller gets it: no transaction around the reads.
         self.engine = (create_engine(self.shared.url)
                        if self.shared.dialect.name == 'sqlite' else self.shared)
@@ -221,7 +219,7 @@ class World:
         self.store = Store(self.session, 'src')
 
     def _rebuild(self, session):
-        _build(session, 'src', 'src', sets=self.sets, how=rebuild_index)
+        _build(session, 'src', 'src', how=rebuild_index)
 
     def change(self, adds, removes, *, rebuild):
         """The writes are logged and committed, then applied to the index by ONE commit, so no
@@ -252,7 +250,7 @@ class World:
         return out
 
     def ask(self, read, say):
-        self.session.rollback()         # the guess of the form and the cursor row survive
+        self.session.rollback()         # the cursor row survives
         return say(self.store, read(self.store))
 
     def close(self):
@@ -263,9 +261,9 @@ class World:
         self.shared.dispose()
 
 
-@pytest.fixture(params=[False, True], ids=['rows', 'sets'])
-def w(tmp_path, request):
-    world = World(tmp_path, request.param)
+@pytest.fixture
+def w(tmp_path):
+    world = World(tmp_path)
     yield world
     world.close()
 
@@ -412,7 +410,7 @@ def _statements(w, read):
 
 
 def test_statement_counts(w):
-    """One statement for every check of a stored answer, both forms, and for a person's
+    """One statement for every check of a stored answer, and for a person's
     lookups; a bitmap adds the generation and the numbering. The checks ask ``widx``; a
     ``Store`` lookup first asks whether the index is at the log head (TK-390), one more."""
     one = {name: read for name, read in _checks()
@@ -428,8 +426,8 @@ def test_statement_counts(w):
         'lookup_reverse_bitmap can_view doc:1 user')}
     assert got == {'lookup user:al': 2, 'filtered lookup user:al': 2,
                    'lookup_bitmap user:al': 4,      # and the generation, the pairs, the numbers
-                   # sets name the ids by a statement of their own
-                   'lookup_reverse_bitmap can_view doc:1 user': 5 if w.sets else 4}, got
+                   # the ids are named by a statement of their own
+                   'lookup_reverse_bitmap can_view doc:1 user': 5}, got
 
 
 def test_ordinals_of_another_build_are_refused(w, monkeypatch):

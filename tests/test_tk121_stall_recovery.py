@@ -25,7 +25,6 @@ What these tests pin:
   * a replica reader sees the recovery after ``refresh()``.
 """
 
-from collections import Counter
 
 import pytest
 from sqlalchemy import func
@@ -36,12 +35,13 @@ from zanzibar.store import (Store, IndexStalled, TupleSource, build_index,
                             rebuild_index, save_schema)
 from zanzibar.store.models import IndexCursor
 from zanzibar.graphindex.models import IndexStore
-from zanzibar.graphindex.pairform import start_in_rows_form
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node, ResidueRef, Residue
-from zanzibar.graphindex.pairstore import iter_pairs
+from zanzibar.graphindex import residuesets
+from zanzibar.graphindex.models import DeltaOutbox, Node, Residue, ResidueBySubject, ResidueStar
+from zanzibar.graphindex.pairsets import PairSets
+from zanzibar.graphindex.pairstore import iter_pairs, stored_pairs
 from zanzibar.setengine.models import RelationTuple
 from tests import oracle as O
-from tests.test_bulk_build import (_BOOLEAN, _boolean_tuples, _edges_proj, _id_to_key,
+from tests.test_bulk_build import (_BOOLEAN, _boolean_tuples, _id_to_key,
                                    _nodes_proj, _residues_proj)
 from tests.test_tk111_path_count_bound import _grid
 from tests.test_tk111_stall_aware_freshness import DIAMOND, MALLORY, _diamond_writes
@@ -68,7 +68,8 @@ def _counts(session, store_id='st'):
     return (sum(1 for _ in iter_pairs(session, store_id)),
             *(session.exec(select(func.count()).select_from(m)
                            .where(m.store_id == store_id)).one()
-              for m in (Node, Residue, ResidueRef, DeltaOutbox)))
+              for m in (Node, Residue, DeltaOutbox)),
+            len(session.exec(select(ResidueBySubject)).all()))
 
 
 def _live(session, store_id='st'):
@@ -147,14 +148,14 @@ def test_rebuild_that_cannot_succeed_changes_nothing(session, bulk):
     cs = Store(session, 'st', schema=DIAMOND, sync=False)
     _stall_on_poison(cs)
     before = _counts(session)
-    edges_before = _edges_proj(session, 'st')
+    edges_before = _pairs_proj(session, 'st')
     marker = (cs.cursor.applied_log_id, cs.cursor.stalled_after, cs.cursor.stall_error)
 
     with pytest.raises(PathCountExceeded):
         rebuild_index(session, 'st', bulk=bulk)
 
     assert _counts(session) == before
-    assert _edges_proj(session, 'st') == edges_before
+    assert _pairs_proj(session, 'st') == edges_before
     session.refresh(cs.cursor)
     assert (cs.cursor.applied_log_id, cs.cursor.stalled_after,
             cs.cursor.stall_error) == marker
@@ -194,13 +195,35 @@ def test_rebuild_refuses_concurrent_writes_and_changes_nothing(session, monkeypa
 
 
 def _refs_proj(session, store_id):
+    """Every row of the two residue set tables, ids as natural keys: a row of a node that is
+    gone shows as ``('gone', id)``."""
     idmap, _ = _id_to_key(session, store_id)
-    rows = session.exec(select(ResidueRef).where(ResidueRef.store_id == store_id)).all()
-    return Counter((idmap[r.subject_node_id], idmap[r.object_node_id]) for r in rows)
+
+    def name(i):
+        return idmap.get(i, ('gone', i))
+
+    def names(row, body):
+        return frozenset(name(i) for i in residuesets.ids_of(row.chunk, residuesets.decode(body)))
+
+    by_subject = frozenset(
+        (name(r.subject_id), r.type, r.predicate, names(r, r.neg), names(r, r.upos))
+        for r in session.exec(select(ResidueBySubject)).all())
+    star = frozenset(
+        (r.star_type, r.star_predicate, r.type, r.predicate, names(r, r.body))
+        for r in session.exec(select(ResidueStar)).all())
+    return by_subject, star
+
+
+def _pairs_proj(session, store_id):
+    """``_edges_proj`` without the audit, which would refuse the planted junk."""
+    idmap, _ = _id_to_key(session, store_id)
+    return {(idmap[p.subject_id], idmap[p.object_id]):
+            (p.direct_edge_count, p.indirect_edge_count)
+            for p in stored_pairs(session, store_id)}
 
 
 def _state(session, store_id):
-    return (_nodes_proj(session, store_id), _edges_proj(session, store_id),
+    return (_nodes_proj(session, store_id), _pairs_proj(session, store_id),
             _residues_proj(session, store_id), _refs_proj(session, store_id))
 
 
@@ -208,13 +231,13 @@ def _state(session, store_id):
 def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
     """The rebuild must leave EXACTLY what a fresh ``build_index`` of the same snapshot
     builds (natural keys, never raw ids) -- on a boolean schema, so residues and their
-    refs exist. Junk is planted in all four cleared tables first; a table the rebuild
-    fails to clear then shows up as a difference (or as an id no node owns)."""
+    refs exist. Junk is planted in the node, pair, residue and residue-set tables first; a
+    table the rebuild fails to clear then shows up as a difference (or as an id no node owns).
+
+    Sabotage (2026-12-29): the pair sets not cleared by ``rebuild_index``: ``5 failed, 4 passed``."""
     tuples = _boolean_tuples(nusers=3, ngroups=3, ndocs=3)
     with Session(_engine()) as s:
         cs = Store(s, 'st', schema=_BOOLEAN, sync=True)
-        start_in_rows_form(s, 'st')     # junk is planted in the rows tables below
-        s.commit()
         for t in tuples:
             cs.add_tuple(*t)
         for t in tuples[::4]:                  # churn: the live index is not a fresh build
@@ -226,11 +249,16 @@ def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
         b = Node(store_id='st', predicate='junk', type='group', name='jb')
         s.add_all([a, b])
         s.flush()
-        s.add(Edge(store_id='st', subject_id=a.id, object_id=b.id,
-                     direct_edge_count=1, indirect_edge_count=1))
+        PairSets(s, 'st').apply({(a.id, b.id): (1, 1)},
+                                born=[(n.id, n.type, n.predicate) for n in (a, b)])
         s.add(Residue(store_id='st', object_node_id=b.id, relation='junk',
                         neg=f'[{a.id}]'))
-        s.add(ResidueRef(store_id='st', subject_node_id=a.id, object_node_id=b.id))
+        junk = residuesets.pairsets.encode_bits(1 << b.id % (1 << residuesets.pairsets.LAYOUT.out_bits))
+        chunk = b.id >> residuesets.pairsets.LAYOUT.out_bits
+        s.add(ResidueBySubject(subject_id=a.id, type='group', predicate='junk', chunk=chunk,
+                               neg=junk, upos=junk))
+        s.add(ResidueStar(store_id='st', star_type='group', star_predicate='junk',
+                          type='group', predicate='junk', chunk=chunk, body=junk))
         s.commit()
         outbox_before = s.exec(select(DeltaOutbox.id).where(
             DeltaOutbox.store_id == 'st').order_by(DeltaOutbox.id)).all()
@@ -258,8 +286,6 @@ def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
                     t.object_type, t.object_name)
         f.commit()
         f.add(IndexStore(id='st'))
-        f.flush()
-        start_in_rows_form(f, 'st')
         f.commit()
         build_index(f, 'st', bulk=bulk)
         fresh = _state(f, 'st')

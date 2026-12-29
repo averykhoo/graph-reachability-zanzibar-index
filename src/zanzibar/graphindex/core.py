@@ -8,9 +8,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from types import EllipsisType
 from typing import Any, NoReturn, Protocol, TypeVar, cast
-from sqlalchemy import (ARRAY, ColumnElement, Connection, CursorResult, Engine, FromClause, Row, Table, any_,
-                        bindparam, cast as cast_to, column, delete, event, func, insert,
-                        literal_column, select as sa_select, true, tuple_, union_all, update, String)
+from sqlalchemy import (ARRAY, ColumnElement, Connection, CursorResult, Engine, Row, Table, bindparam, cast as cast_to, column, delete, event, func, insert,
+                        literal_column, select as sa_select, true, tuple_, update)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -24,10 +23,8 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_store_id,
                                validate_write_identifiers,
                                validate_node_identifiers)
-from . import pairform
 from .invariants import InvariantViolation
-from .models import (DeltaOutbox, Edge, IndexEntity, IndexStore, Node, Residue,
-                     ResidueRef)
+from .models import DeltaOutbox, IndexEntity, IndexStore, Node, Residue
 from .overlay import Overlay, opened, refuse_open, write_call
 from zanzibar.schema.errors import ZanzibarError
 
@@ -52,7 +49,7 @@ def _set_reads() -> Any:
 # ``InvariantViolation`` deliberately does not.
 
 _FOLLOWS_SAVEPOINTS = 'zanzibar_follows_savepoints'     # ``session.info`` key: listener installed
-_ROW_CLASSES = (Node, Edge, Residue, ResidueRef, IndexEntity, DeltaOutbox)
+_ROW_CLASSES = (Node, Residue, IndexEntity, DeltaOutbox)
 
 
 # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md, note of 2026-12-25 on step 3a.
@@ -115,19 +112,13 @@ def _arrays(columns: Sequence[ColumnElement], rows: Sequence[Sequence[Any]]):
 
 
 def rows_by_id(session: Session, columns: Sequence[Any], key: ColumnElement,
-               ids: Sequence[int], *where: Any, limit: int | None = None,
-               group: bool = False, joined: FromClause | None = None) -> list[Row]:
+               ids: Sequence[int], *where: Any, limit: int | None = None) -> list[Row]:
     """``columns`` of every row whose ``key`` is one of ``ids`` and that meets ``where``, at
-    most ``limit`` of them; ``group``: one row for each value of ``key``, for aggregates.
-    ``joined``: the ``a.join(b, ...)`` to read from. A join of two tables is named here, not in
-    ``where``, where SQLAlchemy's cartesian-product check misses it on PostgreSQL (TK-349)."""
+    most ``limit`` of them. All the columns and conditions are of one table (TK-349: a join
+    written here is missed by SQLAlchemy's cartesian-product check on PostgreSQL)."""
     if not ids:
         return []
     conn, query = session.connection(), sa_select(*columns).where(*where)
-    if joined is not None:
-        query = query.select_from(joined)
-    if group:
-        query = query.group_by(key)
     if not is_sqlite(session):
         # One index probe for each id: given a list, the planner reads the whole table when it
         # expects many rows for each id (docs/tk349-seam-in-src-2026-12-25.md).
@@ -142,23 +133,6 @@ def rows_by_id(session: Session, columns: Sequence[Any], key: ColumnElement,
             break
         out += conn.execute(query.where(key.in_(ids[i:i + IDS_PER_STATEMENT])).limit(left))
     return out
-
-
-def rows_of_block(session: Session, columns: Sequence[Any], one: ColumnElement,
-                  other: ColumnElement, ones: Sequence[int], others: Sequence[int],
-                  *where: Any) -> Iterator[Row]:
-    """``columns`` of every row whose ``one`` is in ``ones`` and whose ``other`` in ``others``."""
-    conn, query = session.connection(), sa_select(*columns).where(*where)
-    if not is_sqlite(session):
-        yield from conn.execute(query.where(
-            one == any_(cast_to(list(ones), ARRAY(one.type))),
-            other == any_(cast_to(list(others), ARRAY(other.type)))))
-        return
-    size = IDS_PER_STATEMENT // 2
-    for i in range(0, len(ones), size):
-        for j in range(0, len(others), size):
-            yield from conn.execute(query.where(one.in_(ones[i:i + size]),
-                                                other.in_(others[j:j + size])))
 
 
 def insert_rows(session: Session, table: Table, names: Sequence[str],
@@ -191,18 +165,6 @@ def update_rows(session: Session, key: ColumnElement, columns: Sequence[ColumnEl
     given = _arrays([key, *columns], rows)
     conn.execute(update(table).where(key == given.c.c0, *where).values(
         {c: given.c[f'c{i + 1}'] for i, c in enumerate(columns)}))
-
-
-def delete_rows(session: Session, table: Table, ids: Sequence[int]) -> None:
-    """Delete the rows with these ids."""
-    if not ids:
-        return
-    if is_sqlite(session):
-        session.connection().execute(delete(table).where(table.c.id == bindparam('k')),
-                                     [{'k': i} for i in ids])
-        return
-    session.connection().execute(delete(table).where(
-        table.c.id == any_(cast_to(list(ids), ARRAY(table.c.id.type)))))
 
 
 #: The SQL of the three keyed-row helpers below, built once for each driver, table and columns.
@@ -323,36 +285,6 @@ def delete_by_key(session: Session, table: Table, key: Sequence[str],
              else _array_binds(len(key), keys))
 
 
-def reached_names(session: Session, store_id: str, sources: Sequence[int], object_type: str,
-                  predicate: str) -> list[Row]:
-    """``(source, node id, name)`` of the ``(object_type, predicate)`` nodes that each of
-    ``sources`` reaches, as stored."""
-    e, n = Edge.__table__, Node.__table__                # type: ignore[attr-defined]
-    return rows_by_id(session, (e.c.subject_id, n.c.id, n.c.name), e.c.subject_id, sources,
-                      e.c.store_id == store_id, e.c.indirect_edge_count > 0,
-                      n.c.type == object_type, n.c.predicate == predicate,
-                      joined=e.join(n, n.c.id == e.c.object_id))
-
-
-def recorders(session: Session, store_id: str, ids: Sequence[int],
-              except_on: Sequence[int]) -> Iterator[Row]:
-    """``(node id, one object whose residue names it, one such object that still exists)`` of
-    each live node in ``ids``, leaving out the objects ``except_on``. An existence probe per
-    node: thousands of residues can name one."""
-    n, ref = Node.__table__, ResidueRef.__table__        # type: ignore[attr-defined]
-    alive = n.alias('object')
-    naming = sa_select(ref.c.object_node_id).where(
-        ref.c.store_id == store_id, ref.c.subject_node_id == n.c.id,
-        ref.c.object_node_id.not_in(except_on)).correlate(n)
-    size = IDS_PER_STATEMENT // 3
-    for i in range(0, len(ids), size):
-        yield from session.connection().execute(sa_select(
-            n.c.id, naming.limit(1).scalar_subquery(),
-            naming.where(sa_select(alive.c.id).where(
-                alive.c.id == ref.c.object_node_id).correlate(ref).exists())
-            .limit(1).scalar_subquery()).where(n.c.id.in_(ids[i:i + size])))
-
-
 class _ThreadFlag(threading.local):
     """A boolean whose value is private to the thread that set it, default False.
 
@@ -403,10 +335,8 @@ DEFAULT_MAX_CLOSURE_FANOUT = 100_000
 #: constructor argument still wins, and is what a per-store policy should use).
 MAX_CLOSURE_FANOUT_ENV = 'ZANZIBAR_MAX_CLOSURE_FANOUT'
 
-#: Largest path count a closure row may hold (``TK111``): the int4 ceiling, because
-#: ``Edge.indirect_edge_count`` is ``INTEGER`` and that is int4 on PostgreSQL, the
-#: only supported server. Applied on SQLite too (int64 there) so both dialects refuse
-#: the same write. Not a knob: it is a storage-width fact, not a policy.
+#: Largest path count a pair may hold (``TK111``): the int4 ceiling. The compressed sets
+#: refuse above it too (``pairsets.py``), and both dialects refuse the same write. Not a knob.
 MAX_PATH_COUNT = 2**31 - 1
 
 
@@ -1012,7 +942,7 @@ class ReachabilityIndex:
         # an index enforces is fixed at construction and cannot be moved under a
         # running transaction by an env change; see ``resolve_max_closure_fanout``.
         self.max_closure_fanout = resolve_max_closure_fanout(max_closure_fanout)
-        # When True, direct-edge writes flag their rows Edge.derived (boolean spec
+        # When True, a direct edge may be written into a derived relation (boolean spec
         # §4/I5). Only the delta processor's façade path sets this, around its own
         # writes into derived-public families. THREAD-SCOPED (ZT-P1-8e): this is the
         # downstream half of ``WildcardIndex.processor_writes`` -- see the property
@@ -1020,7 +950,7 @@ class ReachabilityIndex:
         # thread that opened it.
         self._writing_derived_flag = _ThreadFlag()
         #: ``(object type, relation)`` of the schema's derived relations, set by the
-        #: ``WildcardIndex`` over this index; a set store refuses other writes into them (TK-388).
+        #: ``WildcardIndex`` over this index; other writes into them are refused (TK-388).
         #: ``None``: no facade here, ``_derived_of_store`` asks the session.
         self.derived_families: frozenset[tuple[str, str]] | None = None
         # TK112 (2026-10-03b): the fan-out cap is a SYNC-ADMISSION bound. The async apply
@@ -1033,10 +963,6 @@ class ReachabilityIndex:
         # is already held (perf P12a). ``None`` = no lock taken in the current
         # transaction. See ``_lock_store``.
         self._locked_txn: tuple | None = None
-        # Whether the store's pairs are compressed sets (``pairform.py``). For a read it is only
-        # a guess that each statement checks; a write goes by what the locked row said.
-        self.sets_form = False
-        self._locked_sets = False
         # What one lookup has resolved: ``(predicate, type, name, wildcard)`` -> the node, or
         # ``None`` for "there is none". ``None`` on every index but the private copy that
         # lookup reads through (``WildcardIndex._read_once``). Reads use it and writes never do:
@@ -1091,7 +1017,7 @@ class ReachabilityIndex:
             yield m
             return
         self._lock_store()                      # before the first read
-        with write_call(self.session, self.store_id, sets=self._locked_sets) as m:
+        with write_call(self.session, self.store_id) as m:
             yield m
 
     def _load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:
@@ -1174,47 +1100,16 @@ class ReachabilityIndex:
         so the real lock is re-taken.
         """
         txn = self.session.get_transaction()
-        epoch = pairform.form_epoch(self.session, self.store_id)
-        key = (txn, self.session.get_nested_transaction(), epoch)
+        key = (txn, self.session.get_nested_transaction())
         if txn is not None and key == self._locked_txn:
             return
         _follow_savepoint_rollbacks(self.session)
-        self._locked_sets = self.sets_form = self._lock_and_read_form()
-        epoch = pairform.form_epoch(self.session, self.store_id)     # it may have marked the row
-        key = (txn, self.session.get_nested_transaction(), epoch)
+        take_row_write_lock(self.session, *store_lock_statements(self.store_id))
         # Capture AFTER the select: the lock SELECT itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
         # ``(root, nested)`` pair -- see the savepoint note in the docstring.
         self._locked_txn = (self.session.get_transaction(),
-                            self.session.get_nested_transaction(), epoch)
-
-    def _lock_and_read_form(self) -> bool:
-        """Take the store's row lock, and say whether the store keeps sets, marking an empty
-        unmarked one so (``pairform.adopt_sets``). The row comes from the locking statement
-        itself, so no writer can miss a mark made by the transaction it waited for."""
-        _, touch = store_lock_statements(self.store_id)
-        ask = select(IndexStore.description).where(IndexStore.id == self.store_id)
-        returns = self.session.get_bind(IndexStore).dialect.update_returning
-        row = take_row_write_lock(self.session, ask.with_for_update(),
-                                  touch.returning(IndexStore.description) if returns else touch)
-        if row is None and not returns:                     # SQLite before 3.35
-            row = self.session.exec(ask).first()
-        if row is None:
-            return False
-        return pairform.adopt_sets(self.session, self.store_id,
-                                   row if isinstance(row, str) else row[0])
-
-    def read_pairs(self, rows: Callable[[], _T], sets: Callable[[], _T]) -> _T:
-        """One read of stored pairs, by the statement for the form the store is in: ``rows``
-        or ``sets``, each of which raises ``_OtherForm`` when the store is in the other."""
-        for _ in range(3):
-            try:
-                return sets() if self.sets_form else rows()
-            except pairform._OtherForm:
-                self.sets_form = not self.sets_form
-        pairform.is_sets(self.store_id, self.session.execute(select(IndexStore.description).where(
-            IndexStore.id == self.store_id)).scalar())           # the old set form: say so
-        raise InvariantViolation(f'the pair form of store {self.store_id!r} keeps changing')
+                            self.session.get_nested_transaction())
 
     def _render_node(self, node_id: int) -> str:
         """A node id as ``type:name`` / ``type:name#predicate`` for an error message.
@@ -1386,11 +1281,9 @@ class ReachabilityIndex:
         return self.session.info.get(DERIVED_FAMILIES, {}).get(self.store_id, frozenset())
 
     def _refuse_stray_family(self, m: Overlay, object_type: str, relation: str) -> None:
-        """Only the delta processor writes a direct edge into a derived relation. On a set
-        store, which keeps no flag for an audit to check, this refusal is what holds that
-        (TK-388); on rows it is I5 (``invariants.py``) and nothing is refused here."""
-        if (m.sets and not self._writing_derived
-                and (object_type, relation) in self._derived_of_store()):
+        """Only the delta processor writes a direct edge into a derived relation. No flag
+        is stored for an audit to check, so this refusal is what holds that (TK-388)."""
+        if not self._writing_derived and (object_type, relation) in self._derived_of_store():
             raise InvariantViolation(
                 f'store {self.store_id!r}: {relation!r} on {object_type} is a derived '
                 f'relation, and only the delta processor writes a direct edge into it (write '
@@ -1399,7 +1292,7 @@ class ReachabilityIndex:
     def _refuse_stray_edge(self, m: Overlay, object_id: int) -> None:
         """``_refuse_stray_family`` of the node an edge ends on; a wildcard node is no
         derived relation's node."""
-        if m.sets and not self._writing_derived and self._derived_of_store():
+        if not self._writing_derived and self._derived_of_store():
             node = m.load_nodes((object_id,)).get(object_id)
             if node is not None and node.wildcard == '':
                 self._refuse_stray_family(m, node.type, node.predicate)
@@ -1431,14 +1324,13 @@ class ReachabilityIndex:
             blocks = [(above, below), (this, below), (above, that)]
             if count > 0:
                 self._check_path_counts(m, [*blocks, (this, that)])
-            derived = self._writing_derived
             with m.one_change():
                 if count < 0:
-                    m.change_direct(subject_id, object_id, count, derived)
+                    m.change_direct(subject_id, object_id, count)
                 for subs, objs in blocks:
                     self._change_paths(m, subs, objs, count)
                 if count > 0:
-                    m.change_direct(subject_id, object_id, count, derived)
+                    m.change_direct(subject_id, object_id, count)
                 for node in m.load_nodes((subject_id, object_id)).values():
                     m.set_node(node, count)
 
@@ -1708,7 +1600,7 @@ class ReachabilityIndex:
             below = self._paths_below(m, subject_ids[0], object_id, count)
             self._require_live_nodes(m, *subject_ids, object_id)
             nodes, target = m.load_nodes(subject_ids), m.load_nodes((object_id,))[object_id]
-            that, derived = [(object_id, 1)], self._writing_derived
+            that = [(object_id, 1)]
             targets = [*(i for i, _ in below), object_id]
             size = max(1, m.bound // len(targets))
             pieces = [subject_ids[i:i + size] for i in range(0, len(subject_ids), size)]
@@ -1729,10 +1621,10 @@ class ReachabilityIndex:
                         m.read_block(some, targets)
                     for s in some:
                         if count < 0:
-                            m.change_direct(s, object_id, count, derived)
+                            m.change_direct(s, object_id, count)
                         self._change_paths(m, [(s, 1)], below, count)
                         if count > 0:
-                            m.change_direct(s, object_id, count, derived)
+                            m.change_direct(s, object_id, count)
                     for s in some:
                         m.set_node(nodes[s], count)
                 m.set_node(target, count * len(subject_ids))
@@ -1775,45 +1667,16 @@ class ReachabilityIndex:
         m = opened(self.session, self.store_id)
         if m is not None:
             return m.pair(subject_id, object_id) is not None
-        return self.read_pairs(
-            lambda: self._pair_count(Edge.indirect_edge_count, subject_id, object_id) > 0,
-            lambda: _set_reads().has(self.session, self.store_id, [(subject_id, object_id)]))
+        return _set_reads().has(self.session, self.store_id, [(subject_id, object_id)])
 
     def direct_edge_exists_by_id(self, subject_id: int, object_id: int) -> bool:
-        """Whether a *direct* edge row exists (used by the facade for idempotent bridges)."""
+        """Whether a *direct* edge is stored (used by the facade for idempotent bridges)."""
         m = opened(self.session, self.store_id)
         if m is not None:
             p = m.pair(subject_id, object_id)
             return p is not None and p.d > 0
-        return self.read_pairs(
-            lambda: self._pair_count(Edge.direct_edge_count, subject_id, object_id) > 0,
-            lambda: _set_reads().direct_count(
-                self.session, self.store_id, subject_id, object_id) > 0)
-
-    def _pair_count(self, column: int, subject_id: int, object_id: int) -> int:
-        """One count of one pair on rows; 0 when there is no row."""
-        row = self.session.execute(union_all(
-            select(column)
-            .where(Edge.store_id == self.store_id)
-            .where(Edge.subject_id == subject_id)
-            .where(Edge.object_id == object_id),
-            pairform.rows_guard(self.store_id, pairform.minus_one()))).first()
-        if row is None:
-            return 0
-        if row[0] == -1:
-            raise pairform._OtherForm
-        return row[0]
-
-    def _far_ends(self, near: int, far: int, node_id: int) -> set[int]:
-        """On rows: the ``far`` ids of the closure pairs whose ``near`` id is ``node_id``."""
-        rows = self.session.execute(union_all(
-            select(far, Edge.indirect_edge_count)
-            .where(Edge.store_id == self.store_id).where(near == node_id),
-            pairform.rows_guard(self.store_id, pairform.minus_one(),
-                                 pairform.minus_one()))).all()
-        if any(i == -1 for i, _ in rows):
-            raise pairform._OtherForm
-        return {i for i, paths in rows if paths > 0}
+        return _set_reads().direct_count(
+            self.session, self.store_id, subject_id, object_id) > 0
 
     @own_autoflush(lambda self: self.session)
     def add_edge(self, subject_predicate: str | EllipsisType, subject_type: str, subject_name: str, relation: str,
@@ -1880,10 +1743,7 @@ class ReachabilityIndex:
             keys = [(sp, subject_type, subject_name, ''),
                     (relation, object_type, object_name, '')]
             probe = ((0, 1, False),)
-            return self.read_pairs(
-                lambda: checkreads.any_pair(self.session, self.store_id, keys, probe, None),
-                lambda: checkreads.any_pair_of_sets(
-                    self.session, self.store_id, keys, probe, None))
+            return checkreads.any_pair(self.session, self.store_id, keys, probe, None)
         try:
             _subject = self.node(subject_predicate, subject_type, subject_name, create_if_missing=False)
             _object = self.node(relation, object_type, object_name, create_if_missing=False)
@@ -1897,49 +1757,20 @@ class ReachabilityIndex:
         m = opened(self.session, self.store_id)
         if m is not None:
             return {p.o for p in m.out(subject_id)}
-        return self.read_pairs(
-            lambda: self._far_ends(Edge.subject_id, Edge.object_id, subject_id),
-            lambda: set(_set_reads().objects_of(self.session, self.store_id, subject_id)))
+        return set(_set_reads().objects_of(self.session, self.store_id, subject_id))
 
     def lookup_reverse(self, object_id: int) -> set[int]:
         """Ids of every node that can reach node ``object_id``."""
         m = opened(self.session, self.store_id)
         if m is not None:
             return {p.s for p in m.into(object_id)}
-        return self.read_pairs(
-            lambda: self._far_ends(Edge.object_id, Edge.subject_id, object_id),
-            lambda: set(_set_reads().subjects_of(self.session, self.store_id, object_id)))
+        return set(_set_reads().subjects_of(self.session, self.store_id, object_id))
 
     def _usersets_reaching(self, object_ids: Collection[int]) -> dict[int, dict[int, Any]]:
         """The nodes other than bare names (``user:alice``, ``user:*``) that can reach each of
         these nodes, by id; each with its ``id``, ``type``, ``name``, ``predicate`` and
         ``wildcard``."""
         want = sorted(set(object_ids))
-        return self.read_pairs(lambda: self._usersets_from_rows(want),
-                               lambda: self._usersets_from_sets(want))
-
-    def _usersets_from_rows(self, want: list[int]) -> dict[int, dict[int, Any]]:
-        out: dict[int, dict[int, Any]] = {i: {} for i in want}
-        for i in range(0, len(want), IDS_PER_STATEMENT):
-            query = union_all(
-                select(col(Edge.object_id), col(Node.id), col(Node.type), col(Node.name),
-                       col(Node.predicate), col(Node.wildcard))  # type: ignore[call-overload]
-                .select_from(Edge).join(Node, col(Node.id) == col(Edge.subject_id))
-                .where(Edge.store_id == self.store_id)
-                .where(col(Edge.object_id).in_(want[i:i + IDS_PER_STATEMENT]))
-                .where(Edge.indirect_edge_count > 0)
-                .where(Node.store_id == self.store_id)
-                .where(Node.predicate != '...'),
-                # Typed, or PostgreSQL refuses the union.
-                pairform.rows_guard(self.store_id, pairform.minus_one(), pairform.minus_one(),
-                                    *[cast_to(literal_column('null'), String)] * 4))
-            for row in self.session.execute(query).all():
-                if row[1] == -1:
-                    raise pairform._OtherForm
-                out[row[0]][row.id] = row
-        return out
-
-    def _usersets_from_sets(self, want: list[int]) -> dict[int, dict[int, Any]]:
         found = _set_reads().userset_candidates(self.session, self.store_id, want)
         nodes = self._node_facts(sorted({i for ids in found.values() for i in ids}))
         return {o: {i: nodes[i] for i in found.get(o, ())

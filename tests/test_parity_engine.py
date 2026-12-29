@@ -15,15 +15,14 @@ P1 verification foundation (boolean spec §8.1/§8.2/§8.4):
 import random
 
 import pytest
-from sqlmodel import select
 
-from zanzibar.graphindex import Edge
+from zanzibar.graphindex import stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
 from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
 from tests.parity import ParityEngine
 from tests.scenarios import SCENARIOS
 from tests.test_wildcard_property import _candidate_raw_tuples, OBJECT_WC
-from tests.wildcard_helpers import make_wildcard_index
+from tests.wildcard_helpers import lose_pair, make_wildcard_index, plant_pairs
 
 
 # ---------------------------------------------------------------------------
@@ -252,47 +251,36 @@ _WILD = '''
 
 
 def _plain_widx():
-    """A store that keeps a row for each pair: the damage below is planted in those rows."""
     rs = parse_openfga_schema(_PLAIN)
     # paranoia off: these tests corrupt state on purpose and invoke the checker by hand
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     session.commit()
     return session, widx
 
 
-def test_checker_catches_i1_zero_indirect():
+def test_checker_catches_a_wrong_path_count():
+    """A stored pair that says two paths where the direct edges give one. A pair with no path,
+    or with fewer paths than direct edges, cannot be planted through the sets; the raw rows that
+    say so are ``tests/test_tk371_self_checks.py``'s ``empty reach_in row`` and ``direct over
+    paths``."""
     session, widx = _plain_widx()
-    edge = session.exec(select(Edge)).first()
-    edge.indirect_edge_count = 0                     # stale zero-reachability row
-    session.add(edge)
-    session.flush()
-    with pytest.raises(InvariantViolation, match='I1'):
+    pair = next(iter(stored_pairs(session, 'test')))
+    plant_pairs(session, 'test', {(pair.subject_id, pair.object_id): (0, 1)})
+    with pytest.raises(InvariantViolation, match='path count of'):
         check_invariants(session, 'test', widx.schema_info)
     session.close()
 
 
-def test_checker_catches_i1_indirect_below_direct():
-    session, widx = _plain_widx()
-    edge = session.exec(select(Edge)).first()
-    edge.direct_edge_count = edge.indirect_edge_count + 1
-    session.add(edge)
-    session.flush()
-    with pytest.raises(InvariantViolation, match='I1'):
-        check_invariants(session, 'test', widx.schema_info)
-    session.close()
-
-
-def test_checker_catches_i2_direct_cycle():
+def test_checker_catches_a_direct_cycle():
+    """The recount finds it: a node would reach itself."""
     session, widx = _plain_widx()
     idx = widx.idx
     a = idx.node('...', 'user', 'alice', create_if_missing=False)
     d = idx.node('viewer', 'doc', 'd1', create_if_missing=False)
     # close the loop behind the core's back: d1#viewer -> alice
-    session.add(Edge(store_id='test', subject_id=d.id, object_id=a.id,
-                       direct_edge_count=1, indirect_edge_count=1))
-    session.flush()
-    with pytest.raises(InvariantViolation, match='I2'):
+    plant_pairs(session, 'test', {(d.id, a.id): (1, 1)})
+    with pytest.raises(InvariantViolation, match=r'path count of \(\d+ \(user:alice#\.\.\.\) -> \d+ \(user:alice'):
         check_invariants(session, 'test', widx.schema_info)
     session.close()
 
@@ -300,7 +288,7 @@ def test_checker_catches_i2_direct_cycle():
 def test_checker_catches_i3_unjustified_bridge():
     """A concrete->w_any bridge for a shape the schema never declared bridged."""
     rs = parse_openfga_schema(_WILD)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
     widx.add_tuple('member', 'group', 'g1', 'viewer', 'doc', 'd1')  # creates (group,member) concrete
     session.commit()
     idx = widx.idx
@@ -308,9 +296,9 @@ def test_checker_catches_i3_unjustified_bridge():
     # forge a w_any(doc, viewer) and bridge d1's viewer node into it -- never declared
     d1 = idx.node('viewer', 'doc', 'd1', create_if_missing=False)
     w = idx.node('viewer', 'doc', '*', create_if_missing=True, implicit=True, wildcard='any')
-    session.add(Edge(store_id='test', subject_id=d1.id, object_id=w.id,
-                       direct_edge_count=1, indirect_edge_count=1))
     session.flush()
+    # the pair and what it implies (g1 reaches d1), so that the counts agree
+    plant_pairs(session, 'test', {(d1.id, w.id): (1, 1), (g1.id, w.id): (0, 1)})
     with pytest.raises(InvariantViolation, match='I3'):
         check_invariants(session, 'test', widx.schema_info)
     assert g1 is not None
@@ -321,19 +309,14 @@ def test_checker_catches_i3_missing_bridge():
     """A concrete of a bridged shape whose bridge was deleted behind the façade's back."""
     rs = parse_openfga_schema(_WILD)
     assert ('group', 'member') in rs.schema_info.bridged_in_shapes
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
     # (group, member) is a bridged-in shape, so this write bridges g1#member -> w_any
     widx.add_tuple('member', 'group', 'g1', 'viewer', 'doc', 'd1')
     session.commit()
     idx = widx.idx
     g1 = idx.node('member', 'group', 'g1', create_if_missing=False)
     w_any = idx.node('member', 'group', '*', create_if_missing=False, wildcard='any')
-    bridge = session.exec(
-        select(Edge).where(Edge.subject_id == g1.id).where(Edge.object_id == w_any.id)
-    ).first()
-    assert bridge is not None
-    session.delete(bridge)
-    session.flush()
+    lose_pair(session, 'test', g1.id, w_any.id)
     with pytest.raises(InvariantViolation, match='I3'):
         check_invariants(session, 'test', widx.schema_info)
     session.close()
@@ -342,14 +325,13 @@ def test_checker_catches_i3_missing_bridge():
 def test_paranoia_aborts_corrupted_commit():
     """Pre-commit checker inside the transaction: corruption never reaches disk."""
     rs = parse_openfga_schema(_PLAIN)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=True, rows=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=True)
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     session.commit()                                  # clean state commits fine
 
-    edge = session.exec(select(Edge)).first()
-    edge.indirect_edge_count = 0
-    session.add(edge)
-    with pytest.raises(InvariantViolation):
+    pair = next(iter(stored_pairs(session, 'test')))
+    plant_pairs(session, 'test', {(pair.subject_id, pair.object_id): (0, 1)})
+    with pytest.raises(InvariantViolation, match='path count of'):
         session.commit()                              # paranoia aborts the commit
     session.rollback()
 

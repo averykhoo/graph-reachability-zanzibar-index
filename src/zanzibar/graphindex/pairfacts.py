@@ -1,5 +1,5 @@
 """What a write reads of a store's pairs, from the compressed pair tables (``pairsets.py``):
-``SetPairs``, the reading half of the interface of ``pairstore.py::RowPairs``. Not wired in.
+``SetPairs``, the reading half of what an ``Overlay`` asks for (``pairwrites.py``).
 
 Every answer is what the database HOLDS. Counts come only from ``reach_in``: a pair that
 ``reach_out`` names and ``reach_in`` does not hold raises ``InvariantViolation``, never a
@@ -40,8 +40,8 @@ KEYS_PER_BATCH = 500
 #: Pairs of a subject whose counts are sought at a time, where the answer is not the pairs.
 PAIRS_PER_BATCH = 50_000
 
-#: ``(key, subject id, object id, direct count, path count, derived)``
-PairRow = tuple[int, int, int, int, int, bool]
+#: ``(key, subject id, object id, direct count, path count)``
+PairRow = tuple[int, int, int, int, int]
 
 
 def pair_key(subject_id: int, object_id: int) -> int:
@@ -84,18 +84,18 @@ def _pair_rows(row: InRow, base: int, object_id: int, among: BitMap) -> Iterator
     for x in among:
         s, d, n = base + x, direct.get(x, 0), paths[x]
         _refuse_direct_over_paths(d, n, s, object_id)
-        yield pair_key(s, object_id), s, object_id, d, n, False
+        yield pair_key(s, object_id), s, object_id, d, n
 
 
 class SetPairs:
     """What one write reads of a store's pairs, from ``zanzibar_reach_*``.
 
-    The names and answers are those of ``pairstore.py::RowPairs``, with these differences:
-    ``key`` is no row id but ``pair_key`` (subject id, then object id), so "in ``key`` order"
-    is by subject, not oldest first; ``derived`` is always ``False``; and the tables have no
-    store column, so every id given must be a node of this store. No id argument may name an
-    id twice (it would be counted twice). It writes nothing and flushes nothing. A call can take several statements, so the caller holds the store's lock
-    (every write does). ``_test_layout`` is for tests."""
+    A pair comes as ``(key, subject, object, direct count, path count)``; ``key`` is
+    ``pair_key`` (subject id, then object id). The reads do not return in that order unless
+    they say so: the caller sorts. The tables have no store column, so every id given must be
+    a node of this store. No id argument may name an id twice (it would be counted twice). It
+    writes nothing and flushes nothing. A call can take several statements, so the caller
+    holds the store's lock (every write does). ``_test_layout`` is for tests."""
 
     def __init__(self, session: Session, store_id: str, *, _test_layout: Layout | None = None):
         self.session, self.store_id = session, store_id
@@ -302,7 +302,7 @@ class SetPairs:
     def direct_touching(self, node_id: int) -> list[tuple[int, int, int]]:
         """``(subject, object, direct count)`` of the direct edges at either end of a node,
         in ``key`` order. Reads the counts of every pair that starts at the node."""
-        out = [(s, o, d) for _, s, o, d, _, _ in self.direct_into((node_id,))]
+        out = [(s, o, d) for _, s, o, d, _ in self.direct_into((node_id,))]
         chunk_of, x = node_id >> self.layout.in_bits, node_id & (1 << self.layout.in_bits) - 1
         mine = BitMap([x])
         for batch in itertools.batched(self._objects_of(node_id), PAIRS_PER_BATCH,
@@ -330,19 +330,6 @@ class SetPairs:
         for side, counted in enumerate((ends, starts)):
             for node_id, many in counted.items():
                 yield side, node_id, many
-
-    def direct_sums_out(self, subjects: Collection[int]) -> list[tuple[int, int]]:
-        """``(subject, sum of the direct counts of its pairs)``, for those with one. Reads
-        the counts of every pair that starts at one of ``subjects``."""
-        found = ((s, (chunk << self.layout.out_bits) + y)
-                 for s, chunk, mask in self._outs(subjects) for y in bits_of(mask))
-        totals: dict[int, int] = defaultdict(int)
-        for batch in itertools.batched(found, PAIRS_PER_BATCH, strict=False):
-            for _, chunk, row, among in self._counted(self._wanted(batch)):
-                base = chunk << self.layout.in_bits
-                for x, d in _counts(row.directs, among & row.direct).items():
-                    totals[base + x] += d
-        return list(totals.items())
 
     def direct_counts_into(self, objects: Collection[int]) -> list[tuple[int, int]]:
         """``(object, direct pairs that end on it)``, for those with one. Lists no pair."""

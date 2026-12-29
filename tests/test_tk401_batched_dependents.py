@@ -31,7 +31,6 @@ from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.test_tk383_levels import _wide
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
-from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
@@ -43,12 +42,11 @@ SHAPES = frozenset({('group', 'member')})
 _WAKE, _DEPENDENTS = DeltaProcessor._scc_wake, DeltaProcessor._scc_dependents
 
 
-def _world(engine, schema, *, sets):
+def _world(engine, schema):
     w = World(engine, schema, paranoia='off')
     w.rs = parse_openfga_schema(schema, SHAPES if 'type group' in schema else frozenset())
     w.widx = WildcardIndex(ReachabilityIndex(w.session, store_id=w.store_id), w.rs.schema_info)
     w.proc = DeltaProcessor(w.widx, w.rs.compiled)
-    (start_in_set_form if sets else start_in_rows_form)(w.session, w.store_id)
     w.session.commit()
     return w
 
@@ -125,10 +123,10 @@ def _apply(w, wake, ops):
     return 'ok'
 
 
-def _compare(engines, schema, seed, *, sets, steps):
+def _compare(engines, schema, seed, *, steps):
     """One history on three stores: the shipped solve checked key by key, the shipped one, and
     the one that asks key by key. Returns ``(writes, [(keys, dependents) of each block])``."""
-    made = [_world(engine, schema, sets=sets) for engine in engines]
+    made = [_world(engine, schema) for engine in engines]
     seen: list = []
     wakes = (_ask_both(seen), None, _key_by_key)
     queries = worlds.grid(schema, PAGES, USERS)
@@ -161,12 +159,11 @@ def _memory():
 SEEDS = {'VIEW': (3, 8), 'GATED': (4, 9), 'MIXED': (5, 10)}
 
 
-@pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
 @pytest.mark.parametrize('name', SEEDS)
-def test_the_batched_answers_are_the_single_ones(name, sets):
+def test_the_batched_answers_are_the_single_ones(name):
     blocks_seen = []
     for seed in SEEDS[name]:
-        done, seen = _compare(_memory(), getattr(worlds, name), seed, sets=sets, steps=25)
+        done, seen = _compare(_memory(), getattr(worlds, name), seed, steps=25)
         assert done >= 12
         blocks_seen += seen
     assert max(keys for keys, _found in blocks_seen) > 1        # blocks of more than one key
@@ -178,7 +175,7 @@ def test_with_a_few_pairs_at_a_time(monkeypatch, name):
     """Chunks of 8 keys, and the overlay lets go of what it read between pieces of work."""
     monkeypatch.setattr(core, 'IDS_PER_STATEMENT', 8)
     monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', 6)
-    done, seen = _compare(_memory(), getattr(worlds, name), 3, sets=True, steps=15)
+    done, seen = _compare(_memory(), getattr(worlds, name), 3, steps=15)
     assert done >= 8
     assert max(keys for keys, _found in seen) > 1
 
@@ -200,7 +197,7 @@ def test_a_large_block_is_read_a_chunk_at_a_time(monkeypatch):
             sizes.append(len(changed))
         return real(self, m, changed)
 
-    w = _world(cw._memory_engine(None), _WIDE, sets=True)
+    w = _world(cw._memory_engine(None), _WIDE)
     with closing(w):
         w.run(*[('add', t) for t in _tree(20)])
         monkeypatch.setattr(DeltaProcessor, '_scc_wake', wake)
@@ -213,7 +210,7 @@ def test_a_large_block_is_read_a_chunk_at_a_time(monkeypatch):
 def test_on_the_database_of_the_run(tmp_path):
     engine = cw.engine_for(tmp_path)
     seen: list = []
-    w = _world(engine, worlds.VIEW, sets=True)
+    w = _world(engine, worlds.VIEW)
     with closing(w):
         for ops in _writes(worlds.VIEW, 3, 12):
             _apply(w, _ask_both(seen), ops)
@@ -280,11 +277,11 @@ def test_a_later_change_of_the_same_write_is_in_the_answer():
 # How many statements
 # --------------------------------------------------------------------------- #
 
-def _statements(n, *, sets):
+def _statements(n):
     """Statements of the two writes that change ``view`` on the root and everything under it:
     a grant, then a block. Both are blocks of ``n`` keys at the two depths below the root."""
     engine = cw._memory_engine(None)
-    w = _world(engine, _WIDE, sets=sets)
+    w = _world(engine, _WIDE)
     sent = []
     with closing(w):
         w.run(*[('add', t) for t in _tree(n)])
@@ -299,8 +296,7 @@ def _statements(n, *, sets):
     return out
 
 
-@pytest.mark.parametrize('sets', [False, True], ids=['rows', 'sets'])
-def test_dependents_are_not_read_page_by_page_after_a_send(monkeypatch, sets):
+def test_dependents_are_not_read_page_by_page_after_a_send(monkeypatch):
     """Ten times the changed pages, in a write under the overlay's bound and the chunk size:
     about the same statements. It does not show that of a larger write, whose statements do
     grow with its pages."""
@@ -314,7 +310,7 @@ def test_dependents_are_not_read_page_by_page_after_a_send(monkeypatch, sets):
         return changed
 
     monkeypatch.setattr(DeltaProcessor, '_evaluate_stratum', and_send)
-    small, large = _statements(10, sets=sets), _statements(100, sets=sets)
+    small, large = _statements(10), _statements(100)
     assert all(b - a <= 8 for a, b in zip(small, large, strict=True)), (small, large)
 
 

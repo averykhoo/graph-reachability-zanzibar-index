@@ -928,7 +928,7 @@ def build_cell(w: gen.World, backend: str, dbdir: Path, log: Log, wd: Watchdog, 
         if ruleset.compiled is not None and ruleset.compiled.plans:
             proc = DeltaProcessor(be, ruleset.compiled)
         counts = {t: sess.execute(text(f'select count(*) from {t}')).one()[0]
-                  for t in ('zanzibar_edge_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2')}
+                  for t in ('zanzibar_reach_in_v2', 'zanzibar_reach_out_v2')}
         info2 = dict(build_s=round(build_s, 2), **{f'{k}_rows': v for k, v in counts.items()})
     else:
         wd.set_phase('set_open', 3600)
@@ -2270,8 +2270,6 @@ def arg_parser() -> argparse.ArgumentParser:
     f.add_argument('--wide-reps', type=int, default=5, dest='wide_reps', help='repetitions of a wide write (small ones: --write-reps)')
     f.add_argument('--op-box', type=float, default=600.0, dest='op_box', help='seconds per operation and pass; what did not fit is recorded as not asked')
     f.add_argument('--stage-cap', type=float, default=7200.0, dest='stage_cap', help='seconds per stage, then it is killed and recorded')
-    f.add_argument('--graph-form', choices=['rows', 'sets'], default='rows', dest='graph_form',
-                   help='graph index: pairs as rows (the default of this tool; no public call makes such a store) or compressed sets (what a new store gets)')
     f.add_argument('--group-cap', type=float, default=None, dest='group_cap',
                    help='a question whose subject is a group is cut after so long (default: --call-cap)')
     f.add_argument('--wide-call-cap', type=float, default=None, dest='wide_call_cap',

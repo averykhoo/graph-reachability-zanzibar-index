@@ -172,7 +172,7 @@ def test_a_refusal_leaves_the_call_and_a_savepoint_usable(world, monkeypatch, re
 
 #: the changes of memory -> how one is made on the pairs of ``g`` and ``h``
 CHANGES = {
-    'change_direct': lambda m, s, o: m.change_direct(s, o, 1, False),
+    'change_direct': lambda m, s, o: m.change_direct(s, o, 1),
     'change_block': lambda m, s, o: m.change_block([(s, 1)], [(o, 1)], 1),
     'clear_block': lambda m, s, o: m.clear_block([s], [o]),
 }

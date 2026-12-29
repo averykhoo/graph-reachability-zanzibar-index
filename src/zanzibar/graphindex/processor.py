@@ -31,8 +31,7 @@ from functools import cached_property
 from itertools import groupby
 from typing import Any, NamedTuple, cast
 
-from sqlalchemy import union_all
-from sqlmodel import col, select
+from sqlmodel import select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import refusing_after_a_change
@@ -46,8 +45,8 @@ from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
-from . import core, pairform, pairreads
-from .models import Edge, Node
+from . import core, pairreads
+from .models import Node
 from .overlay import Overlay, Record, UndeclaredRead, opened, rows_changed
 from .wildcard import WildcardIndex
 
@@ -129,7 +128,7 @@ class FixpointTier(NamedTuple):
 # on every node-release path on every schema (see ``_demote_released_node``).
 #
 # The scan DID have to get cheaper, and it got the answer this note named: an INDEX
-# from subject id to recording residue (``ResidueRef``, maintained in
+# from subject id to recording residue (``residuesets.py``, maintained in
 # ``Overlay._send_records``), never a leaf-kind whitelist. Both
 # lookups below are now indexed seeks and neither consults a leaf kind, so the
 # whitelist mechanism stays retired. The reasoning above is kept because it is what
@@ -276,7 +275,7 @@ class _EvalContext:
         # ONE stored-tuple enumeration for BOTH halves (perf R6-10 step A). This used
         # to call ``tupleset_star_types`` and then ``tupleset_parents`` with identical
         # arguments; each bottoms out in its own full ``_stored_tupleset_subjects``
-        # pass (an Edge SELECT + a Node IN SELECT), so the pair issued 4 SQL
+        # pass (a SELECT of the edges + a Node IN SELECT), so the pair issued 4 SQL
         # statements where 2 suffice. The star expansion stays LAZY -- the star arm
         # below returns before ``_expand_tupleset_parents`` (and therefore before
         # ``_instances_of_type``) runs, exactly as the two-call form did.
@@ -754,7 +753,7 @@ class DeltaProcessor:
 
     def _decide_piece(self, piece: blocks._Piece) -> list[blocks._Change]:
         """Every change of one piece of blocks, decided and not yet written. A named method:
-        tests and ``benchmarks/tk345_closure_blobs.py`` count whom it evaluates."""
+        tests count whom it evaluates."""
         return piece.decide()
 
     # ------------------------------------------------------------------ #
@@ -770,19 +769,7 @@ class DeltaProcessor:
         m = opened(self.session, self.store_id)
         if m is not None:
             return [p.s for p in m.direct(obj_node_id)]
-        return self.idx.read_pairs(
-            lambda: self._direct_incoming_rows(obj_node_id),
-            lambda: pairreads.direct_subjects_of(self.session, self.store_id, obj_node_id))
-
-    def _direct_incoming_rows(self, obj_node_id: int) -> list[int]:
-        found = list(self.session.execute(union_all(
-            select(col(Edge.subject_id)).where(Edge.store_id == self.store_id)
-            .where(Edge.object_id == obj_node_id)
-            .where(Edge.direct_edge_count > 0),
-            pairform.rows_guard(self.store_id, pairform.minus_one()))).scalars())
-        if -1 in found:
-            raise pairform._OtherForm
-        return found
+        return pairreads.direct_subjects_of(self.session, self.store_id, obj_node_id)
 
     def stored_userset_subjects(self, object_type: str, obj_name: str, leaf: str,
                                 t: str, p: str) -> list[str]:
@@ -973,8 +960,8 @@ class DeltaProcessor:
         leaf kinds; see the N3-WITHDRAWN note at the top of this module for why no
         such gate is sound.
 
-        Served by the ``ResidueRef`` reverse index (an indexed seek on
-        ``(store_id, subject_node_id)``), not by decoding every residue in the store.
+        Served by the reverse index over residues (``residuesets.py``, keyed by the subject's
+        id), not by decoding every residue in the store.
         The liveness filter is retained deliberately: a reference whose recording
         object node row is gone yields no key, exactly as the scan it replaced did,
         so ``_residue_references`` keeps its meaning."""
@@ -1371,7 +1358,7 @@ class DeltaProcessor:
 
     def _any_residue_reference(self, node_id: int) -> bool:
         """Whether ANY residue's neg/upos references this node id -- an indexed
-        existence probe against ``ResidueRef`` (it was a complete residue scan until
+        existence probe against the reverse index (it was a complete residue scan until
         the reverse index landed).
 
         Kept as a separate name from ``_residue_references`` because the two callers
@@ -1471,7 +1458,7 @@ class DeltaProcessor:
             if old.empty and not (stars or neg or upos):
                 return
             self._bump((object_type, rel, obj_name), old, stars, neg, upos)
-            # The reverse index (``ResidueRef``) goes out with the rows, ``Overlay.send``.
+            # The reverse index goes out with the rows, ``Overlay.send``.
             m.set_record(node_id, rel, stars, neg, upos)
 
     def _bump(self, key: Key, old: Record, stars: frozenset, neg: set[int],

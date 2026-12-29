@@ -1,11 +1,11 @@
 """The self-checks of the graph index see a store whose pairs are compressed sets
-(``graphindex/pairaudit.py``): the same verdicts, snapshots and canonical state as on edge rows,
-and one planted fault for each rule of that form, each refused at commit.
+(``graphindex/pairaudit.py``): verdicts, snapshots and canonical state, and one planted fault
+for each rule of the sets, each refused at commit.
 
-A healthy store on rows and its twin in the set form get the same writes under ``full`` or
-``fixpoint`` paranoia. A fault is planted by statements the guard does not watch, so the refusal
-is the whole-store audit's. Rows of ids are cut small and the audit takes three node ids at a
-time, so that one audit crosses rows, chunks and batches. Runs on SQLite, and on PostgreSQL with
+A healthy store gets writes under ``full`` or ``fixpoint`` paranoia and is compared with a fresh
+build of its log. A fault is planted by statements the guard does not watch, so the refusal is
+the whole-store audit's. Rows of ids are cut small and the audit takes three node ids at a time,
+so that one audit crosses rows, chunks and batches. Runs on SQLite, and on PostgreSQL with
 ``ZANZIBAR_TEST_DSN``.
 
 Row: TK-371. Design and costs: docs/tk371-self-checks-2026-12-27.md.
@@ -23,7 +23,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session
 
-from formal.conformance.extractor import _classify_edges, extract_sql_state, projection_ledger
+from formal.conformance.extractor import extract_sql_state, projection_ledger
 from tests import test_tk370_pair_writes as tk370
 from tests.dbengine import shared_engine
 from tests.test_tk370_pair_writes import CHAINS, DSL, OWC, _key, _nodes, _small, _user
@@ -32,10 +32,9 @@ from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants
                                             install_paranoia, snapshot_rows,
                                             verify_outbox_deltas)
 from zanzibar.graphindex import residuesets
-from zanzibar.graphindex.models import (Edge, IndexStore, Node, ReachFamily, ReachIn, ReachOut,
-                                        ReachWhere, Residue, ResidueRef)
+from zanzibar.graphindex.models import (IndexStore, Node, ReachFamily, ReachIn, ReachOut,
+                                        ReachWhere, Residue)
 from zanzibar.graphindex.overlay import Overlay
-from zanzibar.graphindex.pairform import SETS_FORM, set_form, start_in_rows_form, start_in_set_form
 from zanzibar.store import Store, build_index, rebuild_index
 
 pytestmark = pytest.mark.filterwarnings('ignore')
@@ -59,14 +58,13 @@ def _store(session, name, *, paranoia='off', **kwargs) -> Store:
 
 
 def _world(session, *, paranoia='off') -> dict[str, Store]:
-    """Stores ``rows`` and ``sets`` that hold ``CHAINS``, then opened at ``paranoia``."""
-    for name in ('rows', 'sets'):
+    """Stores ``other`` and ``sets`` that hold ``CHAINS``, then opened at ``paranoia``."""
+    for name in ('other', 'sets'):
         store = _store(session, name, schema=DSL, object_wildcard_shapes=OWC)
-        (start_in_set_form if name == 'sets' else start_in_rows_form)(session, name)
         session.commit()
         for tup in CHAINS:
             store.add_tuple(*_user(tup))
-    return {name: _store(session, name, paranoia=paranoia) for name in ('rows', 'sets')}
+    return {name: _store(session, name, paranoia=paranoia) for name in ('other', 'sets')}
 
 
 class Planter:
@@ -146,44 +144,41 @@ def _pairs_by_name(session, store_id) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# A healthy store: the same verdicts, snapshots and canonical state on both forms
+# A healthy store: verdicts, snapshots and canonical state are those of a fresh build
 # --------------------------------------------------------------------------- #
 
-def _same_to_every_audit(session, stores, seen: Counter):
-    info = stores['sets'].widx.schema_info
-    for name in stores:
-        check_invariants(session, name, info)
-        verify_outbox_deltas(session, name, 0, verify_all=False)
-    rows, sets = (snapshot_rows(session, n) for n in ('rows', 'sets'))
-    assert rows == sets
-    a, b = (extract_sql_state(session, n) for n in ('rows', 'sets'))
+def _same_to_every_audit(session, store, seen: Counter):
+    """``sets`` passes the checks, and every audit says of it what it says of ``fresh``, the
+    build of its log that ``Twins.same`` has just made."""
+    info = store.widx.schema_info
+    check_invariants(session, 'sets', info)
+    verify_outbox_deltas(session, 'sets', 0, verify_all=False)
+    assert snapshot_rows(session, 'sets') == snapshot_rows(session, 'fresh')
+    got, built = (extract_sql_state(session, n) for n in ('sets', 'fresh'))
     for part in ('edges', 'edge_counts', 'residues'):
-        assert a[part] == b[part], part
-    assert set(b['derived_flag'].values()) <= {None}
+        assert got[part] == built[part], part
     ledger = projection_ledger(session, 'sets')
-    assert ledger == projection_ledger(session, 'rows')
+    assert ledger == projection_ledger(session, 'fresh')
     seen['pairs'] += ledger['raw']
     seen['closure pairs'] += ledger['P1']
-    seen['derived'] += sum(a['derived_flag'].values())
+    seen['derived'] += sum((o[0], o[2]) in info.derived_families for _, o in got['edges'])
     seen['residues'] += ledger['residues']
 
 
 @pytest.mark.parametrize('level, sync, seed', [('full', True, 1), ('fixpoint', False, 2)])
 def test_a_history_under_the_whole_store_checks(engine, level, sync, seed):
-    """Every commit of both stores passes the checks, the oracle referees the answers, and
-    every audit says the same of both.
+    """Every commit passes the checks, the oracle referees the answers, and every audit says
+    the same of the store and of a fresh build.
 
-    SABOTAGE, 2026-12-27, one at a time, each ``2 failed``:
-    * ``iter_pairs`` yields ``derived=False`` for a set store:
-      ``InvariantViolation: store='sets' [pre-commit] I5: direct edge into derived family
-      lacks the derived flag: StoredPair(subject_id=10, object_id=30, ...``;
-    * ``paths[m] += direct`` dropped from the recount: ``pair sets: path count of
-      (4 (group:a#member) -> 5 (group:b#member)) is 1, the direct edges give 0``.
+    SABOTAGE, 2026-12-27, ``paths[m] += direct`` dropped from the recount, ``2 failed``:
+    ``pair sets: path count of (4 (group:a#member) -> 5 (group:b#member)) is 1, the direct
+    edges give 0``.
     """
     seen: Counter = Counter()
     with Session(engine) as s:
         twins = tk370.Twins(s, sync=sync, paranoia=level, start=CHAINS)
-        _same_to_every_audit(s, twins.stores, seen)
+        twins.same(seen)
+        _same_to_every_audit(s, twins.store, seen)
         r = random.Random(seed)
         for step in range(18):
             if twins.stored and r.random() < 0.35:
@@ -193,36 +188,23 @@ def test_a_history_under_the_whole_store_checks(engine, level, sync, seed):
             twins.write(op, tup)
             if step % 6 == 5:
                 twins.same(seen)
-                _same_to_every_audit(s, twins.stores, seen)
+                _same_to_every_audit(s, twins.store, seen)
     floors = {'pairs': 200, 'closure pairs': 100, 'derived': 5, 'residues': 3, 'allow': 100}
-    assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}
+    assert {k: seen[k] for k, v in floors.items() if seen[k] < v} == {}, seen
 
 
 def test_a_direct_edge_counted_twice_is_healthy(engine):
     """Two direct edges over one pair give two paths to everybody behind it."""
     with Session(engine) as s:
-        stores = _world(s)
-        for name, store in stores.items():
-            for _ in range(2):
-                store.widx.idx.add_edge('member', 'group', 'a', 'viewer', 'doc', '9')
-            s.commit()
-            check_invariants(s, name, store.widx.schema_info)
-        a, b = _pairs_by_name(s, 'rows'), _pairs_by_name(s, 'sets')
-        assert a == b
+        store = _world(s)['sets']
+        for _ in range(2):
+            store.widx.idx.add_edge('member', 'group', 'a', 'viewer', 'doc', '9')
+        s.commit()
+        check_invariants(s, 'sets', store.widx.schema_info)
+        pairs = _pairs_by_name(s, 'sets')
         o = ('viewer', 'doc', '9', '')
-        assert b[('member', 'group', 'a', ''), o] == (2, 2)
-        assert b[('...', 'user', 'u0', ''), o] == (0, 2)
-
-
-def test_the_extractor_still_compares_the_flag_of_a_rows_store():
-    """``None`` (the set form) is not compared; ``False`` on a derived relation is."""
-    key = (('user', 'u', '...', ''), ('doc', '1', 'can_view', ''))
-    tainted = frozenset({('doc', 'can_view')})
-    for flag in (True, None):
-        got = _classify_edges({'edge_counts': {key: 1}, 'derived_flag': {key: flag}}, tainted)
-        assert got == {'derived': {key}, 'untainted': set()}
-    with pytest.raises(AssertionError, match='P3 edge classification disagreement'):
-        _classify_edges({'edge_counts': {key: 1}, 'derived_flag': {key: False}}, tainted)
+        assert pairs[('member', 'group', 'a', ''), o] == (2, 2)
+        assert pairs[('...', 'user', 'u0', ''), o] == (0, 2)
 
 
 def test_the_post_commit_check_reads_one_state(engine, monkeypatch):
@@ -280,7 +262,7 @@ def test_the_audit_reads_on_an_autocommit_session(engine):
         _world(s)
         s.commit()
         want = _pairs_by_name(s, 'sets')
-        assert want == _pairs_by_name(s, 'rows') and len(want) > 20
+        assert len(want) > 20
     with Session(engine.execution_options(isolation_level='AUTOCOMMIT')) as s:
         assert _pairs_by_name(s, 'sets') == want
 
@@ -396,7 +378,7 @@ def _dead_id_in_in(p):
 
 
 def _foreign_id(p):
-    other = Planter(p.s, 'rows').id(*U0)
+    other = Planter(p.s, 'other').id(*U0)
     p.set_in(other, p.id(*A), lambda row, x: row.put(x, 0, 1))
 
 
@@ -465,16 +447,6 @@ def _where_bit_extra(p):
                                block=999, chunks=1))
 
 
-def _edge_row_under_the_mark(p):
-    p.run(insert(Edge.__table__).values(
-        store_id='sets', subject_id=p.id(*U0), object_id=p.id(*A), direct_edge_count=1,
-        indirect_edge_count=1, derived=False))
-
-
-def _mark_taken_away(p):
-    set_form(p.s, 'sets', sets=False)
-
-
 #: fault -> (the plant, what the refusal says)
 FAULTS = {
     'in without out, a path': (_in_without_out, 'is in reach_in and not in reach_out'),
@@ -513,8 +485,6 @@ FAULTS = {
     'wildcard in a family': (_wildcard_in_family, 'lists the wildcard node'),
     'reach_where bit missing': (_where_bit_missing, r'reach_where of .* missing chunks \[\d'),
     'reach_where bit extra': (_where_bit_extra, r'reach_where of .* extra chunks \['),
-    'edge row under the mark': (_edge_row_under_the_mark, 'has rows in zanzibar_edge_v2'),
-    'the mark taken away': (_mark_taken_away, 'is not marked .* has rows in zanzibar_reach_'),
 }
 
 
@@ -531,7 +501,7 @@ def _refused_at_commit(session, plant, clause):
 
 @pytest.mark.parametrize('fault', FAULTS)
 def test_a_planted_fault_is_refused_at_commit(engine, fault):
-    """Each rule of the set form, under ``full``.
+    """Each rule of the sets, under ``full``.
 
     SABOTAGE, 2026-12-27, each check removed alone from ``pairaudit.py`` / ``pairstore.py``
     (``docs/evidence/tk371-self-checks-2026-12-27/sabotage.py``). ``DNR`` is ``Failed: DID
@@ -553,9 +523,7 @@ def test_a_planted_fault_is_refused_at_commit(engine, fault):
     * each empty-row clause (``reach_in``, ``reach_out``, family, ``reach_where``): DNR;
     * family, dead id / not its own / node not listed: DNR; wildcard and born twice: ``is in
       the family (...), not its own``;
-    * ``reach_where`` not compared: both ``reach_where bit`` cases, DNR;
-    * the edge-row check of a marked store: ``edge row under the mark``, DNR;
-    * ``_set_table_with_rows`` answers ``None``: ``the mark taken away``, ``I3: concrete``.
+    * ``reach_where`` not compared: both ``reach_where bit`` cases, DNR.
     """
     plant, clause = FAULTS[fault]
     with Session(engine) as s:
@@ -586,51 +554,9 @@ def test_the_delta_verifier_and_the_extractor_refuse_too(engine, fault):
                 read()
 
 
-def test_edge_rows_beside_pair_rows_on_a_rows_store(engine):
-    """A rows store that holds a row of any pair table is reported.
-
-    SABOTAGE, 2026-12-27, ``_set_table_with_rows`` without one of its four tables, each
-    of the four: ``Failed: DID NOT RAISE InvariantViolation``."""
-    with Session(engine) as s:
-        _world(s, paranoia='full')
-        ids = Planter(s, 'rows').ids
-        i = ids['...', 'user', 'u0', '']
-        body = pairsets.encode_bits(1, pairsets.LAYOUT)
-        for table, statement in (
-                ('family', insert(FAMILY).values(store_id='rows', chunk=0, type='user',
-                                                 predicate='...', body=body)),
-                ('in', insert(IN).values(object_id=i, chunk=0, body=body)),
-                ('out', insert(OUT).values(subject_id=i, chunk=0, body=body)),
-                ('where', insert(WHERE).values(subject_id=i, type='doc', predicate='viewer',
-                                               block=0, chunks=1))):
-            s.connection().execute(statement)
-            with pytest.raises(InvariantViolation, match=f'has rows in zanzibar_reach_{table}'):
-                s.commit()
-            s.rollback()
-
-
-def test_a_rows_store_without_the_pair_tables_is_audited(engine):
-    """A database that was never given ``create_all`` for them.
-
-    SABOTAGE, 2026-12-27, the table not looked for first:
-    ``sqlite3.OperationalError: no such table: zanzibar_reach_family_v2``."""
-    with Session(engine) as s:
-        _world(s)
-        s.commit()
-    with engine.begin() as conn:
-        for name in ('out', 'in', 'family', 'where'):
-            conn.exec_driver_sql(f'drop table zanzibar_reach_{name}_v2')
-    with Session(engine) as s:
-        assert len(list(pairstore.iter_pairs(s, 'rows'))) > 20
-
-
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_a_residue_that_overlaps_a_derived_edge(engine, form):
-    """I6 needs to know which direct edges the processor wrote; the set form keeps no flag, so
-    every direct edge into a derived relation is one.
-
-    SABOTAGE, 2026-12-27, ``flagged = e.derived`` (a set store then has no holder):
-    ``[sets]`` alone, ``DID NOT RAISE InvariantViolation``."""
+def test_a_residue_that_overlaps_a_derived_edge(engine):
+    """I6 needs to know which direct edges the processor wrote; no flag is stored, so every
+    direct edge into a derived relation is one."""
     with Session(engine) as s:
         _world(s, paranoia='full')
 
@@ -641,34 +567,28 @@ def test_a_residue_that_overlaps_a_derived_edge(engine, form):
                 residues.c.stars, residues.c.neg, residues.c.upos)
                 .where(residues.c.object_node_id == doc)).first()
             p.run(delete(residues).where(residues.c.object_node_id == doc))
-            p.run(delete(ResidueRef.__table__).where(
-                ResidueRef.__table__.c.object_node_id == doc))
             p.run(insert(residues).values(
-                store_id=form, object_node_id=doc, relation='can_view',
+                store_id='sets', object_node_id=doc, relation='can_view',
                 stars='[["user", "..."]]', neg=json.dumps([holder]), upos='[]', version=1))
-            if form == 'rows':
-                p.run(insert(ResidueRef.__table__).values(
-                    store_id=form, subject_node_id=holder, object_node_id=doc))
-            else:                               # the sets follow the row, as a writer's do
-                was = residuesets.NOTHING if old is None else (
-                    [tuple(x) for x in json.loads(old.stars)], json.loads(old.neg),
-                    json.loads(old.upos))
-                residuesets.apply(p.s, form, [(doc, 'doc', 'can_view', was,
-                                               ([('user', '...')], [holder], []))])
+            # the sets follow the row, as a writer's do
+            was = residuesets.NOTHING if old is None else (
+                [tuple(v) for v in json.loads(old.stars)], json.loads(old.neg),
+                json.loads(old.upos))
+            residuesets.apply(p.s, 'sets', [(doc, 'doc', 'can_view', was,
+                                             ([('user', '...')], [holder], []))])
 
         s.connection()
         s.commit()                                                          # control
-        plant(Planter(s, form))
+        plant(Planter(s))
         with pytest.raises(InvariantViolation, match='neg overlaps derived-edge holders'):
             s.commit()
 
 
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_a_flip_the_outbox_does_not_report(engine, monkeypatch, form):
-    """The guard hears which pairs a write call inserted or deleted on either form.
+def test_a_flip_the_outbox_does_not_report(engine, monkeypatch):
+    """The guard hears which pairs a write call inserted or deleted.
 
     SABOTAGE, 2026-12-27, ``note_edge_flips`` not called by ``Overlay._insert_edges``:
-    ``DID NOT RAISE InvariantViolation`` on both forms."""
+    ``DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
         stores = _world(s, paranoia='full')
 
@@ -678,7 +598,7 @@ def test_a_flip_the_outbox_does_not_report(engine, monkeypatch, form):
         assert hasattr(Overlay, '_send_flips')
         monkeypatch.setattr(Overlay, '_send_flips', unsent)
         with pytest.raises(InvariantViolation, match='closure flip not in the outbox'):
-            stores[form].add_tuple('user:new', 'member', 'group:a')
+            stores['sets'].add_tuple('user:new', 'member', 'group:a')
 
 
 def test_residue_paranoia_does_not_audit_the_store(engine, monkeypatch):
@@ -728,73 +648,31 @@ def test_a_node_listed_twice_in_one_call_is_refused(engine):
 # Builds, rebuilds and savepoints
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.parametrize('bulk', [True, False])
-def test_a_build_into_a_marked_store_writes_sets(engine, bulk):
-    """``build_index`` into an EMPTY store that ``start_in_set_form`` marked keeps the mark AND
-    writes what the mark says, so no check denies what was granted.
-
-    SABOTAGE, 2026-12-27, ``bulk_build`` not asking the mark (``[True]`` alone):
-    ``InvariantViolation: store='idx' [pre-commit] store 'idx' is marked as keeping its pairs
-    as sets and has rows in zanzibar_edge``; with that check of ``iter_pairs`` off too:
-    ``pair sets: no pair is stored, though 29 nodes count direct edges``."""
-    with Session(engine) as s:
-        _world(s)
-        set_up = pairsets.PairSets(s, 'idx')
-        s.add(IndexStore(id='idx'))
-        s.commit()
-        start_in_set_form(s, 'idx')
-        s.commit()
-        install_paranoia(s, 'idx', level='full')
-        built = build_index(s, 'rows', index_store_id='idx', bulk=bulk)
-        assert s.execute(select(IndexStore.description)
-                         .where(IndexStore.id == 'idx')).scalar() == SETS_FORM
-        assert not s.execute(select(Edge.id).where(Edge.store_id == 'idx')).all()
-        assert _pairs_by_name(s, 'idx') == _pairs_by_name(s, 'rows')
-        assert set_up.orphans() == {}
-        check_invariants(s, 'idx', built.widx.schema_info)
-        for q in (('...', 'user', 'u0', 'viewer', 'doc', '1'),
-                  ('...', 'user', 'u0', 'member', 'group', 'c'),
-                  ('...', 'user', 'u0', 'can_edit', 'doc', '1')):
-            assert built.widx.check(*q), q
-
-
 def test_rebuild_under_full_paranoia(engine):
-    """``rebuild_index`` turns a store on rows into one on sets, and the checks of its commit
-    see that: the mark is made with the sets. A second rebuild keeps it."""
+    """``rebuild_index`` passes the checks of its own commit, and a second one too."""
     with Session(engine) as s:
         _world(s, paranoia='off')
         s.commit()
-        built = build_index(s, 'rows', index_store_id='idx')
-        s.add(IndexStore(id='idx2'))
-        s.commit()
-        start_in_rows_form(s, 'idx2')
-        s.commit()
-        build_index(s, 'rows', index_store_id='idx2')
+        built = build_index(s, 'sets', index_store_id='idx')
+        build_index(s, 'sets', index_store_id='idx2')
         want = snapshot_rows(s, 'idx')
         assert snapshot_rows(s, 'idx2') == want
-        # as a store on rows of before sets was: with no mark
-        s.execute(update(IndexStore).where(IndexStore.id == 'idx2').values(description=''))
-        s.commit()
         install_paranoia(s, 'idx2', built.widx.schema_info, level='full')
         for _ in range(2):
-            rebuild_index(s, 'rows', index_store_id='idx2')
-            assert s.execute(select(IndexStore.description)
-                             .where(IndexStore.id == 'idx2')).scalar() == SETS_FORM
+            rebuild_index(s, 'sets', index_store_id='idx2')
             assert snapshot_rows(s, 'idx2') == want
 
 
-@pytest.mark.parametrize('form', ['rows', 'sets'])
-def test_a_savepoint_under_full_paranoia(engine, form):
+def test_a_savepoint_under_full_paranoia(engine):
     """A rolled-back savepoint leaves nothing for the commit to refuse, a released one passes,
     and a fault planted inside a savepoint is refused at its release (SQLAlchemy fires
     ``before_commit`` there too) and not only by the commit of the whole transaction.
 
-    SABOTAGE, 2026-12-27, ``before_commit`` returning inside a savepoint: ``[sets]``,
-    ``Failed: DID NOT RAISE InvariantViolation``."""
+    SABOTAGE, 2026-12-27, ``before_commit`` returning inside a savepoint: ``Failed: DID NOT RAISE InvariantViolation``."""
     with Session(engine) as s:
         stores = _world(s, paranoia='full')
-        widx, proc = stores[form].widx, stores[form].proc
-        before = _pairs_by_name(s, form)
+        widx, proc = stores['sets'].widx, stores['sets'].proc
+        before = _pairs_by_name(s, 'sets')
         s.commit()
 
         def write(name):
@@ -806,17 +684,16 @@ def test_a_savepoint_under_full_paranoia(engine, form):
         write('gone')
         point.rollback()
         s.commit()
-        assert _pairs_by_name(s, form) == before
+        assert _pairs_by_name(s, 'sets') == before
         s.commit()
         with s.begin_nested():
             write('kept')
         s.commit()
-        assert len(_pairs_by_name(s, form)) > len(before)
+        assert len(_pairs_by_name(s, 'sets')) > len(before)
         s.commit()
-        if form == 'sets':
-            s.connection()
-            point = s.begin_nested()
-            _in_without_out(Planter(s))
-            with pytest.raises(InvariantViolation, match='not in reach_out'):
-                point.commit()
-            s.rollback()
+        s.connection()
+        point = s.begin_nested()
+        _in_without_out(Planter(s))
+        with pytest.raises(InvariantViolation, match='not in reach_out'):
+            point.commit()
+        s.rollback()

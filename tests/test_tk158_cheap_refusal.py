@@ -50,8 +50,6 @@ its sha256 re-checked after), the named tests run on the mutated tree; literal o
   M5 D1's count-first block disabled (``if False:``; back to load-then-count) -> test 3
      RED, ``1 failed``: ``AssertionError: the refused write loaded 1000 Edge rows
      (expected 0)``.
-  M6 the A count drops its ``store_id`` filter -> test 4b RED, ``1 failed``:
-     ``AssertionError: (2, 1) != (1, 1) for (2, 1)``.
   M7 the A count filters ``subject_id`` instead of ``object_id`` -> test 4a RED,
      ``1 failed``: ``AssertionError: (5, 4) != (0, 4) for pair (1, 2)``.
   M8 the over-cap cycle point lookup disabled -> test 7 RED, ``1 failed``:
@@ -62,6 +60,10 @@ its sha256 re-checked after), the named tests run on the mutated tree; literal o
 FIX-stage sabotage, 2026-10-22 (same procedure, runner
 ``.scratch/tk158-tk3/tk158fix_sabotage.py``), for tests 8-10 and the MultiSet
 ``_old_lengths``:
+
+Since TK-372 (S10) the pairs are compressed sets: M5 and F1 were run again on that form (the
+docstrings of tests 3 and 8), and the mutant of the count's ``store_id`` filter and its test
+are gone, because the pair tables have no store column.
 
   F1 the count==load mismatch guard disabled (``if False and ...``) -> test 8 RED,
      ``1 failed``: ``Failed: DID NOT RAISE InvariantViolation``.
@@ -77,18 +79,16 @@ Instrument control: each test was run green on the unmutated tree first, and eac
 mutant's anchor was asserted to match exactly once before applying it.
 """
 
-from collections import Counter
 
 import pytest
-from sqlalchemy import event, text
 from sqlmodel import Session, func, select
 
 from tests import oracle as O
 from tests.dbengine import shared_engine
-from zanzibar.graphindex.pairform import start_in_rows_form
+from zanzibar.graphindex.pairfacts import SetPairs
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node
+from zanzibar.graphindex.models import DeltaOutbox, Node
 from zanzibar.graphindex.pairstore import iter_pairs
 import zanzibar.graphindex.core as core
 from zanzibar.schema import ClosureFanoutExceeded, PathCountExceeded
@@ -292,7 +292,7 @@ def test_refusal_leaves_evaluator_equal_to_a_fresh_rebuild(tmp_path, case, rebui
         _assert_equals_fresh_rebuild(cs)
         assert cs.source.evaluator_watermark == cs.watermark() == head, (
             f'evaluator_watermark {cs.source.evaluator_watermark} != log head {head}')
-        assert _db_rows(session) == rows_before    # log, Edge rows, outbox, nodes
+        assert _db_rows(session) == rows_before    # pairs, outbox, log, nodes
         for q in _grid(schema):
             want = oracle.check(*q)
             assert cs.source.check(*q) is want, q
@@ -334,32 +334,32 @@ def test_refusal_does_not_rebuild(tmp_path, case, monkeypatch):
 # 3. The refusal does not load the closure region
 # --------------------------------------------------------------------------- #
 
-def test_refusal_loads_no_region_rows(tmp_path):
+def test_refusal_loads_no_region_pairs(tmp_path, monkeypatch):
+    """A refused write reads at most ``cap + 1`` pairs at a time, never the region it is
+    refused for (1000 nodes).
+
+    Sabotage (2026-12-29): the count-first block of ``core.py::_region`` disabled: ``12 failed, 7 passed``."""
     engine = shared_engine(tmp_path, 'noload.db')
     session = Session(engine)
     try:
         cs = Store(session, 's', schema=UNION_SCHEMA, sync=True)
-        start_in_rows_form(session, 's')             # it counts the edge rows loaded
-        session.commit()
         cs.widx.idx.max_closure_fanout = 0
         for i in range(1000):
             cs.add_tuple('...', 'user', f'u{i}', 'member', 'group', 'big')
         cs.widx.idx.max_closure_fanout = 10
-        loaded = _Counter()
+        loaded: list[int] = []
+        for name in ('into', 'out_of', 'direct_into', 'block', 'paths_into', 'paths_out_of'):
+            real = getattr(SetPairs, name)
 
-        def on_load(target, *_):
-            loaded.n += 1
-        event.listen(Edge, 'load', on_load)
-        event.listen(Edge, 'refresh', on_load)
-        try:
-            with pytest.raises(ClosureFanoutExceeded):
-                cs.add_tuple('member', 'group', 'big', 'viewer', 'doc', 'd')
-        finally:
-            event.remove(Edge, 'load', on_load)
-            event.remove(Edge, 'refresh', on_load)
-        # Observed 2026-10-22: 0 -- the reverse-edge pre-check in `_add_edge_locked`
-        # and the over-cap cycle point lookup both find no row.
-        assert loaded.n == 0, f'the refused write loaded {loaded.n} Edge rows (expected 0)'
+            def counting(self, *a, _real=real, **k):
+                found = list(_real(self, *a, **k))
+                loaded.append(len(found))
+                return found
+            monkeypatch.setattr(SetPairs, name, counting)
+        with pytest.raises(ClosureFanoutExceeded):
+            cs.add_tuple('member', 'group', 'big', 'viewer', 'doc', 'd')
+        assert loaded, 'the instrument saw no read at all'
+        assert max(loaded) <= 10 + 1, f'the refused write loaded {loaded} pairs'
     finally:
         session.close()
         engine.dispose()
@@ -369,63 +369,24 @@ def test_refusal_loads_no_region_rows(tmp_path):
 # 4. The counts equal what the old code loaded
 # --------------------------------------------------------------------------- #
 
-class MultiSet(Counter):
-    """The class the old code counted with (``graphindex/multiset.py`` until 2026-12-25)."""
-
-    def __setitem__(self, key, value):
-        if not isinstance(value, int):
-            raise TypeError(f'value {value} is not an integer')
-        if value < 0:
-            raise ValueError(f'value {value} is negative')
-        if value == 0:
-            super().__delitem__(key)
-        else:
-            super().__setitem__(key, value)
-
-    def __add__(self, other):
-        out = self.copy()
-        out += other  # error if adding negative counts, instead of ignoring
-        return out
-
-    def __sub__(self, other):
-        out = self.copy()
-        out -= other  # error if subtracting larger counts, instead of ignoring
-        return out
-
-    def __neg__(self):
-        raise ValueError('cannot negate')
-
-
 def _old_lengths(idx, s, o):
-    """The pre-TK158 accounting, verbatim: load A and D as rows into ``MultiSet``s keyed
-    by node id with value ``indirect_edge_count`` (as ``_add_direct_edge_unsafe``
-    did), take len(). A MultiSet DROPS a zero-valued key, so this differs from
-    ``count(*)`` exactly on a zero-count (I1-violating) row -- test 8 pins that case;
-    a set of row keys would equal ``count(*)`` by the unique constraint and could not
-    see it (TK158 FIX, 2026-10-22)."""
-    a, d = MultiSet(), MultiSet()
-    for e in stored_pairs(idx.session, idx.store_id):
-        if e.object_id == s:
-            a[e.subject_id] = e.indirect_edge_count
-        if e.subject_id == o:
-            d[e.object_id] = e.indirect_edge_count
-    return len(a), len(d)
+    """The pre-TK158 accounting: every pair that ends on ``s`` or starts at ``o``, loaded and
+    counted."""
+    pairs = list(stored_pairs(idx.session, idx.store_id))
+    return sum(p.object_id == s for p in pairs), sum(p.subject_id == o for p in pairs)
 
 
-def _bare_index(tmp_path, name, rows=False):
+def _bare_index(tmp_path, name):
     engine = shared_engine(tmp_path, name)
     session = Session(engine)
     for sid in ('s', 'other'):
         session.add(IndexStore(id=sid))
     session.commit()
-    if rows:                        # the planted damage is a zero-count edge row
-        start_in_rows_form(session, 's')
-        session.commit()
     return engine, session, ReachabilityIndex(session, store_id='s', max_closure_fanout=0)
 
 
 def test_region_counts_equal_old_loaded_lengths_over_shapes(tmp_path):
-    engine, session, idx = _bare_index(tmp_path, 'counts.db', rows=True)
+    engine, session, idx = _bare_index(tmp_path, 'counts.db')
     try:
         # userset, object, product, a diamond (path counts > 1) and a chain
         for i in range(4):
@@ -456,31 +417,6 @@ def test_region_counts_equal_old_loaded_lengths_over_shapes(tmp_path):
         idx.add_edge('member', 'group', 'top', 'viewer', 'doc', 'd')
         session.commit()
     finally:
-        session.close()
-        engine.dispose()
-
-
-def test_region_counts_are_scoped_to_the_store(tmp_path):
-    engine, session, idx = _bare_index(tmp_path, 'scoped.db', rows=True)
-    try:
-        idx.add_edge('...', 'user', 'a', 'member', 'group', 'g')
-        session.flush()
-        g = session.exec(select(Node).where(Node.name == 'g')).one().id
-        a = session.exec(select(Node).where(Node.name == 'a')).one().id
-        # A foreign store's row that names the same node ids. The edge table's keys forbid it on a
-        # server since 2026-12-25, not in a database made before that: drop them (rolled back below).
-        if not core.is_sqlite(session):
-            for key in ('zanzibar_edge_v2_store_subject_fkey', 'zanzibar_edge_v2_store_object_fkey'):
-                session.execute(text(f'ALTER TABLE zanzibar_edge_v2 DROP CONSTRAINT {key}'))
-        session.add(Edge(store_id='other', subject_id=a, object_id=g,
-                         direct_edge_count=1, indirect_edge_count=1))
-        session.flush()
-        for s, o in ((g, a), (a, g)):
-            got = idx._closure_region_counts(s, o)
-            want = _old_lengths(idx, s, o)
-            assert got == want, f'{got} != {want} for {(s, o)}'
-    finally:
-        session.rollback()
         session.close()
         engine.dispose()
 
@@ -577,27 +513,21 @@ def test_over_cap_cycle_is_reported_as_a_cycle(tmp_path):
 # 8. The runtime guard fires on a zero-count (I1-violating) row
 # --------------------------------------------------------------------------- #
 
-def test_count_load_mismatch_guard_fires_on_a_zero_count_row(tmp_path):
-    """``count(*)`` counts a zero-count ``Edge`` row the loaded ``MultiSet`` drops, so
-    on an (already corrupt, I1-violating) store the two disagree. An ADMITTED capped add
-    must then refuse with an ``InvariantViolation`` instead of expanding on a region its
-    admission arithmetic did not see. Since 2026-12-25 the row itself is refused where it is
-    read (``Overlay._add``), before the two are compared. Also the instrument control for
-    ``_old_lengths``: it must SEE the difference (a set of row keys would not)."""
-    engine, session, idx = _bare_index(tmp_path, 'zero.db', rows=True)
+def test_count_load_mismatch_guard_fires(tmp_path, monkeypatch):
+    """An ADMITTED capped add whose count of the region and loaded region disagree is refused,
+    not expanded on a region its admission arithmetic did not see. The sets cannot hold the
+    disagreement (a pair has at least one path), so the count is the thing made wrong.
+
+    Sabotage (2026-12-29): the comparison disabled in ``core.py::_region``: ``1 failed, 18 passed``."""
+    engine, session, idx = _bare_index(tmp_path, 'mismatch.db')
     try:
         idx.add_edge('...', 'user', 'a', 'member', 'group', 'g')
-        idx.add_edge('...', 'user', 'b', 'member', 'group', 'other')
         session.flush()
-        g = session.exec(select(Node).where(Node.name == 'g')).one().id
-        b = session.exec(select(Node).where(Node.name == 'b')).one().id
-        session.add(Edge(store_id='s', subject_id=b, object_id=g,
-                         direct_edge_count=0, indirect_edge_count=0))
-        session.flush()
-        assert idx._closure_region_counts(g, -1) == (2, 0)
-        assert _old_lengths(idx, g, -1) == (1, 0)
+        real = ReachabilityIndex._closure_region_counts
+        monkeypatch.setattr(ReachabilityIndex, '_closure_region_counts',
+                            lambda self, s, o: (real(self, s, o)[0] + 1, real(self, s, o)[1]))
         idx.max_closure_fanout = 10_000
-        with pytest.raises(InvariantViolation, match='a zero-count closure row is stored'):
+        with pytest.raises(InvariantViolation, match='closure region count mismatch'):
             idx.add_edge('member', 'group', 'g', 'viewer', 'doc', 'd')
     finally:
         session.rollback()
@@ -613,7 +543,7 @@ def test_suspended_cap_takes_no_region_count(tmp_path, monkeypatch):
     """Inside ``fanout_cap_suspended`` the cap can only warn, from the loaded lengths,
     so ``_closure_region_counts`` must not run (it cost 9.4% of a 1700-row
     ``catch_up``). The over-cap add is admitted, as before."""
-    engine, session, idx = _bare_index(tmp_path, 'susp.db', rows=True)
+    engine, session, idx = _bare_index(tmp_path, 'susp.db')
     try:
         for i in range(5):
             idx.add_edge('...', 'user', f'u{i}', 'member', 'group', 'g')

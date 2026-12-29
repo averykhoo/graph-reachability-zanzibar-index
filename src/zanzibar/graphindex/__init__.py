@@ -8,7 +8,7 @@ Most programs reach it through ``zanzibar.store.Store``, whose ``lookup`` /
 ``lookup_reverse`` return this package's ``LookupResult``. ``stored_pairs`` reads every pair
 the index holds.
 """
-from .models import PermissionDelta, IndexStore, Node, Edge  # noqa: F401  (PermissionDelta: internal)
+from .models import PermissionDelta, IndexStore, Node  # noqa: F401  (PermissionDelta: internal)
 from .core import ReachabilityIndex, AdmissionRejected, WriteLockUnsafe
 from .cascade_mark import CascadeNotRun
 from .invariants import InvariantViolation
@@ -23,7 +23,6 @@ from .processor import DeltaProcessor
 __all__ = [
     "IndexStore",
     "Node",
-    "Edge",
     "ReachabilityIndex",
     "WildcardIndex",
     "LookupResult",

@@ -1,13 +1,12 @@
-"""What one write reads and changes of a store's pairs in the set form: ``SetWrites``, the
-``pairsets.py`` counterpart of ``pairstore.py::RowPairs``. An ``Overlay`` picks one of the two
-from the mark it read with the store lock (``pairform.py``).
+"""What one write reads and changes of a store's pairs: ``SetWrites``, what an ``Overlay``
+reaches them through.
 
 Its changes go to all four ``zanzibar_reach_*`` tables through ``PairSets.apply``, each as the
 net change of a pair, and a concrete node is in ``zanzibar_reach_family_v2`` from the statement
 after its insert to the one before its delete. A raise part way leaves the tables half changed:
 the overlay is then torn and the transaction refuses to commit.
 """
-# TK-370 (row G7 of docs/tk334-breakdown-2026-12-26.md); what differs from the rows and why:
+# TK-370 (row G7 of docs/tk334-breakdown-2026-12-26.md):
 # docs/tk370-pair-writes-2026-12-26.md. The pins: tests/test_tk370_pair_writes.py.
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ def _concrete(nodes: Iterable[Node]) -> list[tuple[int, str, str]]:
 
 
 class SetWrites(SetPairs):
-    """``RowPairs`` on ``zanzibar_reach_*``: the reads of ``SetPairs`` and the changes. Only
+    """The reads of ``SetPairs`` and the changes, on ``zanzibar_reach_*``. Only
     inside a write call, which holds the store lock; the ids given are of this store."""
 
     def __init__(self, session: Session, store_id: str):
@@ -50,9 +49,8 @@ class SetWrites(SetPairs):
         return [(p.s, p.o) for p in stored if p.n == 0 or p.again]
 
     def send_new(self, changed: Collection[Any]) -> list[tuple[int, int]]:
-        """Add the changed pairs the database does not hold. ``(subject, object)`` of the pairs
-        that ``RowPairs`` would insert: the new ones and those that went and came back. A
-        pair's ``id`` is left alone: only ``RowPairs`` asks for it."""
+        """Add the changed pairs the database does not hold. ``(subject, object)`` of the new
+        ones and of those that went and came back."""
         self._apply({(p.s, p.o): (p.d, p.n) for p in changed if p.n0 == 0 and p.n > 0})
         return [(p.s, p.o) for p in changed if p.n > 0 and (p.n0 == 0 or p.again)]
 

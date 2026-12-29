@@ -230,12 +230,12 @@ Module map and pointers: `docs/architecture/overview.md`.
   and closed rows; the key is `docs/architecture/overview.md` § "Renamed in TK120". No
   compatibility shims exist.
 - **`src/zanzibar/graphindex/`** — the graph index. `ReachabilityIndex` (core.py)
-  materializes the full transitive closure as ref-counted edges, so `check` is O(1);
+  materializes the full transitive closure as ref-counted pairs, so `check` is O(1);
   `WildcardIndex` (wildcard.py) adds materialized `*` bridges and the derived-relation read
   path (edge probe + residue). **Boolean operators are derived predicates**: `processor.py`
   (the delta processor: reconcile + per-stratum cascade over the outbox), `outbox.py`
   (`DeltaOutbox`; write paths return None, deltas are rows), `invariants.py` (I1–I12
-  checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (`Edge.derived`,
+  checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (the pair sets,
   `Residue`). Offline bulk bootstrap for `build_index`: `closure_stream.py` + `bulk_build.py`.
 - **`src/zanzibar/setengine/`** — the set engine. Stores only raw tuples (`RelationTuple`),
   builds no closure, computes memberships on the fly with bitmap algebra, and **supports

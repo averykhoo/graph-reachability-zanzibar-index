@@ -161,7 +161,7 @@ _EXPECTED_ALL = {
         'SetEngine', 'SetLookupResult', 'MemberSet', 'RelationTuple', 'SetOps', 'PySets',
         'RoaringSets'},
     'zanzibar.graphindex': {
-        'ReachabilityIndex', 'WildcardIndex', 'LookupResult', 'Node', 'Edge', 'IndexStore',
+        'ReachabilityIndex', 'WildcardIndex', 'LookupResult', 'Node', 'IndexStore',
         'outbox_watermark', 'prune_outbox', 'stored_pairs', 'StoredPair',
         'DeltaProcessor'},   # DeltaProcessor: TK153 F8, 2026-10-17
     'zanzibar.store': {

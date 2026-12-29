@@ -66,7 +66,8 @@ outbox frontier to keys (§5.2), reconcile each, advance; assert quiescence afte
   a symbolic flip must re-derive the concrete edge-holders on that object, not just
   the residue.
 * **State per (object, derived relation)**: materialised **derived edges** for
-  concretely-supported members (`Edge.derived`, written through the ordinary façade
+  concretely-supported members (direct pairs into the derived node, which only the processor
+  writes, I5; written through the ordinary façade
   path so bridges/counts/cycle-checks/delta-emission behave normally — emitted deltas
   drive the next stratum), plus one **residue** row (`Residue`): `stars` =
   intensionally covered subject shapes, `neg` = star-covered-but-excluded concrete

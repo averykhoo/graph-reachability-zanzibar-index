@@ -18,7 +18,6 @@ from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import install_paranoia, snapshot_rows
 from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
-from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
@@ -43,15 +42,12 @@ def bare(name, rel, obj, s_type='user'):
 
 class World:
     def __init__(self, engine, schema, store_id='g', paranoia='residue',
-                 processor=DeltaProcessor, rows=False):
+                 processor=DeltaProcessor):
         self.schema, self.engine, self.store_id = schema, engine, store_id
         self.rs = parse_openfga_schema(schema)
         self.session = Session(engine)
         self.session.add(IndexStore(id=store_id))
         self.session.commit()
-        if rows:                        # a row for each pair; a new store takes sets
-            start_in_rows_form(self.session, store_id)
-            self.session.commit()
         install_paranoia(self.session, store_id, self.rs.schema_info, level=paranoia)
         self.widx = WildcardIndex(ReachabilityIndex(self.session, store_id=store_id),
                                   self.rs.schema_info)
@@ -93,7 +89,7 @@ class World:
             select(Node).where(Node.store_id == self.store_id)).all()}
         edges = Counter(
             (name[e.subject_id], name[e.object_id], e.direct_edge_count,
-             e.indirect_edge_count, e.derived)
+             e.indirect_edge_count)
             for e in iter_pairs(self.session, self.store_id))
         residues = {
             name[r.object_node_id]: (r.stars, frozenset(name.get(i) for i in json.loads(r.neg)),
