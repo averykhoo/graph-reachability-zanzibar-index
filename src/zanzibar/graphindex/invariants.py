@@ -833,7 +833,7 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
       no claim to compare, so a change the outbox does not report is checked;
     * ``verify_all``: every stored pair (a set member), plus every (a, c) with a direct
       pair a -> b and a stored pair b -> c. The whole-store audit refuses damaged sets
-      before the second search can report, so no test reaches that search on its own.
+      first, so no test shows what this branch or the BFS adds to it.
 
     ``require_rows`` (the guard passes it on a schema with derived relations, where the
     cascade reads the outbox): a touched pair with no outbox row in the range whose

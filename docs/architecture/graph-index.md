@@ -5,7 +5,7 @@ Full design: `docs/specs/wildcard-materialization-spec.md` (cited as `spec §N` 
 
 ## Closure core (`core.py`)
 
-How pairs were stored before, and the set form beside the rows: [`index-history.md`](./index-history.md).
+How pairs were stored before: [`index-history.md`](./index-history.md).
 
 `ReachabilityIndex` materialises the full transitive closure of a DAG as ref-counted
 pairs, stored as compressed sets (`models.py::ReachOut` / `ReachIn` and their indexes). Per

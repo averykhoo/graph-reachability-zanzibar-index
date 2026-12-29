@@ -144,6 +144,9 @@ DELETE FROM zanzibar_residue       WHERE store_id = :id;
 DELETE FROM zanzibar_node          WHERE store_id = :id;
 DELETE FROM zanzibar_delta_outbox  WHERE store_id = :id;
 DELETE FROM zanzibar_index_cursor  WHERE index_store_id = :id;
+-- the next two only if 0.1.4 wrote it
+DELETE FROM zanzibar_index_entity     WHERE store_id = :id;
+DELETE FROM zanzibar_index_generation WHERE store_id = :id;
 DELETE FROM zanzibar_store         WHERE id = :id;
 ```
 

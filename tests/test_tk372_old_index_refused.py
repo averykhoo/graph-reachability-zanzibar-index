@@ -281,6 +281,7 @@ def test_the_delete_statements_for_a_0_1_x_store(tmp_path):
     Sabotage (2026-12-29, SQLite and PostgreSQL 16, each alone): the `zanzibar_edge` statement
     dropped, or moved after the node one, `IntegrityError ... FOREIGN KEY constraint failed` and
     `ForeignKeyViolation`; the `zanzibar_residue_ref` one dropped, `assert not True` (2 rows left).
+    Either statement for a table of 0.1.4 dropped: `assert not True`, 1 row left.
     """
     doc = (pathlib.Path(__file__).parents[1] / 'userdocs' / 'reference' / 'tables.md').read_text(
         encoding='utf-8')
@@ -289,6 +290,11 @@ def test_the_delete_statements_for_a_0_1_x_store(tmp_path):
     tables = {t: 'store_id' for t in OLD_INDEX}
     tables.update(zanzibar_store='id', zanzibar_index_cursor='index_store_id')
     engine = old_database(tmp_path)
+    with engine.begin() as c:               # the dump is of 0.1.3: these two came with 0.1.4
+        for added in ('zanzibar_index_entity', 'zanzibar_index_generation'):
+            c.execute(text(f'create table {added} (store_id varchar not null)'))
+            c.execute(text(f"insert into {added} values ('a'), ('b')"))
+            tables[added] = 'store_id'
     if engine.dialect.name == 'sqlite':
         event.listen(engine, 'connect', lambda dbapi, _: dbapi.execute('PRAGMA foreign_keys=ON'))
         engine.dispose()                        # so that every connection from here on has it
