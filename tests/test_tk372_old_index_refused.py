@@ -245,7 +245,8 @@ def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
     tables = (DUMPS.parents[2] / 'userdocs/reference/tables.md').read_text(encoding='utf-8')
     block = tables.split('-- the graph index')[1].split('-- the next four')[0]
     statements = [x.strip() for x in block.replace('_v2', '').split(';') if x.strip()]
-    assert len(statements) == 9, statements
+    # six of them are for the tables of sets, which no 0.1.x database has: skipped below
+    assert len(statements) == 15, statements
     engine = old_database(tmp_path)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:

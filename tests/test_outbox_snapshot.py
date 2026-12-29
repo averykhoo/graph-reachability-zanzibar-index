@@ -54,7 +54,9 @@ from zanzibar.graphindex import (DeltaProcessor, outbox_watermark, prune_outbox,
                                  stored_pairs)
 from zanzibar.graphindex.invariants import (check_invariants, install_paranoia,
                                             verify_outbox_deltas)
-from zanzibar.graphindex.models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node
+from zanzibar.graphindex.models import (OUTBOX_SNAPSHOT, DeltaOutbox, Edge, IndexStore,
+                                        Node)
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
@@ -122,6 +124,18 @@ def _built(engine, rows=BASE):
     report = build_index(session, 's', index_store_id='x')
     assert report.constructor == 'bulk'
     return store, session
+
+
+def _built_as_rows(engine):
+    """``_built``, the index kept as a row for each pair (a new one takes sets)."""
+    _source(engine).session.close()
+    session = _open(engine)
+    session.add(IndexStore(id='x'))
+    session.commit()
+    start_in_rows_form(session, 'x')
+    session.commit()
+    assert build_index(session, 's', index_store_id='x').constructor == 'bulk'
+    return session
 
 
 def _built_in_place(engine):
@@ -359,7 +373,7 @@ def test_a_cascade_from_before_a_build_is_refused_not_skipped(engine):
 def test_the_verifier_checks_every_pair_across_a_build(engine, plant):
     """Before, the verifier had one claim per built pair to check. Now the build's row says
     "all of them", so a wrong closure row is still found with no claim naming it."""
-    _, session = _built(engine)
+    session = _built_as_rows(engine)             # the planted damage is an edge row
     verify_outbox_deltas(session, 'x', 0)                    # healthy
     head = outbox_watermark(session, 'x')
     if plant == 'ghost':

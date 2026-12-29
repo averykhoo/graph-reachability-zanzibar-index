@@ -38,7 +38,7 @@ from array import array
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar.schema import RuleSet
@@ -49,7 +49,7 @@ from . import pairform, pairsets, residuesets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
-from .models import Edge, Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue, ResidueRef
+from .models import Edge, IndexStore, Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue, ResidueRef
 from .outbox import write_snapshot_marker
 
 if TYPE_CHECKING:
@@ -471,21 +471,25 @@ def _write_residues(session: Session, store_id: str, ids: array, waiting: _Waiti
 @own_autoflush()
 def bulk_build(session: Session, source_store_id: str, index_store_id: str,
                ruleset: RuleSet, schema_info: 'SchemaInfo', *,
-               ops: SetOps | None = None, pair_sets: bool = False) -> None:
+               ops: SetOps | None = None, pair_sets: bool | None = None) -> None:
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise).
-    ``pair_sets``: write the pairs as ``PairSetRows`` does, not as edge rows, and mark the
-    store's row so (``pairform.py``), which must exist. Checks, lookups and writes go by that
-    mark. A store that is ALREADY marked gets sets whatever ``pair_sets`` says: edge rows
-    under that mark would be read by nothing, and every check would deny."""
+    The pairs are written as ``PairSetRows`` does, and the store's row is marked so
+    (``pairform.py``); checks, lookups and writes go by that mark. A store without a row, or one
+    marked for rows, gets edge rows. ``pair_sets`` is for the tests: ``True`` marks sets on a
+    row that must exist, ``False`` marks rows. The mark and the pairs written always agree."""
     # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
     # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
     write_snapshot_marker(session, index_store_id)
-    pair_sets = pair_sets or session.execute(
-        pairform.rows_guard(index_store_id, pairform.minus_one())).first() is not None
-    if pair_sets:
+    mark = session.execute(select(col(IndexStore.description)).where(
+        col(IndexStore.id) == index_store_id)).scalar()
+    if pair_sets is None:
+        pair_sets = pairform.adopt_sets(session, index_store_id, mark)
+    elif pair_sets:
         pairform.set_form(session, index_store_id, sets=True)
+    elif mark is not None:
+        pairform.set_form(session, index_store_id, sets=False)
     builder = ClosureBuilder(ruleset, schema_info, ops)
     builder.load(_facts(session, source_store_id))
     waiting = _WaitingClosure()

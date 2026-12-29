@@ -1174,12 +1174,14 @@ class ReachabilityIndex:
         so the real lock is re-taken.
         """
         txn = self.session.get_transaction()
-        epoch = self.session.info.get(pairform.FORM_EPOCH, 0)
+        epoch = pairform.form_epoch(self.session, self.store_id)
         key = (txn, self.session.get_nested_transaction(), epoch)
         if txn is not None and key == self._locked_txn:
             return
         _follow_savepoint_rollbacks(self.session)
         self._locked_sets = self.sets_form = self._lock_and_read_form()
+        epoch = pairform.form_epoch(self.session, self.store_id)     # it may have marked the row
+        key = (txn, self.session.get_nested_transaction(), epoch)
         # Capture AFTER the select: the lock SELECT itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
         # ``(root, nested)`` pair -- see the savepoint note in the docstring.
@@ -1187,9 +1189,9 @@ class ReachabilityIndex:
                             self.session.get_nested_transaction(), epoch)
 
     def _lock_and_read_form(self) -> bool:
-        """Take the store's row lock, and say whether that row marks the set form. The row
-        comes from the locking statement itself, so no writer can miss a mark made by the
-        transaction it waited for."""
+        """Take the store's row lock, and say whether the store keeps sets, marking an empty
+        unmarked one so (``pairform.adopt_sets``). The row comes from the locking statement
+        itself, so no writer can miss a mark made by the transaction it waited for."""
         _, touch = store_lock_statements(self.store_id)
         ask = select(IndexStore.description).where(IndexStore.id == self.store_id)
         returns = self.session.get_bind(IndexStore).dialect.update_returning
@@ -1199,7 +1201,8 @@ class ReachabilityIndex:
             row = self.session.exec(ask).first()
         if row is None:
             return False
-        return pairform.is_sets(self.store_id, row if isinstance(row, str) else row[0])
+        return pairform.adopt_sets(self.session, self.store_id,
+                                   row if isinstance(row, str) else row[0])
 
     def read_pairs(self, rows: Callable[[], _T], sets: Callable[[], _T]) -> _T:
         """One read of stored pairs, by the statement for the form the store is in: ``rows``

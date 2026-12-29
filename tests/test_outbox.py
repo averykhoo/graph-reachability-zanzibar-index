@@ -16,7 +16,7 @@ from zanzibar.graphindex import Edge, ReachabilityIndex, IndexStore
 from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
 from zanzibar.graphindex.models import DeltaOutbox
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema
 from tests.wildcard_helpers import make_wildcard_index
@@ -112,9 +112,8 @@ def test_derived_flag_set_only_by_processor_writes(form):
     '''
     rs = parse_openfga_schema(schema, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
-    if form == 'sets':
-        start_in_set_form(session, 'test')
-        session.commit()
+    (start_in_set_form if form == 'sets' else start_in_rows_form)(session, 'test')
+    session.commit()
 
     def flags():
         return [e.derived for e in iter_pairs(session, 'test') if e.derived is not False]
@@ -175,6 +174,7 @@ def test_delta_verifier_catches_seeded_closure_bug(env):
     transitive closure rows. The emitted delta then disagrees with BFS-over-direct
     for the missing transitive pair -- exactly what §8.3 exists to catch."""
     session, idx = env
+    start_in_rows_form(session, 's')                 # the planted damage is an edge row
     idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
     session.commit()
     wm = outbox_watermark(session, 's')
@@ -228,6 +228,7 @@ def test_self_pair_is_reachable_only_through_a_cycle(env):
     endpoints are distinct); this one goes red, observed ``1 failed, 8 passed in
     2.99s``, ``Failed: DID NOT RAISE InvariantViolation`` on the no-cycle plant."""
     session, idx = env
+    start_in_rows_form(session, 's')                 # the planted rows are edge rows
     idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
     session.commit()
     wm = outbox_watermark(session, 's')

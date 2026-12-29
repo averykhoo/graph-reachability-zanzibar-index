@@ -29,6 +29,8 @@ docs/evidence/tk349-step2-counts-2026-12-24.json.
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from sqlalchemy import event
 
 from tests.cascade_world import World, bare, engine_for, record_scopes, whole_object
@@ -71,8 +73,8 @@ def count(world, *ops):
     return n['people'], n['sql']
 
 
-def _team_world(engine, people, docs, store_id, processor=DeltaProcessor):
-    w = World(engine, SCHEMA, store_id=store_id, paranoia='off', processor=processor)
+def _team_world(engine, people, docs, store_id, processor=DeltaProcessor, rows=False):
+    w = World(engine, SCHEMA, store_id=store_id, paranoia='off', processor=processor, rows=rows)
     w.run(('add', GROUP_SEES_F), *[('add', bare(f'p{i}', 'member', 'group:g')) for i in range(people)])
     for i in range(docs):
         w.run(('add', ('...', 'folder', 'f', 'parent', 'doc', f'd{i}')),
@@ -83,11 +85,11 @@ def _team_world(engine, people, docs, store_id, processor=DeltaProcessor):
 JOIN = ('add', bare('new', 'member', 'group:g'))
 
 
-def _joins(engine, *, everyone=False, processor=DeltaProcessor):
+def _joins(engine, *, everyone=False, processor=DeltaProcessor, rows=False):
     """``{(people, docs): (people evaluated, statements)}`` of the same join in four worlds."""
     out = {}
     for people, docs in ((6, 5), (24, 5), (6, 10), (24, 10)):
-        w = _team_world(engine, people, docs, f'w{people}x{docs}', processor)
+        w = _team_world(engine, people, docs, f'w{people}x{docs}', processor, rows)
         if everyone:
             whole_object(w.proc)
         out[people, docs] = count(w, JOIN)
@@ -98,7 +100,12 @@ def _joins(engine, *, everyone=False, processor=DeltaProcessor):
     return out
 
 
-def _bounds(got):
+# The most statements the join may take, by the form of the pairs; 38 and 67 were measured
+# 2026-12-29 (40 and 69 with whole-object scopes).
+MOST = {False: 75, True: 45}
+
+
+def _bounds(got, rows=False):
     """The names of the bounds ``got`` breaks."""
     broken = []
     for docs in (5, 10):
@@ -106,19 +113,20 @@ def _bounds(got):
             broken.append(f'{docs} documents: the count depends on who is already there')
         if got[24, docs][0] != 1 + 3 * docs:       # the folder, and 3 relations per document
             broken.append(f'{docs} documents: not one person per key')
-        if got[24, docs][1] > 45:
-            broken.append(f'{docs} documents: more than 45 statements')
+        if got[24, docs][1] > MOST[rows]:
+            broken.append(f'{docs} documents: too many statements')
     return broken
 
 
-def test_a_team_add_re_evaluates_only_the_person_who_joined(tmp_path):
-    assert _bounds(_joins(engine_for(tmp_path))) == []
+@pytest.mark.parametrize('rows', [False, True], ids=['sets', 'rows'])
+def test_a_team_add_re_evaluates_only_the_person_who_joined(tmp_path, rows):
+    assert _bounds(_joins(engine_for(tmp_path), rows=rows), rows) == []
 
 
 def test_the_count_sees_one_subject_at_a_time(tmp_path):
     broken = _bounds(_joins(engine_for(tmp_path), everyone=True, processor=OneAtATime))
     assert [b for b in broken if 'statements' in b] == [
-        f'{docs} documents: more than 45 statements' for docs in (5, 10)]
+        f'{docs} documents: too many statements' for docs in (5, 10)]
 
 
 def test_the_count_sees_whole_object_scopes(tmp_path):

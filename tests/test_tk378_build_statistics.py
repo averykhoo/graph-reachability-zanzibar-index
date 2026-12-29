@@ -23,8 +23,9 @@ from sqlmodel import Session, SQLModel
 
 from tests.dbengine import shared_engine
 from tests.test_bulk_build import _seed_source
-from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.core import is_sqlite
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.store import build as store_build
 from zanzibar.store import Store, build_index, rebuild_index
@@ -118,6 +119,10 @@ def test_a_store_built_small_still_checks_by_the_index(tmp_path):
         return                          # the server sizes a table by its pages, not by the count
     with Session(engine) as s:
         _seed_source(s, 'src', SCHEMA, frozenset(), FACTS[:1])
+        s.add(IndexStore(id='src'))          # the pair table is the rows form's
+        s.flush()
+        start_in_rows_form(s, 'src')
+        s.commit()
         build_index(s, 'src')
     engine.dispose()                    # a new connection reads whatever statistics are there
     seen: list = []

@@ -57,6 +57,11 @@ Removing an edge is the hard part. If the edge `u -> v` goes away, does `a` stil
 `b`? Perhaps there was another path that did not use that edge. A table of yes/no answers
 cannot tell: after "yes, for two reasons", it has no way to take one reason away.
 
+This page speaks of one row for each pair, which is the simplest way to picture the table. On
+disk the index packs them: a database row holds, as a compressed set, many of the nodes one node
+reaches or is reached from, with their counts. To read the pairs themselves, call
+{py:func}`zanzibar.graphindex.stored_pairs`.
+
 ## Counting paths
 
 The index solves this by counting. Each row stores not just "there is a path" but **how

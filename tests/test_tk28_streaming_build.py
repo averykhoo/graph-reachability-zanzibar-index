@@ -36,11 +36,11 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_bulk_build import _edges_proj, _nodes_proj, _residues_proj, _seed_source
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import closure_stream, core
-from zanzibar.graphindex import stored_pairs
+from zanzibar.graphindex import pairaudit, stored_pairs
 from zanzibar.graphindex.closure_stream import ClosureBuilder, add_planes, largest_count, times
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
-from zanzibar.graphindex.models import Node, ResidueRef
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.models import IndexStore, Node, ResidueRef
+from zanzibar.graphindex.pairform import SETS_FORM, start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema, unparse_schema_ast
 from zanzibar.schema.errors import InterruptedWrite
@@ -274,6 +274,11 @@ def refs_proj(s: Session, store_id: str) -> Counter:
 
 
 def rows_of(s: Session, store_id: str) -> dict:
+    """What the index ``store_id`` holds, by name. SABOTAGE, 2026-12-29, the build writing no
+    ``residue_by_subject`` row: ``1 failed`` with ``-x``, ``test_random_worlds``."""
+    if s.execute(select(IndexStore.description).where(IndexStore.id == store_id)).scalar() \
+            == SETS_FORM:             # the reverse index of a set store is not in ``refs``
+        pairaudit.check_residue_sets(s, store_id)
     return dict(nodes=_nodes_proj(s, store_id), pairs=_edges_proj(s, store_id),
                 residues=_residues_proj(s, store_id), refs=dict(refs_proj(s, store_id)))
 
@@ -548,7 +553,7 @@ def test_a_reader_never_sees_half_a_build(engine):
         old = rows_of(s, 'src')
         s.commit()
         beside = another_engine(engine)
-        real = bulk_module.PairRows.write
+        real = bulk_module.PairSetRows.write
 
         def write(self, batch):
             n = real(self, batch)
@@ -557,7 +562,7 @@ def test_a_reader_never_sees_half_a_build(engine):
             return n
         try:
             with pytest.MonkeyPatch.context() as patch:
-                patch.setattr(bulk_module.PairRows, 'write', write)
+                patch.setattr(bulk_module.PairSetRows, 'write', write)
                 patch.setattr(bulk_module, '_BATCH_PAIRS', 1)
                 rebuild_index(s, 'src')
         finally:
@@ -824,9 +829,18 @@ SABOTAGES = {
 }
 
 
-@pytest.fixture(scope='module')
-def referee():
-    """The worlds above with the rows of the tuple-by-tuple load, in one database."""
+#: Sabotages of the rows writer: only an index of rows shows them.
+ROWS_WRITER = ('the reverse index is not written', 'a boolean pair is not marked derived')
+
+
+def _empty_rows_index(s, index):
+    s.add(core.IndexStore(id=index))
+    s.commit()
+    start_in_rows_form(s, index)
+    s.commit()
+
+
+def _referee(form):
     engine = create_engine('sqlite://')
     SQLModel.metadata.create_all(engine)
     drawn = {('pages', seed): page_graph(seed) for seed in DEEP}
@@ -838,10 +852,23 @@ def referee():
             if facts is not None:
                 name = f'{key[0]} {key[1]}'
                 _seed_source(s, name, *facts)
+                if form == 'rows':
+                    _empty_rows_index(s, f'{name} want')
                 build_index(s, name, index_store_id=f'{name} want', bulk=False)
                 want[name] = rows_of(s, f'{name} want')
         s.commit()
-        yield s, want
+        yield s, want, form
+
+
+@pytest.fixture(scope='module')
+def referee():
+    """The worlds above with what the tuple-by-tuple load stores, in one database."""
+    yield from _referee('sets')
+
+
+@pytest.fixture(scope='module')
+def rows_referee():
+    yield from _referee('rows')
 
 
 _FRESH = itertools.count()
@@ -871,15 +898,20 @@ def _small(module, old=None, new=None):
 
 def _first_difference(referee, build):
     """The first world where ``build`` writes other rows, or fails; None when it never does."""
-    s, want = referee
+    s, want, form = referee
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
         warnings.simplefilter('ignore')
         patch.setattr(store_build, 'bulk_build', build)
         for name, rows in want.items():
             index = f'got {next(_FRESH)}'                # ``build_index`` commits, and builds only new ones
+            if form == 'rows':
+                _empty_rows_index(s, index)
             try:
                 build_index(s, name, index_store_id=index)
                 found = differences(rows, rows_of(s, index))
+                # Both sides are of the form the referee says.
+                for one in (index, f'{name} want'):
+                    assert (s.get(core.IndexStore, one).description == SETS_FORM) == (form == 'sets')
             except Exception as exc:                    # noqa: BLE001 - it noticed by itself
                 found = [(type(exc).__name__, str(exc)[:80])]
             finally:
@@ -897,8 +929,21 @@ def test_the_unbroken_builder_differs_nowhere(referee):
     assert _first_difference(referee, same.bulk_build) is None
 
 
-@pytest.mark.parametrize('what', SABOTAGES)
+def test_the_unbroken_builder_of_rows_differs_nowhere(rows_referee):
+    assert _first_difference(rows_referee, bulk_module.bulk_build) is None
+
+
+@pytest.mark.parametrize('what', [w for w in SABOTAGES if w not in ROWS_WRITER])
 def test_sabotage(referee, what):
+    _sabotaged(referee, what)
+
+
+@pytest.mark.parametrize('what', ROWS_WRITER)
+def test_sabotage_of_the_rows_writer(rows_referee, what):
+    _sabotaged(rows_referee, what)
+
+
+def _sabotaged(referee, what):
     module, old, new = SABOTAGES[what]
     broken = _small(module, old, new)
     if module is closure_stream:
@@ -954,12 +999,12 @@ def test_sabotage_ids_after_the_highest_in_use(engine, monkeypatch):
 
 def test_sabotage_a_build_that_commits_on_the_way(engine, monkeypatch):
     """The session refuses the commit by itself, before a reader could see anything."""
-    real = bulk_module.PairRows.write
+    real = bulk_module.PairSetRows.write
 
     def write(self, batch):
         n = real(self, batch)
-        self.session.commit()
+        self.in_rows.session.commit()
         return n
-    monkeypatch.setattr(bulk_module.PairRows, 'write', write)
+    monkeypatch.setattr(bulk_module.PairSetRows, 'write', write)
     with pytest.raises(InterruptedWrite):
         test_a_failed_rebuild_leaves_the_old_index(engine)

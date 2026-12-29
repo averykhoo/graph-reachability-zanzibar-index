@@ -86,7 +86,8 @@ from benchmarks.atlassian_scale_bench import Target, live_dialect, seed
 from benchmarks.bitmap_lookup_probe import free_gb, load1
 from benchmarks.tk345_closure_blobs import ROUTINE, SEED, write_plan
 from zanzibar import Store, UnprovenExtensionWarning, join_allowed
-from zanzibar.graphindex.models import Edge, Node, Residue
+from zanzibar.graphindex.models import Edge, IndexStore, Node, Residue
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.overlay import Overlay
 
 SID = 'probe'
@@ -328,6 +329,11 @@ def wal_engine(path: Path):
 def build(eng, tuples: list, schema: str) -> Store:
     """Load the tuples and adopt them as a ``Store`` with a bulk-built index, plus the application's own ticket table."""
     seed(eng, SID, schema, tuples, record=False)
+    with Session(eng) as s:         # this probe reads the edge rows, which a new store has none of
+        s.add(IndexStore(id=SID))
+        s.flush()
+        start_in_rows_form(s, SID)
+        s.commit()
     store, _ = Store.adopt(Session(eng), SID, schema=schema, bulk=True, sync=False, paranoia='off')
     APP.create_all(eng)
     keys = sorted({t[5] for t in tuples if t[4] == SHAPE[0]}, key=lambda k: (len(k), k))

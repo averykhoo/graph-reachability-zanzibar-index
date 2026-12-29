@@ -71,9 +71,9 @@ _WITNESS2 = ('...', 'user', 'u1', 'blocked', 'folder', 'f1')  # a second witness
 _OTHER = ('...', 'user', 'u2', 'editor', 'folder', 'f2')      # an unrelated entity
 
 
-def _make(paranoia):
+def _make(paranoia, rows=False):
     rs = parse_openfga_schema(_SCHEMA, _SHAPES, enable_boolean=True)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=paranoia, rows=rows)
     return rs, session, widx, DeltaProcessor(widx, rs.compiled)
 
 
@@ -159,7 +159,7 @@ def test_the_tier_is_delta_scoped_not_whole_store():
     commits, because f1 was not touched. The same clause catches f1 the moment f1 is in
     scope, so the miss is the SCOPE, not the clause. If someone widens the tier to a
     whole-store scan, this test must move -- and the cost must be re-measured."""
-    rs, session, widx, proc = _make('residue')
+    rs, session, widx, proc = _make('residue', rows=True)
     _write(rs, session, widx, proc, _WITNESS)
     store = widx.idx.store_id
     mid = widx._get_concrete('viewer', 'folder', 'f1')
@@ -265,7 +265,7 @@ def test_residue_catches_a_wildcard_node_deleted_under_a_live_middle():
     through the guarded session WITHOUT touching any concrete node (an over-eager GC of the
     shared wildcard node). The only touch is the wildcard node's deletion, and the write
     must abort on the live middle ``folder:f1#viewer`` losing its bridge."""
-    rs, session, widx, proc = _make('residue')
+    rs, session, widx, proc = _make('residue', rows=True)
     _write(rs, session, widx, proc, _WITNESS)
     store = widx.idx.store_id
     w_any = session.exec(select(Node).where(Node.store_id == store)

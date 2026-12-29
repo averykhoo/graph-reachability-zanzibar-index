@@ -64,7 +64,8 @@ from sqlmodel import Session, SQLModel, create_engine, select  # noqa: E402
 from zanzibar.store import build_index, save_schema  # noqa: E402
 from zanzibar.store.models import TupleLog  # noqa: E402
 from zanzibar.graphindex.core import ReachabilityIndex  # noqa: E402
-from zanzibar.graphindex.models import DeltaOutbox, Edge, Node  # noqa: E402
+from zanzibar.graphindex.models import DeltaOutbox, Edge, IndexStore, Node  # noqa: E402
+from zanzibar.graphindex.pairform import start_in_rows_form  # noqa: E402
 from zanzibar.graphindex.overlay import Overlay  # noqa: E402
 from zanzibar.setengine.models import RelationTuple  # noqa: E402
 
@@ -419,6 +420,11 @@ def run_point(args) -> dict:
         session.commit()
         seed(session, gen)
         rec['setup_seed_s'] = round(time.perf_counter() - t0, 2)
+        # The shapes count edge rows, which only a store made for them has; a new one keeps sets.
+        session.add(IndexStore(id=STORE))
+        session.flush()
+        start_in_rows_form(session, STORE)
+        session.commit()
         t0 = time.perf_counter()
         rep = build_index(session, STORE, bulk=True)
         rec['setup_bulk_build_s'] = round(time.perf_counter() - t0, 2)

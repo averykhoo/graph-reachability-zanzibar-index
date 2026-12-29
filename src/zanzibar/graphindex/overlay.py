@@ -202,7 +202,7 @@ class Overlay:
     def __init__(self, session: Session, store_id: str, *, sets: bool = False):
         self.session, self.store_id = session, store_id
         self.sets = sets                                  # pairs are compressed sets
-        self.form_epoch = session.info.get(pairform.FORM_EPOCH, 0)
+        self.form_epoch = pairform.form_epoch(session, store_id)
         self.txn = session.get_transaction()
         self.bound = PAIRS_IN_MEMORY
         # -- closure pairs --
@@ -1167,7 +1167,7 @@ class Overlay:
             return
         if self.torn:
             raise InvariantViolation('a change that was cut off half way cannot be sent')
-        if self.session.info.get(pairform.FORM_EPOCH, 0) != self.form_epoch:
+        if pairform.form_epoch(self.session, self.store_id) != self.form_epoch:
             raise InvariantViolation(     # ``self.pairs`` writes the form the call began in
                 f'the pair form of store {self.store_id!r} changed under an open write call')
         self.sends += 1

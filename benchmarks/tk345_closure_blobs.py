@@ -460,6 +460,17 @@ def write_plan(w, tuples: set) -> list:
     return out
 
 
+def _as_rows(session, store_id: str) -> None:
+    """Make ``store_id`` an empty index that keeps a row for each pair: this tool measures the
+    closure as rows, and no public call makes such a store (a new one keeps sets)."""
+    from zanzibar.graphindex.models import IndexStore
+    from zanzibar.graphindex.pairform import start_in_rows_form
+    session.add(IndexStore(id=store_id))
+    session.flush()
+    start_in_rows_form(session, store_id)
+    session.commit()
+
+
 def build_world(name: str, workdir: Path):
     """Generate, seed and bulk-build one world. Returns (world, tuples, database file, compiled RuleSet)."""
     from benchmarks.atlassian_scale_bench import make_engine, seed
@@ -471,6 +482,7 @@ def build_world(name: str, workdir: Path):
     eng = make_engine(base)
     seed(eng, 'src', gen.schema_text('jira'), tuples)
     with Session(eng) as s:
+        _as_rows(s, 'gidx')
         ruleset = build_index(s, 'src', index_store_id='gidx', bulk=True).ruleset
     eng.dispose()
     return w, set(tuples), base, ruleset

@@ -48,7 +48,8 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
 from zanzibar.graphindex.models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
+from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.schema import parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
@@ -76,9 +77,8 @@ def _store(session, name, *, form='sets', paranoia='off', tuples=GRANTS) -> Stor
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         store = Store(session, name, schema=DSL, object_wildcard_shapes=OWC, paranoia='off')
-        if form == 'sets':
-            start_in_set_form(session, name)
-            session.commit()
+        (start_in_set_form if form == 'sets' else start_in_rows_form)(session, name)
+        session.commit()
         for tup in tuples:
             store.add_tuple(*_user(tup))
         return Store(session, name, paranoia=paranoia)
@@ -347,6 +347,30 @@ def test_a_stored_stray_edge_the_audit_cannot_tell(engine):
         _plant(s, store, 'evil')
         check_invariants(s, 'a', store.widx.schema_info)
         assert store.widx.check('...', 'user', 'evil', 'can_view', 'doc', '1')
+
+
+def test_a_stray_grant_passes_the_checker_and_fails_the_fixpoint_audit(engine):
+    """The same limit where it grants what the schema denies: an index without a facade, in a
+    session that never saw the schema, writes onto the processor's node.
+
+    SABOTAGE, 2026-12-29, the set-form clause of I5 refuses every direct edge into a derived
+    relation: ``1 failed``, ``I5: a direct edge ... (node implicit=False, direct count 1)``."""
+    schema = ('model\n  schema 1.1\ntype user\ntype doc\n  relations\n    define a: [user]\n'
+              '    define b: [user]\n    define v: a but not b\n')
+    rules = parse_openfga_schema(schema)
+    with Session(engine) as s:
+        store = Store(s, 'x', schema=schema, paranoia='off')
+        for user, relation in (('ok', 'a'), ('bad', 'a'), ('bad', 'b')):
+            store.add_tuple(f'user:{user}', relation, 'doc:1')
+    with Session(engine) as s:
+        ReachabilityIndex(s, store_id='x').add_edge('...', 'user', 'bad', 'v', 'doc', '1')
+        s.commit()
+        widx, _ = open_graph_index(s, 'x')
+        assert widx.check('...', 'user', 'bad', 'v', 'doc', '1')
+        check_invariants(s, 'x', rules.schema_info)
+        with pytest.raises(InvariantViolation):
+            DeltaProcessor(widx, rules.compiled).audit_fixpoint()
+        s.rollback()
 
 
 # --------------------------------------------------------------------------- #

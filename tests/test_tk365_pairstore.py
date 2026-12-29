@@ -33,6 +33,7 @@ from tests.test_tk118_residue_i14 import _WITNESS, _make, _write
 from tests.wildcard_helpers import make_wildcard_index
 from zanzibar.graphindex import IndexStore, InvariantViolation, ReachabilityIndex, core, pairstore
 from zanzibar.graphindex.invariants import check_i14_delta, check_invariants, verify_outbox_deltas
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.models import Edge
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -77,6 +78,8 @@ def test_the_read_is_the_closure_of_what_was_written(tmp_path):
         for store, writes in (('s', _WRITES), ('other', _WRITES[:4])):
             session.add(IndexStore(id=store))
             session.commit()
+            start_in_rows_form(session, store)
+            session.commit()
             idx = ReachabilityIndex(session, store_id=store)
             for s, o in writes:
                 idx.add_edge(*_end(s), *_end(o))
@@ -109,6 +112,8 @@ def test_the_read_works_on_an_autocommit_session(tmp_path):
     with closing(Session(engine)) as session:
         session.add(IndexStore(id='s'))
         session.commit()
+        start_in_rows_form(session, 's')
+        session.commit()
         ReachabilityIndex(session, store_id='s').add_edge(*_end('u0'), *_end('g0'))
         session.commit()
     reader = create_engine(engine.url, isolation_level='AUTOCOMMIT')
@@ -127,6 +132,8 @@ def _raw_store(tmp_path, name) -> Session:
     """A store ``s`` that takes any pair row: on a server the two node keys are dropped."""
     session = Session(shared_engine(tmp_path, name))
     session.add(IndexStore(id='s'))
+    session.commit()
+    start_in_rows_form(session, 's')
     session.commit()
     if not core.is_sqlite(session):
         for key in ('zanzibar_edge_v2_store_subject_fkey', 'zanzibar_edge_v2_store_object_fkey'):
@@ -256,7 +263,7 @@ def test_the_audits_refuse_a_broken_read(how, monkeypatch):
 @pytest.mark.parametrize('keep', [0, -1], ids=['returns none', 'drops one'])
 def test_the_cheap_tier_refuses_a_broken_read_of_the_bridges(keep, monkeypatch):
     """``check_i14_delta`` over a ``direct_pairs_between`` that loses a bridge pair."""
-    rs, session, widx, proc = _make('residue')
+    rs, session, widx, proc = _make('residue', rows=True)   # the rows form's pair read
     with closing(session):
         _write(rs, session, widx, proc, _WITNESS)
         store = widx.idx.store_id
@@ -349,6 +356,8 @@ _ALLOWED = {
     ('test_tk158_cheap_refusal', 'test_count_load_mismatch_guard_fires_on_a_zero_count_row'):
         (1, _PLANTS),
     ('test_tk339_paranoia_worklist', '_ghost'): (1, _PLANTS),
+    ('test_tk369_pair_reads', 'test_rebuild_of_a_set_store_marked_back_returns_it_to_rows'):
+        (1, 'asks only that rows were written'),
     ('test_tk339_paranoia_worklist', 'test_ungated_schema_removed_row_is_verified'):
         (2, 'loads one row to delete it through the ORM'),
     ('test_tk339_paranoia_worklist', '_core_write'): (5, _WRITES_ROWS),

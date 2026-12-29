@@ -14,12 +14,15 @@ from sqlmodel import Session, create_engine, SQLModel
 
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.graphindex.invariants import check_invariants, install_paranoia, snapshot_rows
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.schema import SchemaInfo
 
 
 def make_wildcard_index(schema_info: SchemaInfo, store_id: str = 'test', *,
-                        paranoia: 'bool | str' = True) -> tuple[Session, WildcardIndex]:
-    """Fresh in-memory store + WildcardIndex.
+                        paranoia: 'bool | str' = True,
+                        rows: bool = False) -> tuple[Session, WildcardIndex]:
+    """Fresh in-memory store + WildcardIndex. A new store keeps its pairs as sets;
+    ``rows=True`` makes one that keeps a row for each pair, for tests of that form.
 
     Paranoia mode (boolean spec §8.1) is ON by default while prerelease: the invariant
     checker runs inside every commit (violation ⇒ raise ⇒ abort) and again post-commit
@@ -39,6 +42,9 @@ def make_wildcard_index(schema_info: SchemaInfo, store_id: str = 'test', *,
     session = Session(engine)
     session.add(IndexStore(id=store_id))
     session.commit()
+    if rows:
+        start_in_rows_form(session, store_id)
+        session.commit()
     idx = ReachabilityIndex(session, store_id=store_id)
     install_paranoia(session, store_id, schema_info, level=paranoia)
     return session, WildcardIndex(idx, schema_info)

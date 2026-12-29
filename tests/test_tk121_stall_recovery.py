@@ -35,6 +35,8 @@ import zanzibar.graphindex.core as core
 from zanzibar.store import (Store, IndexStalled, TupleSource, build_index,
                             rebuild_index, save_schema)
 from zanzibar.store.models import IndexCursor
+from zanzibar.graphindex.models import IndexStore
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.models import DeltaOutbox, Edge, Node, ResidueRef, Residue
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine.models import RelationTuple
@@ -211,6 +213,8 @@ def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
     tuples = _boolean_tuples(nusers=3, ngroups=3, ndocs=3)
     with Session(_engine()) as s:
         cs = Store(s, 'st', schema=_BOOLEAN, sync=True)
+        start_in_rows_form(s, 'st')     # junk is planted in the rows tables below
+        s.commit()
         for t in tuples:
             cs.add_tuple(*t)
         for t in tuples[::4]:                  # churn: the live index is not a fresh build
@@ -252,6 +256,10 @@ def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
         for t in live:
             src.add(t.subject_predicate, t.subject_type, t.subject_name, t.relation,
                     t.object_type, t.object_name)
+        f.commit()
+        f.add(IndexStore(id='st'))
+        f.flush()
+        start_in_rows_form(f, 'st')
         f.commit()
         build_index(f, 'st', bulk=bulk)
         fresh = _state(f, 'st')

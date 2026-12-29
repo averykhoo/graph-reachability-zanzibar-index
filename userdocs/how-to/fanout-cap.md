@@ -1,12 +1,12 @@
 # Cap write fan-out
 
-One write to the graph index can add many index rows at once (granting a group access to a
-document adds about one row per member), and it holds the store's write lock while it does.
+One write to the graph index can add many pairs of who reaches what (granting a group access
+to a document adds about one pair per member), and it holds the store's write lock while it does.
 The **write fan-out cap** refuses, with {py:exc}`zanzibar.ClosureFanoutExceeded`, a
 synchronous write that would touch more index rows than a limit. (The exception and the
-environment variable call it the *closure* fan-out cap: the index rows are the
-permission closure, every who-reaches-what pair the index stores.) How the rows are counted,
-and what a large write costs, is explained in
+environment variable call it the *closure* fan-out cap: the pairs are the permission
+closure. The index keeps them packed into sets; *index row* here means one pair.) How the
+rows are counted, and what a large write costs, is explained in
 [Limits and costs](../explanation/limits.md#the-write-fan-out-cap).
 
 This page shows how to set the limit, what it applies to, and how to handle a refusal.

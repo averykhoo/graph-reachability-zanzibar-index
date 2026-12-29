@@ -81,7 +81,9 @@ def test_remove_node_respects_derived_exclusivity():
             define viewer: [user] but not banned
     '''
     rs = parse_openfga_schema(schema)
-    session, widx = make_wildcard_index(rs.schema_info)
+    # ``residue``: the flagged write below is not the processor's, which the commit check of a
+    # set store refuses at ``full``, having no flag to go by.
+    session, widx = make_wildcard_index(rs.schema_info, paranoia='residue')
     widx.processor_writes = True
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False

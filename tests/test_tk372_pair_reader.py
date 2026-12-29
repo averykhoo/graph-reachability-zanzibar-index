@@ -66,7 +66,7 @@ from zanzibar.graphindex import (ReachabilityIndex, StoredPair, core, outbox_wat
                                  stored_pairs)
 from zanzibar.graphindex.models import IndexStore
 from zanzibar.graphindex.outbox import drain_deltas
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar import WriteLockUnsafe
@@ -82,6 +82,7 @@ def engine(tmp_path):
             s.add(IndexStore(id=form))
         s.commit()
         start_in_set_form(s, 'sets')
+        start_in_rows_form(s, 'rows')
         s.commit()
     yield e
     e.dispose()
@@ -478,6 +479,7 @@ def test_each_store_gets_its_own_pairs(engine, monkeypatch):
         s.add_all([IndexStore(id='rows2'), IndexStore(id='sets2')])
         s.commit()
         start_in_set_form(s, 'sets2')
+        start_in_rows_form(s, 'rows2')
         s.commit()
         held = {'rows': 2, 'rows2': 3, 'sets': 4, 'sets2': 5}
         for store, n in held.items():

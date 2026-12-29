@@ -252,9 +252,10 @@ _WILD = '''
 
 
 def _plain_widx():
+    """A store that keeps a row for each pair: the damage below is planted in those rows."""
     rs = parse_openfga_schema(_PLAIN)
     # paranoia off: these tests corrupt state on purpose and invoke the checker by hand
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     session.commit()
     return session, widx
@@ -299,7 +300,7 @@ def test_checker_catches_i2_direct_cycle():
 def test_checker_catches_i3_unjustified_bridge():
     """A concrete->w_any bridge for a shape the schema never declared bridged."""
     rs = parse_openfga_schema(_WILD)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
     widx.add_tuple('member', 'group', 'g1', 'viewer', 'doc', 'd1')  # creates (group,member) concrete
     session.commit()
     idx = widx.idx
@@ -320,7 +321,7 @@ def test_checker_catches_i3_missing_bridge():
     """A concrete of a bridged shape whose bridge was deleted behind the façade's back."""
     rs = parse_openfga_schema(_WILD)
     assert ('group', 'member') in rs.schema_info.bridged_in_shapes
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=False)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=False, rows=True)
     # (group, member) is a bridged-in shape, so this write bridges g1#member -> w_any
     widx.add_tuple('member', 'group', 'g1', 'viewer', 'doc', 'd1')
     session.commit()
@@ -341,7 +342,7 @@ def test_checker_catches_i3_missing_bridge():
 def test_paranoia_aborts_corrupted_commit():
     """Pre-commit checker inside the transaction: corruption never reaches disk."""
     rs = parse_openfga_schema(_PLAIN)
-    session, widx = make_wildcard_index(rs.schema_info, paranoia=True)
+    session, widx = make_wildcard_index(rs.schema_info, paranoia=True, rows=True)
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     session.commit()                                  # clean state commits fine
 

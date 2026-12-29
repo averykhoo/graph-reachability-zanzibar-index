@@ -212,8 +212,7 @@ class World:
             for raw in A:
                 store.add_tuple(*raw)
             s.commit()
-            if sets:
-                self._rebuild(s)
+            self._rebuild(s)        # into the form this world is of
         # SQLite as a caller gets it: no transaction around the reads.
         self.engine = (create_engine(self.shared.url)
                        if self.shared.dialect.name == 'sqlite' else self.shared)

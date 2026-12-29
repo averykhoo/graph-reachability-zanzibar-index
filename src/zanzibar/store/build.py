@@ -29,7 +29,7 @@ from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
-from zanzibar.graphindex import Edge, Node, WildcardIndex, invariants, pairform
+from zanzibar.graphindex import Edge, IndexStore, Node, WildcardIndex, invariants, pairform
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
@@ -272,8 +272,8 @@ def rebuild_index(session: Session, source_store_id: str, *,
     log). A snapshot that still overflows is refused by the build exactly as
     ``build_index`` refuses it.
 
-    One transaction, under the graph store lock: delete this index store's pair sets,
-    ``Edge`` / ``ResidueRef`` / ``Residue`` / ``Node`` rows, run the same build as
+    One transaction, under the graph store lock: delete everything this index store holds (its
+    pair sets and its ``Node`` and ``Residue`` rows among them), run the same build as
     ``build_index``, then move the EXISTING cursor row to the watermark and clear its stall
     marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
     ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor
@@ -329,14 +329,15 @@ def rebuild_index(session: Session, source_store_id: str, *,
         # The pair sets first: they know a store only by its node rows (and family rows). A
         # rebuild that left them would keep a revoked pair for whoever reads them.
         _clear_pair_sets(session, index_store_id)
-        if widx.idx.sets_form:      # as the locked row said: the build below writes rows
-            pairform.set_form(session, index_store_id, sets=False)
         # FK order: edges and residues reference node rows. A residue left behind
         # would name a node id the rebuild may hand to a DIFFERENT node -- the ZT-P0-1
         # escalation class -- which is why this is not a hand procedure.
         for model in (Edge, ResidueRef, Residue, Node):
             session.execute(delete(model).where(col(model.store_id) == index_store_id))
         session.flush()
+        # Empty now, so a store still on rows takes sets, as a new one does.
+        pairform.adopt_sets(session, index_store_id, session.execute(select(
+            col(IndexStore.description)).where(col(IndexStore.id) == index_store_id)).scalar())
 
         due = _whole_check_due(session, index_store_id, None)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
@@ -359,13 +360,14 @@ def rebuild_index(session: Session, source_store_id: str, *,
 
 
 def _clear_pair_sets(session: Session, index_store_id: str) -> None:
-    """``PairSets.clear``, or nothing on a database that has none of the four pair tables: no
-    table holds no pair, and ``rebuild_index`` is the recovery tool there too. Some but not all
-    of them is refused (``TablesNotCreated``): a half-made set could hide pairs that are kept.
-    So are the pair tables without the two over the residues."""
+    """``PairSets.clear``. A database that lacks one of the set tables is refused
+    (``TablesNotCreated``), before anything is deleted: the build writes into them, and a
+    half-made set could hide pairs that are kept. Only a store marked for rows (tests) is
+    rebuilt where none of the four pair tables is."""
     missing = missing_tables(session)
     pairs = [t for t in missing if t.startswith(PAIR_TABLE_PREFIX)]
-    if len(pairs) == 4:
+    if len(pairs) == 4 and session.execute(select(col(IndexStore.description)).where(
+            col(IndexStore.id) == index_store_id)).scalar() == pairform.ROWS_FORM:
         return
     lacking = [*pairs, *(t for t in missing if t in RESIDUE_SET_TABLES)]
     if lacking:

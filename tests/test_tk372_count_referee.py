@@ -28,7 +28,7 @@ from tests.test_tk370_pair_writes import _small
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.models import IndexStore, Node
 from zanzibar.graphindex.pairfacts import SetPairs
-from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairform import start_in_rows_form, start_in_set_form
 from zanzibar.graphindex.pairsets import InRow, PairSets
 from zanzibar.graphindex.pairstore import RowPairs, iter_pairs
 from zanzibar.graphindex.pairwrites import SetWrites
@@ -61,6 +61,7 @@ def engine(tmp_path):
             s.add(IndexStore(id=form))
         s.commit()
         start_in_set_form(s, 'sets')
+        start_in_rows_form(s, 'rows')
         s.commit()
     yield e
     e.dispose()

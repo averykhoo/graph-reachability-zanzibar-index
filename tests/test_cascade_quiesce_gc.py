@@ -113,6 +113,7 @@ clean module.
 import pytest
 from sqlmodel import select
 
+from zanzibar.graphindex.pairform import start_in_rows_form
 from zanzibar.graphindex.invariants import (PARANOIA_LEVELS, InvariantViolation,
                                  paranoia_level)
 from zanzibar.graphindex.models import Edge, Residue
@@ -478,6 +479,8 @@ def test_a_commit_phase_violation_is_tagged_so_test_3_can_tell_them_apart():
     is the corruption that does reach the checker (I13)."""
     graph = GraphBackend(SCHEMA, frozenset(), paranoia='full')
     try:
+        start_in_rows_form(graph.session, 'g')         # the planted damage is an edge row
+        graph.session.commit()
         _apply_witness(graph)
         edge = graph.session.exec(
             select(Edge).where(Edge.store_id == 'g')).first()

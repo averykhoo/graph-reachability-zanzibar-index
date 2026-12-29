@@ -1614,8 +1614,9 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   by every read and write (`src/zanzibar/graphindex/pairform.py::is_sets`, asked by
   `ReachabilityIndex.read_pairs` and under the store lock), and `rebuild_index` takes the mark
   off first; no release made one.
-* **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26).** A store built with
-  `bulk_build(pair_sets=True)` keeps its pairs as compressed sets
+* **A second stored form of the closure, and its reads (`TK-369`, 2026-12-26; the default of every
+  new store since 2026-12-29, `TK-372` step S9).** A new store, by every write and build path
+  (`src/zanzibar/graphindex/pairform.py::adopt_sets`), keeps its pairs as compressed sets
   (`src/zanzibar/graphindex/pairsets.py`). Checks and lookups read them through
   `src/zanzibar/graphindex/pairreads.py::has` (the probe of `GraphState.reach`, section 3),
   `::direct_count`, `::direct_subjects_of`, `::objects_of`, `::subjects_of`, `::userset_candidates`,
@@ -2561,8 +2562,8 @@ no-Lean-impact change, not perf only.)*
   of 2026-07-15 and its `bulk_backfill.py`. **No Lean definition describes it, before or
   after**, so no Lean change is owed; the modeled algorithms (`pathCount_addEdge`, the reconcile, the
   cascade) still run for every online write. How it relates to what is modeled:
-  - *A second form of the pairs (2026-12-26, `TK-367`).* `bulk_build(pair_sets=True)`, and since `TK-371`
-    any build into a store already marked for it, writes the
+  - *A second form of the pairs (2026-12-26, `TK-367`; the default since 2026-12-29, `TK-372` step
+    S9).* A build into a store that is not marked for rows writes the
     builder's pairs as compressed sets (`src/zanzibar/graphindex/bulk_build.py::PairSetRows`), not as
     edge rows; `tests/test_tk367_pair_builder.py` pins them to the edge rows. Since `TK-369` checks
     and lookups read them (§7.3, "A second stored form of the closure").

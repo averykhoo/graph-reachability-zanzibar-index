@@ -128,7 +128,7 @@ def test_an_edge_read_inside_the_savepoint_is_read_again(tmp_path):
     know that the objects just read hold undone counts. Closing the first road then takes 2 to 1
     where the row says 1 to 0. SABOTAGE, 2026-12-25, ``Edge`` dropped from ``_ROW_CLASSES``:
     1 failed, 8 passed on SQLite and on PostgreSQL, ``AssertionError: 3 edges too many``."""
-    w, twin = _worlds(shared_engine(tmp_path, 'savepoints.db'), SCHEMA)
+    w, twin = _worlds(shared_engine(tmp_path, 'savepoints.db'), SCHEMA, rows=True)
     with closing(w), closing(twin):
         for x in (w, twin):
             x.run(*adds(GRANT, G_GRANT, *sees_f('a', 'b', 'c'), *KEPT))
