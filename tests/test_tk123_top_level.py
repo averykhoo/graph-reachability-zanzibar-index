@@ -162,7 +162,7 @@ _EXPECTED_ALL = {
         'RoaringSets'},
     'zanzibar.graphindex': {
         'ReachabilityIndex', 'WildcardIndex', 'LookupResult', 'Node', 'Edge', 'IndexStore',
-        'outbox_watermark', 'prune_outbox',
+        'outbox_watermark', 'prune_outbox', 'stored_pairs', 'StoredPair',
         'DeltaProcessor'},   # DeltaProcessor: TK153 F8, 2026-10-17
     'zanzibar.store': {
         'Store', 'ExpandResult', 'TupleSource', 'build_index', 'rebuild_index', 'save_schema',

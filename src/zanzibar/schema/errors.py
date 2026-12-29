@@ -118,7 +118,8 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
     follows the outbox cannot be brought up to date: a revoked pair would stay in it.
 
     Throw the copy away and take a new one: read ``outbox_watermark(session, store_id)``
-    FIRST, then every ``Edge`` row of the store, and follow the outbox from that position.
+    FIRST, then every pair of ``stored_pairs(session, store_id)`` (both are in
+    ``zanzibar.graphindex``), and follow the outbox from that position.
     ``store_id`` is the store, ``after_id`` the position asked for, and ``built_at`` the
     newest build's position in the outbox."""
 
@@ -130,8 +131,9 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
             f'the outbox of store {store_id!r} cannot be read on from position {after_id}: the '
             f'index was built in one step at position {built_at}, and such a build does not list '
             f'its pairs. A copy kept from the outbox must be thrown away and taken again: read '
-            f'outbox_watermark(session, {store_id!r}), then every Edge row of the store, then '
-            f'follow the outbox from that position. (For DeltaProcessor.run_cascade, pass the '
+            f'outbox_watermark(session, {store_id!r}), then every pair of '
+            f'zanzibar.graphindex.stored_pairs(session, {store_id!r}), then follow the outbox '
+            f'from that position. (For DeltaProcessor.run_cascade, pass the '
             f'watermark read before the first write of this transaction; to derive everything '
             f'again, call backfill().)')
 

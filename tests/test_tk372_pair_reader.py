@@ -1,0 +1,256 @@
+"""The public plain reader of the graph index's pairs, ``stored_pairs``: on both stored forms it
+gives what the audited read ``iter_pairs`` gives, which is the closure computed from the direct
+edges here (``count_referee.py``), across every page border; and it is one state of the database.
+
+Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
+
+SABOTAGE, 2026-12-29, each put into ``pairstore.py`` (the last four into ``core.py`` or the
+page loop), run and reverted; the first red line seen of each:
+* a chunk dropped (``break`` after the first page of ``reach_in`` rows):
+  ``AssertionError: ('sets', 'reader != audited read', [], [StoredPair(subject_id=16,
+  object_id=6, direct_edge_count=1, indirect_edge_count=1, derived=None)])``;
+* page border of those rows (``object_id > after[0]`` for ``(object_id, chunk) > after``): the
+  same line;
+* page border of the nodes (``id > last_node + 1``): the same, with ``subject_id=9,
+  object_id=10``;
+* page border on rows, one skipped (``after`` one past the last row): ``AssertionError: ('rows',
+  'reader != audited read', [], [StoredPair(subject_id=1, object_id=22, direct_edge_count=0,
+  indirect_edge_count=2, derived=False)])``;
+* page border on rows, one repeated (``>=``): ``AssertionError: ('rows', 'reader != audited
+  read', [], [])`` (the lists differ in length only). It never ends without the cut in ``_agree``;
+* no ``BEGIN`` on SQLite: the five ``test_one_state_beside_a_writer``, ``assert 4 == 3``. It was
+  GREEN while the reader ran on the test engine, which sends ``BEGIN`` itself;
+* no ``FOR SHARE`` (PostgreSQL): both ``READ COMMITTED`` cases, ``assert 4 == 3``;
+* no check of the transaction between pages: ``Failed: DID NOT RAISE WriteLockUnsafe``;
+* autocommit not refused on SQLite: ``Failed: DID NOT RAISE WriteLockUnsafe``.
+
+Row: TK-372 (step S3).
+"""
+from __future__ import annotations
+
+import random
+import threading
+from collections import Counter
+from itertools import islice
+
+import pytest
+from sqlalchemy import text
+from sqlmodel import Session, create_engine
+
+from tests.count_referee import DirectEdges
+from tests.dbengine import another_engine, shared_engine
+from tests.test_invariants_derived import _populated
+from tests.test_tk370_pair_writes import _small
+from tests.test_tk372_count_referee import FORMS, NODES, _drawn, _nodes, apply
+from zanzibar.graphindex import (ReachabilityIndex, StoredPair, pairstore, stored_pairs)
+from zanzibar.graphindex.models import IndexStore
+from zanzibar.graphindex.pairform import start_in_set_form
+from zanzibar.graphindex.pairstore import iter_pairs
+from zanzibar.schema.errors import ZanzibarError
+from zanzibar import WriteLockUnsafe
+
+pytestmark = pytest.mark.filterwarnings('ignore')
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = shared_engine(tmp_path, 'reader.db')
+    with Session(e) as s:
+        for form in FORMS:
+            s.add(IndexStore(id=form))
+        s.commit()
+        start_in_set_form(s, 'sets')
+        s.commit()
+    yield e
+    e.dispose()
+
+
+def _pages(patch, pairs: int = 3, nodes: int = 2, rows: int = 1) -> None:
+    """Pages so small that every border is crossed, inside one object's rows too."""
+    patch.setattr(pairstore, 'PAGE_PAIRS', pairs)
+    patch.setattr(pairstore, 'PAGE_NODES', nodes)
+    patch.setattr(pairstore, 'PAGE_SET_ROWS', rows)
+
+
+def _agree(session, referee: DirectEdges) -> None:
+    """Both forms: the reader is the audited read, row for row, and the closure."""
+    for form in FORMS:
+        ids = {key: n.id for key, n in _nodes(session, form).items()}
+        want = sorted((ids[s], ids[o], d, n) for (s, o), (d, n) in referee.pairs().items())
+        audited = sorted(iter_pairs(session, form))
+        # Cut off a reader that goes round: a page border that repeats its last row never ends.
+        got = list(islice(stored_pairs(session, form), 2 * len(audited) + 10))
+        assert all(type(p) is StoredPair for p in got)
+        got = sorted(got)
+        assert got == audited, (form, 'reader != audited read',
+                                sorted(set(got) - set(audited))[:5],
+                                sorted(set(audited) - set(got))[:5])
+        assert [tuple(p[:4]) for p in got] == want, (form, 'reader != closure')
+        assert {p.derived for p in got} <= ({False} if form == 'rows' else {None})
+    session.commit()
+
+
+@pytest.mark.parametrize('seed, pairs, nodes, rows', [(1, 3, 2, 1), (2, 1, 1, 2), (3, 7, 5, 3)])
+def test_random_histories(engine, monkeypatch, seed, pairs, nodes, rows):
+    _small(monkeypatch)
+    _pages(monkeypatch, pairs, nodes, rows)
+    r, referee, seen = random.Random(seed), DirectEdges(), Counter()
+    with Session(engine) as s:
+        for _ in range(60):
+            apply(s, referee, *_drawn(r, referee), seen)
+            _agree(s, referee)
+            seen['pairs'] += len(referee.pairs())
+    assert seen['pairs'] >= 200 and seen['add'] >= 20 and seen['remove'] >= 8, seen
+
+
+def test_a_chunk_is_not_dropped(engine, monkeypatch):
+    """One object reached from subjects in several rows of ``reach_in``, read one row at a
+    time, and more pairs than any page holds."""
+    _small(monkeypatch)
+    _pages(monkeypatch)
+    hub = NODES[0]
+    referee = DirectEdges()
+    with Session(engine) as s:
+        for i in range(50):
+            user = ('...', 'user', f'h{i}', '')
+            for form in FORMS:
+                ReachabilityIndex(s, store_id=form).add_edge(*user[:3], *hub[:3])
+            referee.add(user, hub)
+        s.commit()
+        rows = s.execute(text('select count(*) from zanzibar_reach_in_v2')).scalar_one()
+        assert rows >= 3, rows                                  # the instrument
+        _agree(s, referee)
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_derived_pairs_are_marked_as_far_as_the_form_holds_it(form, monkeypatch):
+    """A boolean schema: the reader gives the audited read's mark, ``True`` on a derived pair
+    in the rows form, and ``None`` everywhere in the set form, which holds none."""
+    _pages(monkeypatch)
+    session, widx, proc, write = _populated(form)
+    store = widx.idx.store_id
+    got = sorted(stored_pairs(session, store))
+    assert got == sorted(iter_pairs(session, store)) and len(got) > 5
+    marks = {p.derived for p in got}
+    assert marks == ({True, False} if form == 'rows' else {None}), marks
+    session.close()
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_uncommitted_and_pending_writes_of_the_session_are_seen(engine, form):
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        assert list(stored_pairs(s, form)) == []
+        idx.add_edge('...', 'user', 'a', 'member', 'group', 'g')
+        assert len(list(stored_pairs(s, form))) == 1
+        s.rollback()
+        assert list(stored_pairs(s, form)) == []
+        assert list(stored_pairs(s, 'no such store')) == []
+
+
+def _write_beside(engine, store) -> tuple[threading.Thread, list]:
+    """Another process adds one edge, in a thread."""
+    other = another_engine(engine)
+    failed: list = []
+
+    def work():
+        try:
+            with Session(other) as s:
+                ReachabilityIndex(s, store_id=store).add_edge(
+                    '...', 'user', 'late', 'member', 'group', 'g2')
+                s.commit()
+        except Exception as exc:                    # noqa: BLE001 - reported by the test
+            failed.append(exc)
+        finally:
+            other.dispose()
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread, failed
+
+
+@pytest.mark.parametrize('level', ['READ COMMITTED', 'REPEATABLE READ'])
+@pytest.mark.parametrize('form', FORMS)
+def test_one_state_beside_a_writer(engine, monkeypatch, form, level):
+    """A write that commits, or tries to, while the pairs are read is not in the answer. On
+    PostgreSQL at READ COMMITTED the writer waits for the reader's transaction; at REPEATABLE
+    READ it does not."""
+    sqlite = engine.dialect.name == 'sqlite'       # it has no such levels: both cases are one
+    _pages(monkeypatch, 1, 1, 1)
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        for u, g in (('a', 'g1'), ('b', 'g2'), ('c', 'g3')):
+            idx.add_edge('...', 'user', u, 'member', 'group', g)
+        s.commit()
+    # On SQLite the stock engine, which begins no transaction for a SELECT by itself. (The
+    # test engine sends BEGIN, which would hide a reader that sends none.)
+    reader = create_engine(engine.url) if sqlite else engine
+    with Session(reader) as s:
+        if not sqlite:
+            s.connection(execution_options={'isolation_level': level})
+        reading = stored_pairs(s, form)
+        first = next(reading)
+        thread, failed = _write_beside(engine, form)
+        thread.join(1 if not sqlite and level == 'READ COMMITTED' else 60)
+        waited = thread.is_alive()
+        got = [first, *islice(reading, 10)]
+        assert len(got) == 3, got
+        assert waited == (not sqlite and level == 'READ COMMITTED')
+        s.commit()
+    thread.join(60)
+    assert not thread.is_alive() and failed == []
+    with Session(engine) as s:
+        assert len(list(stored_pairs(s, form))) == 4
+    if sqlite:
+        reader.dispose()
+
+
+@pytest.mark.parametrize('end, left', [('commit', 2), ('rollback', 1)])
+@pytest.mark.parametrize('form', FORMS)
+def test_a_write_after_the_read_stays_the_callers(engine, form, end, left):
+    """The reader begins a transaction on SQLite and takes a lock on PostgreSQL. It commits
+    nothing: a write in the same transaction, between two pairs too, ends as the caller says."""
+    with Session(engine) as s:
+        ReachabilityIndex(s, store_id=form).add_edge('...', 'user', 'a', 'member', 'group', 'g')
+        s.commit()
+    reader = create_engine(engine.url)
+    try:
+        with Session(reader) as s:
+            reading = stored_pairs(s, form)
+            next(reading)
+            ReachabilityIndex(s, store_id=form).add_edge(
+                '...', 'user', 'b', 'member', 'group', 'h')
+            list(islice(reading, 10))
+            getattr(s, end)()
+        with Session(engine) as s:
+            assert len(list(stored_pairs(s, form))) == left
+    finally:
+        reader.dispose()
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback'])
+@pytest.mark.parametrize('form', FORMS)
+def test_a_transaction_ended_mid_read_is_refused(engine, monkeypatch, form, end):
+    _pages(monkeypatch, 1, 1, 1)
+    with Session(engine) as s:
+        idx = ReachabilityIndex(s, store_id=form)
+        for u, g in (('a', 'g1'), ('b', 'g2'), ('c', 'g3')):
+            idx.add_edge('...', 'user', u, 'member', 'group', g)
+        s.commit()
+        reading = stored_pairs(s, form)
+        next(reading)
+        getattr(s, end)()
+        with pytest.raises(WriteLockUnsafe, match='the transaction ended'):
+            list(reading)
+
+
+@pytest.mark.parametrize('form', FORMS)
+def test_autocommit_is_refused(engine, form):
+    assert issubclass(WriteLockUnsafe, ZanzibarError)
+    reader = create_engine(engine.url, isolation_level='AUTOCOMMIT')
+    try:
+        with Session(reader) as s:
+            with pytest.raises(WriteLockUnsafe, match='autocommit'):
+                list(stored_pairs(s, form))
+    finally:
+        reader.dispose()

@@ -9,7 +9,7 @@ ALLOW). Now a build writes one ``SNAPSHOT`` row and both readers raise ``Snapsho
 when that row lies ahead of their cursor.
 
 THE COPY (``_Copy``) is what the message and ``userdocs/how-to/prune-outbox.md`` tell a
-consumer to write: watermark first, then every ``Edge`` row, then the outbox from there. It
+consumer to write: watermark first, then every pair of ``stored_pairs``, then the outbox from there. It
 is compared with the primary's ``Edge`` pairs AND, through natural keys, with the independent
 oracle. It runs on SQLite, and on the server when ``ZANZIBAR_TEST_DSN`` is set.
 
@@ -50,7 +50,8 @@ from sqlalchemy import delete, func, insert
 from sqlmodel import Session, select
 
 from zanzibar import InvariantViolation, SnapshotRequired, Store
-from zanzibar.graphindex import DeltaProcessor, outbox_watermark, prune_outbox
+from zanzibar.graphindex import (DeltaProcessor, outbox_watermark, prune_outbox,
+                                 stored_pairs)
 from zanzibar.graphindex.invariants import (check_invariants, install_paranoia,
                                             verify_outbox_deltas)
 from zanzibar.graphindex.models import OUTBOX_SNAPSHOT, DeltaOutbox, Edge, Node
@@ -149,8 +150,10 @@ class _Copy:
         self.snapshot(session)
 
     def snapshot(self, session):
-        self.cursor = outbox_watermark(session, self.store_id)      # first, then the rows
-        self.pairs = _pairs(session, self.store_id)
+        self.cursor = outbox_watermark(session, self.store_id)      # first, then the pairs
+        self.pairs = {(p.subject_id, p.object_id)
+                      for p in stored_pairs(session, self.store_id)}
+        session.commit()            # the read holds writers off until the transaction ends
 
     def catch_up(self, session):
         head = outbox_watermark(session, self.store_id)     # first: a commit between the two
@@ -185,7 +188,7 @@ def test_a_build_writes_one_row_for_all_its_pairs(engine):
 def test_a_reader_from_before_the_build_is_refused(engine, read):
     _, session = _built(engine)
     head = outbox_watermark(session, 'x')
-    with pytest.raises(SnapshotRequired, match='outbox_watermark.*every Edge row') as caught:
+    with pytest.raises(SnapshotRequired, match='outbox_watermark.*stored_pairs') as caught:
         read(session, 'x', 0)
     exc = caught.value
     assert (exc.store_id, exc.after_id, exc.built_at) == ('x', 0, head)

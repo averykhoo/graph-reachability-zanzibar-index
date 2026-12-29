@@ -200,6 +200,7 @@ def test_only_the_listed_functions_name_the_pair_table():
 IMPORTERS = {
     'graphindex/overlay.py': 'holds ``RowPairs``; the one way of a write to stored pairs',
     'graphindex/invariants.py': "the audits' reads of all pairs, outside a write's memory",
+    'graphindex/__init__.py': 'exports the public read, ``stored_pairs``; makes no write',
 }
 #: Who may name an attribute ``pairs``. Only the first of them means the reader.
 PAIRS_ATTRIBUTE = {

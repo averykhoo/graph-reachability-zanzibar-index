@@ -36,9 +36,10 @@ from tests.oracle import Oracle, OracleTuple
 from tests.test_bulk_build import _edges_proj, _nodes_proj, _residues_proj, _seed_source
 from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import closure_stream, core
+from zanzibar.graphindex import stored_pairs
 from zanzibar.graphindex.closure_stream import ClosureBuilder, add_planes, largest_count, times
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
-from zanzibar.graphindex.models import Edge, Node, ResidueRef
+from zanzibar.graphindex.models import Node, ResidueRef
 from zanzibar.graphindex.pairform import start_in_set_form
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema import parse_openfga_schema, unparse_schema_ast
@@ -610,9 +611,11 @@ def test_two_builders_beside_a_writer(engine):
     with Session(engine) as s:
         for store in ('one', 'two'):
             assert differences(want[store], rows_of(s, store)) == []
-        crossed = s.execute(select(func.count()).select_from(Edge).join(
-            Node, Node.id == Edge.object_id).where(Node.store_id != Edge.store_id)).scalar_one()
-        assert crossed == 0
+        for store in ('one', 'two', 'three'):        # no pair ends outside its store's nodes
+            mine = set(s.exec(select(Node.id).where(Node.store_id == store)).all())
+            pairs = list(stored_pairs(s, store))
+            assert pairs and [p for p in pairs
+                              if not {p.subject_id, p.object_id} <= mine] == [], store
 
 
 def test_reserved_ids_are_new_and_in_runs(engine):

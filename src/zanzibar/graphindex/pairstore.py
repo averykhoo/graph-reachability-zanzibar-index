@@ -1,5 +1,6 @@
 """The statements on the graph index's stored pairs (who reaches what): every one a write makes
-(``RowPairs``), and the reads that audits and referees make.
+(``RowPairs``), the public plain read (``stored_pairs``), and the reads that audits and
+referees make.
 
 One place, so that a change of storage form changes no caller. Each answer is what the database
 HOLDS: a write corrects it by the changes that wait in its ``Overlay``, or sends them first. A
@@ -17,7 +18,7 @@ from sqlalchemy import func, inspect, literal, select as sa_select, tuple_, unio
 from sqlmodel import Session, col, select
 
 from . import core
-from .models import Edge, Node
+from .models import Edge, IndexStore, Node
 
 _edge: Any = Edge.__table__                      # type: ignore[attr-defined]
 _PAIR = (_edge.c.id, _edge.c.subject_id, _edge.c.object_id, _edge.c.direct_edge_count,
@@ -33,6 +34,108 @@ class StoredPair(NamedTuple):
     direct_edge_count: int
     indirect_edge_count: int
     derived: bool | None     # ``None``: the set form keeps no flag
+
+
+#: Rows that ``stored_pairs`` asks for in one statement: pair rows on rows; on sets, nodes and
+#: then their ``reach_in`` rows (a row holds up to 65,536 pairs).
+PAGE_PAIRS = 2000
+PAGE_NODES = 500
+PAGE_SET_ROWS = 100
+
+
+def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
+    """Every pair the graph index of ``store_id`` holds, as ``StoredPair`` rows: for code that
+    keeps its own copy of the index, or looks into it. Nothing for an unknown store.
+
+    ``subject_id`` and ``object_id`` are ``Node`` ids. ``direct_edge_count`` counts the direct
+    edges between the two, ``indirect_edge_count`` all the paths, the direct ones included.
+    ``derived`` says that the ``and`` / ``but not`` processor wrote the direct edge; it is
+    ``None`` where the store keeps its pairs as compressed sets, which hold no such mark.
+
+    A plain read, not an audit: rows come as stored (``check_invariants`` checks them). No
+    order is promised. A page at a time is held in memory, not the whole store.
+
+    All of it is ONE state of the database, read in the caller's session and transaction, so
+    the session's own uncommitted writes are seen. The transaction must stay open to the last
+    pair: a commit or rollback before that raises ``WriteLockUnsafe``. On PostgreSQL, from
+    the first pair until the transaction ends, index writers of the store wait; a transaction
+    at REPEATABLE READ holds nobody up, and is the way to read on a hot standby. On SQLite a
+    read transaction is begun, and without WAL a writer's commit waits for its end. So end the
+    transaction when done, and before you write to the store through a ``Store``. A connection
+    in autocommit mode raises ``WriteLockUnsafe``."""
+    # TK-372 step S3: the reader that stays when the rows form goes (step S10).
+    from . import pairform                      # here: it imports this module on its way
+    if not core.hold_one_state(session, store_id):
+        return
+    held = session.get_transaction(), session.get_nested_transaction()
+
+    def still_held() -> None:
+        now = session.get_transaction()
+        if now is not held[0] or (held[1] is not None and not held[1].is_active):
+            raise core.WriteLockUnsafe(
+                'the transaction ended while the pairs were read, so the rest would be of '
+                'another state of the database. Read every pair before you commit or roll back.')
+
+    mark = session.exec(select(IndexStore.description).where(IndexStore.id == store_id)).first()
+    pages = _set_pages if pairform.is_sets(store_id, mark) else _row_pages
+    for page in pages(session, store_id):
+        yield from page
+        still_held()                            # before the next statement, not after
+
+
+def _row_pages(session: Session, store_id: str) -> Iterator[Iterator[StoredPair]]:
+    """``stored_pairs`` of a store on rows, by ``(subject, object)``, the unique key."""
+    query = (select(Edge.subject_id, Edge.object_id, Edge.direct_edge_count,  # type: ignore[call-overload]  # sqlmodel stubs overload select() for <=4 columns only
+                    Edge.indirect_edge_count, Edge.derived)
+             .where(Edge.store_id == store_id)
+             .order_by(Edge.subject_id, Edge.object_id).limit(PAGE_PAIRS))
+    after = None
+    while True:
+        more = (query if after is None else
+                query.where(tuple_(col(Edge.subject_id), col(Edge.object_id)) > tuple_(*after)))
+        rows = session.exec(more).all()
+        yield (StoredPair(*row) for row in rows)
+        if len(rows) < PAGE_PAIRS:
+            return
+        after = rows[-1][0], rows[-1][1]
+
+
+def _set_pages(session: Session, store_id: str) -> Iterator[Iterator[StoredPair]]:
+    """``stored_pairs`` of a set store: the store's nodes a page at a time, and of each page
+    its ``reach_in`` rows a page at a time, by ``(object, chunk)``, their key."""
+    from .models import ReachIn
+    from .pairsets import LAYOUT, decode_in    # here: it imports this module's importers
+    reach: Any = ReachIn.__table__              # type: ignore[attr-defined]
+
+    def pairs(rows: Sequence[Any]) -> Iterator[StoredPair]:
+        for object_id, chunk, body in rows:
+            row = decode_in(body, LAYOUT)
+            base = chunk << LAYOUT.in_bits
+            for x in row.members:
+                direct, paths = row.get(x)
+                yield StoredPair(base + x, object_id, direct, paths, None)
+
+    nodes = select(Node.id).where(Node.store_id == store_id).order_by(col(Node.id))
+    last_node = None
+    while True:
+        some = nodes if last_node is None else nodes.where(col(Node.id) > last_node)
+        ids = session.exec(some.limit(PAGE_NODES)).all()
+        if not ids:
+            return
+        query = (sa_select(reach.c.object_id, reach.c.chunk, reach.c.body)
+                 .where(reach.c.object_id.in_(ids))
+                 .order_by(reach.c.object_id, reach.c.chunk).limit(PAGE_SET_ROWS))
+        after = None
+        while True:
+            more = (query if after is None else
+                    query.where(tuple_(reach.c.object_id, reach.c.chunk) > tuple_(*after)))
+            rows = session.connection().execute(more).all()
+            if rows:
+                yield pairs(rows)
+            if len(rows) < PAGE_SET_ROWS:
+                break
+            after = rows[-1][0], rows[-1][1]
+        last_node = ids[-1]
 
 
 def iter_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:

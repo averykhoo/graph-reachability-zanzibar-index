@@ -90,10 +90,37 @@ still a write, so run it in its own transaction, not inside a store's session.
 ## Follow the outbox yourself
 
 If code of yours keeps a copy of the index by reading the outbox, start it from a snapshot:
-read `outbox_watermark` first, then every {py:class}`zanzibar.graphindex.Edge` row of the
-store, then the outbox from that position on. Applying a change twice must be harmless,
-because a write that commits between the two reads is seen in both. For the same reason,
-each time you read on, take the new `outbox_watermark` before you read the rows, not after.
+read `outbox_watermark` first, then every pair of
+{py:func}`zanzibar.graphindex.stored_pairs`, then the outbox from that position on. Applying
+a change twice must be harmless, because a write that commits between the two reads is seen
+in both. For the same reason, each time you read on, take the new `outbox_watermark` before
+you read the rows, not after. End the transaction after the snapshot: the read holds the
+store's index writers off until then.
+
+```python
+from zanzibar.graphindex import stored_pairs
+from zanzibar.graphindex.outbox import drain_deltas
+
+with Session(engine) as session:
+    position = outbox_watermark(session, "my-app")            # the position first
+    copy = {(p.subject_id, p.object_id) for p in stored_pairs(session, "my-app")}
+    session.commit()
+
+store.add_tuple("user:dan", "member", "group:eng")
+store.remove_tuple("user:carol", "member", "group:eng")
+
+with Session(engine) as session:
+    head = outbox_watermark(session, "my-app")                # before the rows, again
+    for change in drain_deltas(session, "my-app", position):
+        pair = (change.subject_id, change.object_id)
+        if change.action == "ADDED":
+            copy.add(pair)
+        else:
+            copy.discard(pair)
+    position = head
+    now = {(p.subject_id, p.object_id) for p in stored_pairs(session, "my-app")}
+    print(copy == now)  # -> True
+```
 
 A build of the whole index in one step does not list its pairs. `drain_deltas` and
 `outbox_rows` in `zanzibar.graphindex.outbox` raise {py:exc}`zanzibar.SnapshotRequired` when

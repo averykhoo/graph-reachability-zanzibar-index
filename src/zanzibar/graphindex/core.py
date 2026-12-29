@@ -573,6 +573,52 @@ def one_state(session: Session, store_id: str) -> Iterator[str | None]:
         conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_one_state')
 
 
+def hold_one_state(session: Session, store_id: str) -> bool:
+    """Make every later read of the caller's transaction see one state of the store's index,
+    until that transaction ends. False without a store row, which leaves nothing to hold.
+
+    PostgreSQL: a transaction at REPEATABLE READ or above has one state already; any other
+    takes the store's row ``FOR SHARE``, so index writers wait. SQLite: a transaction is
+    begun where the driver has none. Nothing is flushed, committed or rolled back. Autocommit,
+    and a lock the server refuses, raise ``WriteLockUnsafe``."""
+    # TK-372 step S3. No savepoint around the reads (as ``one_state``): a caller may write
+    # between them, and rolling back to it would undo those writes.
+    conn = session.connection()
+    raw: Any = conn.connection.driver_connection
+    row = sa_select(IndexStore.__table__.c.id).where(  # type: ignore[attr-defined]
+        IndexStore.__table__.c.id == store_id)  # type: ignore[attr-defined]
+    if is_sqlite(session):
+        if not raw.in_transaction:
+            if raw.isolation_level is None or getattr(raw, 'autocommit', None) is True:
+                raise _no_one_state('the connection is in autocommit mode')
+            conn.exec_driver_sql('BEGIN')
+        return conn.execute(row).first() is not None
+    autocommit = getattr(raw, 'autocommit', False) is True
+    if autocommit and not driver_in_transaction(raw):
+        raise _no_one_state('the connection is in autocommit mode')
+    if conn.exec_driver_sql('SHOW transaction_isolation').scalar() in (
+            'repeatable read', 'serializable'):
+        return conn.execute(row).first() is not None
+    conn.exec_driver_sql('SAVEPOINT zanzibar_hold')      # only to keep a refusal harmless
+    try:
+        found = conn.execute(row.with_for_update(read=True)).first() is not None
+    except DBAPIError as exc:
+        why = _NO_LOCK.get(getattr(exc.orig, 'pgcode', None) or '')
+        conn.exec_driver_sql('ROLLBACK TO SAVEPOINT zanzibar_hold')
+        conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_hold')
+        if why is None:
+            raise
+        raise _no_one_state(why) from exc
+    conn.exec_driver_sql('RELEASE SAVEPOINT zanzibar_hold')      # the lock stays
+    return found
+
+
+def _no_one_state(why: str) -> WriteLockUnsafe:
+    return WriteLockUnsafe(
+        f'the pairs cannot be read in one state of the database: {why}. Use an ordinary '
+        f'transaction, or one at REPEATABLE READ, which needs no lock.')
+
+
 def take_row_write_lock(session: Session, lock_select, lock_update):
     """Take the per-store write lock for the rest of the transaction.
 

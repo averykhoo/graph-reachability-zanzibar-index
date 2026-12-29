@@ -196,6 +196,46 @@ step writes one `SNAPSHOT` row instead.
    this. It does not commit: run it in its own transaction and commit.
 ```
 
+## Reading the stored pairs
+
+A *pair* is "u reaches v". Code that keeps a copy of the index, or wants to look into it,
+reads the pairs with `stored_pairs`, not from a table.
+
+```{eval-rst}
+.. autofunction:: zanzibar.graphindex.stored_pairs
+```
+
+```{eval-rst}
+.. py:class:: StoredPair
+   :module: zanzibar.graphindex
+
+   One pair of :py:func:`stored_pairs`, a named tuple.
+
+   .. py:attribute:: subject_id
+      :type: int
+
+   .. py:attribute:: object_id
+      :type: int
+
+      ``Node`` ids.
+
+   .. py:attribute:: direct_edge_count
+      :type: int
+
+      Direct edges from the subject to the object.
+
+   .. py:attribute:: indirect_edge_count
+      :type: int
+
+      All paths from the subject to the object, the direct ones included.
+
+   .. py:attribute:: derived
+      :type: bool | None
+
+      Whether the ``and`` / ``but not`` processor wrote the direct edge; ``None`` where the
+      store's form keeps no such mark.
+```
+
 ## Tables
 
 The tables these row classes map are listed on the [Database tables](../tables.md) page.

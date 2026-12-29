@@ -59,7 +59,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import col, func, select
+from sqlmodel import select
 
 from tests.cascade_world import World, bare, engine_for
 from tests.one_at_a_time import object_by_object
@@ -67,7 +67,7 @@ from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_named_scopes import (E_IN_F, GRANT, GRID, IN_F, IN_O, SCHEMA, adds, removes,
                                            sees_f)
 from tests.test_tk349_scope_fuzz import _batch, _draw
-from zanzibar.graphindex import core, overlay
+from zanzibar.graphindex import core, overlay, stored_pairs
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge, Node
@@ -652,7 +652,7 @@ def test_the_shipped_limits_fit_the_oldest_sqlite(tmp_path):
                 assert max(sent) <= 999, max(sent)
                 # a list of ids there, one array on a server
                 assert max(sent) >= (450 if w.engine.dialect.name == 'sqlite' else 1), max(sent)
-            assert w.session.exec(select(func.count()).select_from(Edge).where(
-                Edge.store_id == w.store_id).where(col(Edge.subject_id).in_(
-                    select(Node.id).where(Node.type == 'user')))).one() == rows
+            users = set(w.session.exec(select(Node.id).where(Node.type == 'user')).all())
+            assert sum(p.subject_id in users
+                       for p in stored_pairs(w.session, w.store_id)) == rows
         w.session.rollback()

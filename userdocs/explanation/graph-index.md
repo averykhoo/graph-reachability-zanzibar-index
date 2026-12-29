@@ -90,14 +90,14 @@ product, computed without the edge. A pair whose count reaches zero is no longer
 and its row is deleted. Nothing has to be searched or recomputed from scratch: a removal is
 local arithmetic over the rows that touch the edge's two ends.
 
-You can see the counts in the index's tables. The table layout is an implementation detail
-and may change; it is shown here only to make the idea concrete. Alice is in `eng`, `eng`
+You can see the counts with {py:func}`zanzibar.graphindex.stored_pairs`, which gives every
+pair the index holds. Alice is in `eng`, `eng`
 is inside `staff`, and both groups are granted `doc:1`, so alice has two paths to it:
 
 ```python
 from sqlmodel import SQLModel, Session, create_engine, select
 from zanzibar import Store
-from zanzibar.graphindex import Edge, Node
+from zanzibar.graphindex import Node, stored_pairs
 
 SCHEMA = """
 model
@@ -129,11 +129,11 @@ def path_count(subject, obj):
             Node.store_id == "counting", Node.type == type_, Node.name == name,
             Node.predicate == predicate, Node.wildcard == "")).one()
         return node.id
-    row = session.exec(select(Edge).where(
-        Edge.store_id == "counting",
-        Edge.subject_id == node_id(*subject),
-        Edge.object_id == node_id(*obj))).first()
-    return 0 if row is None else row.indirect_edge_count
+    ends = node_id(*subject), node_id(*obj)
+    for pair in stored_pairs(session, "counting"):    # every pair: fine for a small store
+        if (pair.subject_id, pair.object_id) == ends:
+            return pair.indirect_edge_count
+    return 0
 
 
 alice = ("user", "alice", "...")
@@ -159,10 +159,12 @@ one grant and the count drops to one; alice can still view the document, and not
 to be searched to find that out:
 
 ```python
+session.commit()                                 # ends the read above
 store.remove_tuple("group:eng#member", "viewer", "doc:1")
 print(path_count(alice, doc_viewer))  # -> 1
 print(store.check("user:alice", "viewer", "doc:1"))  # -> True
 
+session.commit()
 store.remove_tuple("group:staff#member", "viewer", "doc:1")
 print(store.check("user:alice", "viewer", "doc:1"))  # -> False
 ```

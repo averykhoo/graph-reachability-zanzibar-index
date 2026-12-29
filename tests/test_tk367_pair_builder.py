@@ -54,7 +54,7 @@ from tests.test_bulk_build import _nodes_proj, _residues_proj, _seed_source
 from tests.test_tk28_streaming_build import DEEP, FAMILIES, page_graph, refs_proj, world
 from tests.test_tk364_pairsets import SMALL, stored_tables
 from zanzibar.graphindex import pairaudit, residuesets, bulk_build as bulk_module
-from zanzibar.graphindex import pairsets
+from zanzibar.graphindex import pairsets, stored_pairs
 from zanzibar.graphindex.core import load_rows
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Edge, Node, ReachIn, ReachOut
@@ -101,10 +101,10 @@ def nodes_of(s: Session, index: str) -> dict:
 
 
 def row_pairs(s: Session, index: str) -> dict:
-    """``{(subject, object): (direct, paths)}`` by name, from the edge rows."""
+    """``{(subject, object): (direct, paths)}`` by name, of what the index holds."""
     nodes = nodes_of(s, index)
     out, derived = {}, {}
-    for e in s.exec(select(Edge).where(Edge.store_id == index)):
+    for e in stored_pairs(s, index):
         obj = key_of(nodes[e.object_id])
         out[key_of(nodes[e.subject_id]), obj] = (e.direct_edge_count, e.indirect_edge_count)
         assert derived.setdefault(obj, e.derived) == e.derived, obj
@@ -242,8 +242,7 @@ def test_the_worlds_reach_what_they_are_for(engine, monkeypatch):
                 seen['wildcard subject'] += bool(x[3])
                 seen['wildcard object'] += bool(o[3])
                 seen['leaf object'] += '.' in o[0] and o[0] != '...'
-            seen['derived'] += len(list(s.exec(select(Edge.id).where(
-                Edge.store_id == f'{n} rows', Edge.derived))))
+            seen['derived'] += sum(bool(p.derived) for p in stored_pairs(s, f'{n} rows'))
             seen['nodes'] += len(nodes)
     # Measured 2026-12-26: 2,510 pairs, 7 with a direct count above 1.
     floors = {'pairs': 2000, 'direct > 1': 5, 'paths > 1': 200, 'indirect': 500,

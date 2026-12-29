@@ -123,7 +123,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.StaleCursor` | {py:meth}`BitmapStore.lookup_page <zanzibar.store.bitmap.BitmapStore.lookup_page>` is asked for the next page of a listing, and the store was rebuilt since the page before. Start the listing again, without a cursor. |
 | {py:exc}`~zanzibar.SetEngineStateLost` | the set engine is used after taking a rolled-back write out of its memory, or a rebuild, failed part way, so that memory cannot be trusted. The stored tuples are unaffected. Call `refresh()` on a `Store`, `refresh_evaluator()` on a `TupleSource`, or `rebuild()` on a standalone `SetEngine`. |
 | {py:exc}`~zanzibar.UnsafeIsolationLevel` | a PostgreSQL session is not at `READ COMMITTED`; or, for a {py:class}`~zanzibar.store.bitmap.BitmapStore` on either database, its session cannot get a second database connection to read on. Raised when the store opens. |
-| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. |
+| {py:exc}`~zanzibar.WriteLockUnsafe` | the database connection is in autocommit mode, so the per-store write lock would not hold. Raised when a `Store` or `TupleSource` opens, and by `Store.adopt`, `build_index` and `rebuild_index`. Also by {py:func}`zanzibar.graphindex.stored_pairs` when it cannot hold one state: autocommit, a refused lock, or a transaction ended before the last pair. |
 | {py:exc}`~zanzibar.CascadeNotRun` | a commit after a direct graph-index write on a schema with `and` / `but not`, when no `run_cascade` ran after the write. The transaction stays open: roll back, or run the cascade and commit again (after a cascade that raised, only roll back). A `Store` never raises it. See [Use the backends directly](../how-to/backends-direct.md). |
 | {py:exc}`~zanzibar.UnloggedWriteRefused` | a standalone set engine writes to a store id that a {py:class}`~zanzibar.Store` owns. |
 | {py:exc}`~zanzibar.UnloggedTuplesPresent` | a {py:class}`~zanzibar.Store` opens over tuples a standalone set engine wrote. Use {py:meth}`Store.adopt <zanzibar.Store.adopt>`. |
@@ -700,6 +700,11 @@ print(missing_id)  # -> 'no-such-store'
    :py:class:`~zanzibar.store.TupleSource` opens, and by ``Store.adopt``,
    :py:func:`~zanzibar.store.build_index` and :py:func:`~zanzibar.store.rebuild_index`
    before they change anything. The message names the fix.
+
+   :py:func:`~zanzibar.graphindex.stored_pairs` raises it too, when it cannot read every pair
+   in one state of the database: the connection is in autocommit mode, the server refused the
+   store row's lock (a hot standby, a missing privilege, ``lock_timeout``), or the transaction
+   ended before the last pair was taken.
 
 .. py:exception:: zanzibar.CascadeNotRun
 
