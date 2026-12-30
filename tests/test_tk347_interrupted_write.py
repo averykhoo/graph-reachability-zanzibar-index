@@ -982,7 +982,8 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
 # One more for the check since TK-390: whether the index is at the log head. One less since TK-392:
 # the same statement reads the cursor, so the row is not reloaded after the write's commit. Since
 # TK-372 step S9 the store keeps its pairs as sets, which take more statements (27 and 24 on rows).
-STATEMENTS = {'sqlite': 48, 'postgresql': 45}
+# One less on SQLite since TK-403: two nodes of one piece are inserted together, as PostgreSQL did.
+STATEMENTS = {'sqlite': 47, 'postgresql': 45}
 
 
 def test_every_public_store_method_settles_first():
