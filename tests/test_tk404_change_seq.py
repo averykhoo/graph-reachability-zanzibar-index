@@ -23,6 +23,19 @@ SABOTAGE RECORD (2026-12-30, SQLite, each mutant on a copy of the tree; first li
 * that row made without the ``flush`` first: ``2 failed``, ``IntegrityError ... UNIQUE
   constraint failed: zanzibar_store_v2.id``;
 * ``_lookup_reverse`` takes the store's lock: ``test_a_read_moves_nothing``, ``assert 5 == 3``.
+
+The fix round's six (34 tests; SQLite and PostgreSQL 16 unless said):
+
+* ``change_seq`` mapped as a field of ``IndexStore``: ``2 failed, 32 passed``,
+  ``test_an_orm_write_of_the_store_row_keeps_the_counter``, ``assert 0 > 2``;
+* ``bulk_build`` without ``lock_store_row``: ``2 failed``, ``AssertionError: assert 0 > 0``;
+* the missing row made without asking ``PRAGMA foreign_keys``: ``2 failed`` on SQLite,
+  ``Failed: DID NOT RAISE IntegrityError``;
+* ``one_state`` locks at any level: ``4 failed`` on PostgreSQL, ``SerializationFailure ...
+  could not serialize access due to concurrent update``;
+* ``PairSets.lock`` takes the lock without the step: ``2 failed``, ``assert 2 > 2``;
+* no step inside a savepoint: ``2 failed``, ``test_a_released_savepoint``, ``struck before
+  statement 2: 1 attempts``.
 """
 from __future__ import annotations
 
@@ -33,8 +46,11 @@ from sqlmodel import Session
 
 from tests.dbengine import another_engine, shared_engine
 from zanzibar.graphindex import ReachabilityIndex, cascade_mark
+from zanzibar.graphindex.bulk_build import bulk_build
+from zanzibar.graphindex.core import one_state
 from zanzibar.graphindex.models import IndexStore, Residue
 from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
 from zanzibar.schema import Entity, RelationalTriple
@@ -350,3 +366,89 @@ def test_a_write_without_a_store_row(world):
         ReachabilityIndex(s, 'pending').node('...', 'user', 'a', create_if_missing=True)
         s.commit()
         assert world.seq('pending') == 1
+
+
+def test_a_released_savepoint(world, monkeypatch):
+    """The only write is inside a savepoint that is released."""
+    world.add(*ALICE)
+    widx = world.bare()
+
+    def write(op, nested):
+        with Session(world.engine) as s:
+            facade, _ = open_graph_index(s, 'src')
+            savepoint = s.begin_nested() if nested else None
+            getattr(facade, op)('...', 'user', 'bob', 'banned', 'doc', 'd')
+            if savepoint is not None:
+                savepoint.commit()
+            cascade_mark.clear(s, 'src')
+            s.commit()
+
+    _struck(world, monkeypatch, widx, lambda: write('add_tuple', True),
+            lambda: write('remove_tuple', False), relation='banned')
+
+
+def test_an_orm_write_of_the_store_row_keeps_the_counter(world, monkeypatch):
+    """``session.merge`` of a fresh ``IndexStore`` writes every attribute it has."""
+    world.add(*ALICE)
+    widx = world.bare()
+
+    def write(op):
+        before = world.seq()
+        with Session(world.engine) as s:
+            facade, rules = _routed(s, op, 'user:bob', 'viewer', 'doc:d')
+            DeltaProcessor(facade, rules.compiled).run_cascade()
+            s.merge(IndexStore(id='src'))
+            s.commit()
+        assert world.seq() > before
+
+    _struck(world, monkeypatch, widx, lambda: write('add'), lambda: write('remove'))
+
+
+def test_a_direct_bulk_build_is_counted(world):
+    world.add(*ALICE)
+    _bare_over_nothing(world, 'idx')
+    before = world.seq('idx')
+    with Session(world.engine) as s:
+        facade, rules = open_graph_index(s, 'idx')
+        bulk_build(s, 'src', 'idx', rules, facade.schema_info)
+        s.commit()
+    assert world.seq('idx') > before
+
+
+def test_the_lock_of_the_pair_sets_is_counted(world):
+    world.add(*ALICE)
+    before = world.seq()
+    with Session(world.engine) as s:
+        PairSets(s, 'src').lock()
+        s.commit()
+    assert world.seq() > before
+
+
+def test_foreign_keys_still_refuse_a_write_without_a_store_row(world):
+    """The row is made only where the database would have let the write through."""
+    engine = world.engine
+    if engine.dialect.name == 'sqlite':
+        engine = create_engine(engine.url)
+        event.listen(engine, 'connect', lambda raw, _: raw.execute('PRAGMA foreign_keys=ON'))
+    with Session(engine) as s:
+        with pytest.raises(IntegrityError):
+            ReachabilityIndex(s, 'loose').node('...', 'user', 'a', create_if_missing=True)
+        s.rollback()
+    if engine is not world.engine:
+        engine.dispose()
+    assert world.seq('loose') is None
+
+
+@pytest.mark.parametrize('level', ['REPEATABLE READ', 'SERIALIZABLE'])
+def test_a_transaction_with_one_snapshot_takes_no_lock_to_read(world, level):
+    """A lock of a row written since the snapshot is a serialization error at these levels."""
+    world.add(*ALICE)
+    engine = world.engine
+    if engine.dialect.name != 'sqlite':
+        engine = engine.execution_options(isolation_level=level)
+    with Session(engine) as s:
+        seq = select(IndexStore.__table__.c.change_seq)
+        before = s.execute(seq).scalar()
+        world.add('user:bob', 'viewer', 'doc:d')
+        with one_state(s, 'src') as why:
+            assert why is None and s.execute(seq).scalar() == before

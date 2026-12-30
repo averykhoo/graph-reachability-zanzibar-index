@@ -48,6 +48,8 @@ from zanzibar.schema import (AdmissionRejected, IndexResourceLimit, SchemaInfo,
 if TYPE_CHECKING:   # processor imports this module at module level
     from .processor import DeltaProcessor
 
+_STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
+
 
 @dataclass
 class LookupResult:
@@ -1744,8 +1746,8 @@ class WildcardIndex:
         """Moves with every commit that can change who reaches what: ``change_seq`` of the
         store's row, which every writer steps with its lock, and the generation (a rebuild
         starts a new one). ``_also_moves`` adds ``Store``'s cursor."""
-        changes = _select(col(IndexStore.change_seq)).where(
-            col(IndexStore.id) == self.idx.store_id).scalar_subquery()
+        changes = _select(_STORE.c.change_seq).where(
+            _STORE.c.id == self.idx.store_id).scalar_subquery()
         generation = self._generation_query().scalar_subquery()
         return tuple(self.idx.session.execute(
             _select(changes, generation, *self._also_moves)).one())

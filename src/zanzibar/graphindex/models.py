@@ -22,15 +22,20 @@ class IndexStore(SQLModel, table=True):
     same store id that ``zanzibar.store.Store`` and ``SchemaRecord`` use. This is the
     index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class.
 
-    ``change_seq`` goes up in every transaction that writes the index; a lookup of several
-    statements compares it to see that nothing was committed between them.
+    The table also has ``change_seq``, which goes up in every transaction that writes the
+    index; a lookup of several statements compares it to see that nothing was committed between
+    them. It is a column of the table only, not an attribute of this class.
     """
     __tablename__ = "zanzibar_store_v2"
 
     id: str = Field(primary_key=True)
     description: str = Field(default="")
     created_at: float = Field(default_factory=time.time)
-    change_seq: int = Field(default=0, sa_type=BigInteger, sa_column_kwargs={'server_default': '0'})
+
+
+# Not mapped: an ORM write (``session.merge``) must not set the counter back.
+IndexStore.__table__.append_column(                     # type: ignore[attr-defined]
+    Column('change_seq', BigInteger, nullable=False, server_default='0'))
 
 
 class Node(SQLModel, table=True):
