@@ -236,7 +236,9 @@ class Overlay:
         self.sizes_o: dict[int, int] = {}
         self.sizes_s: dict[int, int] = {}
         self.reached: dict[tuple[int, str, str], dict[int, str]] = {}
-        self.alike: set[int] = set()                     # node ids likely to be asked about too
+        # Node ids likely to be asked about too, of the piece in hand only (TK-403). It widens a
+        # read ahead and decides no answer: an id that is missing is read when it is asked.
+        self.alike: set[int] = set()
         # -- outbox --
         self.flips: list[tuple[int, int, bool]] = []
         self.heard = 0                                   # flips the cascade has seen

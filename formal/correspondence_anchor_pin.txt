@@ -463,7 +463,7 @@ src/zanzibar/graphindex/processor.py::DeltaProcessor	py:class-shell	f678d6653dd2
 src/zanzibar/graphindex/processor.py::DeltaProcessor.__init__	py:function	e9cbcda4ad4c2d81
 src/zanzibar/graphindex/processor.py::DeltaProcessor._any_residue_reference	py:function	9a7f20f7a9eaae41
 src/zanzibar/graphindex/processor.py::DeltaProcessor._bump	py:function	8b7d8c40d84cd070
-src/zanzibar/graphindex/processor.py::DeltaProcessor._declare	py:function	d406700039180de6
+src/zanzibar/graphindex/processor.py::DeltaProcessor._declare	py:function	db04fd556a4118e9
 src/zanzibar/graphindex/processor.py::DeltaProcessor._demote_released_node	py:function	6deca8f4c45e4a91
 src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out	py:function	bc17a9574bf60889
 src/zanzibar/graphindex/processor.py::DeltaProcessor._fan_out_bumped	py:function	28967b2b076178f1

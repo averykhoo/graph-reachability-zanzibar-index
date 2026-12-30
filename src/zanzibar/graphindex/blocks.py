@@ -164,6 +164,7 @@ def _read(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope], *,
     answers does. None, and not complete, when these are more closure pairs than the bound and
     ``whole`` is not set."""
     tainted, shapes = proc.compiled.tainted, proc.subject_shapes
+    m.alike.clear()         # this piece's ids only, or each question asks about all so far (TK-403)
     proc._read_structure(m, scopes)
     objects = {k: _Object(k, proc._operands_of(k)) for k in scopes}
     named: dict[tuple, list[_Object]] = {}
