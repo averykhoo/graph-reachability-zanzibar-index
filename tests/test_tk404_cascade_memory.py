@@ -10,11 +10,14 @@ import tracemalloc
 
 import pytest
 from sqlalchemy import event
+from sqlmodel import Session
 
 from tests import cascade_world as cw
 from tests import test_tk349_ordered_solve as worlds
 from tests.cascade_world import World, bare
 from tests.oracle import Oracle, OracleTuple
+from tests.test_bulk_build import _seed_source
+from tests.test_tk357_cut_cascade import Cut, _by_line
 from tests.test_tk383_outbox_chunks import _history
 from zanzibar import CascadeNotRun
 from zanzibar._interrupt import InterruptedWrite
@@ -22,6 +25,7 @@ from zanzibar.graphindex import IndexStore, ReachabilityIndex, overlay, unheard
 from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple
+from zanzibar.store import build_index
 
 SCHEMA = '''model
   schema 1.1
@@ -209,6 +213,114 @@ def test_two_cascades_of_savepoints_both_rolled_back(world):
         _write(w, extra)
     w.proc.run_cascade()
     _commit_and_judge(w)
+
+
+def _with_b(world):
+    return _ready(world, *A_SEES_P, ('add', bare('b', 'member', 'group:g')))
+
+
+def test_what_is_given_back_joins_what_was_written_since(world):
+    """One object's changes are taken out in a savepoint; after its rollback another subject
+    of the same object is written. Both have to be heard.
+
+    SABOTAGE, RUN 2026-12-30: given back by assignment, or only where nothing came since:
+    ``assert [('...', 'use... 'page', 'p')] == []``, a stale ALLOW for ``b`` in the
+    first case and for ``a`` in the second.
+    """
+    w = _with_b(world)
+    _write(w, BAN_A)
+    sp = w.session.begin_nested()
+    w.proc.run_cascade()
+    sp.rollback()
+    _write(w, ('add', bare('b', 'no', 'page:p')))
+    w.proc.run_cascade()
+    _commit_and_judge(w)
+
+
+def test_a_rollback_gives_back_only_its_own_and_keeps_the_outer_ones(world):
+    """Two nested savepoints, a cascade in each, the inner rolled back first: what the outer
+    one holds is still there for its own rollback.
+
+    SABOTAGE, RUN 2026-12-30: entries of savepoints still active dropped,
+    ``assert [('...', 'use... 'page', 'p')] == []``.
+    """
+    w = _with_b(world)
+    _write(w, BAN_A)
+    outer = w.session.begin_nested()
+    w.proc.run_cascade()
+    inner = w.session.begin_nested()
+    _write(w, ('add', bare('b', 'no', 'page:q')))
+    w.proc.run_cascade()
+    inner.rollback()
+    w.stored.discard(bare('b', 'no', 'page:q'))
+    w.proc.run_cascade()
+    outer.rollback()
+    w.proc.run_cascade()
+    _commit_and_judge(w)
+
+
+def test_a_write_cut_at_every_line_of_unheard_loses_nothing(world):
+    """A write in a savepoint raises inside ``unheard`` and the savepoint is rolled back. What
+    is written next must be heard as itself: the sets outlive the savepoint.
+
+    SABOTAGE, RUN 2026-12-30: ``add`` registering a subject's number before appending it,
+    ``AssertionError: 19`` (the cut line), ``assert [('...', 'use... 'page', 'p')] == []``.
+    """
+    at = 0
+    while True:
+        at += 1
+        w = _with_b(world)
+        sp = w.session.begin_nested()
+        try:
+            cut = _by_line(lambda w=w: _write(w, ('add', bare('b', 'no', 'page:q'))), at,
+                           ('/graphindex/unheard.py',))
+        except Cut:
+            cut = True
+        sp.rollback()
+        w.stored.discard(bare('b', 'no', 'page:q'))
+        _write(w, BAN_A, ('add', bare('b', 'no', 'page:p')))
+        w.proc.run_cascade()
+        w.session.commit()
+        assert _wrong(w) == [], at
+        if not cut:
+            break
+    assert at > 10, at
+
+
+def test_a_released_savepoint_is_not_heard_again(world):
+    """What a cascade took out in a released savepoint is done with: a later cascade of the
+    same transaction has nothing to do.
+
+    SABOTAGE, RUN 2026-12-30: no ``after_commit`` listener, ``assert not [Heard(subject_node_id=1, ...
+    subject_name='a', object_predicate='no', ...), ...]``.
+    """
+    w = _ready(world)
+    _write(w, BAN_A)
+    with w.session.begin_nested():
+        w.proc.run_cascade()
+    assert not list(unheard.waiting(w.session, w.store_id))
+    assert not w.session.info.get(unheard._KEPT)
+    _commit_and_judge(w)
+
+
+def test_a_build_one_tuple_at_a_time_keeps_no_changes(tmp_path):
+    """``build_index(bulk=False)`` derives with ``backfill``; no cascade would drain what it
+    wrote. The index it hands back keeps changes again.
+
+    SABOTAGE, RUN 2026-12-30: the changes kept during the build, ``AssertionError: 14``, ``assert [Heard(...), ...] ==
+    []``.
+    """
+    w_raws = [raw for _, raw in A_SEES_P] + [BAN_A[1]]
+    with Session(cw.engine_for(tmp_path)) as s:
+        _seed_source(s, 'src', SCHEMA, frozenset(), w_raws)
+        waiting: list = []
+        event.listen(s, 'before_commit',
+                     lambda session: waiting.extend(unheard.waiting(session, 'src')))
+        report = build_index(s, 'src', bulk=False)
+        assert waiting == [], len(waiting)
+        assert report.widx.idx.cascade_hears is True
+        assert not report.widx.check('...', 'user', 'a', 'view', 'page', 'p')
+        assert report.widx.check('...', 'user', 'a', 'view', 'page', 'q')
 
 
 def test_writes_rolled_back_by_a_savepoint_leave_the_others_heard(world):

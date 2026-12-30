@@ -835,8 +835,8 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
       pair a -> b and a stored pair b -> c. The whole-store audit refuses damaged sets
       first, so no test shows what this branch or the BFS adds to it.
 
-    ``require_rows`` (the guard passes it on a schema with derived relations, where the
-    cascade reads the outbox): a touched pair with no outbox row in the range whose
+    ``require_rows`` (the guard passes it on a schema with derived relations, where every
+    flip is written to the outbox): a touched pair with no outbox row in the range whose
     pair is present now but was not at the first recorded event, or the other
     way round, fails with ``delta-scoped: closure flip not in the outbox``. The rule is
     NET (``was_present != present now``): a flip rolled back inside a savepoint leaves

@@ -75,7 +75,7 @@ migrations.
 | `zanzibar_residue_star_v2` | the objects whose relation a wildcard grants, as sets | with the index |
 | `zanzibar_index_entity_v2` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation_v2` | one row per graph index store id: which numbering the integers belong to | per store |
-| `zanzibar_delta_outbox_v2` | a row for every change in reachability, read by the `and` / `but not` maintenance. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
+| `zanzibar_delta_outbox_v2` | a row for every change in reachability, for code of yours that follows the index and for the `"full"` / `"fixpoint"` runtime checks. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
 | `zanzibar_bm_store` | bitmap store: one row per store, with the format of its bitmaps and how far in the tuple log they are | per store |
 | `zanzibar_bm_entity` | bitmap store: a number for each entity name. Only a rebuild drops rows. | per name |
 | `zanzibar_bm_subj` | bitmap store: for a subject and a relation, the set of objects, compressed | with the live tuples |

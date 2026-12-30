@@ -174,7 +174,9 @@ study or measure it. Do not write to it directly from an application; use a `Sto
   after that write raises {py:exc}`zanzibar.CascadeNotRun`; the transaction stays open:
   roll back, or run the cascade and commit again.
 - The cascade sees what this transaction wrote through the same `Session`. It does not see what
-  an earlier transaction committed without one: run `backfill` for that.
+  an earlier transaction committed without one, what another `Session` wrote, or what a savepoint
+  or commit of the raw `Connection` did: take savepoints with `Session.begin_nested`, and run
+  `backfill` to repair.
 - **A cascade that raised is not run again.** When `run_cascade`, `reconcile`,
   `reconcile_subject`, `reconcile_subjects` or `backfill` raises after it has changed something,
   or `advance_index` does, `session.commit()` and every further write raise

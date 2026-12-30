@@ -429,6 +429,11 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
         # these rows are committed truth, and the bulk path above was never capped,
         # so the two constructors must not disagree on what they admit.
         with widx.idx.fanout_cap_suspended():
+            compiled = ruleset.compiled
+            proc = DeltaProcessor(widx, compiled) if compiled and compiled.plans else None
+            # No change is kept for a cascade here (TK-404): none runs, and ``backfill``
+            # derives everything from the stored rows.
+            hears, widx.idx.cascade_hears = widx.idx.cascade_hears, False
             for r in rows:
                 sp = Ellipsis if r.subject_predicate == '...' else r.subject_predicate
                 triple = RelationalTriple(Entity(r.subject_type, r.subject_name),
@@ -439,8 +444,9 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
                                    d.subject.name, d.relation, d.object.type,
                                    d.object.name)
 
-            if ruleset.compiled is not None and ruleset.compiled.plans:
-                DeltaProcessor(widx, ruleset.compiled).backfill()
+            if proc is not None:
+                proc.backfill()
+            widx.idx.cascade_hears = hears          # the caller is handed this index
         constructor = 'incremental'
     # Bulk nodes pass by ``ReachabilityIndex.node``, which numbers the incremental ones.
     complete_id_map(widx.idx, bulk_loaded=True)

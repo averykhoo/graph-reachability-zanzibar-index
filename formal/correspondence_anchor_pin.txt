@@ -514,9 +514,9 @@ src/zanzibar/graphindex/residuesets.py::Collected	py:class-shell	dfe4615bec58808
 src/zanzibar/graphindex/residuesets.py::apply	py:function	6161b2f2b9c34362
 src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	e4acb85d48d71e24
 src/zanzibar/graphindex/residuesets.py::recorders	py:function	2737271f4454178f
-src/zanzibar/graphindex/unheard.py::Unheard.add	py:function	5f97d7845f025d90
-src/zanzibar/graphindex/unheard.py::_after_soft_rollback	py:function	8beb4a0f341a1730
-src/zanzibar/graphindex/unheard.py::drain	py:function	db5a9a0ea3c421da
+src/zanzibar/graphindex/unheard.py::Unheard.add	py:function	a9bb94515daacc93
+src/zanzibar/graphindex/unheard.py::_give_back	py:function	9c17ac3bd8bded59
+src/zanzibar/graphindex/unheard.py::drain	py:function	75caaaf37cdf03f1
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:function	520890fa22657d40
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	fcda4888ec373986
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._bridge_degree	py:function	c98ba27f77c4b093
@@ -676,7 +676,7 @@ src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	6e08338adaed0693
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
-src/zanzibar/store/build.py::_materialise	py:function	a2d2d94920e59719
+src/zanzibar/store/build.py::_materialise	py:function	7f41119bff368020
 src/zanzibar/store/build.py::rebuild_index	py:function	4b77a2a54c8d590e
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	264cac2fa76eb80e

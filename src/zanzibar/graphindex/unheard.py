@@ -7,7 +7,10 @@ not read the outbox.
 
 The invariant: a change may be heard twice, or after a rollback undid it (the cascade then
 only looks again), and is never lost. So a rolled back savepoint keeps what was written in
-it, and gets back what a cascade took out in it. It follows the transactions of the
+it, and gets back what a cascade took out in it. That is asked at the next drain (a kept set
+whose savepoint is neither active nor released), not told by an event, which an interrupted
+``rollback()`` can skip. Every step adds before it removes, so a cut call loses nothing or
+is refused. It follows the transactions of the
 ``Session``, with the bound of ``cascade_mark``: a cascade on another ``Session`` than the
 writer's, or a savepoint of the raw ``Connection``, is not seen.
 """
@@ -63,8 +66,9 @@ class Unheard:
                 subject = (s, *named(s))
                 number = self.numbers.get(subject)
                 if number is None:
-                    number = self.numbers[subject] = len(self.subjects)
-                    self.subjects.append(subject)
+                    number = len(self.subjects)
+                    self.subjects.append(subject)       # before it is registered
+                    self.numbers[subject] = number
                 numbers[s] = number
             members = sets.get(o)
             if members is None:
@@ -94,7 +98,7 @@ def add(session: Session, store_id: str, flips: Iterable[tuple[int, int, bool]],
         named: Callable[[int], tuple[str, str, str]]) -> None:
     """Note these flips as not heard."""
     if _LISTENS not in session.info:
-        event.listen(session, 'after_soft_rollback', _after_soft_rollback)
+        event.listen(session, 'after_commit', _after_commit)
         event.listen(session, 'after_transaction_end', _after_transaction_end)
         session.info[_LISTENS] = True
     sets = session.info.setdefault(_SETS, {})
@@ -107,16 +111,20 @@ def add(session: Session, store_id: str, flips: Iterable[tuple[int, int, bool]],
 def drain(session: Session, store_id: str, size: int) -> Iterator[list[Heard]]:
     """Take out everything not heard yet. This call fixes what that is: what is added while
     the result is read belongs to the next call."""
+    _give_back(session)
     have = session.info.get(_SETS, {}).get(store_id)
     if have is None or not have.objects:
         return iter(())
-    objects, have.objects = have.objects, {}
-    session.info[_DRAINS] = drained(session) + 1
+    objects = have.objects
+    session.info[_DRAINS] = drained(session) + 1    # first: a cut from here on is refused
     savepoint = session.get_nested_transaction()
-    if savepoint is not None:                   # a rollback of it must give them back
-        session.info.setdefault(_KEPT, []).append((savepoint, store_id, objects))
-        objects = dict(objects)
-    return have.chunks(objects, size)
+    if savepoint is None:
+        have.objects = {}
+        return have.chunks(objects, size)
+    # Kept before it is emptied: a rollback of the savepoint must give it back.
+    session.info.setdefault(_KEPT, []).append((savepoint, store_id, objects))
+    have.objects = {}
+    return have.chunks(dict(objects), size)
 
 
 def drained(session: Session) -> int:
@@ -127,22 +135,27 @@ def drained(session: Session) -> int:
 
 def waiting(session: Session, store_id: str) -> Iterator[Heard]:
     """What the next ``drain`` would give, left where it is (tests)."""
+    _give_back(session)
     have = session.info.get(_SETS, {}).get(store_id)
     if have is not None:
         for chunk in have.chunks(dict(have.objects), 1000):
             yield from chunk
 
 
-def _after_soft_rollback(session: Session, previous_transaction) -> None:
+def _give_back(session: Session) -> None:
+    """Put back what was taken out in a savepoint that is neither active nor released: it was
+    rolled back. An entry goes only after all of it is back, so a cut here is run again."""
     kept = session.info.get(_KEPT)
     if not kept:
         return
+    active = set()
+    txn = session.get_nested_transaction()
+    while txn is not None:
+        active.add(txn)
+        txn = txn.parent
     still = []
     for savepoint, store_id, objects in kept:
-        txn = savepoint
-        while txn is not None and txn is not previous_transaction:
-            txn = txn.parent
-        if txn is None:
+        if savepoint in active:
             still.append((savepoint, store_id, objects))
             continue
         back = session.info[_SETS][store_id].objects
@@ -154,7 +167,22 @@ def _after_soft_rollback(session: Session, previous_transaction) -> None:
     session.info[_KEPT] = still
 
 
+def _after_commit(session: Session) -> None:
+    """A savepoint was released: what was taken out in it is now the outer one's to give back,
+    and nobody's at the root. Skipped, the set is only heard again."""
+    kept, released = session.info.get(_KEPT), session.get_nested_transaction()
+    if not kept or released is None:
+        return
+    outer = released.parent
+    while outer is not None and not outer.nested:
+        outer = outer.parent
+    session.info[_KEPT] = [
+        (outer if savepoint is released else savepoint, store_id, objects)
+        for savepoint, store_id, objects in kept
+        if savepoint is not released or outer is not None]
+
+
 def _after_transaction_end(session: Session, transaction) -> None:
     if transaction.parent is None:              # the root: commit, rollback or close
+        session.info.pop(_KEPT, None)           # first: each entry needs its store's set
         session.info.pop(_SETS, None)
-        session.info.pop(_KEPT, None)

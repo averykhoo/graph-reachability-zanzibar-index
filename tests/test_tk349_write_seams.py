@@ -155,8 +155,8 @@ def test_a_build_inside_a_call_and_writes_after_it(tmp_path, level):
 
 def test_a_cascade_after_a_build_in_the_same_call_leaves_it_right(tmp_path):
     """The cascade hears from memory, not from the outbox a build writes its one marker row to.
-    After a build in the same call it finds nothing stale: the build derived everything, and
-    what it re-derives of the write before the build is a fixpoint."""
+    After a build in the same call it re-derives the write before the build, which is a
+    fixpoint, and derives the write after it, which only the cascade can."""
     with Session(engine_for(tmp_path)) as s:
         _seed_source(s, 'src', SCHEMA, frozenset(), OLD)
         build_index(s, 'src')
@@ -167,6 +167,9 @@ def test_a_cascade_after_a_build_in_the_same_call_leaves_it_right(tmp_path):
             edges(w, add(bare('u5', 'reader', 'page:p3')))     # written, not yet heard
             _build(w, replaces=True)
             w.stored = set(NEW)
+            later = add(grant('g1', 'reader', 'p1'))      # written after the build: not derived yet
+            edges(w, later)
+            w.stored |= {raw for _, raw in later}
             w.proc.run_cascade()
             _right(w)
             w.proc.audit_fixpoint()
